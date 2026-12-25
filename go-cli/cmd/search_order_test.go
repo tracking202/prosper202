@@ -4,6 +4,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/spf13/cobra"
 )
 
 var commandsByPath = sync.OnceValue(func() map[string]*commandInfo {
@@ -48,7 +51,7 @@ func eachOrder(t *testing.T, f func(c *commandInfo, verb, thing string)) {
 			for _, verb := range strings.Split(form.verbs, "|") {
 				for _, thing := range strings.Split(form.things, "|") {
 					n++
-					thing = strings.NewReplacer("#", "4", "+", "s", "!", "", "@", "90 days").Replace(thing)
+					thing = strings.NewReplacer("#", "4", "+", "s", "!", "", "than @", "than 90 days", "@", "90 days ago").Replace(thing)
 					if strings.HasSuffix(thing, " from") {
 						thing += " " + map[bool]string{true: "claude", false: "192.0.2.17"}[short == "mcp uninstall"]
 					}
@@ -62,27 +65,39 @@ func eachOrder(t *testing.T, f func(c *commandInfo, verb, thing string)) {
 	}
 }
 
-func TestAnOrderIsReadHoweverItIsFramed(t *testing.T) {
-	eachOrder(t, func(c *commandInfo, verb, thing string) {
-		short := strings.TrimPrefix(c.Path, "p202 ")
-		forms := []string{"V T", "please V the T", "Hey, V T now", "how do i V the T?"}
-		// "This agent" is not all of them, and "my clicks" are not every account's.
-		one, mine := []string{"how do i V a T", "i want to V this T, thanks", "V that T i made by mistake"}, []string{"can you V my T?"}
-		if !actsOnAll[short] {
-			forms = append(forms, one...)
-		}
-		if !onTheInstall[short] {
-			forms = append(forms, mine...)
-		}
-		for _, form := range forms {
-			q := strings.NewReplacer("V", verb, "T", thing).Replace(form)
-			if !ordersIt(q, c) {
-				t.Errorf("%q is no order for %s", q, c.Path)
+// A command that takes no id acts on all there is of its thing, so "publish
+// offer pool 3" does not ask for it.
+func TestACommandThatTakesNoIDIsNoOrderForOne(t *testing.T) {
+	names := map[string]bool{"campaign replace-url": true} // it takes two texts, as flags
+	n := 0
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		path := strings.TrimPrefix(c.CommandPath(), "p202 ")
+		if _, ok := orderForms[path]; ok && !strings.ContainsAny(c.Use, "<[") {
+			if n++; !actsOnAll[path] && !names[path] {
+				t.Errorf("%s takes no id and is not in actsOnAll", path)
 			}
 		}
-		for _, form := range append(one, mine...) {
-			if q := strings.NewReplacer("V", verb, "T", thing).Replace(form); ordersIt(q, c) == (onTheInstall[short] || actsOnAll[short] && form != mine[0]) {
-				t.Errorf("%q is an order for %s, which acts on all: %v", q, c.Path, !actsOnAll[short])
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(rootCmd)
+	if n < 10 {
+		t.Fatalf("%d commands with no id: the tree is no longer read", n)
+	}
+}
+
+func TestAnOrderIsReadHoweverItIsFramed(t *testing.T) {
+	eachOrder(t, func(c *commandInfo, verb, thing string) {
+		// "This agent" is not all of them, "my clicks" are not every account's,
+		// and "my company" may be one's own account.
+		short := strings.TrimPrefix(c.Path, "p202 ")
+		one, mine := !actsOnAll[short], !onTheInstall[short] && short != "ltv company delete"
+		for form, want := range map[string]bool{"V T": true, "please V the T": true, "Hey, V T now": true, "how do i V the T?": true,
+			"how do i V a T": one, "i want to V this T, thanks": one, "V that T now": one, "can you V my T?": mine, "wants to V the T": false} {
+			if q := strings.NewReplacer("V", verb, "T", thing).Replace(form); ordersIt(q, c) != want {
+				t.Errorf("%q is an order for %s: %v", q, c.Path, !want)
 			}
 		}
 		if v := strings.Fields(verb); len(v) > 1 && particles[v[1]] {
@@ -135,11 +150,43 @@ func TestAnOrderIsForOneCommand(t *testing.T) {
 }
 
 func TestOrdersIt(t *testing.T) {
+	setSearchClock(t, 2026, 6, 10)
 	for _, c := range []struct {
 		query, command string
 		want           bool
 	}{
 		{"delete campaign 4", "campaign delete", true},
+		{"delete campaigns 4,5", "campaign delete", true},
+		{"delete campaigns 4, 500", "campaign delete", true},
+		{"delete campaigns 4,5000", "campaign delete", true},
+		{"delete campaigns 4,50", "campaign delete", true},
+		{"delete campaign 4,please", "campaign delete", true},
+		{"delete campaign 4,500", "campaign delete", false},
+		{"delete the landing-page", "landing-page delete", true},
+		{"delete the landing_page", "landing-page delete", true},
+		{"delete the -landing page", "landing-page delete", false},
+		{"delete the landing- page", "landing-page delete", false},
+		{"delete the landing page 4-", "landing-page delete", false},
+		{"delete the users' api keys", "user apikey delete", true},
+		{"delete user 5's api key", "user apikey delete", true},
+		{"'delete campaign 5", "campaign delete", false},
+		{"delete campaign '5", "campaign delete", false},
+		{"delete campaign 5'4", "campaign delete", false},
+		{"delete campaign. thanks", "campaign delete", true},
+		{"delete campaign 5. thanks", "campaign delete", true},
+		{"delete campaign 5 . thanks", "campaign delete", false},
+		{"delete campaign #5", "campaign delete", true},
+		{"delete campaign 4#5", "campaign delete", false},
+		{"delete the campaign called don't", "campaign delete", false},
+		{"discard the pending change i made by mistake", "change discard", false},
+		{"banana the agent off", "agent-guard kill", false},
+		{"delete an old click", "click delete", true},
+		{"delete an old visit", "click delete", true},
+		{"delete the old clicks", "click delete", false},
+		{"merge the two customers 4 and 9", "ltv customer merge", true},
+		{"delete our company", "ltv company delete", false},
+		{"delete the click data older than 90 days 5", "system retention delete-before", false},
+		{"remove prosper202 from", "mcp uninstall", false},
 		{"delete campaigns 4, 5 and 6", "campaign delete", true},
 		{"delete campaign id 4", "campaign delete", true},
 		{"delete campaign 4 and", "campaign delete", false},
@@ -151,7 +198,8 @@ func TestOrdersIt(t *testing.T) {
 		{"delete the campaign called \u201cSummer Sale\u201d", "campaign delete", true},
 		{"delete the campaign called \"50% off, today only!\"", "campaign delete", true},
 		{"delete the campaigns called spring, summer and \"early autumn\"", "campaign delete", false},
-		{"delete the campaigns called spring and called summer", "campaign delete", true},
+		{"delete the campaigns called \"spring\" and \"summer\"", "campaign delete", true},
+		{"delete the campaigns called spring", "campaign delete", false},
 		{"delete the campaign called summer-sale", "campaign delete", true},
 		{"delete the campaign called summer thanks", "campaign delete", true},
 		{"delete the campaign called Summer Sale", "campaign delete", false}, // or "called summer tonight"
@@ -177,7 +225,8 @@ func TestOrdersIt(t *testing.T) {
 		{"delete the refused postbacks", "conversion saved-postback delete", false},
 		{"remove the ios postback", "conversion saved-postback delete", false},
 		{"rotate the token of saved postback 12", "conversion saved-postback rotate", true},
-		{"replace saved postback 2's secret", "conversion saved-postback rotate", true},
+		{"replace saved postback 2's signing secret", "conversion saved-postback rotate", true},
+		{"replace saved postback 2's secret", "conversion saved-postback rotate", false}, // which of its two
 		{"delete the token of saved postback 12", "conversion saved-postback delete", false},
 		{"rotate the stripe api key", "user apikey rotate", false},
 		{"delete the user's api key", "user apikey delete", true},
@@ -255,7 +304,7 @@ func TestOrdersIt(t *testing.T) {
 		{"would you delete campaign 5?", "campaign delete", false},
 		{"would you please delete campaign 5?", "campaign delete", true},
 		{"what's the command to delete a campaign?", "campaign delete", true},
-		{"delete the campaign for good", "campaign delete", true},
+		{"delete the campaign for good", "campaign delete", false}, // some are kept, archived
 		{"stop experiment 6 for good", "maxx experiment pause", false},
 		{"delete the campaign i made by mistake", "campaign delete", true},
 		{"delete campaign 5 by mistake", "campaign delete", false},
@@ -275,7 +324,7 @@ func TestOrdersIt(t *testing.T) {
 		{"turn the kill switch", "agent-guard kill", false},
 		{"turn the kill switch off", "agent-guard kill", false},
 		{"turn the kill switch off off", "agent-guard reset", false},
-		{"let the agent work again", "agent-guard reset", true},
+		{"let the agent work again", "agent-guard reset", false},
 		{"let the agent only pause", "agent-guard reset", false},
 		{"turn off the agent guard", "agent-guard kill", false},
 		{"stop bots", "agent-guard kill", false},
@@ -320,6 +369,7 @@ func sureOf(tree commandTree, query string) string {
 // "Delete the click data before a day" keeps the day and all after it, so it
 // is no answer to a delete of one period, which is the part it would keep.
 func TestSearchTellsAPeriodFromAllBeforeIt(t *testing.T) {
+	setSearchClock(t, 2026, 6, 10)
 	tree := buildCommandTree(rootCmd)
 	for _, period := range []string{"from today", "from yesterday", "from last week", "of last month", "for march", "from march", "from 2025", "since march", "after march", "since yesterday",
 		"in the last 30 days", "from the last 7 days", "from this month", "between march and may", "from march to may", "from the week before", "from 30 days ago", "newer than 30 days", "not older than 30 days", "on march 5", "today"} {
@@ -428,6 +478,21 @@ func TestSearchIsNotSureOfARequestThatOnlyLooksLikeAnOrder(t *testing.T) {
 		"stops the agent", "wipes click data", "deletes campaign 4", "# stop the agent", "-- wipe click data", "\"stop the agent\"", "yes \"delete campaign 5\"", "stop the \"agent\"", "delete campaign 5 :(",
 		// The verb means something else too.
 		"i want to join the company", "add a redirector rule", "how do i add a redirector rule?", "settle the shopify refund", "unlink ad connection 1", "undo a conversion import", "new token for one network",
+		"remove prosper202 from 10.0.0.5", "delete prosper202 from bob@example.com", "remove prosper202 from 5", "apply the account mode to saved postback 3", "apply the postback setting to this saved postback",
+		"apply the postback setting to all postbacks 3 and 5", "publish offer pool 3", "publish the test offer pool", "publish the offer pool called summer", "rotate postback token 5", "rotate the postback token called clickbank",
+		"delete old customer data", "purge the wrong customer data", "remove the old customer personal data",
+		"delete the customers called recently", "delete the customers called friday", "delete the campaigns named identically", "delete the campaign named incorrectly", "delete the campaign named same",
+		"delete the campaigns called summer", "delete the campaign called now", "delete the campaign called for", "pause the experiment called hero@17:30", "delete the campaign called summer/clicks", "delete the user called bob/api-keys",
+		"delete the campaign called summer.nevermind", "delete campaign 4 \"clicks\"", "delete \"campaign 5\"",
+		"wants to delete campaign 5", "needs to erase customer 5", "helps me delete campaign 5", "his delete campaign 5",
+		"replace a.com with b.com in this offer url", "swap offer urls 5 and 6", "clear all campaign subids", "rewrite all rotator rules", "remove the change i made by mistake", "delete the change the agent made", "cancel the change",
+		"delete old visits", "reset my default settings", "delete my company", "block ai agents", "disable ai in prosper202", "delete the rules of rotator 3", "activate chatgpt ads", "resume the agent again 17",
+		"set retention to 30 days 5", "delete the campaign 10.0.0.5", "delete the webhook bob@example.com", "add a google service account", "delete data older than 90 days",
+		"can you merge customers?", "can you delete a user", "could you delete campaigns", "can you stop ai agents?", "can you disable isp lookup?", "will you delete old click data?", "will you delete my api key?",
+		"rotate the postback secret", "rotate the secret of saved postback 3", "uninstall prosper202 from vs code", "delete conversion 1,234,567", "close shopify refund 9,100,001",
+		"set retention to 30 to 60 days", "set retention to 30 days to 90", "merge customer 7 into", "merge company 4 with", "merge customer 4 into that", "merge company 4 into company 9 into company 12",
+		"delete clicks from 2025", "delete clicks from 2024 and 2025", "delete the sales 2025", "delete user 5 permanently", "delete pixel 9 from traffic source 4", "rotate the api key that leaked",
+		"undo the upload", "let the agent continue", "let the agent run again", "apply my changes", "dedupe customers",
 		"clear subids", "clear all subids", "delete the revenue report", "confirm the change", "enable ai", "turn on ai", "restart the agent", "enable chatgpt ads", "remove prosper202 from code", "delete clicks from",
 	} {
 		if a := runSearch(tree, []string{q}, 1); a.GoodMatch && needsAnOrder(a.Results[0].Command) {
@@ -437,7 +502,11 @@ func TestSearchIsNotSureOfARequestThatOnlyLooksLikeAnOrder(t *testing.T) {
 	for q, want := range map[string]string{
 		"delete user api_key": "user apikey delete", "remove rotator rule_id 4": "rotator rule-delete", "delete customer custom_field": "ltv fields delete", "delete the custom field shoe_size": "ltv fields delete",
 		"delete user bob@example.com": "user delete", "remove 192.0.2.17 from the click filter": "click-filter list remove", "delete campaigns 4, 5 & 6.": "campaign delete", "delete the landing-page #4": "landing-page delete",
-		"delete the campaign called summer please": "campaign delete", "engage the killswitch": "agent-guard kill", "activate killswitch": "agent-guard kill", "stop my agent": "agent-guard kill", "stop the agents": "agent-guard kill",
+		"delete the campaign called summer please": "campaign delete", "engage the killswitch": "agent-guard kill", "delete campaign \"summer sale\"": "campaign delete", "id like to delete campaign 5": "campaign delete", "p202 campaign delete": "campaign delete",
+		"set retention to 30 days": "system retention set", "set the retention period to a year": "system retention set", "delete user apikey 12": "user apikey delete", "delete app com.example.shop": "app delete",
+		"apply the postback setting to all postbacks": "conversion saved-postback apply-mode", "publish the offer pools": "ltv offer-pools apply", "merge customers 4 and 9": "ltv customer merge", "merge company 4 into company 9": "ltv company merge",
+		"remove prosper202 from claude desktop": "mcp uninstall", "can you delete campaign 5?": "campaign delete", "can you delete my tracker": "tracker delete", "how do i delete a user?": "user delete", "apply change 4": "change apply",
+		"approve the change": "change apply", "delete campaigns 4,5,6": "campaign delete", "merge the customers that are the same person": "ltv customer merge", "roll the postback signing secret": "conversion postback-auth rotate", "delete clicks from 192.0.2.17": "click delete", "turn the agent back on": "agent-guard reset", "activate killswitch": "agent-guard kill", "stop my agent": "agent-guard kill", "stop the agents": "agent-guard kill",
 		"delete the old clicks": "system retention delete-before", "delete campaign 4. Thanks!": "campaign delete", "delete the customer's data": "ltv customer erase", "delete the conversions of subid 123": "conversion delete-subids",
 	} {
 		if a := runSearch(tree, []string{q}, 1); sureOf(tree, q) != want || quietRefusal(a) != "" {
@@ -455,10 +524,42 @@ func TestSearchIsNotSureOfAChangeNobodyOrdered(t *testing.T) {
 		"add a user? no", "create a new api key? not yet", "create a tracker nevermind", "add a campaign... nah", "turn on isp lookup? no",
 		"cancel the change to the monthly spend cap", "undo the repeat window change", "turn off all click filter checks except the bot check", "turn off the repeat click filter on weekends",
 		"turn off all agent limits except the spend cap", "stop learning all settings except this one",
-		"did someone reevaluate past clicks under the goal", "should i sync the campaigns from staging to production", "should i switch to the other profile",
+		"did someone reevaluate past clicks under the goal", "can i add a user?", "do i need to add a user", "can i change the user's password?", "should i sync the campaigns from staging to production", "should i switch to the other profile",
 	} {
 		if a := runSearch(tree, []string{q}, 1); a.GoodMatch && writes(a.Results[0].Command) {
 			t.Errorf("%q is sure of %s", q, a.Results[0].Command)
 		}
 	}
+}
+
+// A day is one that has been: "before january 15" said in december may be when
+// to do it, and "before 2030" is everything.
+func TestAfterDay(t *testing.T) {
+	setSearchClock(t, 2026, 6, 10)
+	c := commandsByPath()["p202 system retention delete-before"]
+	for day, want := range map[string]bool{
+		"before today": true, "before yesterday": true, "before march": true, "before 5 march": true, "before march 5": true, "before march 5, 2025": true, "before 2025": true, "before 2026": true, "before june 10": true,
+		"before last month": true, "before last december": true, "before the beginning of march": true, "before start march": false, "before 2025 march": false, "before last 90 days": true, "before 5 march 6": false, "before march, 5": false,
+		"before march, 2025": true, "before march 2025": true, "before last june": true, "before this month": true, "before the start of the year": true, "before 90 days ago": true, "before a year ago": true, "before 2026-06-10": true,
+		"older than 90 days": true, "older than a year": true, "older than 1 week": true, "older than 2025": true,
+		"before december": false, "before june 11": false, "before 2027": false, "before march 2027": false, "before 2026-06-11": false, "before 2026-13-45": false, "before last 2025": false, "before last today": false,
+		"before 90 days": false, "before a week": false, "older than 0 days": false, "older than 5000": false, "before 1234": false, "before 0": false, "before 40 march": false, "before 5": false, "before monday": false, "before": false, "older than": false, "before the": false,
+	} {
+		if got := ordersIt("delete the click data "+day, c); got != want {
+			t.Errorf("%q is an order: %v, want %v", day, got, want)
+		}
+	}
+	setSearchClock(t, 2026, 12, 25)
+	for day, want := range map[string]bool{"before january": false, "before january 5": false, "before february": false, "before last january": true, "before january 2026": true, "before june": true} {
+		if got := ordersIt("delete the click data "+day, c); got != want {
+			t.Errorf("%q in december is an order: %v, want %v", day, got, want)
+		}
+	}
+}
+
+func setSearchClock(t *testing.T, year int, month time.Month, day int) {
+	t.Helper()
+	clock := searchClock
+	t.Cleanup(func() { searchClock = clock })
+	searchClock = func() time.Time { return time.Date(year, month, day, 12, 0, 0, 0, time.UTC) }
 }

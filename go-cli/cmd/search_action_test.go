@@ -788,7 +788,7 @@ func TestSearchActionRules(t *testing.T) {
 }
 
 // A command's own name finds that command, and a word that names things of
-// several commands is no sure answer for one of them.
+// several commands is not taken for the name of one of them.
 func TestSearchKnowsACommandByItsOwnName(t *testing.T) {
 	tree := buildCommandTree(rootCmd)
 	asked := 0

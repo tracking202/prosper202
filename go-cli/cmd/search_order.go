@@ -2,8 +2,11 @@ package cmd
 
 import (
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 )
 
@@ -37,7 +40,8 @@ type orderForm struct{ verbs, things, extras string }
 // the thing, an id for one of them, or "that i made" asks for less than they do.
 var actsOnAll = map[string]bool{"agent-guard kill": true, "agent-guard reset": true, "system isp-lookup disable": true,
 	"system retention delete-before": true, "system retention set": true, "conversion reset-subids": true, "rotator set-rules": true,
-	"maxx experiment set-sections": true}
+	"maxx experiment set-sections": true, "conversion postback-auth rotate": true, "conversion saved-postback apply-mode": true,
+	"ltv offer-pools apply": true, "mcp uninstall": true}
 
 // onTheInstall are those of them that act for every account. "My clicks" are
 // one account's.
@@ -50,56 +54,55 @@ const (
 	rotateOrder = "rotate|roll|regenerate|renew|replace|cycle|swap"
 	mergeOrder  = "merge|combine|unify|consolidate"
 
-	agentThing = "agent|ai agent|ai|ai assistant|assistant|all agent|all ai agent|agent change+|ai agent change+|ai change+|agent write+|all agent write+"
-	aiApps     = "claude|claude desktop|claude code|cursor|codex|vs code|ai app"
+	agentThing = "agent|ai agent|ai assistant|assistant|all agent|all ai agent|agent change+|ai agent change+|ai change+|agent write+|all agent write+"
+	aiApps     = "claude|claude desktop|claude code|cursor|codex|ai app"
 )
 
 // orderForms are the orders each command that takes away or replaces answers.
 var orderForms = map[string][]orderForm{
-	"ad-campaign activate": {{"resume|activate|reactivate|unpause|turn back on|switch back on", chatgptAds, ""}},
+	"ad-campaign activate": {{"resume|reactivate|unpause|turn back on|switch back on", chatgptAds, ""}},
 	"ad-campaign pause":    {{pauseOrder, chatgptAds, ""}},
 	"ad-connection delete": {{deleteOrder + "|disconnect", adConnection, ""}},
 	"ad-connection update": {{"replace|update|change|swap|rotate", "ad connection key|ad connection api key|chatgpt ad key|chatgpt ad api key|openai key|" +
 		"openai api key|advertiser api key|openai ad connection key|key of ad connection|api key of ad connection", ""}},
 	"aff-network delete": {{deleteOrder, "category|campaign category|affiliate network|aff network", ""}},
 	"agent-guard kill": {
-		{pauseOrder + "|kill|block|shut down", agentThing, ""},
+		{pauseOrder + "|kill|shut down", agentThing, ""},
 		{"turn on|switch on|enable|activate|engage|hit|press|pull|flip on", "kill switch|killswitch|agent kill switch|ai agent kill switch|emergency stop|agent emergency stop", ""},
 	},
 	"agent-guard reset": {
 		{"resume|unpause|unfreeze|unblock|reactivate|turn back on|switch back on", agentThing, "again"},
-		{"let", "agent work again|ai agent work again|ai work again|agent run again|ai agent run again|agent continue|ai agent continue", ""},
 		{"lift|release|disable|deactivate|reset|clear|cancel|remove|turn off|switch off", "kill switch|killswitch|emergency stop", ""},
 	},
 	"app delete":          {{deleteOrder + "|unregister", "app|mobile app|ios app|android app|app registration|registered app", ""}},
 	"app encoding delete": {{deleteOrder, "encoding|skan encoding|app encoding|encoding from app|encoding of app", ""}},
 	"app integrity credential set": {{"set|add|upload|save|rotate|replace|update", "service account|play integrity service account|play integrity credential|app integrity credential|integrity credential|" +
-		"google service account|service account key|play integrity service account key|google service account key", ""}},
+		"play integrity service account key", ""}},
 	"app integrity credential clear": {{deleteOrder + "|clear", "service account|play integrity service account|play integrity credential|app integrity credential|integrity credential|app credential", ""}},
 	"app rotate-token":               {{rotateOrder, "app's token|token of app|token for app|app token of app|app token for app", ""}},
 	"attribution export delete":      {{deleteOrder, "attribution export", ""}},
 	"attribution model delete":       {{deleteOrder, "attribution model", ""}},
 	"campaign delete":                {{deleteOrder, "campaign", ""}},
-	"campaign replace-url": {{"replace|rewrite|swap|change|update|edit", "campaign url in bulk|offer url in bulk|url of all campaign|url on all campaign|url in all campaign|url across campaign|offer url+", ""}, {"replace|swap", "# with # in offer url|# with # in all offer url|# with # in every offer url|# for # in all offer url|# for # in every offer url|" +
-		"# with # in all campaign url|# with # in every campaign url", ""}, {"undo|revert", "url change|bulk url change|url replacement|url rewrite", ""}},
-	"change apply":                    {{"apply|approve|accept", stagedChange, ""}},
-	"change discard":                  {{"discard|reject|cancel|delete|remove|trash|throw away|throw out|get rid of", stagedChange, ""}},
+	"campaign replace-url": {{"replace|rewrite|swap|change|update|edit", "campaign url in bulk|offer url in bulk|url of all campaign|url on all campaign|url in all campaign|url across campaign|offer url+", ""}, {"replace", "# with # in offer url+|# with # in all offer url+|# with # in every offer url|" +
+		"# with # in all campaign url+|# with # in every campaign url", ""}, {"undo|revert", "url change|bulk url change|url replacement|url rewrite", ""}},
+	"change apply":                    {{"apply|approve|accept", "change #|" + stagedChange, ""}, {"approve|accept", "change", ""}},
+	"change discard":                  {{"discard|reject", "change", ""}, {"discard|reject|cancel|delete|remove|trash|throw away|throw out|get rid of", stagedChange, ""}},
 	"click delete":                    {{deleteOrder, "click|test click|test visit|visit|test click+ of campaign|test click+ from campaign|click+ of campaign|click+ from campaign|click+ for campaign|click+ from ip|click+ from address|click+ from ip address|click+ from today|click+ from yesterday|test click+ from today|test click+ from yesterday|click+ from", ""}},
 	"click-filter list remove":        {{deleteOrder, "click filter entry|filter entry|address list entry|address from click filter|ip from click filter|ip address from click filter|address from address list|ip from address list|ip address from address list|# from click filter|# from click filter list|ip from click filter list|address from click filter list|entry from address list|entry from click filter", ""}},
 	"config remove-profile":           {{deleteOrder, "config profile|cli profile|named profile|connection profile", ""}},
-	"config unset-default":            {{deleteOrder + "|unset|clear|reset", "config default|default value|cli default|default setting", ""}},
+	"config unset-default":            {{deleteOrder + "|unset|clear", "config default|default value|cli default|default setting", ""}},
 	"config untag-profile":            {{"untag", "profile|config profile|cli profile", ""}, {deleteOrder, "tag from profile|tag from config profile|tag of profile|profile tag", ""}},
 	"conversion delete":               {{deleteOrder, "conversion|sale", ""}},
-	"conversion delete-subids":        {{deleteOrder, "subid|conversion+ of subid|conversion+ for subid|conversion+ by subid|conversion+ of list of subid|list of subid", ""}},
-	"conversion postback-auth rotate": {{rotateOrder, "postback token|postback secret|postback signing secret|postback authentication token|postback auth token", ""}},
+	"conversion delete-subids":        {{deleteOrder, "subid|conversion+ of subid|conversion+ for subid|conversion+ by subid|conversion+ of list of subid", ""}},
+	"conversion postback-auth rotate": {{rotateOrder, "postback token|postback signing secret|postback authentication token|postback auth token", ""}},
 	"conversion reset-subids": {{"reset", "subid+", ""}, {"reset|clear", "campaign's subid+|campaign subid+ of category|campaign subid+ for category|campaign subid+ in category|subid+ of campaign|subid+ of category|" +
-		"subid+ for campaign|subid+ for category|conversion+ of campaign|conversion+ of category|conversion+ for campaign|conversion+ for category|conversion+ on campaign|every conversion of campaign|every conversion on campaign|every conversion of category", "all"}},
-	"conversion saved-postback apply-mode": {{"apply", "postback setting to all postback|postback setting to saved postback|account mode to saved postback|account mode to all saved postback|" +
-		"postback mode to all saved postback|mode to all saved postback|postback setting to all saved postback", ""}},
+		"subid+ for campaign|subid+ for category|conversion+ of campaign|conversion+ of category|conversion+ for campaign|conversion+ for category|conversion+ on campaign|every conversion of campaign|every conversion on campaign|every conversion of category", ""}},
+	"conversion saved-postback apply-mode": {{"apply", "postback setting to all postback+|postback setting to saved postback+|postback setting to all saved postback+|" +
+		"account mode to saved postback+|account mode to all saved postback+|postback mode to all saved postback+|mode to all saved postback+", ""}},
 	"conversion saved-postback delete": {{deleteOrder, "saved postback|conversion saved postback", ""}},
-	"conversion saved-postback rotate": {{rotateOrder, "saved postback's token|saved postback's secret|saved postback's signing secret|token of saved postback|secret of saved postback|signing secret of saved postback|token for saved postback|token on saved postback|secret on saved postback|signing secret on saved postback", ""}},
+	"conversion saved-postback rotate": {{rotateOrder, "saved postback's token|saved postback's signing secret|token of saved postback|signing secret of saved postback|token for saved postback|token on saved postback|signing secret on saved postback", ""}},
 	"conversion shopify-refunds close": {{"close", "shopify refund|listed shopify refund", ""}},
-	"conversion undo-upload":           {{"undo|revert|reverse|roll back|take back|" + deleteOrder, "revenue upload|revenue upload batch|revenue report upload|uploaded revenue report", ""}, {"undo|revert|reverse|roll back|take back", "upload|upload batch|revenue report", ""}},
+	"conversion undo-upload":           {{"undo|revert|reverse|roll back|take back|" + deleteOrder, "revenue upload|revenue upload batch|revenue report upload|uploaded revenue report", ""}, {"undo|revert|reverse|roll back|take back", "revenue report", ""}},
 	"destination delete":               {{deleteOrder, "destination|conversion destination|ga4 destination|google ad destination|meta destination|tiktok destination|linkedin destination|chatgpt ad destination|microsoft ad destination|microsoft advertising destination", ""}},
 	"destination geo-bids":             {{"write|push|send|apply", geoBids + "|" + "geo bid to google ad|geo bid to google|geo bid change to google ad|geo bid change to google|geo bid change to google ad campaign|geo bid to google ad campaign", ""}},
 	"forecast-event delete":            {{deleteOrder, "forecast event", ""}},
@@ -109,8 +112,8 @@ var orderForms = map[string][]orderForm{
 	"ltv company delete":               {{deleteOrder, "company|ltv company", ""}},
 	"ltv company merge":                {{mergeOrder, "company", "two|both|duplicate|into|with|together|company|that|are|the|same"}},
 	"ltv customer alias remove":        {{deleteOrder, "alias|customer's alias|ltv customer alias|customer's identifier|alias from customer|identifier from customer|alias of customer", ""}},
-	"ltv customer erase":               {{deleteOrder + "|anonymize", "customer|ltv customer|customer's data|customer's personal data|customer record|personal data! of customer|data! of customer", ""}},
-	"ltv customer merge":               {{mergeOrder + "|dedupe", "customer|customer record", "two|both|duplicate|into|with|together|customer|that|are|the|same|person"}},
+	"ltv customer erase":               {{deleteOrder + "|anonymize", "customer|ltv customer|customer's data!|customer's personal data!|customer record|personal data! of customer|data! of customer", ""}},
+	"ltv customer merge":               {{mergeOrder, "customer|customer record", "two|both|duplicate|into|with|together|customer|that|are|the|same|person"}},
 	"ltv fields delete":                {{deleteOrder, "custom field|ltv field|customer field|customer custom field", ""}},
 	"ltv integrations delete":          {{deleteOrder + "|disconnect", "integration|ltv integration|integration record|stripe integration|paddle integration", ""}},
 	"ltv offer-pools apply":            {{"publish|apply", "offer pool|offer pool policy", ""}},
@@ -130,21 +133,21 @@ var orderForms = map[string][]orderForm{
 	"mcp uninstall": {{"uninstall|remove|delete|disconnect|take out", "mcp|mcp server|mcp connector|" +
 		"prosper202 from|prosper202 mcp server from|mcp server from|prosper202 connector from", aiApps}},
 	"ppc-account delete":          {{deleteOrder, "traffic source account|ppc account", ""}},
-	"ppc-account pixel delete":    {{deleteOrder, "traffic source's pixel|traffic source account's pixel|ppc account's pixel|pixel from traffic source account|pixel from ppc account|pixel from traffic source", ""}},
+	"ppc-account pixel delete":    {{deleteOrder, "traffic source account's pixel|ppc account's pixel|pixel from traffic source account|pixel from ppc account", ""}},
 	"ppc-network delete":          {{deleteOrder, "traffic source|ppc network", ""}},
 	"ppc-network variable delete": {{deleteOrder, "custom variable|ppc network variable|traffic source's variable|traffic source's custom variable|variable from traffic source|custom variable from traffic source", ""}},
 	"review-plan delete":          {{deleteOrder, "review plan", ""}},
 	"rotator delete":              {{deleteOrder, "rotator|redirector", ""}},
 	"rotator rule-delete":         {{deleteOrder, "rotator's rule|redirector's rule|routing rule|rule from rotator|rule from redirector|rule of rotator|rule of redirector|routing rule from rotator|routing rule from redirector", ""}},
-	"rotator set-rules":           {{"set|replace|reorder|rewrite", "rotator's rule+|redirector's rule+|rule+ of rotator|rule+ of redirector|rule+ on rotator|rule+ on redirector|rule+ for rotator|rule+ for redirector", "all"}},
+	"rotator set-rules":           {{"set|replace|reorder|rewrite", "rotator's rule+|redirector's rule+|rule+ of rotator|rule+ of redirector|rule+ on rotator|rule+ on redirector|rule+ for rotator|rule+ for redirector", ""}},
 	"spend sync disable":          {{offOrder, "spend sync|hourly spend sync|hourly spend pull|spend pull|cost sync", ""}},
 	"system isp-lookup disable":   {{offOrder, "isp lookup|system isp lookup|carrier lookup|isp and carrier lookup", ""}},
 	// It deletes what is from before a day and keeps the day, so "the click data
 	// from today" is what it leaves.
 	"system retention delete-before": {{deleteOrder, "old click data|old click+|all old click+|all old click data|click data before @|click data from before @|click data older than @|" +
 		"old click data before @|old click data from before @|old click data older than @|click+ before @|click+ from before @|click+ older than @|old click+ before @|old click+ from before @|old click+ older than @|" +
-		"all click data before @|all click data from before @|all click data older than @|all click+ before @|all click+ from before @|all click+ older than @|data older than @", ""}},
-	"system retention set":                {{"set|change|edit|update", "retention|data retention|click retention|click data retention|retention setting|retention period", "to|day|month|year"}},
+		"all click data before @|all click data from before @|all click data older than @|all click+ before @|all click+ from before @|all click+ older than @", ""}},
+	"system retention set":                {{"set|change|edit|update", "retention|data retention|click retention|click data retention|retention setting|retention period", "to|to a|day|month|year"}},
 	"system traffic-source-owners repair": {{"repair|fix", "traffic source owner|owner of traffic source", ""}},
 	"system traffic-source-owners split":  {{"split", "traffic source owner|shared traffic source", ""}},
 	"text-ad delete":                      {{deleteOrder, "text ad", ""}},
@@ -159,8 +162,8 @@ var orderForms = map[string][]orderForm{
 const (
 	chatgptAds   = "chatgpt campaign|chatgpt ad|chatgpt ad campaign|chatgpt ad group|openai campaign|openai ad|openai ad campaign|openai ad group"
 	adConnection = "ad connection|chatgpt ad connection|openai ad connection|chatgpt connection|openai connection"
-	stagedChange = "staged change|staged edit|staged write|pending change|pending edit|proposed change|proposal|change|change from agent|change proposed by agent|" +
-		"change the agent proposed|change the agent made|change the agent is waiting on|pending change from agent|pending change proposed by agent|" +
+	stagedChange = "staged change|staged edit|staged write|pending change|pending edit|proposed change|proposal|change proposed by agent|" +
+		"change the agent proposed|change the agent is waiting on|pending change from agent|pending change proposed by agent|" +
 		"change the assistant proposed|change the assistant is waiting on|pending change proposed by assistant"
 	geoBids    = "geo bid|geo bid change"
 	experiment = "experiment|maxx experiment|maxx test"
@@ -172,20 +175,19 @@ var (
 	// openings come before the verb. After those that ask how, or ask search
 	// to, a question mark changes nothing.
 	openings = tokenLists("please|pls|kindly|hey|hi|hello|ok|okay|yes|now|just|also|so|go ahead and|let's|time to|help me|help me to|" +
-		"i want to|i wanna|i need to|i have to|i would like to|i'd like to|we want to|we need to|we have to|i want you to|i need you to|want to|need to|,")
+		"i want to|i wanna|i need to|i have to|i would like to|i'd like to|we want to|we need to|we have to|i want you to|i need you to|want to|need to|id like to|lets|,")
 	closingsOfAll  = tokenLists(politeClosings)
-	askingOpenings = tokenLists("how do i|how do you|how do we|how to|how can i|how can we|can you|could you|would you please|will you|" +
+	askingTheTool  = tokenLists("can you|could you|would you please")
+	definite       = wordSet("the my our this that these those")
+	askingOpenings = tokenLists("how do i|how do you|how do we|how to|how can i|how can we|" +
 		"where do i|where can i|what is the command to|what's the command to|which command do i use to|what command do i use to")
 	closings = tokenLists(politeClosings + "|for me|from my account|in my account|" +
-		// which one: "the key that leaked"
-		"that leaked|that was leaked|i leaked|i made|i created|i added|i made by mistake|i created by mistake|i added by mistake|" +
+		// which one
+		"i made|i created|i added|i made by mistake|i created by mistake|i added by mistake|" +
 		"i made by accident|i created by accident|i added by accident|i made yesterday|i created yesterday|i added yesterday|" +
 		"i no longer need|i no longer use|i no longer run|we no longer need|we no longer use|we no longer run|" +
 		"that is losing money|that's losing money|" +
 		"that is burning money|that's burning money|that loses money")
-	// forGood closes an order to delete. "Stop it for good" is more than a
-	// pause.
-	forGood  = tokenLists("permanently|completely|for good")
 	articles = wordSet("the a an my our this that these those")
 	// articlesOfAll may stand before what a command acts on all of.
 	articlesOfAll = wordSet("the my our")
@@ -234,6 +236,21 @@ func tokenLists(spec string) [][]string {
 	return out
 }
 
+// openingWords are the words of an opening that are no plural.
+var openingWords = sync.OnceValue(func() map[string]bool {
+	out := map[string]bool{}
+	for _, list := range [][][]string{openings, askingOpenings} {
+		for _, phrase := range list {
+			for _, w := range phrase {
+				if len(w) > 1 && w != "ye" && w != "pl" && w != "let" && w != "id" { // yes, pls, lets, and "sub ids"
+					out[w] = true
+				}
+			}
+		}
+	}
+	return out
+})
+
 func startsWith(tokens, words []string) bool {
 	if len(tokens) < len(words) {
 		return false
@@ -251,7 +268,7 @@ func afterAny(tokens []string, i int, phrases [][]string) []int {
 	out := []int{i}
 	for n := 0; n < len(out); n++ {
 		for _, p := range phrases {
-			if startsWith(tokens[out[n]:], p) && !containsInt(out, out[n]+len(p)) {
+			if startsWith(tokens[out[n]:], p) && !slices.Contains(out, out[n]+len(p)) {
 				out = append(out, out[n]+len(p))
 			}
 		}
@@ -259,26 +276,19 @@ func afterAny(tokens []string, i int, phrases [][]string) []int {
 	return out
 }
 
-func containsInt(list []int, n int) bool {
-	for _, v := range list {
-		if v == n {
-			return true
-		}
-	}
-	return false
-}
-
-// Ids that are no number, each for the commands whose things have such an id.
+// Ids that are no number, for the commands whose things have such an id.
 // Anywhere else "user 5/apikeys/9" and "campaign 9.wait" would read as one.
 var (
-	anyID     = regexp.MustCompile(`[\pL\pN][\pL\pN._%+-]*@[\pL\pN-]+(?:\.[\pL\pN-]+)+|\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+	emailID   = regexp.MustCompile(`[\pL\pN][\pL\pN._%+-]*@[\pL\pN-]+(?:\.[\pL\pN-]+)+`)
+	addressID = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
 	dottedID  = regexp.MustCompile(`\b\pL[\pL\pN_-]*(?:\.\pL[\pL\pN_-]*)+`)
 	snakeID   = regexp.MustCompile(`\b\pL[\pL\pN]*(?:_[\pL\pN]+)+`)
 	chatgptID = regexp.MustCompile(`\b(?:cmpn|adgrp|ad)_[\pL\pN]*\d[\pL\pN]*\b`)
-	dayID     = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}\b`)
 
-	idsOf = map[string]*regexp.Regexp{"ad-campaign activate": chatgptID, "ad-campaign pause": chatgptID, "app delete": dottedID, "app rotate-token": dottedID, "app encoding delete": dottedID, "campaign replace-url": dottedID,
-		"click-filter list remove": dottedID, "ltv customer alias remove": dottedID, "maxx site revoke": dottedID, "ltv fields delete": snakeID, "system retention delete-before": dayID}
+	idsOf = map[string]*regexp.Regexp{"ad-campaign activate": chatgptID, "ad-campaign pause": chatgptID, "app delete": dottedID, "app rotate-token": dottedID,
+		"app encoding delete": dottedID, "campaign replace-url": dottedID, "click delete": addressID, "click-filter list remove": addressID, "ltv customer alias remove": emailID,
+		"ltv customer erase": emailID, "ltv fields delete": snakeID, "maxx site revoke": dottedID, "user delete": emailID, "user apikey delete": emailID, "user apikey rotate": emailID,
+		"user role remove": emailID}
 )
 
 // onlyPlainSigns reports whether every sign in the text is one search reads: a
@@ -297,8 +307,10 @@ func onlyPlainSigns(text string) bool {
 		before, after := at(i-1), at(i+1)
 		ok := unicode.IsLetter(r) || unicode.IsDigit(r)
 		switch r {
-		case ' ', '\t', ',', '&':
+		case ' ', '\t', '&':
 			ok = true
+		case ',': // "1,234" may be one id or two
+			ok = !unicode.IsDigit(before) || !unicode.IsDigit(after) || !unicode.IsDigit(at(i+2)) || !unicode.IsDigit(at(i+3)) || unicode.IsDigit(at(i+4))
 		case '-', '_':
 			ok = unicode.IsLetter(before) && unicode.IsLetter(after)
 		case '\'', '\u2019':
@@ -325,27 +337,37 @@ type order struct {
 }
 
 // calledName is a name a thing is known by: in quotes, or one word as written.
-var calledName = regexp.MustCompile(`(?i)\b(?:called|named)\s+(?:"[^"]*[\pL\pN][^"]*"|\x{201c}[^\x{201d}]*[\pL\pN][^\x{201d}]*\x{201d}|'[^']*[\pL\pN][^']*'|([\pL\pN]+(?:[-._@/:][\pL\pN]+)*))`)
+var calledName = regexp.MustCompile(`(?i)(?:\b(?:called|named)\s+)?(?:"[^"]*[\pL\pN][^"]*"|\x{201c}[^\x{201d}]*[\pL\pN][^\x{201d}]*\x{201d})|` +
+	`\b(?:called|named)\s+(?:'[^']*[\pL\pN][^']*'|([\pL\pN]+(?:[-_][\pL\pN]+)*))`)
 
-// numberAfterName may be part of the name: "called summer 4".
-var numberAfterName = regexp.MustCompile(`\bid 0\s+#?\d`)
+var (
+	// numberByName may be part of the name, or have it for a part: "called
+	// summer 4", `campaign 4 "clicks"`.
+	numberByName = regexp.MustCompile(`\bid 0\s+#?\d|\d\s+id 0`)
+	// severalCalled may have been phoned: "the customers called weekly".
+	severalCalled = regexp.MustCompile(`(?i)[\pL\pN]s\s+(?:called|named)\s+[\pL\pN]`)
+)
 
 // namesAsIDs puts an id for each name, since both say which one. A name
-// without quotes is one word: nothing tells where it ends in "called summer
-// sale" and "called summer tonight". It reports false when there is no name,
-// or when what stands for one is none ("named anything but summer").
+// without quotes is one word for one thing: nothing tells where it ends in
+// "called summer sale" and "called summer tonight". It reports false when there
+// is no name, or when what stands for one is none ("named anything but
+// summer").
 func namesAsIDs(query string) (string, bool) {
 	names := calledName.FindAllStringSubmatch(query, -1)
 	for _, m := range names {
 		words := searchTokens(m[1])
+		if severalCalled.MatchString(query) {
+			return "", false
+		}
 		for i, t := range words {
-			if searchStopwordSet[t] || beforeAnOrder[t] || negates(words, i) || notInANameWords[t] {
+			if searchStopwordSet[t] || beforeAnOrder[t] || negates(words, i) || notInANameWords[t] || strings.HasSuffix(t, "ly") {
 				return "", false
 			}
 		}
 	}
 	text := calledName.ReplaceAllString(query, "id 0")
-	return text, len(names) > 0 && !numberAfterName.MatchString(text)
+	return text, len(names) > 0 && !numberByName.MatchString(text)
 }
 
 // ordersIt reports whether the request is one order for the command, every
@@ -360,15 +382,13 @@ func ordersIt(query string, c *commandInfo) bool {
 
 func isOrderFor(query string, c *commandInfo) bool {
 	path := strings.TrimPrefix(c.Path, "p202 ")
-	text := query
-	if !onTheInstall[path] {
-		text = anyID.ReplaceAllString(text, "0")
-	}
-	if ids := idsOf[path]; ids != nil && isOrderText(ids.ReplaceAllString(text, "0"), path) {
+	if ids := idsOf[path]; ids != nil && isOrderText(ids.ReplaceAllString(query, "0"), path) {
 		return true
 	}
-	return isOrderText(text, path)
+	return isOrderText(datesInWords(query), path)
 }
+
+var yearOfMany = regexp.MustCompile(`(?i)\pLs\s+(?:199|20\d)\d\s*$`)
 
 func isOrderText(text, path string) bool {
 	text = strings.TrimRight(strings.TrimSpace(text), "!")
@@ -380,15 +400,29 @@ func isOrderText(text, path string) bool {
 	if actsOnAll[path] {
 		o.closings = closingsOfAll
 	}
-	if deletes("p202 " + path) {
-		o.closings = append(append([][]string{}, o.closings...), forGood...)
+	for w := range openingWords() {
+		if o.plural[w] { // "wants to delete it" tells
+			return false
+		}
+	}
+	if yearOfMany.MatchString(said) {
+		return false // "delete conversions 2025"
+	}
+	if path == "rotator rule-delete" && o.plural["rule"] {
+		return false // all of them are set-rules' to change
+	}
+	if strings.HasPrefix(path, "change ") {
+		o.closings = closingsOfAll // one "i made" is no proposal
 	}
 	starts := map[int]bool{} // whether the words before asked how, or asked search to
 	for _, i := range afterAny(o.words, 0, openings) {
 		starts[i] = false
-		for _, p := range askingOpenings {
-			if startsWith(o.words[i:], p) {
-				for _, j := range afterAny(o.words, i+len(p), openings) {
+		for n, p := range append(append([][]string{}, askingOpenings...), askingTheTool...) {
+			if !startsWith(o.words[i:], p) {
+				continue
+			}
+			for _, j := range afterAny(o.words, i+len(p), openings) {
+				if n < len(askingOpenings) || saysWhichOne(o.words[j:]) {
 					starts[j] = true
 				}
 			}
@@ -405,6 +439,12 @@ func isOrderText(text, path string) bool {
 		}
 	}
 	return false
+}
+
+// saysWhichOne reports whether a request is about certain things. "Can you
+// delete a user?" asks what search can do.
+func saysWhichOne(tokens []string) bool {
+	return slices.ContainsFunc(tokens, func(t string) bool { return definite[t] || isNumber(t) })
 }
 
 // pluralWords are the words said in the plural, as searchTokens gives them.
@@ -425,7 +465,7 @@ func pluralWords(query string) map[string]bool {
 }
 
 func (o order) closes(i int) bool {
-	return containsInt(afterAny(o.words, i, o.closings), len(o.words))
+	return slices.Contains(afterAny(o.words, i, o.closings), len(o.words))
 }
 
 // reads reports whether the request, from i on, is what the form says.
@@ -450,7 +490,7 @@ func (o order) reads(f formWords, i int) bool {
 func (o order) readsThing(i int, things, extras [][]string, particles []string) bool {
 	for saysWhich := false; i < len(o.words); i++ {
 		for _, thing := range things {
-			if saysWhich && allOfIt(thing[0]) { // "the wrong data of customer 7"
+			if saysWhich && wantsAllOfIt(thing) { // "the wrong data of customer 7"
 				continue
 			}
 			if end := o.afterThing(i, thing); end >= 0 && o.readsRest(end, thing, extras, particles) {
@@ -458,7 +498,7 @@ func (o order) readsThing(i int, things, extras [][]string, particles []string) 
 			}
 		}
 		switch t := o.words[i]; {
-		case t == "old" && o.path == "click delete" && o.plural["click"]:
+		case t == "old" && o.path == "click delete" && (o.plural["click"] || o.plural["visit"]):
 			return false // "my old clicks" may be all before a day
 		case t == "duplicate" && (o.path == "ltv customer erase" || o.path == "ltv company delete"):
 			return false // that is a merge
@@ -484,11 +524,19 @@ func (o order) isArticle(w string) bool {
 		return w == "the"
 	case actsOnAll[o.path]:
 		return articlesOfAll[w]
+	case o.path == "ltv company delete" && (w == "my" || w == "our"):
+		return false // that may be their own account
 	}
 	return articles[w]
 }
 
 func allOfIt(w string) bool { return strings.HasSuffix(w, "+") || strings.HasSuffix(w, "!") }
+
+// wantsAllOfIt reports whether a thing is all there is of something: "old" and
+// "test" before it make it less.
+func wantsAllOfIt(thing []string) bool {
+	return allOfIt(thing[0]) || strings.HasSuffix(thing[len(thing)-1], "!")
+}
 
 // afterExtra is where the longest extra at i ends, i when there is none.
 func afterExtra(tokens []string, i int, extras [][]string) int {
@@ -504,7 +552,7 @@ func afterExtra(tokens []string, i int, extras [][]string) int {
 // mayHaveIDs reports whether ids may follow a thing: those of a command that
 // acts on all there is can only say of what ("the rules of rotator 3").
 func (o order) mayHaveIDs(thing []string) bool {
-	if endsInADay(thing) {
+	if last := thing[len(thing)-1]; last == "@" || allOfIt(last) {
 		return false
 	}
 	if !actsOnAll[o.path] {
@@ -522,59 +570,112 @@ func endsInADay(thing []string) bool { return thing[len(thing)-1] == "@" }
 
 var (
 	daySpans = wordSet("day week month year")
-	months   = wordSet("january february march april may june july august september october november december")
+	months   = strings.Fields("january february march april may june july august september october november december")
+
+	// searchClock is the time a day is compared with.
+	searchClock = time.Now
+	isoDate     = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}\b`)
 )
+
+// datesInWords says a date as "march 5 2026", and leaves one that is no date.
+func datesInWords(text string) string {
+	return isoDate.ReplaceAllStringFunc(text, func(date string) string {
+		day, err := time.Parse(time.DateOnly, date)
+		if err != nil {
+			return date
+		}
+		return strings.ToLower(day.Format("January 2 2006"))
+	})
+}
 
 // afterDay is where a day in the past ends, -1 when none stands at i: "today",
 // "last week", "90 days ago", "march 5, 2026", "the start of this month". No
-// weekday and no end of a month is one: "before Friday" may be when to do it.
-func afterDay(tokens []string, i int) int {
+// weekday, no end of a month and no day to come is one: "before Friday" may be
+// when to do it. After "older than" a span needs no "ago".
+func afterDay(tokens []string, i int, older bool) int {
 	word := func(j int) string {
 		if j < len(tokens) {
 			return tokens[j]
 		}
 		return ""
 	}
-	numberAt := func(j int) bool { return word(j) != "" && isNumber(word(j)) }
-	articlesFrom := func(j int) int {
-		for articles[word(j)] {
-			j++
+	number := func(j int) int {
+		n, err := strconv.Atoi(word(j))
+		if err != nil {
+			return 0
 		}
-		return j
+		return n
 	}
-	i = articlesFrom(i)
+	aSpan := false // "a year"
+	skipArticles := func() {
+		for ; articles[word(i)]; i++ {
+			aSpan = word(i) == "a"
+		}
+	}
+	skipArticles()
 	if (word(i) == "start" || word(i) == "beginning") && word(i+1) == "of" {
-		i = articlesFrom(i + 2)
-	}
-	if word(i) == "last" {
-		i++
-		if !daySpans[word(i)] && !months[word(i)] && (!numberAt(i) || !daySpans[word(i+1)]) {
-			return -1
-		}
-	}
-	if numberAt(i) && months[word(i+1)] { // "5 march"
-		i++
-	}
-	switch {
-	case word(i) == "today", word(i) == "yesterday":
-		return i + 1
-	case months[word(i)]:
-		for i++; numberAt(i) || word(i) == clauseBreak && numberAt(i+1); i++ { // "5, 2026"
-		}
-		return i
-	case numberAt(i) && daySpans[word(i+1)]:
 		i += 2
-	case daySpans[word(i)]:
+		skipArticles()
+	}
+	last := word(i) == "last"
+	if last {
 		i++
-	case numberAt(i) && (len(word(i)) == 4 || word(i) == "0"): // a year, or a date, which reads as one id
+	}
+	now := searchClock()
+	switch n := number(i); {
+	case !last && (word(i) == "today" || word(i) == "yesterday"):
+		return i + 1
+	case n > 0 && daySpans[word(i+1)]:
+		if i += 2; word(i) == "ago" {
+			return i + 1
+		}
+		if older || last {
+			return i
+		}
+	case daySpans[word(i)]:
+		if i++; word(i) == "ago" {
+			return i + 1
+		}
+		if older || !aSpan {
+			return i
+		}
+	case !last && n >= 1990 && n <= now.Year() && !slices.Contains(months, word(i+1)):
 		return i + 1
 	default:
-		return -1
-	}
-	if word(i) == "ago" {
+		day := 1
+		if n > 31 {
+			return -1
+		}
+		if n > 0 { // "5 march"
+			day = n
+			i++
+		}
+		month := slices.Index(months, word(i)) + 1
+		if month == 0 {
+			return -1
+		}
 		i++
+		if d := number(i); n == 0 && d > 0 && d <= 31 {
+			day = d
+			i++
+		}
+		year := now.Year()
+		if word(i) == clauseBreak && number(i+1) >= 1990 {
+			i++
+		}
+		if y := number(i); y >= 1990 {
+			year = y
+			i++
+		} else if last {
+			return i
+		} else if next := time.Date(year+1, time.Month(month), day, 0, 0, 0, 0, now.Location()); next.Sub(now) < 90*24*time.Hour {
+			return -1 // "before january" said in december
+		}
+		if time.Date(year, time.Month(month), day, 0, 0, 0, 0, now.Location()).Before(now) {
+			return i
+		}
 	}
-	return i
+	return -1
 }
 
 // afterThing is where a thing read from i ends, -1 when it does not stand
@@ -590,7 +691,7 @@ func (o order) afterThing(i int, thing []string) int {
 			i = ids
 			continue
 		case w == "@":
-			return afterDay(o.words, i)
+			return afterDay(o.words, i, thing[n-1] == "than")
 		case w == "s":
 			if ids < len(o.words) && o.words[ids] == "s" {
 				i = ids + 1
@@ -633,30 +734,36 @@ func afterIDs(tokens []string, i int) int {
 	}
 }
 
+// unfinished are the extras an order cannot end with: "merge customer 7 into".
+var unfinished = wordSet("to into with that are the")
+
 // readsRest reports whether what follows a thing is ids, extras and a closing.
 // One that ends in "from" says nothing without them.
 func (o order) readsRest(i int, thing []string, extras [][]string, particles []string) bool {
-	start, ids := i, o.mayHaveIDs(thing)
+	start, from := i, thing[len(thing)-1] == "from"
+	ids := o.mayHaveIDs(thing) && (!from || len(extras) == 0) // "from claude", or "from 192.0.2.17"
+	if from && ids && (i >= len(o.words) || o.words[i] != "0") {
+		return false // "clicks from 2025"
+	}
+	last := ""
 	for {
 		if ids {
 			i = afterIDs(o.words, i)
 		}
 		if len(particles) > 0 && startsWith(o.words[i:], particles) {
-			if i == start {
-				start += len(particles)
-			}
 			particles, i = nil, i+len(particles)
 			continue
 		}
 		end := afterExtra(o.words, i, extras)
-		if end == i {
+		if end == i || slices.Contains(o.words[start:i], o.words[i]) {
 			break
 		}
-		if i = end; i < len(o.words) && isNumber(o.words[i]) {
-			i++
+		last = o.words[end-1]
+		if i = end; i < len(o.words) && isNumber(o.words[i]) && !daySpans[last] && last != "again" { // "to 30 days", "into company 9"
+			i, last = i+1, ""
 		}
 	}
-	if len(particles) > 0 || i == start && thing[len(thing)-1] == "from" {
+	if len(particles) > 0 || i == start && from || unfinished[last] {
 		return false
 	}
 	return o.closes(i)
@@ -665,4 +772,4 @@ func (o order) readsRest(i int, thing []string, extras [][]string, particles []s
 // notInANameWords are no name after "called".
 var notInANameWords = wordSet("when whenever once after before until unless while whether because except besides beside other than only later soon next last " +
 	"tonight tomorrow today yesterday pending failed was maybe every each any all both either none nothing anything everything something whatever whichever " +
-	"anyone everyone another else rest some above below earlier previously wrongly back twice off out here there again")
+	"anyone everyone another else rest some like same recently nevermind monday tuesday wednesday thursday friday saturday sunday above below earlier previously wrongly back twice off out here there again")

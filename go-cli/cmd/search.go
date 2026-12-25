@@ -531,8 +531,8 @@ func saidByNoCommand(tree commandTree, shorts map[string]string, words []string)
 // putCommandNamedFirst moves first the command whose own name the query is
 // ("click conversions"), and reports whether there is one.
 func putCommandNamedFirst(tree commandTree, ranked *[]tableScore, query string) bool {
-	raw := strings.Join(strings.Fields(strings.ToLower(query)), " ")
-	name, found := strings.Join(searchTokens(query), " "), -1
+	raw := strings.TrimPrefix(strings.Join(strings.Fields(strings.ToLower(query)), " "), "p202 ")
+	name, found := strings.Join(searchTokens(raw), " "), -1
 	for i := range tree.Commands {
 		c := &tree.Commands[i]
 		path := strings.TrimPrefix(c.Path, "p202 ")

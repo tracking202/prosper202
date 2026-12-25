@@ -680,7 +680,7 @@ func (r statedRequest) leavesOut(path string) bool {
 	case r.opens == actionStop && r.verb != "reset": // "reset my password"
 		return true
 	case !writes(path): // "rotate the token and send it" is not to read it
-		return replaceVerbs[r.verb]
+		return replaceVerbs[r.verb] || r.asksOrTells && changes(r.verb) // "can i set it"
 	}
 	for _, w := range strings.Fields(r.not) { // "keep the ai out, don't let it change bids"
 		if changes(w) {
@@ -693,6 +693,9 @@ func (r statedRequest) leavesOut(path string) bool {
 // asksOrTells reports whether a request asks about something, or says how it
 // is, and so asks for no change: "who rotated the key", "the key got revoked".
 func asksOrTells(tokens []string) bool {
+	if len(tokens) > 1 && asksLeave[tokens[0]] && (tokens[1] == "i" || tokens[1] == "we") {
+		return true
+	}
 	if len(tokens) == 0 || changes(firstVerb(tokens)) {
 		return false
 	}
@@ -724,11 +727,13 @@ func firstVerb(tokens []string) string {
 	return ""
 }
 
-var replaceVerbs = wordSet("rotate regenerate renew replace swap merge combine")
+var replaceVerbs = wordSet("rotate roll cycle regenerate renew replace swap merge combine apply approve resume reactivate")
 
 var (
 	asksFirst = wordSet("who whose when why what which where did does do is are was were has have had should must show list see view display " +
 		"check leave")
+	// asksLeave opens a question with "i": "can i add a user".
+	asksLeave    = wordSet("can could do should may must")
 	tellsHowItIs = wordSet("was were been got must")
 )
 
