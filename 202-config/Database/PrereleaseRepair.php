@@ -52,7 +52,7 @@ final class PrereleaseRepair
     public const string REPLAY_FROM = '1.9.80';
 
     /** The untagged versions a build can have stamped; the last is the code's. */
-    public const array STAMPED = ['1.9.81', '1.9.82', '1.9.83'];
+    public const array STAMPED = ['1.9.81', '1.9.82', '1.9.83', '1.9.84'];
 
     /** What the step does besides making tables, and which form of it. */
     public const array DATA_STEPS = [

@@ -112,7 +112,7 @@ final class PrivacySwitchesUpgradeIntegrationTest extends TestCase
         self::assertNotSame(2, proc_close($proc), "the runner could not set up: $err");
         self::assertSame('RETURNED true', trim($out), $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
-        self::assertSame('1.9.83', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.84', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
         self::assertSame(self::$installed, self::columns(), 'the upgraded table is the installed one');
     }
 

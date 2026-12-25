@@ -2288,8 +2288,8 @@ class UPGRADE
                     . $code . ', and its missing changes are made on the next run.');
                 $laddered = false;
             }
-            if ($laddered === true && !$newer && PROSPER202::prosper202_version() === '1.9.83'
-                && PROSPER202::php_version() === '1.9.83') {
+            if ($laddered === true && !$newer && PROSPER202::prosper202_version() === '1.9.84'
+                && PROSPER202::php_version() === '1.9.84') {
                 $laddered = \Prosper202\PaymentNotification\Shopify\SettlementSchema::repair(
                     DB::getInstance()->getConnection()
                 );
@@ -6510,7 +6510,7 @@ class UPGRADE
                 \Prosper202\Database\Tables\MiscTables::agentJournal(),
             ]) && $switches_ok;
             if ($step_ok) {
-                if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {
+                if (_upgrade_query("UPDATE 202_version SET version='1.9.83' WHERE version='1.9.82'") !== false) {
                     $prosper202_version = '1.9.83';
                 } else {
                     _upgrade_note('failed to persist version 1.9.83; leaving version at 1.9.82 so the next run retries.');
@@ -6521,10 +6521,19 @@ class UPGRADE
             }
         }
 
-        //This will enable p202 to downgrade to this version if installed over a newer version
-        if (version_compare((string) $prosper202_version, '1.9.83', '>')) {
+        if ($prosper202_version == '1.9.83') {
+            // Reconcile all 1.9.84 tables here before recording the new version.
+            if (_upgrade_query("UPDATE 202_version SET version='1.9.84'") !== false) {
+                $prosper202_version = '1.9.84';
+            } else {
+                _upgrade_note('failed to persist version 1.9.84; leaving version at 1.9.83 so the next run retries.');
+            }
+        }
 
-            $prosper202_version = '1.9.83';
+        //This will enable p202 to downgrade to this version if installed over a newer version
+        if (version_compare((string) $prosper202_version, '1.9.84', '>')) {
+
+            $prosper202_version = '1.9.84';
             $sql = "UPDATE 202_version SET version='" . $prosper202_version . "'";
             $result = _upgrade_query($sql);
         }

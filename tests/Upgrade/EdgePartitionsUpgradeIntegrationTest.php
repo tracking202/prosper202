@@ -240,7 +240,7 @@ final class EdgePartitionsUpgradeIntegrationTest extends TestCase
         self::assertSame('RETURNED true', $out, $err);
         $stored = self::$db->query('SELECT version FROM 202_version');
         self::assertInstanceOf(\mysqli_result::class, $stored);
-        self::assertSame('1.9.83', (string) $stored->fetch_row()[0]);
+        self::assertSame('1.9.84', (string) $stored->fetch_row()[0]);
 
         return $err;
     }

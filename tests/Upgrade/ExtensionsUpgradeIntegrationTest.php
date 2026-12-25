@@ -64,7 +64,7 @@ final class ExtensionsUpgradeIntegrationTest extends TestCase
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
             self::assertStringNotContainsString('Prosper202 upgrade', $err, "pass $pass: a rung that converged logs nothing");
-            self::assertSame('1.9.83', self::storedVersion(), "pass $pass");
+            self::assertSame('1.9.84', self::storedVersion(), "pass $pass");
             self::assertSame($fresh, array_map(self::shape(...), $tables), "pass $pass: the tables are the installed ones");
         }
         $kept = self::$db->query('SELECT extension_id FROM 202_ltv_webhooks WHERE user_id = 9873');

@@ -1,0 +1,1 @@
+-- Changed: The database upgrade now advances 1.9.83 installations to 1.9.84 and keeps same-version repairs available.
