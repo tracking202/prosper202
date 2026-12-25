@@ -573,6 +573,25 @@ final class GeoConfidenceIntegrationTest extends TestCase
     }
 
     /**
+     * How much sales vary from day to day is read from whole days. The
+     * clicks' own region is no part of a country's day, whatever names the
+     * query gives its columns.
+     */
+    public function testACountrysDayIsOneDayHoweverManyRegionsItsClicksCameFrom(): void
+    {
+        $now = time() + 60 * 86400;
+        $until = (string) (self::$seededAt + 43199);
+        $oneDay = $this->geo(['time_from' => (string) (self::$seededAt - 43200), 'time_to' => $until], self::SAME_NAME, $now);
+        self::assertTrue($oneDay['judged']);
+        self::assertSame(0, $oneDay['model']['dispersion_blocks'], 'one day has nothing to vary from');
+        self::assertSame(1.0, $oneDay['model']['dispersion']);
+
+        $twoDays = $this->geo(['time_from' => (string) (self::$seededAt - 129600), 'time_to' => $until], self::SAME_NAME, $now);
+        self::assertTrue($twoDays['judged']);
+        self::assertSame(2, $twoDays['model']['dispersion_blocks']);
+    }
+
+    /**
      * Break-even under CPA is the average sale value, so income that cannot be
      * verified in the account's currency sets no break-even target: the
      * account's own cost per sale is the target instead.
