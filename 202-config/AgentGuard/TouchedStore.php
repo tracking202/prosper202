@@ -106,11 +106,19 @@ final class TouchedStore
      */
     public function letRun(int $userId, int $killedAt, string $path, ?string $campaign, int $now): void
     {
-        $this->move($userId, $killedAt, $path, $campaign, [self::PENDING, self::PAUSED, self::NOT_PAUSED], 'status = ?, next_try_at = NULL, detail = ?, updated_at = ?', 'ssi', [
-            self::CANCELLED,
-            'A person turned it on after the kill switch went on, so it is left running.',
-            $now,
+        $object = self::objectOf('direct', $path, '', '', $campaign);
+        if ($object === null) {
+            return;
+        }
+        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES
+            . ' SET status = ?, next_try_at = NULL, detail = ?, updated_at = ?'
+            . ' WHERE user_id = ? AND killed_at = ? AND platform = ? AND connection_id = ? AND level = ? AND object_id = ? AND status IN (?, ?, ?)');
+        $this->conn->bind($stmt, 'ssiiisisssss', [
+            self::CANCELLED, 'A person turned it on after the kill switch went on, so it is left running.', $now,
+            $userId, $killedAt, $object['platform'], $object['connection_id'], $object['level'], self::fitted($object['object_id']),
+            self::PENDING, self::PAUSED, self::NOT_PAUSED,
         ]);
+        $this->conn->executeUpdate($stmt);
     }
 
     /**
@@ -121,30 +129,19 @@ final class TouchedStore
      */
     public function pauseAgain(int $userId, int $killedAt, string $path, ?string $campaign, int $nowMs): void
     {
-        $now = intdiv($nowMs, 1000);
-        $this->move($userId, $killedAt, $path, $campaign, [self::PENDING, self::PAUSED], 'status = ?, next_try_at = ?, detail = NULL, changed_ms = GREATEST(changed_ms + 1, ?), updated_at = ?', 'siii', [
-            self::PENDING,
-            $now,
-            $nowMs,
-            $now,
-        ]);
-    }
-
-    /**
-     * @param list<string> $from the statuses it is moved from
-     * @param list<string|int> $values
-     */
-    private function move(int $userId, int $killedAt, string $path, ?string $campaign, array $from, string $set, string $types, array $values): void
-    {
         $object = self::objectOf('direct', $path, '', '', $campaign);
         if ($object === null) {
             return;
         }
-        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES . ' SET ' . $set
-            . ' WHERE user_id = ? AND killed_at = ? AND platform = ? AND connection_id = ? AND level = ? AND object_id = ?'
-            . ' AND status IN (' . implode(', ', array_fill(0, count($from), '?')) . ')');
-        $this->conn->bind($stmt, $types . 'iisiss' . str_repeat('s', count($from)), [...$values, $userId, $killedAt,
-            $object['platform'], $object['connection_id'], $object['level'], self::fitted($object['object_id']), ...$from]);
+        $now = intdiv($nowMs, 1000);
+        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES
+            . ' SET status = ?, next_try_at = ?, detail = NULL, changed_ms = GREATEST(changed_ms + 1, ?), updated_at = ?'
+            . ' WHERE user_id = ? AND killed_at = ? AND platform = ? AND connection_id = ? AND level = ? AND object_id = ? AND status IN (?, ?)');
+        $this->conn->bind($stmt, 'siiiiisissss', [
+            self::PENDING, $now, $nowMs, $now,
+            $userId, $killedAt, $object['platform'], $object['connection_id'], $object['level'], self::fitted($object['object_id']),
+            self::PENDING, self::PAUSED,
+        ]);
         $this->conn->executeUpdate($stmt);
     }
 
