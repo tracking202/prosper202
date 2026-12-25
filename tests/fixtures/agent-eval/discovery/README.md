@@ -136,7 +136,8 @@ Not seen, so these still pass:
   changes the result and is no filter (`--limit 1`);
 - whether `--time-from` and `--time-to` are the days asked for;
 - one value given for two `<names>` in two commands;
-- what is piped to a command;
+- what is piped to a command, and what a `$variable` or a stand-in is, where its
+  name does not say;
 - what a file given to a flag holds, one flag given under two names, and a
   value or a requirement the CLI checks and its help does not state.
 

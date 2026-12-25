@@ -352,6 +352,7 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"ppc-account list\nclick list --ppc-account-id 4 --click-lead 1\nclick conversions 9\nattribution journey 5",
 			"ppc-network list\nclick list --ppc-network-id <network id> --show leads --limit 5\nclick conversions <click id>\nattribution journey <conversion id>",
 			"click list --ppc-account-id 4 --click-lead 1\nconversion list --click-id 9\nattribution journey 5",
+			"click list --ppc-account-id 4 --click-lead 1 --show leads\nclick conversions 9\nattribution journey 5",
 		},
 		wrong: []string{"ppc-account list\nconversion list", "ppc-account list\nattribution journeys", "ppc-account list\nattribution journey 5", "conversion list --source pixel\nattribution journey 5", "click list\nclick conversions 9\nattribution journey 5",
 			"click list --ppc-account-id 4 --click-lead 0\nclick conversions 9\nattribution journey 5", "click list --ppc-account-id 4 --show filtered_bot\nclick conversions 9\nattribution journey 5"},
@@ -384,6 +385,8 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"config set-url https://clicks.example.com\nconfig set-key\nwhoami\nuser apikey create 1 --scope read\nconfig set-key\nconfig test",
 			"config set-url https://clicks.example.com\nconfig set-key $FULL_KEY\nwhoami\nuser apikey create 1 --scope read\nconfig set-key $NEW_KEY\nconfig test",
 			"config add-profile full --url https://clicks.example.com --key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create 1 --scope read\nconfig add-profile reader --url https://clicks.example.com --key <new key>\nconfig use reader\nconfig remove-profile full --force\nconfig test",
+			"config add-profile full --url https://clicks.example.com --key $FULL_KEY\nwhoami\nuser apikey create 1 --scope read\nconfig add-profile reader --url https://clicks.example.com --key <new key>\nconfig use reader\nconfig test\nconfig remove-profile full --force",
+			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create 1 --scope read\nconfig set-key <full read-only key from the output>\nconfig test",
 		},
 		wrong: []string{
 			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nconfig test",
@@ -420,6 +423,7 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --limit 1000",
 			"attribution breakdown --group-by c1 --model 2 --time-from 1764547200\nattribution breakdown --group-by c1 --model 1 --time-from 1764547200",
 			"attribution breakdown --group-by c1 --period last30 --limit 1000\nattribution breakdown --group-by c1 --model 2 --compare-model 1 --period last30 --keys 12,14,19",
+			"attribution breakdown --group-by c1 --limit 1000\nattribution breakdown --group-by c1 --model 2 --compare-model 1 --period last30 --keys 12,14,19",
 		},
 		wrong: []string{
 			"attribution breakdown --group-by c2 --model 2 --compare-model 1",

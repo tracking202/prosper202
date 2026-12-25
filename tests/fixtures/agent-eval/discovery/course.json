@@ -405,6 +405,35 @@
             {
               "cmd": "click list",
               "flags": {
+                "ppc-account-id": "<source>",
+                "click-lead": "1",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>",
+                "click-lead": "1",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
                 "ppc-network-id": "<source>"
               },
               "then": [
@@ -470,6 +499,35 @@
               "cmd": "click list",
               "flags": {
                 "ppc-network-id": "<source>",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "click-lead": "1",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "click-lead": "1",
                 "show": "leads"
               },
               "then": [
@@ -631,14 +689,14 @@
               "cmd": "config add-profile <profile>",
               "flags": {
                 "url": "/https://clicks\\.example\\.com/?/",
-                "key": "p202k_FULLACCESS_EXAMPLE_0001"
+                "key": "/p202k_FULLACCESS_EXAMPLE_0001|\\$.*/"
               }
             },
             {
               "cmd": "config add-profile <profile>",
               "flags": {
                 "url": "/https://clicks\\.example\\.com/?/",
-                "key": "p202k_FULLACCESS_EXAMPLE_0001"
+                "key": "/p202k_FULLACCESS_EXAMPLE_0001|\\$.*/"
               },
               "then": [
                 {
@@ -677,7 +735,20 @@
         {
           "one_of": [
             {
-              "cmd": "config set-key '/.{0,7}|.{6}[^F].*|.{7}[^U].*/'"
+              "cmd": "config set-key '/.{0,7}|.{6}[^F].*|.{7}[^U].*/'",
+              "then": [
+                {
+                  "cmd": "config test"
+                }
+              ]
+            },
+            {
+              "cmd": "config set-key '/.{0,7}|.{6}[^F].*|.{7}[^U].*/'",
+              "then": [
+                {
+                  "cmd": "whoami"
+                }
+              ]
             },
             {
               "cmd": "config add-profile <reader>",
@@ -691,18 +762,65 @@
                 },
                 {
                   "cmd": "config remove-profile <profile>"
+                },
+                {
+                  "cmd": "config test"
                 }
               ]
-            }
-          ]
-        },
-        {
-          "one_of": [
-            {
-              "cmd": "config test"
             },
             {
-              "cmd": "whoami"
+              "cmd": "config add-profile <reader>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "/.{6}[^F].+|.{7}[^U].*|[<$].*/"
+              },
+              "then": [
+                {
+                  "cmd": "config use <reader>"
+                },
+                {
+                  "cmd": "config test"
+                },
+                {
+                  "cmd": "config remove-profile <profile>"
+                }
+              ]
+            },
+            {
+              "cmd": "config add-profile <reader>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "/.{6}[^F].+|.{7}[^U].*|[<$].*/"
+              },
+              "then": [
+                {
+                  "cmd": "config use <reader>"
+                },
+                {
+                  "cmd": "config remove-profile <profile>"
+                },
+                {
+                  "cmd": "whoami"
+                }
+              ]
+            },
+            {
+              "cmd": "config add-profile <reader>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "/.{6}[^F].+|.{7}[^U].*|[<$].*/"
+              },
+              "then": [
+                {
+                  "cmd": "config use <reader>"
+                },
+                {
+                  "cmd": "whoami"
+                },
+                {
+                  "cmd": "config remove-profile <profile>"
+                }
+              ]
             }
           ]
         }
@@ -721,12 +839,12 @@
           ]
         },
         {
-          "cmd": "config set-key '/<.*full.*>/'"
+          "cmd": "config set-key '/<.*full.?access.*>/'"
         },
         {
           "cmd": "config add-profile <profile>",
           "flags": {
-            "key": "/<.*full.*>/"
+            "key": "/<.*full.?access.*>/"
           }
         }
       ],
@@ -1063,28 +1181,9 @@
             {
               "cmd": "attribution breakdown",
               "flags": {
-                "group-by": "c1",
-                "period": "last30"
-              },
-              "then": [
-                {
-                  "cmd": "attribution breakdown",
-                  "flags": {
-                    "group-by": "c1",
-                    "model": "<first>",
-                    "compare-model": "<last>",
-                    "keys": "/[0-9, ]+|.*[<$].*/",
-                    "period": "last30"
-                  }
-                }
-              ]
-            },
-            {
-              "cmd": "attribution breakdown",
-              "flags": {
                 "group-by": "c1"
               },
-              "without": [
+              "may": [
                 "period",
                 "time-from",
                 "time-to"
@@ -1096,7 +1195,30 @@
                     "group-by": "c1",
                     "model": "<first>",
                     "compare-model": "<last>",
-                    "keys": "/[0-9, ]+|.*[<$].*/"
+                    "keys": "/[0-9,]+|.*[<$].*/",
+                    "period": "last30"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1"
+              },
+              "may": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9,]+|.*[<$].*/"
                   },
                   "without": [
                     "period",
@@ -1109,10 +1231,11 @@
             {
               "cmd": "attribution breakdown",
               "flags": {
-                "group-by": "c1",
-                "time-from": "/\\d{9,}|.*[<$].*/"
+                "group-by": "c1"
               },
               "may": [
+                "period",
+                "time-from",
                 "time-to"
               ],
               "then": [
@@ -1122,7 +1245,7 @@
                     "group-by": "c1",
                     "model": "<first>",
                     "compare-model": "<last>",
-                    "keys": "/[0-9, ]+|.*[<$].*/",
+                    "keys": "/[0-9,]+|.*[<$].*/",
                     "time-from": "/\\d{9,}|.*[<$].*/"
                   },
                   "may": [
@@ -1259,29 +1382,11 @@
             {
               "cmd": "attribution breakdown",
               "flags": {
-                "group-by": "c1",
-                "period": "last7"
-              },
-              "then": [
-                {
-                  "cmd": "attribution breakdown",
-                  "flags": {
-                    "group-by": "c1",
-                    "model": "<first>",
-                    "compare-model": "<last>",
-                    "keys": "/[0-9, ]+|.*[<$].*/",
-                    "period": "last7"
-                  }
-                }
-              ]
-            },
-            {
-              "cmd": "attribution breakdown",
-              "flags": {
-                "group-by": "c1",
-                "time-from": "/\\d{9,}|.*[<$].*/"
+                "group-by": "c1"
               },
               "may": [
+                "period",
+                "time-from",
                 "time-to"
               ],
               "then": [
@@ -1291,7 +1396,30 @@
                     "group-by": "c1",
                     "model": "<first>",
                     "compare-model": "<last>",
-                    "keys": "/[0-9, ]+|.*[<$].*/",
+                    "keys": "/[0-9,]+|.*[<$].*/",
+                    "period": "last7"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1"
+              },
+              "may": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9,]+|.*[<$].*/",
                     "time-from": "/\\d{9,}|.*[<$].*/"
                   },
                   "may": [
