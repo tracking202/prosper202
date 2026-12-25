@@ -762,11 +762,12 @@ final class DestinationsPageIntegrationTest extends TestCase
     {
         $id = $this->connected();
         $now = time();
+        $killedAt = $now - 5;
         self::q('INSERT INTO 202_agent_guard (user_id, enabled, applies_to, policy, killed, killed_at, killed_by, pauses_due, updated_at, updated_by) VALUES (' . self::USER
-            . ", 0, 'ai_connections', '{}', 1, $now - 5, 'x', 2, $now, 'x')");
+            . ", 0, 'ai_connections', '{}', 1, $killedAt, 'x', 2, $now, 'x')");
         foreach (['cmpn_101', 'cmpn_102'] as $campaign) {
             self::q('INSERT INTO 202_agent_guard_pauses (user_id, killed_at, platform, connection_id, level, object_id, changed_ms, status, next_try_at, updated_at) VALUES (' . self::USER
-                . ", $now, 'chatgpt_ads', $id, 'campaigns', '$campaign', 1, 'pending', $now, $now)");
+                . ", $killedAt, 'chatgpt_ads', $id, 'campaigns', '$campaign', 1, 'pending', $now, $now)");
         }
         $turn = static fn (string $to, string $campaign): string => self::page(['ad_campaigns' => (string) $id],
             ['action' => 'ad_campaign_' . $to, 'connection_id' => (string) $id, 'level' => 'campaigns', 'object_id' => $campaign]);

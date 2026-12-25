@@ -239,6 +239,14 @@ func upstreamReason(apiErr *APIError) string {
 	return reason
 }
 
+// AgentLimitsBusy reports whether the server put the write off, sending
+// nothing, because the AI agent limits' lock was held (details.reason,
+// AgentGuardGate::BUSY). Any command that turns something on can get it.
+func AgentLimitsBusy(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == 409 && upstreamReason(apiErr) == "agent_limits_busy"
+}
+
 // Hinted is implemented by errors that carry their own recovery hint.
 type Hinted interface {
 	HintText() string
@@ -345,6 +353,8 @@ func HintFor(err error) string {
 		// wrong state, an actual duplicate -- and "update it
 		// instead of creating" is wrong advice for all but the last. Match
 		// the specific causes first; the duplicate stays the fallback.
+		case AgentLimitsBusy(err):
+			return "Nothing was sent. The AI agent limits were pausing something, or checking another change, for longer than this waited: run the same command again in a minute. `p202 agent-guard show` says whether the kill switch is on."
 		case apiErr.Status == 409 && DeletedConversionID(err) > 0:
 			return "The click's ledger keeps a deleted conversion's key, so the same conversion is never recorded again; nothing was written. `p202 click conversions <click_id>` shows the deleted row. A different sale needs its own --transaction-id."
 		case apiErr.Status == 409 && strings.Contains(strings.ToLower(apiErr.Message), "still in flight"):

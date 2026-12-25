@@ -230,7 +230,7 @@ final class AgentGuardController
         $budgets = isset($amounts['budgets']) || isset($amounts['paused_budgets'])
             ? ['budgets' => $amounts['budgets'] ?? [], 'paused_budgets' => $amounts['paused_budgets'] ?? []]
             : null;
-        $res = $this->gate->decide($this->userId, $guard, $call, $nowMs, $budgets, null, $amounts['bids'] ?? null);
+        $res = $this->gate->decide($this->userId, $guard, $call, $nowMs, $budgets, null, $amounts['bids'] ?? null, in_array($tool, Policy::PAUSE_TOOLS, true) ? true : null);
         // Switched off, the limits hold nobody, unless the kill switch is on; else only an allow in enforce mode may run.
         $mayRun = (!$guard['enabled'] && !$guard['killed']) || ($res['mode'] === 'enforce' && $res['decision'] === 'allow');
         $runs = $willRun && $mayRun;

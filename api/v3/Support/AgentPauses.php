@@ -116,7 +116,7 @@ final class AgentPauses
                 $next = time() + min(3600, 60 * 2 ** min($tries - 1, 6));
                 $detail = 'Not paused yet, and tried again by the cron job: ' . $detail;
             }
-            $this->touched->settle($userId, (int) $row['pause_id'], $status, $next, $detail, time());
+            $this->touched->tried($userId, (int) $row['pause_id'], (int) $row['changed_ms'], $status, $next, $detail, time());
 
             return true;
         } finally {

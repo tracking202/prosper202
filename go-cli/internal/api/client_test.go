@@ -552,6 +552,22 @@ func TestHintFor(t *testing.T) {
 // A field the server does not write, or a read-only one that differs, is
 // refused by name (Controller::validatePayload, PayloadKeys): the hint says
 // nothing was written and how to drop it, rather than "fix the field".
+// AgentGuardGate::BUSY: nothing was sent, whichever command it was.
+func TestHintForAWriteTheAgentLimitsPutOff(t *testing.T) {
+	busy := parseAPIError(409, []byte(`{"error":true,"message":"… is busy with this account just now, so this was not turned on. Try it again in a minute.","status":409,"code":"conflict","details":{"reason":"agent_limits_busy"}}`))
+	if h := HintFor(busy); !AgentLimitsBusy(busy) || !strings.Contains(h, "Nothing was sent.") || !strings.Contains(h, "run the same command again in a minute") {
+		t.Errorf("hint = %q", h)
+	}
+	for _, other := range []string{
+		`{"message":"refused","status":409,"details":{"reason":"refused"}}`,
+		`{"message":"Already exists","status":409}`,
+	} {
+		if err := parseAPIError(409, []byte(other)); AgentLimitsBusy(err) || strings.Contains(HintFor(err), "Nothing was sent.") {
+			t.Errorf("%s: hint = %q", other, HintFor(err))
+		}
+	}
+}
+
 func TestHintForAFieldTheServerRefuses(t *testing.T) {
 	for _, msg := range []string{
 		"is not a field of campaigns (accepted: aff_campaign_name)",

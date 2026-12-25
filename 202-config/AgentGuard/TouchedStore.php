@@ -67,7 +67,7 @@ final class TouchedStore
     public static function objectOf(string $source, string $path, string $tool, string $kind, ?string $campaign, ?string $args = null, mixed $rule = null): ?array
     {
         if ($source === 'check') {
-            if (in_array($kind, self::HARMLESS, true) || $tool === Policy::SETUP_TOOL) {
+            if (in_array($kind, self::HARMLESS, true) || $tool === Policy::SETUP_TOOL || in_array($tool, Policy::PAUSE_TOOLS, true)) {
                 return null;
             }
             // Asked before a call to another platform's own tool, whose name may say which (google_ads.set_budget).
@@ -99,41 +99,53 @@ final class TouchedStore
     }
 
     /**
-     * A person turned on what the write at $path names, with the kill switch
-     * on: the list does not pause it any more.
+     * A person turned on what the write at $path names, with the switch that
+     * went on at $killedAt on: that one does not pause it any more.
      *
      * @param ?string $campaign what it is, where the path does not say (RouteTool::objectOf())
      */
-    public function letRun(int $userId, string $path, ?string $campaign, int $now): void
+    public function letRun(int $userId, int $killedAt, string $path, ?string $campaign, int $now): void
     {
-        $this->move($userId, null, $path, $campaign, self::PENDING, self::CANCELLED, 'A person turned it on after the kill switch went on, so it is left running.', null, $now);
+        $this->move($userId, $killedAt, $path, $campaign, [self::PENDING, self::PAUSED, self::NOT_PAUSED], 'status = ?, next_try_at = NULL, detail = ?, updated_at = ?', 'ssi', [
+            self::CANCELLED,
+            'A person turned it on after the kill switch went on, so it is left running.',
+            $now,
+        ]);
     }
 
-    /** The write at $path was under way when the switch went on, and turned on what was paused meanwhile: it is due again. */
-    public function pauseAgain(int $userId, int $killedAt, string $path, ?string $campaign, int $now): void
+    /**
+     * The write at $path was under way when the switch went on, and turned
+     * its thing on: it is due again when it was paused meanwhile. A pause
+     * still under way may have come first, so tried() does not write that
+     * one down: it goes by changed_ms.
+     */
+    public function pauseAgain(int $userId, int $killedAt, string $path, ?string $campaign, int $nowMs): void
     {
-        $this->move($userId, $killedAt, $path, $campaign, self::PAUSED, self::PENDING, null, $now, $now);
+        $now = intdiv($nowMs, 1000);
+        $this->move($userId, $killedAt, $path, $campaign, [self::PENDING, self::PAUSED], 'status = ?, next_try_at = ?, detail = NULL, changed_ms = GREATEST(changed_ms + 1, ?), updated_at = ?', 'siii', [
+            self::PENDING,
+            $now,
+            $nowMs,
+            $now,
+        ]);
     }
 
-    /** @param ?int $killedAt the one list it is moved in, or null for every one */
-    private function move(int $userId, ?int $killedAt, string $path, ?string $campaign, string $from, string $to, ?string $detail, ?int $nextTryAt, int $now): void
+    /**
+     * @param list<string> $from the statuses it is moved from
+     * @param list<string|int> $values
+     */
+    private function move(int $userId, int $killedAt, string $path, ?string $campaign, array $from, string $set, string $types, array $values): void
     {
         $object = self::objectOf('direct', $path, '', '', $campaign);
         if ($object === null) {
             return;
         }
-        try {
-            $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES
-                . ' SET status = ?, next_try_at = ?, detail = ?, updated_at = ?'
-                . ' WHERE user_id = ? AND killed_at = COALESCE(?, killed_at) AND status = ? AND platform = ? AND connection_id = ? AND level = ? AND object_id = ?');
-            $this->conn->bind($stmt, 'sisiiississ', [$to, $nextTryAt, $detail, $now, $userId, $killedAt, $from,
-                $object['platform'], $object['connection_id'], $object['level'], self::fitted($object['object_id'])]);
-            $this->conn->executeUpdate($stmt);
-        } catch (\Throwable $e) {
-            if (!$this->store->beforePauses($e)) {
-                throw $e;
-            }
-        }
+        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES . ' SET ' . $set
+            . ' WHERE user_id = ? AND killed_at = ? AND platform = ? AND connection_id = ? AND level = ? AND object_id = ?'
+            . ' AND status IN (' . implode(', ', array_fill(0, count($from), '?')) . ')');
+        $this->conn->bind($stmt, $types . 'iisiss' . str_repeat('s', count($from)), [...$values, $userId, $killedAt,
+            $object['platform'], $object['connection_id'], $object['level'], self::fitted($object['object_id']), ...$from]);
+        $this->conn->executeUpdate($stmt);
     }
 
     /**
@@ -318,20 +330,24 @@ final class TouchedStore
      */
     public function nextDue(int $userId, int $now): ?array
     {
-        $stmt = $this->conn->prepareWrite('SELECT pause_id, platform, connection_id, level, object_id, attempts FROM ' . TableRegistry::AGENT_GUARD_PAUSES
+        $stmt = $this->conn->prepareWrite('SELECT pause_id, platform, connection_id, level, object_id, attempts, changed_ms FROM ' . TableRegistry::AGENT_GUARD_PAUSES
             . ' WHERE user_id = ? AND status = ? AND next_try_at <= ? ORDER BY ' . self::LEVEL_ORDER . ', changed_ms DESC, pause_id LIMIT 1');
         $this->conn->bind($stmt, 'isi', [$userId, self::PENDING, $now]);
 
         return $this->conn->fetchOne($stmt);
     }
 
-    /** What came of one try. A thing whose switch was reset meanwhile stays cancelled unless it was in fact paused. */
-    public function settle(int $userId, int $pauseId, string $status, ?int $nextTryAt, ?string $detail, int $now): void
+    /**
+     * What came of one try. A thing whose switch was reset meanwhile stays
+     * cancelled unless it was in fact paused; one turned on since $changedMs
+     * was read stays due (pauseAgain()).
+     */
+    public function tried(int $userId, int $pauseId, int $changedMs, string $status, ?int $nextTryAt, ?string $detail, int $now): void
     {
         $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES
             . ' SET status = ?, next_try_at = ?, detail = ?, attempts = attempts + 1, updated_at = ?'
-            . ' WHERE pause_id = ? AND user_id = ? AND (status = ? OR ? = ?)');
-        $this->conn->bind($stmt, 'sisiiisss', [$status, $nextTryAt, $detail === null ? null : mb_substr($detail, 0, 255), $now, $pauseId, $userId, self::PENDING, $status, self::PAUSED]);
+            . ' WHERE pause_id = ? AND user_id = ? AND changed_ms = ? AND (status = ? OR ? = ?)');
+        $this->conn->bind($stmt, 'sisiiiisss', [$status, $nextTryAt, $detail === null ? null : mb_substr($detail, 0, 255), $now, $pauseId, $userId, $changedMs, self::PENDING, $status, self::PAUSED]);
         $this->conn->executeUpdate($stmt);
     }
 

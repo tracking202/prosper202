@@ -86,7 +86,7 @@ connection's key cannot use, are not.
 - A held key's writes to one account are checked and run one at a time: the
   decision, its log entry and the write happen before the next is checked. A
   write that waits more than 15 seconds for another is refused with 409
-  `conflict`, not checked and not run; send it again.
+  `conflict` (`details.reason` `agent_limits_busy`), not checked and not run; send it again.
 
 Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
 (each a `code` and a `text`) and `log_id`.
@@ -217,8 +217,8 @@ What was changed is read from the log below:
 - What you turn on in Prosper202 while the switch is on, yourself or by
   applying an agent's proposal, is your decision and keeps running, also when
   it was still waiting to be paused. While Prosper202 is pausing something,
-  turning on waits for it, and answers 409 `conflict` after 15 seconds:
-  nothing was sent, so send it again.
+  turning on waits for it, and answers 409 `conflict` after 15 seconds
+  (`details.reason` `agent_limits_busy`): nothing was sent, so send it again.
 - Campaigns, trackers, rotators, links and landing pages in Prosper202 itself
   spend nothing and have no paused state, so they are left as they are.
 

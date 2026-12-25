@@ -577,6 +577,7 @@ final class AgentGuardIntegrationTest extends TestCase
             $busy = $this->expectHttp(fn () => self::gate(self::AI_KEY, false, null, 0)->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true));
             self::assertSame([409, ErrorCode::CONFLICT], [$busy->getHttpStatus(), $busy->errorCode()]);
             self::assertStringContainsString('still running for this account', $busy->getMessage());
+            self::assertSame(['reason' => 'agent_limits_busy'], $busy->getDetails());
             $api = new AgentGuardController(self::$db, self::USER, self::gate('', true, null, 0), 'signed in as user ' . self::USER, static fn (): int => self::NOW_MS);
             $busyCheck = $this->expectHttp(fn () => $api->check(['tool' => 'ad_campaign_pause', 'args' => ['object_id' => 'cmp_1'], 'will_run' => true]));
             self::assertSame(409, $busyCheck->getHttpStatus(), 'a check that reserves a change waits its turn too');

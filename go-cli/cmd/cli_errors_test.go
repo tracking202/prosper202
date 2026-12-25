@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -327,5 +328,25 @@ func TestCanonicalFlagsSpellsKnownFlagsAsHelpDoes(t *testing.T) {
 	err := validationError("--%s is required", "aff_campaign_id").WithHint("Pass --%s.", "aff_campaign_id")
 	if err.Error() != "--aff-campaign-id is required" || hintFor(err) != "Pass --aff-campaign-id." {
 		t.Errorf("error %q / hint %q, want both in kebab-case", err.Error(), hintFor(err))
+	}
+}
+
+// A turn-on the AI agent limits' lock put off (details.reason
+// agent_limits_busy) was never asked of OpenAI or Maxx, so no command says
+// that they refused it.
+func TestAWriteTheAgentLimitsPutOffIsNoPlatformsRefusal(t *testing.T) {
+	for name, wrap := range map[string]func(error) error{
+		"ad-campaign": func(err error) error { return adCampaignWriteFailure(err, "1", "campaigns", "cmpn_101") },
+		"maxx":        func(err error) error { return maxxWriteFailure(err, maxxExperimentListHint, "read it") },
+	} {
+		answer := func(reason string) error {
+			return wrap(&api.APIError{Status: http.StatusConflict, Raw: map[string]interface{}{"details": map[string]interface{}{"reason": reason}}})
+		}
+		if hint := hintFor(answer("agent_limits_busy")); !strings.HasPrefix(hint, "Nothing was sent.") || strings.Contains(hint, "refused it") {
+			t.Errorf("%s: hint %q", name, hint)
+		}
+		if hint := hintFor(answer("refused")); !strings.Contains(hint, "refused it") {
+			t.Errorf("%s, a refusal of the platform's: hint %q", name, hint)
+		}
 	}
 }
