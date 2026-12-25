@@ -978,6 +978,34 @@ final class ClickExitIntegrationTest extends TestCase
         self::assertSame(self::UNTOUCHED, self::state($clickId));
     }
 
+    /** A click with a visit of another account's, its first or its latest, is not wholly this one's. */
+    public function testAClickSharedWithAnotherAccountIsNotWritten(): void
+    {
+        foreach ([26 => [self::OWNER, self::OTHER], 27 => [self::OTHER, self::OWNER]] as $offset => [$first, $latest]) {
+            $clickId = self::FIRST_CLICK + $offset;
+            self::click($clickId, $first, age: 86400);
+            self::q('INSERT INTO 202_clicks SET click_id = ' . $clickId . ', user_id = ' . $latest
+                . ', aff_campaign_id = 4, ppc_account_id = 0, click_cpc = 0, click_time = ' . time());
+            $rows = 'SELECT GROUP_CONCAT(c.user_id, ":", c.aff_campaign_id, ":", c.rotator_id, ":", c.click_payout'
+                . ' ORDER BY c.click_time) AS visits, MAX(r.click_out) AS click_out, MAX(r.click_cloaking) AS cloaking,'
+                . " (SELECT COUNT(*) FROM 202_clicks_rotator WHERE click_id = $clickId) AS routes,"
+                . " (SELECT COUNT(*) FROM 202_attribution_rollup_dirty_clicks WHERE click_id = $clickId) AS marks"
+                . " FROM 202_clicks c JOIN 202_clicks_record r USING (click_id) WHERE c.click_id = $clickId";
+            $before = self::one($rows);
+            self::assertSame("$first:4:0:2.50000,$latest:4:0:0.00000", $before['visits']);
+
+            self::assertFalse(self::repo()->recordExit(new ClickExit(
+                self::OWNER,
+                $clickId,
+                offer: new OfferRoute(self::$campaign, '7.25'),
+                rotator: new RotatorRoute(self::$rotator, self::$rule, self::$redirect),
+                cloaking: 1,
+            )));
+
+            self::assertSame($before, self::one($rows));
+        }
+    }
+
     public function testAClickWithNoRowsIsNotWritten(): void
     {
         self::assertFalse(self::repo()->recordExit(new ClickExit(self::OWNER, self::FIRST_CLICK + 2)));

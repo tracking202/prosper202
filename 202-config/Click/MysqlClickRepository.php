@@ -248,13 +248,11 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     #[\Override]
     public function recordExit(ClickExit $exit, ?\Closure $redirectSiteUrlId = null): bool
     {
-        $ledger = new MysqlConversionLedger($this->conn);
-
-        return $ledger->clickTransaction(
-            $exit->clickId,
-            $exit->userId,
-            fn (?array $locked): bool => $this->recordExitLocked($exit, $redirectSiteUrlId, $locked)
-        );
+        return $this->conn->transaction(fn (): bool => $this->recordExitLocked(
+            $exit,
+            $redirectSiteUrlId,
+            (new MysqlConversionLedger($this->conn))->lockClickUnread($exit->clickId, $exit->userId)
+        ));
     }
 
     /**
@@ -264,18 +262,15 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      */
     public function recordExitInTransaction(ClickExit $exit, ?\Closure $redirectSiteUrlId = null): bool
     {
-        return $this->conn->joinTransaction(function () use ($exit, $redirectSiteUrlId): bool {
-            $locked = (new MysqlConversionLedger($this->conn))->lockClick($exit->clickId, $exit->userId);
-
-            return $this->recordExitLocked($exit, $redirectSiteUrlId, $locked);
-        });
+        return $this->conn->joinTransaction(fn (): bool => $this->recordExitLocked(
+            $exit,
+            $redirectSiteUrlId,
+            (new MysqlConversionLedger($this->conn))->lockClickUnread($exit->clickId, $exit->userId)
+        ));
     }
 
-    /**
-     * @param (\Closure(): int)|null $redirectSiteUrlId
-     * @param array<string, mixed>|null $locked
-     */
-    private function recordExitLocked(ClickExit $exit, ?\Closure $redirectSiteUrlId, ?array $locked): bool
+    /** @param (\Closure(): int)|null $redirectSiteUrlId */
+    private function recordExitLocked(ClickExit $exit, ?\Closure $redirectSiteUrlId, bool $locked): bool
     {
         if (($redirectSiteUrlId === null) !== ($exit->outboundSiteUrlId === 0)) {
             throw new LogicException('A click exit records its outbound and redirect URLs together, or neither');
@@ -288,7 +283,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         // it: a re-click holds it while it upserts the route, so an exit
         // that took the route first and the click's rows after could
         // deadlock with it.
-        if ($locked === null) {
+        if (!$locked) {
             return false;
         }
         $times = $this->accountsClickTimes($exit->userId, $exit->clickId);
