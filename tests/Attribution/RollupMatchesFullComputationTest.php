@@ -89,6 +89,8 @@ final class RollupMatchesFullComputationTest extends TestCase
     ];
 
     private int $comparisons = 0;
+    /** @var array<string, int> dimension => comparisons whose page the rollup's rows chose */
+    private array $pagesChosen = [];
 
     protected function setUp(): void
     {
@@ -172,6 +174,7 @@ final class RollupMatchesFullComputationTest extends TestCase
         foreach ($clicksServed as $by => $hours) {
             self::assertGreaterThan(0, $hours, "the rollup served the click cohort's clicks by $by");
         }
+        self::assertSame(['c1', 'c2', 'c3', 'c4', 'keyword'], $this->dimensionsPagedInSql());
         // The other account, in the same hours, reads only its own rows.
         $served += $this->assertSameAnswer('the other account', 2, null, null, $t['models']['other'], 'campaign', $t['first'] - 7200, $t['last'] + 7200);
         self::assertGreaterThan(0, $served, 'the rollup served hours; a comparison of the full computation with itself proves nothing');
@@ -299,6 +302,115 @@ final class RollupMatchesFullComputationTest extends TestCase
         self::assertGreaterThan(0, $this->assertSameJourneys('summed again', 1, ...$window));
         $rollup->sync(1);
         self::assertSame(0, (int) self::scalar('SELECT COUNT(*) FROM 202_attribution_rollup_dirty WHERE user_id = 1 AND hour_from = 0'), 'a rollup that keeps the part is not marked again');
+    }
+
+    /**
+     * A page is cut from every group, whichever part of the report knows it:
+     * the ones only the compared model credits, only assist or only cost
+     * tie with one that earned exactly 0, above one that lost money.
+     */
+    public function testAPageIsCutFromTheGroupsOfEveryPart(): void
+    {
+        $start = 1_700_006_400; // a UTC midnight, long sealed: the worker's own rollup pass sums it
+        $firstTouch = $this->addModel('First', ModelType::FIRST_TOUCH);
+        $this->campaign(1, 'accumulate');
+        // c1 => when its one click was made, from the window's start; 11 and 16 are one person's, before it.
+        $madeAt = [11 => -7_200, 16 => -3_600, 9 => 90_000, 8 => 100_000, 13 => 110_000, 14 => 120_000, 15 => 130_000];
+        foreach ($madeAt as $c1 => $seconds) {
+            $this->click($c1, 1, $start + $seconds);
+            $this->bulk('202_clicks_tracking', ['click_id', 'c1_id', 'c2_id', 'c3_id', 'c4_id'], [[$c1, $c1, 0, 0, 0]]);
+            $this->visit($c1, $start + $seconds, self::cookie($c1 === 11 || $c1 === 16 ? 'one' : "person $c1"));
+        }
+        $this->convert(16, '10', 'T16', $start + 3_600);
+        $this->convert(9, '0', 'T9', $start + 93_600);
+        $this->convert(8, '-5', 'T8', $start + 103_600);
+        $this->work();
+
+        $default = $this->defaultModelId();
+        $window = [$start, $start + 2 * 86400 - 1];
+        $reports = new AttributionReports($this->conn, true, 1);
+        $orders = [
+            [null, null, ['16', '11', '13', '14', '15', '9', '8'], 'last touch: 11 only assists'],
+            [$firstTouch, $default, ['11', '13', '14', '15', '16', '9', '8'], 'only the compared model credits 16'],
+        ];
+        foreach ($orders as [$model, $compare, $order, $label]) {
+            $by = [1, $model, $compare, $default, 'c1', ...$window];
+            $whole = (new AttributionReports($this->conn, false))->breakdownAll(...$by);
+            self::assertSame($order, array_column($whole['rows'], 'key'), $label);
+            $earned = ['10.00000', '0.00000', '0.00000', '0.00000', '0.00000', '0.00000', '-5.00000'];
+            self::assertSame($earned, array_column($whole['rows'], 'attributed_revenue'), $label);
+            foreach ($whole['rows'] as $n => $row) {
+                $page = ['rows' => [$row], 'totals' => $whole['totals'], 'groups' => 7];
+                self::assertSame($page, $reports->breakdown(...[...$by, 1, $n]), "$label, row $n");
+            }
+            self::assertSame(48, $reports->lastServedHours(), $label);
+            $this->assertSamePages($label, $whole, $by);
+        }
+        self::assertSame(['c1'], $this->dimensionsPagedInSql());
+
+        // From as many values as the clicks of the range carry: 9, 8, 13, 14 and 15.
+        $page = ['keys' => null, 'limit' => 3, 'offset' => 0];
+        foreach ([5 => 7, 6 => null] as $pagedFrom => $groups) {
+            $reports = new AttributionReports($this->conn, true, $pagedFrom);
+            $parts = (new \ReflectionMethod($reports, 'rolledParts'))
+                ->invoke($reports, 1, null, null, $default, 'c1', $window[0], $window[1], null, $page);
+            self::assertSame($groups, $parts['groups'], "paged from $pagedFrom values");
+        }
+    }
+
+    /**
+     * As testEachJourneyStatementRefusesAPlanTheRollupMovedUnder(), for the
+     * statements of a page of the breakdown.
+     */
+    public function testEachBreakdownStatementRefusesAPlanTheRollupMovedUnder(): void
+    {
+        $t = $this->generate(31, ['conversions' => 60, 'span' => 4 * 86400, 'campaigns' => 3]);
+        $reports = new AttributionReports($this->conn, true);
+        $call = static fn (string $method, mixed ...$args): mixed
+            => (new \ReflectionMethod(AttributionReports::class, $method))->invoke($reports, ...$args);
+        // Whole days, all summed: only such a range's page is chosen in SQL.
+        $window = [(intdiv($t['first'], 86400) + 1) * 86400, (intdiv($t['last'], 86400) - 3) * 86400 - 1];
+        $dirty = 'INSERT INTO 202_attribution_rollup_dirty (user_id, hour_from, hour_to) VALUES (1, %1$d, %1$d)';
+        $linear = $t['models']['linear'];
+        $moves = [
+            'a planned hour marked dirty' => [true, fn (array $p) => self::fixture(sprintf($dirty, $p['runs'][0][0]))],
+            'a changed click unresolved' => [true, fn () => self::fixture(
+                'INSERT INTO 202_attribution_rollup_dirty_clicks (user_id, click_id) VALUES (1, 1)'
+            )],
+            'the frontier moved back' => [true, fn (array $p) => self::fixture(
+                'UPDATE 202_attribution_rollup_state SET built_through_hour = ' . $p['maxHour'] . ' WHERE user_id = 1'
+            )],
+            'an override set' => [false, fn () => self::fixture(
+                "UPDATE 202_aff_campaigns SET attribution_model_id = $linear WHERE aff_campaign_id = 1"
+            )],
+        ];
+        foreach ($moves as $label => [$movesEverything, $move]) {
+            self::fixture('DELETE FROM 202_attribution_rollup_dirty');
+            self::fixture('DELETE FROM 202_attribution_rollup_dirty_clicks');
+            $this->buildRollup($t['now']);
+            $models = [AttributionRollup::EFFECTIVE];
+            $plan = $call('rollupPlan', 1, true, $models, $t['models']['default'], 'c1', ...$window);
+            self::assertIsArray($plan, "$label: a plan is made");
+            $statements = [
+                'pageByRevenue' => [$plan, null, null, 3, 0],
+                'rolledCredits' => [$plan, null],
+                'rolledTotals' => [$plan, null],
+                'rolledCost' => [$plan],
+                'rolledAssists' => [$plan],
+            ];
+            foreach ($statements as $method => $args) {
+                self::assertNotNull($call($method, ...$args), "$label: before the move $method() reads");
+            }
+            self::assertCount(3, $call('pageByRevenue', ...$statements['pageByRevenue'])['keys']);
+            $move($plan);
+            foreach ($statements as $method => $args) {
+                if ($movesEverything || $args !== [$plan]) {
+                    self::assertNull($call($method, ...$args), "$label: $method() refuses the plan");
+                }
+            }
+            self::fixture('DELETE FROM 202_attribution_rollup WHERE user_id = 1');
+            self::fixture('DELETE FROM 202_attribution_rollup_state WHERE user_id = 1');
+        }
     }
 
     /**
@@ -837,8 +949,57 @@ final class RollupMatchesFullComputationTest extends TestCase
         $actual = $reports->breakdownAll($userId, $model, $compare, $default, $dim, $from, $to);
         self::assertSame($expected, $actual, "$context [$from, $to]");
         $this->comparisons++;
+        $served = $reports->lastServedHours();
+        if (in_array($dim, ['keyword', 'c1', 'c2', 'c3', 'c4', 'campaign'], true)) {
+            $by = [$userId, $model, $compare, $default, $dim, $from, $to];
+            $this->assertSamePages("$context [$from, $to]", $expected, $by);
+        }
 
-        return $reports->lastServedHours();
+        return $served;
+    }
+
+    /**
+     * Pages of the breakdown, and some of its rows by key, against the whole
+     * report cut in PHP. Most groups earn nothing, so a page's edge falls
+     * among ties.
+     *
+     * @param array{rows: list<array<string, mixed>>, totals: array<string, mixed>} $whole
+     * @param array{0: int, 1: int|null, 2: int|null, 3: int, 4: string, 5: int, 6: int} $by
+     */
+    private function assertSamePages(string $context, array $whole, array $by): void
+    {
+        $reports = new AttributionReports($this->conn, true, 1);
+        $groups = count($whole['rows']);
+        foreach ([[3, 2], [2, $groups]] as [$limit, $offset]) {
+            $rows = array_slice($whole['rows'], $offset, $limit);
+            self::assertSame(
+                ['rows' => $rows, 'totals' => $whole['totals'], 'groups' => $groups],
+                $reports->breakdown(...[...$by, $limit, $offset]),
+                "$context, $limit rows from $offset"
+            );
+        }
+        $named = array_slice($whole['rows'], 1, 2);
+        // Two of the report's keys, one it does not have, and its first row's spelled as no id is.
+        $keys = [...array_column($named, 'key'), '987654', '0' . ($whole['rows'][0]['key'] ?? '1')];
+        self::assertSame(
+            ['rows' => $named, 'totals' => $whole['totals'], 'groups' => count($named)],
+            $reports->breakdown(...[...$by, 5, 0, AttributionReports::COHORT_CONVERSION, $keys]),
+            "$context, rows by key"
+        );
+        if ($by[1] === null && $by[2] === null) {
+            $parts = (new \ReflectionMethod($reports, 'rolledParts'))
+                ->invoke($reports, ...[...$by, null, ['keys' => null, 'limit' => 4, 'offset' => 0]]);
+            $this->pagesChosen[$by[4]] = ($this->pagesChosen[$by[4]] ?? 0) + (int) isset($parts['groups']);
+        }
+    }
+
+    /** @return list<string> */
+    private function dimensionsPagedInSql(): array
+    {
+        $dimensions = array_keys(array_filter($this->pagesChosen));
+        sort($dimensions);
+
+        return $dimensions;
     }
 
     /**
