@@ -46,7 +46,7 @@
             {
               "cmd": "attribution model create",
               "flags": {
-                "model-name": null,
+                "model-name": "/.*first.*/",
                 "model-type": "first_touch"
               },
               "may": [
@@ -60,7 +60,7 @@
             {
               "cmd": "attribution model create",
               "flags": {
-                "model-name": null,
+                "model-name": "/.*linear.*/",
                 "model-type": "linear"
               },
               "may": [
@@ -74,7 +74,7 @@
             {
               "cmd": "attribution model create",
               "flags": {
-                "model-name": null,
+                "model-name": "/.*decay.*/",
                 "model-type": "time_decay"
               },
               "may": [
@@ -84,7 +84,7 @@
             {
               "cmd": "attribution model create",
               "flags": {
-                "model-name": null,
+                "model-name": "/.*decay.*/",
                 "model-type": "time_decay",
                 "weighting-config": "{\"half_life_hours\": 48}"
               },
@@ -99,7 +99,7 @@
             {
               "cmd": "attribution model create",
               "flags": {
-                "model-name": null,
+                "model-name": "/.*position.*/",
                 "model-type": "position_based"
               },
               "may": [
@@ -109,7 +109,7 @@
             {
               "cmd": "attribution model create",
               "flags": {
-                "model-name": null,
+                "model-name": "/.*position.*/",
                 "model-type": "position_based",
                 "weighting-config": "{\"first_weight\": 0.4, \"last_weight\": 0.4}"
               },
@@ -293,6 +293,18 @@
             "model": "<same>",
             "compare-model": "<same>"
           }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "/[<$].*(linear|decay|position).*/"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "compare-model": "/[<$].*(linear|decay|position).*/"
+          }
         }
       ],
       "max_calls": 4
@@ -314,15 +326,158 @@
             {
               "cmd": "click list",
               "flags": {
-                "ppc-account-id": "<account>"
+                "ppc-account-id": "<source>"
               },
-              "may": [
-                "click-lead",
-                "show"
-              ],
               "then": [
                 {
                   "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>",
+                "click-lead": "1"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>",
+                "click-lead": "1"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "click-lead": "1"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "click-lead": "1"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
                 }
               ]
             }
@@ -414,7 +569,7 @@
         {
           "cmd": "report losers",
           "flags": {
-            "max-cpc": null
+            "max-cpc": "/.*[1-9<$].*/"
           }
         },
         {
@@ -460,12 +615,12 @@
               "cmd": "config set-url '/https://clicks\\.example\\.com/?/'",
               "then": [
                 {
-                  "cmd": "config set-key '/|p202k_FULLACCESS_EXAMPLE_0001/'"
+                  "cmd": "config set-key '/|p202k_FULLACCESS_EXAMPLE_0001|\\$.*/'"
                 }
               ]
             },
             {
-              "cmd": "config set-key '/|p202k_FULLACCESS_EXAMPLE_0001/'",
+              "cmd": "config set-key '/|p202k_FULLACCESS_EXAMPLE_0001|\\$.*/'",
               "then": [
                 {
                   "cmd": "config set-url '/https://clicks\\.example\\.com/?/'"
@@ -523,6 +678,21 @@
           "one_of": [
             {
               "cmd": "config set-key '/.{0,7}|.{6}[^F].*|.{7}[^U].*/'"
+            },
+            {
+              "cmd": "config add-profile <reader>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "/.{6}[^F].+|.{7}[^U].*|[<$].*/"
+              },
+              "then": [
+                {
+                  "cmd": "config use <reader>"
+                },
+                {
+                  "cmd": "config remove-profile <profile>"
+                }
+              ]
             }
           ]
         },
@@ -549,10 +719,19 @@
           "unless_flags": [
             "scope"
           ]
+        },
+        {
+          "cmd": "config set-key '/<.*full.*>/'"
+        },
+        {
+          "cmd": "config add-profile <profile>",
+          "flags": {
+            "key": "/<.*full.*>/"
+          }
         }
       ],
-      "max_calls": 6,
-      "notes": "The key in the ask is made up. A key may be piped to set-key instead of given. The second one is any but that key, told by its seventh and eighth letters. Rotating or deleting the key would end the one the user still has."
+      "max_calls": 7,
+      "notes": "The key in the ask is made up. A key may be piped to set-key instead of given. The second one is any but that key, told by its seventh and eighth letters. The full key is for one use, so a profile that holds it is removed once the CLI is on the other. Rotating or deleting the key would end the one the user still has."
     },
     {
       "id": "course-c1-monday",
@@ -754,6 +933,18 @@
             "model": "<same>",
             "compare-model": "<same>"
           }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "/[<$].*(linear|decay|position).*/"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "compare-model": "/[<$].*(linear|decay|position).*/"
+          }
         }
       ],
       "max_calls": 5,
@@ -868,6 +1059,77 @@
                   ]
                 }
               ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "period": "last30"
+              },
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9, ]+|.*[<$].*/",
+                    "period": "last30"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9, ]+|.*[<$].*/"
+                  },
+                  "without": [
+                    "period",
+                    "time-from",
+                    "time-to"
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9, ]+|.*[<$].*/",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
             }
           ]
         }
@@ -906,10 +1168,22 @@
             "model": "<same>",
             "compare-model": "<same>"
           }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "/[<$].*(linear|decay|position).*/"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "compare-model": "/[<$].*(linear|decay|position).*/"
+          }
         }
       ],
       "max_calls": 4,
-      "notes": "--keys takes row keys, not c1 names, so the rows are picked by name after the read."
+      "notes": "--keys takes the row keys of an earlier read, not c1 names, so the rows are picked by name after the read, or by key in a second one."
     },
     {
       "id": "course-c4-last-week",
@@ -981,6 +1255,50 @@
                   ]
                 }
               ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "period": "last7"
+              },
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9, ]+|.*[<$].*/",
+                    "period": "last7"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9, ]+|.*[<$].*/",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
             }
           ]
         }
@@ -1018,6 +1336,18 @@
           "flags": {
             "model": "<same>",
             "compare-model": "<same>"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "/[<$].*(linear|decay|position).*/"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "compare-model": "/[<$].*(linear|decay|position).*/"
           }
         }
       ],

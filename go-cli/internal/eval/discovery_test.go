@@ -409,6 +409,7 @@ func TestLoadDiscoveryCasesRefusesWhatItCannotGrade(t *testing.T) {
 		"a then in a then":        {`[{"id":"a","ask":"x","steps":[{"one_of":[{"cmd":"a","then":[{"cmd":"b","then":[{"cmd":"c"}]}]}]}]}]`, "a then inside a then"},
 		"any order of one step":   {`[{"id":"a","ask":"x","any_order":true,` + step + `}]`, "two or more steps"},
 		"an expression unclosed":  {`[{"id":"a","ask":"x","steps":[{"one_of":[{"cmd":"campaign list","flags":{"limit":"/(5/"}}]}]}]`, "missing closing )"},
+		"one for an argument":     {`[{"id":"a","ask":"x","steps":[{"one_of":[{"cmd":"campaign update '/(5/'"}]}]}]`, "missing closing )"},
 		"one inside JSON":         {`[{"id":"a","ask":"x","steps":[{"one_of":[{"cmd":"campaign list","flags":{"limit":"[{\"a\":\"/(5/\"}]"}}]}]}]`, "missing closing )"},
 		"an object without cases": {`{}`, "expected a top-level array"},
 		"text after the document": {`[] []`, "text after the JSON document"},

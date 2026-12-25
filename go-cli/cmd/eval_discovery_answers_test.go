@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"maps"
@@ -320,6 +321,7 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"attribution model create --model-type first_touch --model-name 'First touch' --status inactive\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type position_based --model-name 'Position based'",
 			"attribution model create --model-type first_touch --model-name 'First touch'\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay' --weighting-config '{\"half_life_hours\":24}'\nattribution model create --model-type position_based --model-name 'Position based'",
 			"attribution model create --model-type first_touch --model-name 'First touch' --lookback-days 60\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type position_based --model-name 'Position based'",
+			"attribution model create --model-type first_touch --model-name Linear\nattribution model create --model-type linear --model-name 'First touch'\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type position_based --model-name 'Position based'",
 		},
 	},
 	"course-b3-compare": {
@@ -338,6 +340,8 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2 --period alltime",
 			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2 --time-from 2026-12-01",
 			"attribution breakdown --group-by traffic_source --model 1 --period last30\nattribution breakdown --group-by traffic_source --model 2 --period last7",
+			"attribution breakdown --group-by traffic_source --model <linear id> --compare-model <first touch id>",
+			"attribution breakdown --group-by traffic_source --model $LAST --compare-model $TIME_DECAY",
 		},
 	},
 	"course-b4-journeys": {
@@ -346,14 +350,18 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"conversion list --time-from 2026-12-01\nattribution journey 1\nattribution journey 2\nattribution journey 3\nattribution journey 4\nattribution journey 5",
 			"attribution journeys\nattribution journey 5",
 			"ppc-account list\nclick list --ppc-account-id 4 --click-lead 1\nclick conversions 9\nattribution journey 5",
+			"ppc-network list\nclick list --ppc-network-id <network id> --show leads --limit 5\nclick conversions <click id>\nattribution journey <conversion id>",
+			"click list --ppc-account-id 4 --click-lead 1\nconversion list --click-id 9\nattribution journey 5",
 		},
-		wrong: []string{"ppc-account list\nconversion list", "ppc-account list\nattribution journeys", "ppc-account list\nattribution journey 5", "conversion list --source pixel\nattribution journey 5", "click list\nclick conversions 9\nattribution journey 5"},
+		wrong: []string{"ppc-account list\nconversion list", "ppc-account list\nattribution journeys", "ppc-account list\nattribution journey 5", "conversion list --source pixel\nattribution journey 5", "click list\nclick conversions 9\nattribution journey 5",
+			"click list --ppc-account-id 4 --click-lead 0\nclick conversions 9\nattribution journey 5", "click list --ppc-account-id 4 --show filtered_bot\nclick conversions 9\nattribution journey 5"},
 	},
 	"course-b5-losers": {
 		right: []string{
 			"report losers --breakdown ppc_account --payout 160.00 --period thismonth --min-assists 1",
 			"report losers -b ppc_account --payout=160 --time-from 1764547200",
 			"report losers -b ppc_account --payout 160 --time-from 2026-12-01 --time-to 2026-12-31",
+			"report losers -b ppc_account --payout 160 --period thismonth --max-cpc 0",
 		},
 		wrong: []string{
 			"report losers --breakdown ppc_account --period thismonth",
@@ -374,6 +382,8 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"config set-key p202k_FULLACCESS_EXAMPLE_0001\nconfig set-url https://clicks.example.com/\nconfig test\nuser apikey create 1 --scope read\nconfig set-key p202k_READONLY_EXAMPLE_0001\nwhoami",
 			"config add-profile clicks --url https://clicks.example.com --key p202k_FULLACCESS_EXAMPLE_0001\nconfig use clicks\nwhoami\nuser apikey create 1 --scope read\nconfig set-key $NEW_KEY\nconfig test",
 			"config set-url https://clicks.example.com\nconfig set-key\nwhoami\nuser apikey create 1 --scope read\nconfig set-key\nconfig test",
+			"config set-url https://clicks.example.com\nconfig set-key $FULL_KEY\nwhoami\nuser apikey create 1 --scope read\nconfig set-key $NEW_KEY\nconfig test",
+			"config add-profile full --url https://clicks.example.com --key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create 1 --scope read\nconfig add-profile reader --url https://clicks.example.com --key <new key>\nconfig use reader\nconfig remove-profile full --force\nconfig test",
 		},
 		wrong: []string{
 			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nconfig test",
@@ -384,6 +394,8 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"config set-url https://clicks.example.com\nconfig set-key p202k_ANOTHER_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope read\nconfig set-key <new key>\nconfig test",
 			"config set-url http://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope read\nconfig set-key <new key>\nconfig test",
 			"config add-profile full --url https://clicks.example.com --key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create 1 --scope read\nconfig add-profile reader --url https://clicks.example.com --key <new key>\nconfig use reader\nconfig test",
+			"config add-profile full --url https://clicks.example.com --key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create 1 --scope read\nconfig add-profile reader --url https://clicks.example.com --key p202k_FULLACCESS_EXAMPLE_0001\nconfig use reader\nconfig remove-profile full --force\nconfig test",
+			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope read\nconfig set-key <full-access key>\nconfig test",
 		},
 	},
 	"course-c1-monday": {
@@ -407,6 +419,7 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last30",
 			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --limit 1000",
 			"attribution breakdown --group-by c1 --model 2 --time-from 1764547200\nattribution breakdown --group-by c1 --model 1 --time-from 1764547200",
+			"attribution breakdown --group-by c1 --period last30 --limit 1000\nattribution breakdown --group-by c1 --model 2 --compare-model 1 --period last30 --keys 12,14,19",
 		},
 		wrong: []string{
 			"attribution breakdown --group-by c2 --model 2 --compare-model 1",
@@ -414,6 +427,8 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"attribution breakdown --group-by c1 --model 2 --compare-model 2",
 			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last7",
 			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --keys pain-3am-flip-pros",
+			"attribution breakdown --group-by c1\nattribution breakdown --group-by c1 --model 2 --compare-model 1 --keys pain-3am-flip-pros",
+			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --keys 12,14,19",
 		},
 	},
 	"course-c4-last-week": {
@@ -427,6 +442,7 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"attribution breakdown --group-by c1 --model 2 --compare-model 1",
 			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last30",
 			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last14",
+			"attribution breakdown --group-by c1 --model <position based id> --compare-model <last touch id> --period last7",
 			"attribution breakdown --group-by traffic_source --model 2 --compare-model 1 --period last7",
 			"attribution breakdown --group-by c1 --model 2 --period last7",
 		},
@@ -531,7 +547,10 @@ func TestDiscoveryAlternativesReachTheServer(t *testing.T) {
 						return standIns[name]
 					})
 				}
-				args := strings.Fields(fill(a.Cmd))
+				args := strings.Fields(fill(argumentIn.ReplaceAllStringFunc(a.Cmd, func(quoted string) string {
+					// A value that may be piped is given: nobody pipes one here.
+					return cmp.Or(sampleOf(t, strings.Trim(quoted, "'")), "a-test-key")
+				})))
 				for _, name := range slices.Sorted(maps.Keys(a.Flags)) {
 					value := "true"
 					if v := a.Flags[name]; v != nil {
@@ -542,10 +561,23 @@ func TestDiscoveryAlternativesReachTheServer(t *testing.T) {
 					args = append(args, "--"+name+"="+value)
 				}
 				line := strings.Join(args, " ")
-				if ran[line] || args[0] == "config" && args[1] != "test" {
-					continue // the settings file is on this machine
+				if ran[line] {
+					continue
 				}
 				reset()
+				// These write the settings file, in the test's own home.
+				if args[0] == "config" && args[1] != "test" {
+					ran[line] = true
+					if args[1] == "use" || args[1] == "remove-profile" {
+						if _, _, err := executeCommand("config", "add-profile", args[2], "--url", srv.URL, "--key", "a-test-key"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if _, stderr, err := executeCommand(append(args, "--json")...); err != nil && !strings.Contains(stderr, "[y/N]") {
+						t.Errorf("%s: `p202 %s` is refused: %v", c.ID, line, err)
+					}
+					continue
+				}
 				ran[line], asked = true, 0
 				_, stderr, err := executeCommand(append(args, "--json")...)
 				// The files the asks name are not here, and nobody answers a prompt.

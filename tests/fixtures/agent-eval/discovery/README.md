@@ -136,13 +136,15 @@ Not seen, so these still pass:
   changes the result and is no filter (`--limit 1`);
 - whether `--time-from` and `--time-to` are the days asked for;
 - one value given for two `<names>` in two commands;
+- what is piped to a command;
 - what a file given to a flag holds, one flag given under two names, and a
   value or a requirement the CLI checks and its help does not state.
 
 These tests hold the cases here. `TestShippedDiscoveryCasesCanBeSolved`: the
 answer every alternative spells out passes.
 `TestDiscoveryAlternativesReachTheServer`: the CLI takes it, and sends a
-request unless it stops at a file that is not here or a question.
+request unless it stops at a file that is not here or a question, or writes
+the CLI's own settings.
 `TestDiscoveryCasesTakeRightAnswersAndRefuseWrongOnes`: other spellings of a
 right answer pass, and answers that look right and are not fail. A new case
 brings at least one of the second kind. `TestDiscoveryVerdictsFollowTheMeaning`:
