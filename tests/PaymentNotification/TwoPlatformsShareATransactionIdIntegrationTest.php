@@ -761,7 +761,7 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
                 $payload = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
                 $sent[] = [$row['event_name'], isset($payload['payout']) ? (float) $payload['payout'] : null, $payload['paid_order'] ?? null];
 
-                return [$answer < 300, $answer, ''];
+                return [$answer < 300, $answer, $answer < 300 ? '' : "answered $answer"];
             },
             $at === null ? null : static fn (): int => $at
         );
@@ -878,6 +878,9 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         yield 'the connection no longer active' => [static fn () => $pref("lpo_status=''"), false];
         yield 'the webhook no longer sent confirmations' => [
             static fn (int $hook) => self::q("UPDATE 202_ltv_webhooks SET subscribed_events='conversion.recorded' WHERE webhook_id=$hook"), false];
+        yield 'the webhook another account\'s' => [
+            static fn (int $hook) => self::q('UPDATE 202_ltv_webhooks SET user_id=' . self::SHARED_ACCOUNT
+                . " WHERE webhook_id=$hook"), false];
         foreach (['another address' => 'https://maxx.example.test/other', 'an address in other letters' => 'https://maxx.example.test/Hooks'] as $what => $url) {
             yield "the webhook moved to $what" => [
                 static fn (int $hook) => self::q("UPDATE 202_ltv_webhooks SET webhook_url='$url' WHERE webhook_id=$hook"), false];
@@ -938,6 +941,67 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
     {
         yield 'seven days' => [7 * 86400, true];
         yield 'a second more' => [7 * 86400 + 1, false];
+    }
+
+    /**
+     * The endings documentation/api/31-maxx.md lists, beside the sale too old at its sending (above).
+     *
+     * @dataProvider endingsOfAnUnsentConfirmation
+     */
+    public function testAConfirmationUnsentForSevenDaysSaysWhyAndNoRevivalSendsIt(
+        ?string $stopped,
+        ?int $answer,
+        string $reason
+    ): void {
+        $hook = $this->pair();
+        if ($stopped !== null) {
+            $this->stop($hook, $stopped);
+        }
+        self::assertTrue(self::postback('47.00')['recorded']);
+        if ($answer !== null) {
+            self::assertSame([['conversion.recorded', 47.0, false]], $this->sentTo($hook));
+        }
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        if ($answer !== null) {
+            self::q('UPDATE 202_outbox SET attempts=' . (MysqlWebhookRepository::MAX_ATTEMPTS - 1)
+                . " WHERE endpoint_id=$hook AND event_name='conversion.paid_confirmed'");
+            self::assertSame([['conversion.paid_confirmed', 47.0, true]], $this->sentTo($hook, $answer));
+        } elseif ($stopped !== null) {
+            self::assertSame([], $this->sentTo($hook));
+        }
+
+        $late = time() + WebhookDispatcher::MAX_AGE_SECONDS + 60;
+        self::assertSame([], $this->sentTo($hook, at: $late));
+        self::assertSame([['failed', $reason]], $this->confirmations());
+        if ($stopped !== null || $answer !== null) {
+            $this->revive($hook, $late);
+            self::assertSame([], $this->sentTo($hook, at: $late));
+            self::assertSame([['failed', $reason]], $this->confirmations(), 'revived too late');
+        }
+    }
+
+    /** @return iterable<string, array{?string, ?int, string}> how it was stopped, its answer, the reason */
+    public static function endingsOfAnUnsentConfirmation(): iterable
+    {
+        yield 'held, its deliveries kept failing' => ['dead', null, MysqlWebhookRepository::HELD_REASON];
+        yield 'held, its address answered 410' => ['disabled', null, MysqlWebhookRepository::OFF_REASON];
+        yield 'still waiting' => [null, null, WebhookDispatcher::EXPIRED_REASON];
+        yield 'its own last try failed' => [null, 500, 'answered 500'];
+        yield 'its own try answered 410' => [null, 410, 'answered 410'];
+    }
+
+    public function testAPaymentAfterARevivalForNewEventsOnlyIsConfirmedWithoutItsSale(): void
+    {
+        $hook = $this->pair();
+        $this->stop($hook);
+        self::assertTrue(self::postback('47.00')['recorded']);
+        self::assertSame([], $this->sentTo($hook));
+        $this->revive($hook, requeue: false);
+        self::assertSame([], $this->sentTo($hook));
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+
+        self::assertSame([['conversion.paid_confirmed', 47.0, true]], $this->sentTo($hook));
+        self::assertSame([['delivered', '']], $this->confirmations());
     }
 
     public function testAPlatformsOwnSaleIsQueuedOnceForAStoppedWebhook(): void
@@ -1019,7 +1083,7 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         $clicks = self::CLICK . ', ' . self::SECOND_CLICK;
         self::q("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id IN ($clicks))");
         self::q('DELETE FROM 202_outbox WHERE user_id=' . self::ACCOUNT);
-        self::q('DELETE FROM 202_ltv_webhooks WHERE user_id=' . self::ACCOUNT);
+        self::q('DELETE FROM 202_ltv_webhooks WHERE user_id IN (' . self::ACCOUNT . ', ' . self::SHARED_ACCOUNT . ')');
         self::q('DELETE FROM 202_currency_changes WHERE user_id=' . self::ACCOUNT);
         self::q("UPDATE 202_users_pref SET lpo_status='inactive', lpo_bridge_config=NULL, user_account_currency='USD' WHERE user_id=" . self::ACCOUNT);
         self::q("DELETE FROM 202_conversion_logs WHERE click_id IN ($clicks)");
