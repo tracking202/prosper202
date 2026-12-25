@@ -10,6 +10,8 @@ use Api\V3\Controllers\GoalsController;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Goals\GoalDefinition;
+use Prosper202\Goals\GoalScope;
 
 /**
  * An install on a re-clicked click, on a real server: click 120's first
@@ -176,5 +178,54 @@ final class ReClickedInstallIntegrationTest extends TestCase
 
         self::assertSame([[$rowB], 1], $selected($there), 'install A\'s click is campaign 30\'s now');
         self::assertSame([[$rowA], 1], $selected($here));
+    }
+
+    /**
+     * A re-evaluation's pages, read a slice of the installs at a time, name
+     * the installs one read of them all does, each once and in id order: the
+     * two apps' installs alternate, but for three of the first app's in a
+     * row, one of them the re-clicked click's.
+     */
+    public function testEveryPageOfAnAppsGoalNamesItsInstallsInIdOrder(): void
+    {
+        $ids = [];
+        $installs = [];
+        $subjects = [];
+        foreach (range(1, 40) as $id) {
+            $app = $id % 2 === 1 || $id === 20 ? 5 : 7;
+            $ids[$app][] = $id;
+            $uuid = sprintf('00000000-0000-4000-8000-%012d', $id);
+            $click = $id === 20 ? "120, 'attributed'" : "NULL, 'organic'";
+            $installs[] = "($id, 1, $app, '$uuid', '', 'google_play', $click, '', 1, 'ok', 1, '{}')";
+            $subjects[] = "('install', $id, 1, 1, 1, 1)";
+        }
+        self::fixture('INSERT INTO 202_app_installs (install_row_id, user_id, registration_id, install_uuid, body_hash,'
+            . ' store, click_id, match_state, match_reason, trusted, referrer_status, received_at, raw_payload)'
+            . ' VALUES ' . implode(', ', $installs));
+        self::fixture('INSERT INTO 202_goal_subjects (subject_type, subject_id, user_id, event_count, created_at,'
+            . ' updated_at) VALUES ' . implode(', ', $subjects));
+        $make = function (GoalScope $scope, int $of): int {
+            $definition = GoalDefinition::parse(self::signup($scope->value . $of, '1.00'));
+
+            return $this->goals->create(1, $scope, $of, $definition, 1);
+        };
+        $expected = [
+            [$make(GoalScope::REGISTRATION, 5), $ids[5]],
+            [$make(GoalScope::REGISTRATION, 7), $ids[7]],
+            [$make(GoalScope::ACCOUNT, 0), range(1, 40)],
+        ];
+        $api = new GoalsController(self::$db, 1);
+        foreach ($expected as [$goalId, $installs]) {
+            foreach (['1', '3', '7', '100'] as $limit) {
+                $after = 0;
+                foreach (array_chunk($installs, (int) $limit) as $n => $page) {
+                    $plan = $api->reevaluationPreview($goalId, ['limit' => $limit, 'after' => (string) $after])['data'];
+                    $said = "goal $goalId, page " . ($n + 1) . " of $limit";
+                    self::assertSame($page, array_column($plan['subjects'], 'subject_id'), $said);
+                    $after = $plan['next_after'];
+                    self::assertSame(end($page) === end($installs) ? null : end($page), $after, $said);
+                }
+            }
+        }
     }
 }
