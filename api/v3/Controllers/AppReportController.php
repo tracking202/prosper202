@@ -148,11 +148,6 @@ final class AppReportController
      * The iOS report, with the shared columns every row carries and the
      * decode totals beside the counters.
      *
-     * The postback report's own totals are counters only (its decode is per
-     * group); the whole window's decode is the report grouped by the
-     * constant `platform`, which is one group — asked for separately unless
-     * that is already the grouping.
-     *
      * @param array<string, mixed> $params
      * @return array{groups: list<array<string, mixed>>, totals: array<string, mixed>, meta: array<string, mixed>}
      */
@@ -167,19 +162,12 @@ final class AppReportController
             $groups[] = self::iosShared($group);
         }
 
-        if ($groupBy === 'platform') {
-            $whole = $answer['data']['groups'][0] ?? null;
-        } else {
-            $whole = $postbacks->report(['group_by' => 'platform'] + $iosParams)['data']['groups'][0] ?? null;
-        }
         $totals = ['platform' => 'ios'] + $answer['data']['totals'];
-        foreach (['measurable', 'decoded', 'undecoded', 'ambiguous_encoding', 'null_conversion_values'] as $key) {
-            $totals[$key] = (int)($whole[$key] ?? 0);
-        }
-        $totals['decoded_revenue'] = (float)($whole['decoded_revenue'] ?? 0.0);
+        $events = $totals['events'];
+        unset($totals['events']); // last, after the shared names
         $totals['revenue'] = $totals['decoded_revenue'];
         $totals['goals_reached'] = $totals['decoded'];
-        $totals['events'] = $whole['events'] ?? (object)[];
+        $totals['events'] = $events;
 
         return ['groups' => $groups, 'totals' => $totals, 'meta' => $answer['meta']];
     }

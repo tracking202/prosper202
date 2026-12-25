@@ -128,7 +128,7 @@ final class LtvGuardsTest extends TestCase
 
     public function testBreakdownJoinsAdSpendForCacInWindow(): void
     {
-        $read = new FakeMysqliConnection();
+        $read = self::readOfAnAccountWithClicks();
         $repo = new MysqlLtvRepository(new Connection(new FakeMysqliConnection(), $read));
 
         $repo->breakdown(new LtvQuery(7, 1700000000, 1700086400), 'campaign', 25, 0);
@@ -136,10 +136,27 @@ final class LtvGuardsTest extends TestCase
         $queries = $read->statementsContaining('SUM(sc.click_cpc)');
         self::assertCount(1, $queries);
         self::assertStringContainsString('ltv_cac', $queries[0]->sql);
-        // Bind order follows SQL text: spend subquery (user, from, to), then
-        // the customer scope (user, from, to), then limit/offset.
-        self::assertSame('iiiiiiii', $queries[0]->boundTypes);
-        self::assertSame([7, 1700000000, 1700086400, 7, 1700000000, 1700086400, 25, 0], $queries[0]->boundValues);
+        // Bind order follows SQL text: the first click's bound, the spend
+        // subquery (user, from, to), then the customer scope (user, from, to),
+        // then limit/offset.
+        self::assertSame('iiiiiiiiii', $queries[0]->boundTypes);
+        self::assertSame(
+            [7, 1700000000, 1700086400, 7, 1700000000, 1700086400, 25, 0],
+            array_slice($queries[0]->boundValues, 2)
+        );
+        self::assertSame(1690000000, $queries[0]->boundValues[0], 'the account\'s first click, not the window\'s');
+    }
+
+    /** Reads for an account that has clicks and, in any scope, two customers with a first click. */
+    private static function readOfAnAccountWithClicks(): FakeMysqliConnection
+    {
+        $read = new FakeMysqliConnection();
+        $read->whenQueryContainsReturnRows('SELECT COUNT(*) AS customers', [['customers' => 2]]);
+        $read->whenQueryContainsReturnRows('MIN(click_time) AS first_at', [
+            ['first_at' => 1690000000, 'last_at' => 1700000000],
+        ]);
+
+        return $read;
     }
 
     public function testPagedBreakdownsBreakRevenueTiesByIdForStablePaging(): void
@@ -150,10 +167,10 @@ final class LtvGuardsTest extends TestCase
             'campaign' => 'ORDER BY total_revenue DESC, ref.aff_campaign_id ASC',
             'ppc_account' => 'ORDER BY total_revenue DESC, ref.ppc_account_id ASC',
             'landing_page' => 'ORDER BY total_revenue DESC, ref.landing_page_id ASC',
-            'product' => 'ORDER BY total_revenue DESC, pc.product_id ASC',
+            'product' => 'ORDER BY total_revenue DESC, t.product_id ASC',
         ];
         foreach ($cases as $breakdown => $order) {
-            $read = new FakeMysqliConnection();
+            $read = self::readOfAnAccountWithClicks();
             $repo = new MysqlLtvRepository(new Connection(new FakeMysqliConnection(), $read));
 
             $repo->breakdown(new LtvQuery(7), $breakdown, 50, 50);

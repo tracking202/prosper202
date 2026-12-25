@@ -112,6 +112,7 @@ final class AccountScopedJoinTest extends TestCase
     private const OUTCOME_BY_ID = 'the outcome the derived table `ac` selected, by its primary key; `ac` reads only the account\'s outcomes (`WHERE user_id = ?`)';
     private const OUTCOME_GOAL = 'an outcome\'s goal: the goals engine writes outcomes only for the goals it read for the subject\'s own account (MysqlGoalRepository specs: `g.user_id = ?`)';
     private const POSTBACK_FIRST_COPY = 'the first-copy subquery repeats the outer query\'s WHERE ($cvWhereClause, from buildFilters(), which begins `user_id = ?`)';
+    private const POSTBACK_TOTALS = 'the totals\' rows are read by buildFilters()\'s WHERE, which begins `user_id = ?`';
     private const FIELD_OF_VALUE = 'the definition of the account\'s own field value (`v.user_id = ?`): values are written only for a field read for the same account (MysqlCustomerFieldRepository::setValue() takes a row from list()/findByKey())';
     private const FIELD_VALUES_OF_OWN_FIELD = 'values of the account\'s own field (`f.user_id = ?`), written only under the same account (MysqlCustomerFieldRepository::setValue())';
     private const CUSTOMER_FIELD_FILTER = 'a custom-field filter join (`cfv0`…) on the values of the account\'s own customers (`c.user_id = ?` in buildCustomerScope()), with the field id bound';
@@ -280,14 +281,15 @@ final class AccountScopedJoinTest extends TestCase
             'condition built at runtime | 202_clicks | {{$spendWhere}}' => self::LTV_SPEND,
             'no user_id tie | 202_revenue_line_items | li_s.event_id = re_s.event_id AND li_s.product_id IS NOT NULL' => self::EVENT_LINES,
             'subquery without a WHERE | 202_revenue_line_items | 202_revenue_line_items' => self::LTV_PRODUCT_SCOPE,
-            'no user_id tie | 202_revenue_events | re.event_id = li.event_id {{$customerJoin}} {{$pcWhereClause}}' => self::EVENT_LINES,
-            'condition built at runtime | 202_products | p.product_id = pc.product_id {{$mrrSubquery}}' => self::LTV_PRODUCTS,
+            'condition built at runtime | 202_products | p.product_id = t.product_id {{$mrrSubquery}}' => self::LTV_PRODUCTS,
             'alias built at runtime | 202_customer_field_values | {$alias}' => self::CUSTOMER_FIELD_FILTER,
         ],
         '202-config/Ltv/MysqlEngagementRepository.php' => [
             'condition built at runtime | 202_customers | cu2.user_id = ? AND cu2.company IS NOT NULL AND'
                 . ' cu2.company <> \'\' AND cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}'
                 => self::ENGAGEMENT_LATEST,
+            'condition built at runtime | 202_customers | cu2.user_id = ? AND cu2.company = ? AND'
+                . ' cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}' => self::ENGAGEMENT_LATEST,
         ],
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,
@@ -373,6 +375,7 @@ final class AccountScopedJoinTest extends TestCase
         ],
         'api/v3/Controllers/AppPostbacksController.php' => [
             'subquery with runtime text before its WHERE | 202_app_postbacks | $trusted' => self::POSTBACK_FIRST_COPY,
+            'condition built at runtime | 202_app_postbacks | {$whereSql}' => self::POSTBACK_TOTALS,
         ],
         'api/v3/Controllers/ClicksController.php' => [
             'subquery without a WHERE | 202_clicks | 202_clicks' => self::CLICK_PAGE,
