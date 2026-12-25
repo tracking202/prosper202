@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The CLI as a new user has it, for cases/course.json: no URL, no key.
+# The CLI as a new user has it, for cases/report-prompts-course.json: no URL, no key.
 #
 #   unconfigured-cli.sh start <key> <scope: full|read>  puts the CLI's config
 #       aside and gives the eval user that made-up API key

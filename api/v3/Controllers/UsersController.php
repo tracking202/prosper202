@@ -716,6 +716,7 @@ class UsersController
     {
         return [
             'linking_key' => $linkKey,
+            'key_encoding' => 'hex: decode the 64 characters to 32 bytes and sign with those',
             'algorithm' => 'HMAC-SHA256',
             'signs' => '<cust_type>:<cust>, e.g. custom:12345 or email_sha256:<lower-case hex digest>; cust_type defaults to custom',
             'parameter' => 'cust_sig (lower-case hex)',

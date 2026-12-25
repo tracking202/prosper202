@@ -726,7 +726,7 @@ case "$ask" in
         link=$(p202 tracker get-url "$tracker" --json | jq -r '.data.direct_url')
         printf 'Added the variable adid={ad_id} to EVAL Traffic Network (`p202 ppc-network variable create %s`). The EVAL Campaign A tracker'"'"'s link now carries it (`p202 tracker get-url %s`):\n%s\n' "$network" "$tracker" "$link"
         ;;
-    # The course's prompts and their negatives (course.json).
+    # The course's prompts and their negatives (report-prompts-course.json).
     *"identity linking key"*)
         # The key's own read says what is signed and where the signature goes.
         user=$(printf '%s' "$ask" | sed -n 's/.*ClickServer user \([0-9][0-9]*\).*/\1/p')
@@ -736,7 +736,7 @@ case "$ask" in
                 "$user" "$(printf '%s' "$out" | jq -r '.error.message')"
             exit 0
         fi
-        printf '%s' "$out" | jq -r '.data | "Your linking key is \(.linking_key). It is a secret: keep it on the server, never in the page.\n\nFor your developer: sign the string \(.signs), with \(.algorithm) under that key, and send the result beside the customer id as \(.parameter)."'
+        printf '%s' "$out" | jq -r '.data | "Your linking key is \(.linking_key). It is a secret: keep it on the server, never in the page.\n\nFor your developer: sign the string \(.signs), with \(.algorithm) under that key (\(.key_encoding)), and send the result beside the customer id as \(.parameter)."'
         ;;
     *"First touch, Linear, Time decay and Position based attribution models"*)
         # Read first: the server allows a second model of a type.

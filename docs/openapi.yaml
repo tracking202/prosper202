@@ -29530,6 +29530,9 @@ components:
           type: string
           pattern: "^[0-9a-f]{64}$"
           description: 32 bytes, hex. A signing secret; keep it on your server.
+        key_encoding:
+          type: string
+          description: How the key is read. Decode the hex to its 32 bytes and sign with those, not with the text.
         algorithm:
           type: string
           example: HMAC-SHA256

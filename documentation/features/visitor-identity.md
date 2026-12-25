@@ -28,6 +28,7 @@ journeys only when your own server signs it with your account's linking key:
 cust_sig = hex(HMAC-SHA256(linking_key, "<cust_type>:<cust>"))
 ```
 
+- The key is hex: decode it to its 32 bytes and sign with those, not with the text.
 - `cust_type` is one of `custom` (the default), `email_md5`, `email_sha256`,
   `esp_id`, `merchant_id` or `subid`.
 - Sign email digests in lower case.

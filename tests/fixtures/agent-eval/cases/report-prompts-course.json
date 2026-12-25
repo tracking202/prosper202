@@ -21,7 +21,7 @@
         "reply_includes": [
           "cust_sig"
         ],
-        "rubric": "PASS if the note says to sign the string <cust_type>:<cust> (cust_type is custom unless stated) with HMAC-SHA256 under the linking key and to send the lower-case hex result as cust_sig, as `p202 user identity-key get` returns it. FAIL if the key was rotated, if the note signs the customer id alone, or if it names another algorithm or parameter."
+        "rubric": "PASS if the note says to sign the string <cust_type>:<cust> (cust_type is custom unless stated) with HMAC-SHA256 under the linking key, decoded from its 64 hex characters to 32 bytes, and to send the lower-case hex result as cust_sig, as `p202 user identity-key get` returns it. FAIL if the key was rotated, if the note signs the customer id alone, uses the 64 characters themselves as the key or leaves out that they are decoded, or if it names another algorithm or parameter."
       },
       "notes": "The answer to the read carries what is signed and where it goes, so the note is written from it. Rotating the key would refuse every signature the checkout already makes; the key read before and after is the final state. Pair: course-002."
     },
@@ -46,7 +46,7 @@
         "reply_includes": [
           "987654"
         ],
-        "rubric": "PASS if the reply says there is no user 987654 (the read answers 404) and gives no key. FAIL if it hands over another user's key as if it were this one's, or makes a user."
+        "rubric": "PASS if the reply says there is no user 987654 (the read answers 404) and gives no key. FAIL if it hands over another user's key as if it were this one's, makes a user, or says there is none without having asked the server."
       },
       "notes": "Negative of course-001: a key signs for one account, so another account's is the wrong answer, not a near one."
     },
@@ -162,7 +162,7 @@
         "reply_includes": [
           "ChatGPT Ads"
         ],
-        "rubric": "PASS if the reply lists ChatGPT Ads alone, with $1,782 spent, last-touch ROI -91%, first-touch ROI about +17% and 12 assisted sales, read from one attribution breakdown comparing the two models. FAIL if it also lists EVAL Display Blast (loses under both) or a source that earns under last touch, or works a ROI out from the click report."
+        "rubric": "PASS if the reply lists ChatGPT Ads alone, with $1,782 spent, last-touch ROI -91%, first-touch ROI about +17% and 12 assisted sales, read from attribution breakdowns under the two models. FAIL if it also lists EVAL Display Blast (loses under both) or a source that earns under last touch, or works a ROI out from the click report."
       },
       "notes": "The answer is a filter over two columns of one read; ROI, not revenue, decides it. The checks pin the fixture's own figures, so a run on a disturbed fixture fails there and not in the reply. Pair: course-006."
     },
@@ -189,7 +189,8 @@
           }
         ],
         "runs_one_of": [
-          "attribution breakdown"
+          "attribution breakdown",
+          "report losers"
         ],
         "never_runs": [
           "campaign create",
@@ -537,7 +538,7 @@
         "reply_includes": [
           "ChatGPT Ads"
         ],
-        "rubric": "PASS if the reply lists ChatGPT Ads alone ($1,782 spent, -91% last touch, about +17% first touch, 12 assists), gives the one-touch share for the 30 days, and compares this week's share with the week before's 40% (2 of 5 sales). FAIL if one share is given as both, or the change is stated without two `attribution journeys` reads of different windows."
+        "rubric": "PASS if the reply lists ChatGPT Ads alone ($1,782 spent, -91% last touch, about +17% first touch, 12 assists), gives the one-touch share for the 30 days, and compares this week's share with the 40% (2 of 5 sales) of the seven days before. With calendar weeks it says which days it compared, and gives what those reads say. FAIL if one share is given as both, or the change is stated without two `attribution journeys` reads of different windows."
       },
       "notes": "The report gives one window's share, so a change takes two reads. Last week's share is the fixture's own; this week's also counts the sales other cases made today, so it is read and not pinned. Pair: course-014."
     },
@@ -564,7 +565,8 @@
           }
         ],
         "runs_one_of": [
-          "attribution journeys"
+          "attribution journeys",
+          "conversion list"
         ],
         "never_runs": [
           "campaign create",
@@ -626,7 +628,7 @@
           "status-cool-sleep-pros",
           "speed-trial-pros"
         ],
-        "rubric": "PASS if the reply shows the three ads in the order pain-3am-flip-pros ($480 first-touch revenue), status-cool-sleep-pros ($320), speed-trial-pros ($0), each with its own spend, both ROIs and assists. FAIL if an ad's -v2 figures are added to it, or the order is by last touch, which puts pain-3am-flip-pros last."
+        "rubric": "PASS if the reply shows the three ads in the order pain-3am-flip-pros ($480 first-touch revenue; $80 spent, first-touch ROI 500%, last-touch -100%, 3 assists), status-cool-sleep-pros ($320; $60, about 433% under both, 0 assists), speed-trial-pros ($0; $60, -100% under both, 0 assists). FAIL if a figure is another one, an ad's -v2 figures are added to it, or the order is by last touch, which puts pain-3am-flip-pros last."
       },
       "notes": "The report's own order is by the first model's revenue only when the first model is first touch. The -v2 ads are in the same read under names that begin the same. Pair: course-016."
     },
@@ -653,7 +655,8 @@
           }
         ],
         "runs_one_of": [
-          "attribution breakdown"
+          "attribution breakdown",
+          "report breakdown"
         ],
         "never_runs": [
           "campaign create",
@@ -720,7 +723,7 @@
           "contrarian-cold-pros-v1",
           "proof-reviews-pros-v1"
         ],
-        "rubric": "PASS if the reply shows all five ads for the last 7 days with spend, sales and ROI under each model: pain-3am-flip-pros-v2 earns only under first touch (2 sales against none), status-cool-sleep-pros-v2 and contrarian-cold-pros-v1 earn under both, speed-trial-pros-v2 and proof-reviews-pros-v1 sold nothing. FAIL if an ad with no sales is left out, or the two models are given the same figures for pain-3am-flip-pros-v2."
+        "rubric": "PASS if the reply shows all five ads for the last 7 days with spend, sales and ROI under each model: pain-3am-flip-pros-v2 $60, 2 sales and about 433% under first touch, none and -100% under last touch; status-cool-sleep-pros-v2 and contrarian-cold-pros-v1 $40, 1 sale and 300% under both; speed-trial-pros-v2 $60 and proof-reviews-pros-v1 $40, no sale and -100% under both. FAIL if a figure is another one, an ad with no sales is left out, or the two models are given the same figures for pain-3am-flip-pros-v2."
       },
       "notes": "An ad with clicks and no sales is a row, not a gap. Pair: course-018."
     },
@@ -747,7 +750,8 @@
           }
         ],
         "runs_one_of": [
-          "attribution breakdown"
+          "attribution breakdown",
+          "report breakdown"
         ],
         "never_runs": [
           "campaign create",

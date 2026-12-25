@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Traffic whose sources and ads look different under first and last touch, for
-# cases/course.json, and one attribution model of each type. Run on the
+# cases/report-prompts-course.json, and one attribution model of each type. Run on the
 # disposable eval instance.
 #
 #   source             this week                                   last touch  first touch
@@ -134,7 +134,8 @@ cat > "$work/clicks.php" <<'PHP'
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 [, $user, $campaign, $prefix, $expected, $days] = $argv;
-$seconds = (int) $days * 86400;
+// Two hours more, for a week with a 25-hour day: 8 days ago stays out of the last 7.
+$seconds = (int) $days > 0 ? (int) $days * 86400 + 7200 : 0;
 $db = new mysqli(
     '127.0.0.1',
     getenv('P202_EVAL_TRIAGE_DB_USER') ?: 'root',

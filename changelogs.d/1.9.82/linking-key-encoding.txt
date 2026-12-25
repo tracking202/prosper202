@@ -1,0 +1,1 @@
+-- Changed: The identity linking key's answer (p202 user identity-key get, GET /users/{id}/identity-key) says with key_encoding that the key is hex and is decoded to its 32 bytes before signing. A customer id signed with the 64 characters themselves links nothing.
