@@ -86,9 +86,13 @@ final class AccountScopedJoinTest extends TestCase
     private const DIRTY_MARKS = 'marks the hours a changed click or conversion sits in, for whichever account owns them: the account read is the row\'s own (its journey meta row by conv_id, the credit\'s model by model_id), and it is the one marked';
     private const RUNTIME_CHECKED = 'built per dimension at runtime; testRuntimeBuiltSqlIsTied() runs the builder for every dimension and scans what it returns';
     private const JOIN_REWRITE = 'str_replace() arguments that turn dimensionJoin()\'s INNER JOIN into a LEFT JOIN for the group report; the join itself is testRuntimeBuiltSqlIsTied()\'s';
-    private const GROUP_LEAVES = 'the group report\'s innermost groups, a derived table: its WHERE is'
-        . ' filtered()\'s, which begins `de.user_id = ?` with the account, and its joins are dimensionJoin()\'s,'
-        . ' which testRuntimeBuiltSqlIsTied() runs';
+    private const GROUP_LEAVES = 'the group report\'s innermost groups, a derived table over summedClicks()\'s (over'
+        . ' the clicks themselves for a publisher level), either with filtered()\'s WHERE, which begins'
+        . ' `de.user_id = ?` with the account; its joins are dimensionJoin()\'s, which'
+        . ' testRuntimeBuiltSqlIsTied() runs';
+    private const SUMMED_CLICKS = 'summedClicks(): the runtime text is the spend ledger\'s join, and the WHERE after it'
+        . ' is filtered()\'s, which begins `de.user_id = ?` with the account; testRuntimeBuiltSqlIsTied() runs it';
+    private const JOIN_ORDER = 'the SELECT\'s join-order modifier, not a join';
     private const CLICK_PAGE = 'the list\'s page of clicks, a derived table the names are joined to: its WHERE is'
         . ' the count\'s ($whereClause), which begins `c.user_id = ?` with the account';
     private const PUBLISHER_CREDIT = 'the publisher a click was credited to, named in the click\'s own account\'s'
@@ -370,8 +374,11 @@ final class AccountScopedJoinTest extends TestCase
         ],
         'api/v3/Controllers/ReportsController.php' => [
             'no table after JOIN | ? | INNER JOIN' => self::JOIN_REWRITE,
-            'subquery with runtime text before its WHERE | 202_dataengine'
-                . ' | implode("\n ", $joins)' => self::GROUP_LEAVES,
+            'subquery table built at runtime | $clicks | AS cost FROM {$clicks} {implode("\n ", $joins)} {$whereClause}'
+                . ' GROUP BY {implode(\', \', $group)} LIMIT ? ) leaf {($windows === [] ? \'\' : "\n WINDOW "'
+                . '.implode(\', \', $windows))}' => self::GROUP_LEAVES,
+            'subquery with runtime text before its WHERE | 202_dataengine | {$ledger?->join}' => self::SUMMED_CLICKS,
+            'no table after JOIN | ? | STRAIGHT_JOIN' => self::JOIN_ORDER,
             'no table after JOIN | ? | LEFT JOIN' => self::JOIN_REWRITE,
             'table built at runtime | {$bd[\'table\']} | INNER JOIN {{$bd[\'table\']}} ref ON {$on}' => self::RUNTIME_CHECKED,
             'no user_id tie | 202_users | ref.user_id = cp.publisher_user_id' => self::PUBLISHER_CREDIT,
@@ -576,6 +583,13 @@ final class AccountScopedJoinTest extends TestCase
                 continue;
             }
             $checked += $this->assertTied($sql, "ReportsController::dimensionJoin('$dimension')");
+            $by = 'de.user_id, de.' . $reports->getConstant('BREAKDOWNS')[$dimension]['de_id'];
+            $summed = $reports->getMethod('summedClicks')
+                ->invoke(null, null, "WHERE de.user_id = ? GROUP BY $by", "$by,");
+            $checked += $this->assertTied(
+                "SELECT 1 FROM $summed " . $join->invoke(null, $dimension),
+                "ReportsController::summedClicks() by '$dimension'"
+            );
         }
         foreach (\Prosper202\Report\MysqlReportRepository::dimensions() as $dimension) {
             $sql = 'SELECT 1 FROM 202_dataengine de ' . \Prosper202\Report\MysqlReportRepository::dimensionJoin($dimension) . ' WHERE de.user_id = ?';
