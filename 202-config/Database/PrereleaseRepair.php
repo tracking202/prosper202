@@ -66,6 +66,7 @@ final class PrereleaseRepair
         '_upgrade_drop_revcontent_credentials' => 1,
         '_upgrade_privacy_switches' => 1,
         '_upgrade_edge_partitions' => 1,
+        '_upgrade_end_readable_sign_in_keys' => 1,
         'SettlementSchema::repair' => 1,
         'NotificationSchema::repair' => 1,
         'IngestionTime::repair' => 1,

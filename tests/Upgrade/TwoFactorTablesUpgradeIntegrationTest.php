@@ -68,10 +68,18 @@ final class TwoFactorTablesUpgradeIntegrationTest extends TestCase
         self::assertSame('1', (string) self::$db->query('SELECT COUNT(*) FROM 202_user_two_factor')->fetch_row()[0]);
     }
 
-    public function testTheRungEndsTheReadableKeysAndKeepsTheHashedOnes(): void
+    /** @return array<string, array{string}> */
+    public static function startingVersions(): array
+    {
+        return ['the version before' => ['1.9.83'], 'an earlier build of 1.9.84, which left them' => ['1.9.84']];
+    }
+
+    /** @dataProvider startingVersions */
+    public function testTheRungEndsTheReadableKeysAndKeepsTheHashedOnes(string $version): void
     {
         self::requireScratch();
         self::q('DELETE FROM 202_users WHERE user_id = 990981');
+        self::q('DELETE FROM 202_auth_keys WHERE user_id = 990981');
         self::q("INSERT INTO 202_users SET user_id = 990981, user_name = 'up990981', user_email = '', user_dash_email = '',"
             . " user_pass = 'x', user_timezone = 'UTC', user_time_register = 0, install_hash = '', user_hash = '',"
             . " secret_key = REPEAT('k', 48), p202_customer_api_key = '',"
@@ -81,7 +89,8 @@ final class TwoFactorTablesUpgradeIntegrationTest extends TestCase
             self::row('202_auth_keys', ['user_id' => 990981, 'auth_key' => $key, 'expires' => time() + 86400]);
         }
         self::q('DELETE FROM 202_version');
-        self::row('202_version', ['version' => '1.9.83']);
+        self::row('202_version', ['version' => $version]);
+        self::q("UPDATE 202_schema_repairs SET revision = REPEAT('0', 64)");
 
         [$out, $err] = self::upgrade();
         self::assertSame('RETURNED true', $out, $err);
