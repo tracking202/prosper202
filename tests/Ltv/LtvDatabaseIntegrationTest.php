@@ -4202,9 +4202,10 @@ CHILD;
                 self::assertSame([], $lookup->invoke($recon, 'ORD-150', true));
                 self::assertSame([], $lookup->invoke($recon, 'ord-100', true), 'transaction IDs compare exactly');
                 self::assertCount(1, $lookup->invoke($recon, 'k-300', true), 'a delivery ID finds its event');
+                // k-150, not k-250: MariaDB also holds the gap before the row a key finds, k-200 to k-300 here.
                 self::assertTrue($other->query("INSERT INTO 202_revenue_events (user_id, customer_id, event_type,
                     amount, currency, occurred_at, source, transaction_id, idempotency_key, created_at)
-                    VALUES (1, 2, 'purchase', 5, 'USD', 1700000001, 'api', 'ORD-250', 'k-250', 1700000001)"));
+                    VALUES (1, 2, 'purchase', 5, 'USD', 1700000001, 'api', 'ORD-250', 'k-150', 1700000001)"));
             });
         } finally {
             $other->close();

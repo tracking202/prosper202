@@ -810,32 +810,33 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         }
     }
 
-    /** The ledger's reads of today's clicks run under the alerts' own time limit, and the connection keeps its own after. */
+    /** The reads of clicks run under the alerts' own time limit on either server, and the connection keeps its own after. */
     public function testReadingTheSpendLedgerIsBoundedAsTheOtherReadsAre(): void
     {
-        self::requireStatementTimeLimit();
         $hour = self::$now - self::$now % 3600 - 2 * 3600;
         try {
             self::spendFixture();
             // Enough clicks that no machine reads them within the millisecond below.
             self::clicks(self::OWNER, self::BILLED, array_merge(...array_fill(0, 15, range($hour, $hour + 1999))), 0.0, 0, self::BILLED);
             self::ledger(self::OWNER, 'ad_billed', $hour, '500.00');
-            self::q('SET SESSION max_execution_time = 77000');
+            self::q('SET SESSION ' . self::timeLimit(77));
 
             $activity = AccountActivity::read(new Connection(self::$db), self::OWNER, self::$now);
             self::assertEqualsWithDelta(500.0, $activity->campaigns[self::BILLED]->costToday, 0.001);
             self::assertSame(77000, self::statementTimeLimit(), 'the connection\'s own limit is put back');
 
             // A read that cannot finish in time ends the check of the account, and the limit is put back all the same.
-            try {
-                AccountActivity::read(new Connection(self::$db), self::OWNER, self::$now, 1);
-                self::fail('the clicks were read in a millisecond');
-            } catch (QueryException $e) {
-                self::assertStringContainsString('maximum statement execution time exceeded', $e->getMessage());
+            foreach (['the ledger' => [1], 'the week' => [AccountActivity::READ_MS, 1]] as $read => $limits) {
+                try {
+                    AccountActivity::read(new Connection(self::$db), self::OWNER, self::$now, ...$limits);
+                    self::fail($read . '\'s clicks were read in a millisecond');
+                } catch (QueryException $e) {
+                    self::assertMatchesRegularExpression('/maximum statement execution time exceeded|max_statement_time exceeded/', $e->getMessage(), $read);
+                }
+                self::assertSame(77000, self::statementTimeLimit(), $read);
             }
-            self::assertSame(77000, self::statementTimeLimit());
         } finally {
-            self::q('SET SESSION max_execution_time = 0');
+            self::q('SET SESSION ' . self::timeLimit(0));
             self::removeSpendFixture();
         }
     }
@@ -1058,17 +1059,22 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         self::q('DELETE FROM 202_ppc_networks WHERE ppc_network_id = ' . self::AD_SOURCE);
     }
 
+    /** The connection's limit in milliseconds, whichever server it is. */
     private static function statementTimeLimit(): int
     {
-        return (int) self::$db->query('SELECT @@SESSION.max_execution_time')->fetch_row()[0];
+        return self::isMariaDb()
+            ? (int) round(1000 * (float) self::$db->query('SELECT @@SESSION.max_statement_time')->fetch_row()[0])
+            : (int) self::$db->query('SELECT @@SESSION.max_execution_time')->fetch_row()[0];
     }
 
-    /** MariaDB has no max_execution_time, for these reads as for the hinted ones. */
-    private static function requireStatementTimeLimit(): void
+    private static function timeLimit(int $seconds): string
     {
-        if (str_contains((string) self::$db->server_info, 'MariaDB')) {
-            self::markTestSkipped('MariaDB has no max_execution_time.');
-        }
+        return self::isMariaDb() ? 'max_statement_time = ' . $seconds : 'max_execution_time = ' . 1000 * $seconds;
+    }
+
+    private static function isMariaDb(): bool
+    {
+        return str_contains((string) self::$db->server_info, 'MariaDB');
     }
 
     private static function cleanUp(): void
