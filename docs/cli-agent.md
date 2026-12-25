@@ -67,21 +67,21 @@ p202 report breakdown — Get stats broken down by a dimension (campaign, traffi
 (no command) upgrade — upgrades run from the web UI's upgrade page. `p202 system info` says which version is installed and whether an upgrade is needed.
 ```
 
-The whole catalog is about 25,000 characters (about 6,000 tokens); `commands --json` is twenty times that. It prints as text even for an agent that gets JSON by default, because it is for reading; `--json` (or `--ndjson`, or `P202_OUTPUT=json`) gives it as `{commands: [{command, summary, ui: [{page, run}]}], not_in_cli: [{page, instead, hint}]}`. Name a command to list only its subtree (`p202 commands report --brief`). Then run `p202 <command> --help` for the flags. Reading the catalog is the reliable way: on 30 task phrasings written before search was tuned, a model given only this catalog chose the right command first for all 30, where search put it first for 16; on 36 tasks another agent phrased, 34 against 27, and it said "no command does this" for 3 of the 4 tasks the CLI cannot do, where search was confident about 2 of them.
+The whole catalog is about 40,000 characters (about 10,000 tokens); `commands --json` is over twenty times that. It prints as text even for an agent that gets JSON by default, because it is for reading; `--json` (or `--ndjson`, or `P202_OUTPUT=json`) gives it as `{commands: [{command, summary, ui: [{page, run}]}], not_in_cli: [{page, instead, hint}]}`. Name a command to list only its subtree (`p202 commands report --brief`). Then run `p202 <command> --help` for the flags. Reading the catalog is the reliable way: on two sets of task phrasings, a model given only this catalog chose the right command first for all 30 and for 34 of 36.
 
-**`p202 search <words...>`** ranks commands by the words of the task: every command's name, aliases, description, examples, flag names, flag help, the values its flags accept, and the tasks it runs -- the web UI page that does the same ("Spy", "Update CPC", "Analyze › IPs") and the words people use for the task ("realtime traffic", "live clicks"). Plurals fold (`links` = `link`, `IPs` = `ip`), split words join (`real time` and `real-time` = `realtime`), and common synonyms match (referrer/referer, traffic/clicks, offer/campaign, dead/broken/retired, undo/revert/rollback, link/url, create/add/new/set up). An inflected word matches its base when the base is a word the commands use (`imported` = `import`, `charged` = `charge`). There is no typo correction: an agent spells, and guessing a near word turned correct words into wrong ones (`came` into `name`, `tmp` into `tcp`). A word no command's text has is listed under `unknown_terms` instead: the commands either lack the thing or call it something else. `p202 search clicks by language` lists `language`, and no report groups by language; but `approve` is listed too, where the commands say `apply`. On 40 tasks an agent phrased, it named a word in 6 the CLI does under another name and in none of the 4 it cannot do, so read it as "rephrase, or check the catalog", not as "does not exist". "per" and "by" ask for a breakdown. Two rankings are combined: one in the style of Cloudflare's `cf cli search` (each field scored on its own and summed, prefix matches included) and one that weighs a word's evidence across all of a command's fields at once (BM25F). Each result says why it matched, the share of the query's words it matched (`coverage`), and, when a flag value or a task matched, the command line to try (`p202 search spy` offers `p202 click list --follow`):
+**`p202 search <words...>`** ranks commands with a small table built into the program: for each word people use, how strongly it speaks for or against each command, learned from about 26,000 lines, most of them ways of asking. It calls no server and no AI model. Say the task in your own words, or name the web UI page that does it ("Spy", "Update CPC", "Analyze › IPs"). For a request that adds or turns on a thing ("add", "connect", "turn on"), the commands that take something away move down, and so does a command the request says not to use ("don't", "shouldn't", "before I apply it"). Ask for one thing at a time: "add an API key and revoke the old one" gets candidates and `good_match: false`. There is no typo correction: a word neither the table nor any command has is listed under `unknown_terms` and makes the match weaker. Read it as "rephrase, or check the catalog", not as "does not exist". Each result says why it matched, the share of the query's words it matched (`coverage`), and, when a flag value or a task matched, the command line to try (`p202 search spy` offers `p202 click list --follow`):
 
 ```json
 {"query":"breakdown by browser","terms":["breakdown","browser"],"unknown_terms":[],"good_match":true,"results":[
-  {"command":"p202 report breakdown","short":"Get stats broken down by a dimension ...","score":0.0325,"coverage":1,
+  {"command":"p202 report breakdown","short":"Get stats broken down by a dimension ...","score":9.34,"coverage":1,
    "matched":["command name \"breakdown\"","UI page \"Analyze › Browsers\""],
    "try":"p202 report breakdown --breakdown browser"},
-  {"command":"p202 report groups","short":"Traffic grouped by up to four dimensions, nested, ...","score":0.0323,"coverage":1,
-   "matched":["UI page \"Overview › Group Overview\" (for \"breakdown\")","--by accepts browser"],
-   "try":"p202 report groups --by browser"}]}
+  {"command":"p202 analytics","short":"Query performance stats grouped by campaign, ...","score":8.8,"coverage":1,
+   "matched":["flag --group-by (for \"breakdown\")","--group-by accepts browser"],
+   "try":"p202 analytics --group-by browser"}]}
 ```
 
-Search returns candidates, best first (5 by default; `--limit N` changes it), like `cf cli search`: check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result matched at least three quarters of the query's words. It is a signal, not a verdict: when it was calibrated, 92 of the 97 confident first results were right, but on 30 phrasings sealed before it was tuned only 13 of the 19 confident ones were, and many right answers sit below it. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, for a script to run, so it prints the first one only and asks more of it than `good_match` does: every word must be one a command has (no `unknown_terms`), and the first result must score at least 1.25 times the next command in one of the two rankings, unless the words are a page's or a task's own name (`p202 search traffic sources --quiet`). A wrong first result matches the words too: of the 23 agent-eval asks with a confident first result 3 were wrong, and these checks withhold all 3 and 3 of the 20 right ones; on 30 tasks written from the catalog alone and not read while the checks were tuned, `--quiet` printed 12 commands and 9 were right, where it had printed 18 with 6 right. Otherwise it exits 1 with the reason in its message and the candidates in its hint.
+Search returns candidates, best first (5 by default; `--limit N` changes it): check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result scores high enough to be a confident answer. It is a signal, not a verdict: on 143 tasks two writers phrased without seeing how search works, the first result was right for 104 and the first three held the right command for 123; 76 first results were confident, 68 of them right, and of 77 tasks no command does 3 got a confident answer. Before a command that deletes, stops or replaces something is a confident answer, search looks for one plain order for the thing itself ("delete tracker 9", not "remove tracker cost"); it reads words, not meaning, and can misread one. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, for a script to run, so it prints the first one only and asks more of it than `good_match` does: no `unknown_terms`, and no other command as likely, unless the words are a page's or a task's own name (`p202 search traffic sources --quiet`). Otherwise it exits 1 with the reason in its message and the candidates in its hint.
 
 Search fails (exit 1, nothing on stdout) in two cases only: nothing matches any word, or the query names a web UI page or task no command does (Watch TV202, Hot Deals, the 1-click upgrade) -- then the error says where it is done instead. That second answer needs the page or phrase named in full: a word that merely resembles one ("up" for "upgrade") gets candidates instead.
 
@@ -996,13 +996,19 @@ p202 conversion postback-auth get [--json]   # mode, the URL token (p202_token),
 p202 conversion postback-auth readiness [--json]  # run before set --mode token: who came without the token in the last 7 days
 p202 conversion postback-auth set --mode off|token|signed  # token: token or signature; signed: signatures only, unsigned pixels refused
 p202 conversion postback-auth rotate [--credential token|signing_secret] [--grace-hours 0-720]  # the old one works this long (168)
+p202 conversion saved-postback list|get <id>|readiness <id> [--json]   # one postback per network, each with its own URL id, token, secret and mode
+p202 conversion saved-postback create --name S [--mode off|token|signed|account]   # no --mode: the account's
+p202 conversion saved-postback update <id> [--name S] [--mode ...] ; rotate <id> [--credential ...] [--grace-hours ...]
+p202 conversion saved-postback delete <id> [--dry-run] [--force]       # every request naming it is refused from then on
+p202 conversion saved-postback apply-mode [--override-ids 3,5] [--dry-run]  # the account's mode on those not set individually; left_alone lists the rest
+p202 conversion postback-url --postback-id <id>                        # the URL to give that network
 p202 conversion offline-export --format google|google_uploads|microsoft [--days 1-90] [--aff-campaign-id N]
                        [--conversion-name S] [--ad-user-data granted|denied] [--ad-personalization granted|denied]
                        [--output FILE] [--summary] [--json]
                        # Setup › Offline Conversions: the Google Ads / Microsoft Advertising import CSV;
                        # --summary says how many conversions it holds and why each other one is left out
 p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint pb|gpb|px|gpx|upx|clickbank|jvzoo|paykickstart]
-                       [--search SUBID|TXID] [--click-id N] [--limit 1-500] [--before ID] [--json]
+                       [--search SUBID|TXID] [--click-id N] [--postback-id N] [--limit 1-500] [--before ID] [--json]
                        # Setup › Inbound Log: postbacks, pixels and IPNs received, newest first, with why each was refused,
                        # what to do about it (fix) and whether it can be recorded now (can_record)
 p202 conversion inbound-log record <inbound_id> [--json]
@@ -1127,8 +1133,9 @@ p202 ad-connection delete <id> [--force] [--dry-run] [--json]   # keys erased he
 ```
 
 `setup` runs `pixel`, `conversions_key`, `destination`, `event_settings` and answers each step's `outcome`
-(`created`, `found`, `given`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
-again freely: what a step made is kept. `needs_input` on `pixel` or `conversions_key` means OpenAI has that
+(`created`, `found`, `given`, `changed`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
+again freely: what a step made is kept, except that a run given another pixel (`--pixel`, `--pixel-id`) moves the
+destination to it with its key (`destination` is `changed`). `needs_input` on `pixel` or `conversions_key` means OpenAI has that
 feature off for the account; report the `detail` and ask the person for the pixel id and source id or a
 Conversions API key from Ads Manager. `currency_matches_account` false means the ad account bills in another
 currency than the Prosper202 account; spend is not converted. `--staged` is refused.
@@ -1139,7 +1146,7 @@ currency than the Prosper202 account; spend is not converted. `--staged` is refu
 p202 spend list [--period P | --time-from T --time-to T] [--interval day|hour] [--platform openai_ads] [--limit N] [--json]
 p202 spend conversions [--period P] [--platform openai_ads] [--limit N] [--json]   # OpenAI's conversions per ad per day beside prosper202_conversions
 p202 spend sync list [--json]              # each ChatGPT Ads connection: enabled, backfilled_at, last run, last_error / last_note, left_out
-p202 spend sync enable <connection-id>     # off until enabled; first run reads 30 days, later runs the trailing 72 hours
+p202 spend sync enable <connection-id>     # off until enabled; first run reads 30 days, later runs the trailing 72 hours (OpenAI's conversions: 30 days again once a day)
 p202 spend sync disable <connection-id>    # what the ledger holds stays
 p202 spend sync run <connection-id>        # the hourly pull now (sync must be on); exit 7 OpenAI's limit, 4 its outage or unusable answer, 1 a refused key
 ```

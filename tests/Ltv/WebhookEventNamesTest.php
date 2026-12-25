@@ -148,7 +148,7 @@ final class WebhookEventNamesTest extends TestCase
     {
         $write = new FakeMysqliConnection();
         $read = new FakeMysqliConnection();
-        $read->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 4]]);
+        $read->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 4, 'status' => 'active']]);
         $this->repo($write, $read)->enqueue(7, 'future.event', ['k' => 'v']);
 
         $inserts = $write->statementsContaining('INSERT INTO 202_ltv_webhook_deliveries');

@@ -1,0 +1,526 @@
+[ppc-account create]
+add a traffic source account
+new ad account
+another account on an ad network
+Create a new ppc-account
+ppc-account create
+add my facebook account
+new google ads account
+bing ads login, add
+put a second tiktok ad login under tiktok
+opened another adwords login, get it in here
+add account called FB - Lookalikes on source 2
+my new snapchat business manager, get it tracked
+make a new default account for taboola
+start tracking a fresh ad account, network id 5
+facebook banned my old profile so i opened another one, get it in here so i can make links
+network is already there i just need one under it named Google - Brand for the client
+we split pinterest into two billing profiles, enter the second one please and make it the default
+add a facebook account
+new tiktok ad login
+put our second tiktok login under network 5
+add bing search us to the microsoft source
+i opened a second taboola login, set it up
+make adwords main the default account when adding it
+every media buyer needs their own entry under meta
+new sub-account for the push traffic we buy
+we opened a new outbrain login, so i need an entry for it under that network before making links
+the client runs ads from two separate google logins, so set the second one up on its own
+clicks can't be assigned yet because the snapchat source has no account below it, so make one called snap us
+add second facebook login
+enter new ad account
+register my google account
+i opened another tiktok account, put it in
+where do i enter my facebook ads account
+my partner has her own google account, include hers
+make an entry called facebook weekend
+i've bought facebook ads from one account so far, today i opened a second, add it separately
+it says i need an account under google before i can make links, so make one named shop main
+we're starting with bing next week and its account should exist in here first, and be the one picked automatically
+new taboola seat
+add second bm account
+set up google mcc-3
+meta disabled us, add the backup ad account
+need a fresh tiktok account under source 6
+create 'bing - client b' and make it default
+opened another propeller login, get it into tracking
+scaling horizontally with five fb profiles, register number four so its clicks are kept apart
+client gave us their own microsoft ads account, put that under the bing network before i cut links
+agency account from the rep landed today, name it tt-agency-2 and file it beneath tiktok
+add an ad account
+create an ad account
+set up an ad account
+make a new ad account
+i need another ad account
+new traffic source account
+create a traffic source account
+set up a traffic source account
+make a new traffic source account
+i need another traffic source account
+
+[ppc-account delete]
+remove an ad account
+drop a traffic source account
+get rid of old ad account
+Delete a ppc-account
+ppc-account delete
+delete ad account 14
+remove old facebook account
+drop unused ad accounts
+that banned google login can go, take it out
+get rid of accounts 8, 9 and 11 together
+what happens if i remove taboola login 6, preview
+erase the test ad login i made yesterday
+i dont run that bing login anymore, remove it
+delete FB Backup from my accounts, skip the question
+we closed our outbrain login last month so it shouldnt show in my dropdowns, remove it but keep outbrain
+two of my tiktok logins are the same thing, i want number 17 gone
+cleaning house, tell me what goes with it if i delete the account under google thats called old agency
+remove old traffic account
+drop accounts 8, 9
+our second bing login got banned, remove it
+take the unused taboola login out of the setup
+what goes with it if i remove account 6
+clean up three duplicate facebook business managers at once
+remove the test traffic account without a prompt
+we stopped buying through that google login, delete it
+the media buyer who owned the push traffic login has left, so remove it but keep the network above it
+show me first what would disappear with account 21, since i think some links and pixels hang off it
+ad logins 31, 32 and 33 were made by a script by mistake, so clear them all in one go
+facebook banned, remove account
+discard unused google account
+erase old bing account
+i closed that tiktok account, take it off
+i added the same facebook account twice, drop one
+clean out accounts 4, 5 and 9 together
+partner left, her google account must disappear
+what else would vanish if i threw out the old microsoft account, tell me before anything is really removed
+there are three accounts in here that i made while practising and they only confuse me, clear them away
+we stopped buying from yahoo two years ago and its account still shows up here, please remove it
+remove banned fb account
+drop account 18
+clear dead outbrain seat
+bin accounts 4, 9 and 11 at once
+what dies if i remove the old tiktok login
+nuke the test ad account i made earlier
+duplicate bing account, get rid of the second one
+facebook banned three profiles for good, take them out of tracking so they stop cluttering dropdowns
+client offboarded, delete their google seat from our sources, preview the cascade before you do it
+that revcontent account never spent a cent, scrap it with no confirmation
+delete an ad account
+get rid of an ad account
+delete ad account 5
+erase an ad account
+delete a traffic source account
+remove a traffic source account
+get rid of a traffic source account
+delete traffic source account 5
+erase a traffic source account
+
+[ppc-account get]
+show one ad account
+details of a traffic source account
+look up ad account by number
+Get a ppc-account by ID
+ppc-account get
+show ad account 7
+look up account 12
+details for facebook account
+which network is account 9 under
+is ad login 3 my default one
+whats the name on ad login 21
+open the record for my second google login
+one facebook login, id 15, everything about it
+check what account 4 is called
+a report shows account 18 and i have no idea which one that is, can you look it up
+i think i put the new pinterest login under the wrong network, show me that one, its 26
+just want to view the entry for our main adwords login number 2, not change it
+account 7's network
+one ad account's details
+what is ad login number 4 called
+is account 9 marked as the default
+open the record for ppc account 15
+confirm the name on the tiktok entry i added
+check a single traffic account by its number
+who is media buyer seat 30, facebook or google
+a report row only shows ppc id 18, so find out what it is called and its network
+before renaming our bing login, number 5, i want to see what is saved on it at the moment
+the tracker refers to traffic login 27 and i need its name to tell the user where clicks came from
+look at account 12
+what's account 6 called
+details of account 27
+is number 3 the one picked by default
+which ad company does account 8 belong to
+pull up the weekend google account by its number
+someone mentioned account 21, what is it
+my note just says account 14 and i can't remember what that was, open that one for me
+my report names an account by number only, so tell me what is behind number 5 before i change it
+i'd like to double check a single entry, the one with id 17, to see its name and settings
+pull details, account 12
+which network's account 5
+is seat 9 the default one
+what name did we give account id 21
+look at the record for source account 3
+report says ppc account 14, who's that
+found an unfamiliar account number in the postback log, 26, look that single one up for me
+need to confirm fb-backup-2, id 19, sits under facebook and not instagram before i move spend
+one of my links points at account 8 and i can't remember which login that is
+look up an ad account by id
+ad account details
+details of ad account 12
+open ad account 7
+show one traffic source account
+look up a traffic source account by id
+traffic source account details
+details of traffic source account 12
+open traffic source account 7
+
+[ppc-account list]
+traffic source accounts
+ad accounts
+List traffic sources (PPC accounts)
+ppc-account list
+list my ad accounts
+all facebook accounts
+show traffic source accounts
+what are the ids of my ad logins
+how many google logins do i have in here
+logins under network 3 only
+which ad accounts are we tracking, with network names
+do we already have a snapchat login added
+give me every account across all pages
+i need the id of my ad login for making a link but dont know it, show them all
+new media buyer starts monday, print out every ad login we have on each platform for her
+trying to filter a report by account and need to see which accounts exist under taboola
+show all ad accounts
+accounts under facebook
+list my traffic accounts
+which ad logins do we buy from
+i need the id for our main google login
+everything below network 3, with names not ids
+how many advertiser ids do we have on tiktok
+page through all 300 traffic accounts
+all buyer seats i could attach a link to
+the report filter wants an account id and i only know the name, so list them all to find it
+user has several media buyers with separate logins, so show each one along with the network it belongs to
+give me the complete roster of ad accounts in one go, not only the first page, for a naming cleanup
+all my ad accounts
+everywhere i buy ads
+which facebook accounts exist
+i need the number of my google account
+how many ad accounts do we have by now
+show the accounts together with the company names
+did i already add bing or not
+my assistant set these up and i have never seen the full set of accounts we pay for ads from
+to make a link it wants an account number and i don't know any of them, print them all
+we have logins at five different ad companies and i'd like one overview to see which are entered here
+every seat under facebook
+account ids with names
+which logins do we have on google
+how many ad accounts are we tracking now
+taboola accounts only, network 4
+dump all the accounts, not just page one
+need the id for our backup tiktok login so show me what's in there across all sources
+new buyer starts monday, print every ad account we run with the network it belongs to
+reconciling the finance sheet, i want each traffic source login we have set up, resolved to names
+list ad accounts
+show my ad accounts
+what ad accounts do i have
+which ad accounts are there
+list traffic source accounts
+show all traffic source accounts
+show my traffic source accounts
+what traffic source accounts do i have
+which traffic source accounts are there
+all my traffic source accounts
+
+[ppc-account pixel create]
+traffic source postback
+server to server pixel for an ad network
+report conversions back to the traffic source
+s2s postback to the ad network
+add an ad account pixel
+Add a pixel to a traffic source account
+ppc-account pixel create
+add facebook pixel
+put pixel on account
+new postback for taboola
+fire tiktoks pixel whenever we get a sale
+attach a javascript tag to ad account 4
+tell outbrain about conversions with their s2s url
+add an iframe pixel to my bing account
+chatgpt ads pixel id, stick it on account 9
+second tracking tag for the same ad account
+taboola gave me a url to call when someone buys, where does it go for my account
+mgid needs a server to server ping and a separate one for refunds, set both on account 12
+my rep at the network sent a chunk of html to load on conversion, add it raw to account 6
+attach postback to account
+new image pixel
+fire a tiktok tag when a sale is recorded
+tell the network about conversions through a server call
+put an iframe tag on the bing login
+let propellerads know when their click converts
+place chatgpt ads pixel on traffic account 9
+run javascript on each conversion from the native source
+the push network gave us a callback url to hit on every lead, so set that up for them
+i want this ad account to have a raw html tag as well as the one it already fires
+our native network needs to hear about sales and refunds too, so set its callback up with a correction address
+facebook snippet to add
+attach invisible image, facebook
+ping bing about sales
+tiktok's web address to call after sales, enter it
+paste the ad company's code onto my facebook account
+the network wants word of sales, add their link
+attach a second tracking snippet to google
+my ad company never sees my sales and emailed me a piece of code, put it on that account
+taboola needs its address called whenever an order comes in through them, put that on their account please
+the ad people gave me a block of javascript, have it run for visitors from account 3
+attach s2s to propeller
+place fb pixel, bm-1
+fire postback to source
+source needs conversions back, put their postback on
+hook a third-party iframe onto seat 12
+popads wants a postback url with their clickid
+drop raw js on the outbrain account
+zeropark can auto-optimize if we pass sales back, add their server postback to our account there
+we refund a lot, so add the postback plus a correction url so the source hears about reversals
+meta needs the assistant type with just the pixel number, set that up on bm-2
+add a traffic source pixel
+new traffic source pixel
+create a traffic source pixel
+set up a traffic source pixel
+make a new traffic source pixel
+i need another traffic source pixel
+
+[ppc-account pixel delete]
+stop firing a conversion pixel
+remove tracking pixel from ad account
+drop a traffic source postback
+Remove a pixel from a traffic source account (with its correction URL)
+ppc-account pixel delete
+remove pixel 5
+delete old facebook pixel
+take off taboola postback
+stop firing that tag on ad account 3
+network gets each sale twice, kill the extra tag
+get rid of pixels 11 and 12, account 7
+we quit using their tracking tag, take it out
+preview removing the outbrain postback from account 2
+kill the broken iframe pixel on my bing account
+the old agency left their own tracking tag on our google account and still sees our sales, kill it now
+switched to sending through the api so the image pixel on account 8 can go, along with its refund url
+pixel 23 points at a dead domain and slows stuff down, remove just that one from the ad account
+remove facebook pixel
+delete pixel 5
+stop firing iframe tag
+take the old postback off the push login
+conversions get reported twice, drop one of the pixels
+get rid of both unused tags on bing
+preview what removing the tiktok pixel would do
+the network's callback is dead, stop calling it
+remove pixels 11 and 12 without confirmation
+we moved to server-side reporting for facebook, so its browser pixel should come off that ad account now
+our taboola login still calls a tracking url from a company we dropped, so take that one out for good
+there's a leftover javascript tag on our native ads that slows the thank-you page, so take it off
+remove facebook's code snippet
+stop pinging ad company
+drop that old snippet
+bing is notified twice, get rid of one snippet
+we don't work with them, take their code off
+strip the leftover javascript from my google account
+snippet 31 on account 4 should go away
+a privacy consultant told us to take off the hidden image from our facebook account, but keep the account itself
+the ad company switched off their old address and it only causes errors now, so remove it from account 7
+i pasted the wrong code on the wrong account yesterday and simply want it gone from there
+strip account 3's pixel
+stop posting to propeller
+remove dead image pixel
+source is double counting, remove the extra postback
+pull the raw script off the outbrain seat
+get rid of pixels 5 and 6
+remove the fb pixel from our banned bm
+meta runs on capi now, so the browser pixel on account 11 has to come off or it dupes
+if i take postback 14 off the zeropark account, what goes with it, correction url too
+partner ended their data deal, their iframe has to be gone from our account today
+delete a traffic source pixel
+remove a traffic source pixel
+get rid of a traffic source pixel
+delete traffic source pixel 5
+erase a traffic source pixel
+
+[ppc-account pixel list]
+traffic source account pixels
+which pixels an ad account fires
+List a traffic source account's pixels
+ppc-account pixel list
+show pixels on account
+what tags fire here
+pixels for account 4
+is there any pixel on my taboola account
+which postback url does account 9 call
+whats firing when i get a sale from outbrain
+need the pixel ids attached to ad account 6
+does my facebook account have a tag yet
+all the tracking codes under account 13
+mgid says they get no conversions from us, look at what pixels are set on that ad account
+before adding another one, let me see whats already attached to account 5 so i dont double it
+i think somebody put a weird script on our bing account, display every pixel it has
+pixels on account 6
+which postbacks fire
+facebook login's tags
+is there a facebook pixel on this ad account
+what gets called when bing traffic buys
+find the pixel id so i can edit it
+all callbacks set up for taboola
+does propellerads get told about our conversions
+look over the tags attached to traffic account 10
+the network says they never receive our conversions, so check which callbacks are configured for them
+before adding another tag i want to see everything that already fires for our google login so nothing is doubled
+someone installed several image and javascript tags on the bing account over the years, so list them for review
+what code facebook has
+account 4's snippets
+who gets pinged, google
+did i already paste taboola's code somewhere on it
+see the hidden images on my bing account
+does this account notify anybody about sales
+the code pieces on account 9 with their numbers
+before adding the new snippet i'd like to know which ones are already on the facebook account
+someone set up our tiktok account years ago, let me see every bit of code that was attached to it
+i need the number of one snippet so i can change it, show those that belong to the outbrain account
+pixels on account 3
+what fires on conversion
+postbacks wired to propeller
+does the taboola seat have a pixel at all
+which tags are on bm-2 right now
+check what the zeropark account sends out
+get pixel ids attached to account 12
+source says they get two fires per sale, show me every pixel sitting on that account
+compliance is asking what third-party scripts run off our outbrain login, need all of them
+before cutting over to server side i want to see what's still attached to the facebook account
+list traffic source pixels
+show all traffic source pixels
+show my traffic source pixels
+what traffic source pixels do i have
+which traffic source pixels are there
+all my traffic source pixels
+
+[ppc-account pixel update]
+edit a conversion pixel
+change the postback url we fire
+swap pixel code on ad account
+set where conversion corrections go
+Change a traffic source account's pixel
+ppc-account pixel update
+change pixel url
+edit postback on account
+swap facebook pixel id
+taboola gave me a new postback, swap it
+fix the typo in pixel 7s code
+add a refund url to the outbrain postback
+turn that iframe pixel into an image one
+postback is missing the click id, edit it
+edit the raw html tag on account 3
+they changed their server domain so the address we ping on a sale needs changing on account 10
+i pasted the wrong facebook pixel number last week, correct it without removing the pixel
+mgid wants an extra payout parameter at the end of the link we call, edit pixel 22 for that
+change the postback url
+edit pixel 8
+new facebook pixel id
+swap the image tag's address on the native login
+the network changed its callback domain, fix ours
+turn that iframe tag into a server postback
+add a refund correction address to the existing callback
+wrong pixel number on the tiktok account, correct it
+replace the raw markup in pixel 13
+the push network sent a new callback link with an extra token, so put it in place of the old
+facebook gave us a different pixel, and the one already on this ad account should start using that number
+our image tag still loads over http, so edit the saved address on that same tag to use https
+facebook changed their code
+correct the snippet's address
+replace snippet's old code
+the ad company moved, use their new web address
+there's a typo in the snippet on account 4
+make snippet 12 a server call, not an image
+edit the hidden image i attached last month
+taboola wrote to say their notify address is different from january on, so change the one i already have
+the piece of code on my google account has the wrong customer number in it, correct it in place
+refunds should be reported to another address than sales, set that on the snippet that's already there
+change account 3's postback
+new fb pixel number
+fix clickid macro, propeller
+switch the iframe to server to server
+source moved domains, edit the postback url
+pixel 9 has the wrong payout token, correct it
+add a correction url to the existing postback
+zeropark changed their callback format, so the one already on our account needs the new address
+someone pasted the staging pixel id on bm-2, swap in the live one, don't add another
+image pixel gets blocked everywhere, keep the same slot but turn it into javascript
+edit a traffic source pixel
+update a traffic source pixel
+change a traffic source pixel
+modify a traffic source pixel
+edit traffic source pixel settings
+rename a traffic source pixel
+
+[ppc-account update]
+rename traffic source account
+rename ad account
+default account
+Update a ppc-account
+ppc-account update
+rename ad account 5
+make this account default
+switch accounts traffic source
+call number 12 Google Brand US instead
+i put my snapchat login under tiktok, fix it
+FB Main should be the default from now on
+change the name on my bing login
+account 8 isnt default anymore, unset it
+correct the spelling on ad login 19
+naming is a mess, can you change account 3 from asdf to Meta - Retargeting so reports make sense
+this google login got filed under the wrong platform, switch it to network 6 and keep its history
+client changed company name so his google account in here needs the new one, Summit HVAC
+rename ad account 9
+make account 3 default
+move login to bing
+the facebook login's name has a typo, fix it
+put account 12 under a different network
+call our google login adwords-brand from now on
+this shouldn't be the default traffic account any more
+relabel the tiktok entry with the new agency's name
+wrong parent network on my outbrain login
+account 22 was filed under google by mistake and really belongs to microsoft, so correct which network it sits in
+the media buyer changed, so the existing traffic login should carry maria's name instead of tom's
+when people make links the wrong login comes preselected, so mark our main facebook one as the usual choice
+rename my facebook account
+typo in account name
+make google account default
+call it facebook main, not facebook 1
+bing shouldn't be the automatically chosen account any more
+i want clearer names on my ad accounts
+change what account 8 is called
+i named both accounts just google and can't tell them apart, so the second should be called google holiday
+most of my links use the tiktok account now, have that one selected automatically when i make new links
+the business got a new name last month but the ad account in here shows the old one, correct it
+rename seat to tt-main
+make account 5 default
+move account to instagram
+fb-backup is the main login now, relabel it
+account 14 is filed under the wrong network, fix
+stop bing-2 from being the default
+put the client's new brand on ad account 9
+we standardized on client_geo_number names, so change account 7 to acme_us_01 and keep its history
+i put the native seat under push by mistake, reassign it to the taboola source
+lead buyer handles google-2 now, set that as the one preselected when we build links
+edit an ad account
+update an ad account
+change an ad account
+modify an ad account
+edit ad account settings
+rename an ad account
+edit a traffic source account
+update a traffic source account
+change a traffic source account
+modify a traffic source account
+edit traffic source account settings
+rename a traffic source account
