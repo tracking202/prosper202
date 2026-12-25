@@ -556,7 +556,7 @@ final class ReportCurrenciesIntegrationTest extends TestCase
             ['currency' => null, 'conversions' => 1, 'amount' => '4.00000'],
         ];
         foreach ([$euro['landing_pages'][0], $euro['totals']] as $row) {
-            self::assertSame(['8', '$45.00', '$8.00', null, null, null], [(string) $row['clicks'], $row['income'], $row['cost'], $row['net'], $row['roi'], $row['epc']]);
+            self::assertSame(['8', '$45.00', '$8.00', null, null, null, null], [(string) $row['clicks'], $row['income'], $row['cost'], $row['net'], $row['roi'], $row['epc'], $row['payout']]);
             self::assertSame($others, $row['other_currencies']);
         }
         $plain = $report(self::PLAIN);
