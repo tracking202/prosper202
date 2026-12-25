@@ -190,8 +190,11 @@ final class OfferExperimentIntegrationTest extends TestCase
         $this->meanwhile = static function () use ($tests, $key, $plan): void {
             $tests->publish($key + ['plan' => $plan]);
         };
-        self::assertTrue($tests->publish($key + ['plan' => $plan])['data']['unchanged'] ?? null);
-        self::assertEquals(['data' => $pub['data'] + ['unchanged' => true]], $tests->publish($key + ['plan' => $plan]));
+        $again = $tests->publish($key + ['plan' => $plan])['data'];
+        self::assertTrue($again['unchanged'] ?? null);
+        // The second publishing has its own time, which may be a second later.
+        self::assertEquals(['published_at' => $again['published_at']] + $pub['data'] + ['unchanged' => true], $again);
+        self::assertEquals(['data' => $again], $tests->publish($key + ['plan' => $plan]));
         $payload = $key + ['customer_id' => $id, 'receipt' => self::signed(101, 'a1'), 'consent' => true, 'rendered' => true];
         self::assertFalse($tests->shown(['consent' => false] + $payload)['data']['attributed']);
         self::assertFalse($tests->shown(['receipt' => ''] + $payload)['data']['attributed']);
