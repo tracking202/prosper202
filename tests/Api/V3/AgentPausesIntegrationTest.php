@@ -428,10 +428,13 @@ final class AgentPausesIntegrationTest extends TestCase
         self::assertSame('paused', $this->ads['campaigns/cmpn_1']);
         $this->ads['campaigns/cmpn_1'] = 'active';
         $this->api()->kill([], false);
+        // One list when both times were in the same second, else two.
+        $lists = 'SELECT COUNT(*) FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER;
+        $before = (int) self::$db->query($lists)->fetch_row()[0];
         self::q('UPDATE 202_agent_guard_pauses SET killed_at = killed_at - 60 WHERE user_id = ' . self::USER);
         self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused'], self::statuses($this->api()->kill([], true)['data']['pauses']), 'turned back on by a person, and the switch goes on once more');
         self::assertSame('paused', $this->ads['campaigns/cmpn_1']);
-        self::assertSame('2', (string) self::$db->query('SELECT COUNT(*) FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER)->fetch_row()[0], 'each time has its own list');
+        self::assertSame($before + 1, (int) self::$db->query($lists)->fetch_row()[0], 'each time has its own list');
     }
 
     public function testAResetWhileOneIsBeingPausedSaysWhatHappenedToIt(): void
