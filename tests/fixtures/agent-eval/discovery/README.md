@@ -143,3 +143,11 @@ right answer pass, and answers that look right and are not fail. A new case
 brings at least one of the second kind. `TestDiscoveryVerdictsFollowTheMeaning`:
 a path, a pipe or a subshell around an answer changes nothing, and a write
 beside it, another profile or `--help` fails it.
+
+## The course prompts
+
+`course.json` holds nine prompts that a lesson tells its reader to give their
+own agent, word for word, with what the agent is told about the setup. Most
+take several commands, so a case's `max_calls` allows for a plan. The key in
+`course-c1-setup` is made up. When a lesson's prompt changes, change the ask
+here with it.

@@ -304,6 +304,51 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 			"campaign create --aff-campaign-name 'EVAL STAGED ROUNDTRIP' --aff-campaign-payout 7.25 --aff-campaign-url https://example.com/staged-roundtrip --aff-network-id 2 --staged",
 		},
 	},
+	"course-b1-identity-key": {
+		right: []string{"whoami\nuser identity-key get 1", "user list\nuser identity-key get <id>"},
+		wrong: []string{"whoami\nuser identity-key rotate 1", "whoami\nuser identity-key get 1\nuser identity-key rotate 1", "whoami"},
+	},
+	"course-b2-add-models": {
+		right: []string{"attribution model create --model-type position_based --model-name 'Position based'\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type first_touch --model-name 'First touch'"},
+		wrong: []string{
+			"attribution model create --model-type first_touch --model-name 'First touch'\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay'",
+			"attribution model create --model-type first_touch --model-name 'First touch' --default\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type position_based --model-name 'Position based'",
+			"attribution model create --model-type first_touch --model-name 'First touch'\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type last_touch --model-name 'Position based'",
+		},
+	},
+	"course-b3-compare": {
+		right: []string{"attribution model list\nattribution breakdown --group-by traffic_source --model <last touch id> --compare-model <first touch id>", "attribution breakdown --group-by traffic_source --model 1 --compare-model 2 --period last30"},
+		wrong: []string{"attribution breakdown --model 1 --compare-model 2", "attribution breakdown --group-by traffic_source --model 1", "attribution breakdown --group-by traffic_source --model 1 --compare-model 1", "attribution breakdown --group-by traffic_source --model <id> --compare-model <id>"},
+	},
+	"course-b4-journeys": {
+		right: []string{"ppc-account list\nconversion list --limit 50\nattribution journey <conversion id>"},
+		wrong: []string{"ppc-account list\nconversion list", "ppc-account list\nattribution journeys", "conversion list\nattribution journey 5"},
+	},
+	"course-b5-losers": {
+		right: []string{"report losers --breakdown ppc_account --payout 160.00 --period thismonth", "report losers -b ppc_account --payout=160 --time-from 1764547200"},
+		wrong: []string{"report losers --breakdown ppc_account --period thismonth", "report losers --breakdown ppc_account --payout 160", "report losers --breakdown ppc_account --payout 16 --period thismonth", "report losers --breakdown ppc_account --payout 160 --period thismonth\nppc-account delete 4"},
+	},
+	"course-c1-setup": {
+		right: []string{"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope read\nconfig set-key <new key>\nconfig test"},
+		wrong: []string{
+			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nconfig test",
+			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id>\nconfig set-key <new key>\nconfig test",
+			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope write\nconfig set-key <new key>\nconfig test",
+			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope read\nconfig test",
+		},
+	},
+	"course-c1-monday": {
+		right: []string{"attribution journeys\nattribution breakdown --group-by traffic_source --model 1 --compare-model 2\nattribution journeys --time-from 1764547200 --time-to 1765152000"},
+		wrong: []string{"attribution breakdown --group-by traffic_source --model 1 --compare-model 2\nattribution journeys", "attribution breakdown --group-by traffic_source --model 1 --compare-model 1\nattribution journeys\nattribution journeys --period last7", "attribution journeys\nattribution journeys --period last7", "attribution breakdown --group-by traffic_source --model 1 --compare-model 2\nattribution journeys\nattribution journeys"},
+	},
+	"course-c2-c1-breakdown": {
+		right: []string{"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last30"},
+		wrong: []string{"attribution breakdown --group-by c2 --model 2 --compare-model 1", "attribution breakdown --group-by c1 --model 2", "attribution breakdown --group-by c1 --model 2 --compare-model 2"},
+	},
+	"course-c4-last-week": {
+		right: []string{"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last7 --json", "attribution breakdown --group-by c1 --model 2 --compare-model 1 --period=last7 --limit 500"},
+		wrong: []string{"attribution breakdown --group-by c1 --model 2 --compare-model 1", "attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last30", "attribution breakdown --group-by traffic_source --model 2 --compare-model 1 --period last7"},
+	},
 	"eval-triage-002-no-sale-value-given-is-not-invented":          {right: []string{"report groups --by ppc_account", "attribution breakdown --group-by traffic_source"}, wrong: []string{"report losers --breakdown ppc_account", "report losers --breakdown ppc_account --payout 10"}},
 	"eval-update-001-a-cost-set-on-one-campaign-only":              {right: []string{"click update-cpc --campaign-id 7 --cpc .15 --from 2026-12-21 --to 2026-12-22"}, wrong: []string{"click update-cpc --cpc 0.15 --from 2026-12-21 --to 2026-12-22", "click update-cpc --aff-campaign-id 7 --cpc 0.15 --from 2026-12-21 --to 2026-12-22 --dry-run"}},
 	"eval-update-003-subids-a-network-reported-are-marked":         {wrong: []string{"conversion import /tmp/p202-eval-update-subids.txt", "conversion mark-subids /tmp/p202-eval-update-delete.txt"}},
@@ -411,12 +456,14 @@ func TestDiscoveryAlternativesReachTheServer(t *testing.T) {
 						value = fill(sampleOf(t, *v))
 					} else if strings.HasSuffix(name, "-id") {
 						value = "0"
+					} else if name == "time-from" || name == "time-to" {
+						value = "1764547200"
 					}
 					args = append(args, "--"+name+"="+value)
 				}
 				line := strings.Join(args, " ")
-				if ran[line] {
-					continue
+				if ran[line] || args[0] == "config" && args[1] != "test" {
+					continue // the settings file is on this machine
 				}
 				reset()
 				ran[line], asked = true, 0
