@@ -27,7 +27,8 @@ final readonly class Auth
         /** @var string[] lower-cased api key scopes */
         private array $scopes = ['*'],
         /** The key's ledger reference (SourceRef::apiKey()): a digest, never the key. */
-        private string $apiKeyRef = ''
+        private string $apiKeyRef = '',
+        private bool $aiConnection = false
     )
     {
     }
@@ -94,7 +95,8 @@ final readonly class Auth
             (int)$row['user_id'],
             $db,
             $scopes,
-            \Prosper202\Conversion\Ledger\SourceRef::apiKey($apiKey)
+            \Prosper202\Conversion\Ledger\SourceRef::apiKey($apiKey),
+            Support\AiConnect::isConnectionLabel(isset($row['label']) ? (string) $row['label'] : null)
         );
         // A use is a request that got through: recorded last.
         $headers = array_change_key_case($headers, CASE_LOWER);
@@ -172,8 +174,13 @@ final readonly class Auth
         return trim(substr($authHeader, 7));
     }
 
-    private static function loadRoles(int $userId, \mysqli $db, array $scopes = ['*'], string $apiKeyRef = ''): self
-    {
+    private static function loadRoles(
+        int $userId,
+        \mysqli $db,
+        array $scopes = ['*'],
+        string $apiKeyRef = '',
+        bool $aiConnection = false
+    ): self {
         $roles = [];
         $stmt = $db->prepare(
             'SELECT r.role_name FROM 202_user_role ur '
@@ -201,7 +208,7 @@ final readonly class Auth
         }
         $stmt->close();
 
-        return new self($userId, $roles, $scopes, $apiKeyRef);
+        return new self($userId, $roles, $scopes, $apiKeyRef, $aiConnection);
     }
 
     public function userId(): int
@@ -217,6 +224,15 @@ final readonly class Auth
     public function apiKeyRef(): string
     {
         return $this->apiKeyRef;
+    }
+
+    /**
+     * Whether the key is an AI connection's, by the label its row had when it
+     * authenticated; false for a page's session.
+     */
+    public function isAiConnection(): bool
+    {
+        return $this->aiConnection;
     }
 
     /** @return string[] */

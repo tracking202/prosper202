@@ -6,6 +6,7 @@ namespace Tests\Api\V3;
 
 use Api\V3\Auth;
 use Api\V3\AuthException;
+use Api\V3\Support\AiConnect;
 use Tests\TestCase;
 
 final class AuthTest extends TestCase
@@ -51,6 +52,24 @@ final class AuthTest extends TestCase
 
         $auth = Auth::fromRequest(['Authorization' => 'Bearer abc123validkey'], $db);
         $this->assertSame(7, $auth->userId());
+    }
+
+    public function testTheKeysOwnLabelSaysWhetherItIsAnAiConnection(): void
+    {
+        $rows = [
+            'a connection' => [['label' => AiConnect::label('Claude')], true],
+            'a name a person gave' => [['label' => 'CI deploy'], false],
+            'no name' => [['label' => null], false],
+            'before the upgrade that added the column' => [[], false],
+        ];
+        foreach ($rows as $name => [$row, $expected]) {
+            $db = $this->createMysqliMock([
+                '202_api_keys' => ['user_id' => 7, 'user_active' => 1] + $row,
+                '202_user_role' => [['role_name' => 'Admin']],
+            ]);
+            $auth = Auth::fromRequest(['Authorization' => 'Bearer abc123validkey'], $db);
+            $this->assertSame($expected, $auth->isAiConnection(), $name);
+        }
     }
 
     public function testFromRequestRefusesADeactivatedUsersKey(): void
