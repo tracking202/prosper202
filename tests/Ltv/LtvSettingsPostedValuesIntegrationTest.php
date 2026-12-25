@@ -210,6 +210,24 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
             . " AND webhook_secret = 's" . self::DEAD_HOOK . "' AND previous_secret IS NULL"), 'not rotated');
     }
 
+    /** An extension's webhook is changed on its own page, and one stopped with it is not offered a revival that is refused. */
+    public function testAnExtensionsWebhookIsOfferedOnlyWhatItTakes(): void
+    {
+        foreach (['disabled' => false, 'dead' => true, 'active' => false] as $status => $revivable) {
+            self::q("UPDATE 202_ltv_webhooks SET extension_id = 5, status = '$status' WHERE webhook_id = " . self::DEAD_HOOK);
+            $page = self::post(['action' => 'delete_webhook']);
+            foreach (['revive_webhook' => $revivable, 'rotate_webhook' => false, 'delete_webhook' => false] as $action => $offered) {
+                self::assertSame($offered ? 1 : 0, preg_match("/'$action',\\s*'webhook_id',\\s*" . self::DEAD_HOOK . '\b/', $page), "$status: $action");
+                self::assertSame($action === 'revive_webhook' ? 0 : 1, preg_match("/'$action',\\s*'webhook_id',\\s*" . self::HOOK . '\b/', $page), "the account's own: $action");
+            }
+            self::assertStringContainsString('202-account/extensions.php">Extensions</a>', $page);
+        }
+        foreach (['delete_webhook', 'rotate_webhook'] as $action) {
+            self::post(['action' => $action, 'webhook_id' => (string) self::DEAD_HOOK]);
+        }
+        self::assertSame(1, self::rows('202_ltv_webhooks', 'webhook_id = ' . self::DEAD_HOOK . " AND webhook_secret = 's" . self::DEAD_HOOK . "'"));
+    }
+
     /**
      * A revival waits for a dispatcher run still sending, and then gives up
      * having changed nothing (MysqlWebhookRepository::revive()): the page
