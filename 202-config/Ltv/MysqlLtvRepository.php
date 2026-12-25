@@ -29,25 +29,24 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
      * The first click is read at its latest visit (a redirector re-click's
      * row; breakdown() asks for it), as the spend beside it is: once, under
      * that visit's campaign, traffic source and landing page.
+     *
+     * acquisitionClick() joins the click itself, as ck.
      */
     private const ACQUISITION_BREAKDOWNS = [
         'campaign' => [
-            'join' => 'INNER JOIN 202_clicks ck ON ck.click_id = c.first_click_id AND ck.user_id = c.user_id
-                       INNER JOIN 202_aff_campaigns ref ON ref.aff_campaign_id = ck.aff_campaign_id AND ref.user_id = ck.user_id',
+            'join' => 'INNER JOIN 202_aff_campaigns ref ON ref.aff_campaign_id = ck.aff_campaign_id AND ref.user_id = ck.user_id',
             'id' => 'ref.aff_campaign_id',
             'name' => 'ref.aff_campaign_name',
             'spend_col' => 'aff_campaign_id',
         ],
         'ppc_account' => [
-            'join' => 'INNER JOIN 202_clicks ck ON ck.click_id = c.first_click_id AND ck.user_id = c.user_id
-                       INNER JOIN 202_ppc_accounts ref ON ref.ppc_account_id = ck.ppc_account_id AND ref.user_id = ck.user_id',
+            'join' => 'INNER JOIN 202_ppc_accounts ref ON ref.ppc_account_id = ck.ppc_account_id AND ref.user_id = ck.user_id',
             'id' => 'ref.ppc_account_id',
             'name' => 'ref.ppc_account_name',
             'spend_col' => 'ppc_account_id',
         ],
         'landing_page' => [
-            'join' => 'INNER JOIN 202_clicks ck ON ck.click_id = c.first_click_id AND ck.user_id = c.user_id
-                       INNER JOIN 202_landing_pages ref ON ref.landing_page_id = ck.landing_page_id AND ref.user_id = ck.user_id',
+            'join' => 'INNER JOIN 202_landing_pages ref ON ref.landing_page_id = ck.landing_page_id AND ref.user_id = ck.user_id',
             'id' => 'ref.landing_page_id',
             'name' => 'ref.landing_page_url',
             'spend_col' => 'landing_page_id',
@@ -76,6 +75,15 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                       WHERE s.customer_id = c.customer_id AND s.user_id = c.user_id
                         AND s.status = 'past_due')",
     ];
+
+    /**
+     * acquisitionClick()'s arithmetic: lookups of a click in one week's
+     * partition that are cheaper than asking how many clicks there are, and
+     * how many of them cost what reading one click does (measured: 0.6 and
+     * 2.9 microseconds).
+     */
+    private const FREE_CLICK_LOOKUPS = 300_000;
+    private const CLICK_LOOKUPS_PER_READ = 3;
 
     /** predict() guards — documented in every response. */
     private const CHURN_FLOOR_MONTHLY = 0.01;
@@ -269,6 +277,12 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                 GROUP BY sc.{$bd['spend_col']}
             ) sp ON sp.dim_id = {$bd['id']}";
 
+        $click = $this->acquisitionClick($query);
+        if ($click === null) {
+            return [];
+        }
+        [$clickJoin, $clickTypes, $clickBinds] = $click;
+
         $sql = "SELECT
                 {$bd['id']} AS id,
                 {$bd['name']} AS name,
@@ -285,6 +299,7 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                 CASE WHEN COUNT(*) > 0 THEN COALESCE(sp.spend, 0) / COUNT(*) ELSE 0 END AS cac,
                 CASE WHEN COALESCE(sp.spend, 0) > 0 THEN SUM(c.total_revenue) / sp.spend ELSE 0 END AS ltv_cac
             FROM 202_customers c
+            {$clickJoin}
             {$bd['join']}
             {$spendJoin}
             {$joins}
@@ -293,8 +308,8 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
             ORDER BY total_revenue DESC, {$bd['id']} ASC
             LIMIT ? OFFSET ?";
 
-        $binds = array_merge($spendBinds, $binds, [$limit, $offset]);
-        $types = $spendTypes . $types . 'ii';
+        $binds = array_merge($clickBinds, $spendBinds, $binds, [$limit, $offset]);
+        $types = $clickTypes . $spendTypes . $types . 'ii';
 
         $stmt = $this->conn->prepareRead($sql);
         $this->conn->bind($stmt, $types, $binds);
@@ -303,6 +318,64 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
             LtvNumbers::decimals($row, ['total_revenue', 'avg_ltv', 'aov', 'repeat_rate', 'mrr', 'spend', 'cac', 'ltv_cac']),
             ['customers', 'total_orders']
         ), $this->conn->fetchAll($stmt));
+    }
+
+    /**
+     * breakdown()'s join of the scope's customers to their first clicks, or
+     * null when none of them has one.
+     *
+     * 202_clicks is partitioned by the week of click_time, so a click looked
+     * up by its id is looked for in every week the account has clicks in. The
+     * server counts that as one read, and read an account's 800,000 clicks to
+     * place the 275 customers of its week. The join starts from the customers
+     * while their lookups cost less than those reads would; past that the
+     * order is the server's. Every click of the account is inside the bound,
+     * with an hour for the ones that land while the report runs.
+     *
+     * @return array{0: string, 1: string, 2: list<int>}|null join, types, binds
+     */
+    private function acquisitionClick(LtvQuery $query): ?array
+    {
+        [$joins, $where, $types, $binds] = $this->buildCustomerScope($query);
+        $stmt = $this->conn->prepareRead(
+            "SELECT COUNT(*) AS customers FROM 202_customers c {$joins} {$where} AND c.first_click_id IS NOT NULL"
+        );
+        $this->conn->bind($stmt, $types, $binds);
+        $customers = (int) ($this->conn->fetchOne($stmt)['customers'] ?? 0);
+
+        $stmt = $this->conn->prepareRead(
+            'SELECT MIN(click_time) AS first_at, MAX(click_time) AS last_at FROM 202_clicks WHERE user_id = ?'
+        );
+        $this->conn->bind($stmt, 'i', [$query->userId]);
+        $span = $this->conn->fetchOne($stmt) ?? [];
+        if ($customers === 0 || !isset($span['first_at'], $span['last_at'])) {
+            return null;
+        }
+        [$from, $to] = [(int) $span['first_at'], max((int) $span['last_at'], time()) + 3600];
+
+        $lookups = $customers * (2 + intdiv($to - $from, 7 * 86400));
+        if ($lookups > self::FREE_CLICK_LOOKUPS) {
+            // Whether the account has that many clicks, counting no further.
+            $enough = intdiv($lookups, self::CLICK_LOOKUPS_PER_READ);
+            $stmt = $this->conn->prepareRead(
+                'SELECT COUNT(*) AS clicks FROM (SELECT 1 FROM 202_clicks WHERE user_id = ? LIMIT ?) AS some'
+            );
+            $this->conn->bind($stmt, 'ii', [$query->userId, $enough]);
+            if ((int) ($this->conn->fetchOne($stmt)['clicks'] ?? 0) < $enough) {
+                return [
+                    'INNER JOIN 202_clicks ck ON ck.click_id = c.first_click_id AND ck.user_id = c.user_id',
+                    '',
+                    [],
+                ];
+            }
+        }
+
+        return [
+            'STRAIGHT_JOIN 202_clicks ck ON ck.click_id = c.first_click_id AND ck.user_id = c.user_id
+                AND ck.click_time BETWEEN ? AND ?',
+            'ii',
+            [$from, $to],
+        ];
     }
 
     /**

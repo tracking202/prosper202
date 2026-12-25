@@ -61,6 +61,9 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
             . ' click\'s visits (HAVING COUNT(*) > 1): it counts visits on purpose.'],
         '202-config/Ltv/MysqlLtvRepository.php::breakdown' => [1, 'The spend sum\'s isLatest(\'sc\') is held in'
             . ' $spendWhere.'],
+        '202-config/Ltv/MysqlLtvRepository.php::acquisitionClick' => [1, 'Weighs the account\'s rows, every'
+            . ' visit\'s, against the lookups breakdown() would make instead of reading them. No figure is'
+            . ' made of it.'],
         'api/legacy/functions.php::reportQuery' => [1, 'Each group\'s figures append isLatest(\'2c\'), held in'
             . ' $latest, in a later statement.'],
         'api/v3/Apps/Android/InstallReport.php::installGroups' => [2, 'The WHERE is buildFilters()\' list, whose'
@@ -76,7 +79,7 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
     ];
 
     /** The list only shrinks: raise this only with a reason a reviewer accepts. */
-    private const CEILING = 14;
+    private const CEILING = 15;
 
     private const COUNTS = '/(?<![\w\x00`.])(?:SUM|COUNT|AVG)\s*\(/i';
 
