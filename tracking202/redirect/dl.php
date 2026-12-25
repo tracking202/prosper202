@@ -229,13 +229,12 @@ if (!empty($_SERVER['HTTP_REFERER'])) {
 	@parse_str($referer_url_query, $referer_query);
 }
 
+// Only the values the redirect sends on are read here. The ids they are stored
+// under are the click's rows' alone, looked up with them ($computeAndRecordClick).
 $keyword = ClickRequest::keyword($_GET, $referer_query, $tracker_row['user_keyword_searched_or_bidded'] ?? null);
-$keyword_id = $trackingRepo->findOrCreateKeyword($keyword);
-$mysql['keyword_id'] = $db->real_escape_string((string)$keyword_id);
 
 $_lGET = array_change_key_case($_GET, CASE_LOWER); //make lowercase copy of get 
 $clickCustom = [];
-//Get C1-C4 IDs
 for ($i = 1; $i <= 4; $i++) {
 	$custom = "c" . $i; //create dynamic variable
 	// Raw value: findOrCreateCustomVar() binds it as a parameter, so escaping
@@ -243,8 +242,6 @@ for ($i = 1; $i <= 4; $i++) {
 	$custom_val = ClickRequest::text($_lGET, $custom);
 	$custom_val = str_replace('%20', ' ', $custom_val);
     $clickCustom[$custom] = \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($custom_val);
-	$custom_id = $trackingRepo->findOrCreateCustomVar($custom, $custom_val); //get the id
-	$mysql[$custom . '_id'] = $db->real_escape_string((string)$custom_id); //save it
 }
 
 // The ad platforms' click ids (ClickRecord::AD_CLICK_IDS). Raw: the
@@ -254,119 +251,16 @@ foreach ($adClickIds as $adClickIdName => $adClickId) {
     $mysql[$adClickIdName] = $adClickId;
 }
 
-$custom_var_ids = [];
-
-foreach (\Prosper202\Click\TrackerVariables::pairs($tracker_row) as [$value, $ppcVariableId]) {
-	$variable = ClickRequest::text($_GET, $value);
-
-	if (isset($variable) && $variable != '') {
-		$variable = str_replace('%20', ' ', $variable);
-		$variable_id = $trackingRepo->findOrCreateVariable($variable, $ppcVariableId);
-		$custom_var_ids[] = $variable_id;
-	}
+$clickUtm = [];
+foreach (['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as $utmName) {
+    $clickUtm[$utmName] = str_replace('%20', ' ', ClickRequest::text($_GET, $utmName));
 }
-
-// Said in the log when the click's traffic source account names another
-// user's source and the click came with a value of its variables.
-\Prosper202\Repository\LookupRepositoryFactory::noteUnrecordedVariables(
-    $db,
-    (int) ($tracker_row['user_id'] ?? 0),
-    (int) ($tracker_row['ppc_account_id'] ?? 0),
-    (int) ($tracker_row['own_ppc_network_id'] ?? 0) > 0,
-    $_GET
-);
-
-//utm_source
-$utm_source = ClickRequest::text($_GET, 'utm_source');
-if (isset($utm_source) && $utm_source != '') {
-	$utm_source = str_replace('%20', ' ', $utm_source);
-	$utm_source_id = $trackingRepo->findOrCreateUtm($utm_source, 'utm_source');
-} else {
-	$utm_source_id = 0;
-}
-$mysql['utm_source_id'] = $db->real_escape_string((string)$utm_source_id);
-
-//utm_medium
-$utm_medium = ClickRequest::text($_GET, 'utm_medium');
-if (isset($utm_medium) && $utm_medium != '') {
-	$utm_medium = str_replace('%20', ' ', $utm_medium);
-	$utm_medium_id = $trackingRepo->findOrCreateUtm($utm_medium, 'utm_medium');
-} else {
-	$utm_medium_id = 0;
-}
-$mysql['utm_medium_id'] = $db->real_escape_string((string)$utm_medium_id);
-
-//utm_campaign
-$utm_campaign = ClickRequest::text($_GET, 'utm_campaign');
-if (isset($utm_campaign) && $utm_campaign != '') {
-	$utm_campaign = str_replace('%20', ' ', $utm_campaign);
-	$utm_campaign_id = $trackingRepo->findOrCreateUtm($utm_campaign, 'utm_campaign');
-} else {
-	$utm_campaign_id = 0;
-}
-$mysql['utm_campaign_id'] = $db->real_escape_string((string)$utm_campaign_id);
-
-//utm_term
-$utm_term = ClickRequest::text($_GET, 'utm_term');
-if (isset($utm_term) && $utm_term != '') {
-	$utm_term = str_replace('%20', ' ', $utm_term);
-	$utm_term_id = $trackingRepo->findOrCreateUtm($utm_term, 'utm_term');
-} else {
-	$utm_term_id = 0;
-}
-$mysql['utm_term_id'] = $db->real_escape_string((string)$utm_term_id);
-
-//utm_content
-$utm_content = ClickRequest::text($_GET, 'utm_content');
-if (isset($utm_content) && $utm_content != '') {
-	$utm_content = str_replace('%20', ' ', $utm_content);
-	$utm_content_id = $trackingRepo->findOrCreateUtm($utm_content, 'utm_content');
-} else {
-	$utm_content_id = 0;
-}
-$mysql['utm_content_id'] = $db->real_escape_string((string)$utm_content_id);
-
-
-// Initialize DeviceDetect if not already done
-if (!isset($detect)) {
-	$detect = new DeviceDetect();
-}
-
-$device_id = PLATFORMS::get_device_info($db, $detect, ClickRequest::text($_GET, 'ua'));
-$mysql['platform_id'] = $db->real_escape_string((string)($device_id['platform'] ?? '0'));
-$mysql['browser_id'] = $db->real_escape_string((string)($device_id['browser'] ?? '0'));
-$mysql['device_id'] = $db->real_escape_string((string)($device_id['device'] ?? '0'));
-
-// Bots are redirected like anyone else; only the recorded flags differ.
-$clickIsBot = \Prosper202\Click\ClickBotDetector::isBot($detect->getUserAgent(), $device_id);
-$mysql['click_bot'] = $clickIsBot ? '1' : '0';
 
 $mysql['click_in'] = 1;
 $mysql['click_out'] = 1;
 
-
 $ip = \Prosper202\Http\VisitorIp::fromServer($_SERVER);
-// Stored masked under the owner's privacy setting (p202StoredVisitorIp).
-$ip_id = $locationRepo->findOrCreateIp(p202StoredVisitorIp());
-$mysql['ip_id'] = $db->real_escape_string((string)$ip_id);
-
-//before we finish filter this click
-$ip_address = $ip;
 $user_id = $tracker_row['user_id'];
-
-// GEO/ISP (MaxMind) lookups are deferred into $computeAndRecordClick so the slow
-// database reads stay off the redirect critical path for non-cloaked clicks.
-
-if ($clickIsBot) {
-	$mysql['click_filtered'] = '1';
-} else {
-	// Why it is filtered goes with the click (202_clicks_filter_reason).
-	$clickFilter = FILTER::verdict($db, $ip_id, $user_id);
-	$mysql['click_filtered'] = (string) $clickFilter->flag();
-	$mysql['click_filter_reason'] = (string) $clickFilter->reason;
-	$mysql['click_filter_entry_id'] = $clickFilter->filtered ? (string) ($clickFilter->entryId ?? 0) : '0';
-}
-
 
 // Pre-allocate click_id (single DB write before redirect for minimal latency)
 $conn = \Prosper202\Repository\LookupRepositoryFactory::connection($db);
@@ -402,7 +296,7 @@ $redirect_site_url = rotateTrackerUrl($db, $tracker_row);
 // from the values in hand: read back, they are not there yet. The geo lookup,
 // kept off the redirect, runs before it only for a URL that names a place.
 $earlyGeoData = preg_match('/\[\[(country|country_code|region|city)\]\]/i', (string) $redirect_site_url)
-    ? getGeoData($ip_address)
+    ? getGeoData($ip)
     : null;
 $redirect_site_url = replaceClickPlaceholders($redirect_site_url, (string) $click_id, [
     'keyword' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedKeyword($keyword),
@@ -413,11 +307,11 @@ $redirect_site_url = replaceClickPlaceholders($redirect_site_url, (string) $clic
     'c4' => $clickCustom['c4'],
     ...ClickRecord::storedAdClickIds($adClickIds),
     // As stored: a value past the columns' 350 bytes is sent as cut.
-    'utm_source' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($utm_source),
-    'utm_medium' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($utm_medium),
-    'utm_campaign' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($utm_campaign),
-    'utm_term' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($utm_term),
-    'utm_content' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($utm_content),
+    'utm_source' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($clickUtm['utm_source']),
+    'utm_medium' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($clickUtm['utm_medium']),
+    'utm_campaign' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($clickUtm['utm_campaign']),
+    'utm_term' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($clickUtm['utm_term']),
+    'utm_content' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($clickUtm['utm_content']),
     'country' => $earlyGeoData['country'] ?? '',
     'country_code' => $earlyGeoData['country_code'] ?? '',
     'region' => $earlyGeoData['region'] ?? '',
@@ -446,7 +340,61 @@ $clickIdentity = p202ClickIdentity(
 );
 
 // Helper: compute remaining click data and record
-$computeAndRecordClick = function () use ($db, &$mysql, $custom_var_ids, $trackingRepo, $locationRepo, $tracker_row, $referer_query, $redirect_site_url, $click_id, $clickRepo, $cloaking_on, $cloaking_site_url, $ip_address, $clickIdentity, $earlyGeoData): void {
+$computeAndRecordClick = function () use ($db, &$mysql, $keyword, $clickCustom, $clickUtm, $trackingRepo, $locationRepo, $tracker_row, $referer_query, $redirect_site_url, $click_id, $clickRepo, $cloaking_on, $cloaking_site_url, $ip, $user_id, $clickIdentity, $earlyGeoData): void {
+    $mysql['keyword_id'] = (string) $trackingRepo->findOrCreateKeyword($keyword);
+    foreach ($clickCustom as $custom => $custom_val) {
+        $mysql[$custom . '_id'] = (string) $trackingRepo->findOrCreateCustomVar($custom, $custom_val);
+    }
+    foreach ($clickUtm as $utmName => $utmValue) {
+        $utmId = $utmValue !== '' ? $trackingRepo->findOrCreateUtm($utmValue, $utmName) : 0;
+        $mysql[$utmName . '_id'] = (string) $utmId;
+    }
+
+    $custom_var_ids = [];
+    foreach (\Prosper202\Click\TrackerVariables::pairs($tracker_row) as [$value, $ppcVariableId]) {
+        $variable = ClickRequest::text($_GET, $value);
+
+        if ($variable !== '') {
+            $variable = str_replace('%20', ' ', $variable);
+            $custom_var_ids[] = $trackingRepo->findOrCreateVariable($variable, $ppcVariableId);
+        }
+    }
+
+    // Said in the log when the click's traffic source account names another
+    // user's source and the click came with a value of its variables.
+    \Prosper202\Repository\LookupRepositoryFactory::noteUnrecordedVariables(
+        $db,
+        (int) ($tracker_row['user_id'] ?? 0),
+        (int) ($tracker_row['ppc_account_id'] ?? 0),
+        (int) ($tracker_row['own_ppc_network_id'] ?? 0) > 0,
+        $_GET
+    );
+
+    $detect = new DeviceDetect();
+    $device_id = PLATFORMS::get_device_info($db, $detect, ClickRequest::text($_GET, 'ua'));
+    $mysql['platform_id'] = (string) ($device_id['platform'] ?? '0');
+    $mysql['browser_id'] = (string) ($device_id['browser'] ?? '0');
+    $mysql['device_id'] = (string) ($device_id['device'] ?? '0');
+
+    // Bots are redirected like anyone else; only the recorded flags differ.
+    $clickIsBot = \Prosper202\Click\ClickBotDetector::isBot($detect->getUserAgent(), $device_id);
+    $mysql['click_bot'] = $clickIsBot ? '1' : '0';
+
+    // Stored masked under the owner's privacy setting (p202StoredVisitorIp).
+    $ip_id = $locationRepo->findOrCreateIp(p202StoredVisitorIp());
+    $mysql['ip_id'] = (string) $ip_id;
+    $ip_address = $ip;
+
+    if ($clickIsBot) {
+        $mysql['click_filtered'] = '1';
+    } else {
+        // Why it is filtered goes with the click (202_clicks_filter_reason).
+        $clickFilter = FILTER::verdict($db, $ip_id, $user_id);
+        $mysql['click_filtered'] = (string) $clickFilter->flag();
+        $mysql['click_filter_reason'] = (string) $clickFilter->reason;
+        $mysql['click_filter_entry_id'] = $clickFilter->filtered ? (string) ($clickFilter->entryId ?? 0) : '0';
+    }
+
 	// GEO lookup (deferred here so MaxMind reads stay off the redirect hot path)
     $GeoData = $earlyGeoData ?? getGeoData($ip_address);
 	$country_id = $locationRepo->findOrCreateCountry($GeoData['country'] ?? '', $GeoData['country_code'] ?? '');
