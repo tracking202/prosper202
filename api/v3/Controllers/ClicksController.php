@@ -172,7 +172,8 @@ class ClicksController
         $limit = self::wholeNumber($params, 'limit', 50, 1, self::MAX_LIMIT);
         $offset = self::wholeNumber($params, 'offset', 0, 0, PHP_INT_MAX);
 
-        $where = ['c.user_id = ?'];
+        // The account's condition is written in each statement.
+        $where = ['1 = 1'];
         $binds = [$this->userId];
         $types = 'i';
 
@@ -209,53 +210,104 @@ class ClicksController
             }
         }
 
-        $whereClause = 'WHERE ' . implode(' AND ', $where);
+        $filters = implode(' AND ', $where);
 
         $countJoins = self::FILTER_JOINS . (array_key_exists('filter_reason', $params) ? self::REASON_JOIN : '');
-        $countJoins = self::joinsRead($countJoins, $whereClause);
-        $countSql = 'SELECT COUNT(*) as total FROM 202_clicks c ' . $countJoins . " $whereClause";
+        $countJoins = self::joinsRead($countJoins, $filters);
+        $countSql = 'SELECT COUNT(*) as total FROM 202_clicks c ' . $countJoins
+            . " WHERE c.user_id = ? AND $filters";
         $stmt = $this->prepare($countSql);
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Count query failed');
         $total = (int)$this->resultOf($stmt, 'Count query failed')->fetch_assoc()['total'];
         $stmt->close();
 
-        // The page is cut before its names are read: joined first, every
-        // matching click was looked up in all of DETAIL_JOINS, then sorted
-        // and dropped. Each join is on a unique key, so none adds a row.
-        $sql = 'SELECT ' . self::detailColumns() . '
-            FROM (
-                SELECT ' . self::CLICK_COLUMNS . " FROM 202_clicks c $countJoins
-                $whereClause
-                ORDER BY c.click_time DESC, c.click_id DESC
-                LIMIT ? OFFSET ?
-            ) c " . self::DETAIL_JOINS . '
-            ORDER BY c.click_time DESC, c.click_id DESC';
-
-        $binds[] = $limit;
-        $types .= 'i';
-        $binds[] = $offset;
-        $types .= 'i';
-
-        $stmt = $this->prepare($sql);
-        $this->bind($stmt, $types, ...$binds);
-        $this->execute($stmt, 'List query failed');
-        $result = $this->resultOf($stmt, 'List query failed');
+        // Only for a page in the newer half of the matches: finding the time
+        // of a later one reads about as much as sorting them all.
+        $from = ($offset + $limit) * 2 <= $total
+            ? $this->lastClickTime($countJoins, $filters, $types, $binds, $offset + $limit)
+            : null;
+        $page = $this->page($countJoins, $filters, $types, $binds, $limit, $offset, $from);
+        if ($from !== null && count($page) < $limit) {
+            // Clicks left the list since that time was read.
+            $page = $this->page($countJoins, $filters, $types, $binds, $limit, $offset, null);
+        }
 
         $rows = [];
-        while ($row = $result->fetch_assoc()) {
+        foreach ($page as $row) {
             // Resolved names derive from the visitor (user agent, IP): strip
             // control/bidi characters and cap length before serving them.
             $rows[] = self::adClickIds(
                 self::numbers(\Api\V3\Support\ResponseSanitizer::cleanRowFields($row, self::VISITOR_FIELDS))
             );
         }
-        $stmt->close();
 
         return [
             'data' => $rows,
             'pagination' => ['total' => $total, 'limit' => $limit, 'offset' => $offset],
         ];
+    }
+
+    /**
+     * The oldest click_time among the newest $count matches; null when there
+     * are none. With it a page sorts only the clicks since then:
+     * user_click_time has no click_id, so ordering by both sorts every match.
+     *
+     * @param list<mixed> $binds the account first, then the filters'
+     */
+    private function lastClickTime(string $joins, string $filters, string $types, array $binds, int $count): ?int
+    {
+        $newest = self::newestSql('c.click_time', $joins, $filters, 'c.click_time DESC');
+        $stmt = $this->prepare("SELECT MIN(n.click_time) AS click_time FROM ($newest LIMIT ?) n");
+        $this->bind($stmt, $types . 'i', ...[...$binds, $count]);
+        $this->execute($stmt, 'List query failed');
+        $row = $this->resultOf($stmt, 'List query failed')->fetch_assoc();
+        $stmt->close();
+
+        return isset($row['click_time']) ? (int) $row['click_time'] : null;
+    }
+
+    /** The account's clicks the filters match, in $order; the account is the first value bound. */
+    private static function newestSql(string $columns, string $joins, string $filters, string $order): string
+    {
+        return "SELECT $columns FROM 202_clicks c $joins
+            WHERE c.user_id = ? AND $filters
+            ORDER BY $order";
+    }
+
+    /**
+     * One page of the matches, newest first, from the click_time $from on.
+     * The page is cut before its names are read: joined first, every matching
+     * click was looked up in all of DETAIL_JOINS, then sorted and dropped.
+     * Each join is on a unique key, so none adds a row.
+     *
+     * @param list<mixed> $binds the account first, then the filters'
+     * @return list<array<string, mixed>>
+     */
+    private function page(
+        string $joins,
+        string $filters,
+        string $types,
+        array $binds,
+        int $limit,
+        int $offset,
+        ?int $from
+    ): array {
+        if ($from !== null) {
+            $filters .= ' AND c.click_time >= ?';
+            $types .= 'i';
+            $binds[] = $from;
+        }
+        $newest = self::newestSql(self::CLICK_COLUMNS, $joins, $filters, 'c.click_time DESC, c.click_id DESC');
+        $stmt = $this->prepare('SELECT ' . self::detailColumns() . "
+            FROM ($newest LIMIT ? OFFSET ?) c " . self::DETAIL_JOINS . '
+            ORDER BY c.click_time DESC, c.click_id DESC');
+        $this->bind($stmt, $types . 'ii', ...[...$binds, $limit, $offset]);
+        $this->execute($stmt, 'List query failed');
+        $rows = $this->resultOf($stmt, 'List query failed')->fetch_all(MYSQLI_ASSOC);
+        $stmt->close();
+
+        return $rows;
     }
 
     /**
