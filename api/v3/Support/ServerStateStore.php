@@ -770,22 +770,39 @@ class ServerStateStore implements QuotaStore
 
     public function recordChange(string $entity, string $operation, array $record, int $actorUserId): void
     {
+        $this->recordChanges($entity, [[$operation, $record]], $actorUserId);
+    }
+
+    /**
+     * Changes of one entity, in their order, in one write of its file: every
+     * write decodes and stores the whole feed, up to DEFAULT_RETENTION
+     * records. All of them are written, or on a throw none.
+     *
+     * @param list<array{string, array<string, mixed>}> $changes each an operation and its record
+     */
+    public function recordChanges(string $entity, array $changes, int $actorUserId): void
+    {
+        if ($changes === []) {
+            return;
+        }
         $epoch = $this->noteRestoreSensitiveWrite();
         $path = $this->changesPath($entity);
-        $this->mutateJsonFile($path, ['next_seq' => 1, 'items' => []], static function (array $state) use ($entity, $operation, $record, $actorUserId, $epoch): array {
-            $seq = (int)($state['next_seq'] ?? 1);
-            $state['next_seq'] = $seq + 1;
+        $this->mutateJsonFile($path, ['next_seq' => 1, 'items' => []], static function (array $state) use ($entity, $changes, $actorUserId, $epoch): array {
+            foreach ($changes as [$operation, $record]) {
+                $seq = (int)($state['next_seq'] ?? 1);
+                $state['next_seq'] = $seq + 1;
 
-            $state['items'][] = self::stamped([
-                'seq' => $seq,
-                'entity' => $entity,
-                'operation' => $operation,
-                'changed_at' => gmdate('c'),
-                'changed_at_epoch' => time(),
-                'actor_user_id' => $actorUserId,
-                'natural_key_digest' => sha1(json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: ''),
-                'record' => $record,
-            ], $epoch);
+                $state['items'][] = self::stamped([
+                    'seq' => $seq,
+                    'entity' => $entity,
+                    'operation' => $operation,
+                    'changed_at' => gmdate('c'),
+                    'changed_at_epoch' => time(),
+                    'actor_user_id' => $actorUserId,
+                    'natural_key_digest' => sha1(json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: ''),
+                    'record' => $record,
+                ], $epoch);
+            }
 
             if (count($state['items']) > self::DEFAULT_RETENTION) {
                 $state['items'] = array_slice($state['items'], -self::DEFAULT_RETENTION);
