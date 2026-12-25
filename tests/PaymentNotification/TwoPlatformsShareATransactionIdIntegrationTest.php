@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace Tests\PaymentNotification;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Bridge\EventBridge;
+use Prosper202\Bridge\PaidConfirmation;
 use Prosper202\Click\ClickRecord;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
+use Prosper202\Ltv\MysqlWebhookRepository;
+use Prosper202\Ltv\WebhookDispatcher;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\JVZoo\JVZooAdapter;
 use Prosper202\PaymentNotification\JVZoo\JVZooKey;
@@ -717,6 +721,216 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
         self::assertCount(1, self::rows());
         self::assertSame([], $this->dispatch());
+    }
+
+    /** Stop the paired webhook as the dispatcher does: a delivery's last try fails, or its address answers 410. */
+    private function stop(int $hook, string $status = 'dead'): void
+    {
+        EventBridge::emit(new Connection(self::requireScratch()), self::ACCOUNT, 'customer.updated', ['customer_id' => 1]);
+        if ($status === 'dead') {
+            self::q('UPDATE 202_outbox SET attempts=' . (MysqlWebhookRepository::MAX_ATTEMPTS - 1)
+                . " WHERE endpoint_id=$hook AND event_name='customer.updated' AND status='pending'");
+        }
+        self::assertSame([['customer.updated', null, null]], $this->sentTo($hook, $status === 'dead' ? 500 : 410));
+        $now = self::requireScratch()->query("SELECT status FROM 202_ltv_webhooks WHERE webhook_id=$hook")->fetch_row();
+        self::assertSame([$status], $now);
+    }
+
+    private function revive(int $hook, ?int $at = null): void
+    {
+        $revival = (new MysqlWebhookRepository(new Connection(self::requireScratch())))
+            ->revive(self::ACCOUNT, $hook, true, $at ?? time());
+        self::assertTrue($revival['revived']);
+    }
+
+    /**
+     * One dispatcher run: what the webhook is sent, and in which order.
+     *
+     * @return list<array{string, ?float, ?bool}> each event, its payout and its paid_order
+     */
+    private function sentTo(int $hook, int $answer = 204, ?int $at = null): array
+    {
+        $sent = [];
+        WebhookDispatcher::runExclusive(
+            new Connection(self::requireScratch()),
+            ($at ?? time()) + 10,
+            static function (array $row) use ($hook, $answer, &$sent): array {
+                if ((int) $row['webhook_id'] !== $hook) {
+                    return [true, 204, ''];
+                }
+                $payload = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+                $sent[] = [$row['event_name'], isset($payload['payout']) ? (float) $payload['payout'] : null, $payload['paid_order'] ?? null];
+
+                return [$answer < 300, $answer, ''];
+            },
+            $at === null ? null : static fn (): int => $at
+        );
+
+        return $sent;
+    }
+
+    /** @return list<array{string, ?string}> each confirmation queued: its status and its last answer */
+    private function confirmations(): array
+    {
+        return self::requireScratch()->query('SELECT status, last_response_body FROM 202_outbox WHERE user_id=' . self::ACCOUNT
+            . " AND event_name='conversion.paid_confirmed' ORDER BY delivery_id")->fetch_all(MYSQLI_NUM);
+    }
+
+    /**
+     * @dataProvider momentsOfTheStop
+     * @param array<string, list<string>> $sent each step, and the events the webhook is sent after it
+     */
+    public function testAConfirmationWaitsForAStoppedWebhooksRevivalAndFollowsItsSale(string $status, array $sent): void
+    {
+        $hook = $this->pair();
+        $events = [
+            'other' => ['customer.updated', null, null],
+            'sale' => ['conversion.recorded', 47.0, false],
+            'confirmation' => ['conversion.paid_confirmed', 47.0, true],
+        ];
+        foreach ($sent as $step => $names) {
+            match ($step) {
+                'sale' => self::assertTrue(self::postback('47.00')['recorded']),
+                'payment' => self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00')),
+                'stop' => $this->stop($hook, $status),
+                'revive' => $this->revive($hook),
+            };
+            if ($step === 'payment' && $names === []) {
+                self::assertCount(1, $this->confirmations(), 'queued');
+            }
+            self::assertSame(array_map(static fn (string $name): array => $events[$name], $names), $this->sentTo($hook), $step);
+            if ($step === 'payment' && $names === []) {
+                self::assertSame([['failed', $status === 'dead' ? MysqlWebhookRepository::HELD_REASON : MysqlWebhookRepository::OFF_REASON]],
+                    $this->confirmations(), 'held');
+            }
+        }
+
+        $this->stop($hook, $status);
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        $this->revive($hook);
+        self::assertSame([$events['other']], $this->sentTo($hook), 'stopped and revived again, its payment confirmed again');
+        self::assertCount(1, $this->confirmations());
+    }
+
+    /** @return iterable<string, array{string, array<string, list<string>>}> */
+    public static function momentsOfTheStop(): iterable
+    {
+        foreach (['dead' => 'its deliveries kept failing', 'disabled' => 'its address answered 410'] as $status => $why) {
+            yield "$why before the sale" => [$status,
+                ['stop' => [], 'sale' => [], 'payment' => [], 'revive' => ['other', 'sale', 'confirmation']]];
+            yield "$why between the sale and its payment" => [$status,
+                ['sale' => ['sale'], 'stop' => [], 'payment' => [], 'revive' => ['other', 'confirmation']]];
+            yield "$why while the sale came, and revived before its payment" => [$status,
+                ['stop' => [], 'sale' => [], 'revive' => ['other', 'sale'], 'payment' => ['confirmation']]];
+        }
+    }
+
+    public function testAConfirmationWhoseWebhookStopsAgainBeforeItIsSentIsSentOnce(): void
+    {
+        $hook = $this->pair();
+        $this->stop($hook);
+        self::postback('47.00');
+        $this->zaxaa('SALE', '47.00');
+        self::assertSame([], $this->sentTo($hook));
+        $this->revive($hook);
+        self::assertCount(1, $this->sentTo($hook, 410), 'stopped again by the first of them');
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertSame([], $this->sentTo($hook));
+        $this->revive($hook);
+
+        self::assertSame(['customer.updated', 'conversion.recorded', 'conversion.paid_confirmed'], array_column($this->sentTo($hook), 0));
+        self::assertSame([], $this->sentTo($hook));
+        self::assertCount(1, $this->confirmations());
+    }
+
+    /**
+     * @dataProvider waysAPersonEndsIt
+     * @param callable(int, MysqlWebhookRepository): mixed $end
+     */
+    public function testAStoppedWebhookThatWasRemovedOrSwitchedOffHoldsNoConfirmation(callable $end, bool $removed): void
+    {
+        $hook = $this->pair();
+        $webhooks = new MysqlWebhookRepository(new Connection(self::requireScratch()));
+        $this->stop($hook);
+        $end($hook, $webhooks);
+
+        self::assertTrue(self::postback('47.00')['recorded']);
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+
+        self::assertSame([], $this->confirmations());
+        $flag = self::requireScratch()->query('SELECT maxx_paid_confirmed FROM 202_conversion_logs WHERE click_id=' . self::CLICK);
+        self::assertSame(0, (int) $flag->fetch_row()[0], 'the sale awaits no payment');
+        if ($removed) {
+            self::assertNotContains((string) $hook, array_column($this->deliveries(), 'webhook_id'));
+        }
+    }
+
+    /** @return iterable<string, array{callable(int, MysqlWebhookRepository): mixed, bool}> */
+    public static function waysAPersonEndsIt(): iterable
+    {
+        $pref = static fn (string $set) => self::q("UPDATE 202_users_pref SET $set WHERE user_id=" . self::ACCOUNT);
+        $delete = static fn (int $hook, MysqlWebhookRepository $webhooks) => $webhooks->delete(self::ACCOUNT, $hook);
+        yield 'the webhook deleted' => [$delete, true];
+        yield 'Maxx disconnected' => [static function (int $hook, MysqlWebhookRepository $webhooks) use ($pref, $delete): void {
+            $delete($hook, $webhooks);
+            $pref("lpo_status='', lpo_bridge_config=''");
+        }, true];
+        yield 'the connection no longer active' => [static fn () => $pref("lpo_status=''"), false];
+        yield 'the webhook no longer sent confirmations' => [
+            static fn (int $hook) => self::q("UPDATE 202_ltv_webhooks SET subscribed_events='conversion.recorded' WHERE webhook_id=$hook"), false];
+    }
+
+    public function testASaleRefundedWhileItsConfirmationIsHeldIsNotConfirmed(): void
+    {
+        $hook = $this->pair();
+        $this->stop($hook);
+        self::postback('47.00');
+        $this->zaxaa('SALE', '47.00');
+        self::assertSame([], $this->sentTo($hook));
+        self::assertOutcome(OutcomeKind::REVERSED, $this->zaxaa('REFUND', '47.00'));
+        $this->revive($hook);
+
+        self::assertSame([
+            ['customer.updated', null, null], ['conversion.recorded', 47.0, false], ['conversion.recorded', -47.0, false],
+        ], $this->sentTo($hook));
+        self::assertSame([['failed', 'paid confirmation suppressed: its sale, age or pairing is no longer eligible']], $this->confirmations());
+    }
+
+    /** @dataProvider agesAtTheRevival */
+    public function testAConfirmationIsNotSentOnceItsSaleIsMoreThanSevenDaysOld(int $age, bool $confirmed): void
+    {
+        $hook = $this->pair();
+        $sold = time() - 3 * 86400;
+        self::q('UPDATE 202_clicks SET click_time=' . ($sold - 60) . ' WHERE user_id=' . self::ACCOUNT . ' AND click_id=' . self::CLICK);
+        $this->stop($hook);
+        self::assertTrue(self::postback('47.00', $sold)['recorded']);
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertSame([], $this->sentTo($hook));
+        $this->revive($hook, $sold + $age);
+
+        self::assertSame(array_merge(['customer.updated', 'conversion.recorded'], $confirmed ? [PaidConfirmation::EVENT] : []),
+            array_column($this->sentTo($hook, at: $sold + $age), 0));
+        self::assertSame([$confirmed ? ['delivered', '']
+            : ['failed', 'paid confirmation suppressed: its sale, age or pairing is no longer eligible']], $this->confirmations());
+    }
+
+    /** @return iterable<string, array{int, bool}> */
+    public static function agesAtTheRevival(): iterable
+    {
+        yield 'seven days' => [7 * 86400, true];
+        yield 'a second more' => [7 * 86400 + 1, false];
+    }
+
+    public function testAPlatformsOwnSaleIsQueuedOnceForAStoppedWebhook(): void
+    {
+        $hook = $this->pair();
+        $this->stop($hook);
+        self::assertOutcome(OutcomeKind::RECORDED, $this->zaxaa('SALE', '47.00'));
+        self::assertSame([], $this->sentTo($hook));
+        $this->revive($hook);
+
+        self::assertSame([['customer.updated', null, null], ['conversion.recorded', 47.0, true]], $this->sentTo($hook));
+        self::assertSame([], $this->confirmations());
     }
 
     private function zaxaa(string $type, string $amount, int $click = self::CLICK): Outcome
