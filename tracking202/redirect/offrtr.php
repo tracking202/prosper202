@@ -292,7 +292,7 @@ $offrtrRecordExit = function (
     }
     // The reports read a click's rotator and rule from its rollup row,
     // whichever kind of redirect it leaves by.
-    (new DataEngine())->setDirtyHour($mysql['click_id']);
+    p202RollUpAfterAnswer((string) $mysql['click_id']);
 };
 
 if ($default == false) {

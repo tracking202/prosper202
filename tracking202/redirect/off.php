@@ -405,8 +405,7 @@ $redirect_site_url = setPrePopVars($urlvars, $redirect_site_url, false);
 
 
 //set dirty hour
-$de = new DataEngine();
-$data=($de->setDirtyHour($mysql['click_id']));
+p202RollUpAfterAnswer((string) $mysql['click_id']);
 
 // Assign before the output below: the earlier assignment lives in the other
 // branch, so this path was echoing an undefined key. Escaped like the URL.

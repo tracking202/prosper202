@@ -262,10 +262,22 @@ SQL;
      * and that click, inserting into the gap, was rolled back with errno
      * 1213 and lost. A range rollup keeps the optimizer's choice.
      *
+     * $onlyVisit is the time of the click's one visit, named by a request
+     * that has just recorded the click: its row is read and locked in that
+     * time's partition rather than in each, and there is no earlier visit's
+     * row to remove. After a re-click in between, this writes no row
+     * (LatestVisit::isLatest()) or one the re-click's own rollup removes.
+     *
      * @return array<string, string>
      */
-    public static function forClick(string $table, int $clickId): array
+    public static function forClick(string $table, int $clickId, ?int $onlyVisit = null): array
     {
+        if ($onlyVisit !== null) {
+            $visit = '2c.click_id=' . $clickId . ' AND 2c.click_time=' . $onlyVisit;
+
+            return ['rollup' => self::build($table, self::CLICKS_BY_KEY, $visit)];
+        }
+
         return [
             'rollup' => self::build($table, self::CLICKS_BY_KEY, '2c.click_id=' . $clickId),
             'removal of the earlier visits\' rows' => self::deleteEarlierVisitsOfClick($table, $clickId),

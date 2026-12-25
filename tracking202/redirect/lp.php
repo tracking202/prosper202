@@ -210,7 +210,7 @@ if ($lpClickId !== null) {
         );
     }
     if ($lpRecorded) {
-        (new DataEngine())->setDirtyHour((string) $lpClickId);
+        p202RollUpAfterAnswer((string) $lpClickId);
     } else {
         $lpClickId = null;
     }

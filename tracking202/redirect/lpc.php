@@ -84,8 +84,7 @@ $redirect_site_url = replaceTrackerPlaceholders(
 );
 
 //set dirty hour
-$de = new DataEngine();
-$data=($de->setDirtyHour($mysql['click_id']));
+p202RollUpAfterAnswer((string) $mysql['click_id']);
 
 if(isset($mysql['202vars'])){
 	

@@ -857,8 +857,10 @@ function replaceClickPlaceholders($url, string $clickId, array $click): string
  * is that account's. Several callers take the click id from the visitor
  * (lpc.php from a cookie), and its row carries another account's cost,
  * payout and values (CLAUDE.md #27).
+ *
+ * $onlyVisit: the time of a click just recorded, which has no other visit.
  */
-function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
+function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId, ?int $onlyVisit = null)
 {
     // The tokens no click row is needed for first, so a URL that asks for
     // nothing else (the common [[subid]]) is filled without the read below.
@@ -900,7 +902,7 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
 		        2lc.country_code,
 		        2lr.region_name,
                 2u.user_public_publisher_id,
-		        2lc2.city_name FROM " . \Prosper202\Click\LatestVisit::of($mysql['click_id']) . " AS 2c 
+		        2lc2.city_name FROM " . \Prosper202\Click\LatestVisit::of($mysql['click_id'], $onlyVisit) . " AS 2c 
             	LEFT JOIN `202_clicks_advance` AS 2ca USING (`click_id`) 
             	LEFT OUTER JOIN 202_clicks_tracking AS 2ct ON (2ct.click_id = 2c.click_id) 
             	LEFT OUTER JOIN 202_tracking_c1 AS 2tc1 ON (2ct.c1_id = 2tc1.c1_id) 
@@ -1773,6 +1775,37 @@ function p202DeclineSpeculativeRequest(): never
         p202NoStore();
     }
     die();
+}
+
+/**
+ * Let the visitor go: PHP-FPM and LiteSpeed send the answer as it stands and
+ * the script goes on without them. Elsewhere it leaves when the script ends.
+ */
+function p202ReleaseVisitor(): void
+{
+    if (function_exists('fastcgi_finish_request')) {
+        fastcgi_finish_request();
+    } elseif (function_exists('litespeed_finish_request')) {
+        litespeed_finish_request();
+    }
+}
+
+/**
+ * Roll a click up when the script ends, the visitor already answered: its
+ * rows are stored by then, and nothing the visitor is sent depends on it.
+ * $recordedAt is the visit's time, when this request recorded the click.
+ */
+function p202RollUpAfterAnswer(string $clickId, ?int $recordedAt = null): void
+{
+    register_shutdown_function(static function () use ($clickId, $recordedAt): void {
+        p202ReleaseVisitor();
+        try {
+            (new DataEngine())->setDirtyHour($clickId, $recordedAt);
+        } catch (\Throwable $e) {
+            // Uncaught here it is a fatal error, past set_exception_handler().
+            error_log(p202UncaughtLogLine('Rolling up click ' . $clickId, $e));
+        }
+    });
 }
 
 function setDirtyHour($mysql)
