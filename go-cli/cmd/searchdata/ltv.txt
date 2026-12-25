@@ -260,7 +260,7 @@ open org for example.com
 set up a company, auto attach anyone @example.com
 signed a new logo, put them in as company
 need org record for Pinecrest Media, no domain yet
-start an account that catches every tollgroup.de lead
+start an account that catches every example.org lead
 new ABM target closed, stand up Orbit Payroll as a company and have example.com emails fall into it automatically
 sdr team is about to import 40 contacts from Selby Foods, so add the company first with its email domain
 whitelist only has names, start a company entry called Marlowe Hospitality and I'll patch in the domain later
@@ -428,7 +428,7 @@ rebranded, new company name
 stop auto attaching example.com people to company 11
 company 23 moved from .co to .com, change it
 clear the domain on Redwood Partners
-spelled Schaeffler wrong on the company record, correct it
+spelled Northwind wrong on the company record, correct it
 agency put example.com as the auto join domain on one account and now everyone lands there, blank it out
 client went from Tiller Labs to Tiller Health last month, update the name on their existing org record, same id
 new hires use the parent's email domain now, so switch what the company matches on to parent-group.eu, keep everything else

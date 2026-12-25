@@ -686,6 +686,9 @@ var askedInOwnWords = func() map[string]string {
 		"kill turnon stop pause halt freeze suspend disable deactivate off block shut quit cancel": "agent-guard kill",
 		"replace rewrite swap change update edit switch undo revert":                               "campaign replace-url",
 		"set change keep delete purge limit extend shorten schedule":                               "system retention set",
+		"resume activate reactivate start restart unpause enable launch turnon run":                "ad-campaign activate",
+		"write push send apply set change update adjust raise lower increase bid":                  "destination geo-bids",
+		"replace update change swap set link unlink edit rotate":                                   "ad-connection update",
 	} {
 		for _, p := range strings.Split(paths, "|") {
 			out["p202 "+p] = words
@@ -785,7 +788,7 @@ var thingNames = map[string]string{
 	"change": "staged pending proposal proposed agent edit update", "agent-guard": "kill switch ai bot robot assistant claude", "maxx experiment": "test", "maxx site": "ingest key", "app integrity credential": "service account",
 	"ad-connection": "openai chatgpt ads", "ad-campaign": "chatgpt ad", "conversion shopify-refunds": "shopify refund",
 	"ltv fields": "custom field customer", "ltv offer-pools": "offer pool", "ltv integrations": "stripe paddle", "mcp": "claude cursor codex desktop prosper202 connector",
-	"system retention": "click data", "app": "mobile", "click-filter list": "ip address filter", "spend sync": "hourly pull chatgpt account",
+	"destination": "geo google", "system retention": "click data", "app": "mobile", "click-filter list": "ip address filter", "spend sync": "hourly pull chatgpt account",
 	"config": "server default", "forecast-event": "event",
 }
 

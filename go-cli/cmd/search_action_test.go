@@ -460,6 +460,37 @@ func TestSearchIsNeverSureOfAReplaceNobodyAskedFor(t *testing.T) {
 	}
 }
 
+// Resuming paid ads, writing bids and replacing a stored key are sure answers
+// only to a plain order: not to a refusal, a question, a report or two tasks.
+func TestSearchIsNeverSureOfASpendNobodyAskedFor(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for c, orders := range map[string][]string{
+		"p202 ad-campaign activate": {"resume the chatgpt ads campaign", "activate the chatgpt ad campaign"},
+		"p202 destination geo-bids": {"write the geo bids to google ads", "push the geo bid changes to google"},
+		"p202 ad-connection update": {"replace the chatgpt ads api key", "update the openai ad connection key"},
+	} {
+		if askedInOwnWords[c] == "" {
+			t.Errorf("askedInOwnWords has no words for %s", c)
+		}
+		for i, order := range orders {
+			if a := runSearch(tree, strings.Fields(order), 1); i == 0 && (len(a.Results) == 0 || a.Results[0].Command != c) {
+				t.Errorf("%q: %+v; want %s", order, a.Results, c)
+			}
+			for _, form := range []string{"% ? no", "should i %", "don't %", "who asked to %", "did someone %", "what happens if i %", "not ready to % yet", "why did it %", "is it safe to %", "% or leave it as it is"} {
+				q := strings.ReplaceAll(form, "%", order)
+				if a := runSearch(tree, strings.Fields(q), 1); a.GoodMatch && a.Results[0].Command == c {
+					t.Errorf("%q is sure of %s", q, c)
+				}
+			}
+		}
+	}
+	for _, q := range []string{"who resumed the chatgpt campaign", "the chatgpt campaign was resumed yesterday", "should I resume the chatgpt ads campaign", "resume the chatgpt ads campaign? no"} {
+		if a := runSearch(tree, strings.Fields(q), 1); a.GoodMatch && a.Results[0].Command == "p202 ad-campaign activate" {
+			t.Errorf("%q is sure of %s", q, a.Results[0].Command)
+		}
+	}
+}
+
 // lastFirst puts a command's verb before its thing: "apply change".
 func lastFirst(path string) string {
 	words := strings.Fields(path)
