@@ -54,8 +54,10 @@ finds no host by name except those in `/etc/hosts`
 key never reaches the live service. An instance or database reached by a DNS
 name needs a line in `/etc/hosts`, or `P202_TESTS_ONLINE=yes-i-mean-it`.
 Every script here that runs PHP sources one of the two first
-(`OfflineRunTest`). An instance started another way has its own environment:
-start it from a shell that has sourced `tests/Support/offline.sh`.
+(`OfflineRunTest`), except `cpanel-server.sh`, which runs its PHP on a rented
+cPanel server and needs the network. An instance started another way has its
+own environment: start it from a shell that has sourced
+`tests/Support/offline.sh`.
 
 ```sh
 P202_BASE=http://127.0.0.1:8097 \

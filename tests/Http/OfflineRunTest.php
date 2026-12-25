@@ -36,6 +36,11 @@ final class OfflineRunTest extends TestCase
         'tests/live/whm-provision.sh' => 'adds an ini directory to the switch\'s',
     ];
 
+    /** Shell passes that need the network, with why no test instance or made-up key is behind them. */
+    private const MEANT_TO_BE_ONLINE = [
+        'tests/live/cpanel-server.sh' => 'installs cPanel and a real Prosper202 on a rented server; its PHP runs there only, as root from the unpacked kit',
+    ];
+
     public function testThisRunIsOffTheNetwork(): void
     {
         $why = 'run PHPUnit with phpunit.xml or phpunit.ci.xml, or --bootstrap tests/bootstrap.php';
@@ -283,7 +288,7 @@ PHP);
             }
         }
         self::assertGreaterThan(30, $read, 'the scan read the passes');
-        self::assertSame([], $open, 'source tests/Support/offline.sh (or guard.sh, which does) at the top level, before the first PHP');
+        self::assertSame(array_keys(self::MEANT_TO_BE_ONLINE), $open, 'source tests/Support/offline.sh (or guard.sh, which does) at the top level, before the first PHP');
         self::assertMatchesRegularExpression('~^\. "\S.*/offline\.sh"$~m', (string) file_get_contents(SourceScan::repoRoot() . '/tests/live/guard.sh'));
     }
 
