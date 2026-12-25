@@ -1006,10 +1006,7 @@ ORDER BY 2st.ppc_network_id, name,
                 $snippet .= " AND 2ac.aff_campaign_id =" . $value('aff_campaign_id');
             }
 
-            [$from, $to] = [(int) $delayed_row['click_time_from'], (int) $delayed_row['click_time_to']];
-            foreach (ClickRollupSql::slices(new Connection($db), $from, $to, $snippet) as [$start, $end]) {
-                $this->getSummary($start, $end, $snippet);
-            }
+            $this->getSummary($value('click_time_from'), $value('click_time_to'), $snippet);
 
             // Left unmarked, the hour is rolled up again next run.
             if (!$db->query("UPDATE 202_dirty_hours set processed='1', deleted='1' where id=" . $delayed_row['id'])) {
@@ -1028,7 +1025,8 @@ ORDER BY 2st.ppc_network_id, name,
      * click whose latest visit is in the window and meets $params, and the
      * removal of those clicks' rows at earlier visits, in whatever hour they
      * are (ClickRollupSql). A click whose latest visit is elsewhere is left
-     * as it is.
+     * as it is. A window longer than an hour is rolled up a slice at a time
+     * (ClickRollupSql::slices()); the statements answered are the last one's.
      */
     public function getSummary($start, $end, $params, $user_id = 1, $upgrade = false, $new = false)
     {
@@ -1045,14 +1043,16 @@ ORDER BY 2st.ppc_network_id, name,
 
         $table = $new ? '202_dataengine_new' : '202_dataengine';
 
-        $where = '2c.click_time >= ' . $from . "\nAND 2c.click_time <= " . $to . ' ' . $params;
-        $query = ClickRollupSql::insertSelect($table, $where);
-        $removal = ClickRollupSql::deleteEarlierVisits($table, $where);
-
         $job = "WHERE time_from = '" . $from . "' AND time_to = '" . $to . "'";
         try {
-            $this->doQuery($query, $from, $to, $upgrade, $new);
-            $this->doQuery($removal, $from, $to, $upgrade, $new);
+            $slices = ClickRollupSql::slices(new Connection($db), (int) $start, (int) $end, $params);
+            foreach ($slices as [$first, $last]) {
+                $where = '2c.click_time >= ' . $first . "\nAND 2c.click_time <= " . $last . ' ' . $params;
+                $query = ClickRollupSql::insertSelect($table, $where);
+                $removal = ClickRollupSql::deleteEarlierVisits($table, $where);
+                $this->doQuery($query, $from, $to, $upgrade, $new);
+                $this->doQuery($removal, $from, $to, $upgrade, $new);
+            }
         } catch (RuntimeException $e) {
             // Released, not finished: the next run takes the window again.
             if ($upgrade) {

@@ -461,15 +461,25 @@ final class ReClickRollupIntegrationTest extends TestCase
         self::assertSame('RETURNED true', $out, $err);
     }
 
+    /** @return array<string, array{list<string>}> */
+    public static function longRanges(): array
+    {
+        return ['a dirty range' => [['full', 'dirty-hours']], 'a window' => [['full', 'window']]];
+    }
+
     /**
-     * A long dirty range is rolled up a slice at a time, so no statement
+     * A long range is rolled up a slice at a time, so no statement
      * holds its locks for the whole of it: with the last hour's row held by
      * another transaction, the hour before it is stored and stays, and the
      * range stays queued for the next run. A click visited in both has one
      * row at the end, at its latest visit.
+     *
+     * @dataProvider longRanges
+     * @param list<string> $run
      */
-    public function testALongDirtyRangeIsRolledUpASliceAtATime(): void
+    public function testALongRangeIsRolledUpASliceAtATime(array $run): void
     {
+        $queue = $run[1] === 'dirty-hours';
         self::reClicked(self::CLICK);
         self::rolledUpPerVisit(self::CLICK);
         $clicks = [];
@@ -479,17 +489,21 @@ final class ReClickRollupIntegrationTest extends TestCase
         }
         self::q('INSERT INTO 202_clicks (click_id, user_id, ppc_account_id, click_cpc, click_payout, click_time)'
             . ' VALUES ' . implode(', ', $clicks));
-        self::row('202_dirty_hours', [
-            'user_id' => self::USER, 'ppc_account_id' => 0, 'aff_campaign_id' => 0,
-            'click_time_from' => 0, 'click_time_to' => self::$hour + 5 * 3600, 'landing_page_id' => 0,
-        ]);
+        if ($queue) {
+            self::row('202_dirty_hours', [
+                'user_id' => self::USER, 'ppc_account_id' => 0, 'aff_campaign_id' => 0,
+                'click_time_from' => 0, 'click_time_to' => self::$hour + 5 * 3600, 'landing_page_id' => 0,
+            ]);
+        } else {
+            array_push($run, '0', (string) (self::$hour + 5 * 3600), 'AND 2c.user_id = ' . self::USER);
+        }
         $queued = self::dirtyHours();
         $stored = static fn (): int => (int) self::$db->query('SELECT COUNT(*) FROM 202_dataengine WHERE user_id = '
             . self::USER . ' AND click_id >= ' . self::FIRST_OF_MANY)->fetch_row()[0];
 
         $lock = self::lockReportRow(self::CLICK, self::latestVisitTime());
         try {
-            [$out, $err] = self::runEngine(['full', 'dirty-hours'], 1);
+            [$out, $err] = self::runEngine($run, 1);
         } finally {
             $lock->rollback();
             $lock->close();
@@ -499,9 +513,16 @@ final class ReClickRollupIntegrationTest extends TestCase
         self::assertSame([self::firstRow(), self::latestRow()], self::reportRows(self::CLICK));
         self::assertSame($queued, self::dirtyHours(), 'the range stays queued');
 
-        [$out, $err] = self::runEngine(['full', 'dirty-hours']);
+        // Every slice removes the earlier rows of its clicks, the first one too.
+        $early = self::$hour - 3600;
+        self::visit(self::SECOND_CLICK, $early - 3600, self::FIRST_CAMPAIGN, 0, '0.75', '1.00', self::USER);
+        self::visit(self::SECOND_CLICK, $early, self::FIRST_CAMPAIGN, 0, '0.75', '1.00', self::USER, true);
+        self::rolledUpPerVisit(self::SECOND_CLICK);
+
+        [$out, $err] = self::runEngine($run);
         self::assertSame('RETURNED true', $out, $err);
         self::assertSame(ClickRollupSql::SLICE, $stored());
+        self::assertSame([(string) $early], self::rowTimes(self::SECOND_CLICK));
         self::assertSame([self::latestRow()], self::reportRows(self::CLICK));
         self::assertSame([], self::dirtyHours());
     }
