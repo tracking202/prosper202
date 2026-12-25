@@ -36,15 +36,8 @@ function info_top(array $options = []): void
 	$p202Base = get_absolute_url();
 	$title = (string) ($options['title'] ?? 'Prosper202 ClickServer');
 	$wide = !empty($options['wide']);
-	$wp202 = getWallpaper();
 	$assets = p202_shell_assets(['logged_in' => false]);
 	$e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
-	$wallpaperImg = (string) ($wp202['wallpaperImg'] ?? '');
-	$wallpaperUrl = (string) ($wp202['wallpaperUrl'] ?? '');
-	// Only a web address reaches a style or an href: the wallpaper service
-	// is remote, and a `javascript:` link or a `)` in a CSS url() is not an
-	// image.
-	$isWeb = static fn (string $url): bool => preg_match('~^https?://[^\s"\'()<>]+$~i', $url) === 1;
 ?>
 <!DOCTYPE html>
 <html lang="en" data-bs-theme="light">
@@ -94,13 +87,50 @@ function info_top(array $options = []): void
 	<?php } ?>
 </head>
 <body class="<?php echo P202_SHELL_BODY_CLASS; ?> p202-standalone">
-	<?php if ($isWeb($wallpaperImg) && $isWeb($wallpaperUrl)) { ?>
-	<a class="p202-standalone__wallpaper" href="<?php echo $e($wallpaperUrl); ?>" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true" style="background-image: url('<?php echo $e($wallpaperImg); ?>');"></a>
-	<?php } ?>
+	<a class="p202-standalone__wallpaper" data-p202-wallpaper="<?php echo $e($p202Base); ?>202-account/ajax/wallpaper.php" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"></a>
+    <script>
+        /* Another host names the partner wallpaper: asked once the page shows, so no page waits for that host. */
+        document.addEventListener('DOMContentLoaded', function () {
+            var wallpaper = document.querySelector('[data-p202-wallpaper]');
+            fetch(wallpaper.getAttribute('data-p202-wallpaper'), { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                .then(function (answer) { return answer.json(); })
+                .then(function (partner) {
+                    if (partner) {
+                        wallpaper.href = partner.link;
+                        wallpaper.style.backgroundImage = 'url("' + partner.image + '")';
+                    }
+                })
+                .catch(function () { /* The page is whole without it. */ });
+        });
+    </script>
 	<main class="p202-standalone__main">
 		<div class="p202-standalone__column<?php echo $wide ? ' p202-standalone__column--wide' : ''; ?>">
 			<div class="p202-standalone__brand"><img src="<?php echo $e($p202Base); ?>202-img/prosper202.png" alt="Prosper202"></div>
 <?php
+}
+
+/**
+ * The wallpaper service's answer (getWallpaper()) as a page may use it, or
+ * null. The service is remote: only a web address reaches a style or an href,
+ * never a `javascript:` link or what would close a CSS url().
+ *
+ * @param array<array-key, mixed> $answer
+ * @return array{image: string, link: string}|null
+ */
+function p202_standalone_wallpaper(array $answer): ?array
+{
+    $image = $answer['wallpaperImg'] ?? null;
+    $link = $answer['wallpaperUrl'] ?? null;
+    if (!is_string($image) || !is_string($link)) {
+        return null;
+    }
+    foreach ([$image, $link] as $url) {
+        if (preg_match('~^https?://[^\s"\'()<>\\\\]+$~iD', $url) !== 1) {
+            return null;
+        }
+    }
+
+    return ['image' => $image, 'link' => $link];
 }
 
 /** Close a standalone page. */

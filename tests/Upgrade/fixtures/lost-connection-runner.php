@@ -95,8 +95,8 @@ $other->query('KILL ' . (int) $lost->thread_id);
 $other->close();
 
 // P202_DRAW=one-click: what a 1-click page does after its database step
-// failed, on the real standalone shell; only the install's address and the
-// remote wallpaper are stood in for.
+// failed, on the real standalone shell; only the install's address is stood
+// in for.
 if (getenv('P202_DRAW') === 'one-click') {
     require __DIR__ . '/standalone-shell-stand-ins.php';
     require $root . '/202-config/functions-standalone-ui.php';

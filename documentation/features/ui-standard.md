@@ -400,6 +400,8 @@ U7 are the v2 shell without chrome: the assets `p202_shell_assets()` gives a
 signed-out v2 page, one centred column (`.p202-standalone__column`, `--wide`
 for the installer's forms and tables) over the partner wallpaper, and
 Bootstrap cards in it opened with `p202_standalone_card($title, $line)`.
+Another host names that wallpaper, so the page asks for it
+(`202-account/ajax/wallpaper.php`) once it shows, and is whole without it.
 There is no navigation because there is nothing to navigate to yet, and the
 theme follows the saved or system choice with no switch. The Google
 Publisher Tag loads only on the sign-in page, which has its slot
