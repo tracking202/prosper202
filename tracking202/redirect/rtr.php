@@ -600,8 +600,9 @@ if ($rtrPublisher !== null && is_string($redirect_site_url)) {
 }
 // Inside the transaction: the placeholders are read back from the rows just
 // written. A plain closure: it hands the resolved URL out.
-$rtrResolveRedirect = function () use ($db, &$redirect_site_url, $click_id, $user_id, $locationRepo): int {
-	$redirect_site_url = replaceTrackerPlaceholders($db, $redirect_site_url, $click_id, (int) $user_id);
+    $onlyVisit = $reClick === null ? (int) $mysql['click_time'] : null;
+$rtrResolveRedirect = function () use ($db, &$redirect_site_url, $click_id, $user_id, $locationRepo, $onlyVisit): int {
+	$redirect_site_url = replaceTrackerPlaceholders($db, $redirect_site_url, $click_id, (int) $user_id, $onlyVisit);
 	return $locationRepo->findOrCreateClickSiteUrl((string) $redirect_site_url);
 };
 // Built outside the try: a record the builder refuses is a bug, not a
@@ -631,7 +632,7 @@ try {
 	$rtrIdentity->sendCookie($_SERVER);
 
 	//set dirty hour
-	p202RollUpAfterAnswer((string) $mysql['click_id'], $reClick === null ? $rtrClick->clickTime : null);
+	p202RollUpAfterAnswer((string) $mysql['click_id'], $onlyVisit);
 
 	$urlvars = getPrePopVars($_GET, $rtrToOwnLandingPage);
 

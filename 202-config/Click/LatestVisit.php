@@ -152,9 +152,11 @@ final class LatestVisit
     /**
      * A derived table holding one click's latest 202_clicks row, to stand
      * where the statement read `202_clicks`: $clickId is `?` (bound) or the
-     * click id as digits.
+     * click id as digits. $onlyVisit is the time of the click's one visit,
+     * from a caller that has just written it: the read asks that week's
+     * partition for it rather than every one.
      */
-    public static function of(string $clickId): string
+    public static function of(string $clickId, ?int $onlyVisit = null): string
     {
         if ($clickId !== '?' && preg_match('/\A[1-9][0-9]{0,19}\z/', $clickId) !== 1) {
             throw new InvalidArgumentException('A click id is ? or its digits');
@@ -162,7 +164,8 @@ final class LatestVisit
 
         return '(SELECT lv.* FROM 202_clicks AS lv'
             . ' LEFT JOIN 202_clicks_rotator AS lvr ON lvr.click_id = lv.click_id'
-            . " WHERE lv.click_id = {$clickId} " . self::orderBy('lv', 'lvr') . ' LIMIT 1)';
+            . " WHERE lv.click_id = {$clickId} " . ($onlyVisit === null ? '' : "AND lv.click_time = {$onlyVisit} ")
+            . self::orderBy('lv', 'lvr') . ' LIMIT 1)';
     }
 
     private static function alias(string $alias): void

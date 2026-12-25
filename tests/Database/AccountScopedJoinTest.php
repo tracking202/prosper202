@@ -231,6 +231,7 @@ final class AccountScopedJoinTest extends TestCase
         ],
         '202-config/Click/LatestVisit.php' => [
             'condition built at runtime | 202_clicks | lv.click_id = {{$clickId}}'
+                . ' {($onlyVisit === null ? \'\' : "AND lv.click_time = {$onlyVisit} ")}'
                 . ' {self::orderBy(\'lv\', \'lvr\')}' => self::LATEST_VISIT,
             'no user_id tie | 202_clicks | lead_visit.click_id = {$clicks}.click_id AND lead_visit.user_id ='
                 . ' {$clicks}.user_id AND lead_visit.click_lead = 1' => 'anyVisitIsLead(): tied, to the caller\'s'

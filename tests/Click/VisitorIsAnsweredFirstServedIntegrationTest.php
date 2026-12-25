@@ -26,6 +26,7 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
     private const OWNER = 4471;
     private const OFFER = 4471;
     private const CLOAKED = 4472;
+    private const REDIRECTED = 4473;
     private const SIMPLE_PAGE = 4471;
     private const ADVANCED_PAGE = 4472;
     private const ROTATOR = 4471;
@@ -262,6 +263,21 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
         );
     }
 
+    /** Filled from the rows its visit has just written; a re-click's, from whichever visit is the click's latest. */
+    public function testARedirectorsTokensAreItsClicksLatestVisits(): void
+    {
+        $link = '/tracking202/redirect/rtr.php?t202id=' . (self::REDIRECTOR + 100000);
+        $answer = $this->visit($link . '&t202kw=first&c1=one', []);
+        $url = 'https://offer.example/?s=' . (self::newestClick()['click_id'] ?? 'no click') . '&kw=first&c1=';
+        self::assertStringStartsWith($url . 'one&p=1.5', $answer['location'], $answer['log']);
+
+        // The clock of the web server that took the first visit runs ahead of this one's.
+        self::q('UPDATE 202_clicks SET click_time = click_time + 60, click_payout = 7.5'
+            . ' WHERE user_id = ' . self::OWNER);
+        $answer = $this->visit($link . '&lpr=1&c1=two', []);
+        self::assertStringStartsWith($url . 'two&p=7.5', $answer['location'], $answer['log']);
+    }
+
     private function direct(int $tracker): string
     {
         return '/tracking202/redirect/dl.php?t202id=' . ($tracker + 100000);
@@ -374,11 +390,14 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
             'ppc_network_id' => self::SOURCE, 'ppc_account_name' => 'account', 'ppc_account_time' => time()]);
         self::row('202_ppc_network_variables', ['ppc_network_id' => self::SOURCE, 'name' => 'Placement',
             'parameter' => 'placement', 'placeholder' => '{placement}']);
-        foreach ([self::OFFER => 0, self::CLOAKED => 1] as $id => $cloaked) {
+        $url = 'https://offer.example/?s=[[subid]]&kw=[[t202kw]]&c1=[[c1]]';
+        $campaigns = [self::OFFER => [0, '&term=[[utm_term]]'], self::CLOAKED => [1, '&term=[[utm_term]]'],
+            self::REDIRECTED => [0, '&p=[[payout]]']];
+        foreach ($campaigns as $id => [$cloaked, $token]) {
             self::row('202_aff_campaigns', ['aff_campaign_id' => $id, 'aff_campaign_id_public' => $id + 100000,
                 'user_id' => self::OWNER, 'aff_network_id' => 0, 'aff_campaign_name' => "campaign $id",
-                'aff_campaign_url' => 'https://offer.example/?s=[[subid]]&kw=[[t202kw]]&c1=[[c1]]&term=[[utm_term]]',
-                'aff_campaign_payout' => 1, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => time(),
+                'aff_campaign_url' => $url . $token, 'aff_campaign_payout' => 1.5,
+                'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => time(),
                 'aff_campaign_cloaking' => $cloaked]);
         }
         foreach ([self::SIMPLE_PAGE => 0, self::ADVANCED_PAGE => 1] as $id => $type) {
@@ -388,7 +407,7 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
                 'landing_page_type' => $type, 'landing_page_time' => time()]);
         }
         self::row('202_rotators', ['id' => self::ROTATOR, 'public_id' => self::ROTATOR + 100000,
-            'user_id' => self::OWNER, 'name' => 'rotator', 'default_campaign' => self::OFFER]);
+            'user_id' => self::OWNER, 'name' => 'rotator', 'default_campaign' => self::REDIRECTED]);
         $trackers = [self::DIRECT => [self::OFFER, 0, 0], self::DIRECT_CLOAKED => [self::CLOAKED, 0, 0],
             self::REDIRECTOR => [0, 0, self::ROTATOR], self::SIMPLE => [self::OFFER, self::SIMPLE_PAGE, 0],
             self::ADVANCED => [0, self::ADVANCED_PAGE, 0]];
