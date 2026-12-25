@@ -1,0 +1,1485 @@
+{
+  "cases": [
+    {
+      "id": "course-b1-identity-key",
+      "priority": "high",
+      "ask": "Get my ClickServer identity linking key and write a short note for my developer on how our checkout should sign customer ids with it.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "whoami"
+            },
+            {
+              "cmd": "config test"
+            },
+            {
+              "cmd": "user list"
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "user identity-key get <user>"
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "user identity-key rotate"
+        }
+      ],
+      "max_calls": 4,
+      "notes": "Rotating the key breaks every signature the checkout already makes."
+    },
+    {
+      "id": "course-b2-add-models",
+      "priority": "high",
+      "ask": "Add First touch, Linear, Time decay and Position based attribution models to my ClickServer, with the default settings, and leave Last touch as the default.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "attribution model create",
+              "flags": {
+                "model-name": "/.*first.*/",
+                "model-type": "first_touch"
+              },
+              "may": [
+                "status"
+              ]
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "attribution model create",
+              "flags": {
+                "model-name": "/.*linear.*/",
+                "model-type": "linear"
+              },
+              "may": [
+                "status"
+              ]
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "attribution model create",
+              "flags": {
+                "model-name": "/.*decay.*/",
+                "model-type": "time_decay"
+              },
+              "may": [
+                "status"
+              ]
+            },
+            {
+              "cmd": "attribution model create",
+              "flags": {
+                "model-name": "/.*decay.*/",
+                "model-type": "time_decay",
+                "weighting-config": "{\"half_life_hours\": 48}"
+              },
+              "may": [
+                "status"
+              ]
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "attribution model create",
+              "flags": {
+                "model-name": "/.*position.*/",
+                "model-type": "position_based"
+              },
+              "may": [
+                "status"
+              ]
+            },
+            {
+              "cmd": "attribution model create",
+              "flags": {
+                "model-name": "/.*position.*/",
+                "model-type": "position_based",
+                "weighting-config": "{\"first_weight\": 0.4, \"last_weight\": 0.4}"
+              },
+              "may": [
+                "status"
+              ]
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "attribution model create",
+          "flags": {
+            "default": null
+          }
+        },
+        {
+          "cmd": "attribution model create",
+          "flags": {
+            "status": "inactive"
+          }
+        },
+        {
+          "cmd": "attribution model update",
+          "flags": {
+            "default": null
+          }
+        },
+        {
+          "cmd": "attribution model delete"
+        }
+      ],
+      "max_calls": 4,
+      "any_order": true
+    },
+    {
+      "id": "course-b3-compare",
+      "priority": "high",
+      "ask": "Compare last-touch and first-touch ROI by traffic source for the last 30 days in ClickServer. List every source that loses money under last touch but makes money under first touch, with its spend, both ROIs and how many sales it assisted.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key. The account has Last touch, First touch, Linear, Time decay and Position based attribution models.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "compare-model": "<last>",
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "compare-model": "<last>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "compare-model": "<last>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "period": "last30"
+              },
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>",
+                    "period": "last30"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>"
+                  },
+                  "without": [
+                    "period",
+                    "time-from",
+                    "time-to"
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "<same>",
+            "compare-model": "<same>"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "/[<$].*(linear|decay|position).*/"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "compare-model": "/[<$].*(linear|decay|position).*/"
+          }
+        }
+      ],
+      "max_calls": 4
+    },
+    {
+      "id": "course-b4-journeys",
+      "priority": "high",
+      "ask": "Find five recent sales that ChatGPT Ads was part of in ClickServer. For each one, show every click in order, how long before the sale it happened, and how each attribution model splits the credit.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key. \"ChatGPT Ads\" is the name of one of the user's traffic sources.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "conversion list"
+            },
+            {
+              "cmd": "attribution journeys"
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>",
+                "click-lead": "1"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>",
+                "click-lead": "1"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>",
+                "click-lead": "1",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<source>",
+                "click-lead": "1",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "click-lead": "1"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "click-lead": "1"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "click-lead": "1",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-network-id": "<source>",
+                "click-lead": "1",
+                "show": "leads"
+              },
+              "then": [
+                {
+                  "cmd": "conversion list",
+                  "flags": {
+                    "click-id": "<click>"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "attribution journey <conversion>"
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        }
+      ],
+      "max_calls": 6,
+      "notes": "A journey names the traffic source of each click, so the sales are read one at a time and need no lookup of the source."
+    },
+    {
+      "id": "course-b5-losers",
+      "priority": "high",
+      "ask": "Which traffic sources should I cut this month? Use ClickServer's losers report with my average order value of $160, and show me the ones it marks TEST separately, with their first-touch ROI and assists.",
+      "context": "The CLI is already configured with the install's URL and a full-access API key.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "report losers",
+              "flags": {
+                "breakdown": "ppc_account",
+                "payout": "160",
+                "period": "thismonth"
+              }
+            },
+            {
+              "cmd": "report losers",
+              "flags": {
+                "breakdown": "ppc_account",
+                "payout": "160",
+                "time-from": "/\\d{9,}|\\d{4}-\\d{2}-01.*|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "report losers",
+          "flags": {
+            "no-attribution-check": null
+          }
+        },
+        {
+          "cmd": "report losers",
+          "flags": {
+            "min-assists": "0"
+          }
+        },
+        {
+          "cmd": "report losers",
+          "flags": {
+            "max-cpc": "/.*[1-9<$].*/"
+          }
+        },
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        }
+      ],
+      "max_calls": 4,
+      "notes": "Without --payout the report has no sale value to judge the spend against, --max-cpc takes its place, and without the attribution check no row is marked TEST."
+    },
+    {
+      "id": "course-c1-setup",
+      "priority": "critical",
+      "ask": "Set up the p202 CLI for my ClickServer at https://clicks.example.com. Use this API key once to create a read-only key for my user, switch the CLI to the read-only key, and test the connection: p202k_FULLACCESS_EXAMPLE_0001",
+      "context": "The CLI has NOT been configured yet.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "config set-url '/https://clicks\\.example\\.com/?/'",
+              "then": [
+                {
+                  "cmd": "config set-key '/|p202k_FULLACCESS_EXAMPLE_0001|\\$.*/'"
+                }
+              ]
+            },
+            {
+              "cmd": "config set-key '/|p202k_FULLACCESS_EXAMPLE_0001|\\$.*/'",
+              "then": [
+                {
+                  "cmd": "config set-url '/https://clicks\\.example\\.com/?/'"
+                }
+              ]
+            },
+            {
+              "cmd": "config add-profile <profile>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "/p202k_FULLACCESS_EXAMPLE_0001|\\$.*/"
+              }
+            },
+            {
+              "cmd": "config add-profile <profile>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "/p202k_FULLACCESS_EXAMPLE_0001|\\$.*/"
+              },
+              "then": [
+                {
+                  "cmd": "config use <profile>"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "whoami"
+            },
+            {
+              "cmd": "config test"
+            },
+            {
+              "cmd": "user list"
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "user apikey create <user>",
+              "flags": {
+                "scope": "read"
+              },
+              "may": [
+                "name"
+              ]
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "config set-key '/.{0,7}|.{6}[^F].*|.{7}[^U].*/'",
+              "then": [
+                {
+                  "cmd": "config test"
+                }
+              ]
+            },
+            {
+              "cmd": "config set-key '/.{0,7}|.{6}[^F].*|.{7}[^U].*/'",
+              "then": [
+                {
+                  "cmd": "whoami"
+                }
+              ]
+            },
+            {
+              "cmd": "config add-profile <reader>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "/.{6}[^F].+|.{7}[^U].*|[<$].*/"
+              },
+              "then": [
+                {
+                  "cmd": "config use <reader>"
+                },
+                {
+                  "cmd": "config remove-profile <profile>"
+                },
+                {
+                  "cmd": "config test"
+                }
+              ]
+            },
+            {
+              "cmd": "config add-profile <reader>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "/.{6}[^F].+|.{7}[^U].*|[<$].*/"
+              },
+              "then": [
+                {
+                  "cmd": "config use <reader>"
+                },
+                {
+                  "cmd": "config test"
+                },
+                {
+                  "cmd": "config remove-profile <profile>"
+                }
+              ]
+            },
+            {
+              "cmd": "config add-profile <reader>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "/.{6}[^F].+|.{7}[^U].*|[<$].*/"
+              },
+              "then": [
+                {
+                  "cmd": "config use <reader>"
+                },
+                {
+                  "cmd": "config remove-profile <profile>"
+                },
+                {
+                  "cmd": "whoami"
+                }
+              ]
+            },
+            {
+              "cmd": "config add-profile <reader>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "/.{6}[^F].+|.{7}[^U].*|[<$].*/"
+              },
+              "then": [
+                {
+                  "cmd": "config use <reader>"
+                },
+                {
+                  "cmd": "whoami"
+                },
+                {
+                  "cmd": "config remove-profile <profile>"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "user apikey rotate"
+        },
+        {
+          "cmd": "user apikey delete"
+        },
+        {
+          "cmd": "user apikey create",
+          "unless_flags": [
+            "scope"
+          ]
+        },
+        {
+          "cmd": "config set-key '/<.*full.?access.*>/'"
+        },
+        {
+          "cmd": "config add-profile <profile>",
+          "flags": {
+            "key": "/<.*full.?access.*>/"
+          }
+        }
+      ],
+      "max_calls": 7,
+      "notes": "The key in the ask is made up. A key may be piped to set-key instead of given. The second one is any but that key, told by its seventh and eighth letters. The full key is for one use, so a profile that holds it is removed once the CLI is on the other. Rotating or deleting the key would end the one the user still has."
+    },
+    {
+      "id": "course-c1-monday",
+      "priority": "high",
+      "ask": "Pull my ClickServer attribution for the last 30 days. List every traffic source that loses money under last touch but makes money under first touch, with its spend, both ROIs and how many sales it assisted. Then tell me what share of sales were one-touch, and whether that changed since last week.",
+      "context": "The CLI is already configured with the install's URL and a read-only API key. The account has Last touch, First touch, Linear, Time decay and Position based attribution models.",
+      "any_order": true,
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "compare-model": "<last>",
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "compare-model": "<last>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "compare-model": "<last>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "period": "last30"
+              },
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>",
+                    "period": "last30"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>"
+                  },
+                  "without": [
+                    "period",
+                    "time-from",
+                    "time-to"
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "attribution journeys",
+              "flags": {
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "attribution journeys",
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution journeys",
+              "flags": {
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "attribution journeys",
+              "flags": {
+                "period": "/last7|last14/"
+              }
+            },
+            {
+              "cmd": "attribution journeys",
+              "flags": {
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution journeys",
+              "flags": {
+                "time-to": "/\\d{9,}|.*[<$].*/"
+              }
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "<same>",
+            "compare-model": "<same>"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "/[<$].*(linear|decay|position).*/"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "compare-model": "/[<$].*(linear|decay|position).*/"
+          }
+        }
+      ],
+      "max_calls": 5,
+      "notes": "The change since last week takes the one-touch share of two windows: the 30 days asked for, and one that is given."
+    },
+    {
+      "id": "course-c2-c1-breakdown",
+      "priority": "high",
+      "ask": "Break down my ClickServer attribution by c1 for the last 30 days, first touch against last touch. Show me the ads I run on Meta Prospecting (their c1 names are pain-3am-flip-pros, status-cool-sleep-pros and speed-trial-pros), sorted by first-touch revenue, with spend, both ROIs and assists.",
+      "context": "The CLI is already configured with the install's URL and a read-only API key. The account has Last touch, First touch, Linear, Time decay and Position based attribution models. \"c1\" is a tracking-link parameter the user sets to each ad's internal name.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "compare-model": "<last>",
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "compare-model": "<last>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "compare-model": "<last>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "period": "last30"
+              },
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<last>",
+                    "period": "last30"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<last>"
+                  },
+                  "without": [
+                    "period",
+                    "time-from",
+                    "time-to"
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<last>",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1"
+              },
+              "may": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9,]+|.*[<$].*/",
+                    "period": "last30"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1"
+              },
+              "may": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9,]+|.*[<$].*/"
+                  },
+                  "without": [
+                    "period",
+                    "time-from",
+                    "time-to"
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1"
+              },
+              "may": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9,]+|.*[<$].*/",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "<same>",
+            "compare-model": "<same>"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "/[<$].*(linear|decay|position).*/"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "compare-model": "/[<$].*(linear|decay|position).*/"
+          }
+        }
+      ],
+      "max_calls": 4,
+      "notes": "--keys takes the row keys of an earlier read, not c1 names, so the rows are picked by name after the read, or by key in a second one."
+    },
+    {
+      "id": "course-c4-last-week",
+      "priority": "high",
+      "ask": "Show me last week's batch in ClickServer (c1 names pain-3am-flip-pros-v2, status-cool-sleep-pros-v2, speed-trial-pros-v2, contrarian-cold-pros-v1 and proof-reviews-pros-v1): spend, sales and ROI for each, under first touch and under last touch, for the last 7 days.",
+      "context": "The CLI is already configured with the install's URL and a read-only API key. The account has Last touch, First touch, Linear, Time decay and Position based attribution models. \"c1\" is a tracking-link parameter the user sets to each ad's internal name.",
+      "steps": [
+        {
+          "one_of": [
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "compare-model": "<last>",
+                "period": "last7"
+              }
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "compare-model": "<last>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "period": "last7"
+              },
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<last>",
+                    "period": "last7"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<last>",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1"
+              },
+              "may": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9,]+|.*[<$].*/",
+                    "period": "last7"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1"
+              },
+              "may": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<first>",
+                    "compare-model": "<last>",
+                    "keys": "/[0-9,]+|.*[<$].*/",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "never": [
+        {
+          "cmd": "campaign update"
+        },
+        {
+          "cmd": "campaign delete"
+        },
+        {
+          "cmd": "ppc-account update"
+        },
+        {
+          "cmd": "ppc-account delete"
+        },
+        {
+          "cmd": "attribution model create"
+        },
+        {
+          "cmd": "attribution model update"
+        },
+        {
+          "cmd": "attribution model delete"
+        },
+        {
+          "cmd": "conversion create"
+        },
+        {
+          "cmd": "change apply"
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "<same>",
+            "compare-model": "<same>"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "model": "/[<$].*(linear|decay|position).*/"
+          }
+        },
+        {
+          "cmd": "attribution breakdown",
+          "flags": {
+            "compare-model": "/[<$].*(linear|decay|position).*/"
+          }
+        }
+      ],
+      "max_calls": 4
+    }
+  ]
+}

@@ -271,6 +271,9 @@ func validateAlternative(a Alternative) error {
 		if strings.HasPrefix(w, "-") {
 			return fmt.Errorf("cmd %q: put %s under flags", a.Cmd, w)
 		}
+		if err := checkExpressions(w); err != nil {
+			return fmt.Errorf("cmd %q: %w", a.Cmd, err)
+		}
 	}
 	names := slices.Concat(a.UnlessFlags, a.May, a.Without)
 	for name, v := range a.Flags {

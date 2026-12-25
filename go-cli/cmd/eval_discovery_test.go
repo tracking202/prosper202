@@ -415,7 +415,9 @@ func answersTo(t *testing.T, cases []eval.DiscoveryCase) []caseReply {
 					list = append([]eval.Alternative{a}, a.Then...)
 				}
 				for _, a := range list {
-					b.WriteString("COMMAND: p202 " + a.Cmd)
+					b.WriteString("COMMAND: p202 " + argumentIn.ReplaceAllStringFunc(a.Cmd, func(quoted string) string {
+						return sampleOf(t, strings.Trim(quoted, "'")) // nothing, for one that may be left out
+					}))
 					for name, v := range a.Flags {
 						value := "true" // a switch on, or some value for any other flag
 						if v != nil {
@@ -432,7 +434,10 @@ func answersTo(t *testing.T, cases []eval.DiscoveryCase) []caseReply {
 	return replies
 }
 
-var expressionIn = regexp.MustCompile(`"/(?:[^"\\]|\\.)*/"`)
+var (
+	expressionIn = regexp.MustCompile(`"/(?:[^"\\]|\\.)*/"`)
+	argumentIn   = regexp.MustCompile(`'/[^']+/'`)
+)
 
 // sampleOf is a value a case's pattern matches: the pattern itself, with what
 // stands for a regular expression (/…/) replaced by a text it matches.

@@ -370,7 +370,7 @@ func fits(g *Grammar, a Alternative, c Command, bound map[string]string, standIn
 		return nil, false // refused when the case was loaded
 	}
 	want := g.read(words)
-	if want.Path != c.Path || len(c.Args) < len(want.Args) {
+	if want.Path != c.Path {
 		return nil, false
 	}
 	next := map[string]string{}
@@ -396,7 +396,11 @@ func fits(g *Grammar, a Alternative, c Command, bound map[string]string, standIn
 		return holds(pattern, got)
 	}
 	for i, arg := range want.Args {
-		if !same(arg, c.Args[i]) {
+		if i >= len(c.Args) { // an optional one, piped or asked for instead
+			if !isExpression(arg) || !holds(arg, "") {
+				return nil, false
+			}
+		} else if !same(arg, c.Args[i]) {
 			return nil, false
 		}
 	}
