@@ -737,7 +737,7 @@ func TestSearchActionRules(t *testing.T) {
 		{"delete the error log", "p202 system errors", true},            // to read it
 		{"stop retrying failed attribution", "p202 attribution retry", true},
 		{"cancel the chatgpt ad", "p202 ppc-network add-chatgpt-ads", true},
-		{"stop counting clicks from this address", "p202 click-filter list add", false},
+		{"stop counting clicks from this address", "p202 click-filter list add", true},
 		{"who rotated the api key", "p202 config set-key", true},
 		{"who rotated the api key", "p202 user apikey list", false},
 		{"the api key got revoked", "p202 config set-key", true},
@@ -749,7 +749,7 @@ func TestSearchActionRules(t *testing.T) {
 		{"don't send a test conversion", "p202 conversion simulate", true},
 		{"don't delete the tracker", "p202 tracker list", true},
 		{"nobody can update a campaign", "p202 campaign update", true},
-		{"don't look at clicks before 2020", "p202 click list", false},
+		{"don't look at clicks before 2020", "p202 click list", true},
 		{"stop the losing campaigns", "p202 report losers", true},
 		{"rotate the postback token and send it on", "p202 conversion postback-auth get", true},
 		{"show the postback token", "p202 conversion postback-auth get", false},
@@ -999,7 +999,7 @@ func TestSaysNotToDo(t *testing.T) {
 	for query, want := range map[string]bool{
 		"don't send it": true, "please don't apply it": true, "do not delete it": true, "never rotate it": true, "let's not merge them": true,
 		"send it": false, "it isn't sent": false, "can't send it": false, "don't know why it failed": false, "": false, "please": false,
-		"don't you ever go and send it": false, // too far to be sure of
+		"don't you ever go and send it": true, "don't turn on the banner": true, "do not generate a key": true, "before migrating, export it": false, "don't have a key": false,
 	} {
 		if got := saysNotToDo(requestWords(query)); got != want {
 			t.Errorf("%q says not to: %v, want %v", query, got, want)

@@ -365,9 +365,9 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	request := requestWords(query)
 	said := statedActions(request)
 	keepActionInCharge(ranked, said)
-	ordered := putCommandNamedFirst(tree, &ranked, query) || putOrderedFirst(ranked, query, commands)
+	ordered := putCommandNamedFirst(tree, &ranked, query) || putOrderedFirst(&ranked, query, commands)
 	// "Campaign 7" is one campaign, not the Campaigns page.
-	if !ordered && !containsString(asked, numberWord) {
+	if answer.named = ordered; !ordered && !containsString(asked, numberWord) {
 		answer.named = putNamedTaskFirst(tree, &ranked, terms, said) || putListFirst(tree, ranked, terms)
 	}
 	if answer.named {
@@ -384,7 +384,7 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		first := ranked[0].command
 		switch {
 		case ordered:
-			answer.GoodMatch, answer.named = true, true
+			answer.GoodMatch = true
 		case needsAnOrder(first):
 			answer.GoodMatch = false
 		default:
@@ -542,21 +542,14 @@ func putCommandNamedFirst(tree commandTree, ranked *[]tableScore, query string) 
 		// "Attribution journey" and "attribution journeys" are two commands, and
 		// "campaign delete?" is no order.
 		exact := raw == path || raw == strings.ReplaceAll(path, "-", " ")
-		if exact || found < 0 && !needsAnOrder(c.Path) {
+		if exact || found < 0 && !needsAnOrder(c.Path) && !writes(c.Path) {
 			found = i
 		}
 	}
 	if found < 0 {
 		return false
 	}
-	path := tree.Commands[found].Path
-	for n, s := range *ranked {
-		if s.command == path {
-			moveFirst(*ranked, n)
-			return true
-		}
-	}
-	*ranked = append([]tableScore{{command: path}}, *ranked...)
+	putFirst(ranked, tree.Commands[found].Path)
 	return true
 }
 

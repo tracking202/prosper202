@@ -122,27 +122,29 @@ commands that take something away move down; so does a command the request says 
 use ("don't", "shouldn't", "nobody can", "before I apply it"). A request that adds one
 thing and takes another away may still list the taking away first.
 
-A command that takes something away, or replaces something for good (a token
-rotation, a customer merge, `change apply`), or lets the AI agent work again, is a
-confident answer only for one order that search understands to the last word: an
-opening ("please", "how do I"), a verb for it, the thing's own name, which one (ids,
-"the old", `called X`) and a closing ("now", "thanks"). Any other word, and the
-answer is candidates with `good_match` false: "delete all but tracker 9", "can I
-delete tracker 9", "remove tracker cost", "delete tracker 9 on Monday", "stop
-disabling the ISP lookup". That holds back some plain orders too, mostly those with a
-name before the thing ("delete the summer campaign"): give the id, or say "delete the
-campaign called summer". A name of more than one word goes in quotes, inside those of
-the request (`p202 search 'delete the campaign called "summer sale"'`), because
-without them "called summer sale" reads no differently from "called summer tonight".
-Old click data goes by "before" or "older than" a day; "delete the click data from
-today" is another request. A command that changes something in another way is no
+A command that takes something away, or replaces something for good (a token rotation,
+a customer merge, `change apply`), or lets the AI agent work again, is a confident
+answer only for one order that search understands to the last word: an opening
+("please", "how do I"), a verb for it, the thing's own name, which one (ids, "the
+old", `called X`) and a closing ("now", "thanks"). Any other word, and the answer is
+candidates with `good_match` false: "delete all but tracker 9", "can I delete tracker
+9", "remove tracker cost", "delete tracker 9 on Monday", "stop disabling the ISP
+lookup". That holds back some plain orders too, mostly those with a name before the
+thing ("delete the summer campaign"): give the id, or say "delete the campaign called
+summer". A name of more than one word goes in quotes, inside those of the request
+(`p202 search 'delete the campaign called "summer sale"'`), because without them
+"called summer sale" reads no differently from "called summer tonight". Old click data
+goes by "before" or "older than" a day; "delete the click data from today" is another
+request. A command that acts on everything (the kill switch, the delete of old click
+data) is no confident answer to a request for part of it ("stop this agent", "delete
+my clicks older than 90 days"). A command that changes something in another way is no
 confident answer to a request to stop something, nor to a question about it ("who
 rotated the key").
 
 A command's own name finds that command, and the name of a thing alone ("campaign")
 finds its list; a name several things share ("postback") is ranked as any other
-request is. All this reads words, not meaning, and can misread a request, so check a command with
-`--help` before a script runs it.
+request is. All this reads words, not meaning, and can misread a request, so check a
+command with `--help` before a script runs it.
 
 Search lists candidates, best first (`--limit`, default 5). `good_match` is true
 when the first scores high enough to be a confident answer, and a table says "No

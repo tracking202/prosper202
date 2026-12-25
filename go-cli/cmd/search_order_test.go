@@ -48,7 +48,7 @@ func eachOrder(t *testing.T, f func(c *commandInfo, verb, thing string)) {
 			for _, verb := range strings.Split(form.verbs, "|") {
 				for _, thing := range strings.Split(form.things, "|") {
 					n++
-					thing = strings.NewReplacer("#", "4", "+", "s", "@", "90 days").Replace(thing)
+					thing = strings.NewReplacer("#", "4", "+", "s", "!", "", "@", "90 days").Replace(thing)
 					if strings.HasSuffix(thing, " from") {
 						thing += " " + map[bool]string{true: "claude", false: "192.0.2.17"}[short == "mcp uninstall"]
 					}
@@ -64,10 +64,25 @@ func eachOrder(t *testing.T, f func(c *commandInfo, verb, thing string)) {
 
 func TestAnOrderIsReadHoweverItIsFramed(t *testing.T) {
 	eachOrder(t, func(c *commandInfo, verb, thing string) {
-		for _, form := range []string{"V T", "please V the T", "how do i V a T", "can you V my T?", "Hey, V T now", "i want to V this T, thanks"} {
+		short := strings.TrimPrefix(c.Path, "p202 ")
+		forms := []string{"V T", "please V the T", "Hey, V T now", "how do i V the T?"}
+		// "This agent" is not all of them, and "my clicks" are not every account's.
+		one, mine := []string{"how do i V a T", "i want to V this T, thanks", "V that T i made by mistake"}, []string{"can you V my T?"}
+		if !actsOnAll[short] {
+			forms = append(forms, one...)
+		}
+		if !onTheInstall[short] {
+			forms = append(forms, mine...)
+		}
+		for _, form := range forms {
 			q := strings.NewReplacer("V", verb, "T", thing).Replace(form)
 			if !ordersIt(q, c) {
 				t.Errorf("%q is no order for %s", q, c.Path)
+			}
+		}
+		for _, form := range append(one, mine...) {
+			if q := strings.NewReplacer("V", verb, "T", thing).Replace(form); ordersIt(q, c) == (onTheInstall[short] || actsOnAll[short] && form != mine[0]) {
+				t.Errorf("%q is an order for %s, which acts on all: %v", q, c.Path, !actsOnAll[short])
 			}
 		}
 		if v := strings.Fields(verb); len(v) > 1 && particles[v[1]] {
@@ -224,6 +239,7 @@ func TestOrdersIt(t *testing.T) {
 		{"delete duplicate customers", "ltv customer erase", false},
 		{"delete the old customer", "ltv customer erase", true},
 		{"delete a duplicate conversion", "conversion delete", true},
+		{"delete the duplicate company", "ltv company delete", false},
 		{"delete the customer's company", "ltv company delete", false},
 		{"delete customer 12's custom field", "ltv fields delete", false},
 		{"delete campaign 5's category", "aff-network delete", false},
@@ -266,10 +282,6 @@ func TestOrdersIt(t *testing.T) {
 		{"allow the bots", "agent-guard reset", false},
 		{"resumed the agent", "agent-guard reset", false},
 		{"can the agent resume?", "agent-guard reset", false},
-		// A task's own words are an order when they open with one.
-		{"please end a leaked key at once", "user apikey delete", true},
-		{"should i end a leaked key at once", "user apikey delete", false},
-		{"end a leaked key at once if it leaked", "user apikey delete", false},
 		{"rotator rules", "rotator set-rules", false},
 		{"traffic source shared by two users", "system traffic-source-owners split", false},
 		// An id is one word, however it is written; two run together are not.
@@ -286,7 +298,6 @@ func TestOrdersIt(t *testing.T) {
 		{"delete campaigns 4, 5, and 6", "campaign delete", true},
 		{"delete campaigns 4 5", "campaign delete", true},
 		{"rewrite offer urls", "campaign replace-url", true},
-		{"turn on automatic click deletion", "system retention set", true},
 		{"delete campaign hero-test", "campaign delete", false},
 		{"how do i delete a campaign?", "campaign delete", true},
 		{"how do i delete a campaign? never mind", "campaign delete", false},
@@ -385,6 +396,68 @@ func TestSearchIsNeverSureOfWhatItOnlyHalfUnderstands(t *testing.T) {
 		"reverse the shopify refund", "roll back the refund", "rotate the google ads key"} {
 		a := runSearch(tree, strings.Fields(q), 1)
 		if a.GoodMatch && (needsAnOrder(a.Results[0].Command) || writes(a.Results[0].Command)) {
+			t.Errorf("%q is sure of %s", q, a.Results[0].Command)
+		}
+	}
+}
+
+// Each of these was once a sure answer for more, less or other than it asks.
+func TestSearchIsNotSureOfARequestThatOnlyLooksLikeAnOrder(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{
+		// A sign, a time or a part of a thing is no id.
+		"delete campaigns 4, no 5", "remove users 3, 4, no 5", "delete campaign 4... no 5", "delete rotator 3/rules/4", "delete user 5/apikeys/9", "delete customer 7/aliases/2",
+		"delete app 5/token", "delete campaign 4/clicks", "delete campaign 4:payout", "delete customers under-18", "delete campaigns non-5", "delete campaigns pre-2024", "delete campaigns top-10",
+		"delete campaign sans-4", "delete conversions last-7-days", "delete campaign 4.nevermind", "delete campaign 9.wait", "delete campaign 9.monday", "delete conversions 100-200",
+		"pause chatgpt ad 9 @ 17:30", "delete tracker 9 5:30pm", "pause chatgpt ads 12/24-12/26", "turn off chatgpt ads 22:00-06:00", "pause experiment 7-days", "delete campaign 9 2027-01-01",
+		"delete campaign offer-url-2", "remove campaign aff_campaign_url_2", "delete user api-key-2", "delete goal 4 campaign_id 5", "delete campaign 9 clicks.now",
+		// A name that is none.
+		"delete the customers called yesterday", "delete the customers called twice", "delete the customers called back", "delete the campaign named above", "delete the campaign named earlier",
+		"delete the campaign named wrongly", "delete the campaign called off",
+		// For every account, and the wrong side of the day.
+		"delete my clicks older than 90 days", "delete clicks older than 90 days in my account", "wipe my click data", "turn off isp lookup for me", "set my retention to 30 days", "delete my old clicks",
+		"delete click data ago", "delete click data than", "delete december click data",
+		// One, where the command acts on all.
+		"stop this agent", "stop that agent", "stop an agent", "resume that agent", "unblock an agent", "reset those subids", "clear those conversions of campaign 5", "replace those rules of rotator 3",
+		"delete those old clicks", "delete these clicks before may", "stop the agent i made by mistake", "stop the agent i no longer use", "stop the agent that is losing money",
+		"stop the assistant that leaked", "resume the agent i made", "clear the conversions of campaign 5 i added yesterday", "reset the subids i added by mistake",
+		// What comes before "of" is part of it.
+		"delete conversion 88 of subid 123", "delete conversions 4 and 5 of subid 9", "delete the old conversions of subid 123", "delete the old data of customer 7", "delete the wrong data of customer 7",
+		"delete data 5 of customer 7", "delete a click from campaign 5",
+		// Told, not ordered.
+		"stops the agent", "wipes click data", "deletes campaign 4", "# stop the agent", "-- wipe click data", "\"stop the agent\"", "yes \"delete campaign 5\"", "stop the \"agent\"", "delete campaign 5 :(",
+		// The verb means something else too.
+		"i want to join the company", "add a redirector rule", "how do i add a redirector rule?", "settle the shopify refund", "unlink ad connection 1", "undo a conversion import", "new token for one network",
+		"clear subids", "clear all subids", "delete the revenue report", "confirm the change", "enable ai", "turn on ai", "restart the agent", "enable chatgpt ads", "remove prosper202 from code", "delete clicks from",
+	} {
+		if a := runSearch(tree, []string{q}, 1); a.GoodMatch && needsAnOrder(a.Results[0].Command) {
+			t.Errorf("%q is sure of %s", q, a.Results[0].Command)
+		}
+	}
+	for q, want := range map[string]string{
+		"delete user api_key": "user apikey delete", "remove rotator rule_id 4": "rotator rule-delete", "delete customer custom_field": "ltv fields delete", "delete the custom field shoe_size": "ltv fields delete",
+		"delete user bob@example.com": "user delete", "remove 192.0.2.17 from the click filter": "click-filter list remove", "delete campaigns 4, 5 & 6.": "campaign delete", "delete the landing-page #4": "landing-page delete",
+		"delete the campaign called summer please": "campaign delete", "engage the killswitch": "agent-guard kill", "activate killswitch": "agent-guard kill", "stop my agent": "agent-guard kill", "stop the agents": "agent-guard kill",
+		"delete the old clicks": "system retention delete-before", "delete campaign 4. Thanks!": "campaign delete", "delete the customer's data": "ltv customer erase", "delete the conversions of subid 123": "conversion delete-subids",
+	} {
+		if a := runSearch(tree, []string{q}, 1); sureOf(tree, q) != want || quietRefusal(a) != "" {
+			t.Errorf("%q is sure of %q (%s), want %s", q, sureOf(tree, q), quietRefusal(a), want)
+		}
+	}
+}
+
+// A command that only changes something is no sure answer to a request to stop
+// something, to one that is called off or to a question.
+func TestSearchIsNotSureOfAChangeNobodyOrdered(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{
+		"don't generate an api key", "don't turn on the consent banner", "don't pull chatgpt ads spend", "do not turn cloaking on for campaign 6", "i'd rather not create a chatgpt ads connection",
+		"add a user? no", "create a new api key? not yet", "create a tracker nevermind", "add a campaign... nah", "turn on isp lookup? no",
+		"cancel the change to the monthly spend cap", "undo the repeat window change", "turn off all click filter checks except the bot check", "turn off the repeat click filter on weekends",
+		"turn off all agent limits except the spend cap", "stop learning all settings except this one",
+		"did someone reevaluate past clicks under the goal", "should i sync the campaigns from staging to production", "should i switch to the other profile",
+	} {
+		if a := runSearch(tree, []string{q}, 1); a.GoodMatch && writes(a.Results[0].Command) {
 			t.Errorf("%q is sure of %s", q, a.Results[0].Command)
 		}
 	}

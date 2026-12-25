@@ -241,7 +241,7 @@ func tellsNotTo(tokens []string, j int) bool {
 		if j > 1 && tokens[j-2] == "let" { // "let's not"
 			return true
 		}
-		return before == "lets" || before == "do" || before == "to" || before == "should" || before == "must" || before == "please"
+		return before == "lets" || before == "do" || before == "to" || before == "should" || before == "must" || before == "please" || before == "rather"
 	}
 	return false
 }
@@ -285,7 +285,7 @@ type statedRequest struct {
 
 // beforeAVerb are the words that may stand before the verb of a request.
 var beforeAVerb = wordSet("please pls can could would you i we me us want need like to help let go ahead and just now ok okay yes hey hi so " +
-	"how do id ill bulk lets s d ll the a also then")
+	"how do id ill bulk lets s d ll the a also then rather")
 
 // doingVerbs change something, beside those that add or take away.
 var doingVerbs = wordSet("send import update publish close clone copy upload edit change modify rename run refund approve apply test simulate set save move sync push make give put replace")
@@ -353,10 +353,17 @@ func statedActions(tokens []string) statedRequest {
 	return out
 }
 
+var takeBacks = tokenLists("no|nah|nope|nevermind|never mind|not yet|not now|forget it|scratch that|no thanks|cancel that")
+
 // takesItBack reports whether a request ends by calling itself off: "delete
 // campaign 4? don't".
 func takesItBack(tokens []string) bool {
 	n := len(tokens)
+	for _, back := range takeBacks {
+		if n > len(back) && startsWith(tokens[n-len(back):], back) {
+			return true
+		}
+	}
 	return n > 1 && (tokens[n-1] == "dont" || n > 2 && (tokens[n-2] == "don" && tokens[n-1] == "t" || tokens[n-2] == "do" && tokens[n-1] == "not"))
 }
 
@@ -525,16 +532,19 @@ func saysNotToDo(tokens []string) bool {
 	for i < len(tokens) && beforeAVerb[tokens[i]] && !negates(tokens, i) {
 		i++
 	}
-	if i == len(tokens) || !negates(tokens, i) || !tellsNotTo(tokens, i) {
-		return false
+	if i == len(tokens) || !negates(tokens, i) || !tellsNotTo(tokens, i) || tokens[i] == "before" || tokens[i] == "without" {
+		return false // "before migrating, export it"
 	}
-	for _, t := range tokens[i+1 : min(len(tokens), i+5)] {
-		if base := baseOf(t); doingVerbs[base] || ownWordList[base] || actionWords[base] != actionUnknown {
-			return true
+	for _, t := range tokens[i+1:] {
+		if t != "t" && t != "ever" && !beforeAVerb[t] {
+			return !stateVerbs[baseOf(t)]
 		}
 	}
 	return false
 }
+
+// stateVerbs after "don't" say how someone is: "don't know why it failed".
+var stateVerbs = wordSet("know see understand have think want get remember find need care trust like recognize recognise believe mind")
 
 // commandVerbs are the words of a command's own last name: rule-delete is
 // rule, delete.
@@ -660,11 +670,6 @@ func (r statedRequest) mentions(path string) bool {
 	return !takesAway(path) || r.takes
 }
 
-// stopsBySetting are the commands that change a setting and still answer a
-// request to stop something: "stop counting clicks from this address".
-var stopsBySetting = map[string]bool{"p202 click-filter list add": true, "p202 click-filter set": true, "p202 agent-guard set": true,
-	"p202 conversion postback-auth set": true, "p202 learning hold": true}
-
 // leavesOut reports whether a command that takes nothing away is no confident
 // answer: to a request to delete or stop something, to one that says not to do
 // something, or, when it changes something, to a question or a report.
@@ -673,7 +678,7 @@ func (r statedRequest) leavesOut(path string) bool {
 	case r.notToDo, r.opens == actionDelete: // "delete the error log" is not to read it
 		return true
 	case r.opens == actionStop && r.verb != "reset": // "reset my password"
-		return !stopsBySetting[path]
+		return true
 	case !writes(path): // "rotate the token and send it" is not to read it
 		return replaceVerbs[r.verb]
 	}
@@ -748,14 +753,34 @@ func needsAnOrder(path string) bool {
 
 // putOrderedFirst moves first the command the request is a whole order for,
 // and reports whether there is one.
-func putOrderedFirst(ranked []tableScore, query string, commands map[string]*commandInfo) bool {
-	for i := range ranked {
-		if c := commands[ranked[i].command]; needsAnOrder(c.Path) && ordersIt(query, c) {
-			moveFirst(ranked, i)
-			return true
+func putOrderedFirst(ranked *[]tableScore, query string, commands map[string]*commandInfo) bool {
+	path := ""
+	for short := range orderForms {
+		c := commands["p202 "+short]
+		if c == nil || !ordersIt(query, c) {
+			continue
+		}
+		if path != "" {
+			return false // an order for either is a sure answer for neither
+		}
+		path = c.Path
+	}
+	if path == "" {
+		return false
+	}
+	putFirst(ranked, path)
+	return true
+}
+
+// putFirst moves the command first, adding it when no word ranked it.
+func putFirst(ranked *[]tableScore, path string) {
+	for i, s := range *ranked {
+		if s.command == path {
+			moveFirst(*ranked, i)
+			return
 		}
 	}
-	return false
+	*ranked = append([]tableScore{{command: path}}, *ranked...)
 }
 
 func moveFirst(ranked []tableScore, i int) {
@@ -766,7 +791,7 @@ func moveFirst(ranked []tableScore, i int) {
 
 // writeVerbs are the verbs of commands that change something.
 var writeVerbs = wordSet("create add update upsert send install clone import upload record set rename publish close run simulate activate enable " +
-	"retry resend assign connect event edit apply repair mark refit revive attach tag backfill pick refresh release hold not setup")
+	"retry resend assign connect event edit apply repair mark refit revive attach tag backfill pick refresh release hold not setup reevaluate sync use exec")
 
 func writes(path string) bool {
 	for _, v := range commandVerbs(path) {
