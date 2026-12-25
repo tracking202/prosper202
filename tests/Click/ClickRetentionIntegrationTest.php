@@ -385,6 +385,46 @@ final class ClickRetentionIntegrationTest extends TestCase
     }
 
     /**
+     * The preview reads the clicks by their ids, a span at a time, and the
+     * deletion by their time: they agree wherever an id lies. Here expired
+     * clicks sit at a span's two edges, past the next one and past a stretch
+     * of ids nobody holds, beside clicks that stay, clicks a later visit
+     * keeps and rows whose click is gone.
+     */
+    public function testThePreviewCountsAnExpiredClickWhereverItsIdLies(): void
+    {
+        $before = self::NOW - 40 * 86400;
+        $span = ClickRetention::COUNT_SPAN;
+        $expired = [7, $span - 1, $span, 3 * $span, 90 * $span + 3];
+        foreach ($expired as $i => $id) {
+            self::click($id, $before - 100 - $i, 1 + $i % 2);
+        }
+        // Two visits, both before the day: one click, two rows.
+        self::q('INSERT INTO 202_clicks SET click_id = 7, user_id = 1, click_time = ' . ($before - 50));
+        self::q('INSERT INTO 202_clicks_variable SET click_id = 7, variable_set_id = 2');
+        foreach ([1, $span - 2, $span + 1, 50 * $span, 90 * $span + 4] as $id) {
+            self::click($id, $before + 5);
+        }
+        foreach ([9, 60 * $span] as $id) {
+            self::click($id, $before - 900);
+            self::q("INSERT INTO 202_clicks SET click_id = $id, user_id = 1, click_time = " . ($before + 900));
+        }
+        foreach ([10, 30 * $span] as $id) {
+            self::click($id, $before - 900, 1, true);
+        }
+
+        $rows = array_fill_keys(ClickRetention::TABLES, count($expired));
+        $rows['202_clicks']++;
+        $rows['202_clicks_variable']++;
+        self::assertSame(['clicks' => count($expired), 'rows' => $rows], $this->retention()->countOlderThan($before));
+        self::assertSame(count($expired), $this->retention()->clicksOlderThan($before));
+
+        self::q("UPDATE 202_users_pref SET user_delete_data_before = $before WHERE user_id = 1");
+        $report = $this->retention(2)->runScheduled(PHP_INT_MAX);
+        self::assertSame([count($expired), $rows], [$report['clicks'], $report['rows']], 'the deletion agrees');
+    }
+
+    /**
      * What the stored settings schedule, read strictly: a value that is not
      * a time is an error the cron job logs, never "nothing scheduled" and
      * never some other time. The column cannot hold most of these, so they
