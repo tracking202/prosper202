@@ -1775,6 +1775,36 @@ function p202DeclineSpeculativeRequest(): never
     die();
 }
 
+/**
+ * Let the visitor go: PHP-FPM and LiteSpeed send the answer as it stands and
+ * the script goes on without them. Elsewhere it leaves when the script ends.
+ */
+function p202ReleaseVisitor(): void
+{
+    if (function_exists('fastcgi_finish_request')) {
+        fastcgi_finish_request();
+    } elseif (function_exists('litespeed_finish_request')) {
+        litespeed_finish_request();
+    }
+}
+
+/**
+ * Roll a click up when the script ends, the visitor already answered: its
+ * rows are stored by then, and nothing the visitor is sent depends on it.
+ */
+function p202RollUpAfterAnswer(string $clickId): void
+{
+    register_shutdown_function(static function () use ($clickId): void {
+        p202ReleaseVisitor();
+        try {
+            (new DataEngine())->setDirtyHour($clickId);
+        } catch (\Throwable $e) {
+            // Uncaught here it is a fatal error, past set_exception_handler().
+            error_log(p202UncaughtLogLine('Rolling up click ' . $clickId, $e));
+        }
+    });
+}
+
 function setDirtyHour($mysql)
 {
     $de = new DataEngine();

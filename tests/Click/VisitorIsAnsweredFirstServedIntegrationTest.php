@@ -14,7 +14,8 @@ use Tests\Support\ScratchDir;
  * the script's own connection reads at that moment.
  *
  * A direct link's redirect waits for its tracker and its click id, and for
- * none of the lookups only the click's rows need.
+ * none of the lookups only the click's rows need. Every other redirect and
+ * recorder waits for the click's rows and not for the click's report row.
  *
  * @group integration
  */
@@ -25,9 +26,15 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
     private const OWNER = 4471;
     private const OFFER = 4471;
     private const CLOAKED = 4472;
+    private const SIMPLE_PAGE = 4471;
+    private const ADVANCED_PAGE = 4472;
+    private const ROTATOR = 4471;
     private const SOURCE = 4471;
     private const DIRECT = 4471;
     private const DIRECT_CLOAKED = 4472;
+    private const REDIRECTOR = 4473;
+    private const SIMPLE = 4474;
+    private const ADVANCED = 4475;
 
     private const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)'
         . ' Chrome/128.0.0.0 Safari/537.36';
@@ -192,9 +199,70 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
         self::assertStringContainsString('202_utm_term', $answer['log']);
     }
 
+    /** @return iterable<string, array{string, bool}> the request, and whether it needs a click of the simple page */
+    public static function rollups(): iterable
+    {
+        $redirect = '/tracking202/redirect/';
+        $public = static fn (int $id): int => $id + 100000;
+        yield 'a redirector link' => [$redirect . 'rtr.php?t202id=' . $public(self::REDIRECTOR), false];
+        yield 'a simple page' => ['/tracking202/static/record.php?lpip=' . $public(self::SIMPLE_PAGE)
+            . '&t202id=' . $public(self::SIMPLE), false];
+        yield 'an advanced page' => ['/tracking202/static/record.php?lpip=' . $public(self::ADVANCED_PAGE)
+            . '&t202id=' . $public(self::ADVANCED), false];
+        yield 'the tracking template' => [$redirect . 'pt.php?gclid=answered-first&t202id='
+            . $public(self::SIMPLE), false];
+        yield 'lp.php' => [$redirect . 'lp.php?lpip=' . $public(self::SIMPLE_PAGE), true];
+        yield 'lpc.php' => [$redirect . 'lpc.php?lpip=' . $public(self::SIMPLE_PAGE), true];
+        yield 'off.php' => [$redirect . 'off.php?acip=' . $public(self::OFFER) . '&pci={public}', true];
+        yield 'offrtr.php' => [$redirect . 'offrtr.php?rpi=' . $public(self::ROTATOR), true];
+        yield 'pci.php' => [$redirect . 'pci.php?pci={public}', true];
+    }
+
+    /**
+     * @dataProvider rollups
+     */
+    public function testTheReportRowIsWrittenAfterTheAnswer(string $path, bool $onAClick): void
+    {
+        [$path, $cookies] = $this->onAClick($path, $onAClick);
+        $answer = $this->visit($path, [
+            'click' => 'SELECT COUNT(*) FROM 202_clicks AS c JOIN 202_clicks_record AS r USING (click_id)'
+                . ' WHERE c.user_id = ' . self::OWNER,
+            'report row' => 'SELECT COUNT(*) FROM 202_dataengine WHERE user_id = ' . self::OWNER,
+        ], $cookies);
+
+        self::assertSame(['click' => '1', 'report row' => '0'], $answer['at release'], $answer['log']);
+        self::assertSame(
+            self::$db->query('SELECT c.click_id, c.aff_campaign_id, r.click_out, c.rotator_id FROM 202_clicks AS c'
+                . ' JOIN 202_clicks_record AS r USING (click_id) WHERE c.user_id = ' . self::OWNER)
+                ->fetch_all(MYSQLI_ASSOC),
+            self::$db->query('SELECT click_id, IFNULL(aff_campaign_id, 0) AS aff_campaign_id, click_out,'
+                . ' IFNULL(rotator_id, 0) AS rotator_id FROM 202_dataengine WHERE user_id = ' . self::OWNER)
+                ->fetch_all(MYSQLI_ASSOC)
+        );
+    }
+
     private function direct(int $tracker): string
     {
         return '/tracking202/redirect/dl.php?t202id=' . ($tracker + 100000);
+    }
+
+    /** @return array{string, string} the path and the cookies, on a click the simple page recorded when it needs one */
+    private function onAClick(string $path, bool $needsOne): array
+    {
+        if (!$needsOne) {
+            return [$path, ''];
+        }
+        $this->visit('/tracking202/static/record.php?lpip=' . (self::SIMPLE_PAGE + 100000) . '&t202id='
+            . (self::SIMPLE + 100000), []);
+        $click = self::$db->query('SELECT c.click_id, r.click_id_public FROM 202_clicks AS c'
+            . ' JOIN 202_clicks_record AS r USING (click_id) WHERE c.user_id = ' . self::OWNER)->fetch_assoc();
+        self::assertIsArray($click, 'the page recorded its click');
+        self::q('DELETE FROM 202_dataengine WHERE user_id = ' . self::OWNER);
+
+        return [
+            str_replace('{public}', (string) $click['click_id_public'], $path),
+            'tracking202subid=' . $click['click_id'] . '; tracking202subid_a_' . self::OFFER . '=' . $click['click_id'],
+        ];
     }
 
     /**
@@ -206,6 +274,7 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
     private function visit(
         string $path,
         array $ask,
+        string $cookies = '',
         string $agent = self::CHROME
     ): array {
         $throw = JSON_THROW_ON_ERROR;
@@ -216,7 +285,8 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
         self::assertNotFalse($socket, "the click scripts could not be served: $error");
         stream_set_timeout($socket, 30);
         fwrite($socket, "GET $path HTTP/1.0\r\nHost: track.example\r\nUser-Agent: $agent\r\n"
-            . "X-Forwarded-For: 198.51.100.71\r\nReferer: https://page.example/\r\n\r\n");
+            . "X-Forwarded-For: 198.51.100.71\r\nReferer: https://page.example/\r\n"
+            . ($cookies === '' ? '' : "Cookie: $cookies\r\n") . "\r\n");
         $head = '';
         while (($line = fgets($socket)) !== false && rtrim($line) !== '') {
             $head .= $line;
@@ -262,7 +332,7 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         self::forgetClicks();
-        $seeded = ['202_trackers' => 'tracker_id',
+        $seeded = ['202_trackers' => 'tracker_id', '202_rotators' => 'id', '202_landing_pages' => 'landing_page_id',
             '202_aff_campaigns' => 'aff_campaign_id', '202_ppc_accounts' => 'ppc_account_id',
             '202_ppc_networks' => 'ppc_network_id', '202_ppc_network_variables' => 'ppc_network_id'];
         foreach ($seeded as $table => $id) {
@@ -290,10 +360,21 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
                 'aff_campaign_payout' => 1, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => time(),
                 'aff_campaign_cloaking' => $cloaked]);
         }
-        foreach ([self::DIRECT => self::OFFER, self::DIRECT_CLOAKED => self::CLOAKED] as $id => $campaign) {
+        foreach ([self::SIMPLE_PAGE => 0, self::ADVANCED_PAGE => 1] as $id => $type) {
+            self::row('202_landing_pages', ['landing_page_id' => $id, 'user_id' => self::OWNER,
+                'landing_page_id_public' => $id + 100000, 'aff_campaign_id' => $type === 0 ? self::OFFER : 0,
+                'landing_page_nickname' => "page $id", 'landing_page_url' => 'https://page.example/',
+                'landing_page_type' => $type, 'landing_page_time' => time()]);
+        }
+        self::row('202_rotators', ['id' => self::ROTATOR, 'public_id' => self::ROTATOR + 100000,
+            'user_id' => self::OWNER, 'name' => 'rotator', 'default_campaign' => self::OFFER]);
+        $trackers = [self::DIRECT => [self::OFFER, 0, 0], self::DIRECT_CLOAKED => [self::CLOAKED, 0, 0],
+            self::REDIRECTOR => [0, 0, self::ROTATOR], self::SIMPLE => [self::OFFER, self::SIMPLE_PAGE, 0],
+            self::ADVANCED => [0, self::ADVANCED_PAGE, 0]];
+        foreach ($trackers as $id => [$campaign, $page, $rotator]) {
             self::row('202_trackers', ['tracker_id' => $id, 'user_id' => self::OWNER,
                 'tracker_id_public' => $id + 100000, 'aff_campaign_id' => $campaign, 'text_ad_id' => 0,
-                'ppc_account_id' => self::SOURCE, 'landing_page_id' => 0, 'rotator_id' => 0,
+                'ppc_account_id' => self::SOURCE, 'landing_page_id' => $page, 'rotator_id' => $rotator,
                 'click_cloaking' => -1, 'tracker_time' => time()]);
         }
     }

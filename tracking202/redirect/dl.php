@@ -496,9 +496,7 @@ if ($redirectLocation === null || $redirectLocation === '') {
 
 p202NoStore();
 header('Location: ' . $redirectLocation);
-if (function_exists('fastcgi_finish_request')) {
-	fastcgi_finish_request();
-}
+p202ReleaseVisitor();
 
 // --- Everything below runs after user has been redirected ---
 
