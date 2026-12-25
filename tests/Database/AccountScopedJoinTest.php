@@ -277,6 +277,8 @@ final class AccountScopedJoinTest extends TestCase
             'condition built at runtime | 202_customers | cu2.user_id = ? AND cu2.company IS NOT NULL AND'
                 . ' cu2.company <> \'\' AND cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}'
                 => self::ENGAGEMENT_LATEST,
+            'condition built at runtime | 202_customers | cu2.user_id = ? AND cu2.company = ? AND'
+                . ' cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}' => self::ENGAGEMENT_LATEST,
         ],
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,

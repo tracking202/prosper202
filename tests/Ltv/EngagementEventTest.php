@@ -140,7 +140,7 @@ final class EngagementEventTest extends TestCase
 
         $queries = $read->statementsContaining('LIMIT ? OFFSET ?');
         self::assertCount(1, $queries);
-        self::assertStringContainsString('GROUP BY cu.company,', $queries[0]->sql);
+        self::assertMatchesRegularExpression('/GROUP BY cu\.company\s+ORDER BY/', $queries[0]->sql);
         self::assertMatchesRegularExpression(
             '/ORDER BY engagements DESC, total_revenue DESC, cu\.company ASC\s+LIMIT \? OFFSET \?$/',
             $queries[0]->sql
