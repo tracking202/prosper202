@@ -148,22 +148,29 @@ final class RollupMatchesFullComputationTest extends TestCase
         ];
         $served = 0;
         $servedIn = array_fill_keys(self::TIME_ZONES, 0);
+        $clicksServed = array_fill_keys([...AttributionReports::dimensions(), ...self::TIME_ZONES], 0);
+        $default = $t['models']['default'];
         foreach ($ranges as $label => [$from, $to]) {
             foreach (AttributionReports::dimensions() as $dim) {
                 foreach ($variants as $variant => [$model, $compare]) {
                     $served += $this->assertSameAnswer("$label, $dim, $variant", 1, $model, $compare, $t['models']['default'], $dim, $from, $to);
                 }
+                $clicksServed[$dim] += $this->assertSameClicks("$label, $dim", $default, $dim, $from, $to);
             }
             foreach (self::TIME_ZONES as $tz) {
                 self::accountZone(1, $tz);
                 foreach ($variants as $variant => [$model, $compare]) {
                     $servedIn[$tz] += $this->assertSameAnswer("$label, day in $tz, $variant", 1, $model, $compare, $t['models']['default'], 'day', $from, $to);
                 }
+                $clicksServed[$tz] += $this->assertSameClicks("$label, day in $tz", $default, 'day', $from, $to);
             }
             self::accountZone(1, 'UTC');
         }
         foreach ($servedIn as $tz => $hours) {
             self::assertGreaterThan(0, $hours, "the rollup served the day dimension's hours in $tz, or its comparison there proves nothing");
+        }
+        foreach ($clicksServed as $by => $hours) {
+            self::assertGreaterThan(0, $hours, "the rollup served the click cohort's clicks by $by");
         }
         // The other account, in the same hours, reads only its own rows.
         $served += $this->assertSameAnswer('the other account', 2, null, null, $t['models']['other'], 'campaign', $t['first'] - 7200, $t['last'] + 7200);
@@ -714,12 +721,14 @@ final class RollupMatchesFullComputationTest extends TestCase
             'mid-hour edges' => [$window[0] + 4_321, $window[1] - 2_345],
         ];
         $journeysServed = 0;
+        $clicksServed = 0;
         foreach ($ranges as $rangeLabel => [$from, $to]) {
             $journeysServed += $this->assertSameJourneys("$label, $rangeLabel, journey metrics", 1, $from, $to);
             foreach (AttributionReports::dimensions() as $dim) {
                 foreach ([[null, null], [$model, $other], [null, $model]] as [$m, $c]) {
                     $served += $this->assertSameAnswer("$label, $rangeLabel, $dim", 1, $m, $c, $default, $dim, $from, $to);
                 }
+                $clicksServed += $this->assertSameClicks("$label, $rangeLabel, $dim", $default, $dim, $from, $to);
             }
             self::accountZone(1, 'Asia/Kolkata');
             $served += $this->assertSameAnswer("$label, $rangeLabel, day in India", 1, null, $model, $default, 'day', $from, $to);
@@ -728,6 +737,7 @@ final class RollupMatchesFullComputationTest extends TestCase
         if ($expectServed) {
             self::assertGreaterThan(0, $served, "$label: the rollup served hours");
             self::assertGreaterThan(0, $journeysServed, "$label: the rollup served journey hours");
+            self::assertGreaterThan(0, $clicksServed, "$label: the rollup served the click cohort's clicks");
         }
     }
 
@@ -758,6 +768,26 @@ final class RollupMatchesFullComputationTest extends TestCase
         $reports = new AttributionReports($this->conn, true);
         $actual = $reports->breakdownAll($userId, $model, $compare, $default, $dim, $from, $to);
         self::assertSame($expected, $actual, "$context [$from, $to]");
+        $this->comparisons++;
+
+        return $reports->lastServedHours();
+    }
+
+    /**
+     * The click cohort under the default model, whose clicks and cost read
+     * the rollup though its credits cannot.
+     *
+     * @return int hours the rollup served
+     */
+    private function assertSameClicks(string $context, int $default, string $dim, int $from, int $to): int
+    {
+        $by = [1, null, null, $default, $dim, $from, $to, AttributionReports::COHORT_CLICK];
+        $reports = new AttributionReports($this->conn, true);
+        self::assertSame(
+            (new AttributionReports($this->conn, false))->breakdownAll(...$by),
+            $reports->breakdownAll(...$by),
+            "$context, by click [$from, $to]"
+        );
         $this->comparisons++;
 
         return $reports->lastServedHours();

@@ -40,8 +40,9 @@ use Prosper202\Report\LocalTime;
  * in range earned (whenever they converted) against those clicks' cost. That
  * is the population the classic reports count, so last-touch credit in the
  * click cohort is the classic row's revenue; `p202 report losers/winners`
- * compare against it. The rollup is bucketed by conversion hour, so a click
- * cohort breakdown is always computed in full.
+ * compare against it. The rollup's credits and assists are bucketed by
+ * conversion hour, so a click cohort breakdown computes those in full; its
+ * clicks and cost are the conversion cohort's, and read the rollup with it.
  *
  * Every read is bounded by the account (a model id belongs to one account,
  * and each query names the account besides), and every money value is the
@@ -241,7 +242,8 @@ final class AttributionReports
         } else {
             $primary = $this->creditsBy($userId, $modelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone);
             $compare = $compareModelId !== null ? $this->creditsBy($userId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone) : null;
-            $cost = $this->costBy($userId, $groupBy, $from, $to, $zone);
+            $cost = ($this->useRollup && $byClick ? $this->rolledCostAlone($userId, $groupBy, $from, $to, $zone) : null)
+                ?? $this->costBy($userId, $groupBy, $from, $to, $zone);
             $assists = $this->assistsBy($userId, $groupBy, $from, $to, $byClick, $zone);
             $totals = $this->totals($userId, $modelId, $defaultModelId, $from, $to, $byClick);
             $compareTotals = $compareModelId !== null ? $this->totals($userId, $compareModelId, $defaultModelId, $from, $to, $byClick) : null;
@@ -589,7 +591,7 @@ final class AttributionReports
             if ($counts === null || $browsers === null) {
                 continue;
             }
-            $this->servedHours = array_sum(array_map(static fn (array $r): int => $r[1] - $r[0] + 1, $plan['runs']));
+            $this->servedHours = self::plannedHours($plan);
 
             $byTouches = $counts[AttributionRollup::JOURNEY_LENGTH] ?? [];
             ksort($byTouches);
@@ -1011,7 +1013,7 @@ final class AttributionReports
                 || ($compareModelId !== null && ($compare === null || $compareTotals === null))) {
                 continue;
             }
-            $this->servedHours = array_sum(array_map(static fn (array $r): int => $r[1] - $r[0] + 1, $plan['runs']));
+            $this->servedHours = self::plannedHours($plan);
 
             return [
                 'primary' => $primary,
@@ -1136,6 +1138,12 @@ final class AttributionReports
             'exact' => self::subtract([[$from, $to]], $served),
             'maxHour' => $runs[count($runs) - 1][1],
         ];
+    }
+
+    /** @param array<string, mixed> $plan */
+    private static function plannedHours(array $plan): int
+    {
+        return array_sum(array_map(static fn (array $r): int => $r[1] - $r[0] + 1, $plan['runs']));
     }
 
     /**
@@ -1297,6 +1305,32 @@ final class AttributionReports
         }
 
         return $guard === 1 ? $out : null;
+    }
+
+    /**
+     * The click cohort's clicks and cost, which are the conversion cohort's:
+     * both are the clicks made in the range. Null when the rollup can serve
+     * none of it.
+     *
+     * @return array<string, array{name: string|null, clicks: int, cost: string}>|null
+     */
+    private function rolledCostAlone(int $userId, string $groupBy, int $from, int $to, ?string $timezone): ?array
+    {
+        for ($attempt = 0; $attempt < self::ROLLUP_ATTEMPTS; $attempt++) {
+            $models = [AttributionRollup::EFFECTIVE];
+            $plan = $this->rollupPlan($userId, false, $models, 0, $groupBy, $from, $to, $timezone);
+            if ($plan === null) {
+                return null;
+            }
+            $cost = $this->rolledCost($plan);
+            if ($cost !== null) {
+                $this->servedHours = self::plannedHours($plan);
+
+                return $cost;
+            }
+        }
+
+        return null;
     }
 
     /**
