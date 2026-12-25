@@ -701,7 +701,7 @@ if ($error) {
 							<input type="hidden" name="fbpa_dynamic_epv" value="0"<?php echo $form['landing_page_type'] === '1' ? ' disabled' : ''; ?>>
 							<div class="form-check form-switch mb-3">
 								<input class="form-check-input" type="checkbox" role="switch" id="fbpa_dynamic_epv" name="fbpa_dynamic_epv" value="1"<?php echo $fbpaForm['dynamic_epv'] === 1 ? ' checked' : ''; ?><?php echo $form['landing_page_type'] === '1' ? ' disabled' : ''; ?>>
-								<label class="form-check-label" for="fbpa_dynamic_epv">Dynamic EPV: give outbound clicks the traffic source's earnings per click over the last 7 days as their value</label>
+								<label class="form-check-label" for="fbpa_dynamic_epv">Dynamic EPV: give outbound clicks the traffic source's earnings per click over the last 7 days as their value</label> <div class="form-text">Worked out by the cron job each hour. Clicks go out without a value until it has run, or when some of the earnings are in another currency.</div>
 							</div>
 							<label class="form-label" for="fbpa_content_name">Content name</label>
 							<input type="text" class="form-control mb-3<?php echo p202_setup_invalid($error, 'fbpa_content_name'); ?>" id="fbpa_content_name" name="fbpa_content_name" value="<?php echo p202_setup_e($fbpaForm['content_name']); ?>" maxlength="<?php echo \Prosper202\Setup\FacebookPixelAssistantSettings::CONTENT_NAME_MAX; ?>"<?php echo $form['landing_page_type'] === '1' ? ' disabled' : ''; ?>>

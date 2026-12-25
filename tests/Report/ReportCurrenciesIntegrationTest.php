@@ -472,8 +472,7 @@ final class ReportCurrenciesIntegrationTest extends TestCase
 
                     return $profile + ['failed' => \OfferProfile::lastComputeFailed()];
                 },
-                'pixel value' => static fn (\mysqli $db): array => (new \ReflectionMethod(\Prosper202\Click\FacebookPixelAssistantScript::class, 'dynamicEpv'))
-                    ->invoke(null, new Connection($db), $user, 0, null, self::TO),
+                'pixel value' => static fn (\mysqli $db): array => (new \Prosper202\Click\FacebookPixelValues(new Connection($db)))->values($user, [0], self::TO),
                 'rotators' => static fn (\mysqli $db): array => (new \Tracking202\Report\RotatorBreakdown($db))->rotators($user, self::FROM, self::TO, 'all'),
                 'legacy report' => $page(static fn (\mysqli $db): array => legacy_api_report($db, 'landing_pages', 'landing_page_id', 'landing_page', $user, self::FROM, self::TO)),
                 'report page' => $page(static fn (): array => (new \DataEngine())->getReportData('breakdown', self::FROM, self::TO, false)),
@@ -499,8 +498,7 @@ final class ReportCurrenciesIntegrationTest extends TestCase
 
                     return $form->runQuery($user, ['user_pref_show' => 'all'] + $none)->fetch_all(MYSQLI_ASSOC);
                 }),
-            }, $reader === 'pixel value' ? 3 : 1, // The pixel reads the account's currency code on its own, then asks for the ledger's columns, which reads nothing.
-                $reader === 'account overview');
+            }, 1, $reader === 'account overview');
         } finally {
             self::q("DELETE FROM 202_rotators WHERE id = $user");
             self::q("DELETE FROM 202_clicks_rotator WHERE rotator_id = $user");

@@ -73,8 +73,6 @@ final class RedirectPathTest extends TestCase
         'unbounded 202-config/Repository/Mysql/MysqlLocationRepository.php::findOrCreateCountry' => 1,
         'unbounded 202-config/Repository/Mysql/MysqlLocationRepository.php::findOrCreateIsp' => 1,
         'unbounded 202-config/Repository/Mysql/MysqlLocationRepository.php::findOrCreateRegion' => 1,
-        // A source's last seven days, summed when the hour's answer is not in memcache.
-        'unbounded 202-config/Click/FacebookPixelAssistantScript.php::dynamicEpv' => 1,
         // Every click an address ever made, to find its last one within the day or the month.
         'unbounded 202-config/Click/LastClickFromAddress.php::latest' => 1,
         // The same clicks, to see whether one of them refused tracking.
@@ -117,8 +115,6 @@ final class RedirectPathTest extends TestCase
             . ' connection, is defined by the pages and the API and not here.'],
         'calls a value 202-config/Click/AssistantClaim.php::judge' => [1, self::OWN],
         'calls a value 202-config/Click/ClickPathReads.php::setupRow' => [1, self::OWN],
-        'calls a value 202-config/Click/FacebookPixelAssistantScript.php::bootstrapCache' => [1, self::OWN],
-        'calls a value 202-config/Click/FacebookPixelAssistantScript.php::dynamicEpv' => [1, self::OWN],
         'calls a value 202-config/Click/FallbackRedirectUrl.php::refresh' => [2, self::OWN],
         'calls a value 202-config/Click/Filter/ClickFilterDecision.php::decide' => [3, self::OWN],
         'calls a value 202-config/Click/MysqlClickRepository.php::recordClick' => [1, self::OWN],
@@ -130,7 +126,6 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Consent/ConsentProof.php::script' => [1, self::OWN],
         'calls a value 202-config/Consent/Signals/SignalPolicy.php::apply' => [1, self::OWN],
         'calls a value 202-config/Conversion/Ledger/MysqlConversionLedger.php::clickTransaction' => [1, self::OWN],
-        'calls a value 202-config/Database/Connection.php::atOneMoment' => [3, self::OWN],
         'calls a value 202-config/Database/Connection.php::bind' => [1, 'mysqli_stmt::bind_param(), with the'
             . ' values by reference.'],
         'calls a value 202-config/Database/Connection.php::number' => [1, self::OWN],
@@ -150,8 +145,6 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Identity/VisitorWithdrawal.php::again' => [1, self::OWN],
         'calls a value 202-config/Referral/LinkTokens.php::fill' => [1, self::OWN],
         'calls a value 202-config/Referral/LinkTokens.php::forNewClick' => [1, self::OWN],
-        'calls a value 202-config/Integrations/Registry.php::read' => [1, 'The manifests in this tree\'s own folder.'
-            . ' Reached by name only: the label() on the path is EgressProxy\'s.'],
         'calls a value 202-config/Repository/Cache/CachedIds.php::remember' => [1, self::OWN],
         'calls a value 202-config/Repository/Cache/MemcacheIdCache.php::get' => [1, self::OWN],
         'calls a value 202-config/Repository/Cache/MemcacheIdCache.php::set' => [1, self::OWN],
@@ -195,12 +188,6 @@ final class RedirectPathTest extends TestCase
         'unbounded 202-config/Repository/Mysql/MysqlTrackingRepository.php::findOrCreateKeyword' => [1, self::BY_NAME],
         'unbounded 202-config/Repository/Mysql/MysqlTrackingRepository.php::findOrCreateVariable' => [1, self::BY_NAME],
         'unbounded 202-config/Repository/Mysql/MysqlTrackingRepository.php::findOrCreateVariableSet' => [1, self::BY_NAME],
-        'unbounded 202-config/Conversion/Ledger/LedgerReportSql.php::countedPredicate' => [1, 'By the primary key: the one'
-            . ' row a ledger row reverses.'],
-        'unbounded 202-config/Conversion/Ledger/RowCurrency.php::inForceDuring' => [1, 'By an index, the times the'
-            . ' account\'s currency was changed since the window began.'],
-        'unbounded 202-config/Conversion/Ledger/RowCurrency.php::recorded' => [1, 'By the index it groups by, one'
-            . ' entry of it for each currency the account has recorded.'],
         'unbounded 202-config/Edge/ConfigChanges.php::note' => [1, 'FROM DUAL, one row; the edge\'s secret is asked for by'
             . ' its primary key.'],
         'unbounded 202-config/Click/EdgeClickIdRefused.php::__construct' => [1, 'A sentence, not a statement.'],
@@ -242,7 +229,7 @@ final class RedirectPathTest extends TestCase
         self::assertSame($weighed, $found, 'A listed place does this a different number of times than its entry'
             . ' weighs: one more is a new one, one gone comes off the list.');
         self::assertSame([], array_intersect_key(self::BREAKS_THE_RULE, self::DECIDED), 'a place breaks the rule or keeps it');
-        self::assertLessThanOrEqual(23, count(self::BREAKS_THE_RULE), 'what breaks the rule only shrinks');
+        self::assertLessThanOrEqual(22, count(self::BREAKS_THE_RULE), 'what breaks the rule only shrinks');
     }
 
     public function testTheGuideNamesWhatStillBreaksTheRule(): void

@@ -74,6 +74,7 @@ final class MiscTables
             self::bot202FacebookPixelAssistant(),
             self::bot202FacebookPixelContentType(),
             self::bot202FacebookPixelClickEvents(),
+            self::bot202FacebookPixelValues(),
             // ChatGPT Ads pixel on a landing page
             self::landingPageOpenAiPixel(),
             // The spend guard on AI agents and its decisions
@@ -937,6 +938,27 @@ final class MiscTables
                 PRIMARY KEY (`b202_fbpa_id`),
                 UNIQUE KEY `landing_page_id` (`landing_page_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"
+        );
+    }
+
+    /**
+     * What an outbound click from each traffic source is worth to the
+     * Facebook Pixel Assistant, from 1.9.83 on: worked out each hour by the
+     * cron job (Prosper202\Click\FacebookPixelValues), read by the landing
+     * page's request. `epv` NULL is no one amount to send.
+     */
+    public static function bot202FacebookPixelValues(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::BOT202_FACEBOOK_PIXEL_VALUES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::BOT202_FACEBOOK_PIXEL_VALUES . "` (
+                `ppc_account_id` mediumint(8) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `epv` decimal(20,2) DEFAULT NULL,
+                `currency` varchar(3) NOT NULL DEFAULT '',
+                `worked_out_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`ppc_account_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
 

@@ -35,7 +35,6 @@ final class CacheKeyNamespaceTest extends TestCase
     private const REACHES_MEMCACHE = [
         '202-account/account.php' => self::BY_SYSTEM_HASH,
         '202-account/api-integrations.php' => self::BY_SYSTEM_HASH,
-        '202-config/Click/FacebookPixelAssistantScript.php' => self::BY_CACHE_NAMESPACE,
         '202-config/Click/UnsavedClickRedirects.php' => 'a log line\'s rate limit, by the script\'s path: no install\'s data',
         '202-config/Lpo/ClickContext.php' => self::BY_SYSTEM_HASH,
         '202-config/Database/InstallIdCache.php' => 'the namespace\'s install id itself, by machine, directory and database',

@@ -234,6 +234,7 @@ final class AuditTables
         '202_review_plan_checks' => self::QUEUE,
         '202_landing_page_checks' => self::QUEUE,
         '202_landing_page_last_seen' => self::DERIVED,
+        '202_bot202_facebook_pixel_values' => self::DERIVED,
         '202_legacy_google_feed_fetches' => self::QUEUE,
         '202_assistant_ranges' => self::QUEUE,
         '202_exchange_rates' => self::QUEUE,

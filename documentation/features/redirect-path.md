@@ -76,12 +76,3 @@ and the list may only shrink.
   every click it made. A click found is then checked against the refusals
   made from that address (`standsAtAddress` in `ConsentRefusal`), which reads
   the same clicks again.
-- **One sum over a week.** A landing page with the Facebook Pixel
-  Assistant's dynamic value sums its traffic source's last seven days
-  (`dynamicEpv`), once an hour where memcache runs and on every such
-  pageview where it does not. When the account's conversions hold another
-  currency (or some hold none recorded), or its own currency changed within
-  those seven days, the same sum also looks up the ledger rows of each of
-  the source's clicks that earned something, by the click, since the value
-  is one amount in one currency. What that adds grows with the sales of the
-  week, not with those of before it.

@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 use Prosper202\Conversion\FacebookPixelId;
-use Prosper202\Conversion\Ledger\LedgerReportSql;
-use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Identity\RequestSignals;
 use Prosper202\Setup\FacebookPixelAssistantSettings;
@@ -27,25 +25,23 @@ use Prosper202\Setup\FacebookPixelAssistantSettings;
  * on, and the click's traffic source (the account's own) has a "Bot202
  * Facebook Pixel Assistant" pixel holding a Meta Pixel ID. With dynamic EPV on, the
  * outbound click carries the source's earnings per outbound click over
- * the last seven days.
+ * the last seven days, which the cron job works out (FacebookPixelValues).
  *
  * The click is already recorded when this runs, so a failed read is logged
  * and answers nothing rather than failing the page's script.
  */
 final class FacebookPixelAssistantScript
 {
-    /** The days dynamic EPV looks back over, as in paid 1.9.56. */
-    public const EPV_DAYS = 7;
+    /**
+     * How old, in seconds, a value the cron job stored may be and still be
+     * sent: by then it misses a day of the seven it speaks for.
+     */
+    public const VALUE_KEPT = 86400;
 
     private function __construct()
     {
     }
 
-    /**
-     * @param \Closure(string, \Closure(): mixed): mixed|null $cache reads the
-     *        EPV through a cache: called with a key and the read, answers the
-     *        read's value (record_simple.php passes memcache). Null reads it.
-     */
     public static function forClick(
         Connection $conn,
         int $userId,
@@ -53,14 +49,13 @@ final class FacebookPixelAssistantScript
         int $ppcAccountId,
         int $clickId,
         bool $mayTrack,
-        ?\Closure $cache = null,
         ?int $now = null
     ): string {
         if (!$mayTrack || $userId <= 0 || $landingPageId <= 0 || $ppcAccountId <= 0) {
             return '';
         }
         try {
-            $settings = self::config($conn, $userId, $landingPageId, $ppcAccountId, $clickId, $cache, $now ?? time());
+            $settings = self::config($conn, $userId, $landingPageId, $ppcAccountId, $clickId, $now ?? time());
             if ($settings === null || self::clickRefused($conn, $clickId)) {
                 return '';
             }
@@ -89,27 +84,6 @@ final class FacebookPixelAssistantScript
     public static function mayTrack(bool $trackingEnabled, array $get, mixed $identitySignals): bool
     {
         return $trackingEnabled && RequestSignals::consentGiven($get, RequestSignals::campaignAllows($identitySignals));
-    }
-
-    /**
-     * The click path's memcache (getCache()/setCache()) as forClick()'s
-     * $cache, for an hour, under the install and version's namespace.
-     *
-     * @return \Closure(string, \Closure(): mixed): mixed
-     */
-    public static function bootstrapCache(): \Closure
-    {
-        return static function (string $key, \Closure $read): mixed {
-            $key = md5(\Prosper202\Repository\LookupRepositoryFactory::cacheNamespace() . "\0" . $key);
-            $hit = \getCache($key);
-            if (is_string($hit)) {
-                return $hit;
-            }
-            $value = $read();
-            \setCache($key, $value, 3600);
-
-            return $value;
-        };
     }
 
     /**
@@ -145,7 +119,6 @@ final class FacebookPixelAssistantScript
         int $landingPageId,
         int $ppcAccountId,
         int $clickId,
-        ?\Closure $cache,
         int $now
     ): ?array {
         // A simple page of the user's, with its campaign when that is the user's.
@@ -188,7 +161,7 @@ final class FacebookPixelAssistantScript
         if ($event !== null) {
             $config['clickEvent'] = $event[0];
             if (self::number($page['b202_fbpa_dynamic_epv'] ?? null) === 1) {
-                $config += self::dynamicEpv($conn, $userId, $ppcAccountId, $cache, $now);
+                $config += self::storedValue($conn, $userId, $ppcAccountId, $now);
             }
         }
 
@@ -219,112 +192,45 @@ final class FacebookPixelAssistantScript
     }
 
     /**
-     * The value and currency an outbound click carries: income over outbound
-     * clicks for the source since the start of the hour seven days ago (whole
-     * hours, so a cached answer is shared within the hour). None when there
-     * is nothing to divide, when the account's currency is not a currency
-     * code, or when some of that income is in another: nothing converts it,
-     * and the value is one amount in one currency.
+     * The value and currency an outbound click carries: the source's row of
+     * FacebookPixelValues, which the cron job works out each hour. None when
+     * there is no row yet, when the job found no one amount to send, when
+     * the row is older than VALUE_KEPT, or when the account's currency has
+     * changed since.
      *
      * @return array{value?: float, currency?: string}
      */
-    private static function dynamicEpv(Connection $conn, int $userId, int $ppcAccountId, ?\Closure $cache, int $now): array
+    private static function storedValue(Connection $conn, int $userId, int $ppcAccountId, int $now): array
     {
-        $stmt = $conn->prepareRead('SELECT user_account_currency FROM 202_users_pref WHERE user_id = ?');
-        $conn->bind($stmt, 'i', [$userId]);
-        // No preferences row is no known currency: no value, rather than a guessed USD.
-        $currency = self::text($conn->fetchOne($stmt)['user_account_currency'] ?? null);
-        if (preg_match('/^[A-Z]{3}$/D', $currency) !== 1) {
-            error_log('p202 Bot202 Facebook Pixel Assistant: user ' . $userId . '\'s currency is unknown or not a currency code; no value sent');
-
-            return [];
-        }
-
-        $since = (intdiv($now, 3600) - self::EPV_DAYS * 24) * 3600;
-        $read = static fn (): string => $conn->atOneMoment(static function () use ($conn, $userId, $ppcAccountId, $since, $currency): string {
-            [$elsewhere, $types, $values] = self::earnedInAnother($conn, $userId, $currency, $since);
+        try {
             $stmt = $conn->prepareRead(
-                "SELECT SUM(de.income) AS income, SUM(de.click_out) AS click_out, SUM($elsewhere) AS elsewhere
-                   FROM 202_dataengine de
-                  WHERE de.user_id = ? AND de.click_time >= ? AND de.ppc_account_id = ?"
+                'SELECT v.epv, v.currency, v.worked_out_at, up.user_account_currency
+                   FROM 202_bot202_facebook_pixel_values AS v
+                   JOIN 202_users_pref AS up ON up.user_id = v.user_id
+                  WHERE v.ppc_account_id = ? AND v.user_id = ?
+                  LIMIT 1'
             );
-            $conn->bind($stmt, $types . 'iii', [...$values, $userId, $since, $ppcAccountId]);
-            $row = $conn->fetchOne($stmt) ?? [];
-            if (self::number($row['elsewhere'] ?? null) > 0) {
-                return '0.00';
+            $conn->bind($stmt, 'ii', [$ppcAccountId, $userId]);
+            $row = $conn->fetchOne($stmt);
+        } catch (\Throwable $e) {
+            // Before the 1.9.83 upgrade adds the table: the page's events go out without a value.
+            $missing = Connection::isMysqlError($e, 1146, '');
+            if ($missing && str_contains($e->getMessage(), '202_bot202_facebook_pixel_values')) {
+                return [];
             }
-            $out = is_numeric($row['click_out'] ?? null) ? (float) $row['click_out'] : 0.0;
-            $income = is_numeric($row['income'] ?? null) ? (float) $row['income'] : 0.0;
-
-            return $out > 0 ? number_format($income / $out, 2, '.', '') : '0.00';
-        });
-        $epv = $cache === null ? $read() : $cache('p202-fbpa-epv-' . $userId . '-' . $ppcAccountId . '-' . $since . '-' . $currency, $read);
-        if (!is_string($epv) || !is_numeric($epv) || (float) $epv <= 0) {
+            throw $e;
+        }
+        $epv = $row['epv'] ?? null;
+        $currency = self::text($row['currency'] ?? null);
+        if (
+            $row === null || !is_numeric($epv) || (float) $epv <= 0 || $currency === ''
+            || $currency !== self::text($row['user_account_currency'] ?? null)
+            || self::number($row['worked_out_at'] ?? null) < $now - self::VALUE_KEPT
+        ) {
             return [];
         }
 
         return ['value' => (float) $epv, 'currency' => $currency];
-    }
-
-    /**
-     * SQL that is 1 for a click (`de`) with money in another currency than
-     * $currency, by the rules a report splits its income by (ClickCurrencies,
-     * CarriedValues), with its bind types and values. The path has no room for
-     * a report's own reads: this asks, inside the week's one sum, for the
-     * ledger rows of each click that has income.
-     *
-     * @return array{0: string, 1: string, 2: list<int|string>}
-     */
-    private static function earnedInAnother(Connection $conn, int $userId, string $currency, int $since): array
-    {
-        // Before the upgrade adds the column every amount is the account's.
-        if (!RowCurrency::columnsPresent($conn)) {
-            return ['0', '', []];
-        }
-        $recorded = RowCurrency::recorded($conn, $userId);
-        $others = array_values(array_filter($recorded, static fn (string $stored): bool => RowCurrency::read($stored) !== $currency));
-        $any = [];
-        $types = '';
-        $values = [];
-        if ($others !== []) {
-            $in = implode(', ', array_fill(0, count($others), '?'));
-            $any[] = 'EXISTS (SELECT 1 FROM 202_conversion_logs cl WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id'
-                . " AND cl.currency IN ($in) AND " . LedgerReportSql::countedPredicate('cl') . ' GROUP BY cl.currency HAVING SUM(cl.click_payout) <> 0)';
-            // A value from before the ledger is in its newest pre_ledger row's.
-            $any[] = 'de.income <> 0 AND EXISTS (SELECT 1 FROM 202_conversion_logs p LEFT JOIN 202_conversion_logs n'
-                . " ON n.click_id = p.click_id AND n.user_id = p.user_id AND (n.superseded_reason IS NULL OR n.superseded_reason <> 'pre_ledger' OR n.conv_id > p.conv_id)"
-                . " WHERE p.click_id = de.click_id AND p.user_id = de.user_id AND p.superseded_reason = 'pre_ledger' AND p.currency IN ($in) AND n.conv_id IS NULL)";
-            $types = str_repeat('s', 2 * count($others));
-            $values = [...$others, ...$others];
-        }
-        // With no ledger row at all it is in the currency of the click's time, or in none known.
-        $times = [];
-        $spans = in_array(RowCurrency::UNKNOWN, $recorded, true)
-            ? [['from' => null, 'to' => null, 'currency' => RowCurrency::UNKNOWN]]
-            : RowCurrency::inForceDuring($conn, $userId, $since, null);
-        foreach ($spans as $span) {
-            if ($span['currency'] === $currency) {
-                continue;
-            }
-            $at = [];
-            foreach (['>=' => $span['from'], '<=' => $span['to']] as $sign => $time) {
-                if ($time !== null) {
-                    $at[] = "de.click_time $sign ?";
-                    $types .= 'i';
-                    $values[] = $time;
-                }
-            }
-            $times[] = $at === [] ? '1 = 1' : '(' . implode(' AND ', $at) . ')';
-        }
-        if ($times !== []) {
-            $any[] = 'de.income <> 0 AND (' . implode(' OR ', $times) . ')'
-                . ' AND NOT EXISTS (SELECT 1 FROM 202_conversion_logs m WHERE m.click_id = de.click_id AND m.user_id = de.user_id)';
-        }
-        if ($any === []) {
-            return ['0', '', []];
-        }
-
-        return ['IF(de.leads = 0 AND de.income = 0, 0, ' . implode(' OR ', $any) . ')', $types, $values];
     }
 
     /** A column read as text ('' for NULL or anything but a scalar). */
