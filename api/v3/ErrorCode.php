@@ -55,6 +55,7 @@ final class ErrorCode
     public const GUARD_ASK = 'guard_ask';
     public const GUARD_DENIED = 'guard_denied';
     public const GUARD_DRY_RUN = 'guard_dry_run';
+    public const PERSON_APPROVAL_REQUIRED = 'person_approval_required';
 
     /** The code an answer with this status carries when nothing more specific was said. */
     private const BY_STATUS = [

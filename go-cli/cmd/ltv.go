@@ -20,7 +20,7 @@ var ltvCmd = &cobra.Command{
 		"abm, engagement, subscriptions, companies, products) and the writes the API offers — customer and\n" +
 		"company records (`ltv customer`, `ltv company`), revenue, engagement events, subscriptions and\n" +
 		"products pushed from other systems, custom fields, outbound webhooks and integrations.\n\n" +
-		"LTV writes cannot be staged: under --staged they are refused before anything is sent.\n\n" +
+		"Of the LTV writes, only a merge can be staged: under --staged the others are refused before anything is sent.\n\n" +
 		"Each part asks a scope of the key and a permission of its user's role, as the LTV pages do:\n" +
 		"customer LTV reads require ltv:read and campaign data; payback requires reports:read and campaign data;\n" +
 		"webhooks and integrations, to read, also require API integrations;\n" +

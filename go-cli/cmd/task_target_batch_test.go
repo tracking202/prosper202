@@ -68,7 +68,7 @@ func TestTaskTargetStopsBulkDeleteInCLIAndMCP(t *testing.T) {
 					}
 					taskBatchReply(w, account)
 				case "/api/v3/campaigns/1", "/api/v3/campaigns/2", "/api/v3/campaigns/3":
-					if r.Method != http.MethodDelete || (r.URL.Query().Get("staged") == "1") != mode.staged ||
+					if r.Method != http.MethodDelete || (r.URL.Query().Get("staged") == "1") != (mode.staged || mode.mcp) ||
 						r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
 						t.Errorf("unexpected delete request %s %s", r.Method, r.URL)
 					}
@@ -83,7 +83,7 @@ func TestTaskTargetStopsBulkDeleteInCLIAndMCP(t *testing.T) {
 						}
 						return
 					}
-					if mode.staged {
+					if mode.staged || mode.mcp {
 						w.WriteHeader(http.StatusAccepted)
 						fmt.Fprint(w, `{"data":{"change_id":"chg_first","status":"pending"}}`)
 					} else {
@@ -117,7 +117,7 @@ func TestTaskTargetStopsBulkDeleteInCLIAndMCP(t *testing.T) {
 				t.Fatalf("checks=%d, deletes=%d", checks.Load(), deletes.Load())
 			}
 			done := "deleted before it (1)"
-			if mode.staged {
+			if mode.staged || mode.mcp { // a tool's delete is always a proposal
 				done = "chg_first"
 			}
 			if !strings.Contains(err.Error(), done) || !strings.Contains(err.Error(), "rest not attempted") {
@@ -1149,7 +1149,7 @@ func TestTaskTargetStopAfterItemFailure(t *testing.T) {
 							fmt.Fprint(w, `{"error":true,"status":422,"message":"locked item"}`)
 						case "/api/v3/campaigns/10":
 							calls.Add(1)
-							if stage {
+							if stage || mcp { // a tool's delete is always a proposal
 								w.WriteHeader(http.StatusAccepted)
 								fmt.Fprint(w, `{"data":{"change_id":"chg_approved","status":"pending"}}`)
 							} else {
@@ -1172,6 +1172,8 @@ func TestTaskTargetStopAfterItemFailure(t *testing.T) {
 					want := "deleted before it (10)"
 					if stage {
 						args = append([]string{"--staged"}, args...)
+					}
+					if stage || mcp {
 						want = "chg_approved"
 					}
 					_, stderr, code := runAsMain(args...)

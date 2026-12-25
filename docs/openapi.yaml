@@ -122,6 +122,13 @@ info:
     `staged` and `dry_run` are mutually exclusive. Advertised via
     `features.staged_writes`.
 
+    An AI agent's removal always waits for a person. A delete, merge or undo
+    sent by a key made for an AI app's connection, or by any request with an
+    `X-P202-Agent` header (`p202 mcp` sends it), is refused with
+    `403 person_approval_required` until it is sent with `staged=1`, and an
+    agent cannot apply a change that removes. The key's scope does not
+    matter. A preview (`dry_run=1`) is answered.
+
     ## App measurement
     `/apps` is the registry of the apps you advertise, both platforms: one
     registration per app, `(platform, app_key)` — the App Store id for iOS,
@@ -166,6 +173,7 @@ info:
     | `forbidden` | 403 | The user's role does not allow this |
     | `insufficient_scope` | 403 | The key's scope does not allow this (see ScopeRefusal) |
     | `guard_ask` | 403 | The account's AI agent limits want a person's yes for this write: send it again with `staged=1` to propose it |
+    | `person_approval_required` | 403 | An AI agent sent a delete, merge or undo, or tried to apply one: a person approves it. `details.stageable` says whether `staged=1` proposes it |
     | `guard_denied` | 403 | The account's AI agent limits refuse this write; `details.reasons` says why |
     | `guard_dry_run` | 403 | The account's AI agent limits are in their dry run: the write was logged, not run |
     | `not_found` | 404 | No such route, or no such record on this account |
@@ -4957,8 +4965,9 @@ paths:
         says how many, and undoing the batch again deletes what is left. A
         batch already undone answers `removed` 0.
 
-        Needs `access_to_update_section` and `conversions:write`. Not
-        stageable.
+        Needs `access_to_update_section` and `conversions:write`. Stageable
+        (`?staged=1`): the change's `preview` counts what the undo would
+        remove.
       operationId: undoRevenueUpload
       parameters:
         - $ref: "#/components/parameters/writeDryRun"
@@ -7837,7 +7846,7 @@ paths:
         - $ref: "#/components/parameters/dryRun"
       tags: [Review Plans]
       summary: Delete a review plan
-      description: Hard delete of the plan, its checks and their runs.
+      description: Hard delete of the plan, its checks and their runs. Stageable (`?staged=1`).
       operationId: deleteReviewPlan
       responses:
         "200":
@@ -16460,11 +16469,19 @@ paths:
         a change whose area cannot be told requires `write` for every area.
         The staged→applied transition is atomic; a concurrent second apply
         gets 409. A failed apply returns the change to staged with the
-        error recorded.
+        error recorded. An AI agent (an AI app connection's key, or a request
+        with `X-P202-Agent`) cannot apply a change that removes something,
+        its own or another's; the change stays staged.
       operationId: applyStagedChange
+      parameters:
+        - $ref: "#/components/parameters/agentHeader"
       responses:
         "200":
           description: The applied change and the write's result
+        "403":
+          description: >-
+            `person_approval_required`: an AI agent tried to apply a removal.
+            Or the key lacks the write scope of the change's area.
         "409":
           description: Not staged, expired, or applied concurrently
 
@@ -19922,7 +19939,7 @@ paths:
       - LTV
       summary: Merge another customer into this one
       description: Needs the `ltv:write` scope. LTV writes do not honor `Idempotency-Key` (`POST /ltv/revenue` takes
-        an `idempotency_key` field instead) and have no `dry_run` preview.
+        an `idempotency_key` field instead) and have no `dry_run` preview. This one is stageable (`?staged=1`).
       operationId: ltvMergeCustomer
       parameters:
       - name: id
@@ -21002,8 +21019,8 @@ paths:
       - LTV
       summary: Merge another company into this one
       description: Needs the `ltv:write` scope. LTV writes do not honor `Idempotency-Key` (`POST /ltv/revenue` takes
-        an `idempotency_key` field instead) and have no `dry_run` preview. Queues a `customer.updated` webhook for each
-        customer the merge moves.
+        an `idempotency_key` field instead) and have no `dry_run` preview. This one is stageable (`?staged=1`).
+        Queues a `customer.updated` webhook for each customer the merge moves.
       operationId: ltvMergeCompany
       parameters:
       - name: id
@@ -24217,6 +24234,16 @@ components:
       schema:
         type: string
         enum: ["1", "true", "yes", "0", "false", "no"]
+    agentHeader:
+      name: X-P202-Agent
+      in: header
+      required: false
+      schema:
+        type: string
+      description: >-
+        Names the caller an AI agent, with any value that is not blank. A
+        delete, merge or undo it sends, on any route, then needs `staged=1`,
+        and it cannot apply a change that removes. It grants nothing.
     writeDryRun:
       name: dry_run
       in: query
@@ -26242,6 +26269,7 @@ components:
             - guard_ask
             - guard_denied
             - guard_dry_run
+            - person_approval_required
 
     ScopeRefusal:
       description: >-

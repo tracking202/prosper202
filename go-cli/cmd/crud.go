@@ -298,10 +298,15 @@ func stageDeletes(c *api.Client, endpoint string, ids []string) (result error) {
 			fmt.Fprintf(&failures, "Failed to parse staged change for %s: %v\n", id, perr)
 			continue
 		}
-		changes = append(changes, obj)
 		if cid, _ := obj["change_id"].(string); cid != "" {
 			changeIDs = append(changeIDs, cid)
+			if api.AgentMode() {
+				// Each preview holds the whole record: some fifty of them are
+				// more than a tool may answer. change_show has them.
+				obj = map[string]interface{}{"change_id": cid, "status": obj["status"], "removes": changeSummary(obj), "expires_at_epoch": obj["expires_at_epoch"]}
+			}
 		}
+		changes = append(changes, obj)
 	}
 	encoded, err := json.Marshal(map[string]interface{}{"data": changes})
 	if err != nil {

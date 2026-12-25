@@ -27,6 +27,7 @@ use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\AgentGuardGate;
+use Api\V3\Support\AgentRemovals;
 use Api\V3\Support\PathId;
 use Api\V3\Support\ScopeRefusal;
 use Api\V3\Support\ServerStateStore;
@@ -464,6 +465,16 @@ try {
         'forecast-events'   => \Api\V3\Controllers\ForecastEventsController::class,
     ];
 
+    // An AI agent's delete, merge or undo waits for a person: refused where a
+    // write runs, where a rule set drops a rule, and where a change is applied.
+    $agentRemovals = AgentRemovals::forRequest(
+        $db,
+        $signedInBySession ? '' : Auth::bearerKey($headers),
+        $userId,
+        $signedInBySession,
+        RequestContext::header(AgentRemovals::HEADER)
+    );
+
     // ── Route definitions ────────────────────────────────────────────
     // Routes are built as a pure function of the request context: the
     // payload, the query string, and the user the write is performed as.
@@ -477,7 +488,7 @@ try {
     // the int cast leaves unchanged, or a 404. Read as (int) $ctx['id'],
     // DELETE /campaigns/2e0 deleted campaign 2 (PathIdsAreReadStrictlyTest).
     $buildRouters = function (array $payload, array $queryParams, int $actorUserId)
-        use ($db, $auth, $stateStore, $crudMap, $signedInBySession): array {
+        use ($db, $auth, $stateStore, $crudMap, $signedInBySession, $agentRemovals): array {
         // Controller factories — instantiated lazily by the router handlers.
         $crud = fn(string $class) => new $class($db, $actorUserId);
 
@@ -1495,8 +1506,12 @@ try {
         }, [$setupSection]);
         // A rule set that leaves out a rule removes it: the page's save asks
         // for remove_rotator_rule then (ajax/rotator.php), and so does this.
-        $mayRemoveRules = static function () use ($auth, $db): void {
+        // An AI agent's set that does so waits for a person; its preview runs.
+        $mayRemoveRules = static function () use ($auth, $db, $agentRemovals, $queryParams): void {
             $auth->requirePermission($db, 'remove_rotator_rule');
+            if (!writeDryRunRequested($queryParams)) {
+                $agentRemovals->refuseRuleRemoval();
+            }
         };
         $router->group('/rotators', function (Router $r) use ($crud, $idempotent, $payload, $queryParams, $rotators, $mayRemoveRules) {
             $r->post('',                       fn() => ['_status' => 201] + $idempotent('rotators', $payload, fn() => $crud($rotators)->create($payload)));
@@ -2377,6 +2392,13 @@ try {
         $r->delete('/{id}/every-campaign', $stageable);
         $r->post('/{id}/reevaluation', $stageable);
     });
+    // Removals outside the Setup records, so that one can be proposed too. An
+    // erased customer is not here: its proposal would keep the personal data
+    // the erase removes.
+    $stageableRouter->delete('/reports/review-plans/{id}', $stageable);
+    $stageableRouter->post('/ltv/customers/{id}/merge', $stageable);
+    $stageableRouter->post('/ltv/companies/{id}/merge', $stageable);
+    $stageableRouter->post('/conversions/uploads/{id}/undo', $stageable);
     // An event is a write like a conversion: stageable, and applied through
     // the real route (received at apply time).
     $stageableRouter->post('/events', $stageable);
@@ -2427,7 +2449,7 @@ try {
         $r->delete('/{id}/click-filter/entries/{entryId}', $stageable);
     });
 
-    $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore, $auth);
+    $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore, $auth, $agentRemovals);
 
     // The account's AI agent limits (AgentGuardGate): every write a key it
     // holds sends is checked below, before it runs, and so is the apply of a
@@ -2714,6 +2736,18 @@ try {
                 $stagePreview = null;
             }
         }
+        if ($method === 'POST' && preg_match('#^/conversions/uploads/[^/]+/undo$#D', $path) === 1) {
+            // What the undo would delete, as its dry run counts it; the rows it
+            // lists stay in the dry run.
+            try {
+                $auth->requireScope('conversions:read');
+                $previewed = (new \Api\V3\Controllers\UpdateController($db, $userId))->undoUpload(PathId::of($match['pathParams']), $payload, true);
+                $stagePreview = $previewed['data'];
+                unset($stagePreview['rows'], $stagePreview['rows_unlisted'], $stagePreview['click_values'], $stagePreview['click_values_unlisted']);
+            } catch (AuthException) {
+                $stagePreview = null;
+            }
+        }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.
             $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
@@ -2743,6 +2777,11 @@ try {
             // A write a key the AI agent limits hold sends runs only when
             // they allow it; a preview is not a write and is not held.
             $guardLog = null;
+            if (!$dryRun) {
+                // An AI agent's removal waits for a person, before the limits
+                // are asked: they log a write they let through as run.
+                $agentRemovals->refuseWrite($method, $path, $payload, $stageableRouter->match($method, $path) !== null);
+            }
             if (!$dryRun && $scopeArea !== null && $scopeAction === 'write') {
                 $guardLog = $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::DIRECT, $stageableRouter->match($method, $path) !== null, $payload);
             }

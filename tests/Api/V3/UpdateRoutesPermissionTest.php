@@ -137,13 +137,18 @@ final class UpdateRoutesPermissionTest extends TestCase
         );
     }
 
-    public function testNoUpdateRouteIsStageable(): void
+    /** Only the undo can be proposed: it removes what one record, the batch, names. */
+    public function testOnlyTheUndoIsStageable(): void
     {
         $registrations = $this->registrations(self::source());
         $stageable = $this->router($registrations, '$stageableRouter');
         self::assertNotNull($stageable->match('POST', '/conversions'), 'the scan reads the stageable router (POST /conversions is stageable)');
         foreach (array_keys(self::ROUTES) as $key) {
             [$http, $path] = self::request($key);
+            if ($key === 'POST /conversions/uploads/{id}/undo') {
+                self::assertNotNull($stageable->match($http, $path), "$key records a proposal");
+                continue;
+            }
             self::assertNull($stageable->match($http, $path), "$key must not be stageable: ?staged=1 is refused, never recorded");
         }
     }

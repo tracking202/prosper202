@@ -590,7 +590,6 @@ func TestUpdateCommandsRefuseStagedBeforeAnyRequest(t *testing.T) {
 		{"--staged", "conversion", "delete-subids", list, "--force"},
 		{"--staged", "conversion", "reset-subids", "--aff-network-id", "3", "--force"},
 		{"--staged", "conversion", "upload-revenue", csv, "--force"},
-		{"--staged", "conversion", "undo-upload", "7", "--force"},
 	} {
 		t.Run(args[2]+" "+args[3], func(t *testing.T) {
 			seen := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })
@@ -606,6 +605,21 @@ func TestUpdateCommandsRefuseStagedBeforeAnyRequest(t *testing.T) {
 				t.Errorf("sent %+v under --staged", *seen)
 			}
 		})
+	}
+}
+
+// The undo of an upload can be proposed: one request, stamped, no question.
+func TestAStagedUndoUploadSendsOneProposal(t *testing.T) {
+	t.Cleanup(func() { api.SetStagedMode(false) })
+	seen := updateServer(t, func(updateRequest) (int, string) {
+		return 202, `{"data":{"change_id":"chg_0123456789abcdef01234567","status":"staged","preview":{"would_remove":3}}}`
+	})
+	stdout, _, err := executeCommand("--staged", "conversion", "undo-upload", "7", "--json")
+	if err != nil || !strings.Contains(stdout, "chg_0123456789abcdef01234567") {
+		t.Fatalf("staged undo: %v, printed %q", err, stdout)
+	}
+	if len(*seen) != 1 || !strings.HasSuffix((*seen)[0].Path, "/conversions/uploads/7/undo") || (*seen)[0].Query != "staged=1" {
+		t.Fatalf("sent %+v, want one staged undo", *seen)
 	}
 }
 

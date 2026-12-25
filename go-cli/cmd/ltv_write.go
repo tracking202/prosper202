@@ -18,9 +18,9 @@ import (
 )
 
 // The LTV writes: customer and company records, and what other systems push
-// in (revenue, engagement events, subscriptions, products). Every one goes
-// through ltvWrite, which refuses --staged before anything is read or sent:
-// no /ltv write is in the server's stageable set, so a staged one would be
+// in (revenue, engagement events, subscriptions, products). Every one but
+// the two merges, which the server stages, goes through ltvWrite, which
+// refuses --staged before anything is read or sent: a staged one would be
 // answered 422 at best, and --staged promises the write is withheld
 // (CLAUDE.md #14). A delete's --dry-run preview is a read, so it still runs
 // under --staged, as every other delete's does.
@@ -46,7 +46,7 @@ func refuseLtvStaged(cmd *cobra.Command) error {
 		}
 		hint = "Drop --staged to perform it directly; --dry-run shows what it would remove first."
 	}
-	return validationError("--staged cannot apply to `%s`: LTV writes cannot be staged (the server records no proposal for any /ltv write), so nothing was sent", cmd.CommandPath()).
+	return validationError("--staged cannot apply to `%s`: this LTV write cannot be staged (only a customer or company merge can), so nothing was sent", cmd.CommandPath()).
 		WithHint("%s", hint)
 }
 
@@ -543,10 +543,11 @@ var ltvCustomerMergeCmd = &cobra.Command{
 	Long: "Moves everything of --from (aliases, revenue events, conversions, subscriptions, custom field\n" +
 		"values, engagement) onto the target, recomputes the target's totals, and retires the source\n" +
 		"(it points at the target from then on). The target's own custom field values win a conflict.\n" +
-		"It cannot be undone, so it asks first; --force skips the question.\n\n" +
+		"It cannot be undone, so it asks first; --force skips the question, and\n" +
+		"--staged proposes it instead, for `p202 change apply`.\n\n" +
 		"  p202 ltv customer merge 42 --from 57",
 	Args: cobra.ExactArgs(1),
-	RunE: ltvWrite(func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		target, err := ltvPathID(args[0], "customer id", ltvCustomerListHint)
 		if err != nil {
 			return err
@@ -563,7 +564,7 @@ var ltvCustomerMergeCmd = &cobra.Command{
 			return validationError("--from %d is the target itself; a customer cannot be merged into itself", source).
 				WithHint("%s", ltvCustomerListHint)
 		}
-		if force, _ := cmd.Flags().GetBool("force"); !force {
+		if force, _ := cmd.Flags().GetBool("force"); !force && !api.StagedMode() {
 			ok, err := confirmAction(cmd, "Merge customer %d into customer %s? Its aliases, revenue, subscriptions and fields move to %s and customer %d is retired; this cannot be undone", source, target, target, source)
 			if err != nil {
 				return err
@@ -582,7 +583,7 @@ var ltvCustomerMergeCmd = &cobra.Command{
 			return ltvNotFound(err, ltvCustomerListHint)
 		}
 		return render(data)
-	}),
+	},
 }
 
 var ltvCustomerEraseCmd = &cobra.Command{
@@ -754,10 +755,11 @@ var ltvCompanyMergeCmd = &cobra.Command{
 	Use:   "merge <target-company-id> --from <source-company-id>",
 	Short: "Merge one company into another: its customers move to the target and it is deleted (irreversible)",
 	Long: "Moves every customer of --from onto the target, gives the target --from's domain when it has\n" +
-		"none, and deletes --from. It cannot be undone, so it asks first; --force skips the question.\n\n" +
+		"none, and deletes --from. It cannot be undone, so it asks first; --force skips the question, and\n" +
+		"--staged proposes it instead, for `p202 change apply`.\n\n" +
 		"  p202 ltv company merge 3 --from 9",
 	Args: cobra.ExactArgs(1),
-	RunE: ltvWrite(func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		target, err := ltvPathID(args[0], "company id", ltvCompanyListHint)
 		if err != nil {
 			return err
@@ -774,7 +776,7 @@ var ltvCompanyMergeCmd = &cobra.Command{
 			return validationError("--from %d is the target itself; a company cannot be merged into itself", source).
 				WithHint("%s", ltvCompanyListHint)
 		}
-		if force, _ := cmd.Flags().GetBool("force"); !force {
+		if force, _ := cmd.Flags().GetBool("force"); !force && !api.StagedMode() {
 			ok, err := confirmAction(cmd, "Merge company %d into company %s? Its customers move to %s and company %d is deleted; this cannot be undone", source, target, target, source)
 			if err != nil {
 				return err
@@ -793,7 +795,7 @@ var ltvCompanyMergeCmd = &cobra.Command{
 			return ltvNotFound(err, ltvCompanyListHint)
 		}
 		return render(data)
-	}),
+	},
 }
 
 var ltvCompanyDeleteCmd = &cobra.Command{

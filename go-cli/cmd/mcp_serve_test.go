@@ -93,8 +93,11 @@ func TestMCPServerOverStdio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.IsError || !mcpHit(fake.requests(), "DELETE /api/v3/campaigns/7") {
+	if res.IsError || !mcpHit(fake.requests(), "DELETE /api/v3/campaigns/7?staged=1") || mcpHit(fake.requests(), "DELETE /api/v3/campaigns/7") {
 		t.Fatalf("campaign_delete answered %v %q; requests %q", res.IsError, mcpResultText(res), fake.requests())
+	}
+	if got := mcpResultText(res); !strings.Contains(got, "chg_1") || !strings.Contains(got, "Nothing was removed.") {
+		t.Fatalf("campaign_delete does not say it only proposed: %q", got)
 	}
 }
 
@@ -319,7 +322,7 @@ func TestMCPRenamedToolAnswersItsOlderName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.IsError || !mcpHit(fake.requests(), "DELETE /api/v3/aff-networks/3") {
+	if res.IsError || !mcpHit(fake.requests(), "DELETE /api/v3/aff-networks/3?staged=1") {
 		t.Fatalf("aff_network_delete did not run category_delete: %s %q", mcpResultText(res), fake.requests())
 	}
 

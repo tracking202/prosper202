@@ -1322,9 +1322,6 @@ func renderUndoPreview(data []byte, a undoUploadAnswer) error {
 }
 
 func runConversionUndoUpload(cmd *cobra.Command, args []string) error {
-	if err := refuseStagedUpdate(cmd); err != nil {
-		return err
-	}
 	id := strings.TrimSpace(args[0])
 	if !positiveIDPattern.MatchString(id) {
 		return validationError("the batch id must be a positive integer, got %q", args[0]).
@@ -1337,6 +1334,15 @@ func runConversionUndoUpload(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	path := "conversions/uploads/" + id + "/undo"
+
+	if api.StagedMode() && !dryRun {
+		// The proposal carries what the undo would delete, as the dry run counts it.
+		data, err := c.PostUpdate(path, nil, map[string]interface{}{})
+		if err != nil {
+			return undoUploadError(err, id, "")
+		}
+		return render(data)
+	}
 
 	data, err := c.PostUpdate(path, map[string]string{"dry_run": "1"}, map[string]interface{}{})
 	if err != nil {
@@ -1415,7 +1421,8 @@ func newConversionUndoUploadCmd() *cobra.Command {
 			"The undo is previewed on the server first (--dry-run stops there: it lists the rows and each\n" +
 			"click's value before and after), then you confirm (--force skips). Running it again deletes\n" +
 			"only what is left of the batch.\n\n" +
-			"Needs a role with access_to_update_section and a key with conversions:write. Cannot be staged.",
+			"--staged proposes the undo instead, for `p202 change apply`.\n\n" +
+			"Needs a role with access_to_update_section and a key with conversions:write.",
 		Example: "  p202 conversion undo-upload 42 --dry-run\n" +
 			"  p202 conversion undo-upload 42\n" +
 			"  p202 conversion undo-upload 42 --force --json",

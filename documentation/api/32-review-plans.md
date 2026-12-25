@@ -24,7 +24,7 @@ and saving, changing, running or deleting a plan takes another key.
 | `POST` | `/reports/review-plans/{id}/run` | Run the plan's checks now, or one (`{"check_id": 11}`) |
 | `GET` | `/reports/review-plans/{id}/runs` | Recorded runs, newest first (`check_id`, `limit` 1 to 500, default 50) |
 
-None of them is stageable, and only `DELETE` takes `dry_run`.
+Only `DELETE` is stageable (`?staged=1`) or takes `dry_run`.
 
 ## A plan
 

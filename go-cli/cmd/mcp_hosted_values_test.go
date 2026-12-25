@@ -365,7 +365,7 @@ func TestHostedCallSendsNothingAfterTheBound(t *testing.T) {
 	if stderr != "" {
 		t.Errorf("item failures escaped the returned error: %q", stderr)
 	}
-	for _, want := range []string{"Deleted 0 of 3 campaigns", "accepted the DELETE", "DELETE campaigns/2 was not sent", "DELETE campaigns/3 was not sent"} {
+	for _, want := range []string{"failed to stage 3 of 3 deletes", "accepted the DELETE", "DELETE campaigns/2 was not sent", "DELETE campaigns/3 was not sent"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("returned error does not say %q:\n%s", want, err)
 		}

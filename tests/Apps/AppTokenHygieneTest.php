@@ -216,7 +216,7 @@ final class AppTokenHygieneTest extends TestCase
                 '202_user_role' => [['role_name' => 'admin']],
             ]);
             $auth = Auth::fromRequest(['Authorization' => 'Bearer key'], $db);
-            $controller = new StagedChangesController($store, $auth);
+            $controller = new StagedChangesController($store, $auth, new \Api\V3\Support\AgentRemovals(static fn (): string => \Api\V3\Support\ScopeRefusal::API_KEY, false, null));
 
             $changeId = (string)$controller->stage($method, $path, $payload, null)['data']['change_id'];
             return $controller->apply(

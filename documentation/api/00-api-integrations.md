@@ -355,7 +355,9 @@ changed the setting it was meant to preview.
 
 The model proposes; a person applies. `?staged=1` on an operator-surface
 write (the CRUD entities, conversions, rotators and rules, attribution
-models and exports, users, roles, preferences — not LTV, not bulk-upsert)
+models and exports, users, roles, preferences, review plan deletes, an
+upload's undo, and LTV customer and company merges — no other LTV write, not
+bulk-upsert)
 records the operation as a **staged change** with a server-issued id instead
 of executing it, returning `202`:
 
@@ -439,6 +441,30 @@ The contract, in the terms of Anthropic's commerce-agents reference:
   returns `409` naming what to resolve first. Without it a propose-only key
   could grow one user's ledger for a whole TTL, and every later stage and
   list has to read and rewrite that file.
+- **An AI agent's removal always waits.** From 1.9.81 an AI app's delete,
+  merge or undo never runs by itself, whatever its key may write and whether
+  or not [AI agent limits](32-agent-guard.md) are on. Sent without `staged=1`
+  it is a `403` with code `person_approval_required` and nothing is removed;
+  sent with it, it is recorded here. The agent cannot apply a change that
+  removes, its own or anyone's: that is the same `403`, and the change stays
+  `staged`. It may still apply one that only creates or changes, and discard.
+  - *An agent* is a key made by connecting an AI app (labelled `AI: …`), or a
+    request with an `X-P202-Agent` header, which `p202 mcp` sends with every
+    write. The header only takes access away. A key whose kind cannot be read
+    counts as one. A person signed in on the pages does not.
+  - *A removal* is every `DELETE`, and the writes [AI agent
+    limits](32-agent-guard.md) check as a delete. A redirector's rule set
+    waits only when it leaves out a rule the redirector has.
+  - A removal that cannot be staged (deleting clicks or subids, erasing an LTV
+    customer, automatic deletion, a sync that prunes, a destination, an ad
+    connection) is refused with `details.stageable` `false`: a person does it.
+  - Each record is its own proposal; `p202 change apply <id> <id> …` approves
+    several with one answer.
+  - *A script is not held.* A key you made yourself deletes as before, and so
+    does an agent that runs `p202 … --force` or `curl` in a shell with such a
+    key, since the install cannot tell the two apart. Give that agent a key
+    with the scope `read,stage`, which can propose a delete and neither run nor
+    apply one, and keep your full-access key off the machine it works on.
 - **Fail-closed.** `staged=1` on a write outside the allowlist is a `422`,
   never a silent immediate write; `staged` and `dry_run` together are a
   `422`.
