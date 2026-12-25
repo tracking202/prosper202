@@ -114,14 +114,10 @@ jobs:
 
       - name: Replay requests on the base and on this change, and kill PHP while it writes
         env:
-          BASE_REF: ${{ github.base_ref }}
           P202_DB_USER: root
           P202_DB_PASS: root
           P202_HOTPATH_WORK: ${{ runner.temp }}/hot-path
-        run: |
-          base=()
-          if [ -n "$BASE_REF" ]; then base=(--base "origin/$BASE_REF"); fi
-          bash tests/live/hot-path.sh replay kill --requests 1500 --random 1 "${base[@]}"
+        run: bash tests/live/hot-path.sh replay kill --requests 1500 --random 1
 
       - name: Did the harness itself change?
         id: harness

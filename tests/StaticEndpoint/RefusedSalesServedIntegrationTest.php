@@ -76,6 +76,8 @@ final class RefusedSalesServedIntegrationTest extends TestCase
             }
             usleep(100000);
         }
+        // What PHP says as it starts (a JIT it cannot use) is no request's.
+        file_put_contents(self::$log, '');
     }
 
     public static function tearDownAfterClass(): void

@@ -230,12 +230,17 @@ final class Tree
             'localhostmemcache' => '127.0.0.1',
         ]);
         // The session's clock is PHP's: the shim's in a replay, the server's own otherwise.
-        $connects = '$this->_connection = new mysqli($dbhost, $dbuser, $dbpass, $dbname);';
-        if (substr_count($config, $connects) !== 1) {
-            throw new CannotRun("202-config-sample.php of $this->name no longer connects with: $connects");
+        // The base may be a version from before the pages chose the connection's class.
+        $config = preg_replace(
+            '/\$this->_connection = new (?:mysqli|\$class)\(\$dbhost, \$dbuser, \$dbpass, \$dbname\);/',
+            "$0\n                if (getenv('P202_SHIM')) { \$this->_connection->query('SET timestamp = ' . time()); }",
+            $config,
+            -1,
+            $connects
+        );
+        if ($connects !== 1) {
+            throw new CannotRun("202-config-sample.php of $this->name connects in another way than this knows");
         }
-        $config = str_replace($connects, $connects . "\n" . '                if (getenv(\'P202_SHIM\')) {'
-            . ' $this->_connection->query(\'SET timestamp = \' . time()); }', $config);
         file_put_contents("$this->dir/202-config.php", $config);
     }
 
@@ -282,6 +287,21 @@ final class Tree
         }
 
         return $tables;
+    }
+
+    /** @return array<string, string> table => the column that numbers its rows */
+    public function numbered(): array
+    {
+        return array_column($this->db()->query('SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS'
+            . " WHERE TABLE_SCHEMA = DATABASE() AND EXTRA LIKE '%auto_increment%' AND TABLE_NAME <> '" . JOURNAL . "'")->fetch_all(), 1, 0);
+    }
+
+    /** Gives a table's next row this number. A table only the other tree has is no matter. */
+    public function numberFrom(string $table, int $next): void
+    {
+        if (isset($this->columns()[$table])) {
+            $this->db()->query("ALTER TABLE `$table` AUTO_INCREMENT = $next");
+        }
     }
 
     /**

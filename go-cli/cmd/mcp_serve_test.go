@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	configpkg "p202/internal/config"
 )
 
 func connectMCPServer(t *testing.T, serverArgs ...string) *mcp.ClientSession {
@@ -349,5 +351,21 @@ func TestMCPServerPolicyKeepsResolvedOuterTaskTarget(t *testing.T) {
 	}
 	if !containsArg(policy.childArgs("whoami"), "--task-target="+sessionTarget) {
 		t.Fatalf("child policy lost the outer task target: %+v", policy)
+	}
+}
+
+func TestPinnedServersRefuseTheEnvironment(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, "https://saved.example", savedKey)
+	t.Setenv(configpkg.APIKeyEnv, envKey)
+	if _, err := newMCPServerPolicy(true, false, ""); err == nil || !strings.Contains(err.Error(), configpkg.APIKeyEnv) || !strings.Contains(hintFor(err), "--profile") {
+		t.Errorf("mcp serve: %v", err)
+	}
+	if p, err := newMCPServerPolicy(true, false, "default"); err != nil || p.profile != "default" {
+		t.Errorf("mcp serve --profile: %v", err)
+	}
+	if _, _, err := executeCommand("mcp", "install", "--client", "claude-code", "--dry-run"); err == nil || !strings.Contains(err.Error(), configpkg.APIKeyEnv) {
+		t.Errorf("mcp install: %v", err)
 	}
 }

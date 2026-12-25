@@ -70,6 +70,13 @@ if [ -z "$BASE" ]; then
         echo "No origin/$version or origin/master here to compare with: git fetch, or name one with --base" >&2
         exit 2
     fi
+    # An earlier version merged in here was replayed by its own pull requests:
+    # where the version branch has not got it yet, what is new here is new to that.
+    while read -r earlier; do
+        [ "$(printf '%s\n' "$earlier" "$version" | sort -V | head -1)" = "$earlier" ] && [ "$earlier" != "$version" ] || continue
+        merged=$(git -C "$REPO" merge-base HEAD "origin/$earlier") || continue
+        git -C "$REPO" merge-base --is-ancestor "$merged" "$BASE" || BASE=$merged
+    done < <(git -C "$REPO" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -xE '[0-9]+(\.[0-9]+)+' | sort -V)
 fi
 
 WORK=${P202_HOTPATH_WORK:-$(mktemp -d)}

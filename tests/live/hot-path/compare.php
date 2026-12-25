@@ -22,19 +22,25 @@ final class Side
     private array $publicIds = [];
     /** @var array<string, string> what an id is written as in a comparison */
     private array $names = [];
+    /** @var array<string, string> table => the column that numbers its rows */
+    private array $numbered;
 
     public function __construct(public readonly Tree $tree)
     {
         $this->clock = $tree->freeze();
         $tree->install();
         $tree->serve();
+        $this->numbered = $tree->numbered();
     }
 
-    /** @param array{method: string, target: string, headers: array<string, string>, body: string, visitor: int} $request */
-    public function send(Flight $flight, string $key, array $request): void
+    /**
+     * @param array{method: string, target: string, headers: array<string, string>, body: string, visitor: int} $request
+     * @param list<string> $clicks those a request may name: the base's, for both sides
+     */
+    public function send(Flight $flight, string $key, array $request, array $clicks): void
     {
-        $fill = fn (string $text): string => (string) preg_replace_callback('/\{(click|pci):(\d+)\}/', function (array $m): string {
-            $id = $this->clicks[(int) $m[2] - 1] ?? '0';
+        $fill = fn (string $text): string => (string) preg_replace_callback('/\{(click|pci):(\d+)\}/', function (array $m) use ($clicks): string {
+            $id = $clicks[(int) $m[2] - 1] ?? '0';
 
             return $m[1] === 'click' ? $id : ($this->publicIds[$id] ?? '0');
         }, $text);
@@ -50,15 +56,20 @@ final class Side
      * What the request left: the answer, and each table's net change (a row
      * written and rewritten in one request counts as it ended), named.
      *
-     * @return array{answer: array<string, string>, rows: array<string, list<array<string, ?string>>>, log: string, wrote: list<string>}
+     * @return array{answer: array<string, string>, rows: array<string, list<array<string, ?string>>>, log: string, wrote: list<string>, last: array<string, int>}
      */
-    public function read(Answer $answer, int $visitor): array
+    public function read(Answer $answer, int $visitor, int $request): array
     {
         $written = $this->tree->journalSince($this->journal);
+        $last = [];
+        $made = 0;
         foreach ($written as ['table' => $table, 'new' => $new]) {
+            if ($new !== null && isset($this->numbered[$table])) {
+                $last[$table] = max($last[$table] ?? 0, (int) $new[$this->numbered[$table]]);
+            }
             if ($table === '202_clicks_counter' && $new !== null) {
                 $this->clicks[] = $new['click_id'];
-                $this->names[$new['click_id']] = 'click#' . count($this->clicks);
+                $this->names[$new['click_id']] = "click#$request" . (++$made > 1 ? ".$made" : '');
             } elseif ($table === '202_clicks_record' && $new !== null && strlen((string) $new['click_id_public']) > 6) {
                 $this->publicIds[$new['click_id']] = $new['click_id_public'];
                 $this->names[$new['click_id_public']] = 'pci of ' . ($this->names[$new['click_id']] ?? $new['click_id']);
@@ -98,7 +109,7 @@ final class Side
         $log = is_file($this->tree->log) ? (string) file_get_contents($this->tree->log, offset: $this->logged) : '';
         $this->logged += strlen($log);
 
-        return ['answer' => $said, 'rows' => $changed, 'wrote' => array_keys($changed),
+        return ['answer' => $said, 'rows' => $changed, 'wrote' => array_keys($changed), 'last' => $last,
             // Not where in the code: a line moves without the behaviour moving.
             'log' => (string) preg_replace(['/^\[[^\]]*\] /m', '/( on line |\.php:|:)\d+/'], '', $this->name($log))];
     }
@@ -167,6 +178,8 @@ final class Replay
     public int $requests = 0;
     public int $differing = 0;
     private int $now = EPOCH;
+    /** @var array<string, array<string, int>> side => table => the highest number it gave a row */
+    private array $last = ['base' => [], 'candidate' => []];
 
     /** @param array<string, string> $allowed "script field" => reason */
     public function __construct(
@@ -197,7 +210,7 @@ final class Replay
         $flight = new Flight();
         foreach (['base' => $this->base, 'candidate' => $this->candidate] as $key => $side) {
             $side->clock->set($this->now, crc32("request $this->requests"));
-            $side->send($flight, $key, $request);
+            $side->send($flight, $key, $request, $this->base->clicks);
         }
         $flight->wait(60);
         $read = [];
@@ -206,8 +219,12 @@ final class Replay
             if ($answer === null) {
                 throw new CannotRun("the $key gave no answer to request $this->requests, {$request['target']}: " . $side->tree->tail($side->tree->log));
             }
-            $read[$key] = $side->read($answer, $request['visitor']);
+            $read[$key] = $side->read($answer, $request['visitor'], $this->requests);
+            foreach ($read[$key]['last'] as $table => $number) {
+                $this->last[$key][$table] = max($number, $this->last[$key][$table] ?? 0);
+            }
         }
+        $this->keepInStep(array_keys($read['base']['last'] + $read['candidate']['last']));
         $this->cover($request['script'], $read['base']);
 
         $found = self::compare($read['base'], $read['candidate']);
@@ -230,6 +247,27 @@ final class Replay
         }
         if ($read['base']['log'] !== $read['candidate']['log']) {
             $this->logs[$request['script']] = ($this->logs[$request['script']] ?? 0) + 1;
+        }
+    }
+
+    /**
+     * One side storing a row the other does not would shift the number of every
+     * row after it, and with it every answer that names one. The next row is
+     * numbered alike on both sides again.
+     *
+     * @param list<string> $tables
+     */
+    private function keepInStep(array $tables): void
+    {
+        foreach ($tables as $table) {
+            $base = $this->last['base'][$table] ?? 0;
+            $candidate = $this->last['candidate'][$table] ?? 0;
+            if ($base !== $candidate) {
+                $highest = max($base, $candidate);
+                $this->base->tree->numberFrom($table, $highest + 1);
+                $this->candidate->tree->numberFrom($table, $highest + 1);
+                $this->last['base'][$table] = $this->last['candidate'][$table] = $highest;
+            }
         }
     }
 

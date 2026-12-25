@@ -188,7 +188,9 @@ P202_DB_USER=root P202_DB_PASS=... bash tests/live/hot-path.sh
 ```
 
 It judges this checkout, uncommitted work included, against the commit where it
-left its version branch. It makes and drops its own databases (`P202_DB`_\*),
+left its version branch, or, when it carries work of an earlier version that its
+version branch does not have yet, against that version's last merged commit
+(`--base` names another). It makes and drops its own databases (`P202_DB`_\*),
 serves both copies itself on loopback, and asks nothing of the network. Name a
 part to run only that (`replay`, `kill`, `latency`, `prove`); the script's header
 lists the options. On four busy cores the 10,000 requests took 6 to 7 minutes.
@@ -200,7 +202,9 @@ prefetching and robot visitors, refusals, cloaked links, redirectors, malformed
 and hostile values, sales with and without a transaction id. Each answer's status,
 headers, cookies and body, and each row a request wrote in any table, are compared;
 only click ids and the public ids made from them are read as the same when both name
-the same click. A difference is reported as `SCRIPT FIELD` (`dl.php location`,
+the same click. When a request writes a row on one side only, the row numbers are
+brought level after it, so that one difference is not reported again by every later
+request. A difference is reported as `SCRIPT FIELD` (`dl.php location`,
 `gpb.php 202_clicks.click_payout`) with its first request, and all of them are in
 `differences.ndjson` in the work directory. A difference you mean goes in
 `hot-path/allowed-differences.txt` in the same pull request, with its reason.

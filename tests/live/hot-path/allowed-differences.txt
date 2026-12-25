@@ -70,3 +70,303 @@ pci.php 202_dirty_hours row -- as lp.php's
 (at the end) 202_outbox -- a new table: the deliveries owed to webhooks, and what became of them
 (at the end) 202_delivery_receivers -- a new table: how the receivers of queued deliveries have answered lately
 (at the end) 202_schema_repairs -- 202_outbox, 202_delivery_receivers and the indexes the older queues are read by are table definitions of this version, and numbering the first is a step the revision names
+
+# 1.9.83, against the 1.9.82 it holds
+* cookie:p202vid -- the visitor cookie lasts 180 days, not 400, and is expired when its visitor refuses
+* cookie:tracking202itok -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202itok_a_0 -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202itok_a_201 -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202itok_a_202 -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202itok_a_203 -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202itok_a_206 -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid-legacy -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid_a_0 -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid_a_0-legacy -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid_a_201 -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid_a_201-legacy -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid_a_202 -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid_a_202-legacy -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid_a_203 -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid_a_203-legacy -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid_a_206 -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* cookie:tracking202subid_a_206-legacy -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
+* 202_click_consent_states (removed) row -- a new row: what the visitor answered about consent
+* 202_click_consent_states row -- a new row: what the visitor answered about consent
+* 202_conversion_logs (removed).consent_state -- a new column: the consent the conversion's visitor had given
+* 202_conversion_logs.consent_state -- a new column: the consent the conversion's visitor had given
+* 202_conversion_logs (removed).user_agent -- the masking switch shortens the browser a conversion keeps, as it does the address
+* 202_conversion_logs.user_agent -- the masking switch shortens the browser a conversion keeps, as it does the address
+* 202_identity_keys row -- the hashing key gained a number, the key before it and when it changed; a refusal needs the key first
+* 202_identity_keys.hash_key_no -- the hashing key gained a number, the key before it and when it changed; a refusal needs the key first
+* 202_identity_keys.hash_rotated_at -- the hashing key gained a number, the key before it and when it changed; a refusal needs the key first
+* 202_identity_keys.old_hash_key -- the hashing key gained a number, the key before it and when it changed; a refusal needs the key first
+* 202_identity_signals (removed).key_no -- new columns: when the visitor withdrew, and which key hashed the signal
+* 202_identity_signals (removed).withdrawn_at -- new columns: when the visitor withdrew, and which key hashed the signal
+* 202_identity_signals.key_no -- new columns: when the visitor withdrew, and which key hashed the signal
+* 202_identity_signals.withdrawn_at -- new columns: when the visitor withdrew, and which key hashed the signal
+* 202_click_consent_refusals (removed) row -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_click_consent_refusals row -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_clicks_visitor (removed) row -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_clicks_visitor.visitor_key -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_merges (removed) row -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_merges row -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_merges.from_key -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_merges.into_key -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_observations (removed) row -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_observations.signal_hash -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_signals (removed) row -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_signals (removed).created_at -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_signals (removed).merges -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_signals (removed).signal_hash -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_signals (removed).visitor_key -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_signals row -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_signals.created_at -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_signals.merges -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_signals.signal_hash -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_signals.signal_type -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_signals.visitor_key -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_visitors (removed) row -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_visitors (removed).alias_of -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_visitors (removed).created_at -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_visitors (removed).visitor_key -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_visitors row -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_visitors.alias_of -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_visitors.created_at -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_identity_visitors.visitor_key -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+* 202_refused_sales (removed) row -- a new row: a sale whose request refused tracking and named no click, counted by day and campaign
+* 202_refused_sales row -- a new row: a sale whose request refused tracking and named no click, counted by day and campaign
+* 202_inbound_log.auth -- such a sale is logged as counted or as no click, with its account; a click is looked for by the visitor cookie, then by the address on the campaign named
+* 202_inbound_log.fields -- such a sale is logged as counted or as no click, with its account; a click is looked for by the visitor cookie, then by the address on the campaign named
+* 202_inbound_log.outcome -- such a sale is logged as counted or as no click, with its account; a click is looked for by the visitor cookie, then by the address on the campaign named
+* 202_inbound_log.reason -- such a sale is logged as counted or as no click, with its account; a click is looked for by the visitor cookie, then by the address on the campaign named
+* 202_inbound_log.user_id -- such a sale is logged as counted or as no click, with its account; a click is looked for by the visitor cookie, then by the address on the campaign named
+* 202_inbound_log.accepted -- such a sale is credited to no click; one that names a campaign, to the visitor's own click on it; and every pixel logs how it found the click
+* 202_inbound_log.click_id -- such a sale is credited to no click; one that names a campaign, to the visitor's own click on it; and every pixel logs how it found the click
+* 202_inbound_log.conversion_id -- such a sale is credited to no click; one that names a campaign, to the visitor's own click on it; and every pixel logs how it found the click
+* 202_inbound_log.http_status -- such a sale is credited to no click; one that names a campaign, to the visitor's own click on it; and every pixel logs how it found the click
+* 202_inbound_log.match_method -- such a sale is credited to no click; one that names a campaign, to the visitor's own click on it; and every pixel logs how it found the click
+* 202_inbound_log.transaction_id -- such a sale is credited to no click; one that names a campaign, to the visitor's own click on it; and every pixel logs how it found the click
+gpb.php content-type -- such a sale is credited to no click; one that names a campaign, to the visitor's own click on it; and every pixel logs how it found the click
+upx.php content-type -- such a sale is credited to no click; one that names a campaign, to the visitor's own click on it; and every pixel logs how it found the click
+gpb.php status -- such a sale is credited to no click; one that names a campaign, to the visitor's own click on it; and every pixel logs how it found the click
+upx.php status -- such a sale is credited to no click; one that names a campaign, to the visitor's own click on it; and every pixel logs how it found the click
+* 202_attribution_pending (removed) row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_attribution_pending row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_conversion_logs (removed) row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_conversion_logs row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_conversion_logs.campaign_id -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_conversion_logs.click_id -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_conversion_logs.click_time -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_conversion_logs.match_method -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_conversion_logs.time_difference -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_customers (removed) row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_customers (removed).last_activity_time -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_customers (removed).order_count -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_customers (removed).updated_at -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_customers row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_customers.order_count -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_dirty_hours row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_notification_pending row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_notification_pending.last_error -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_notification_pending.status -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes (removed) row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes (removed).click_id -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes (removed).click_time -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes (removed).cost_added -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes (removed).counted_click_id -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes (removed).income -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes (removed).is_repeat -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes.campaign_id -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes.click_id -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes.click_time -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes.cost_added -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes.counted_click_id -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes.income -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes.is_repeat -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_outcomes.leads -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_superseded (removed) row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_superseded (removed).click_id -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_superseded (removed).conv_id -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_superseded (removed).superseded_by -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_superseded row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_superseded.click_id -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_repeat_visit_superseded.conv_id -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_revenue_events row -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+* 202_clicks (removed) row -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).aff_campaign_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).click_alp -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).click_cpc -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).click_filtered -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).click_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).click_lead -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).click_payout -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).click_time -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).landing_page_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).ppc_account_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).rotator_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks (removed).rule_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks row -- as above, and an exit of a refused click is recorded as one
+* 202_clicks.aff_campaign_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks.click_alp -- as above, and an exit of a refused click is recorded as one
+* 202_clicks.click_cpc -- as above, and an exit of a refused click is recorded as one
+* 202_clicks.click_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks.click_time -- as above, and an exit of a refused click is recorded as one
+* 202_clicks.landing_page_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks.ppc_account_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks.rotator_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks.rule_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy (removed) row -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy (removed).aff_campaign_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy (removed).click_alp -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy (removed).click_cpc -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy (removed).click_filtered -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy (removed).click_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy (removed).click_lead -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy (removed).click_payout -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy (removed).click_time -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy (removed).landing_page_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy (removed).ppc_account_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy row -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy.aff_campaign_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy.click_alp -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy.click_cpc -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy.click_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy.click_time -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy.landing_page_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_spy.ppc_account_id -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_tracking (removed) row -- as above, and an exit of a refused click is recorded as one
+* 202_clicks_tracking row -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed) row -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).aff_campaign_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).c1_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).c2_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).c3_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).click_alp -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).click_filtered -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).click_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).click_lead -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).click_out -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).click_referer_site_url_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).click_time -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).cost -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).income -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).keyword_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).landing_page_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).leads -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).payout -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).ppc_account_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).rotator_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).rule_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).rule_redirect_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).utm_campaign_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).utm_medium_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine (removed).utm_term_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine row -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.aff_campaign_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.c1_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.c2_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.c3_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.click_alp -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.click_filtered -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.click_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.click_lead -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.click_referer_site_url_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.click_time -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.cost -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.keyword_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.landing_page_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.leads -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.ppc_account_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.rotator_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.rule_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.rule_redirect_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.utm_campaign_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.utm_medium_id -- as above, and an exit of a refused click is recorded as one
+* 202_dataengine.utm_term_id -- as above, and an exit of a refused click is recorded as one
+* 202_attribution_rollup_dirty_clicks row -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+* 202_clicks_record (removed) row -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+* 202_clicks_record row -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+* 202_clicks_rotator (removed) row -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+* 202_clicks_rotator row -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+* 202_clicks_site (removed) row -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+* 202_clicks_site (removed).click_outbound_site_url_id -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+* 202_clicks_site (removed).click_redirect_site_url_id -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+* 202_clicks_site row -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+* 202_clicks_site.click_outbound_site_url_id -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+* 202_clicks_site.click_redirect_site_url_id -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+* 202_rotations (removed) row -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+* 202_rotations (removed).rotation_num -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+* 202_rotations row -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+* 202_rotations.rotation_num -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+* 202_site_urls row -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+* 202_site_urls.site_domain_id -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+* 202_site_urls.site_url_address -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+dl.php location -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+lp.php location -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+off.php location -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+offrtr.php location -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+rtr.php location -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+gpb.php body -- a landing page answers a refusing browser with the proof its later choice is sent with, not the click; and a pixel as with no click
+off.php body -- a landing page answers a refusing browser with the proof its later choice is sent with, not the click; and a pixel as with no click
+offrtr.php body -- a landing page answers a refusing browser with the proof its later choice is sent with, not the click; and a pixel as with no click
+record.php body -- a landing page answers a refusing browser with the proof its later choice is sent with, not the click; and a pixel as with no click
+record_adv.php body -- a landing page answers a refusing browser with the proof its later choice is sent with, not the click; and a pixel as with no click
+record_simple.php body -- a landing page answers a refusing browser with the proof its later choice is sent with, not the click; and a pixel as with no click
+upx.php body -- a landing page answers a refusing browser with the proof its later choice is sent with, not the click; and a pixel as with no click
+(at the end) 202_attribution_pending -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+(at the end) 202_attribution_rollup_dirty_clicks -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+(at the end) 202_clicks -- as above, and an exit of a refused click is recorded as one
+(at the end) 202_clicks_record -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+(at the end) 202_clicks_rotator -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+(at the end) 202_clicks_site -- an exit is recorded on a refused click, or on none, by whether the visitor's refusal reached it
+(at the end) 202_clicks_spy -- as above, and an exit of a refused click is recorded as one
+(at the end) 202_clicks_visitor -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+(at the end) 202_click_consent_refusals -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+(at the end) 202_conversion_logs -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+(at the end) 202_dataengine -- as above, and an exit of a refused click is recorded as one
+(at the end) 202_identity_keys -- the hashing key gained a number, the key before it and when it changed; a refusal needs the key first
+(at the end) 202_identity_merges -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+(at the end) 202_identity_observations -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+(at the end) 202_identity_signals -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+(at the end) 202_identity_visitors -- a refusal unlinks every click of the visitor, so a later visit starts as a new visitor
+(at the end) 202_inbound_log -- such a sale is logged as counted or as no click
+(at the end) 202_notification_pending -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+(at the end) 202_repeat_visit_outcomes -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+(at the end) 202_rotations -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+(at the end) 202_schema_repairs -- the revision of this version's upgrade step
+(at the end) 202_site_urls -- the offer after such an exit: with that click's id or without, and the next one in the rotation
+(at the end) 202_users_pref -- new columns: the three privacy switches, the visitor cookie's days, consent signals, retention and fast postbacks
+(at the end) 202_agent_guard_pauses -- a new table of this version
+(at the end) 202_agent_journal -- a new table of this version
+(at the end) 202_audit_chain -- a new table of this version
+(at the end) 202_audit_log -- a new table of this version
+(at the end) 202_audit_state -- a new table of this version
+(at the end) 202_bot202_facebook_pixel_values -- a new table of this version
+(at the end) 202_click_consent_states -- a new table of this version
+(at the end) 202_extensions -- a new table of this version
+(at the end) 202_extension_events -- a new table of this version
+(at the end) 202_extension_versions -- a new table of this version
+(at the end) 202_ip_retention -- a new table of this version
+(at the end) 202_ledger_checkpoints -- a new table of this version
+(at the end) 202_ledger_entries -- a new table of this version
+(at the end) 202_ledger_records -- a new table of this version
+(at the end) 202_ledger_state -- a new table of this version
+(at the end) 202_licence_entitlement -- a new table of this version
+(at the end) 202_licence_revocations -- a new table of this version
+(at the end) 202_postback_queue -- a new table of this version
+(at the end) 202_privacy_requests -- a new table of this version
+(at the end) 202_referral_claims -- a new table of this version
+(at the end) 202_referral_documents -- a new table of this version
+(at the end) 202_referral_install -- a new table of this version
+(at the end) 202_referral_keys -- a new table of this version
+(at the end) 202_referral_merchant_keys -- a new table of this version
+(at the end) 202_referral_registry -- a new table of this version
+(at the end) 202_referral_settings -- a new table of this version
+(at the end) 202_refused_sales -- a new table of this version
+(at the end) 202_clicks_tracking -- as above, and an exit of a refused click is recorded as one
+(at the end) 202_customers -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+(at the end) 202_dirty_hours -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+(at the end) 202_repeat_visit_superseded -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+(at the end) 202_revenue_events -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be

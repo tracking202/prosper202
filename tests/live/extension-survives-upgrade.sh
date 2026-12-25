@@ -91,7 +91,6 @@ fi
 
 # --- inside, unprivileged ----------------------------------------------
 cd "$WORK" || exit 2
-SITE="$WORK/site"
 PORT=8130
 BASE="http://127.0.0.1:$PORT"
 ID=com.example.conversion-counter
