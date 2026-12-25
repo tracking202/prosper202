@@ -547,16 +547,20 @@ final class AttributionRollup
         array_push($rows, ...$this->journeyRows($userId, $from, $to));
 
         foreach (array_chunk($rows, self::INSERT_CHUNK) as $chunk) {
+            // Written into the statement, not bound: a chunk is 6,000 values,
+            // and binding and sending them made the inserts three times slower.
             $values = [];
             foreach ($chunk as $r) {
-                array_push($values, $userId, $r[0], $r[1], $r[2], self::GRAIN_HOUR, $r[3], $r[4], $r[5], $r[6], $r[7], $r[8], $r[9]);
+                $values[] = '(' . implode(', ', [
+                    $userId, $r[0], $r[1], $r[2], self::GRAIN_HOUR, $r[3], $r[4], self::number($r[5]),
+                    $r[6], self::number($r[7]), self::number($r[8]), self::number($r[9]),
+                ]) . ')';
             }
             $stmt = $this->conn->prepareWrite(
                 'INSERT INTO 202_attribution_rollup
                     (user_id, part, dim, model_id, grain, bucket, key_null, dim_key, n, credit, revenue, cost) VALUES '
-                . implode(', ', array_fill(0, count($chunk), '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'))
+                . implode(', ', $values)
             );
-            $this->conn->bind($stmt, str_repeat('iiiiiiisisss', count($chunk)), $values);
             $this->conn->executeUpdate($stmt);
         }
 
@@ -908,6 +912,16 @@ final class AttributionRollup
         $ids = array_values(array_unique(array_map('intval', $ids)));
 
         return $ids === [] ? 'NULL' : implode(',', $ids);
+    }
+
+    /** A key or sum as the server gave it, to write into a statement: refused unless it is a plain number. */
+    private static function number(string $value): string
+    {
+        if (preg_match('/^-?[0-9]+(\.[0-9]+)?$/D', $value) !== 1) {
+            throw new \UnexpectedValueException('the rollup read a sum that is not a number: ' . $value);
+        }
+
+        return $value;
     }
 
     /** @return array{built: int, default: int|null}|null */

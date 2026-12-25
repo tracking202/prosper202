@@ -599,6 +599,74 @@ final class RollupMatchesFullComputationTest extends TestCase
     }
 
     /**
+     * The sums are written into the insert as the server gave them, so a
+     * refund's sign, the smallest and the largest amounts, and every row on
+     * both sides of an insert's end are stored as a GROUP BY reads them.
+     */
+    public function testTheSumsAreStoredAsTheServerGaveThem(): void
+    {
+        $t = $this->generate(37, ['conversions' => 400, 'span' => 2 * 86400, 'campaigns' => 6]);
+        $set = static fn (string $to, int $every) => self::fixture(
+            "UPDATE 202_attribution_credits SET $to WHERE conv_id % $every = 0"
+        );
+        $set('revenue = -revenue', 3);
+        $set('revenue = -0.00001, credit = 0.00000001', 5);
+        $set('revenue = 999999.99999, credit = 9.99999999', 7);
+        self::fixture('UPDATE 202_clicks SET click_cpc = 99.99999 WHERE click_id % 9 = 0');
+        [$from, $to] = [intdiv($t['first'], 3600), intdiv($t['last'], 3600)];
+        $rollup = new AttributionRollup($this->conn, static fn (): int => $t['now']);
+        $this->conn->transaction(static fn () => $rollup->buildHours(1, $from, $to, $t['models']['default']));
+
+        $models = implode(', ', [$t['models']['default'], $t['models']['first'], $t['models']['linear']]);
+        $stored = static fn (int $part, int $dim, string $of): array => self::all(
+            'SELECT model_id AS m, bucket AS b, dim_key AS k, SUM(n) AS n, SUM(credit) AS credit,'
+            . ' SUM(revenue) AS revenue, SUM(cost) AS cost FROM 202_attribution_rollup'
+            . " WHERE user_id = 1 AND grain = 0 AND part = $part AND dim = $dim AND model_id IN ($of)"
+            . ' GROUP BY m, b, k ORDER BY m, b, k'
+        );
+        $summed = static fn (string $m, string $time, string $key, string $sums, string $of): array => self::all(
+            "SELECT $m AS m, $time DIV 3600 AS b, COALESCE(ca.$key, 0) AS k, COUNT(*) AS n, $sums $of"
+            . ' GROUP BY m, b, k ORDER BY m, b, k'
+        );
+        $keyword = AttributionRollup::DIMENSION_CODES['keyword'];
+        $credits = $summed(
+            'cr.model_id',
+            'cr.conv_time',
+            'keyword_id',
+            'SUM(cr.credit) AS credit, SUM(cr.revenue) AS revenue, 0.00000 AS cost',
+            'FROM 202_attribution_credits cr JOIN 202_clicks c ON c.click_id = cr.click_id'
+            . ' LEFT JOIN 202_clicks_advance ca ON ca.click_id = c.click_id'
+            . " WHERE cr.model_id IN ($models) AND " . LatestVisit::isLatest('c')
+        );
+        self::assertSame($credits, $stored(AttributionRollup::PART_CREDITS, $keyword, $models));
+        self::assertSame($summed(
+            '0',
+            'c.click_time',
+            'keyword_id',
+            '0.00000000 AS credit, 0.00000 AS revenue, SUM(c.click_cpc) AS cost',
+            'FROM 202_clicks c LEFT JOIN 202_clicks_advance ca ON ca.click_id = c.click_id'
+            . ' WHERE c.user_id = 1 AND c.click_bot = 0 AND ' . LatestVisit::isLatest('c')
+        ), $stored(AttributionRollup::PART_COST, $keyword, '0'));
+        // The browsers of the converting clicks are gathered last, so they end the last insert.
+        self::assertSame($summed(
+            '0',
+            'jm.conv_time',
+            'browser_id',
+            '0.00000000 AS credit, 0.00000 AS revenue, 0.00000 AS cost',
+            'FROM 202_attribution_journey_meta jm'
+            . ' JOIN 202_attribution_journeys j ON j.conv_id = jm.conv_id AND j.position + 1 = jm.touches'
+            . ' LEFT JOIN 202_clicks_advance ca ON ca.click_id = j.click_id WHERE jm.user_id = 1'
+        ), $stored(AttributionRollup::PART_JOURNEYS, AttributionRollup::JOURNEY_BROWSER, '0'));
+
+        $written = (int) self::scalar('SELECT COUNT(*) FROM 202_attribution_rollup WHERE user_id = 1 AND grain = 0');
+        self::assertGreaterThan(5000, $written, 'the build takes many inserts');
+        $revenue = array_column($credits, 'revenue');
+        self::assertLessThan(0, min(array_map(floatval(...), $revenue)), 'an hour whose sum is a refund');
+        self::assertContains('-0.00001', $revenue);
+        self::assertContains('999999.99999', $revenue);
+    }
+
+    /**
      * A changed click is resolved into the hours of everything the rollup
      * summed it into: its own rows, the conversions whose journeys hold it,
      * and the conversions whose credits name it. Read from the journeys
