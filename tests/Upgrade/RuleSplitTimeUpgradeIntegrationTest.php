@@ -57,7 +57,7 @@ final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
 
             self::assertStringContainsString('RETURNED true', self::runLadder());
 
-            self::assertSame('1.9.83', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+            self::assertSame('1.9.84', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertFalse($info->info()['data']['database_upgrade_needed']);
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
             self::assertSame($fresh, self::shape());

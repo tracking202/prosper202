@@ -18,7 +18,7 @@ $memcacheInstalled = isset($memcacheInstalled) ? (bool)$memcacheInstalled : fals
 
 //check to see if this is already installed, if so don't do anything
 if (upgrade_needed() == false && !(
-    $version === '1.9.83'
+    $version === '1.9.84'
     && (\Prosper202\PaymentNotification\Shopify\SettlementSchema::needsRepair($db)
         || \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db)
         || \Prosper202\Notifications\NotificationSchema::needsRepair($db)

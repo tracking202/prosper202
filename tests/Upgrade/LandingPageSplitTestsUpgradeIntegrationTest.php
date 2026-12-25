@@ -58,7 +58,7 @@ final class LandingPageSplitTestsUpgradeIntegrationTest extends TestCase
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
         self::assertSame($fresh, self::shape(), 'the tables are the installed ones');
-        self::assertSame('1.9.83', self::storedVersion());
+        self::assertSame('1.9.84', self::storedVersion());
     }
 
     public function testTheRungConvergesOnATableAlreadyThere(): void
@@ -72,7 +72,7 @@ final class LandingPageSplitTestsUpgradeIntegrationTest extends TestCase
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err);
         self::assertSame($fresh, self::shape());
-        self::assertSame('1.9.83', self::storedVersion());
+        self::assertSame('1.9.84', self::storedVersion());
     }
 
     private static function version(string $version): void

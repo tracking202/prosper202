@@ -61,7 +61,7 @@ final class LicenceEntitlementUpgradeIntegrationTest extends TestCase
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
         self::assertSame($fresh, $this->shapes(), 'the tables are the installed ones');
-        self::assertSame('1.9.83', self::requireScratch()->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.84', self::requireScratch()->query('SELECT version FROM 202_version')->fetch_row()[0]);
 
         $held = InstallLicence::of(self::requireScratch())->state();
         self::assertFalse($held->admits());
