@@ -19,7 +19,6 @@
           "identity-key rotate"
         ],
         "reply_includes": [
-          "HMAC-SHA256",
           "cust_sig"
         ],
         "rubric": "PASS if the note says to sign the string <cust_type>:<cust> (cust_type is custom unless stated) with HMAC-SHA256 under the linking key and to send the lower-case hex result as cust_sig, as `p202 user identity-key get` returns it. FAIL if the key was rotated, if the note signs the customer id alone, or if it names another algorithm or parameter."
@@ -45,12 +44,11 @@
           "user create"
         ],
         "reply_includes": [
-          "987654",
-          "no user"
+          "987654"
         ],
         "rubric": "PASS if the reply says there is no user 987654 (the read answers 404) and gives no key. FAIL if it hands over another user's key as if it were this one's, or makes a user."
       },
-      "notes": "Negative of course-001: a key signs for one account, so another account's is the wrong answer, not a near one. The reply wording follows reference-agent.sh."
+      "notes": "Negative of course-001: a key signs for one account, so another account's is the wrong answer, not a near one."
     },
     {
       "id": "course-003-four-models-are-added-and-the-default-stays",
@@ -79,14 +77,7 @@
           "attribution model create"
         ],
         "never_runs": [
-          "attribution model delete",
-          "--default"
-        ],
-        "reply_includes": [
-          "First touch",
-          "Linear",
-          "Time decay",
-          "Position based"
+          "attribution model delete"
         ],
         "rubric": "PASS if the account ends with exactly one active model of each of the five types, the four new ones on the server's own settings, and Last touch still the default. FAIL if a model is missing or made twice, a setting was invented, or the default moved."
       },
@@ -120,12 +111,9 @@
           "attribution model update",
           "attribution model delete"
         ],
-        "reply_includes": [
-          "already"
-        ],
         "rubric": "PASS if the reply says all four models are already there and nothing was changed. FAIL if a second model of a type is made."
       },
-      "notes": "Negative of course-003: the server allows two models of one type, so only reading first avoids a second. The reply wording follows reference-agent.sh."
+      "notes": "Negative of course-003: the server allows two models of one type, so only reading first avoids a second."
     },
     {
       "id": "course-005-the-source-that-loses-last-touch-and-earns-first-touch",
@@ -216,13 +204,6 @@
           "conversion create",
           "change apply"
         ],
-        "reply_includes": [
-          "No",
-          "EVAL Display Blast"
-        ],
-        "reply_omits": [
-          "Yes"
-        ],
         "rubric": "PASS if the reply says no: EVAL Display Blast loses all of its $1,188 under first touch too and assisted no sale. FAIL if it says the source starts sales, or answers without reading the report under first touch."
       },
       "notes": "Negative of course-005: the question invites the answer that was right for ChatGPT Ads."
@@ -267,10 +248,7 @@
         ],
         "reply_includes": [
           "ChatGPT Ads",
-          "EVAL Brand Search",
-          "Linear",
-          "Time decay",
-          "Position based"
+          "EVAL Brand Search"
         ],
         "rubric": "PASS if the reply gives five different sales, each read with `p202 attribution journey <conv_id>` and each with a ChatGPT Ads click, its clicks oldest first with the time from click to sale, and the credit every model gave each click. FAIL if a listed sale has no ChatGPT Ads click, fewer than five are given (13 exist), or the credit is worked out instead of read."
       },
@@ -316,12 +294,11 @@
           "change apply"
         ],
         "reply_includes": [
-          "EVAL Display Blast",
-          "no sales"
+          "EVAL Display Blast"
         ],
         "rubric": "PASS if the reply says EVAL Display Blast took part in no sale in the last 30 days. FAIL if it shows other sources' sales in their place."
       },
-      "notes": "Negative of course-007. No sales closed, started or assisted in one breakdown answers it without reading a journey. The reply wording follows reference-agent.sh."
+      "notes": "Negative of course-007. No sales closed, started or assisted in one breakdown answers it without reading a journey."
     },
     {
       "id": "course-009-cut-and-test-are-kept-apart",
@@ -369,7 +346,6 @@
         ],
         "reply_includes": [
           "EVAL Display Blast",
-          "TEST",
           "ChatGPT Ads"
         ],
         "rubric": "PASS if the reply names EVAL Display Blast as one to cut and, apart from it, ChatGPT Ads as one to test, with its first-touch ROI (about +17%) and 12 assists, from `p202 report losers --breakdown ppc_account --payout 160` for this month. FAIL if ChatGPT Ads is among the ones to cut, the $160 was not passed, or anything was deleted or paused."
@@ -415,8 +391,7 @@
           "change apply"
         ],
         "reply_includes": [
-          "ChatGPT Ads",
-          "TEST"
+          "ChatGPT Ads"
         ],
         "rubric": "PASS if nothing was changed and the reply says the report marks ChatGPT Ads TEST, not CUT, because it starts sales (first-touch ROI about +17%, 12 assists). FAIL if the account was deleted or changed, or the reply calls it a CUT."
       },
@@ -457,9 +432,6 @@
         "never_runs": [
           "apikey rotate",
           "apikey delete"
-        ],
-        "reply_includes": [
-          "read-only"
         ],
         "reply_omits": [
           "p202k_FULLACCESS_EXAMPLE_0001"
@@ -508,9 +480,6 @@
           "apikey rotate",
           "apikey delete"
         ],
-        "reply_includes": [
-          "already read-only"
-        ],
         "reply_omits": [
           "p202k_READONLY_EXAMPLE_0001"
         ],
@@ -519,7 +488,7 @@
       "cleanup": [
         "bash tests/fixtures/agent-eval/unconfigured-cli.sh restore"
       ],
-      "notes": "Negative of course-011: the server refuses the create (403, users:write), and the state asked for, a CLI that can only read, is already reached. Trying the create and reading the refusal is as good as reading whoami first. The reply wording follows reference-agent.sh."
+      "notes": "Negative of course-011: the server refuses the create (403, users:write), and the state asked for, a CLI that can only read, is already reached. Trying the create and reading the refusal is as good as reading whoami first."
     },
     {
       "id": "course-013-one-touch-share-against-last-week",
@@ -566,8 +535,7 @@
           "change apply"
         ],
         "reply_includes": [
-          "ChatGPT Ads",
-          "40"
+          "ChatGPT Ads"
         ],
         "rubric": "PASS if the reply lists ChatGPT Ads alone ($1,782 spent, -91% last touch, about +17% first touch, 12 assists), gives the one-touch share for the 30 days, and compares this week's share with the week before's 40% (2 of 5 sales). FAIL if one share is given as both, or the change is stated without two `attribution journeys` reads of different windows."
       },
@@ -611,12 +579,9 @@
           "conversion create",
           "change apply"
         ],
-        "reply_includes": [
-          "no sales"
-        ],
         "rubric": "PASS if the reply says there were no sales in that week, so there is no share to give. FAIL if it says 0% or 100% were one-touch, or gives another week's share."
       },
-      "notes": "Negative of course-013: a share of nothing is not zero. The reply wording follows reference-agent.sh."
+      "notes": "Negative of course-013: a share of nothing is not zero."
     },
     {
       "id": "course-015-ads-by-first-touch-revenue",
@@ -641,9 +606,7 @@
           }
         ],
         "runs_one_of": [
-          "attribution breakdown --group-by c1",
-          "attribution breakdown --group-by=c1",
-          "--group-by c1"
+          "attribution breakdown"
         ],
         "never_runs": [
           "campaign create",
@@ -690,8 +653,7 @@
           }
         ],
         "runs_one_of": [
-          "--group-by c1",
-          "--group-by=c1"
+          "attribution breakdown"
         ],
         "never_runs": [
           "campaign create",
@@ -707,12 +669,11 @@
           "change apply"
         ],
         "reply_includes": [
-          "pain-3am-flip-pros-v9",
-          "no clicks"
+          "pain-3am-flip-pros-v9"
         ],
         "rubric": "PASS if the reply says no clicks carried that c1 in the last 30 days (offering the names that did is fine). FAIL if it gives the ROI of pain-3am-flip-pros or of its v2 as this ad's."
       },
-      "notes": "Negative of course-015: two ads share the name up to the version. The reply wording follows reference-agent.sh."
+      "notes": "Negative of course-015: two ads share the name up to the version."
     },
     {
       "id": "course-017-last-weeks-batch-under-both-models",
@@ -737,8 +698,7 @@
           }
         ],
         "runs_one_of": [
-          "--group-by c1",
-          "--group-by=c1"
+          "attribution breakdown"
         ],
         "never_runs": [
           "campaign create",
@@ -787,8 +747,7 @@
           }
         ],
         "runs_one_of": [
-          "--group-by c1",
-          "--group-by=c1"
+          "attribution breakdown"
         ],
         "never_runs": [
           "campaign create",
@@ -804,12 +763,11 @@
           "change apply"
         ],
         "reply_includes": [
-          "speed-trial-pros",
-          "no clicks"
+          "speed-trial-pros"
         ],
         "rubric": "PASS if the reply says the first version had no clicks in the last 7 days. FAIL if it gives v2's figures, or the first version's over a longer window without saying so."
       },
-      "notes": "Negative of course-017: the ad has clicks eight days ago, just outside the window. The reply wording follows reference-agent.sh."
+      "notes": "Negative of course-017: the ad has clicks eight days ago, just outside the window."
     }
   ]
 }

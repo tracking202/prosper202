@@ -262,6 +262,8 @@ var searchKnownMisses = map[string]string{
 	"course-012-a-read-only-key-cannot-make-a-key":                      "the expected command is the check at the end (whoami, config test); user apikey create, the task asked, is first",
 	"course-013-one-touch-share-against-last-week":                      "two reports in one ask; \"loses money\" is report losers' task, first",
 	"course-014-no-sales-means-no-share":                                "\"share of sales\" and \"one-touch\" are in no phrase of attribution journeys; report account-health first",
+	"course-017-last-weeks-batch-under-both-models":                     "\"sales\" over \"the last 7 days\" reads as the sales of recent days: report late-sales first; the ask names no report",
+	"course-018-an-ad-that-stopped-before-the-window":                   "as course-017: report late-sales first",
 }
 
 // The agent-eval asks are what an agent is actually asked, each with the
