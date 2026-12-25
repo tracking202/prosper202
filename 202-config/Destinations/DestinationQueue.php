@@ -909,8 +909,12 @@ final class DestinationQueue
         }
         $until = DestinationVerdicts::openUntil($this->conn, $userId, $destinationId, $clickId, $eventId);
 
-        return $until === null ? null : ['pending', new SendResult(false, true, null,
-            'waiting: Google has not said yet whether it counted what was sent of this order before', waitUntil: max($now, $until) + 60)];
+        if ($until === null) {
+            return null;
+        }
+        $why = 'waiting: Google has not said yet whether it counted what was sent of this order before';
+
+        return ['pending', new SendResult(false, true, null, $why, waitUntil: max($now, $until) + 60)];
     }
 
     /**
@@ -1370,8 +1374,8 @@ final class DestinationQueue
                 if ($click === null || ($settings['consent'] ?? []) !== $consent || $currentConsent !== $recordedConsent) {
                     throw new DestinationSaleChanged();
                 }
-                if ($contact !== null
-                    && $this->saleContact(['user_id' => $userId, 'settings' => $settings, 'adapter' => $adapter], $saleId, true) !== $contact) {
+                $sentTo = ['user_id' => $userId, 'settings' => $settings, 'adapter' => $adapter];
+                if ($contact !== null && $this->saleContact($sentTo, $saleId, true) !== $contact) {
                     throw new DestinationSaleChanged();
                 }
                 if ($ga4 === null) {
