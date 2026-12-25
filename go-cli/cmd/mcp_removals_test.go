@@ -200,8 +200,8 @@ func TestAToolsBulkDeleteAnswersShortProposals(t *testing.T) {
 		ids[i] = strconv.Itoa(i + 1)
 	}
 	stdout, _, err := mcpExecute(t, "mcp", "call", "campaign_delete", "--input", `{"ids":"`+strings.Join(ids, ",")+`"}`)
-	if err != nil || len(stdout) > mcpMaxResultChars || len(mcpChangeIDs(stdout)) != 100 || !strings.Contains(stdout, `DELETE /campaigns/100, \"Offer 100\"`) {
-		t.Fatalf("err %v, %d characters, %d ids: %.300s", err, len(stdout), len(mcpChangeIDs(stdout)), stdout)
+	if err != nil || len(stdout) > mcpMaxResultChars || strings.Count(stdout, "chg_") != 100 || !strings.Contains(stdout, `DELETE /campaigns/100, \"Offer 100\"`) {
+		t.Fatalf("err %v, %d characters, %d ids: %.300s", err, len(stdout), strings.Count(stdout, "chg_"), stdout)
 	}
 }
 
