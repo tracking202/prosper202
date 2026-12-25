@@ -167,7 +167,7 @@ final class LtvGuardsTest extends TestCase
             'campaign' => 'ORDER BY total_revenue DESC, ref.aff_campaign_id ASC',
             'ppc_account' => 'ORDER BY total_revenue DESC, ref.ppc_account_id ASC',
             'landing_page' => 'ORDER BY total_revenue DESC, ref.landing_page_id ASC',
-            'product' => 'ORDER BY total_revenue DESC, pc.product_id ASC',
+            'product' => 'ORDER BY total_revenue DESC, t.product_id ASC',
         ];
         foreach ($cases as $breakdown => $order) {
             $read = self::readOfAnAccountWithClicks();

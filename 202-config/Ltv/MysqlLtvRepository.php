@@ -684,50 +684,59 @@ final class MysqlLtvRepository implements LtvRepositoryInterface
                             ON li_s.event_id = re_s.event_id AND li_s.product_id IS NOT NULL
                         WHERE s.user_id = ? AND s.status = 'active'
                     )
-                    SELECT sp.product_id, SUM(sp.mrr / cnt.n) AS mrr
-                    FROM sub_prod sp
-                    INNER JOIN (
-                        SELECT subscription_id, COUNT(*) AS n FROM sub_prod GROUP BY subscription_id
-                    ) cnt ON cnt.subscription_id = sp.subscription_id
+                    SELECT sp.product_id, SUM(sp.mrr / sp.n) AS mrr
+                    FROM (
+                        SELECT product_id, mrr, COUNT(*) OVER (PARTITION BY subscription_id) AS n FROM sub_prod
+                    ) sp
                     GROUP BY sp.product_id
-                ) pm ON pm.product_id = pc.product_id";
+                ) pm ON pm.product_id = t.product_id";
 
         // pc is one row per (product, customer): grouping the events by
         // re.customer_id yields the per-customer distinct-order count that
         // repeat_rate needs. A merged customer's events were repointed to the
         // survivor at merge time, so the stored customer_id is already correct.
+        // t is one row per product, so the name and the MRR are looked up once
+        // each, and re's own user_id lets a short window start from its events.
         $sql = "SELECT
-                pc.product_id AS id,
+                t.product_id AS id,
                 COALESCE(p.name, p.sku, p.external_product_id) AS name,
                 p.sku,
-                COUNT(*) AS customers,
-                COALESCE(SUM(pc.cust_orders), 0) AS orders,
-                COALESCE(SUM(pc.cust_units), 0) AS units,
-                COALESCE(SUM(pc.cust_revenue), 0) AS total_revenue,
-                CASE WHEN COUNT(*) > 0 THEN SUM(pc.cust_revenue) / COUNT(*) ELSE 0 END AS avg_revenue_per_customer,
-                CASE WHEN SUM(pc.cust_orders) > 0 THEN SUM(pc.cust_revenue) / SUM(pc.cust_orders) ELSE 0 END AS aov,
-                CASE WHEN SUM(CASE WHEN pc.cust_orders >= 1 THEN 1 ELSE 0 END) > 0
-                     THEN SUM(CASE WHEN pc.cust_orders >= 2 THEN 1 ELSE 0 END)
-                          / SUM(CASE WHEN pc.cust_orders >= 1 THEN 1 ELSE 0 END)
-                     ELSE 0 END AS repeat_rate,
-                COALESCE(MAX(pm.mrr), 0) AS mrr
+                t.customers,
+                COALESCE(t.orders, 0) AS orders,
+                COALESCE(t.units, 0) AS units,
+                COALESCE(t.revenue, 0) AS total_revenue,
+                t.revenue / t.customers AS avg_revenue_per_customer,
+                CASE WHEN t.orders > 0 THEN t.revenue / t.orders ELSE 0 END AS aov,
+                CASE WHEN t.buyers > 0 THEN t.repeat_buyers / t.buyers ELSE 0 END AS repeat_rate,
+                COALESCE(pm.mrr, 0) AS mrr
             FROM (
                 SELECT
-                    li.product_id,
-                    re.customer_id,
-                    COUNT(DISTINCT CASE WHEN re.event_type IN ('purchase','renewal','one_time')
-                                        THEN re.event_id END) AS cust_orders,
-                    SUM(li.quantity) AS cust_units,
-                    SUM(li.amount) AS cust_revenue
-                FROM 202_revenue_line_items li
-                INNER JOIN 202_revenue_events re ON re.event_id = li.event_id{$customerJoin}
-                {$pcWhereClause}
-                GROUP BY li.product_id, re.customer_id
-            ) pc
-            INNER JOIN 202_products p ON p.product_id = pc.product_id
+                    pc.product_id,
+                    COUNT(*) AS customers,
+                    SUM(pc.cust_orders) AS orders,
+                    SUM(pc.cust_units) AS units,
+                    SUM(pc.cust_revenue) AS revenue,
+                    SUM(CASE WHEN pc.cust_orders >= 1 THEN 1 ELSE 0 END) AS buyers,
+                    SUM(CASE WHEN pc.cust_orders >= 2 THEN 1 ELSE 0 END) AS repeat_buyers
+                FROM (
+                    SELECT
+                        li.product_id,
+                        re.customer_id,
+                        COUNT(DISTINCT CASE WHEN re.event_type IN ('purchase','renewal','one_time')
+                                            THEN re.event_id END) AS cust_orders,
+                        SUM(li.quantity) AS cust_units,
+                        SUM(li.amount) AS cust_revenue
+                    FROM 202_revenue_line_items li
+                    INNER JOIN 202_revenue_events re
+                        ON re.event_id = li.event_id AND re.user_id = li.user_id{$customerJoin}
+                    {$pcWhereClause}
+                    GROUP BY li.product_id, re.customer_id
+                ) pc
+                GROUP BY pc.product_id
+            ) t
+            INNER JOIN 202_products p ON p.product_id = t.product_id
             {$mrrSubquery}
-            GROUP BY pc.product_id, name, p.sku
-            ORDER BY total_revenue DESC, pc.product_id ASC
+            ORDER BY total_revenue DESC, t.product_id ASC
             LIMIT ? OFFSET ?";
 
         // Bind order follows SQL text: pc's cf-join + WHERE binds, then the MRR

@@ -269,8 +269,7 @@ final class AccountScopedJoinTest extends TestCase
             'condition built at runtime | 202_clicks | {{$spendWhere}}' => self::LTV_SPEND,
             'no user_id tie | 202_revenue_line_items | li_s.event_id = re_s.event_id AND li_s.product_id IS NOT NULL' => self::EVENT_LINES,
             'subquery without a WHERE | 202_revenue_line_items | 202_revenue_line_items' => self::LTV_PRODUCT_SCOPE,
-            'no user_id tie | 202_revenue_events | re.event_id = li.event_id {{$customerJoin}} {{$pcWhereClause}}' => self::EVENT_LINES,
-            'condition built at runtime | 202_products | p.product_id = pc.product_id {{$mrrSubquery}}' => self::LTV_PRODUCTS,
+            'condition built at runtime | 202_products | p.product_id = t.product_id {{$mrrSubquery}}' => self::LTV_PRODUCTS,
             'alias built at runtime | 202_customer_field_values | {$alias}' => self::CUSTOMER_FIELD_FILTER,
         ],
         '202-config/Ltv/MysqlEngagementRepository.php' => [
