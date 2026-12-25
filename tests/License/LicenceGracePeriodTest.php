@@ -276,6 +276,50 @@ final class LicenceGracePeriodTest extends TestCase
         yield 'a valid answer 31 days ago' => [true, 31 * self::DAY, false];
     }
 
+    /**
+     * An unanswered check holds off the next (every page and AJAX request of
+     * an outage waited out the connect timeout) for a key in the grace
+     * period, and is no verdict: once it lapses, a refusal is heard again.
+     */
+    public function testAnUnansweredCheckHoldsOffTheNextAtTheSignInGate(): void
+    {
+        $this->record(ShellAccessCache::class, true, 2 * self::DAY);
+        $refused = ['valid' => false, 'paid' => false];
+        self::assertTrue($this->auth(null)::is_valid_api_key($this->key));
+        self::assertTrue(ShellAccessCache::recentlyUnknown($this->key));
+
+        $auth = $this->auth($refused);
+        self::assertTrue($auth::is_valid_api_key($this->key), 'held off: the grace period decides');
+        self::assertSame(0, $auth::$asked, 'and the service is not asked');
+        self::assertArrayNotHasKey('valid_key', $_SESSION, 'a hold-off is never remembered for the session');
+
+        $this->forgetHoldOffs();
+        self::assertFalse($auth::is_valid_api_key($this->key), 'lapsed: the refusal is heard');
+        self::assertSame(1, $auth::$asked);
+    }
+
+    /** @dataProvider answersTheGracePeriodRefuses */
+    public function testAHoldOffNeverRefusesAKeyTheServiceWouldAdmit(?bool $last, int $age): void
+    {
+        $GLOBALS['db'] = $this->recordingDb($queries);
+        $_SESSION['user_id'] = 3;
+        $this->record(ShellAccessCache::class, $last, $age);
+        self::assertFalse($this->auth(null)::is_valid_api_key($this->key));
+        self::assertTrue(ShellAccessCache::recentlyUnknown($this->key));
+
+        $auth = $this->auth(['valid' => true, 'paid' => true]);
+        self::assertTrue($auth::is_valid_api_key($this->key), 'the service is back: admitted at once');
+        self::assertSame(1, $auth::$asked);
+    }
+
+    /** @return iterable<string, array{?bool, int}> */
+    public static function answersTheGracePeriodRefuses(): iterable
+    {
+        yield 'never checked' => [null, 0];
+        yield 'last answer invalid' => [false, self::DAY];
+        yield 'a valid answer 31 days ago' => [true, 31 * self::DAY];
+    }
+
     public function testTheSignInGateStillTakesAFreshValidAnswer(): void
     {
         $GLOBALS['db'] = $this->recordingDb($queries);
@@ -615,8 +659,12 @@ final class LicenceGracePeriodTest extends TestCase
 
             public static ?LicenceAnswerStore $answers = null;
 
+            /** How often the service was asked. */
+            public static int $asked = 0;
+
             protected static function askLicenceService(string $key): ?array
             {
+                self::$asked++;
                 return self::$answer;
             }
 
@@ -627,6 +675,7 @@ final class LicenceGracePeriodTest extends TestCase
         };
         $auth::$answer = $answer;
         $auth::$answers = $this->answers;
+        $auth::$asked = 0;
         return $auth;
     }
 
