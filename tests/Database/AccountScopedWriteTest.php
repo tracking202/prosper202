@@ -1466,7 +1466,8 @@ final class AccountScopedWriteTest extends TestCase
     public function testEachOneRowTableIsKeyedByItsColumn(): void
     {
         $definitions = [];
-        foreach (\Prosper202\Database\Tables\SecretTables::getDefinitions() as $definition) {
+        $made = [...\Prosper202\Database\Tables\SecretTables::getDefinitions(), ...\Prosper202\Database\Tables\ReferralTables::getDefinitions()];
+        foreach ($made as $definition) {
             $definitions[$definition->tableName] = $definition->createStatement;
         }
         foreach (self::ONE_ROW as $table => $column) {

@@ -161,6 +161,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         ],
         'webhooks' => [],
         'extensions' => [],
+        'backups' => [],
         'ipqs' => [],
         'play_integrity' => [],
     ];
@@ -222,8 +223,9 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
             $source = @file_get_contents(SourceScan::repoRoot() . '/' . $page);
             self::assertIsString($source, "$key: $page is a page of this install");
             if ($anchor !== '') {
-                // The alerts card is drawn by its own functions file.
-                $source .= (string) file_get_contents(SourceScan::repoRoot() . '/202-config/functions-alerts-ui.php');
+                // The alerts card and the backups panel are drawn by their own functions files.
+                $source .= (string) file_get_contents(SourceScan::repoRoot() . '/202-config/functions-alerts-ui.php')
+                    . (string) file_get_contents(SourceScan::repoRoot() . '/202-config/functions-backups-ui.php');
                 self::assertStringContainsString('id="' . $anchor . '"', $source, "$key: $page has no #$anchor");
             }
         }
