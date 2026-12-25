@@ -189,9 +189,11 @@ final class WriteStatement
             $depth += self::nesting($tokens[$i]);
             if ($starts && $depth === 0) {
                 [, $column, $next] = self::reference($tokens, $i);
-                if ($column !== null && self::is($tokens, $next, '=') && isset($tokens[$next + 1])
+                if (
+                    $column !== null && self::is($tokens, $next, '=') && isset($tokens[$next + 1])
                     && self::isValue($tokens[$next + 1])
-                    && in_array(self::word($tokens[$next + 2] ?? null), ['AND', 'ORDER', 'LIMIT', 'RETURNING', '', ';'], true)) {
+                    && in_array(self::word($tokens[$next + 2] ?? null), ['AND', 'ORDER', 'LIMIT', 'RETURNING', '', ';'], true)
+                ) {
                     $held[$column] ??= self::value($tokens[$next + 1]);
                 }
             }

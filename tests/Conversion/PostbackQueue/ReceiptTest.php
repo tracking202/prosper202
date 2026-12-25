@@ -21,8 +21,17 @@ final class ReceiptTest extends TestCase
 
     private static function receipt(array $log = [], string $amount = '5.10', string $id = 'T', array $request = []): ?Receipt
     {
-        return Receipt::of($log + self::LOG, MatchMethod::AD_CLICK_ID, '1.5', true, $amount, $id, ['customer_ref' => 'c-9'],
-            [['sku' => 'A', 'quantity' => 2]], $request);
+        return Receipt::of(
+            $log + self::LOG,
+            MatchMethod::AD_CLICK_ID,
+            '1.5',
+            true,
+            $amount,
+            $id,
+            ['customer_ref' => 'c-9'],
+            [['sku' => 'A', 'quantity' => 2]],
+            $request
+        );
     }
 
     public function testWhatIsKeptIsWhatTheWriterWasOwed(): void

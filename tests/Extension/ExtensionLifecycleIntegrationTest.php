@@ -245,7 +245,11 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         $this->refused(LtvInputException::class, null, fn () => $hooks->delete(self::OWNER, $webhook));
         $this->refused(LtvInputException::class, null, fn () => $hooks->rotateSecret(self::OWNER, $webhook, 0, time()));
         $this->refused(\DomainException::class, null, fn () => ApiKeyStore::replace(
-            self::$db, self::OWNER, ApiKeyStore::hash($credentials['api_key']), 'k' . bin2hex(random_bytes(12)), time()
+            self::$db,
+            self::OWNER,
+            ApiKeyStore::hash($credentials['api_key']),
+            'k' . bin2hex(random_bytes(12)),
+            time()
         ));
     }
 
@@ -297,7 +301,8 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
 
         $this->answer = 500;
         $e = $this->refused(UpstreamUnavailableException::class, null, fn () => $this->api()->upgrade(
-            ManifestFixture::ID, $more + ['grant' => ['clicks:read']]
+            ManifestFixture::ID,
+            $more + ['grant' => ['clicks:read']]
         ));
         self::assertStringContainsString('HTTP 500', $e->getMessage());
         self::assertSame('1.0.0', $this->api()->get(ManifestFixture::ID)['data']['version'], 'a refused migration changes nothing');
@@ -317,7 +322,8 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
 
         $this->refused(ConflictException::class, null, fn () => $this->api()->upgrade(ManifestFixture::ID, $this->unsigned(['version' => '1.0.5'])));
         $this->refused(ValidationException::class, 'manifest.id', fn () => $this->api()->upgrade(
-            ManifestFixture::ID, $this->unsigned(['id' => 'com.example.other', 'version' => '2.0.0'])
+            ManifestFixture::ID,
+            $this->unsigned(['id' => 'com.example.other', 'version' => '2.0.0'])
         ));
     }
 
@@ -618,10 +624,12 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
     private function clean(): void
     {
         $users = self::OWNER . ',' . self::OTHER;
-        foreach ([
+        foreach (
+            [
             '202_extensions', '202_extension_versions', '202_extension_events', '202_api_keys', '202_ltv_webhook_deliveries',
             '202_ltv_webhooks', '202_integration_secrets', '202_integration_secret_events', '202_user_role', '202_users',
-        ] as $table) {
+            ] as $table
+        ) {
             self::q("DELETE FROM $table WHERE user_id IN ($users)");
         }
     }

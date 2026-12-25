@@ -44,11 +44,13 @@ final class WritersAtOnceIntegrationTest extends TestCase
     protected function setUp(): void
     {
         $this->goalSetUp();
-        foreach ([
+        foreach (
+            [
             '202_customers', '202_customer_aliases', '202_customer_fields', '202_customer_field_values', '202_subscriptions', '202_engagement_events', '202_spend_ledger',
             '202_notification_pending', '202_provider_receipt_claims', '202_clicks_visitor', '202_identity_signals',
             '202_identity_visitors', '202_identity_observations',
-        ] as $table) {
+            ] as $table
+        ) {
             self::assertTrue(self::$db->query('TRUNCATE TABLE ' . $table), $table);
         }
         $this->racing = self::connect(new MeanwhileMysqli());

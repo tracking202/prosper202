@@ -64,15 +64,19 @@ final class WriteStatementTest extends TestCase
                 if (preg_match('/\A\s*(?:INSERT(?:\s+IGNORE)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+IGNORE)?|DELETE\s+FROM)\s+`?(202_\w+)`?\s+(?!TO\b)\S/i', $sql, $m) !== 1) {
                     continue;
                 }
-                if (preg_match('/\A\s*(?:UPDATE|INSERT)\b.*?(?:202_\w+`?\s+\(?(?:SET\s*)?(?:unread|\z)|202_\w*unread|\AUPDATE 202_\w+ \()/is', $sql) === 1
-                    || preg_match('/\A\s*UPDATE\s+202_\w+\s+\(/i', $sql) === 1) {
+                if (
+                    preg_match('/\A\s*(?:UPDATE|INSERT)\b.*?(?:202_\w+`?\s+\(?(?:SET\s*)?(?:unread|\z)|202_\w*unread|\AUPDATE 202_\w+ \()/is', $sql) === 1
+                    || preg_match('/\A\s*UPDATE\s+202_\w+\s+\(/i', $sql) === 1
+                ) {
                     continue; // its columns are put in at runtime, or it is a label
                 }
                 $read++;
                 $found = WriteStatement::read($sql);
                 $columns = $found === null ? [] : array_merge(...array_values($found->targets));
-                if ($found === null || !isset($found->targets[strtolower($m[1])]) || preg_grep('/\A[a-z]\w*\z/', $columns, PREG_GREP_INVERT) !== []
-                    || (stripos(ltrim($sql), 'DELETE') !== 0 && $columns === [])) {
+                if (
+                    $found === null || !isset($found->targets[strtolower($m[1])]) || preg_grep('/\A[a-z]\w*\z/', $columns, PREG_GREP_INVERT) !== []
+                    || (stripos(ltrim($sql), 'DELETE') !== 0 && $columns === [])
+                ) {
                     $wrong[] = $path . ':' . $string['line'] . ' ' . substr((string) preg_replace('/\s+/', ' ', $sql), 0, 160);
                 }
             }

@@ -45,8 +45,10 @@ final class AuditRecorder
                 continue;
             }
             $id = $watched['id'] === null ? null : self::placed($write, $watched['id'], $bound);
-            if ($id === null && $watched['id'] !== null && $insertId > 0 && $write->oneRow
-                && !in_array($table, AuditTables::NAMED_BY_PARENT, true)) {
+            if (
+                $id === null && $watched['id'] !== null && $insertId > 0 && $write->oneRow
+                && !in_array($table, AuditTables::NAMED_BY_PARENT, true)
+            ) {
                 $id = (string) $insertId;
             }
             if ($id !== null && (AuditTables::COUNTERS[$table] ?? null) === $id) {

@@ -59,8 +59,10 @@ final class SignalPolicy
      */
     public static function apply(array $get, ConsentSignals $signals, string $setting, \Closure $held): array
     {
-        if ($setting === self::OFF || ($signals->optIn === null && $signals->optOut === null)
-            || !RequestSignals::consentGiven($get)) {
+        if (
+            $setting === self::OFF || ($signals->optIn === null && $signals->optOut === null)
+            || !RequestSignals::consentGiven($get)
+        ) {
             return $get;
         }
         $isHeld = $held();

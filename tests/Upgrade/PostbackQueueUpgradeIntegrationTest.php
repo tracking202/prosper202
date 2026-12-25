@@ -40,8 +40,10 @@ final class PostbackQueueUpgradeIntegrationTest extends TestCase
                 self::assertSame('RETURNED true', $out, $err);
                 self::assertStringNotContainsString('Prosper202 upgrade', $err);
                 self::assertSame($installed, [self::shape('202_postback_queue'), self::shape('202_users_pref')]);
-                self::assertSame([['user_pref_fast_postbacks' => $chosen]],
-                    self::rows('SELECT user_pref_fast_postbacks FROM 202_users_pref WHERE user_id = ' . self::USER));
+                self::assertSame(
+                    [['user_pref_fast_postbacks' => $chosen]],
+                    self::rows('SELECT user_pref_fast_postbacks FROM 202_users_pref WHERE user_id = ' . self::USER)
+                );
                 if ($chosen === '0') {
                     self::q('UPDATE 202_users_pref SET user_pref_fast_postbacks = 1 WHERE user_id = ' . self::USER);
                     self::q("INSERT INTO 202_postback_queue SET user_id = 1, click_id = 1, endpoint = 'pb', status = 'queued', next_attempt_at = 0, received_at = 0");

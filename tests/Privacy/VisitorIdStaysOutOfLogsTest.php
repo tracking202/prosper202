@@ -148,8 +148,10 @@ final class VisitorIdStaysOutOfLogsTest extends TestCase
         ));
         $leaks = [];
         foreach ($tokens as $i => $token) {
-            if (!is_array($token) || !in_array($token[0], [T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED], true)
-                || ($tokens[$i + 1] ?? null) !== '(') {
+            if (
+                !is_array($token) || !in_array($token[0], [T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED], true)
+                || ($tokens[$i + 1] ?? null) !== '('
+            ) {
                 continue;
             }
             $name = strtolower(ltrim($token[1], '\\'));
@@ -163,8 +165,10 @@ final class VisitorIdStaysOutOfLogsTest extends TestCase
                     $depth++;
                 } elseif ($tokens[$j] === ')' && --$depth === 0) {
                     break;
-                } elseif (is_array($tokens[$j]) && in_array($tokens[$j][0], [T_VARIABLE, T_STRING], true)
-                    && in_array($tokens[$j][1], self::NAMES, true)) {
+                } elseif (
+                    is_array($tokens[$j]) && in_array($tokens[$j][0], [T_VARIABLE, T_STRING], true)
+                    && in_array($tokens[$j][1], self::NAMES, true)
+                ) {
                     $leaks[] = $tokens[$j][2] . ': ' . $tokens[$j][1];
                 }
             }

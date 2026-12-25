@@ -84,8 +84,10 @@ final class AuditApiIntegrationTest extends TestCase
         self::assertSame(['3'], self::ids($api->list(['entity' => 'trackers', 'entity_id' => '3'])));
         self::assertSame(['3', '1'], self::ids($api->list(['time_from' => (string) self::T0, 'time_to' => (string) (self::T0 + 2)])));
         self::assertSame([], self::ids($api->list(['surface' => 'cron'])));
-        foreach (['entity' => 'tracker', 'action' => 'De lete', 'surface' => 'web', 'order' => 'up', 'limit' => '501', 'cursor' => '-1',
-            'actor_user_id' => '7001x', 'time_from' => 'soon', 'entity_id' => ['1'], 'colour' => 'red'] as $name => $value) {
+        foreach (
+            ['entity' => 'tracker', 'action' => 'De lete', 'surface' => 'web', 'order' => 'up', 'limit' => '501', 'cursor' => '-1',
+            'actor_user_id' => '7001x', 'time_from' => 'soon', 'entity_id' => ['1'], 'colour' => 'red'] as $name => $value
+        ) {
             try {
                 $api->list([$name => $value]);
                 self::fail("$name was taken");

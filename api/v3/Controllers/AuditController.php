@@ -155,12 +155,14 @@ final class AuditController
     {
         $filters = [];
         $errors = [];
-        foreach ([
+        foreach (
+            [
             'entity' => ['/\A[a-z0-9-]{1,64}\z/', 'an entity as the log names it: campaigns, trackers, users, ...'],
             'entity_id' => ['/\A[A-Za-z0-9_-]{1,64}\z/', 'one record\'s id'],
             'action' => ['/\A[a-z_]{1,16}\z/', 'create, update, delete, or another action the log names'],
             'surface' => ['/\A(?:' . implode('|', AuditContext::SURFACES) . ')\z/', 'one of ' . implode(', ', AuditContext::SURFACES)],
-        ] as $name => [$form, $words]) {
+            ] as $name => [$form, $words]
+        ) {
             $value = $params[$name] ?? '';
             if ($value === '') {
                 continue;

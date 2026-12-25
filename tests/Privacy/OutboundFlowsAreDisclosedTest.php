@@ -295,12 +295,16 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
                 }
                 continue;
             }
-            if ($name === 'VendorFetch' && is_array($tokens[$i + 1] ?? null) && $tokens[$i + 1][0] === T_DOUBLE_COLON
-                && strtolower($tokens[$i + 2][1] ?? '') === 'fetch') {
+            if (
+                $name === 'VendorFetch' && is_array($tokens[$i + 1] ?? null) && $tokens[$i + 1][0] === T_DOUBLE_COLON
+                && strtolower($tokens[$i + 2][1] ?? '') === 'fetch'
+            ) {
                 return true;
             }
-            if (($tokens[$i + 1] ?? null) !== '('
-                || in_array($before, [T_FUNCTION, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON], true)) {
+            if (
+                ($tokens[$i + 1] ?? null) !== '('
+                || in_array($before, [T_FUNCTION, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON], true)
+            ) {
                 continue;
             }
             $name = strtolower($name);
@@ -350,8 +354,10 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         $depth = null;
         foreach ($tokens as $i => $token) {
             if ($depth === null) {
-                if (is_array($token) && $token[0] === T_STRING && $token[1] === $method && is_array($tokens[$i - 1] ?? null)
-                    && $tokens[$i - 1][0] === T_FUNCTION) {
+                if (
+                    is_array($token) && $token[0] === T_STRING && $token[1] === $method && is_array($tokens[$i - 1] ?? null)
+                    && $tokens[$i - 1][0] === T_FUNCTION
+                ) {
                     $depth = 0;
                 }
                 continue;
@@ -360,8 +366,10 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
                 $depth++;
             } elseif ($token === '}' && --$depth === 0) {
                 break;
-            } elseif (is_array($token) && in_array($token[0], [T_STRING, T_VARIABLE], true) && $depth > 0
-                && in_array($tokens[$i + 1] ?? null, ['(', ')'], true)) {
+            } elseif (
+                is_array($token) && in_array($token[0], [T_STRING, T_VARIABLE], true) && $depth > 0
+                && in_array($tokens[$i + 1] ?? null, ['(', ')'], true)
+            ) {
                 $calls[] = strtolower(ltrim($token[1], '$'));
             }
         }

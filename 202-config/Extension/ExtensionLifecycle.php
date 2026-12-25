@@ -89,10 +89,21 @@ final class ExtensionLifecycle
             }
             $id = $this->store->insert($this->userId, $manifest, $grant, $publisherKey, self::coreIdentity(), $actor, $now);
             $this->store->addVersion(
-                $this->userId, $id, $manifest->version, (string) $package['manifest'], $signature, $grant, null, $now
+                $this->userId,
+                $id,
+                $manifest->version,
+                (string) $package['manifest'],
+                $signature,
+                $grant,
+                null,
+                $now
             );
             $this->store->logEvent(
-                $this->userId, $manifest->id, 'installed', $manifest->version, $actor,
+                $this->userId,
+                $manifest->id,
+                'installed',
+                $manifest->version,
+                $actor,
                 ($signature === null ? 'unsigned, acknowledged' : 'signed by ' . ManifestSignature::fingerprint((string) $publisherKey))
                     . '; granted ' . ($grant === [] ? 'nothing' : implode(', ', $grant)),
                 $now
@@ -191,13 +202,23 @@ final class ExtensionLifecycle
             // Left by an upgrade that was rolled back to an older version still.
             $this->store->removeVersion($this->userId, $id, $manifest->version);
             $this->store->addVersion(
-                $this->userId, $id, $manifest->version, (string) $package['manifest'], $signature, $grant,
-                (string) $row['version'], $now
+                $this->userId,
+                $id,
+                $manifest->version,
+                (string) $package['manifest'],
+                $signature,
+                $grant,
+                (string) $row['version'],
+                $now
             );
             $this->store->moveTo($this->userId, $id, $manifest, $grant, $publisherKey, self::coreIdentity(), $now);
             $this->release($row, $manifest->version, $now);
             $this->store->logEvent(
-                $this->userId, $manifest->id, 'upgraded', $manifest->version, $actor,
+                $this->userId,
+                $manifest->id,
+                'upgraded',
+                $manifest->version,
+                $actor,
                 'from ' . $row['version'] . '; ' . $migrated . '; granted ' . ($grant === [] ? 'nothing' : implode(', ', $grant)),
                 $now
             );
@@ -223,7 +244,13 @@ final class ExtensionLifecycle
             $this->store->removeVersion($this->userId, $id, $current->version);
             $this->release($row, $manifest->version, $now);
             $this->store->logEvent(
-                $this->userId, $manifest->id, 'rolled_back', $manifest->version, $actor, 'from ' . $current->version . '; ' . $migrated, $now
+                $this->userId,
+                $manifest->id,
+                'rolled_back',
+                $manifest->version,
+                $actor,
+                'from ' . $current->version . '; ' . $migrated,
+                $now
             );
         });
     }
@@ -361,8 +388,13 @@ final class ExtensionLifecycle
             }
             $this->store->delete($this->userId, $id);
             $this->store->logEvent(
-                $this->userId, $key, 'uninstalled', (string) $seen['version'], $actor,
-                'its records: ' . $outcome['on_uninstall'] . '; ' . $outcome['note'], $now
+                $this->userId,
+                $key,
+                'uninstalled',
+                (string) $seen['version'],
+                $actor,
+                'its records: ' . $outcome['on_uninstall'] . '; ' . $outcome['note'],
+                $now
             );
         });
 
@@ -398,7 +430,13 @@ final class ExtensionLifecycle
             }
             $names = [...array_keys($changes['values']), ...array_keys($changes['secrets'])];
             $this->store->logEvent(
-                $this->userId, $manifest->id, 'configured', (string) $row['version'], $actor, 'changed ' . implode(', ', $names), $now
+                $this->userId,
+                $manifest->id,
+                'configured',
+                (string) $row['version'],
+                $actor,
+                'changed ' . implode(', ', $names),
+                $now
             );
         });
     }
@@ -785,8 +823,10 @@ final class ExtensionLifecycle
     {
         $set = [];
         foreach ($manifest->settings as $setting) {
-            if ($setting['kind'] === 'secret'
-                && $this->secretStore()->marker($this->userId, Settings::secretName($installationId, $setting['name']), $now) !== null) {
+            if (
+                $setting['kind'] === 'secret'
+                && $this->secretStore()->marker($this->userId, Settings::secretName($installationId, $setting['name']), $now) !== null
+            ) {
                 $set[] = $setting['name'];
             }
         }

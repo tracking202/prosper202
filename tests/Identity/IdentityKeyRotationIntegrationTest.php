@@ -82,8 +82,11 @@ final class IdentityKeyRotationIntegrationTest extends TestCase
         self::assertSame('0', self::one('SELECT COUNT(*) FROM 202_identity_signals WHERE key_no = 0'), 'the old rows aged out');
         self::assertSame($person, $this->attach(4, self::vid(1)), 'the row written under the new key carried them over');
         self::assertNotNull($this->attach(5, self::vid(2)));
-        self::assertSame('2', self::one("SELECT COUNT(DISTINCT visitor_key) FROM 202_clicks_visitor WHERE click_id IN (2, 5)"),
-            'one who did not come back is a new visitor');
+        self::assertSame(
+            '2',
+            self::one("SELECT COUNT(DISTINCT visitor_key) FROM 202_clicks_visitor WHERE click_id IN (2, 5)"),
+            'one who did not come back is a new visitor'
+        );
     }
 
     public function testTheOldKeyIsGoneFromTheTableOnceItsRowsAre(): void

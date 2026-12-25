@@ -28,11 +28,13 @@ final class ManifestSchemaTest extends TestCase
 
     public function testTheSchemaTakesWhatTheParserTakes(): void
     {
-        foreach ([
+        foreach (
+            [
             ManifestFixture::json(),
             ManifestFixture::json(['ui' => null, 'events' => null, 'settings' => null, 'limits' => null, 'migrations' => null, 'permissions' => null]),
             (string) file_get_contents(self::root() . '/documentation/examples/conversion-counter/manifest.json'),
-        ] as $manifest) {
+            ] as $manifest
+        ) {
             Manifest::parse($manifest);
             self::assertSame([], self::problems($manifest));
         }
@@ -53,7 +55,8 @@ final class ManifestSchemaTest extends TestCase
     public function testBothNameTheSameFieldsAtEveryLevel(): void
     {
         $manifest = json_decode(ManifestFixture::json(), false, 16, JSON_THROW_ON_ERROR);
-        foreach ([
+        foreach (
+            [
             'manifest' => [$manifest, self::schema()],
             'manifest.runtime' => [$manifest->runtime, self::schema()['properties']['runtime']],
             'manifest.requires' => [$manifest->requires, self::schema()['properties']['requires']],
@@ -62,7 +65,8 @@ final class ManifestSchemaTest extends TestCase
             'manifest.limits' => [$manifest->limits, self::schema()['properties']['limits']],
             'manifest.migrations' => [$manifest->migrations, self::schema()['properties']['migrations']],
             'manifest.data' => [$manifest->data, self::schema()['properties']['data']],
-        ] as $path => [$object, $schema]) {
+            ] as $path => [$object, $schema]
+        ) {
             $object->zzz = 1;
             try {
                 Manifest::parse(json_encode($manifest, JSON_THROW_ON_ERROR));
@@ -195,7 +199,10 @@ final class ManifestSchemaTest extends TestCase
     private static function schema(): array
     {
         return self::$schema ??= json_decode(
-            (string) file_get_contents(self::root() . '/schemas/extension-manifest.v1.schema.json'), true, 32, JSON_THROW_ON_ERROR
+            (string) file_get_contents(self::root() . '/schemas/extension-manifest.v1.schema.json'),
+            true,
+            32,
+            JSON_THROW_ON_ERROR
         );
     }
 

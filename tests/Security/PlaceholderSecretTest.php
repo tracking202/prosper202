@@ -32,11 +32,13 @@ final class PlaceholderSecretTest extends TestCase
 
     public function testAKeyThatRepeatsOrCountsIsOneAndARandomOneIsNot(): void
     {
-        foreach ([
+        foreach (
+            [
             str_repeat('0', 64), str_repeat('ab', 32), str_repeat('0123456789abcdef', 4),
             str_repeat('00112233445566778899aabbccddeeff', 2), strtoupper(str_repeat('00112233445566778899aabbccddeeff', 2)),
             '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f', '',
-        ] as $known) {
+            ] as $known
+        ) {
             self::assertTrue(PlaceholderSecret::isKey($known), $known);
         }
         self::assertFalse(PlaceholderSecret::isKey('9f8e1c0b7d2a4f63e5b1c8d70a9f3e42617bd05c8e9a41f2b36d7c0e5f8a1b24'));

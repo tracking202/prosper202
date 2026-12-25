@@ -156,8 +156,15 @@ final class ConsentStateIntegrationTest extends TestCase
 
     private static function answer(int $clickId, string $choice): void
     {
-        $parsed = ConsentIntake::parse(['proof' => PurLinkProof::issue(PurLinkProof::CONSENT, $clickId, self::USER, self::USER, time(),
-            ConsentProof::LIFETIME, self::KEY), 'choice' => $choice, 'source' => 'page']);
+        $parsed = ConsentIntake::parse(['proof' => PurLinkProof::issue(
+            PurLinkProof::CONSENT,
+            $clickId,
+            self::USER,
+            self::USER,
+            time(),
+            ConsentProof::LIFETIME,
+            self::KEY
+        ), 'choice' => $choice, 'source' => 'page']);
         self::assertIsArray($parsed);
         self::assertSame('applied', (new ConsentIntake(self::conn()))->apply($parsed, time(), self::KEY));
     }

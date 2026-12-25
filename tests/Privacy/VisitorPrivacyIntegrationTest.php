@@ -46,9 +46,11 @@ final class VisitorPrivacyIntegrationTest extends TestCase
             self::connectScratch();
         }
         self::requireScratch();
-        foreach ([...ClickRetention::TABLES, '202_conversion_logs', '202_identity_visitors', '202_identity_signals', '202_identity_merges',
+        foreach (
+            [...ClickRetention::TABLES, '202_conversion_logs', '202_identity_visitors', '202_identity_signals', '202_identity_merges',
             '202_identity_keys', '202_customers', '202_customer_aliases', '202_revenue_events', '202_privacy_requests', '202_users_pref',
-            '202_consent_records'] as $table) {
+            '202_consent_records'] as $table
+        ) {
             self::q("TRUNCATE TABLE $table");
         }
         foreach ([self::USER => 'https://brand.example/privacy', self::OTHER => ''] as $user => $policy) {

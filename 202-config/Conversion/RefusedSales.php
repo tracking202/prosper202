@@ -68,7 +68,12 @@ final class RefusedSales
             $sale = $amount === null
                 ? ['units' => Amount::toUnits($terms['default_payout']), 'currency' => $currency]
                 : (new MysqlConversionRepository($this->conn))->statedMoney(
-                    Amount::toUnits($amount), null, $source, $terms['paid_in'], $currency, 'of campaign ' . $campaignId
+                    Amount::toUnits($amount),
+                    null,
+                    $source,
+                    $terms['paid_in'],
+                    $currency,
+                    'of campaign ' . $campaignId
                 );
         }
         if ($sale['units'] !== null) {

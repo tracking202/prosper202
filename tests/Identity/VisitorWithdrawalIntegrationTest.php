@@ -40,8 +40,10 @@ final class VisitorWithdrawalIntegrationTest extends TestCase
             self::connectScratch();
         }
         self::requireScratch();
-        foreach (['202_identity_keys', '202_identity_visitors', '202_identity_signals', '202_identity_observations', '202_identity_merges',
-            '202_clicks_visitor', '202_click_consent_refusals', '202_clicks', '202_click_latest_visits'] as $table) {
+        foreach (
+            ['202_identity_keys', '202_identity_visitors', '202_identity_signals', '202_identity_observations', '202_identity_merges',
+            '202_clicks_visitor', '202_click_consent_refusals', '202_clicks', '202_click_latest_visits'] as $table
+        ) {
             self::q("TRUNCATE TABLE $table");
         }
     }

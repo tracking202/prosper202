@@ -118,8 +118,10 @@ final class CookieDeclarationTest extends TestCase
         self::assertSame(1, preg_match_all('/`p202 /', self::page()), 'the one command the page names');
         self::assertStringContainsString('{name: "user_pref_visitor_cookie_days"', (string) file_get_contents("$root/go-cli/cmd/user_prefs.go"));
         self::assertStringContainsString('Run: "p202 user prefs update"', (string) file_get_contents("$root/go-cli/cmd/search_tasks.go"));
-        self::assertMatchesRegularExpression('/>Visitor consent<\/h2>.*<summary>Advanced .*id="user_pref_visitor_cookie_days"/s',
-            (string) file_get_contents("$root/202-account/account.php"));
+        self::assertMatchesRegularExpression(
+            '/>Visitor consent<\/h2>.*<summary>Advanced .*id="user_pref_visitor_cookie_days"/s',
+            (string) file_get_contents("$root/202-account/account.php")
+        );
         self::assertStringContainsString('Personal Settings, Visitor consent, Advanced', self::page());
     }
 

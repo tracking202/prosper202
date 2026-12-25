@@ -27,8 +27,10 @@ function p202_extension_slots(string $slot): array
     static $read = [];
 
     $userId = (int) ($_SESSION['user_id'] ?? 0);
-    if ($userId < 1 || isset($_SESSION['publisher']) || !$db instanceof \mysqli
-        || !is_object($userObj) || CampaignDataMask::hidden()) {
+    if (
+        $userId < 1 || isset($_SESSION['publisher']) || !$db instanceof \mysqli
+        || !is_object($userObj) || CampaignDataMask::hidden()
+    ) {
         return [];
     }
     if (!isset($read[$userId])) {

@@ -159,8 +159,13 @@ final class PostbackQueueIntegrationTest extends TestCase
 
     private static function another(): \mysqli
     {
-        return new \mysqli((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'),
-            (string) getenv('P202_TEST_DB_NAME'), (int) getenv('P202_TEST_DB_PORT'));
+        return new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) getenv('P202_TEST_DB_USER'),
+            (string) getenv('P202_TEST_DB_PASS'),
+            (string) getenv('P202_TEST_DB_NAME'),
+            (int) getenv('P202_TEST_DB_PORT')
+        );
     }
 
     private static function until(callable $happens, string $what): void
@@ -186,12 +191,17 @@ final class PostbackQueueIntegrationTest extends TestCase
 
         self::assertSame(1, self::work()['done']);
         $rows = self::conversions($click);
-        self::assertSame([['K1', '7.50000', $receipt['received_at']]],
-            array_map(static fn (array $r): array => [$r['transaction_id'], $r['click_payout'], $r['conv_time']], $rows), 'dated when it came');
+        self::assertSame(
+            [['K1', '7.50000', $receipt['received_at']]],
+            array_map(static fn (array $r): array => [$r['transaction_id'], $r['click_payout'], $r['conv_time']], $rows),
+            'dated when it came'
+        );
         [$receipt] = self::receipts($click);
         self::assertSame(['done', 'recorded', $rows[0]['conv_id'], null], [$receipt['status'], $receipt['outcome'], $receipt['conversion_id'], $receipt['payload']]);
-        self::assertSame([['outcome' => 'recorded', 'conversion_id' => $rows[0]['conv_id']]],
-            self::rows("SELECT outcome, conversion_id FROM 202_inbound_log WHERE click_id = $click"));
+        self::assertSame(
+            [['outcome' => 'recorded', 'conversion_id' => $rows[0]['conv_id']]],
+            self::rows("SELECT outcome, conversion_id FROM 202_inbound_log WHERE click_id = $click")
+        );
         self::assertCount(1, self::rows('SELECT 1 FROM 202_notification_pending WHERE conv_id = ' . $rows[0]['conv_id']), 'its traffic source is told');
         self::assertSame(0, self::work()['done'], 'once');
     }
@@ -299,8 +309,10 @@ final class PostbackQueueIntegrationTest extends TestCase
             $ids = array_column(self::conversions($click), 'transaction_id');
             sort($ids);
             self::assertSame(['S1', 'S2', 'S3', 'S4', 'S5'], $ids, "click $click");
-            self::assertSame([['click_payout' => '6.25000', 'click_lead' => '1']],
-                self::rows("SELECT click_payout, click_lead FROM 202_clicks WHERE click_id = $click"));
+            self::assertSame(
+                [['click_payout' => '6.25000', 'click_lead' => '1']],
+                self::rows("SELECT click_payout, click_lead FROM 202_clicks WHERE click_id = $click")
+            );
         }
         self::assertSame([], self::rows("SELECT receipt_id, last_error FROM 202_postback_queue WHERE status <> 'done'"));
     }
@@ -369,8 +381,11 @@ final class PostbackQueueIntegrationTest extends TestCase
         self::assertCount(1, $rows);
         [$receipt] = self::receipts($click);
         self::assertSame(['done', 'recorded', $rows[0]['conv_id']], [$receipt['status'], $receipt['outcome'], $receipt['conversion_id']]);
-        self::assertSame([['income' => '4.00000']], self::rows("SELECT income FROM 202_dataengine WHERE click_id = $click"),
-            'the report row the killed worker did not write');
+        self::assertSame(
+            [['income' => '4.00000']],
+            self::rows("SELECT income FROM 202_dataengine WHERE click_id = $click"),
+            'the report row the killed worker did not write'
+        );
     }
 
     public function testAPoisonReceiptFailsVisiblyAndHoldsBackOnlyItsOwnClick(): void
@@ -402,16 +417,20 @@ final class PostbackQueueIntegrationTest extends TestCase
         $status = (new PostbackQueue(new Connection(self::$db)))->status(self::USER);
         self::assertSame([0, 1, 'P1'], [$status['waiting'], $status['failed'], $status['failed_receipts'][0]['transaction_id']]);
         self::assertSame(0, (new PostbackQueue(new Connection(self::$db)))->retry(self::USER + 1, null, time()), 'not another account\'s');
-        self::assertSame([['outcome' => 'failed', 'accepted' => '0']],
-            self::rows('SELECT outcome, accepted FROM 202_inbound_log WHERE inbound_id = ' . $first['inbound_id']));
+        self::assertSame(
+            [['outcome' => 'failed', 'accepted' => '0']],
+            self::rows('SELECT outcome, accepted FROM 202_inbound_log WHERE inbound_id = ' . $first['inbound_id'])
+        );
 
         $payload['log']['source'] = 'postback';
         self::q('UPDATE 202_postback_queue SET payload = ' . self::str((string) json_encode($payload)) . ' WHERE receipt_id = ' . $first['receipt_id']);
         self::assertSame(1, (new PostbackQueue(new Connection(self::$db)))->retry(self::USER, null, time()));
         self::work();
         self::assertSame(['P1', 'P2'], array_column(self::rows("SELECT transaction_id FROM 202_conversion_logs WHERE click_id = $bad ORDER BY transaction_id"), 'transaction_id'));
-        self::assertSame([['outcome' => 'recorded', 'accepted' => '1']],
-            self::rows('SELECT outcome, accepted FROM 202_inbound_log WHERE inbound_id = ' . $first['inbound_id']));
+        self::assertSame(
+            [['outcome' => 'recorded', 'accepted' => '1']],
+            self::rows('SELECT outcome, accepted FROM 202_inbound_log WHERE inbound_id = ' . $first['inbound_id'])
+        );
     }
 
     public function testTheApiShowsAndRetriesTheAccountsOwnOnly(): void
@@ -426,8 +445,10 @@ final class PostbackQueueIntegrationTest extends TestCase
 
         $shown = $mine->show([])['data'];
         self::assertSame([true, 1, 1], [$shown['enabled'], $shown['waiting'], $shown['failed']]);
-        self::assertSame([$receipt, $click, 'A1', 'why'], array_map(static fn (string $key): mixed => $shown['failed_receipts'][0][$key],
-            ['receipt_id', 'click_id', 'transaction_id', 'error']));
+        self::assertSame([$receipt, $click, 'A1', 'why'], array_map(
+            static fn (string $key): mixed => $shown['failed_receipts'][0][$key],
+            ['receipt_id', 'click_id', 'transaction_id', 'error']
+        ));
         self::assertArrayNotHasKey('payload', $shown['failed_receipts'][0]);
         $nothing = $theirs->show([])['data'];
         self::assertSame([false, 0, null, 0, []], [$nothing['enabled'], $nothing['waiting'], $nothing['oldest_waiting_at'], $nothing['failed'], $nothing['failed_receipts']]);

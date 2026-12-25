@@ -310,8 +310,13 @@ final class PostbackWorker
             $this->queue->retryAt((int) $row['user_id'], (int) $row['receipt_id'], $why, (int) $row['next_attempt_at'], $tries - 1);
         } else {
             $waits = PostbackQueue::WAITS;
-            $this->queue->retryAt((int) $row['user_id'], (int) $row['receipt_id'], $why, $now + $waits[min($tries, count($waits)) - 1],
-                min($tries, PostbackQueue::MAX_TRIES - 1));
+            $this->queue->retryAt(
+                (int) $row['user_id'],
+                (int) $row['receipt_id'],
+                $why,
+                $now + $waits[min($tries, count($waits)) - 1],
+                min($tries, PostbackQueue::MAX_TRIES - 1)
+            );
         }
 
         return ['state' => 'waiting', 'conversion_id' => null];

@@ -417,8 +417,10 @@ final class AuditTables
         if ($kind === self::DATA && !$signedIn) {
             return null;
         }
-        if ($action === AuditRecord::UPDATE && $columns !== []
-            && array_diff($columns, self::QUIET_COLUMNS[$table] ?? [], $signedIn ? [] : self::MACHINE_COLUMNS[$table] ?? []) === []) {
+        if (
+            $action === AuditRecord::UPDATE && $columns !== []
+            && array_diff($columns, self::QUIET_COLUMNS[$table] ?? [], $signedIn ? [] : self::MACHINE_COLUMNS[$table] ?? []) === []
+        ) {
             return null;
         }
 

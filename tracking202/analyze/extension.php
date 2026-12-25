@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 /** An extension's report (its reporting.tabs slot), opened from the Analyze strip. */
+
 include_once dirname(__DIR__, 2) . '/202-config/connect.php';
 require_once dirname(__DIR__, 2) . '/202-config/functions-extensions-ui.php';
 

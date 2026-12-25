@@ -117,8 +117,10 @@ final class AuditedMysqli extends \mysqli
         $write = $this->watched($query);
         if ($write === null) {
             $answer = parent::query($query, $result_mode);
-            if ($answer === true && $this->recorder !== null
-                && preg_match('/\A\s*ROLLBACK\s+(?:WORK\s+)?TO\s+(?:SAVEPOINT\s+)?`?(\w+)`?\s*;?\s*\z/i', $query, $m) === 1) {
+            if (
+                $answer === true && $this->recorder !== null
+                && preg_match('/\A\s*ROLLBACK\s+(?:WORK\s+)?TO\s+(?:SAVEPOINT\s+)?`?(\w+)`?\s*;?\s*\z/i', $query, $m) === 1
+            ) {
                 $this->recorder->rolledBackTo($m[1]);
             }
 

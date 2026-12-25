@@ -267,10 +267,15 @@ final class RefusedSalesServedIntegrationTest extends TestCase
         [$status, $body] = self::get($request, ['Cookie: tracking202subid=' . self::CLICK]);
         self::assertSame(200, $status, $body);
         self::assertSame([], self::counted());
-        self::assertSame([['click_id' => (string) self::CLICK, 'consent_withheld' => '0']],
-            self::rows('SELECT click_id, consent_withheld FROM 202_conversion_logs WHERE user_id = ' . self::USER), self::serverLog());
-        self::assertSame($endpoint === 'px' || $worth === self::PAYOUT ? self::PAYOUT : $worth,
-            (float) self::rows('SELECT click_payout FROM 202_conversion_logs WHERE user_id = ' . self::USER)[0]['click_payout']);
+        self::assertSame(
+            [['click_id' => (string) self::CLICK, 'consent_withheld' => '0']],
+            self::rows('SELECT click_id, consent_withheld FROM 202_conversion_logs WHERE user_id = ' . self::USER),
+            self::serverLog()
+        );
+        self::assertSame(
+            $endpoint === 'px' || $worth === self::PAYOUT ? self::PAYOUT : $worth,
+            (float) self::rows('SELECT click_payout FROM 202_conversion_logs WHERE user_id = ' . self::USER)[0]['click_payout']
+        );
     }
 
     /** A pixel that names the click itself keeps recording there, marked. */
@@ -281,8 +286,11 @@ final class RefusedSalesServedIntegrationTest extends TestCase
             [$status, $body] = self::get("$endpoint.php?subid=" . self::CLICK . '&cid=' . self::CAMPAIGN . '&amount=9', self::REFUSES);
             self::assertSame(200, $status, $body);
             self::assertSame([], self::counted(), $endpoint);
-            self::assertSame([['click_id' => (string) self::CLICK, 'consent_withheld' => '1']],
-                self::rows('SELECT click_id, consent_withheld FROM 202_conversion_logs WHERE user_id = ' . self::USER), $endpoint . self::serverLog());
+            self::assertSame(
+                [['click_id' => (string) self::CLICK, 'consent_withheld' => '1']],
+                self::rows('SELECT click_id, consent_withheld FROM 202_conversion_logs WHERE user_id = ' . self::USER),
+                $endpoint . self::serverLog()
+            );
         }
     }
 
@@ -334,13 +342,15 @@ final class RefusedSalesServedIntegrationTest extends TestCase
     public function testTheReportAnswersTheAccountsOwnCountsByItsDays(): void
     {
         self::q("UPDATE 202_users SET user_timezone = 'Pacific/Auckland' WHERE user_id = " . self::USER);
-        foreach ([
+        foreach (
+            [
             [self::USER, '2026-12-22', self::CAMPAIGN, 'USD', 2, 0, 20],
             [self::USER, '2026-12-23', self::CAMPAIGN, 'USD', 1, 0, 7.5],
             [self::USER, '2026-12-23', 0, 'USD', 3, 3, 0],
             [self::USER, '2026-12-23', self::OTHER_CAMPAIGN, 'EUR', 1, 0, 4],
             [self::OTHER, '2026-12-23', self::OTHER_CAMPAIGN, 'USD', 50, 0, 500],
-        ] as [$user, $day, $campaign, $currency, $sales, $without, $amount]) {
+            ] as [$user, $day, $campaign, $currency, $sales, $without, $amount]
+        ) {
             self::q("INSERT INTO 202_refused_sales VALUES ($user, '$day', $campaign, '$currency', $sales, $without, $amount)");
         }
         $report = new RefusedSalesController(self::$db, self::USER);

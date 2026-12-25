@@ -76,8 +76,10 @@ final class Receipt
             }
         }
         $transactionId = trim($transactionId);
-        if ((int) ($log['click_id'] ?? 0) <= 0 || (int) ($log['user_id'] ?? 0) <= 0 || (int) ($log['conv_time'] ?? 0) <= 0
-            || !is_bool($log['once_per_click'] ?? null) || $log['once_per_click'] !== ($transactionId === '')) {
+        if (
+            (int) ($log['click_id'] ?? 0) <= 0 || (int) ($log['user_id'] ?? 0) <= 0 || (int) ($log['conv_time'] ?? 0) <= 0
+            || !is_bool($log['once_per_click'] ?? null) || $log['once_per_click'] !== ($transactionId === '')
+        ) {
             // Without an id and without once_per_click, a second try could not be told from a second sale.
             return null;
         }

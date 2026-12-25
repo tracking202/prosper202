@@ -127,13 +127,15 @@ final class ManifestTest extends TestCase
         ManifestSignature::verify($package['manifest'], $package['signature'], $package['public_key']);
 
         $otherKey = base64_encode(sodium_crypto_sign_publickey($other));
-        foreach ([
+        foreach (
+            [
             'one more space' => [$package['manifest'] . ' ', $package['signature'], $package['public_key'], 'signature'],
             'another key' => [$package['manifest'], $package['signature'], $otherKey, 'signature'],
             'a short signature' => [$package['manifest'], base64_encode('x'), $package['public_key'], 'signature'],
             'an empty signature' => [$package['manifest'], '', $package['public_key'], 'signature'],
             'a short key' => [$package['manifest'], $package['signature'], base64_encode('x'), 'public_key'],
-        ] as $case => [$text, $signature, $key, $field]) {
+            ] as $case => [$text, $signature, $key, $field]
+        ) {
             try {
                 ManifestSignature::verify($text, $signature, $key);
                 self::fail($case . ' was accepted');
@@ -145,10 +147,12 @@ final class ManifestTest extends TestCase
 
     public function testRangesHoldTheirOwnMajorOnly(): void
     {
-        foreach ([
+        foreach (
+            [
             ['1.0', '^1.0', true], ['1.4', '^1.2', true], ['1.1', '^1.2', false], ['2.0', '^1.0', false],
             ['1.10', '^1.9', true], ['1.2', '~1.2', true], ['1.3', '~1.2', false], ['1.2', '1.2', true], ['1.0', '*', false],
-        ] as [$api, $range, $in]) {
+            ] as [$api, $range, $in]
+        ) {
             self::assertSame($in, Version::inRange($api, $range), $api . ' in ' . $range);
         }
         self::assertTrue(Version::isNewer('1.10.0', '1.9.0'));

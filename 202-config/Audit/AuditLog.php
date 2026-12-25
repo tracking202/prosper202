@@ -97,8 +97,10 @@ final class AuditLog
     public static function commitment(array $row): string
     {
         $fields = [];
-        foreach (['nonce', 'user_id', 'actor_kind', 'actor_user_id', 'actor_ref', 'surface', 'operation', 'entity',
-            'entity_id', 'action', 'fields', 'details', 'row_count', 'created_at'] as $name) {
+        foreach (
+            ['nonce', 'user_id', 'actor_kind', 'actor_user_id', 'actor_ref', 'surface', 'operation', 'entity',
+            'entity_id', 'action', 'fields', 'details', 'row_count', 'created_at'] as $name
+        ) {
             $fields[] = (string) $row[$name];
         }
 
@@ -283,10 +285,12 @@ final class AuditLog
             foreach ($rows as $row) {
                 if ((int) $row['seq'] !== $seq + 1) {
                     $problems[] = 'entry ' . ($seq + 1) . ' is missing: entry ' . $row['seq'] . ' comes after entry ' . $seq;
-                } elseif (!hash_equals(
-                    AuditHash::entry($seq + 1, (int) $row['sealed_id'], (int) $row['sealed_user'], (int) $row['sealed_at'], (string) $row['sealed'], $head),
-                    (string) $row['entry_hash']
-                )) {
+                } elseif (
+                    !hash_equals(
+                        AuditHash::entry($seq + 1, (int) $row['sealed_id'], (int) $row['sealed_user'], (int) $row['sealed_at'], (string) $row['sealed'], $head),
+                        (string) $row['entry_hash']
+                    )
+                ) {
                     $problems[] = 'entry ' . $row['seq'] . ' was changed after it was sealed, or the entry before it was';
                 } else {
                     $seq = (int) $row['seq'];

@@ -82,7 +82,7 @@ final class OurAddressesTest extends TestCase
         $workflow = (string) file_get_contents(SourceScan::repoRoot() . '/.github/workflows/release.yml');
         $check = strpos($workflow, "\n        run: ./scripts/check-service-addresses.sh\n");
         self::assertIsInt($check, 'the Release workflow runs the check');
-        self::assertLessThan(strpos($workflow, 'build/scripts/package-release.sh'."\n          version="), $check, 'before the build');
+        self::assertLessThan(strpos($workflow, 'build/scripts/package-release.sh' . "\n          version="), $check, 'before the build');
     }
 
     /** @return iterable<string, string> */

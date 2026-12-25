@@ -85,10 +85,12 @@ final class AuditedWritesIntegrationTest extends TestCase
         self::q('ALTER TABLE 202_audit_log RENAME TO 202_audit_log_away');
         try {
             $db = self::open();
-            foreach ([
+            foreach (
+                [
                 static fn () => $db->query(self::ADD),
                 static fn () => (new Connection($db))->transaction(static fn () => $db->query(self::ADD)),
-            ] as $write) {
+                ] as $write
+            ) {
                 try {
                     $write();
                     self::fail('the write was made');

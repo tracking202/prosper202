@@ -116,8 +116,14 @@ final class PersonDataIntegrationTest extends PersonDataTestCase
             $receipt = Receipt::of(
                 ['click_id' => $this->clicks[$click], 'user_id' => self::USER, 'conv_time' => time(), 'ip' => '203.0.113.7', 'pixel_type' => 2,
                     'user_agent' => 'Mozilla/5.0', 'click_payout' => '7.00', 'source' => 'postback', 'once_per_click' => false],
-                MatchMethod::CLICK_ID, '', true, '7.00', 'waiting-' . $click,
-                $email === null ? [] : ['customer_ref' => $email, 'customer_ref_type' => 'email_sha256'], [], []
+                MatchMethod::CLICK_ID,
+                '',
+                true,
+                '7.00',
+                'waiting-' . $click,
+                $email === null ? [] : ['customer_ref' => $email, 'customer_ref_type' => 'email_sha256'],
+                [],
+                []
             );
             self::assertNotNull($receipt);
             self::assertNotNull($queue->accept('gpb', $receipt, time()));

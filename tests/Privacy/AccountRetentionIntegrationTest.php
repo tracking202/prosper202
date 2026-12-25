@@ -41,10 +41,12 @@ final class AccountRetentionIntegrationTest extends TestCase
             self::connectScratch();
         }
         self::requireScratch();
-        foreach (['202_clicks', '202_clicks_advance', '202_clicks_spy', '202_clicks_record', '202_clicks_site', '202_clicks_tracking', '202_dataengine',
+        foreach (
+            ['202_clicks', '202_clicks_advance', '202_clicks_spy', '202_clicks_record', '202_clicks_site', '202_clicks_tracking', '202_dataengine',
             '202_click_latest_visits', '202_conversion_logs', '202_identity_visitors', '202_identity_signals', '202_identity_observations',
             '202_identity_merges', '202_clicks_visitor', '202_ip_retention', '202_ltv_webhook_deliveries', '202_goal_outcomes', '202_goal_events',
-            '202_goal_subjects', '202_attribution_pending', '202_ledger_records', '202_users_pref'] as $table) {
+            '202_goal_subjects', '202_attribution_pending', '202_ledger_records', '202_users_pref'] as $table
+        ) {
             self::q("TRUNCATE TABLE $table");
         }
         foreach ([1, self::USER, self::OTHER] as $user) {
@@ -261,8 +263,10 @@ final class AccountRetentionIntegrationTest extends TestCase
     public function testFinishedWebhookDeliveriesGo(): void
     {
         $old = time() - 40 * self::DAY;
-        foreach ([[self::USER, 'delivered', $old], [self::USER, 'failed', $old], [self::USER, 'pending', $old], [self::USER, 'delivered', time()],
-            [self::OTHER, 'delivered', $old]] as [$user, $status, $at]) {
+        foreach (
+            [[self::USER, 'delivered', $old], [self::USER, 'failed', $old], [self::USER, 'pending', $old], [self::USER, 'delivered', time()],
+            [self::OTHER, 'delivered', $old]] as [$user, $status, $at]
+        ) {
             self::q("INSERT INTO 202_ltv_webhook_deliveries SET webhook_id = 1, user_id = $user, event_name = 'e', payload = '{}',"
                 . " status = '$status', created_at = $at, updated_at = $at");
         }

@@ -113,8 +113,11 @@ final class AuditCoversEveryTableTest extends TestCase
         $schema = self::schema();
         self::assertGreaterThan(230, count($schema));
         $known = array_merge(array_keys(AuditTables::ENTITIES), array_keys(AuditTables::NOT_AUDITED));
-        self::assertSame([], array_values(array_diff(array_keys($schema), $known)),
-            'Add the table to AuditTables::ENTITIES. NOT_AUDITED is for one nobody signed in writes, or that is itself the record.');
+        self::assertSame(
+            [],
+            array_values(array_diff(array_keys($schema), $known)),
+            'Add the table to AuditTables::ENTITIES. NOT_AUDITED is for one nobody signed in writes, or that is itself the record.'
+        );
         self::assertSame([], array_values(array_diff($known, array_keys($schema))), 'AuditTables names a table the schema has not');
         self::assertSame([], array_values(array_intersect(array_keys(AuditTables::ENTITIES), array_keys(AuditTables::NOT_AUDITED))));
         self::assertSame(self::NOT_AUDITED, count(AuditTables::NOT_AUDITED), 'an audited table does not move here; the count goes up only with a new table, and its reason');
@@ -154,9 +157,11 @@ final class AuditCoversEveryTableTest extends TestCase
             foreach ($tokens as $i => $token) {
                 $name = is_array($token) ? strtolower(ltrim($token[1], '\\')) : '';
                 $before = $tokens[$i - 1] ?? null;
-                if ((is_array($before) && $before[0] === T_NEW && in_array($name, ['mysqli', 'pdo'], true))
+                if (
+                    (is_array($before) && $before[0] === T_NEW && in_array($name, ['mysqli', 'pdo'], true))
                     || (in_array($name, ['mysqli_connect', 'mysqli_real_connect', 'mysqli_init', 'real_connect'], true) && ($tokens[$i + 1] ?? null) === '(')
-                    || ($name === 'auditedmysqli' && is_array($before) && $before[0] === T_NEW)) {
+                    || ($name === 'auditedmysqli' && is_array($before) && $before[0] === T_NEW)
+                ) {
                     $found[$path] = true;
                 }
             }
@@ -197,8 +202,10 @@ final class AuditCoversEveryTableTest extends TestCase
             }
             $code = self::code($source);
             $static = preg_match('~\Atracking202/(?:static|redirect)/~', $path) === 1;
-            if (preg_match('~(?:include|require)[^;]*connect2\.php~', $code) === 1
-                || ($static && preg_match('~(?:include|require)[^;]*connect\.php~', $code) === 1)) {
+            if (
+                preg_match('~(?:include|require)[^;]*connect2\.php~', $code) === 1
+                || ($static && preg_match('~(?:include|require)[^;]*connect\.php~', $code) === 1)
+            ) {
                 $found[] = $path;
             }
         }
@@ -255,8 +262,10 @@ final class AuditCoversEveryTableTest extends TestCase
                     $found[] = "$path: " . strtoupper(strtok($hit[1], ' ')) . ' ' . $hit[2];
                 }
             }
-            if (preg_match('/AUDIT_(?:LOG|CHAIN)\b/', $code) === 1
-                && !in_array($path, ['202-config/Database/Schema/TableRegistry.php', '202-config/Database/Tables/AuditLogTables.php'], true)) {
+            if (
+                preg_match('/AUDIT_(?:LOG|CHAIN)\b/', $code) === 1
+                && !in_array($path, ['202-config/Database/Schema/TableRegistry.php', '202-config/Database/Tables/AuditLogTables.php'], true)
+            ) {
                 $found[] = "$path names the tables by constant";
             }
         }

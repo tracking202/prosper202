@@ -211,7 +211,11 @@ final class VisitorCookieMatchIntegrationTest extends TestCase
         $this->loadTheEndpointHelpers();
         $_SERVER['REMOTE_ADDR'] = '8.8.8.8';
         $find = fn (?int $campaign): ?int => p202VisitorCookieClick(
-            $this->db, ['user_id' => self::OWNER, 'campaign_allows' => true], [], ['p202vid' => self::VID], $campaign
+            $this->db,
+            ['user_id' => self::OWNER, 'campaign_allows' => true],
+            [],
+            ['p202vid' => self::VID],
+            $campaign
         );
         self::assertSame([101, 101, 100, null], [$find(null), $find(6), $find(5), $find(7)]);
     }
