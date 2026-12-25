@@ -159,6 +159,9 @@ SQL;
     private const CLICKS = 'FROM 202_clicks AS 2c';
     private const CLICKS_BY_KEY = 'FROM 202_clicks AS 2c FORCE INDEX (`click_id`)';
 
+    /** How many clicks slices() puts in a slice. */
+    public const SLICE = 2000;
+
     /**
      * Build the full INSERT ... SELECT ... ON DUPLICATE KEY UPDATE statement.
      *
@@ -244,6 +247,53 @@ SQL;
             . " AND de.click_time < lv.click_time)\n"
             . self::CAMPAIGN_JOIN . "\n"
             . 'WHERE (' . $whereClause . ') AND ' . LatestVisit::isLatest('2c');
+    }
+
+    /**
+     * The range $from to $to in slices to roll up one after the other, first
+     * and last second, with nothing between them: whole UTC hours holding up
+     * to $clicks of the clicks $params names (DataEngine::getSummary()'s
+     * condition) together, or one hour that holds more.
+     *
+     * A range rollup locks the 202_clicks rows it reads, and the gap after
+     * the last of a campaign's, until its statement ends. A campaign with no
+     * click this week has that gap where its neighbour's new clicks go, and
+     * they waited for the campaign's whole history: 5 s for 20,000 clicks.
+     * In slices they wait for the last one.
+     *
+     * @return non-empty-list<array{int, int}>
+     */
+    public static function slices(
+        Connection $conn,
+        int $from,
+        int $to,
+        string $params,
+        int $clicks = self::SLICE
+    ): array {
+        if ($to - $from < 3600) {
+            return [[$from, $to]];
+        }
+        $hours = $conn->prepareWrite(
+            "SELECT 2c.click_time DIV 3600 AS click_hour, COUNT(*) AS clicks FROM 202_clicks AS 2c\n"
+            . self::CAMPAIGN_JOIN . "\n"
+            . 'WHERE (2c.click_time >= ? AND 2c.click_time <= ? ' . $params . ') AND ' . LatestVisit::isLatest('2c')
+            . ' GROUP BY click_hour ORDER BY click_hour'
+        );
+        $conn->bind($hours, 'ii', [$from, $to]);
+        $slices = [];
+        $held = 0;
+        foreach ($conn->fetchAll($hours) as $hour) {
+            $start = (int) $hour['click_hour'] * 3600;
+            if ($held > 0 && $held + (int) $hour['clicks'] > $clicks) {
+                $slices[] = [$from, $start - 1];
+                $from = $start;
+                $held = 0;
+            }
+            $held += (int) $hour['clicks'];
+        }
+        $slices[] = [$from, $to];
+
+        return $slices;
     }
 
     /**

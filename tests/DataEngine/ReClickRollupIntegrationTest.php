@@ -60,6 +60,9 @@ final class ReClickRollupIntegrationTest extends TestCase
     private const FIRST_ACCOUNT = 990871;
     private const LINK_ACCOUNT = 990872;
 
+    /** The first id of the clicks a test makes by the thousand. */
+    private const FIRST_OF_MANY = 99085200;
+
     private const ROTATOR = 77;
 
     /** The first visit's hour; the latest visit is three hours later. */
@@ -111,6 +114,8 @@ final class ReClickRollupIntegrationTest extends TestCase
             self::q("DELETE FROM $table WHERE click_id IN ($clicks)");
         }
         foreach ([self::USER, self::OTHER] as $user) {
+            self::q("DELETE FROM 202_clicks WHERE user_id = $user");
+            self::q("DELETE FROM 202_dataengine WHERE user_id = $user");
             self::q("DELETE FROM 202_aff_campaigns WHERE user_id = $user");
             self::q("DELETE FROM 202_dirty_hours WHERE user_id = $user");
         }
@@ -454,6 +459,89 @@ final class ReClickRollupIntegrationTest extends TestCase
         ]);
         [$out, $err] = self::runEngine(['full', 'dirty-hours']);
         self::assertSame('RETURNED true', $out, $err);
+    }
+
+    /**
+     * A long dirty range is rolled up a slice at a time, so no statement
+     * holds its locks for the whole of it: with the last hour's row held by
+     * another transaction, the hour before it is stored and stays, and the
+     * range stays queued for the next run. A click visited in both has one
+     * row at the end, at its latest visit.
+     */
+    public function testALongDirtyRangeIsRolledUpASliceAtATime(): void
+    {
+        self::reClicked(self::CLICK);
+        self::rolledUpPerVisit(self::CLICK);
+        $clicks = [];
+        for ($i = 0; $i < ClickRollupSql::SLICE; $i++) {
+            $clicks[] = '(' . (self::FIRST_OF_MANY + $i) . ', ' . self::USER . ', 0, 0, 0, '
+                . (self::$hour + $i % 3600) . ')';
+        }
+        self::q('INSERT INTO 202_clicks (click_id, user_id, ppc_account_id, click_cpc, click_payout, click_time)'
+            . ' VALUES ' . implode(', ', $clicks));
+        self::row('202_dirty_hours', [
+            'user_id' => self::USER, 'ppc_account_id' => 0, 'aff_campaign_id' => 0,
+            'click_time_from' => 0, 'click_time_to' => self::$hour + 5 * 3600, 'landing_page_id' => 0,
+        ]);
+        $queued = self::dirtyHours();
+        $stored = static fn (): int => (int) self::$db->query('SELECT COUNT(*) FROM 202_dataengine WHERE user_id = '
+            . self::USER . ' AND click_id >= ' . self::FIRST_OF_MANY)->fetch_row()[0];
+
+        $lock = self::lockReportRow(self::CLICK, self::latestVisitTime());
+        try {
+            [$out, $err] = self::runEngine(['full', 'dirty-hours'], 1);
+        } finally {
+            $lock->rollback();
+            $lock->close();
+        }
+        self::assertStringStartsWith('THREW ', $out, $err);
+        self::assertSame(ClickRollupSql::SLICE, $stored(), 'the slice before the one that failed is stored');
+        self::assertSame([self::firstRow(), self::latestRow()], self::reportRows(self::CLICK));
+        self::assertSame($queued, self::dirtyHours(), 'the range stays queued');
+
+        [$out, $err] = self::runEngine(['full', 'dirty-hours']);
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertSame(ClickRollupSql::SLICE, $stored());
+        self::assertSame([self::latestRow()], self::reportRows(self::CLICK));
+        self::assertSame([], self::dirtyHours());
+    }
+
+    /** The slices cover their range end to end, cut at the hours its clicks fill them by. */
+    public function testASliceHoldsWholeHoursUpToItsClicks(): void
+    {
+        $h = self::$hour;
+        $click = self::FIRST_OF_MANY;
+        foreach ([0 => 3, 1 => 2, 5 => 5, 6 => 1, 7 => 3] as $hour => $clicks) {
+            for ($i = 0; $i < $clicks; $i++) {
+                self::row('202_clicks', [
+                    'click_id' => $click++, 'user_id' => self::USER, 'ppc_account_id' => 0, 'click_cpc' => 0,
+                    'aff_campaign_id' => in_array($hour, [1, 7], true) ? self::THIRD_CAMPAIGN : self::FIRST_CAMPAIGN,
+                    'click_time' => $h + $hour * 3600 + ($i === 0 ? 0 : 3599),
+                ]);
+            }
+        }
+        $slices = static fn (int $from, int $to, string $params = ''): array => ClickRollupSql::slices(
+            new Connection(self::requireScratch()),
+            $from,
+            $to,
+            'AND 2c.user_id = ' . self::USER . $params,
+            4
+        );
+
+        self::assertSame(
+            [
+                [0, $h + 3600 - 1], [$h + 3600, $h + 5 * 3600 - 1], [$h + 5 * 3600, $h + 6 * 3600 - 1],
+                [$h + 6 * 3600, 4_000_000_000],
+            ],
+            $slices(0, 4_000_000_000)
+        );
+        self::assertSame(
+            [[$h + 60, $h + 5 * 3600 - 1], [$h + 5 * 3600, $h + 6 * 3600 - 1], [$h + 6 * 3600, $h + 7 * 3600 + 10]],
+            $slices($h + 60, $h + 7 * 3600 + 10, ' AND 2ac.aff_campaign_id = ' . self::FIRST_CAMPAIGN),
+            'the campaign\'s clicks alone, from one second to another'
+        );
+        self::assertSame([[0, $h - 1]], $slices(0, $h - 1), 'a range with no click');
+        self::assertSame([[$h, $h + 3599]], $slices($h, $h + 3599), 'one hour');
     }
 
     /** @return iterable<string, array{string}> */

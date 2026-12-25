@@ -1006,7 +1006,10 @@ ORDER BY 2st.ppc_network_id, name,
                 $snippet .= " AND 2ac.aff_campaign_id =" . $value('aff_campaign_id');
             }
 
-            $this->getSummary($value('click_time_from'), $value('click_time_to'), $snippet);
+            [$from, $to] = [(int) $delayed_row['click_time_from'], (int) $delayed_row['click_time_to']];
+            foreach (ClickRollupSql::slices(new Connection($db), $from, $to, $snippet) as [$start, $end]) {
+                $this->getSummary($start, $end, $snippet);
+            }
 
             // Left unmarked, the hour is rolled up again next run.
             if (!$db->query("UPDATE 202_dirty_hours set processed='1', deleted='1' where id=" . $delayed_row['id'])) {
