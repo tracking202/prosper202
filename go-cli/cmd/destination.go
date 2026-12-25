@@ -720,7 +720,11 @@ var destinationUpdateCmd = &cobra.Command{
 	Long: "Only the flags you give are applied; the rest of the settings stay as they are.\n\n" +
 		"  p202 destination update 1 --disable\n" +
 		"  p202 destination update 1 --campaign-id 12 --campaign-id 14 --send-user-data\n" +
-		"  p202 destination update 2 --campaign-conversion-action 12=987655   (sets campaign 12's; 12= removes it)",
+		"  p202 destination update 2 --campaign-conversion-action 12=987655   (sets campaign 12's; 12= removes it)\n\n" +
+		"When Google refuses a Google Ads destination's conversions because its Google Cloud project is not allowlisted\n" +
+		"for the Google Ads API, send them through the Data Manager API and connect again; what waits is sent then:\n\n" +
+		"  p202 destination update 3 --google-api data_manager\n" +
+		"  p202 destination connect 3",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := destinationArg(args[0]); err != nil {
