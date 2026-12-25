@@ -32,7 +32,7 @@ final class RevenueReferenceRepairIntegrationTest extends TestCase
 
     private const array TABLES = [
         '202_revenue_reference_repairs', '202_revenue_line_items', '202_revenue_events', '202_revenue_receipts',
-        '202_subscriptions', '202_customer_aliases', '202_customers', '202_ltv_webhook_deliveries', '202_ltv_webhooks',
+        '202_subscriptions', '202_customer_aliases', '202_customers', '202_outbox', '202_ltv_webhooks',
         '202_conversion_logs', '202_users_pref', '202_users',
     ];
 
@@ -135,7 +135,7 @@ final class RevenueReferenceRepairIntegrationTest extends TestCase
                 first_click_id, first_seen_time, last_activity_time FROM 202_customers WHERE user_id = $u ORDER BY customer_id"),
             'subscriptions' => $rows("SELECT * FROM 202_subscriptions WHERE user_id = $u"),
             'conversions' => $rows("SELECT * FROM 202_conversion_logs WHERE user_id = $u"),
-            'deliveries' => $rows("SELECT * FROM 202_ltv_webhook_deliveries WHERE user_id = $u ORDER BY delivery_id"),
+            'deliveries' => $rows("SELECT * FROM 202_outbox WHERE user_id = $u ORDER BY delivery_id"),
             'summary' => self::api()->summary([]), 'mrr' => self::api()->mrr(), 'cohorts' => self::api()->cohorts([]),
             'campaigns' => self::api()->breakdown(['by' => 'campaign']),
         ];
@@ -180,7 +180,7 @@ final class RevenueReferenceRepairIntegrationTest extends TestCase
         self::api()->upsertSubscription(['external_sub_id' => 'SUB-1', 'customer_id' => $customer, 'amount' => 30]);
         $event = self::revenue($customer, 'purchase', '49.95', ['idempotency_key' => 'INV-1001']);
         self::revenue($customer, 'refund', '9.95', ['idempotency_key' => 'REF-1', 'external_ref' => 'other']);
-        self::assertGreaterThan(0, self::rowsIn('202_ltv_webhook_deliveries'), 'the webhook hears of revenue');
+        self::assertGreaterThan(0, self::rowsIn('202_outbox'), 'the webhook hears of revenue');
         self::q('UPDATE 202_customers SET updated_at = 5 WHERE customer_id = ' . $customer);
         $before = self::everythingElse();
 

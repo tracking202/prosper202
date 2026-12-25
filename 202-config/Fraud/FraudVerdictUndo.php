@@ -11,6 +11,7 @@ use Prosper202\Click\Filter\ClickFilterVerdict;
 use Prosper202\Click\Filter\MysqlClickFilterStore;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Click\RepeatVisitOutcomes;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\DataEngine\IpAddressSql;
@@ -86,6 +87,7 @@ final class FraudVerdictUndo
                 error_log('Not fraud: click ' . $id . ' counts again but its report row was not rolled up: '
                     . $e->getMessage() . '; ' . ClickRollupSql::queueRetry($this->conn, $id));
             }
+            RepeatVisitOutcomes::standingChanged($this->conn, $id, 'Not fraud');
         }
 
         return ['address' => $address, 'clicks' => $counted, 'more' => $more, 'exempted' => $exemptProblem === null, 'exempt_problem' => $exemptProblem];

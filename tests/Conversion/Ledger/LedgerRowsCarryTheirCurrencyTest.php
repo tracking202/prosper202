@@ -54,6 +54,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         '202-config/Destinations/DestinationQueue.php' => [self::ROW, 'an ad platform is sent the row\'s currency, and nothing for a row with none'],
         '202-config/Click/PurLinkPixels.php' => [self::ROW, 'the pixel\'s tokens carry the row\'s currency'],
         '202-config/Bridge/PaidConfirmation.php' => [self::ROW, 'the confirmation sends the row\'s currency with its amount, and only when it is the account\'s at the sale\'s time'],
+        '202-config/Bridge/MaxxRefund.php' => [self::ROW, 'a refund is sent in its sale\'s currency, which its own row takes'],
         '202-config/migrations/run_ltv_backfill.php' => [self::ROW, 'the revenue event it makes is in the row\'s currency'],
         '202-config/Conversion/UploadBatchUndo.php' => [self::ROW, 'the undo preview lists each row in its currency and sums per currency; a click\'s value before and after nets its own rows'],
         'api/v3/Controllers/ConversionsController.php' => [self::ROW, 'each conversion is answered with its currency; the match-method totals list other currencies beside them'],
@@ -80,7 +81,9 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
             'a price test verifies the unit and reconciles each click to its counted ledger rows'
                 . ' before publishing amounts or modeling refunds',
         ],
-        '202-config/Attribution/AttributionReports.php' => [self::TOTALS, 'multi-touch credit adds conversions\' amounts across clicks, in the account\'s currency as its reports label them'],
+        '202-config/Click/RepeatVisitOutcomes.php' => [self::TOTALS, 'the value of a real click with its repeat visits\' rows, as the ledger works out one click\'s;'
+            . ' RevenueCurrencies reads the same rows (ShowRows) and says which are in other currencies'],
+        '202-config/Attribution/AttributionReports.php' => [self::TOTALS, 'multi-touch credit adds conversions\' amounts across clicks in the account\'s currency, and lists each other currency\'s apart'],
         '202-config/Attribution/AttributionWorker.php' => [self::TOTALS, 'splits one conversion\'s amount into credits, which the attribution reports add'],
         '202-config/Ltv/MysqlRecommendationRepository.php' => [self::TOTALS, 'reads whether a customer bought (an amount of 0 or more), not how much'],
         '202-config/Destinations/MetaCapiDestination.php' => [self::TOTALS, 'counts sales (an amount of 0 or more) to choose how they are sent, not how much'],
@@ -119,7 +122,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         $found = [];
         foreach (SourceScan::phpFiles() as $file => $source) {
             $sql = SqlLiteralText::of($source);
-            if (preg_match('/202_conversion_logs/i', $sql) === 1 && preg_match('/\bclick_payout\b/i', $sql) === 1) {
+            if (self::readsAnAmount($source, $sql)) {
                 $found[$file] = preg_match('/\bcurrency\b/i', $sql) === 1;
             }
         }
@@ -142,10 +145,16 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
     /** @dataProvider plantedReads */
     public function testAPlantedReadIsSeen(string $code, bool $seen): void
     {
-        $sql = SqlLiteralText::of("<?php\n" . $code);
-        $reads = preg_match('/202_conversion_logs/i', $sql) === 1 && preg_match('/\bclick_payout\b/i', $sql) === 1;
+        $source = "<?php\n" . $code;
 
-        self::assertSame($seen, $reads, $code);
+        self::assertSame($seen, self::readsAnAmount($source, SqlLiteralText::of($source)), $code);
+    }
+
+    /** The ledger is named, or joined by ShowRows::logs() or logsOf(), which name it for a report. */
+    private static function readsAnAmount(string $source, string $sql): bool
+    {
+        return (preg_match('/202_conversion_logs/i', $sql) === 1 || preg_match('/->\s*logs(?:Of)?\s*\(/i', $source) === 1)
+            && preg_match('/\bclick_payout\b/i', $sql) === 1;
     }
 
     /** @return iterable<string, array{string, bool}> */
@@ -155,6 +164,8 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         yield 'aliased, backticks' => ['$db->query("SELECT cl.`click_payout` FROM `202_conversion_logs` cl");', true];
         yield 'a sum' => ['$db->query("SELECT SUM(click_payout) FROM 202_conversion_logs");', true];
         yield 'split across .=' => ['$sql = "SELECT click_payout"; $sql .= " FROM 202_conversion_logs"; $db->query($sql);', true];
+        yield 'joined by ShowRows' => ['$db->query("SELECT l.click_payout FROM {$shown->table()} de {$shown->logs(\'INNER\', \'l\')}");', true];
+        yield 'correlated by ShowRows' => ['$sql = "SELECT SUM(cl.click_payout) " . $shown->logsOf("cl");', true];
         yield 'the click\'s own value' => ['$db->query("SELECT click_payout FROM 202_clicks WHERE click_id = 1");', false];
         yield 'no amount' => ['$db->query("SELECT conv_id FROM 202_conversion_logs");', false];
     }

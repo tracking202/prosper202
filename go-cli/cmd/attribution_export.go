@@ -21,6 +21,8 @@ var attrExportCmd = &cobra.Command{
 	Long: `An export is a job: the export runner (the minutely cron) builds the breakdown it names,
 writes every group to a CSV file, and, when the export has a webhook, POSTs the file there,
 signed with HMAC-SHA256 (X-P202-Signature: sha256=<hex> over "<X-P202-Timestamp>.<body>").
+A webhook that does not take the file is tried again for about three days, always with the same
+file under the same id; webhook_delivery says how that went (also ` + "`p202 delivery list --channel export`" + `).
 
 Webhooks go to https URLs on public addresses only: every address the host resolves to is
 checked, the connection is pinned to the checked address, and redirects are not followed.`,
@@ -63,7 +65,7 @@ var attrExportListCmd = &cobra.Command{
 
 var attrExportGetCmd = &cobra.Command{
 	Use:   "get <id>",
-	Short: "One export: its status, rows, webhook answer and last error",
+	Short: "One export: its status, rows, webhook delivery and last error",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := exportIDArg(args[0]); err != nil {
@@ -219,7 +221,7 @@ var attrExportDownloadCmd = &cobra.Command{
 
 var attrExportRetryCmd = &cobra.Command{
 	Use:   "retry <id>",
-	Short: "Queue a failed export again, with its attempts reset",
+	Short: "Run a failed export again, or resend its file",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := exportIDArg(args[0]); err != nil {
@@ -233,7 +235,7 @@ var attrExportRetryCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if asAPIError(err, &apiErr) && apiErr.Status == 409 {
-				return withHint(err, "Only a failed export can be retried. A pending one runs within a minute; a completed one can be downloaded with `p202 attribution export download %s`.", args[0])
+				return withHint(err, "The message says why. A pending export runs within a minute, and a waiting delivery is tried again by itself; a completed one can be downloaded with `p202 attribution export download %s`.", args[0])
 			}
 			return err
 		}

@@ -408,7 +408,7 @@ final class GoalEngineIntegrationTest extends TestCase
                 self::assertTrue($this->ingest(100 + $i, [$this->event('earlier', 'visit', self::T)])['replayed']);
                 self::assertSame('2.50000', $this->clickState(100 + $i)['payout']);
             }
-            $deliveries = self::$db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id = $id ORDER BY delivery_id");
+            $deliveries = self::$db->query("SELECT payload FROM 202_outbox WHERE endpoint_id = $id ORDER BY delivery_id");
             $orders = [];
             while ($row = $deliveries->fetch_assoc()) {
                 $payload = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];

@@ -10,6 +10,7 @@ use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Database\Connection;
 use Prosper202\Database\DataSeeder;
 use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\Setup\FacebookPixelAssistantSettings;
 use Tests\Api\V3\SetupScratchDatabase;
 
@@ -251,7 +252,7 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
 
             // A report of the source over the same week says the same.
             $since = (intdiv($now, 3600) - FacebookPixelAssistantScript::EPV_DAYS * 24) * 3600;
-            $others = ClickCurrencies::forReport($conn, self::USER, 'EUR', $since, null);
+            $others = ClickCurrencies::forReport($conn, self::USER, 'EUR', $since, null, ShowRows::plain());
             $stmt = $conn->prepareRead('SELECT SUM(de.income) AS income' . $others?->columns() . ' FROM 202_dataengine de ' . ($others->join ?? '')
                 . ' WHERE de.user_id = ? AND de.click_time >= ? AND de.ppc_account_id = ?');
             $conn->bind($stmt, ($others->types ?? '') . 'iii', [...($others->binds ?? []), self::USER, $since, $source]);

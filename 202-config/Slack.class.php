@@ -39,9 +39,10 @@ class Slack {
     /**
      * Queue a notice, or with no queue send it: true when it was queued or
      * the webhook took it. A notice that was not is logged here with why,
-     * and answers false; it never throws, so the action that sent it goes on
-     * and answers for itself. A notice the queue cannot take (its table not
-     * there until the upgrade has run) is sent at once instead.
+     * and answers false, so the action that sent it goes on and answers for
+     * itself. A notice the queue cannot take (no table of it until the
+     * upgrade has run) is sent at once instead. It throws only a lock error
+     * inside the caller's transaction, which that error may have ended.
      */
     public function push($placeholder, $vars = []): bool
     {
@@ -70,6 +71,9 @@ class Slack {
         try {
             $id = $this->queue->queue($this->accountId, $placeholder, $this->payload($message));
         } catch (\Throwable $e) {
+            if ($this->conn?->inTransaction() === true && \Prosper202\Database\Connection::isRetryableLockError($e)) {
+                throw $e;
+            }
             error_log('Slack: the "' . $placeholder . '" notice could not be queued, so it is sent now: '
                 . $e->getMessage());
             return false;

@@ -54,7 +54,9 @@ final class JVZoo implements Provider
                     ),
                 ],
                 noun: 'IPN',
-                adapter: static fn (\mysqli $db): JVZooAdapter => JVZooAdapter::forQuery(JVZooRole::AFFILIATE->value),
+                adapter: static fn (\mysqli $db, string $endpoint): JVZooAdapter => JVZooAdapter::forQuery(
+                    ($endpoint === 'jvzoo_vendor' ? JVZooRole::VENDOR : JVZooRole::AFFILIATE)->value
+                ),
                 loggedFields: [
                     'ctransaction', 'ctransreceipt', 'ctransamount', 'ctranstime', 'ctranspaymentmethod',
                     'ctransvendor', 'cproditem', 'cprodtitle', 'cprodtype', 'cupsellreceipt', 'caffitid', 'cvendthru',

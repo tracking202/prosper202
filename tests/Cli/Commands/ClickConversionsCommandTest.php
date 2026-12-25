@@ -55,6 +55,16 @@ class ClickConversionsCommandTest extends TestCase
             'ledger_state' => 'ledger', 'ledger_value' => '10.00000', 'matches_click' => true];
         self::assertSame(['', 'Click 7: 10.00000 (replace mode), 1 of 2 conversions counted.'], ClickConversionsCommand::summary($click));
 
+        self::assertSame(
+            'It is a repeat visit: --show real reports count its outcomes on the visitor\'s real click, 4.',
+            ClickConversionsCommand::summary($click + ['outcomes_moved_to' => 4, 'outcomes_moved_from' => []])[2] ?? null
+        );
+        self::assertSame(
+            '--show real reports also count on it the outcomes of its visitor\'s repeat visits: 8, 9.',
+            ClickConversionsCommand::summary($click + ['outcomes_moved_to' => null, 'outcomes_moved_from' => [8, 9]])[2] ?? null
+        );
+        self::assertCount(2, ClickConversionsCommand::summary($click + ['outcomes_moved_to' => null, 'outcomes_moved_from' => []]));
+
         $click['matches_click'] = false;
         $click['click_payout'] = '7.00000';
         self::assertStringContainsString('add up to 10.00000, which is not the click\'s 7.00000', implode("\n", ClickConversionsCommand::summary($click)));

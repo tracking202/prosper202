@@ -264,6 +264,8 @@ var searchKnownMisses = map[string]string{
 	"course-014-no-sales-means-no-share":                                "\"share of sales\" and \"one-touch\" are in no phrase of attribution journeys; report account-health first",
 	"course-017-last-weeks-batch-under-both-models":                     "\"sales\" over \"the last 7 days\" reads as the sales of recent days: report late-sales first; the ask names no report",
 	"course-018-an-ad-that-stopped-before-the-window":                   "as course-017: report late-sales first",
+	"deliveries-001-has-the-webhook-been-sent":                          "a host name, a payment and \"not heard about it\" crowd out \"sent it out\"; ltv webhooks create first",
+	"integrations-001-which-connection-is-broken":                       "list what works and test one: two tasks; integration list first, integration test postbacks second or later",
 }
 
 // The agent-eval asks are what an agent is actually asked, each with the

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Conversion;
 
 use Prosper202\Bridge\EventBridge;
+use Prosper202\Bridge\MaxxRefund;
 use Prosper202\Bridge\PaidConfirmation;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\AmountOutOfRange;
@@ -26,6 +27,7 @@ use Prosper202\Conversion\Ledger\SourceRef;
 use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Database\Connection;
+use Prosper202\Click\RepeatVisitOutcomes;
 use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\Ltv\MysqlCustomerRepository;
 use Prosper202\Destinations\DestinationQueue;
@@ -274,8 +276,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * caller's, Connection::joinTransaction(), and is refused outside one)
      * and does not retry on a deadlock (the caller retries its whole
      * transaction). After the caller commits it must hand the result
-     * to afterRecordCommit(), which refreshes the report row and emits the
-     * post-commit bridge event exactly as record() does.
+     * to afterRecordCommit(), which refreshes the report row exactly as
+     * record() does.
      *
      * Lock order: the caller may hold its own locks, but must take them before
      * this call locks the click and never lock anything after it that another
@@ -305,8 +307,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
 
     /**
      * The post-commit half of a recordInTransaction() call: run it once the
-     * caller's transaction has committed, never before (the report row and
-     * the bridge event describe committed state).
+     * caller's transaction has committed, never before (the report row
+     * describes committed state).
      *
      * @param array<string, mixed> $result what recordInTransaction() returned
      */
@@ -494,9 +496,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         $keyedByOwnRow = false;
+        $reversalRef = '1';
         if ($reverses !== null) {
             $reversalRef = trim((string) ($data['reversal_ref'] ?? ''));
-            $dedupeKey = DedupeKey::reversal((int) $reverses['conv_id'], $reversalRef !== '' ? $reversalRef : '1');
+            $reversalRef = $reversalRef !== '' ? $reversalRef : '1';
+            $dedupeKey = DedupeKey::reversal((int) $reverses['conv_id'], $reversalRef);
         } elseif (isset($data['dedupe_key']) && $data['dedupe_key'] !== '') {
             $dedupeKey = (string) $data['dedupe_key'];
         } elseif ($transactionId !== null) {
@@ -1040,6 +1044,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
         }
 
+        if ($reverses !== null && !isset($prepared['reverses'])) { // else a part of reverseGoalSaleLocked()'s
+            $this->queueMaxxRefund($userId, $prepared, [['reversal' => $convId, 'sale' => (int) $reverses['conv_id'], 'units' => -$amountUnits]], $reversalRef);
+        }
+
         if ($clickSideUpdate !== null) {
             $clickSideUpdate($clickId, $payout);
         }
@@ -1058,7 +1066,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             'convId' => $convId, 'duplicate' => false, 'clickFound' => true, 'customerId' => $customerId,
             'dedupeKey' => $dedupeKey,
             'reversesConvId' => $reverses !== null ? (int) $reverses['conv_id'] : null,
-            // threaded out for the post-commit bridge emit (closure locals)
+            // for the bridge's payload
             'campaignId' => $campaignId, 'clickTime' => $clickTime, 'payout' => $payout,
             // The currency the amount is in (RowCurrency), and whether it is
             // an amount sent in another currency that no kept rate converted.
@@ -1076,6 +1084,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 $result['pairedWebhookId'] = PaidConfirmation::enqueueRecorded($this->conn, $userId, $payload);
             }
         }
+        // The accounts' other webhooks. A reversal or a negative amount is never a conversion;
+        // Maxx alone is told of a reversal (queueMaxxRefund()).
+        if (empty($data['skip_bridge']) && $reverses === null && (float) $payout >= 0) {
+            $this->queueConversionEvent($userId, $prepared, $result);
+        }
 
         return $result;
     }
@@ -1087,6 +1100,33 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $this->conn->bind($stmt, 'is', [$clickId, $dedupeKey]);
 
         return $this->conn->fetchOne($stmt) !== null;
+    }
+
+    /**
+     * Tell Maxx the ledger took money back (MaxxRefund), in this transaction.
+     * A failure to queue is logged and the refund stands, except a lock
+     * error: that ends the transaction and the refund with it, so it is
+     * passed on for the transaction's owner to retry.
+     *
+     * @param array<string, mixed> $prepared from prepareRecord(), of the refund
+     * @param non-empty-list<array{reversal: int, sale: int, units: int}> $parts the rows it reversed
+     */
+    private function queueMaxxRefund(int $userId, array $prepared, array $parts, string $reference): void
+    {
+        if (!$prepared['payable'] || !empty($prepared['data']['skip_bridge'])) {
+            return;
+        }
+        try {
+            $this->conn->withSavepoint(function () use ($userId, $prepared, $parts, $reference): void {
+                MaxxRefund::queue($this->conn, $userId, $parts, (int) $prepared['convTime'], $reference);
+            });
+        } catch (Throwable $e) {
+            if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                throw $e;
+            }
+            error_log('The refund by conversion ' . $parts[0]['reversal'] . ' of user ' . $userId . ' was recorded but was not queued for Maxx: '
+                . $e->getMessage());
+        }
     }
 
     /**
@@ -1324,6 +1364,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $ref = trim((string) ($prepared['data']['reversal_ref'] ?? ''));
         $repeated = [];
         $reversed = [];
+        $parts = [];
         $refundUnits = 0;
         $statedAmount = false;
         foreach (TransactionSale::eventReversals($this->conn, $userId, (int) $prepared['clickId'], (string) $prepared['transactionId'], $rows[0]) as $reversal) {
@@ -1332,6 +1373,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 $repeated[$id] = ['conv_id' => $id];
                 $units = Amount::toUnits((string) $reversal['click_payout']);
                 $refundUnits += $units;
+                if ((int) $reversal['deleted'] === 0) {
+                    $parts[] = ['reversal' => (int) $reversal['conv_id'], 'sale' => $id, 'units' => -$units];
+                }
                 $statedAmount = $statedAmount || abs($units) !== abs(Amount::toUnits((string) $reversal['sale_payout']));
             } elseif ((int) $reversal['deleted'] === 0) {
                 $reversed[$id] = true;
@@ -1370,11 +1414,16 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
             $result = $this->recordLocked($userId, $one, $clickSideUpdate, $click);
             $first ??= $result;
+            if (!$result['duplicate']) {
+                $parts[] = ['reversal' => $result['convId'], 'sale' => (int) $row['conv_id'], 'units' => -Amount::toUnits($result['payout'])];
+            }
         }
 
         if ($first['duplicate']) {
             return $first + ['refundUnits' => $refundUnits];
         }
+        // One refund, whatever it was split over: with what an earlier notice of it took too.
+        $this->queueMaxxRefund($userId, $prepared, $parts, $ref !== '' ? $ref : '1');
         $counting = array_values(array_filter($rows, static fn (array $row): bool => (string) $row['superseded_reason'] === ''));
         $this->deleteEarlyRefundsTaken($userId, $prepared, $counting !== [] ? $counting : $rows);
 
@@ -1687,7 +1736,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     }
 
     /**
-     * What follows a committed record(): the report row and the bridge event.
+     * What follows a committed record(): the report row.
      *
      * @param array<string, mixed> $prepared
      * @param array<string, mixed> $result
@@ -1701,29 +1750,33 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         if ($result['clickFound'] && !$result['duplicate']) {
             $this->refreshReportRollup($clickId);
         }
+    }
 
-        // Landing Page Optimizer bridge: post-commit, NEW conversions only (duplicates and
-        // missing clicks never emit). EventBridge swallows its own failures, so a
-        // bridge hiccup never breaks recording. A reversal or a negative amount is never a conversion.
-        if (
-            $result['clickFound'] && !$result['duplicate'] && empty($data['skip_bridge'])
-            && ($result['reversesConvId'] ?? null) === null && (float) ($result['payout'] ?? 0) >= 0
-        ) {
-            $consentWithheld = true;
-            try {
-                $consentWithheld = ConsentWithheld::ofConversion($this->conn, $userId, $clickId, (int) $result['convId']);
-            } catch (Throwable $e) {
-                error_log('p202 conversion bridge: consent could not be confirmed for conversion '
-                    . (int) $result['convId'] . ': ' . $e->getMessage());
+    /**
+     * Queue conversion.recorded in this conversion's transaction.
+     *
+     * @param array<string, mixed> $prepared
+     * @param array<string, mixed> $result
+     */
+    private function queueConversionEvent(int $userId, array $prepared, array $result): void
+    {
+        $consentWithheld = true;
+        try {
+            $consentWithheld = ConsentWithheld::ofConversion($this->conn, $userId, (int) $prepared['clickId'], (int) $result['convId']);
+        } catch (Throwable $e) {
+            if (Connection::isRetryableLockError($e)) {
+                throw $e;
             }
-            EventBridge::emit(
-                $this->conn,
-                $userId,
-                'conversion.recorded',
-                self::bridgePayload($prepared, $result, $consentWithheld),
-                excludeWebhookId: $result['pairedWebhookId'] ?? null
-            );
+            error_log('p202 conversion bridge: consent could not be confirmed for conversion '
+                . (int) $result['convId'] . ': ' . $e->getMessage());
         }
+        EventBridge::emit(
+            $this->conn,
+            $userId,
+            'conversion.recorded',
+            self::bridgePayload($prepared, $result, $consentWithheld),
+            excludeWebhookId: $result['pairedWebhookId'] ?? null
+        );
     }
 
     /** Compose the same conversion event for paired and ordinary subscribers. */
@@ -2221,7 +2274,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * the cron job to roll up again (ClickRollupSql::queueRetry()): a failed
      * rollup leaves the report row as it was, and a failed removal of the
      * earlier visits' rows leaves them beside the latest visit's, so the
-     * click counts once per visit until then.
+     * click counts once per visit until then. Then where the outcomes of a
+     * repeat visit count in the real-only reports, the same way.
      */
     private function refreshReportRollup(int $clickId): void
     {
@@ -2231,6 +2285,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             error_log('conversion ledger: click ' . $clickId . ' changed but its report row was not refreshed: '
                 . $e->getMessage() . '; ' . ClickRollupSql::queueRetry($this->conn, $clickId));
         }
+        RepeatVisitOutcomes::refreshOrQueue($this->conn, $clickId, 'conversion ledger');
     }
 
     /**

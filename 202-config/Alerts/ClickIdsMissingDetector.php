@@ -193,8 +193,7 @@ final class ClickIdsMissingDetector implements AlertDetector
         $bucket = $now === null ? '0' : 'FLOOR((? - c.click_time) / 3600)';
 
         $stmt = $conn->prepareRead(
-            'SELECT /*+ MAX_EXECUTION_TIME(' . AccountActivity::READ_MS . ') */'
-            . ' s.ppc_network_id, s.ago, COUNT(*) AS clicks, ' . implode(', ', $flags)
+            'SELECT s.ppc_network_id, s.ago, COUNT(*) AS clicks, ' . implode(', ', $flags)
             // The ids are read for the sampled clicks only: in the derived
             // table's select list they were read for every click before the
             // LIMIT.
@@ -212,7 +211,7 @@ final class ClickIdsMissingDetector implements AlertDetector
             $conn->bind($stmt, 'iiii', [$now, $userId, $from, $to]);
         }
         $out = [];
-        foreach ($conn->fetchAll($stmt) as $row) {
+        foreach (AccountActivity::withTimeLimit($conn, AccountActivity::READ_MS, static fn (): array => $conn->fetchAll($stmt)) as $row) {
             $counts = ['clicks' => (int) $row['clicks']];
             foreach (array_keys(self::FAMILIES) as $family) {
                 $counts[$family] = (int) $row[$family];

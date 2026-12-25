@@ -93,6 +93,7 @@ if (!class_exists('DataEngine')) {
                     return false;
                 }
             }
+            \Prosper202\Click\RepeatVisitOutcomes::rolledUp(new Connection($db), $clickId);
 
             return true;
         }

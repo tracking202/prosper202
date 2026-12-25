@@ -22,7 +22,7 @@ var readVerbs = strings.Fields(`
 	whoami winners`)
 
 // writesAll are the commands that change something under a reading word.
-var writesAll = []string{"ad-connection check", "destination test", "setup check", "user identity-key get"}
+var writesAll = []string{"ad-connection check", "destination test", "integration test", "setup check", "user identity-key get"}
 
 // writing are the flags with which a command that only reads changes something.
 var writing = []string{"apply", "save", "learn", "will-run"}

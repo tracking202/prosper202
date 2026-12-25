@@ -8,6 +8,7 @@ use Prosper202\Click\Filter\AddressRange;
 use Prosper202\Click\Filter\ClickFilterEntry;
 use Prosper202\Click\Filter\MysqlClickFilterStore;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Click\RepeatVisitOutcomes;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\DataEngine\IpAddressSql;
@@ -293,6 +294,7 @@ final class IpqsScoring
             error_log('IPQualityScore scoring: click ' . $clickId . ' was filtered but its report row was not'
                 . ' rolled up: ' . $e->getMessage() . '; ' . ClickRollupSql::queueRetry($this->conn, $clickId));
         }
+        RepeatVisitOutcomes::standingChanged($this->conn, $clickId, 'IPQualityScore scoring');
 
         return 'filtered';
     }

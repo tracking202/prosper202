@@ -134,6 +134,7 @@ final class NotificationOutboxIntegrationTest extends TestCase
 
         // The same host giving no answer at all: its next row waits.
         $this->clock += NotificationOutbox::backoff(1);
+        self::fixture('DELETE FROM 202_delivery_receivers');
         self::fixture("UPDATE 202_notification_pending SET status = 'pending', attempts = 0, next_attempt_at = 0 WHERE conv_id = " . self::OLD);
         $calls = [];
         $outbox = $this->outboxWith(function (string $url) use (&$calls): bool|PostbackResult {
@@ -209,6 +210,64 @@ final class NotificationOutboxIntegrationTest extends TestCase
         $again = $outbox->sendDue(10);
         self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $again, 'a refusal is final');
         self::assertCount(1, $calls);
+    }
+
+    public function testAReceiverThatAsksForQuietIsLeftAloneAndOneThatIsGoneIsNotTriedAgain(): void
+    {
+        $this->click(100);
+        self::pixels([90 => 'https://a.example/1 https://a.example/2 https://b.example/3']);
+        $this->queue(self::OLD);
+        $calls = [];
+        $outbox = $this->outboxWith(function (string $url) use (&$calls): bool|PostbackResult {
+            $calls[] = $url;
+
+            return str_starts_with($url, 'https://a.example/') ? PostbackResult::failed('https://a.example answered 429', 429, null, 900)
+                : PostbackResult::failed('https://b.example answered 410', 410);
+        });
+        self::assertSame(['sent' => 0, 'failed' => 1, 'retrying' => 1, 'withheld' => 0], $outbox->sendDue(10));
+        self::assertSame(['https://a.example/1', 'https://b.example/3'], $calls, 'its other row waits for the next run');
+        $rows = self::$db->query('SELECT status, attempts, next_attempt_at FROM 202_notification_pending WHERE conv_id = ' . self::OLD
+            . ' ORDER BY destination')->fetch_all(MYSQLI_ASSOC);
+        self::assertSame(['pending', '1', (string) ($this->clock + 900)], array_values($rows[0]));
+        self::assertSame(['failed', '1'], [$rows[2]['status'], $rows[2]['attempts']]);
+    }
+
+    public function testAFailedPostbackIsSentAgainWithAllItsTriesWhileItsConversionStands(): void
+    {
+        $this->click(100);
+        self::pixels([90 => 'https://a.example/pb?s=[[subid]]']);
+        $this->queue(self::OLD);
+        $id = (int) self::$db->query('SELECT notification_id FROM 202_notification_pending WHERE conv_id = ' . self::OLD)->fetch_row()[0];
+        $works = false;
+        $calls = 0;
+        $outbox = $this->outboxWith(function (string $url) use (&$works, &$calls): bool {
+            $calls++;
+
+            return $works;
+        });
+        self::assertSame('its status changed; read the log again', $outbox->replay(1, $id), 'a waiting one is left as it is');
+        $exhaust = function () use ($outbox): void {
+            for ($i = 1; $i <= NotificationOutbox::MAX_ATTEMPTS; $i++) {
+                $outbox->sendDue(10);
+                $this->clock += NotificationOutbox::backoff($i);
+            }
+        };
+        $exhaust();
+        self::assertSame(['failed', NotificationOutbox::MAX_ATTEMPTS], [self::rows(self::OLD)[0]['status'], (int) self::rows(self::OLD)[0]['attempts']]);
+        self::assertSame('its conversion is no longer on file', $outbox->replay(2, $id), 'another account\'s');
+
+        self::assertNull($outbox->replay(1, $id));
+        $exhaust();
+        self::assertSame(2 * NotificationOutbox::MAX_ATTEMPTS, $calls, 'all its tries again');
+        self::assertSame('failed', self::rows(self::OLD)[0]['status']);
+
+        self::fixture('UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id = ' . self::OLD);
+        self::assertSame('its conversion was deleted or replaced', $outbox->replay(1, $id));
+        self::fixture('UPDATE 202_conversion_logs SET deleted = 0 WHERE conv_id = ' . self::OLD);
+        self::assertNull($outbox->replay(1, $id));
+        $works = true;
+        self::assertSame(1, $outbox->sendDue(10)['sent']);
+        self::assertCount(1, self::rows(self::OLD), 'the same row, so the same id');
     }
 
     /**
@@ -422,6 +481,7 @@ final class NotificationOutboxIntegrationTest extends TestCase
 
             return true;
         })->sendDue(50);
+        rsort($sent);
         self::assertSame([
             'https://ts.example/pb?s=100',
             'https://ts.example/fix?v=4.00&was=0.00&k=correction',

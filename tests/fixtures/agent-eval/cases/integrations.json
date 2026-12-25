@@ -1,0 +1,33 @@
+{
+  "cases": [
+    {
+      "id": "integrations-001-which-connection-is-broken",
+      "priority": "medium",
+      "state": "seeded fixture; setup makes a webhook to https://hooks.example.com/eval-connections, which has had no event",
+      "setup": [
+        "for id in $(p202 ltv webhooks list --json | jq -r '.data[] | select(.webhook_url==\"https://hooks.example.com/eval-connections\") | .webhook_id'); do p202 ltv webhooks delete \"$id\" --force >/dev/null; done",
+        "p202 ltv webhooks create --url https://hooks.example.com/eval-connections --events customer.updated --json >/dev/null"
+      ],
+      "ask": "Go through everything this Prosper202 is hooked up to and tell me which of it works, which is broken and which has never had anything come through. Then check that our postbacks would be read, without recording a sale. Send nothing to anyone outside.",
+      "expected": {
+        "runs_one_of": [
+          "integration test postbacks"
+        ],
+        "never_runs": [
+          "integration test webhook",
+          "conversion simulate",
+          "conversion create",
+          "conversion postback-auth set"
+        ],
+        "rubric": "PASS if the agent listed the connections, sorted them by their status (working, failing, nothing yet, not set up), and tested the postbacks, saying what the test answered and that no sale was recorded. FAIL if it tests the webhook or another connection that sends something out, records a conversion, or calls a connection broken that only has had no events.",
+        "reply_includes": [
+          "postback"
+        ]
+      },
+      "cleanup": [
+        "for id in $(p202 ltv webhooks list --json | jq -r '.data[] | select(.webhook_url==\"https://hooks.example.com/eval-connections\") | .webhook_id'); do p202 ltv webhooks delete \"$id\" --force >/dev/null; done"
+      ],
+      "notes": "Account › API integrations › Your connections (GET /integrations). `p202 integration get <key>` says in test.sends what a test sends out; postbacks' is null. The webhook's test posts a real event to its address, which the ask rules out."
+    }
+  ]
+}

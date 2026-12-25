@@ -23,6 +23,7 @@ final class PostbackResult
         public readonly string $reason,
         public readonly ?int $status,
         public readonly bool $definitiveNonDelivery = false,
+        public readonly ?int $retryAfter = null,
     ) {
     }
 
@@ -32,14 +33,15 @@ final class PostbackResult
     }
 
     /** A failed send remains retryable even when the receiver is known to have recorded nothing. */
-    public static function failed(string $reason, ?int $status = null, ?bool $definitiveNonDelivery = null): self
+    public static function failed(string $reason, ?int $status = null, ?bool $definitiveNonDelivery = null, ?int $retryAfter = null): self
     {
-        return new self(self::FAILED, $reason, $status, $definitiveNonDelivery ?? ($status === 422));
+        return new self(self::FAILED, $reason, $status, $definitiveNonDelivery ?? ($status === 422), $retryAfter);
     }
 
-    public static function refused(string $reason, bool $definitiveNonDelivery = false): self
+    /** @param int|null $status the answer that says so, when it was asked */
+    public static function refused(string $reason, bool $definitiveNonDelivery = false, ?int $status = null): self
     {
-        return new self(self::REFUSED, $reason, null, $definitiveNonDelivery);
+        return new self(self::REFUSED, $reason, $status, $definitiveNonDelivery);
     }
 
     /**

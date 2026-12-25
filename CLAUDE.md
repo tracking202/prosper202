@@ -516,7 +516,9 @@ A denormalized copy needs both halves: every re-derivation writes every
 column it derives (`ClickRollupSql::refreshedColumns()`,
 `ClickRollupSqlTest`), and every writer of the source queues the copies
 (`RollupRefresh`). When adding a column to a derived table or a writer to
-its source, find the other half. Stale rows heal only when re-rolled.
+its source, find the other half. Stale rows heal only when re-rolled. A
+report narrowed by `show` reads `ShowRows::table()`, where a repeat visit's
+outcomes are on the real click (`ReportRowsAreReadThroughShowRowsTest`).
 
 ### 32. A shortcut that returns early skips the work the old path did after
 When a change makes a function skip code it used to run (an early return, a
@@ -585,6 +587,9 @@ unconfirmed commit is `unconfirmed`, never `retryable` (#13).
   so a sale still committing read as none and its refund took the click
   below 0 (R4CE). The writer applies the cap under the lock (`cap_at_sale`;
   `ClickBankInsIntegrationTest` holds the lock while the refund waits).
+- A mark on derived rows names them from the source rows it holds locked,
+  not from a read of the derived rows, which their worker may be writing
+  (`RollupDirty::conversionCurrencies()`, `AttributionCurrenciesIntegrationTest`).
 - Not seen: statements on the raw handle (`writeConnection()`), reads
   `isPlainRead()` does not recognise, and locks other than a click's.
 
@@ -850,6 +855,12 @@ Checks that quietly fail to check:
   `GOENV`, `GOPATH`, `GOMODCACHE`, `GOCACHE`); validate flags before
   building a client. Run a new scratch-DB integration test alone against a
   database created for the run.
+- **The clock is ambient state too.** A fixture pinned to a clock time
+  (`'-3 days 20:00'`) measured from `time()` spans a different length at
+  every hour: the test-plan fixture sat at the ten-year refusal and failed
+  only after about 21:00 UTC, so a green CI run proved nothing. Run a
+  time-relative suite at several hours (`faketime -f "@2026-12-21 22:00:00"`)
+  and keep its fixture far from any threshold, asserting the margin.
 
 </verify_assumptions>
 

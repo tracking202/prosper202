@@ -13,6 +13,7 @@
 declare(strict_types=1);
 
 use Prosper202\Integrations\AccountSecret;
+use Prosper202\Integrations\Connections;
 use Prosper202\Integrations\Registry;
 use Prosper202\Integrations\Secret;
 use Prosper202\PaymentNotification\JVZoo\JVZooKey;
@@ -24,6 +25,7 @@ use Prosper202\Setup\SavedSecret;
 include_once(str_repeat("../", 1) . '202-config/connect.php');
 include_once(str_repeat("../", 1) . '202-config/clickserver_api_management.php');
 require_once __DIR__ . '/../202-config/functions-account-ui.php';
+require_once __DIR__ . '/../202-config/functions-integrations-ui.php';
 require_once __DIR__ . '/../202-config/Messaging/Analytics.class.php';
 
 AUTH::require_user();
@@ -982,6 +984,8 @@ $paymentCards = p202_payment_card_state($db, (int) $_SESSION['user_id']);
 $currencyNotice = static fn (string $source, string $provider): string => p202_currency_mismatch_notice($paymentCards['held'], $source, $provider, $accountCurrency, $base, $self . '#' . $source, p202_account_token_field(), $userObj->hasPermission('access_to_setup_section'));
 $ipqsNote = p202_ipqs_card_note($db, (int) $_SESSION['user_id'], $ipqsSaved);
 
+$apiintConnections = (new Connections($db, (int) $_SESSION['user_id'], static fn (string $p): bool => (bool) $userObj->hasPermission($p)))->list();
+
 template_top('API Integrations');
 ?>
 
@@ -996,6 +1000,9 @@ template_top('API Integrations');
 <?php echo p202_account_render_flashes($flashExtra); ?>
 
 <div class="row g-4">
+	<div class="col-12">
+		<?php echo p202_connections_panel($apiintConnections, $base); ?>
+	</div>
 	<div class="col-12">
 		<section class="p202-panel" id="postback-auth">
 			<div class="p202-panel__head">
@@ -1321,7 +1328,7 @@ template_top('API Integrations');
 	[$lpo_problem_kind, $lpo_problem] = $lpo_connected
 		? \Prosper202\Lpo\PairingWebhook::notice($lpo_webhook)
 		: ['', ''];
-	$lpo_revive = ($lpo_webhook['state'] ?? null) === \Prosper202\Lpo\PairingWebhook::DEAD;
+	$lpo_revive = in_array($lpo_webhook['state'] ?? null, [\Prosper202\Lpo\PairingWebhook::DEAD, \Prosper202\Lpo\PairingWebhook::OFF], true);
 	?>
 	<div class="col-12 col-lg-6">
 		<section class="p202-panel h-100" id="lpo">

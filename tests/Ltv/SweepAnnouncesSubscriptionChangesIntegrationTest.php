@@ -31,7 +31,7 @@ final class SweepAnnouncesSubscriptionChangesIntegrationTest extends TestCase
     private const DAY = 86400;
 
     private const TABLES = [
-        '202_customers', '202_subscriptions', '202_revenue_events', '202_ltv_webhooks', '202_ltv_webhook_deliveries',
+        '202_customers', '202_subscriptions', '202_revenue_events', '202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries',
     ];
 
     private static ?\mysqli $db = null;
@@ -209,7 +209,7 @@ final class SweepAnnouncesSubscriptionChangesIntegrationTest extends TestCase
             [fn () => $event('cancel'), null],
             [fn () => $event('renewal', 'r2'), ['renewal', 'active', 'canceled']],
         ] as $step => [$write, $says]) {
-            self::q('DELETE FROM 202_ltv_webhook_deliveries');
+            self::q('DELETE FROM 202_outbox');
             $answers[$step] = $write();
             $body = array_values($this->queued())[0]['data'] ?? null;
             $said[$step] = [$says, $body === null ? null : [$body['action'], $body['status'], $body['previous_status']]];
@@ -305,9 +305,9 @@ final class SweepAnnouncesSubscriptionChangesIntegrationTest extends TestCase
      */
     private function queued(): array
     {
-        $other = self::row('SELECT COUNT(*) AS n FROM 202_ltv_webhook_deliveries WHERE webhook_id <> ' . $this->hook);
+        $other = self::row('SELECT COUNT(*) AS n FROM 202_outbox WHERE endpoint_id <> ' . $this->hook);
         self::assertSame('0', $other['n'], 'a hook not subscribed to subscription.changed was queued one');
-        $rows = self::q('SELECT event_name, payload FROM 202_ltv_webhook_deliveries WHERE webhook_id = '
+        $rows = self::q('SELECT event_name, payload FROM 202_outbox WHERE endpoint_id = '
             . $this->hook . ' ORDER BY delivery_id');
         self::assertInstanceOf(\mysqli_result::class, $rows);
         $bodies = [];

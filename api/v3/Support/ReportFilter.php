@@ -393,8 +393,7 @@ final class ReportFilter
             ));
         }
 
-        $shows = self::choices($params, 'show', self::SHOW);
-        $shows = array_values(array_filter($shows, static fn (string $s): bool => self::SHOW[$s] !== null));
+        $shows = self::shows($params);
         if ($shows !== []) {
             $where[] = self::any(array_map(
                 static fn (string $s): string => $col(self::SHOW[$s][0]) . ' ' . self::SHOW[$s][1],
@@ -619,6 +618,20 @@ final class ReportFilter
         }
 
         return array_values($ids);
+    }
+
+    /**
+     * The `show` values given, without `all`, which narrows nothing.
+     *
+     * @param array<string, mixed> $params
+     * @return list<string>
+     */
+    public static function shows(array $params): array
+    {
+        return array_values(array_filter(
+            self::choices($params, 'show', self::SHOW),
+            static fn (string $s): bool => self::SHOW[$s] !== null
+        ));
     }
 
     /**

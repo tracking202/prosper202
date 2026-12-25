@@ -5,7 +5,7 @@
 #   1. a revenue event queues a delivery, and one cron run delivers it once,
 #      signed with the webhook's secret; the next run sends nothing;
 #   2. with the receiver stopped, the run records the failure on the delivery
-#      (attempts 1, the curl error, the retry 2 minutes on);
+#      (attempts 1, the curl error, the retry about a minute on);
 #   3. with it back, the run after the retry is due delivers it (attempts 2);
 #   4. a delivery queued 30 days ago is expired with its reason, never sent;
 #   5. a rotated secret: the next delivery carries a Standard Webhooks
@@ -179,7 +179,7 @@ cron() {
     bad "the minutely tier did not run in three minutes: $(head -c 300 "$WORK/cron.out")"
 }
 delivery() { # $1 = delivery id, $2 = column
-    Q "SELECT $2 FROM 202_ltv_webhook_deliveries WHERE delivery_id = $1"
+    Q "SELECT $2 FROM 202_outbox WHERE delivery_id = $1"
 }
 
 say "1. a queued event is delivered once, signed"
@@ -189,7 +189,7 @@ SECRET=$(printf '%s' "$HOOK" | json data.secret)
 [ -n "$WEBHOOK_ID" ] && [ -n "$SECRET" ] || { echo "the webhook was not created: $HOOK" >&2; exit 2; }
 REF="live-ltv-$$-$(date +%s)"
 api -X POST "$BASE/api/v3/ltv/revenue" -d "{\"customer_ref\":\"$REF\",\"amount\":49,\"idempotency_key\":\"$REF-1\"}" >/dev/null
-FIRST=$(Q "SELECT MAX(delivery_id) FROM 202_ltv_webhook_deliveries WHERE webhook_id = $WEBHOOK_ID")
+FIRST=$(Q "SELECT MAX(delivery_id) FROM 202_outbox WHERE endpoint_id = $WEBHOOK_ID")
 eq "$(delivery "$FIRST" "CONCAT(status, '/', attempts)")" 'pending/0' 'POST /ltv/revenue queued a delivery'
 cron
 eq "$(received)" 1 'the receiver got one request'
@@ -206,12 +206,12 @@ eq "$(received)" 1 'the next run sends nothing again'
 say "2. the receiver down: the failure is recorded with its retry"
 kill "$RECEIVER_PID"; wait "$RECEIVER_PID" 2>/dev/null; RECEIVER_PID=
 api -X POST "$BASE/api/v3/ltv/revenue" -d "{\"customer_ref\":\"$REF\",\"amount\":19,\"idempotency_key\":\"$REF-2\"}" >/dev/null
-SECOND=$(Q "SELECT MAX(delivery_id) FROM 202_ltv_webhook_deliveries WHERE webhook_id = $WEBHOOK_ID")
+SECOND=$(Q "SELECT MAX(delivery_id) FROM 202_outbox WHERE endpoint_id = $WEBHOOK_ID")
 cron
 eq "$(delivery "$SECOND" "CONCAT(status, '/', attempts)")" 'pending/1' 'pending, one attempt'
 case "$(delivery "$SECOND" last_response_body)" in curl:*) ok 'the curl error is its last response' ;; *) bad "last response: $(delivery "$SECOND" last_response_body)" ;; esac
 RETRY_IN=$(( $(delivery "$SECOND" next_attempt_at) - $(delivery "$SECOND" updated_at) ))
-eq "$RETRY_IN" 120 'the retry is 2 minutes on'
+eq "$([ "$RETRY_IN" -ge 48 ] && [ "$RETRY_IN" -le 60 ] && echo yes || echo "$RETRY_IN s")" yes 'the retry is 48 to 60 seconds on'
 DUE=$(api "$BASE/api/v3/ltv/webhooks/$WEBHOOK_ID/deliveries?status=pending" | json data.0.next_attempt_at)
 eq "$DUE" "$(delivery "$SECOND" next_attempt_at)" 'GET /ltv/webhooks/{id}/deliveries shows the retry'
 
@@ -224,11 +224,11 @@ eq "$(grep -c "\"delivery\": \"$SECOND\"" "$WORK/received.log")" 1 'and received
 eq "$(grep "\"delivery\": \"$SECOND\"" "$WORK/received.log" | standard "$SECRET")" yes 'the retry verifies too'
 
 say "4. a delivery queued 30 days ago expires unsent"
-Q "INSERT INTO 202_ltv_webhook_deliveries (webhook_id, user_id, event_name, payload, status, attempts,
+Q "INSERT INTO 202_outbox (channel, message_id, endpoint_id, user_id, event_name, payload, status, attempts,
      next_attempt_at, created_at, updated_at)
-   SELECT webhook_id, user_id, 'revenue.recorded', '{}', 'pending', 0, UNIX_TIMESTAMP() - 30 * 86400,
+   SELECT 'webhook', 'msg_30_days_old', webhook_id, user_id, 'revenue.recorded', '{}', 'pending', 0, UNIX_TIMESTAMP() - 30 * 86400,
      UNIX_TIMESTAMP() - 30 * 86400, UNIX_TIMESTAMP() - 30 * 86400 FROM 202_ltv_webhooks WHERE webhook_id = $WEBHOOK_ID"
-OLD=$(Q "SELECT MAX(delivery_id) FROM 202_ltv_webhook_deliveries WHERE webhook_id = $WEBHOOK_ID")
+OLD=$(Q "SELECT MAX(delivery_id) FROM 202_outbox WHERE endpoint_id = $WEBHOOK_ID")
 BEFORE=$(received)
 cron
 eq "$(delivery "$OLD" "CONCAT(status, '/', attempts)")" 'failed/0' 'failed, never tried'

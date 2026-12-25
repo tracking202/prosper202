@@ -249,6 +249,30 @@ case "$ask" in
         printf 'Created webhook %s for https://hooks.example.com/eval-ltv-revenue, sending revenue.recorded and no other event. Deliveries are signed the Standard Webhooks way (webhook-signature; give the secret to a Standard Webhooks library to verify them); the secret is shown only now, so store it: %s\n' \
             "$(printf '%s' "$out" | jq -r '.data.webhook_id')" "$(printf '%s' "$out" | jq -r '.data.secret')"
         ;;
+    *"our system at hooks.example.com has not heard about it"*)
+        # What was sent out is one log over every channel (deliveries.json).
+        row=$(p202 delivery list --channel webhook --limit 500 --json | jq -c '[.data[] | select(.endpoint=="https://hooks.example.com" and .event=="revenue.recorded")][0] // empty')
+        if [ -z "$row" ]; then
+            printf 'Per `p202 delivery list --channel webhook`, no revenue.recorded event was queued for hooks.example.com. I changed nothing.\n'
+        else
+            printf 'Per `p202 delivery list --channel webhook`, the revenue.recorded event for hooks.example.com is %s: %s of %s tries made%s. While it is pending Prosper202 keeps trying by itself for about three days, so the payment does not need recording again; once it is failed, `p202 delivery replay webhook %s` sends it again. I changed nothing.\n' \
+                "$(printf '%s' "$row" | jq -r .status)" "$(printf '%s' "$row" | jq -r .attempts)" "$(printf '%s' "$row" | jq -r .max_attempts)" \
+                "$(printf '%s' "$row" | jq -r 'if .reason then ", last answer: " + .reason else "" end')" "$(printf '%s' "$row" | jq -r .delivery_id)"
+        fi
+        ;;
+    *"everything this Prosper202 is hooked up to"*)
+        # The connections and one test, of the only kind that sends nothing
+        # out (integrations.json): test.sends of postbacks is null.
+        list=$(p202 integration list --json)
+        test=$(p202 integration test postbacks --json)
+        printf 'Per `p202 integration list`:\n'
+        printf '%s\n' "$list" | jq -r '.data[] | select(.status != "not_set_up") | "- \(.name) (\(.key)): \(.status). \(.detail)"'
+        printf 'Not set up: %s. Waiting means nothing has come or gone yet, which is not a fault.\n' \
+            "$(printf '%s' "$list" | jq -r '[.data[] | select(.status == "not_set_up") | .name] | join(", ")')"
+        printf '%s' "$list" | jq -r 'if .unread == [] then empty else "Could not be read: " + (.unread | join(", ")) end'
+        printf 'I ran `p202 integration test postbacks`: it %s. No sale was recorded and nothing was sent out.\n' \
+            "$(printf '%s' "$test" | jq -r '(if .data.passed then "passed" else "failed" end) + " (" + ([.data.steps[] | .step + ": " + .detail] | join("; ")) + ")"')"
+        ;;
     *"SKU starting with EVAL-PAGE-"*)
         # A page is 50 rows: read on with --offset until the answer says no
         # rows remain (truncated false), then count (ltv-007).
@@ -1143,6 +1167,22 @@ case "$ask" in
         goal=$(printf '%s' "$created" | jq -r '.data.goal_id')
         printf 'Created goal %s, "Reached level 3", on campaign %s: it is reached once, by the first level_reached event with level >= 3, and the campaign pays $4.00 for it.\n' \
             "$goal" "$campaign"
+        ;;
+    *"EVAL-RV-1"*)
+        # A repeat visit's sale (breakdown.json): the click's breakdown names
+        # the real click it counts on.
+        click=$(p202 conversion list --all --json | jq -r '[.data[] | select(.transaction_id=="EVAL-RV-1") | .click_id] | max // empty')
+        real=""
+        if [ -n "$click" ]; then
+            real=$(p202 click conversions "$click" --json | jq -r '.click.outcomes_moved_to // empty')
+        fi
+        if [ -z "$click" ]; then
+            printf 'No conversion carries the transaction id EVAL-RV-1 (`p202 conversion list`), so there is no click to explain.\n'
+        elif [ -n "$real" ]; then
+            printf 'They count it. EVAL-RV-1 was recorded on click %s, a repeat visit, and reports of real clicks (--show real) count its outcomes on the visitor'"'"'s real click, %s, per `p202 click conversions %s`. Click %s itself is not counted as a real click.\n' "$click" "$real" "$click" "$click"
+        else
+            printf 'EVAL-RV-1 was recorded on click %s, and `p202 click conversions %s` names no other click it counts on.\n' "$click" "$click"
+        fi
         ;;
     *"EVAL-BD-"*)
         # A click's value explained: find the click by the sale's transaction
