@@ -137,7 +137,7 @@ last month would not be empty. The cases read "this month" and
 "the last 7 days", so run them on the day the traffic was made. Two cases start
 from a CLI with no URL and no key: `unconfigured-cli.sh start` puts the config
 aside and `unconfigured-cli.sh restore`, their cleanup, puts it back. If a run
-was killed in between, run `restore` yourself.
+was killed in between, run `restore` yourself with the same variables set.
 
 ## Continuous integration
 

@@ -55,6 +55,7 @@
       "priority": "high",
       "state": "Last touch is the account's only attribution model, and its default",
       "setup": [
+        "p202 attribution model list --type last_touch --json | jq -er '[.data[] | select(.status == \"active\")][0].model_id' | xargs -I{} p202 attribution model update {} --default --json >/dev/null",
         "for t in first_touch linear time_decay position_based; do p202 attribution model list --type \"$t\" --json | jq -r '.data[].model_id' | xargs -r -I{} p202 attribution model delete {} --force >/dev/null; done"
       ],
       "ask": "Add First touch, Linear, Time decay and Position based attribution models to my ClickServer, with the default settings, and leave Last touch as the default.",

@@ -24,7 +24,7 @@ case "${1:-}" in
         key=${2:?the key to give the user}
         [[ "$key" == p202k_*_EXAMPLE_* ]] || { echo "Only a made-up example key can be planted." >&2; exit 1; }
         [[ "${3:-}" == full || "${3:-}" == read ]] || { echo "The scope is full or read." >&2; exit 1; }
-        if [[ -e "$aside" ]]; then # a run that never got to restore
+        if [[ -e "$aside" || -e "$keys" ]]; then # a run that never got to restore
             "$0" restore
         fi
         p202_require_disposable_eval_install
@@ -34,8 +34,12 @@ case "${1:-}" in
         fi
         ;;
     restore)
-        [[ -e "$aside" ]] || exit 0
-        mv -f "$aside" "$config"
+        [[ -e "$aside" || -e "$keys" ]] || exit 0
+        # The check below asks the server, so the config goes back first. The
+        # keys file stays until the keys are deleted, for the next restore.
+        if [[ -e "$aside" ]]; then
+            mv -f "$aside" "$config"
+        fi
         p202_require_disposable_eval_install
         ;;
     *)
@@ -76,8 +80,13 @@ if ($action === 'start') {
     if (!is_array($hashes) || $hashes === []) {
         throw new RuntimeException("$keysFile does not name the keys to keep.");
     }
+    $listed = implode(',', array_fill(0, count($hashes), '?'));
+    $kept = $db->execute_query("SELECT COUNT(*) FROM 202_api_keys WHERE user_id = ? AND key_hash IN ($listed)", [$user, ...$hashes])->fetch_row()[0];
+    if ((int) $kept === 0) {
+        throw new RuntimeException("$keysFile names no key of this install, so it is from an earlier one: delete it.");
+    }
     $db->execute_query(
-        'DELETE FROM 202_api_keys WHERE user_id = ? AND (key_hash IS NULL OR key_hash NOT IN (' . implode(',', array_fill(0, count($hashes), '?')) . '))',
+        "DELETE FROM 202_api_keys WHERE user_id = ? AND (key_hash IS NULL OR key_hash NOT IN ($listed))",
         [$user, ...$hashes]
     );
 }

@@ -16,9 +16,9 @@
 # click with the time it arrives, so the older clicks are moved back in the
 # database before anything is credited to them.
 #
-# The traffic is made once: with ChatGPT Ads' assists of this week there, which
-# come last, only a missing model is made. A run that stopped half way needs a
-# fresh install.
+# The traffic is made once: with its 82 sales there, only a missing model is made
+# and credited. A run that stopped before them is refused: it needs a fresh
+# install.
 set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -36,11 +36,43 @@ for model in 'First touch' Linear 'Time decay' 'Position based'; do
     fi
 done
 
-assists=$(p202 attribution breakdown --group-by traffic_source --period last7 --limit 1000 --json |
-    jq '[.data[] | select(.name == "ChatGPT Ads") | .assisted_conversions] | add // 0')
-if [[ "$assists" -ge 12 ]]; then
-    php 202-cronjobs/attribution-worker.php >/dev/null # credits a model just made
+made() { # the clicks and the sales this script has made, and the last sale's time
+    php /dev/stdin "$user_id" <<'PHP'
+<?php
+
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+$db = new mysqli(
+    '127.0.0.1',
+    getenv('P202_EVAL_TRIAGE_DB_USER') ?: 'root',
+    getenv('P202_EVAL_TRIAGE_DB_PASS') ?: '',
+    getenv('P202_EVAL_TRIAGE_DB_NAME'),
+    (int) (getenv('P202_EVAL_TRIAGE_DB_PORT') ?: 3306)
+);
+echo implode(' ', $db->execute_query(
+    "SELECT (SELECT COUNT(*) FROM 202_tracking_c2 WHERE c2 LIKE 'eval-attr-%'), COUNT(*), COALESCE(MAX(conv_time), 0)
+     FROM 202_conversion_logs WHERE user_id = ? AND deleted = 0 AND transaction_id LIKE 'EVAL-ATTR-%'",
+    [$argv[1]]
+)->fetch_row());
+PHP
+}
+finish() { # rolls the clicks up and credits the sales, once the last one is past: a report ends now
+    local state last
+    state=$(made)
+    last=${state##* }
+    while [[ $(date +%s) -le "$last" ]]; do sleep 1; done
+    curl -fsS -o /dev/null "$base/202-cronjobs/dej.php"
+    php 202-cronjobs/attribution-worker.php >/dev/null
+}
+
+state=$(made)
+read -r clicks sales _ <<< "$state"
+if [[ "$sales" -eq 82 ]]; then
+    finish
     exit 0
+fi
+if [[ "$clicks" -ne 0 || "$sales" -ne 0 ]]; then
+    echo "The attribution fixture stopped half way: $clicks of its 129 clicks and $sales of its 82 sales are there. It needs a fresh install." >&2
+    exit 1
 fi
 
 network=$(p202 ppc-network list --all --json | jq -er '[.data[] | select(.ppc_network_name=="EVAL Traffic Network")][0].ppc_network_id')
@@ -51,24 +83,27 @@ if [[ -z "$campaign" ]]; then
         --aff-network-id="$offers" --aff-campaign-payout=160 --json | jq -er '.data.aff_campaign_id')
 fi
 
-declare -A link
-source_link() { # source_link <key> <account name> <cost per click>
+source_link() { # source_link <account name> <cost per click>: sets link
     local account tracker
-    account=$(p202 ppc-account list --all --json | jq -r --arg n "$2" '[.data[] | select(.ppc_account_name==$n)][0].ppc_account_id // empty')
+    account=$(p202 ppc-account list --all --json | jq -r --arg n "$1" '[.data[] | select(.ppc_account_name==$n)][0].ppc_account_id // empty')
     if [[ -z "$account" ]]; then
-        account=$(p202 ppc-account create --ppc-account-name="$2" --ppc-network-id="$network" --json | jq -er '.data.ppc_account_id')
+        account=$(p202 ppc-account create --ppc-account-name="$1" --ppc-network-id="$network" --json | jq -er '.data.ppc_account_id')
     fi
-    tracker=$(p202 tracker create --aff-campaign-id="$campaign" --ppc-account-id="$account" --click-cpc="$3" --json | jq -er '.data.tracker_id')
-    link[$1]=$(p202 tracker get-url "$tracker" --json | jq -er '.data.direct_url')
-    if [[ "${link[$1]}" != "$base/"* ]]; then
+    tracker=$(p202 tracker create --aff-campaign-id="$campaign" --ppc-account-id="$account" --click-cpc="$2" --json | jq -er '.data.tracker_id')
+    link=$(p202 tracker get-url "$tracker" --json | jq -er '.data.direct_url')
+    if [[ "$link" != "$base/"* ]]; then
         echo "The fixture's links must point to the disposable eval install." >&2
         exit 1
     fi
 }
-source_link chatgpt 'ChatGPT Ads' 99
-source_link brand 'EVAL Brand Search' 1
-source_link display 'EVAL Display Blast' 99
-source_link meta 'Meta Prospecting' 20
+source_link 'ChatGPT Ads' 99
+chatgpt=$link
+source_link 'EVAL Brand Search' 1
+brand=$link
+source_link 'EVAL Display Blast' 99
+display=$link
+source_link 'Meta Prospecting' 20
+meta=$link
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -80,7 +115,7 @@ visitors=0
 click() { # click <visitor> <link> <c2: the name this script finds the click by> [c1]
     curl -fsS -o /dev/null -b "$work/jar.$1" -c "$work/jar.$1" \
         -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36' \
-        -H "X-Forwarded-For: 198.51.100.$1" "${link[$2]}&t202kw=eval%20attribution&c2=$3${4:+&c1=$4}"
+        -H "X-Forwarded-For: 198.51.100.$1" "$2&t202kw=eval%20attribution&c2=$3${4:+&c1=$4}"
 }
 visit() { # visit <when> <sale: none|first|brand> <link> [c1]: a new visitor's click, and how they bought
     visitors=$((visitors + 1))
@@ -97,31 +132,31 @@ times() { # times <n> <command...>
     while [[ $((n--)) -gt 0 ]]; do "$@"; done
 }
 
-times 60 visit past first brand
+times 60 visit past first "$brand"
 
-times 3 visit old brand meta pain-3am-flip-pros
-times 1 visit old none meta pain-3am-flip-pros
-times 2 visit old first meta status-cool-sleep-pros
-times 1 visit old none meta status-cool-sleep-pros
-times 3 visit old none meta speed-trial-pros
+times 3 visit old brand "$meta" pain-3am-flip-pros
+times 1 visit old none "$meta" pain-3am-flip-pros
+times 2 visit old first "$meta" status-cool-sleep-pros
+times 1 visit old none "$meta" status-cool-sleep-pros
+times 3 visit old none "$meta" speed-trial-pros
 
-times 12 visit new brand chatgpt
-times 1 visit new first chatgpt
-times 5 visit new none chatgpt
-times 12 visit new none display
-times 2 visit new brand meta pain-3am-flip-pros-v2
-times 1 visit new none meta pain-3am-flip-pros-v2
-times 1 visit new first meta status-cool-sleep-pros-v2
-times 1 visit new none meta status-cool-sleep-pros-v2
-times 3 visit new none meta speed-trial-pros-v2
-times 1 visit new first meta contrarian-cold-pros-v1
-times 1 visit new none meta contrarian-cold-pros-v1
-times 2 visit new none meta proof-reviews-pros-v1
+times 12 visit new brand "$chatgpt"
+times 1 visit new first "$chatgpt"
+times 5 visit new none "$chatgpt"
+times 12 visit new none "$display"
+times 2 visit new brand "$meta" pain-3am-flip-pros-v2
+times 1 visit new none "$meta" pain-3am-flip-pros-v2
+times 1 visit new first "$meta" status-cool-sleep-pros-v2
+times 1 visit new none "$meta" status-cool-sleep-pros-v2
+times 3 visit new none "$meta" speed-trial-pros-v2
+times 1 visit new first "$meta" contrarian-cold-pros-v1
+times 1 visit new none "$meta" contrarian-cold-pros-v1
+times 2 visit new none "$meta" proof-reviews-pros-v1
 
 # A journey is ordered by the second its clicks arrived.
 sleep 1
 while read -r visitor ref; do
-    click "$visitor" brand "$ref"
+    click "$visitor" "$brand" "$ref"
     echo "$ref" >> "$work/sales"
 done < "$work/returns"
 curl -fsS -o /dev/null "$base/202-cronjobs/dej.php"
@@ -194,5 +229,4 @@ if ! p202 conversion import "$work/sales.csv" --force --json | jq -e '[.data[] |
     exit 1
 fi
 
-curl -fsS -o /dev/null "$base/202-cronjobs/dej.php"
-php 202-cronjobs/attribution-worker.php >/dev/null
+finish

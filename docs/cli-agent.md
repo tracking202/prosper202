@@ -1623,7 +1623,8 @@ p202 user apikey rotate <user_id> <old_api_key> [--update-config] [--force-confi
 
 p202 user identity-key get    <user_id> [--json]          # the key your server signs customer ids with
 p202 user identity-key rotate <user_id> [--force] [--json]
-                       # cust_sig = hex(HMAC-SHA256(key, "<cust_type>:<cust>")); rotating stops old signatures linking
+                       # cust_sig = hex(HMAC-SHA256(key, "<cust_type>:<cust>")), the key decoded from hex to its 32 bytes;
+                       # rotating stops old signatures linking
 
 p202 user prefs get    <user_id> [--json]               # a secret only as {"stored": true|false}, never its value
 p202 user prefs update <user_id> [--user-tracking-domain S]
