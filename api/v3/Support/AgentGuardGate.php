@@ -459,38 +459,94 @@ final class AgentGuardGate
     }
 
     /**
-     * After a write that ran, or that failed with $why and may have: one
-     * that turns something on, made by a person or a key the limits do not
-     * cover, is theirs to decide, so the kill switch does not pause it later.
+     * Runs $write, and answers what it does. One that turns something on,
+     * sent with the kill switch on by a person or a key the limits do not
+     * cover, is theirs to decide: it holds the guard's lock, so no pause
+     * comes in between, and what it turned on is not paused later. One the
+     * switch overtook did not know of it, and is no decision: what was
+     * paused while it ran is paused again.
      *
      * @param array<string, mixed> $body
+     * @param callable(): mixed $write null when there was nothing to write to
+     * @throws ConflictException when the lock is not free in time; nothing was sent then
      */
-    public function ran(int $accountId, string $path, array $body, ?\Throwable $why = null): void
+    public function run(int $accountId, string $path, array $body, callable $write): mixed
     {
-        if (!TouchedStore::turnsOn($path) || ($why !== null && !self::mayHaveRun($why))) {
-            return;
+        if (!TouchedStore::turnsOn($path) || $this->covers($accountId)) {
+            return $write();
         }
-        try {
-            if ($this->covers($accountId)) {
-                return;
-            }
-            $conn = new Connection($this->db);
-            $switch = (new GuardStore($conn))->killSwitch($accountId);
-            if ($switch === null) {
-                return;
-            }
-            $touched = new TouchedStore($conn);
-            $now = intdiv(($this->clock)(), 1000);
-            $this->lock($accountId);
+        $switch = (new GuardStore(new Connection($this->db)))->killSwitch($accountId);
+        $decided = $switch !== null && $switch['killed_at'] * 1000 + 999 < $this->startedMs ? $switch['killed_at'] : null;
+        if ($decided !== null) {
             try {
-                // Listed first when it is not yet: this write is in no log the list is made from.
-                $touched->begin($accountId, $switch, $now);
-                $touched->letRun($accountId, $path, is_string($body['approval'] ?? null) ? $body['approval'] : null, $now);
-            } finally {
+                $this->lock($accountId);
+            } catch (ConflictException $e) {
+                throw new ConflictException('The AI agent limits\' kill switch, or another change, is busy with this account just now, so this was not turned on. '
+                    . 'Try it again in a minute.', [], $e);
+            }
+        }
+        $ran = false;
+        try {
+            $answer = $write();
+            $ran = $answer !== null;
+
+            return $answer;
+        } catch (\Throwable $e) {
+            $ran = self::mayHaveRun($e);
+            throw $e;
+        } finally {
+            if ($ran) {
+                $this->turnedOn($accountId, $path, $body, $decided);
+            }
+            if ($decided !== null) {
                 $this->release($accountId);
             }
+        }
+    }
+
+    /**
+     * Tells the kill switch's list what run() turned on.
+     *
+     * @param array<string, mixed> $body
+     * @param ?int $decided when the switch it was turned on against went on; null when none was on yet
+     */
+    private function turnedOn(int $accountId, string $path, array $body, ?int $decided): void
+    {
+        try {
+            $conn = new Connection($this->db);
+            $store = new GuardStore($conn);
+            if ($decided === null) {
+                if ($store->killSwitch($accountId) === null) {
+                    return;
+                }
+                // A pause under way is written down first.
+                $this->lock($accountId);
+            }
+            try {
+                $switch = $store->killSwitch($accountId);
+                if ($switch === null || ($decided !== null && $switch['killed_at'] !== $decided)) {
+                    // Reset meanwhile, and perhaps turned on again: what that one pauses is not decided here.
+                    return;
+                }
+                $touched = new TouchedStore($conn);
+                $now = intdiv(($this->clock)(), 1000);
+                $approval = is_string($body['approval'] ?? null) ? $body['approval'] : null;
+                if ($decided === null) {
+                    $touched->pauseAgain($accountId, $switch['killed_at'], $path, $approval, $now);
+
+                    return;
+                }
+                // Listed first when it is not yet: a person's own write is in no log the list is made from.
+                $touched->begin($accountId, $switch, $now);
+                $touched->letRun($accountId, $path, $approval, $now);
+            } finally {
+                if ($decided === null) {
+                    $this->release($accountId);
+                }
+            }
         } catch (\Throwable $e) {
-            error_log('p202: the agents\' kill switch of account ' . $accountId . ' may still pause what ' . $path . ' turned on: ' . $e->getMessage());
+            error_log('p202: the agents\' kill switch of account ' . $accountId . ($decided === null ? ' may have paused, and left running now, what ' : ' may still pause what ')
+                . $path . ' turned on: ' . $e->getMessage());
         }
     }
 
@@ -538,8 +594,10 @@ final class AgentGuardGate
         $conn = new Connection($this->db);
         $rule = $policy['tools'][$call['tool']] ?? null;
         $named = $kind = is_array($rule) && is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other';
-        if ($onlyPauses && is_array($rule)) {
-            $policy['tools'][$call['tool']]['kind'] = $kind = 'pause';
+        if ($onlyPauses && (is_array($rule) || $guard['killed'])) {
+            // With the switch on it runs whether or not the policy lists its tool.
+            $kind = 'pause';
+            $policy['tools'][$call['tool']] = ['kind' => $kind] + (is_array($rule) ? $rule : ['action' => 'check']);
         }
         $caps = $policy['caps']['daily_spend'] > 0 || $policy['caps']['monthly_spend'] > 0 || $policy['caps']['campaign_daily_budget'] > 0;
         if ($budgets === null && $budgetsUnknown === null && RouteTool::isAdActivate($call['tool']) && $kind === 'enable' && $caps) {

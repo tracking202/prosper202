@@ -17,6 +17,7 @@ require_once __DIR__ . '/_includes/destination_panels.php';
 require_once __DIR__ . '/_includes/ad_connection_panel.php';
 require_once __DIR__ . '/_includes/ad_campaigns_panel.php';
 
+use Api\V3\Exception\ConflictException;
 use Api\V3\Support\AgentGuardGate;
 use Prosper202\AdPlatforms\AdConnectionInputException;
 use Prosper202\AdPlatforms\AdConnectionStore;
@@ -139,22 +140,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $level = is_string($_POST['level'] ?? null) ? $_POST['level'] : '';
                 $objectId = is_string($_POST['object_id'] ?? null) ? $_POST['object_id'] : '';
                 OpenAiAdsCampaigns::path($level);
-                // What a person turns on, the agents' kill switch does not pause later.
-                $turnOn = static function () use ($adCampaigns, $db, $userId, $connectionId, $level, $objectId): ?array {
-                    $ran = static fn (?AdPlatformUnavailable $why) => AgentGuardGate::forRequest($db, '', $userId, true)
-                        ->ran($userId, "/ad-connections/$connectionId/$level/" . rawurlencode($objectId) . '/activate', [], $why);
-                    try {
-                        $done = $adCampaigns()->setStatus($userId, $connectionId, $level, $objectId, 'activate', false);
-                    } catch (AdPlatformUnavailable $e) {
-                        $ran($e);
-                        throw $e;
-                    }
-                    if ($done !== null) {
-                        $ran(null);
-                    }
-
-                    return $done;
-                };
+                // With the agents' kill switch on, what a person turns on here is not paused later.
+                $turnOn = static fn (): ?array => AgentGuardGate::forRequest($db, '', $userId, true)->run(
+                    $userId,
+                    "/ad-connections/$connectionId/$level/" . rawurlencode($objectId) . '/activate',
+                    [],
+                    static fn (): ?array => $adCampaigns()->setStatus($userId, $connectionId, $level, $objectId, 'activate', false)
+                );
                 $done = match ($action) {
                     'ad_campaign_pause' => $adCampaigns()->setStatus($userId, $connectionId, $level, $objectId, 'pause', false),
                     'ad_campaign_activate' => $turnOn(),
@@ -403,6 +395,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (AdPlatformUnavailable $e) {
             // OpenAI was not reached, or is limiting requests: its own sentence, which is not about the key.
             $errors['openai'] = $e->getMessage();
+        } catch (ConflictException $e) {
+            // The agents' kill switch is at work on this account: nothing was sent.
+            $errors['action'] = $e->getMessage();
         } catch (\Throwable $e) {
             error_log(p202UncaughtLogLine('Setup › Destinations: ' . $action . ' failed', $e));
             $errors['action'] = 'That could not be done. Try again; if it keeps failing, the server\'s error log says why.';

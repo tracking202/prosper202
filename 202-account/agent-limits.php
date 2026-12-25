@@ -357,7 +357,7 @@ template_top('AI agent limits');
                 <p class="text-secondary"><?php echo $view['applies_to'] === 'api_keys'
                     ? 'It covers every API key, even while the limits are off.'
                     : 'It covers the keys made by connecting an AI assistant, even while the limits are off. Any other API key, such as one a script or the p202 command line uses, is not stopped, and what it changes is not listed, unless you choose every API key under Advanced; only what it asked the limits about on another ad platform is.'; ?></p>
-                <p class="text-secondary">While it is on, those keys may only pause. What you turn on or approve yourself keeps running. It turns on by itself when the figures trip it, while the limits are enforcing, and stays on until you reset it. After a reset, the figures pause only what agents changed since. The figures are judged once 20 sales on clicks a month old or more show how long sales take to come.</p>
+                <p class="text-secondary">While it is on, those keys may only pause. What you turn on yourself while it is on, or by approving a proposal then, keeps running. It turns on by itself when the figures trip it, while the limits are enforcing, and stays on until you reset it. After a reset, the figures pause only what agents changed since. The figures are judged once 20 sales on clicks a month old or more show how long sales take to come.</p>
                 <form method="post" id="agent-limits-kill" action="<?php echo $e(get_absolute_url() . $self); ?>">
                     <?php echo p202_account_token_field(); ?>
                     <?php if ($view['killed']) { ?>

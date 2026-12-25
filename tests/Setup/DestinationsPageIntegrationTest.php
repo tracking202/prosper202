@@ -763,7 +763,7 @@ final class DestinationsPageIntegrationTest extends TestCase
         $id = $this->connected();
         $now = time();
         self::q('INSERT INTO 202_agent_guard (user_id, enabled, applies_to, policy, killed, killed_at, killed_by, pauses_due, updated_at, updated_by) VALUES (' . self::USER
-            . ", 0, 'ai_connections', '{}', 1, $now, 'x', 2, $now, 'x')");
+            . ", 0, 'ai_connections', '{}', 1, $now - 5, 'x', 2, $now, 'x')");
         foreach (['cmpn_101', 'cmpn_102'] as $campaign) {
             self::q('INSERT INTO 202_agent_guard_pauses (user_id, killed_at, platform, connection_id, level, object_id, changed_ms, status, next_try_at, updated_at) VALUES (' . self::USER
                 . ", $now, 'chatgpt_ads', $id, 'campaigns', '$campaign', 1, 'pending', $now, $now)");
@@ -781,6 +781,20 @@ final class DestinationsPageIntegrationTest extends TestCase
         self::openAiControl('reset', []);
         self::assertSame('', trim($turn('activate', 'cmpn_101')), 'done, so the page redirects');
         self::assertSame(['cmpn_101' => 'cancelled', 'cmpn_102' => 'cancelled'], $states());
+
+        // The switch is pausing something else for longer than the page waits (15 seconds).
+        self::openAiControl('reset', []);
+        $lock = "CONCAT('p202_guard_', SHA1(DATABASE()), '_" . self::USER . "')";
+        self::assertSame('1', (string) self::$db->query("SELECT GET_LOCK($lock, 0)")->fetch_row()[0]);
+        try {
+            $html = $turn('activate', 'cmpn_102');
+        } finally {
+            self::$db->query("SELECT RELEASE_LOCK($lock)");
+        }
+        self::assertStringContainsString('is busy with this account just now, so this was not turned on. Try it again in a minute.', $html);
+        self::assertStringNotContainsString('That could not be done', $html);
+        $seen = file_get_contents(self::$openAiOrigin . '/control/requests', false, stream_context_create(['ssl' => ['cafile' => self::$openAiTls . '/cert.pem']]));
+        self::assertNotContains('POST', array_column(json_decode((string) $seen, true, 512, JSON_THROW_ON_ERROR)['requests'], 'method'), 'nothing was sent');
     }
 
     public function testFailuresAreCountedWithTheirReasonsAndSentAgain(): void

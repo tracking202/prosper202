@@ -149,7 +149,8 @@ var agentGuardKillCmd = &cobra.Command{
 		"and in `p202 agent-guard show`. The cron job goes on with what a platform did not answer for.\n\n" +
 		"It works with the limits off too. Agents are the keys the limits cover: those made by connecting an AI\n" +
 		"assistant, unless --applies-to is api_keys. Another key, this command's own included, is not stopped, and only\n" +
-		"what it asked `p202 agent-guard check` about is listed. What you turn on or approve yourself keeps running.",
+		"what it asked `p202 agent-guard check` about is listed. What you turn on yourself while it is on, or by\n" +
+		"applying a proposal then, keeps running. A switch that is on already stays as it is.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()

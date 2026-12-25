@@ -92,7 +92,8 @@ final class AgentKillSwitchServedIntegrationTest extends TestCase
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
             null,
-            self::$env + getenv()
+            // Workers: the switch goes on while another request is answered.
+            ['PHP_CLI_SERVER_WORKERS' => '4'] + self::$env + getenv()
         );
         self::assertIsResource($server);
         self::$server = $server;
@@ -198,11 +199,56 @@ final class AgentKillSwitchServedIntegrationTest extends TestCase
      */
     private static function call(string $access, string $method, string $path, ?array $body = null): array
     {
+        $ch = self::request($access, $method, $path, $body);
+
+        return self::answered($ch, (string) curl_exec($ch));
+    }
+
+    /**
+     * The owner's POST to $path, and what $meanwhile does while the platform
+     * keeps it waiting: what both answered.
+     *
+     * @param callable(): mixed $meanwhile
+     * @return array{0: array{0: int, 1: array<string, mixed>, 2: string}, 1: mixed}
+     */
+    private static function during(string $path, string $atThePlatform, callable $meanwhile): array
+    {
+        self::control('slow', 'POST', ['path' => $atThePlatform, 'seconds' => 2]);
+        $ch = self::request('plain', 'POST', $path, []);
+        $multi = curl_multi_init();
+        curl_multi_add_handle($multi, $ch);
+        $running = 1;
+        for ($until = microtime(true) + 10, $waiting = 0; $waiting === 0 && $running > 0 && microtime(true) < $until; usleep(20000)) {
+            curl_multi_exec($multi, $running);
+            $waiting = self::control('requests', 'GET')['waiting'];
+        }
+        self::assertSame([1, 1], [$waiting, $running], 'the write did not get to the platform');
+        $did = $meanwhile();
+        while ($running > 0) {
+            self::assertSame(CURLM_OK, curl_multi_exec($multi, $running));
+            curl_multi_select($multi, 0.1);
+        }
+        $raw = (string) curl_multi_getcontent($ch);
+        curl_multi_remove_handle($multi, $ch);
+        curl_multi_close($multi);
+
+        return [self::answered($ch, $raw), $did];
+    }
+
+    /** @param array<string, mixed>|null $body */
+    private static function request(string $access, string $method, string $path, ?array $body): \CurlHandle
+    {
         $ch = curl_init(self::$base . '/api/v3' . $path);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . self::$keys[$access], 'Content-Type: application/json']]
             + ($body !== null ? [CURLOPT_POSTFIELDS => (string) json_encode((object) $body)] : []));
-        $raw = (string) curl_exec($ch);
+
+        return $ch;
+    }
+
+    /** @return array{0: int, 1: array<string, mixed>, 2: string} */
+    private static function answered(\CurlHandle $ch, string $raw): array
+    {
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         curl_close($ch);
         $decoded = json_decode($raw, true);
@@ -459,6 +505,49 @@ final class AgentKillSwitchServedIntegrationTest extends TestCase
         self::q('UPDATE 202_agent_guard_pauses SET next_try_at = 1 WHERE status = \'pending\' AND user_id = ' . self::USER);
         $said = self::theCronJobsMinute();
         self::assertSame(['cmpn_101' => 'active', 'cmpn_102' => 'active'], self::atThePlatform(), $said);
+    }
+
+    /** The switch goes on while the platform still has the write that turns something on: that did not know of it, and does not stay on. */
+    public function testATurnOnTheSwitchOvertakesIsPaused(): void
+    {
+        $campaigns = '/ad-connections/' . self::$connection . '/campaigns/';
+        $kill = static fn (): array => self::call('plain', 'POST', '/agent-guard/kill', []);
+        [$status, $body, $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_102/activate?staged=1', []);
+        self::assertSame(202, $status, $raw);
+        [$applied, $killed] = self::during('/staged-changes/' . rawurlencode((string) $body['data']['change_id']) . '/apply', '/v1/campaigns/cmpn_102/activate', $kill);
+        self::assertSame([200, 200], [$applied[0], $killed[0]], $applied[2] . $killed[2]);
+        self::assertSame(['cmpn_102' => 'paused'], array_column($killed[1]['data']['pauses']['items'], 'status', 'object_id'), $killed[2]);
+        self::assertSame(['cmpn_101' => 'active', 'cmpn_102' => 'paused'], self::atThePlatform());
+
+        // The owner's own turn-on holds nothing up: the switch finds it paused, then it goes on, and the cron job pauses it.
+        self::control('reset');
+        [$status, , $raw] = self::call('plain', 'POST', '/agent-guard/reset', []);
+        self::assertSame(200, $status, $raw);
+        [$turnedOn, $killed] = self::during($campaigns . 'cmpn_102/activate', '/v1/campaigns/cmpn_102/activate', $kill);
+        self::assertSame([200, 200], [$turnedOn[0], $killed[0]], $turnedOn[2] . $killed[2]);
+        self::assertSame(['cmpn_102' => 'paused'], array_column($killed[1]['data']['pauses']['items'], 'status', 'object_id'), $killed[2]);
+        self::assertSame(['cmpn_101' => 'active', 'cmpn_102' => 'active'], self::atThePlatform());
+        $said = self::theCronJobsMinute();
+        self::assertSame(['cmpn_101' => 'active', 'cmpn_102' => 'paused'], self::atThePlatform(), $said);
+    }
+
+    /** The cron job is pausing something as the owner turns it on: the owner's comes second, and stands. */
+    public function testATurnOnWaitsForThePauseUnderWay(): void
+    {
+        $campaigns = '/ad-connections/' . self::$connection . '/campaigns/';
+        [$status, , $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_101/template', ['template' => 'a={ad_id}']);
+        self::assertSame(200, $status, $raw);
+        self::control('answer', 'POST', ['status' => 503, 'body' => '{"error":{"message":"down"}}']);
+        [$status, $body, $raw] = self::call('plain', 'POST', '/agent-guard/kill', []);
+        self::assertSame([200, 1], [$status, $body['data']['pauses']['counts']['pending']], $raw);
+        self::switchedOnEarlier();
+        self::control('answer', 'POST', ['status' => 200, 'body' => '', 'path' => '/none']);
+        self::q('UPDATE 202_agent_guard_pauses SET next_try_at = 1 WHERE user_id = ' . self::USER);
+        // The request that turns the switch on again goes on with the pause, as the cron job does.
+        [$paused, $turnedOn] = self::during('/agent-guard/kill', '/v1/campaigns/cmpn_101/pause', static fn (): array => self::call('plain', 'POST', $campaigns . 'cmpn_101/activate', []));
+        self::assertSame([200, 200, null], [$paused[0], $turnedOn[0], $turnedOn[1]['data']['unchanged'] ?? null], $paused[2] . $turnedOn[2]);
+        $said = self::theCronJobsMinute();
+        self::assertSame(['cmpn_101' => 'active', 'cmpn_102' => 'paused'], self::atThePlatform(), $said);
     }
 
     /** An assistant's proposal a person applies with the switch on, whose answer from the platform is lost: still the person's. */

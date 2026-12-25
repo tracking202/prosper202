@@ -216,12 +216,15 @@ What was changed is read from the log below:
   made (409 `conflict`): apply it again if you still want it.
 - What you turn on in Prosper202 while the switch is on, yourself or by
   applying an agent's proposal, is your decision and keeps running, also when
-  it was still waiting to be paused.
+  it was still waiting to be paused. While Prosper202 is pausing something,
+  turning on waits for it, and answers 409 `conflict` after 15 seconds:
+  nothing was sent, so send it again.
 - Campaigns, trackers, rotators, links and landing pages in Prosper202 itself
   spend nothing and have no paused state, so they are left as they are.
 
 Turned on by a person, the switch pauses all of that again, also what you
-turned back on after an earlier time. Turned on by the figures, it leaves what
+turned back on after an earlier time. Turning it on while it is on lists
+nothing new: reset it first. Turned on by the figures, it leaves what
 an earlier list held as you left it, unless an agent has changed it since.
 
 A platform that does not answer is tried again by the cron job, at growing

@@ -100,11 +100,23 @@ final class TouchedStore
 
     /**
      * A person turned on what the write at $path names, with the kill switch
-     * on: it is not paused any more by a list made before.
+     * on: the list does not pause it any more.
      *
      * @param ?string $campaign what it is, where the path does not say (RouteTool::objectOf())
      */
     public function letRun(int $userId, string $path, ?string $campaign, int $now): void
+    {
+        $this->move($userId, null, $path, $campaign, self::PENDING, self::CANCELLED, 'A person turned it on after the kill switch went on, so it is left running.', null, $now);
+    }
+
+    /** The write at $path was under way when the switch went on, and turned on what was paused meanwhile: it is due again. */
+    public function pauseAgain(int $userId, int $killedAt, string $path, ?string $campaign, int $now): void
+    {
+        $this->move($userId, $killedAt, $path, $campaign, self::PAUSED, self::PENDING, null, $now, $now);
+    }
+
+    /** @param ?int $killedAt the one list it is moved in, or null for every one */
+    private function move(int $userId, ?int $killedAt, string $path, ?string $campaign, string $from, string $to, ?string $detail, ?int $nextTryAt, int $now): void
     {
         $object = self::objectOf('direct', $path, '', '', $campaign);
         if ($object === null) {
@@ -112,10 +124,10 @@ final class TouchedStore
         }
         try {
             $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES
-                . ' SET status = ?, next_try_at = NULL, detail = ?, updated_at = ?'
-                . ' WHERE user_id = ? AND status = ? AND platform = ? AND connection_id = ? AND level = ? AND object_id = ?');
-            $this->conn->bind($stmt, 'ssiississ', [self::CANCELLED, 'A person turned it on after the kill switch went on, so it is left running.', $now,
-                $userId, self::PENDING, $object['platform'], $object['connection_id'], $object['level'], self::fitted($object['object_id'])]);
+                . ' SET status = ?, next_try_at = ?, detail = ?, updated_at = ?'
+                . ' WHERE user_id = ? AND killed_at = COALESCE(?, killed_at) AND status = ? AND platform = ? AND connection_id = ? AND level = ? AND object_id = ?');
+            $this->conn->bind($stmt, 'sisiiississ', [$to, $nextTryAt, $detail, $now, $userId, $killedAt, $from,
+                $object['platform'], $object['connection_id'], $object['level'], self::fitted($object['object_id'])]);
             $this->conn->executeUpdate($stmt);
         } catch (\Throwable $e) {
             if (!$this->store->beforePauses($e)) {
@@ -253,8 +265,9 @@ final class TouchedStore
             if (isset($done[$key]) || (int) $r['created_ms'] <= ($before[$key] ?? 0) || (isset($found[$key]) && ($found[$key]['detail'] === null || !$made))) {
                 return;
             }
-            $found[$key] = $object + ['agent' => (string) $r['agent'], 'tool' => (string) $r['tool'], 'changed_ms' => (int) $r['created_ms'],
-                'detail' => $made ? null : 'The limits asked for a person\'s yes to this change; whether it was then made shows on the platform.'];
+            // The newest time stands: a later list goes by it.
+            $found[$key] = $object + ['agent' => (string) $r['agent'], 'tool' => (string) $r['tool'], 'changed_ms' => $found[$key]['changed_ms'] ?? (int) $r['created_ms'],
+                'detail' => $made ? null : 'The agent asked about this change first; whether it was then made shows on the platform.'];
         });
 
         return $found;

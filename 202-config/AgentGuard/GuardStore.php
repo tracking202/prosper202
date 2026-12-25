@@ -176,13 +176,15 @@ final class GuardStore
     /**
      * Turns the kill switch on or off; false when the account has no guard to
      * switch. Turning it on asks for the list of what to pause (pauses_due),
-     * which TouchedStore::begin() writes.
+     * which TouchedStore::begin() writes. One that is on stays as it is, so
+     * what a person turned on since is not paused; only one from before
+     * 1.9.83, which paused nothing, is turned on anew.
      */
     public function setKilled(int $userId, bool $killed, string $by, int $now, bool $automatic = false): bool
     {
         try {
             $due = $killed ? ($automatic ? self::PAUSES_ASKED_BY_FIGURES : self::PAUSES_ASKED) : self::PAUSES_NONE;
-            $this->writeKilled($userId, $killed, $by, $now, $automatic, ', pauses_due = ' . $due);
+            $this->writeKilled($userId, $killed, $by, $now, $automatic, ', pauses_due = ' . $due, $killed ? ' AND (killed = 0 OR pauses_due = ' . self::PAUSES_NONE . ')' : '');
         } catch (\Throwable $e) {
             // Before the upgrade the switch still turns; there is no pausing yet.
             if (!$this->beforePauses($e)) {
@@ -199,12 +201,12 @@ final class GuardStore
         return $this->conn->fetchOne($stmt) !== null;
     }
 
-    private function writeKilled(int $userId, bool $killed, string $by, int $now, bool $automatic, string $pauses): void
+    private function writeKilled(int $userId, bool $killed, string $by, int $now, bool $automatic, string $pauses, string $unless = ''): void
     {
         // The saved policy can change between evaluation and the write.
         $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD
             . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ?' . $pauses
-            . ' WHERE user_id = ? AND CASE'
+            . ' WHERE user_id = ?' . $unless . ' AND CASE'
             . ' WHEN ? = 0 THEN 1'
             . ' WHEN enabled = 1 AND killed = 0 AND JSON_VALID(policy)'
             . " THEN JSON_UNQUOTE(JSON_EXTRACT(policy, ?)) = 'enforce'"

@@ -320,7 +320,7 @@ final class AgentPausesIntegrationTest extends TestCase
         self::assertSame(['google_ads campaign 111' => 'by_hand', 'google_ads campaign 222' => 'by_hand'], self::statusesSorted($pauses));
         $detail = array_column($pauses['items'], 'detail', 'object_id');
         self::assertNull($detail['111']);
-        self::assertStringContainsString('asked for a person\'s yes', (string) $detail['222'], 'it may have been made after the yes');
+        self::assertStringContainsString('asked about this change first', (string) $detail['222'], 'it may have been made after the yes');
         self::assertSame([], $this->sent, 'Prosper202 sends that platform nothing');
         self::assertSame([], (new TouchedStore(new Connection(self::$db)))->due(time()), 'and never tries');
     }
@@ -911,13 +911,29 @@ final class AgentPausesIntegrationTest extends TestCase
         $ids = $gate->approved(self::USER, 'AI: Claude', 'POST', $path, $areas, []);
         self::assertCount(1, $ids);
         $why = ['lost' => new UpstreamUnavailableException('no answer', 60), 'refused' => new ValidationException('no payment method')][$came] ?? null;
-        if ($why !== null) {
-            $gate->notRun(self::USER, $ids[0], $why);
-        } else {
-            $gate->answered(self::USER, $ids, ['data' => $came === 'unchanged' ? ['unchanged' => true] : []]);
+        try {
+            $gate->answered(self::USER, $ids, $gate->run(self::USER, $path, [], static fn (): array => $why === null ? ['data' => $came === 'unchanged' ? ['unchanged' => true] : []] : throw $why));
+        } catch (UpstreamUnavailableException | ValidationException $e) {
+            $gate->notRun(self::USER, $ids[0], $e);
         }
-        $gate->ran(self::USER, $path, [], $why);
         $gate->release(self::USER);
+    }
+
+    /** A person's own write to $path, with $key ('' is signed in): what it answers, or what came of it. */
+    private static function personDoes(string $path, string $key = '', array $body = [], ?\Throwable $why = null, mixed $answer = ['data' => []]): void
+    {
+        $sent = false;
+        try {
+            self::assertSame($answer, self::gate($key)->run(self::USER, $path, $body, static function () use (&$sent, $why, $answer): mixed {
+                $sent = true;
+
+                return $why === null ? $answer : throw $why;
+            }));
+            self::assertNull($why);
+        } catch (\RuntimeException $e) {
+            self::assertSame($why, $e);
+        }
+        self::assertTrue($sent);
     }
 
     /**
@@ -972,24 +988,24 @@ final class AgentPausesIntegrationTest extends TestCase
         $approval = str_repeat('e', 64);
         self::offerTest(self::USER, $approval);
         $this->agentDid('POST', '/ltv/offer-tests/publish', 'ltv', 1, ['approval' => $approval]);
-        self::gate('')->ran(self::USER, $path . 'cmpn_1/activate', []);
+        self::personDoes($path . 'cmpn_1/activate');
         self::assertNull($this->api()->get()['data']['pauses'], 'the switch is off');
 
-        (new GuardStore(new Connection(self::$db)))->setKilled(self::USER, true, 'a person', time());
-        $ran = static fn (string $key, string $path, array $body = [], ?\Throwable $why = null) => self::gate($key)->ran(self::USER, $path, $body, $why);
-        $ran(self::AI_KEY, $path . 'cmpn_1/activate');
+        (new GuardStore(new Connection(self::$db)))->setKilled(self::USER, true, 'a person', time() - 5);
+        self::personDoes($path . 'cmpn_1/activate', self::AI_KEY);
         self::assertFalse($this->api()->get()['data']['pauses']['listed'], 'an agent\'s own write lets nothing run');
-        $ran('', $path . 'cmpn_1/activate');
+        self::personDoes($path . 'cmpn_1/activate');
         self::assertSame(['listed' => true, 'pending' => 3, 'cancelled' => 1], array_intersect_key(
             $this->api()->get()['data']['pauses'] + $this->api()->get()['data']['pauses']['counts'],
             ['listed' => 1, 'pending' => 1, 'cancelled' => 1]
         ));
-        $ran(self::PLAIN_KEY, '/ltv/offer-tests/publish', ['approval' => $approval]);
-        $ran('', $path . 'cmpn_2/template');
-        $ran('', $path . 'cmpn_2/pause');
-        $ran('', $path . 'cmpn_2/activate', [], new UpstreamUnavailableException('not reached', 60, nothingDone: true));
-        $ran('', '/ad-connections/' . (self::$connection + 1) . '/campaigns/cmpn_2/activate');
-        $ran('', $path . 'cmpn_3/activate', [], new \Prosper202\AdPlatforms\AdPlatformUnavailable(\Prosper202\AdPlatforms\AdPlatformUnavailable::UNREACHABLE, 'no answer'));
+        self::personDoes('/ltv/offer-tests/publish', self::PLAIN_KEY, ['approval' => $approval]);
+        self::personDoes($path . 'cmpn_2/template');
+        self::personDoes($path . 'cmpn_2/pause');
+        self::personDoes($path . 'cmpn_2/activate', '', [], null, null);
+        self::personDoes($path . 'cmpn_2/activate', '', [], new UpstreamUnavailableException('not reached', 60, nothingDone: true));
+        self::personDoes('/ad-connections/' . (self::$connection + 1) . '/campaigns/cmpn_2/activate');
+        self::personDoes($path . 'cmpn_3/activate', '', [], new \Prosper202\AdPlatforms\AdPlatformUnavailable(\Prosper202\AdPlatforms\AdPlatformUnavailable::UNREACHABLE, 'no answer'));
         $this->pauses()->run(self::USER, microtime(true) + 5);
         $pauses = $this->api()->get()['data']['pauses'];
         self::assertSame([
@@ -998,6 +1014,225 @@ final class AgentPausesIntegrationTest extends TestCase
         ], self::statusesSorted($pauses));
         self::assertStringContainsString('A person turned it on', (string) $pauses['items'][array_search('cmpn_1', array_column($pauses['items'], 'object_id'), true)]['detail']);
         self::assertSame('1', (string) self::$db->query('SELECT IS_FREE_LOCK(' . self::str(self::lockName('p202_guard_')) . ')')->fetch_row()[0]);
+    }
+
+    /** @return array<string, array{0: bool, 1: bool}> whether it applies an agent's proposal, and whether the switch goes on by itself */
+    public static function writesUnderWay(): array
+    {
+        return ['applied, a person kills' => [true, false], 'applied, the figures trip it' => [true, true], 'the person\'s own' => [false, false]];
+    }
+
+    /**
+     * Begun before the switch went on, so no decision against it: paused with the rest.
+     *
+     * @dataProvider writesUnderWay
+     */
+    public function testATurnOnUnderWayWhenTheSwitchGoesOnIsPaused(bool $applied, bool $automatic): void
+    {
+        $this->letEverythingRun();
+        $path = '/ad-connections/' . self::$connection . '/campaigns/cmpn_1/activate';
+        $this->turnedOn('campaigns/cmpn_1');
+        $gate = self::gate('');
+        $ids = $applied ? $gate->approved(self::USER, 'AI: Claude', 'POST', $path, ['ad-connections'], []) : [];
+        $gate->run(self::USER, $path, [], static function () use ($automatic): array {
+            self::assertTrue((new GuardStore(new Connection(self::$db)))->setKilled(self::USER, true, $automatic ? 'guard: kill_cpa' : 'a person', time(), $automatic));
+
+            return ['data' => []];
+        });
+        $gate->answered(self::USER, $ids, ['data' => []]);
+        $gate->release(self::USER);
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused'], self::statuses($this->api()->get()['data']['pauses']));
+
+        // Nor is one whose request had begun when it went on, and only then wrote: the switch's time is a whole second, so any part of it may have been before.
+        $this->api()->kill([], false);
+        self::q('DELETE FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER);
+        $at = time();
+        $begun = new AgentGuardGate(self::$db, '', self::USER, true, static fn (): array => [null, null], static fn (): int => $at * 1000 + 999);
+        (new GuardStore(new Connection(self::$db)))->setKilled(self::USER, true, 'a person', $at);
+        $begun->run(self::USER, $path, [], static fn (): array => ['data' => []]);
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused'], self::statuses($this->api()->get()['data']['pauses']));
+    }
+
+    /** The person's own write lands after the switch paused the same thing: it is paused once more, by the next run. */
+    public function testWhatASwitchPausedUnderATurnOnUnderWayIsPausedAgain(): void
+    {
+        $this->letEverythingRun();
+        $path = '/ad-connections/' . self::$connection . '/campaigns/cmpn_1/activate';
+        $this->turnedOn('campaigns/cmpn_1');
+        $this->turnedOn('campaigns/cmpn_2');
+        $list = fn (): array => self::statusesSorted($this->api()->get()['data']['pauses']);
+        $both = static fn (string $first): array => ['chatgpt_ads campaigns cmpn_1' => $first, 'chatgpt_ads campaigns cmpn_2' => 'paused'];
+        $cases = ['ran' => [null, 'pending'], 'refused' => [new ValidationException('no payment method'), 'paused'], 'no answer' => [new UpstreamUnavailableException('no answer', 60), 'pending']];
+        $earlier = time() - 3600;
+        foreach ($cases as $came => [$why, $then]) {
+            $this->api()->kill([], false);
+            self::q('DELETE FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER);
+            self::q('INSERT INTO 202_agent_guard_pauses (user_id, killed_at, platform, connection_id, level, object_id, changed_ms, status, updated_at) VALUES (' . self::USER
+                . ", $earlier, 'chatgpt_ads', " . self::$connection . ", 'campaigns', 'cmpn_1', 1, 'paused', $earlier)");
+            try {
+                self::gate('')->run(self::USER, $path, [], function () use ($why, $list, $both): array {
+                    $this->api()->kill([], true);
+                    self::assertSame($both('paused'), $list());
+                    $this->ads['campaigns/cmpn_1'] = 'active';
+
+                    return $why === null ? ['data' => []] : throw $why;
+                });
+            } catch (UpstreamUnavailableException | ValidationException $e) {
+                self::assertSame($why, $e);
+            }
+            self::assertSame($both($then), $list(), $came);
+            self::assertSame([['paused']], self::$db->query('SELECT status FROM 202_agent_guard_pauses WHERE killed_at = ' . $earlier . ' AND user_id = ' . self::USER)->fetch_all(), 'an earlier list is history');
+            self::assertSame('1', (string) self::$db->query('SELECT IS_USED_LOCK(' . self::str(self::lockName('p202_guard_')) . ') IS NULL')->fetch_row()[0]);
+        }
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame([$both('paused'), 'paused'], [$list(), $this->ads['campaigns/cmpn_1']]);
+
+        // The pause is still under way elsewhere: the list waits for it, and what was turned on is answered whatever comes of that.
+        $this->api()->kill([], false);
+        self::q('DELETE FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER);
+        $other = self::otherConnection();
+        try {
+            self::assertSame(['data' => []], self::gate('', 0, 0)->run(self::USER, $path, [], function () use ($other): array {
+                $this->api()->kill([], true);
+                $other->query('SELECT GET_LOCK(' . self::str(self::lockName('p202_guard_')) . ', 0)');
+
+                return ['data' => []];
+            }));
+        } finally {
+            $other->close();
+        }
+        self::assertSame($both('paused'), $list());
+    }
+
+    /** Reset and turned on again while a person's write is under way: that switch's list is its own. */
+    public function testASwitchTurnedOnAgainDuringATurnOnKeepsItsList(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1');
+        $this->down = 503;
+        $this->api()->kill([], true);
+        $this->down = null;
+        self::switchedOnEarlier();
+        self::gate('')->run(self::USER, '/ad-connections/' . self::$connection . '/campaigns/cmpn_1/activate', [], function (): array {
+            $this->api()->kill([], false);
+            (new GuardStore(new Connection(self::$db)))->setKilled(self::USER, true, 'a person', time());
+
+            return ['data' => []];
+        });
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused'], self::statuses($this->api()->get()['data']['pauses']));
+    }
+
+    /** Turning on and pausing take turns, so neither undoes the other unseen; what cannot have its turn is not sent. */
+    public function testAPersonsTurnOnTakesTurnsWithThePauses(): void
+    {
+        $this->letEverythingRun();
+        $path = '/ad-connections/' . self::$connection . '/campaigns/cmpn_1/activate';
+        $other = self::otherConnection();
+        $free = static fn (): string => (string) $other->query('SELECT IS_FREE_LOCK(' . self::str(self::lockName('p202_guard_')) . ')')->fetch_row()[0];
+        try {
+            self::assertSame('1', self::gate('')->run(self::USER, $path, [], $free), 'the switch is off');
+            $this->api()->kill([], true);
+            self::switchedOnEarlier();
+            self::assertSame('0', self::gate('')->run(self::USER, $path, [], $free));
+            self::assertSame('1', self::gate('')->run(self::USER, str_replace('activate', 'pause', $path), [], $free), 'a pause waits for nobody');
+            self::assertSame('1', $free());
+            $failed = new ValidationException('no payment method');
+            self::personDoes($path, '', [], $failed);
+            self::assertSame('1', $free(), 'given back when it fails too');
+
+            $other->query('SELECT GET_LOCK(' . self::str(self::lockName('p202_guard_')) . ', 0)');
+            $sent = 0;
+            try {
+                self::gate('', 0, 0)->run(self::USER, $path, [], static function () use (&$sent): void {
+                    $sent++;
+                });
+                self::fail('it did not wait for the pause');
+            } catch (ConflictException $e) {
+                self::assertSame(['conflict', 0], [$e->errorCode(), $sent]);
+                self::assertStringContainsString('so this was not turned on. Try it again in a minute.', $e->getMessage());
+            }
+        } finally {
+            $other->close();
+        }
+    }
+
+    /** Turned on again without a reset (a second person, the command run twice): it stays the one that is on. */
+    public function testTurningItOnTwiceIsOnce(): void
+    {
+        $this->letEverythingRun();
+        $path = '/ad-connections/' . self::$connection . '/campaigns/';
+        foreach (['cmpn_1', 'cmpn_2'] as $id) {
+            $this->turnedOn('campaigns/' . $id);
+        }
+        $this->down = 503;
+        $this->api()->kill([], true);
+        $this->down = null;
+        self::switchedOnEarlier();
+        $before = $this->api()->get()['data'];
+        $this->ads['campaigns/cmpn_1'] = 'active';
+        self::personDoes($path . 'cmpn_1/activate');
+        self::q('UPDATE 202_agent_guard_pauses SET next_try_at = 1 WHERE next_try_at IS NOT NULL AND user_id = ' . self::USER);
+        $again = $this->api()->kill([], true)['data'];
+        self::assertSame([$before['killed_at'], $before['pauses']['killed_at']], [$again['killed_at'], $again['pauses']['killed_at']]);
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'cancelled', 'chatgpt_ads campaigns cmpn_2' => 'paused'], self::statusesSorted($again['pauses']), 'it goes on with what is still to pause');
+        self::assertSame('active', $this->ads['campaigns/cmpn_1']);
+
+        // One from before 1.9.83 paused nothing, so turning it on again is what pauses.
+        self::q('DELETE FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER);
+        self::q('UPDATE 202_agent_guard SET killed_at = killed_at - 60, pauses_due = 0 WHERE user_id = ' . self::USER);
+        self::assertNull($this->api()->get()['data']['pauses']);
+        $pauses = $this->api()->kill([], true)['data']['pauses'];
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused', 'chatgpt_ads campaigns cmpn_2' => 'paused'], self::statusesSorted($pauses));
+    }
+
+    /** A policy that lists no tool for a pause: with the switch on, an agent may make it all the same. */
+    public function testWithTheSwitchOnAPauseThePolicyDoesNotListRuns(): void
+    {
+        $this->letEverythingRun();
+        $policy = $this->api()->get()['data']['policy'];
+        $policy['tools'] = array_intersect_key($policy['tools'], ['ad_campaign_pause' => 1, 'ad_campaign_activate' => 1]);
+        $this->api()->put(['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
+        $ad = '/ad-connections/' . self::$connection;
+        $pauses = [[$ad . '/campaigns/cmpn_1/pause', 'ad-connections'], [$ad . '/ad-groups/adg_1/pause', 'ad-connections'], [$ad . '/ads/ad_1/pause', 'ad-connections'],
+            ['/maxx/experiments/exp_runningabcd1/pause', 'maxx'], ['/ltv/offer-tests/pause', 'ltv']];
+        $refused = static function (string $path, string $area): ?string {
+            $gate = self::gate();
+            try {
+                $gate->check(self::USER, 'POST', $path, $area, AgentGuardGate::DIRECT, true);
+            } catch (GuardRefusedException $e) {
+                return $e->errorCode();
+            }
+            $gate->release(self::USER);
+
+            return null;
+        };
+        self::assertSame([null, 'guard_ask', 'guard_ask', 'guard_ask', 'guard_ask'], array_map(static fn (array $p): ?string => $refused(...$p), $pauses), 'off, the policy\'s default holds');
+        $this->api()->kill([], true);
+        self::assertSame([null, null, null, null, null], array_map(static fn (array $p): ?string => $refused(...$p), $pauses));
+        self::assertSame('guard_denied', $refused($ad . '/ads/ad_1/activate', 'ad-connections'));
+        // What the owner says to ask about, or never to do, stays so.
+        $this->api()->put(['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => ['tools' => ['ad_pause' => ['kind' => 'pause', 'action' => 'deny']] + $policy['tools']] + $policy]);
+        self::assertSame('guard_denied', $refused($ad . '/ads/ad_1/pause', 'ad-connections'));
+    }
+
+    /** A change made and a later question about the same campaign are one line, at the later time, which a trip after a reset goes by. */
+    public function testAQuestionAfterAChangeIsNoLaterChange(): void
+    {
+        $this->letEverythingRun();
+        $check = fn (float $amount, array $more): string => (string) $this->api()->check(['tool' => 'google_ads.set_budget', 'args' => ['campaign_id' => '111', 'amount' => $amount], 'budgets' => ['111' => 50]] + $more)['data']['decision'];
+        self::assertSame('allow', $check(51, ['will_run' => true]));
+        self::q('UPDATE 202_agent_guard_log SET created_ms = created_ms - 60000 WHERE user_id = ' . self::USER);
+        self::assertSame('ask', $check(500, []));
+        $pauses = $this->api()->kill([], true)['data']['pauses'];
+        self::assertSame([['google_ads campaign 111' => 'by_hand'], null], [self::statuses($pauses), $pauses['items'][0]['detail']]);
+        $this->api()->kill([], false);
+        self::q('UPDATE 202_agent_guard_pauses SET killed_at = killed_at - 60 WHERE user_id = ' . self::USER);
+        (new GuardStore(new Connection(self::$db)))->setKilled(self::USER, true, 'guard: kill_cpa', time(), automatic: true);
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame([], $this->api()->get()['data']['pauses']['items'] ?? null);
     }
 
     /** Applying anything else with the switch on neither gives a reason to pause it nor takes away the agent's. */

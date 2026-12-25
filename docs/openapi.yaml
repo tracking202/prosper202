@@ -15457,7 +15457,7 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
         "409":
-          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer
+          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         "429":
           $ref: "#/components/responses/UpstreamRateLimited"
         "502":
@@ -15655,7 +15655,7 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
         "409":
-          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer
+          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         "429":
           $ref: "#/components/responses/UpstreamRateLimited"
         "502":
@@ -15853,7 +15853,7 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
         "409":
-          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer
+          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         "429":
           $ref: "#/components/responses/UpstreamRateLimited"
         "502":
@@ -16594,7 +16594,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused); or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)"
         "422":
           $ref: "#/components/responses/ValidationError"
         "429":
@@ -19733,8 +19733,9 @@ paths:
         experiments and offer tests such keys changed in the policy's
         `kill_switch.pause_hours` hours before, and lists what they changed
         on other ad platforms for a person to pause there; nothing is
-        deleted. What a person turns on while it is on, or turns on by
-        applying a proposal, keeps running. What does not fit in 15 seconds is done by the cron job, and
+        deleted. What a person turns on while it is on, themselves or by
+        applying a proposal, keeps running. When it is on already, nothing
+        new is listed. What does not fit in 15 seconds is done by the cron job, and
         `data.pauses` says how it stands. The limits also turn it on themselves, in enforce mode,
         when the sales (or their value) over the hours of clicks the kill
         switch reads are so far under what the policy's line would bring
@@ -23660,7 +23661,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Stale review, unavailable offer or conflicting assignment
+          description: Stale review, unavailable offer or conflicting assignment; or the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         '422':
           description: Invalid request
   /ltv/offer-tests/shown:
