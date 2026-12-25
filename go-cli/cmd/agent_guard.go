@@ -37,8 +37,9 @@ var agentGuardLimitFlags = []struct{ flag, group, key, desc string }{
 	{"daily_cap", "caps", "daily_spend", "Most the account may spend in its own day (its time zone), on every platform, in the policy's currency (0 turns it off)"},
 	{"monthly_cap", "caps", "monthly_spend", "Most the account may spend in its own month, as projected from today's budgets (0 turns it off)"},
 	{"campaign_cap", "caps", "campaign_daily_budget", "Largest daily budget one campaign may have (0 turns it off)"},
-	{"max_budget_step", "steps", "max_budget_change_pct", "Largest budget raise in one change, in percent"},
-	{"max_bid_step", "steps", "max_bid_change_pct", "Largest bid raise in one change, in percent"},
+	{"max_budget_step", "steps", "max_budget_change_pct", "Largest budget raise in one change, in percent, when not every raise waits (--ask-any-raise 0)"},
+	{"max_bid_step", "steps", "max_bid_change_pct", "Largest bid raise in one change, in percent, when not every raise waits"},
+	{"max_budget_cut", "steps", "max_budget_cut_pct", "Largest cut of a campaign's budget in 24 hours, in percent; a larger one waits for a person (0 turns it off; pausing never waits)"},
 	{"max_changes", "steps", "max_changes_per_24h", "Most changes to what spends in 24 hours"},
 	{"cooldown_hours", "steps", "cooldown_hours", "Hours before the same campaign may be raised again"},
 	{"ask_over", "approval", "budget_increase_over", "A budget raise larger than this a day waits for a person (0 turns it off)"},
@@ -47,7 +48,26 @@ var agentGuardLimitFlags = []struct{ flag, group, key, desc string }{
 	{"kill_hours", "kill_switch", "hours", "Hours of clicks the kill switch reads, before the hours too young for half their sales to be in"},
 	{"min_spend", "kill_switch", "min_spend", "Spend in those hours before the kill switch may trip (it also waits until they would bring 5 sales)"},
 	{"roas_floor", "kill_switch", "roas_floor", "Return on spend judged the same way (0 turns it off)"},
+	{"pause_hours", "kill_switch", "pause_hours", "When the kill switch goes on, pause what agents changed in this many hours before (0 pauses nothing, 2160 at most)"},
 	{"spike_multiple", "anomaly", "spend_multiple", "A full hour spending this many times the usual waits for a person (0 turns it off)"},
+}
+
+// agentGuardAsks maps each 0|1 flag of what waits for a person to its place in the policy's approval.
+var agentGuardAsks = map[string]string{"ask_any_raise": "any_increase", "ask_new_spend": "new_spend"}
+
+// agentGuardPauses is what the kill switch paused, as the server answers it.
+type agentGuardPauses struct {
+	KilledAt string         `json:"killed_at"`
+	Listed   bool           `json:"listed"`
+	Counts   map[string]int `json:"counts"`
+	Items    []struct {
+		Platform string `json:"platform"`
+		Level    string `json:"level"`
+		ObjectID string `json:"object_id"`
+		Status   string `json:"status"`
+		Detail   string `json:"detail"`
+	} `json:"items"`
+	HasMore bool `json:"has_more"`
 }
 
 var agentGuardCmd = &cobra.Command{
@@ -59,14 +79,15 @@ var agentGuardCmd = &cobra.Command{
 		"a kill switch that trips when sales or their value fall short of a target by more than chance, and a\n" +
 		"spend-spike check. Every write a held key sends is checked before it runs and logged. They hold the\n" +
 		"keys made by connecting an AI assistant, or every key (--applies-to). A person signed in is never held.\n\n" +
-		"They start in a dry run: every write a held key sends is refused and logged with what the limits would\n" +
-		"have decided, until you switch them to enforce. An agent that changes budgets or bids on an ad platform\n" +
-		"itself asks `p202 agent-guard check` first.",
+		"They are on before you save any: every raise of a budget or a bid, and turning on anything that spends,\n" +
+		"waits for a person. The kill switch pauses what agents changed in the last --pause-hours hours and deletes\n" +
+		"nothing. In a dry run (--mode dry_run) every write is refused and logged with what the limits would have\n" +
+		"decided. An agent that changes budgets or bids on an ad platform itself asks `p202 agent-guard check` first.",
 }
 
 var agentGuardShowCmd = &cobra.Command{
 	Use:   "show",
-	Short: "Limits, kill switch and spend against the caps",
+	Short: "Limits, spend against the caps, and what the kill switch paused",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
@@ -121,19 +142,47 @@ var agentGuardSetCmd = &cobra.Command{
 
 var agentGuardKillCmd = &cobra.Command{
 	Use:   "kill",
-	Short: "Kill switch on: held keys may only pause",
-	Args:  cobra.NoArgs,
+	Short: "Kill switch on: pauses what agents changed",
+	Long: "Turns the kill switch on: a key the limits cover may only pause until you reset it, and the ChatGPT ads, Maxx\n" +
+		"experiments and offer tests agents changed in the last --pause-hours hours (72 unless you set it) are paused.\n" +
+		"Nothing is deleted. What agents changed on other ad platforms is listed for you to pause there, in the answer\n" +
+		"and in `p202 agent-guard show`. The cron job goes on with what a platform did not answer for.\n\n" +
+		"It works with the limits off too. Agents are the keys the limits cover: those made by connecting an AI\n" +
+		"assistant, unless --applies-to is api_keys. Another key, this command's own included, is not stopped, and only\n" +
+		"what it asked `p202 agent-guard check` about is listed. What you turn on yourself while it is on, or by\n" +
+		"applying a proposal then, keeps running. A switch that is on already stays as it is.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return agentGuardSwitch(cmd, "agent-guard/kill")
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		// The server waits for an agent's write under way, then pauses for a while: longer than most requests get.
+		data, err := c.PostUpdate("agent-guard/kill", nil, map[string]interface{}{})
+		if err != nil {
+			return err
+		}
+		return renderAgentGuard(cmd, data)
 	},
 }
 
 var agentGuardResetCmd = &cobra.Command{
 	Use:   "reset",
-	Short: "Kill switch off",
-	Args:  cobra.NoArgs,
+	Short: "Kill switch off; what it paused stays paused",
+	Long: "Turns the kill switch off. What it paused stays paused until you turn it back on.\n\n" +
+		"A key the limits cover is refused, which with --applies-to api_keys is every key: reset it on Account › AI agent\n" +
+		"limits then.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return agentGuardSwitch(cmd, "agent-guard/reset")
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		data, err := c.Post("agent-guard/reset", map[string]interface{}{})
+		if err != nil {
+			return err
+		}
+		return renderAgentGuard(cmd, data)
 	},
 }
 
@@ -208,19 +257,6 @@ var agentGuardCheckCmd = &cobra.Command{
 	},
 }
 
-// agentGuardSwitch posts the kill switch's on or reset.
-func agentGuardSwitch(cmd *cobra.Command, path string) error {
-	c, err := api.NewFromConfig()
-	if err != nil {
-		return err
-	}
-	data, err := c.Post(path, map[string]interface{}{})
-	if err != nil {
-		return withHint(err, "Save the limits first with `p202 agent-guard set` when none are saved.")
-	}
-	return renderAgentGuard(cmd, data)
-}
-
 // agentGuardOverlay reads set's flags, refusing before any request what the server would refuse.
 func agentGuardOverlay(cmd *cobra.Command) (map[string]interface{}, error) {
 	overlay := map[string]interface{}{}
@@ -281,8 +317,14 @@ func agentGuardOverlay(cmd *cobra.Command) (map[string]interface{}, error) {
 	if len(limits) > 0 {
 		overlay["limits"] = limits
 	}
-	if cmd.Flags().Changed("ask_new_spend") {
-		overlay["new_spend"] = enumValue(cmd, "ask_new_spend") == "1"
+	approval := map[string]bool{}
+	for flag, key := range agentGuardAsks {
+		if cmd.Flags().Changed(flag) {
+			approval[key] = enumValue(cmd, flag) == "1"
+		}
+	}
+	if len(approval) > 0 {
+		overlay["approval"] = approval
 	}
 	if len(overlay) == 0 {
 		return nil, validationError("nothing to change; pass at least one of --enabled, --applies-to, --mode, --policy-file or a limit such as --daily-cap").
@@ -335,8 +377,10 @@ func agentGuardBody(current []byte, overlay map[string]interface{}) (map[string]
 			}
 		}
 	}
-	if v, ok := overlay["new_spend"]; ok {
-		set("approval", "new_spend", v)
+	if approval, ok := overlay["approval"].(map[string]bool); ok {
+		for key, v := range approval {
+			set("approval", key, v)
+		}
 	}
 	body := map[string]interface{}{"enabled": answer.Data.Enabled, "applies_to": answer.Data.AppliesTo, "policy": policy}
 	if v, ok := overlay["enabled"]; ok {
@@ -397,7 +441,13 @@ func renderAgentGuard(cmd *cobra.Command, data []byte) error {
 				Currency string                 `json:"currency"`
 				Caps     map[string]json.Number `json:"caps"`
 				Steps    map[string]json.Number `json:"steps"`
+				Approval struct {
+					AnyIncrease bool `json:"any_increase"`
+					NewSpend    bool `json:"new_spend"`
+				} `json:"approval"`
+				KillSwitch map[string]json.Number `json:"kill_switch"`
 			} `json:"policy"`
+			Pauses *agentGuardPauses `json:"pauses"`
 			Status struct {
 				KillSwitch struct {
 					Tripped bool   `json:"tripped"`
@@ -421,7 +471,7 @@ func renderAgentGuard(cmd *cobra.Command, data []byte) error {
 		state = "on, " + map[string]string{"dry_run": "dry run (writes are logged, not run)", "enforce": "enforcing"}[d.Policy.Mode]
 	}
 	if !d.Saved {
-		state += " (not saved yet: these are the starting limits)"
+		state += " (the starting limits: you saved none)"
 	}
 	kill := "off"
 	if d.Killed {
@@ -429,10 +479,22 @@ func renderAgentGuard(cmd *cobra.Command, data []byte) error {
 	} else if d.Status.KillSwitch.Tripped {
 		kill = "tripped: " + d.Status.KillSwitch.Text
 	}
+	waits := []string{}
+	if d.Policy.Approval.AnyIncrease {
+		waits = append(waits, "every raise of a budget or bid")
+	}
+	if d.Policy.Approval.NewSpend {
+		waits = append(waits, "turning on what spends")
+	}
+	if len(waits) == 0 {
+		waits = append(waits, "what goes over a limit")
+	}
 	rows := [][2]string{
 		{"limits", state},
 		{"holds", map[string]string{"ai_connections": "keys made by connecting an AI assistant", "api_keys": "every API key"}[d.AppliesTo]},
+		{"waits for you", strings.Join(waits, ", ")},
 		{"kill switch", kill},
+		{"kill switch pauses", agentGuardLookBack(d.Policy.KillSwitch["pause_hours"])},
 		{"daily cap", agentGuardCap(d.Policy.Caps["daily_spend"], d.Policy.Currency)},
 		{"monthly cap", agentGuardCap(d.Policy.Caps["monthly_spend"], d.Policy.Currency)},
 		{"campaign budget cap", agentGuardCap(d.Policy.Caps["campaign_daily_budget"], d.Policy.Currency)},
@@ -446,10 +508,62 @@ func renderAgentGuard(cmd *cobra.Command, data []byte) error {
 			return err
 		}
 	}
+	if err := agentGuardPaused(out, d.Pauses); err != nil {
+		return err
+	}
 	for what, why := range d.Status.Unknown {
 		noteForPeople(cmd, "Not known ("+what+"): "+why)
 	}
 	return nil
+}
+
+// agentGuardPaused writes what the kill switch paused and what is left for a person, one line each.
+func agentGuardPaused(out io.Writer, p *agentGuardPauses) error {
+	if p == nil {
+		return nil
+	}
+	if !p.Listed {
+		_, err := fmt.Fprintln(out, "\nThe cron job pauses what agents changed within a minute; see it with `p202 agent-guard show`.")
+		return err
+	}
+	if len(p.Items) == 0 {
+		_, err := fmt.Fprintf(out, "\nWhen it went on (%s) there was nothing to pause in the hours it looks back: no agent changed an ad, an experiment or an offer test, or none did since an earlier time it was on.\n", p.KilledAt)
+		return err
+	}
+	said := map[string]string{"paused": "paused", "pending": "still to pause", "not_paused": "NOT paused", "by_hand": "pause it yourself", "cancelled": "left running"}
+	if _, err := fmt.Fprintf(out, "\nWhat agents changed before it went on (%s):\n", p.KilledAt); err != nil {
+		return err
+	}
+	for _, item := range p.Items {
+		status := said[item.Status]
+		if status == "" {
+			status = item.Status
+		}
+		id := item.ObjectID
+		if id == "" {
+			id = "(not named)"
+		}
+		line := fmt.Sprintf("  %-18s %s %s %s", status, item.Platform, item.Level, id)
+		if item.Detail != "" {
+			line += ": " + item.Detail
+		}
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			return err
+		}
+	}
+	if p.HasMore {
+		_, err := fmt.Fprintln(out, "  and more; the ones that need you are first.")
+		return err
+	}
+	return nil
+}
+
+// agentGuardLookBack says what the kill switch pauses; a server before 1.9.83 answers no hours and pauses nothing.
+func agentGuardLookBack(hours json.Number) string {
+	if hours == "" || strings.Trim(strings.ReplaceAll(hours.String(), ".", ""), "0") == "" {
+		return "nothing"
+	}
+	return "what agents changed in the last " + hours.String() + " hours"
 }
 
 func agentGuardCap(v json.Number, currency string) string {
@@ -471,6 +585,8 @@ func init() {
 	for _, f := range agentGuardLimitFlags {
 		agentGuardSetCmd.Flags().String(f.flag, "", f.desc)
 	}
+	agentGuardSetCmd.Flags().String("ask_any_raise", "", "1: every raise of a budget or bid waits for a person; 0: only one over the step limits or --ask-over")
+	enumFlag(agentGuardSetCmd, "ask_any_raise", newEnum(binaryValues))
 	agentGuardSetCmd.Flags().String("ask_new_spend", "", "1: turning on or creating something that spends waits for a person; 0: it is checked against the caps")
 	enumFlag(agentGuardSetCmd, "ask_new_spend", newEnum(binaryValues))
 

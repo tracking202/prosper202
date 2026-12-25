@@ -164,9 +164,10 @@ final class StagedChangesController
     /**
      * Record a proposed write. $preview is the delete dry-run preview when
      * the operation is a DELETE with one available, else null; for creates
-     * and updates the payload itself is the preview.
+     * and updates the payload itself is the preview. $agent names the key the
+     * AI agent limits hold, when one proposes it.
      */
-    public function stage(string $method, string $path, array $payload, ?array $preview): array
+    public function stage(string $method, string $path, array $payload, ?array $preview, ?string $agent = null): array
     {
         $secrets = self::secretKeysIn($payload);
         if ($secrets !== []) {
@@ -202,6 +203,8 @@ final class StagedChangesController
             // Which key proposed it (SourceRef::apiKey(), a digest): only
             // that key may withdraw it without write access to the area.
             'staged_by_key_ref' => $this->auth->apiKeyRef(),
+            // For the kill switch, which pauses what an agent's applied proposals changed.
+            'agent' => $agent,
             'expires_at_epoch' => $now + self::ttlSeconds(),
             'applied_at' => null,
             'applied_by' => null,
@@ -375,6 +378,22 @@ final class StagedChangesController
     }
 
     /**
+     * The key the AI agent limits cover that proposed the change, or null
+     * when a person or a key they do not cover did. A proposal a key made
+     * before 1.9.83 does not say which, so it counts as an agent's.
+     *
+     * @param array<string, mixed> $change
+     */
+    private static function proposingAgent(array $change): ?string
+    {
+        if (!array_key_exists('agent', $change)) {
+            return (string) ($change['staged_by_key_ref'] ?? '') !== '' ? 'an API key, before 1.9.83' : null;
+        }
+
+        return is_string($change['agent']) ? $change['agent'] : null;
+    }
+
+    /**
      * Apply a staged change: transition staged→applying atomically (so two
      * concurrent applies cannot both fire), re-dispatch the recorded write
      * through the router via $dispatch — which re-runs validation, route
@@ -383,8 +402,9 @@ final class StagedChangesController
      * returns the change to staged with the error recorded, so it can be
      * corrected or discarded rather than silently lost.
      *
-     * @param callable(string, string, array, int): mixed $dispatch
-     *        Receives (method, path, recorded payload, proposer user id).
+     * @param callable(string, string, array, int, ?string): mixed $dispatch
+     *        Receives (method, path, recorded payload, proposer user id, the
+     *        agent that proposed it when the AI agent limits held it).
      *        The write is performed as the proposer so it lands in the
      *        account that proposed it; authorization still runs against the
      *        applier inside the dispatched route.
@@ -486,7 +506,8 @@ final class StagedChangesController
                 (string)$change['method'],
                 (string)$change['path'],
                 $storedPayload,
-                $ownerId
+                $ownerId,
+                self::proposingAgent($change)
             );
         } catch (WriteCommittedException $e) {
             // The handler's write landed and a later step failed. Returning
@@ -836,7 +857,7 @@ final class StagedChangesController
     {
         // Which key staged it decides who may withdraw it; readers see the
         // user (created_by), not a digest of the key.
-        unset($change['staged_by_key_ref']);
+        unset($change['staged_by_key_ref'], $change['agent']);
         $change['expired'] = ($change['status'] ?? '') === self::STATUS_STAGED
             && time() > (int)($change['expires_at_epoch'] ?? 0);
         if (is_array($change['payload'] ?? null)) {

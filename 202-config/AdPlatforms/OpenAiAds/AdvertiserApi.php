@@ -246,7 +246,8 @@ final class AdvertiserApi
             return $failed(AdvertiserAnswer::UNAVAILABLE, 0, 'not sent: ' . $sent['refused']);
         }
         if ($sent['strayed'] !== null) {
-            return $failed(AdvertiserAnswer::UNAVAILABLE, 0, 'not sent: the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned']);
+            // Seen once the request had gone out, so a write may have been taken there.
+            return $failed(AdvertiserAnswer::UNAVAILABLE, 0, 'the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned'] . ', so its answer is not used');
         }
         $status = $sent['status'];
         if ($status === 0) {

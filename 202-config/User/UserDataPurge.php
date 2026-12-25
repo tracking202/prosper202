@@ -247,6 +247,8 @@ final class UserDataPurge
         // Values learned from the account's data, and their changes.
         'DELETE FROM 202_learned_setting_history WHERE user_id = ?',
         'DELETE FROM 202_learned_settings WHERE user_id = ?',
+        // What its traffic sources' outbound clicks are worth to the Facebook Pixel Assistant.
+        'DELETE FROM 202_bot202_facebook_pixel_values WHERE user_id = ?',
         // Each change of the account's currency.
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
         // The event ledger's records; the chain's commitments stay and say nothing without them.
@@ -257,6 +259,7 @@ final class UserDataPurge
         'DELETE FROM 202_referral_documents WHERE user_id = ?',
         // What agents proposed, changed and tried on the account.
         'DELETE FROM 202_agent_journal WHERE user_id = ?',
+        'DELETE FROM 202_agent_guard_pauses WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose
         // links credit the user lose their grants by removeGrantsOfUser()).
         'DELETE FROM 202_publisher_grants WHERE user_id = ?',

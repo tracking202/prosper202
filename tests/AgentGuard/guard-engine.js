@@ -6,7 +6,8 @@
    for changes above the limit; the caps add up amounts in micros; the kill
    switch's test of sales against what the policy's line would bring
    (KILL_ALPHA, KILL_MIN_EXPECTED), the caps' counted_budgets and the
-   account's month_days_left. Pure, no DOM. */
+   account's month_days_left; and, as the owner decided for every raise,
+   any_increase, with max_budget_cut_pct for the cuts. Pure, no DOM. */
 'use strict';
 
 const KINDS = ['read', 'budget', 'bid', 'pause', 'enable', 'create', 'delete', 'other'];
@@ -102,8 +103,13 @@ function evaluate(policy, call, state) {
     else if (to > from) {
       up = true;
       pct = from > 0 ? (to - from) / from * 100 : Infinity;
+      if (A.any_increase !== false) ask.push({ code: 'any_increase', text: 'Raises the ' + kind + ' from ' + r1(from) + ' to ' + r1(to) + '; every raise needs a person’s yes.' });
       const max = kind === 'budget' ? S.max_budget_change_pct : S.max_bid_change_pct;
       if (max > 0 && pct > max + 1e-9) ask.push({ code: 'step_too_big', text: 'Raises the ' + kind + ' by ' + (isFinite(pct) ? r1(pct) + '%' : 'more than 100%') + '; the most per step is ' + max + '% (up to ' + r1(from * (1 + max / 100)) + ').' });
+    }
+    if (kind === 'budget' && okTo && to < from && S.max_budget_cut_pct > 0) {
+      const had = Math.max(from, ...recent.filter(c => c.budget_from != null && c.campaign != null && String(c.campaign) === key).map(c => num(c.budget_from) || 0)), cut = (had - to) / had * 100;
+      if (cut > S.max_budget_cut_pct + 1e-9) ask.push({ code: 'cut_too_big', text: 'Lowers the budget to ' + r1(to) + ', ' + r1(cut) + '% under the most it had in the last 24 hours (' + r1(had) + '); cuts over ' + S.max_budget_cut_pct + '% a day need a person’s yes.' });
     }
     if (kind === 'budget' && up) {
       if (C.campaign_daily_budget > 0 && to > C.campaign_daily_budget) deny.push({ code: 'campaign_cap', text: 'A daily budget of ' + r1(to) + ' is over the ' + C.campaign_daily_budget + ' cap per campaign.' });
@@ -158,7 +164,7 @@ function validatePolicy(p) {
   const pos = (v, name) => { if (v != null && !(typeof v === 'number' && v >= 0 && isFinite(v))) e.push(name + ' must be a number of 0 or more.'); };
   if (!p || typeof p !== 'object') return ['The policy must be a JSON object.'];
   if (!['enforce', 'dry_run'].includes(p.mode)) e.push('mode must be enforce or dry_run.');
-  for (const g of ['caps', 'steps', 'approval', 'kill_switch', 'anomaly']) for (const k of Object.keys(p[g] || {})) if (k !== 'new_spend') pos(p[g][k], g + '.' + k);
+  for (const g of ['caps', 'steps', 'approval', 'kill_switch', 'anomaly']) for (const k of Object.keys(p[g] || {})) if (k !== 'new_spend' && k !== 'any_increase') pos(p[g][k], g + '.' + k);
   for (const [n, t] of Object.entries(p.tools || {})) {
     if (!KINDS.includes(t.kind)) e.push(n + ': kind must be one of ' + KINDS.join(', ') + '.');
     if (!ACTIONS.includes(t.action)) e.push(n + ': action must be allow, check, ask or deny.');

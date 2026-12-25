@@ -10,6 +10,7 @@ use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalSubject;
 use Prosper202\Notifications\NotificationOutbox;
+use Prosper202\Report\RollupDirty;
 
 /**
  * Delete clicks the account names, such as its own test clicks, together
@@ -328,7 +329,9 @@ final class ClickDeletion
         $ledger = new MysqlConversionLedger($this->conn);
         $ids = self::ids($clickIds);
         foreach ($ids as $index => $clickId) {
-            $work = function (?array $click) use ($userId, $clickId, $matchesFilter): ?array {
+            $work = function () use ($ledger, $userId, $clickId, $matchesFilter): ?array {
+                RollupDirty::holdAccounts($this->conn, [$userId]);
+                $click = $ledger->lockClick($clickId, $userId);
                 $owners = $this->visitOwners([$clickId], lockRows: true);
                 if ($click !== null || isset($owners[$clickId][$userId])) {
                     $this->assertVisitOwners($userId, $owners);
@@ -341,14 +344,14 @@ final class ClickDeletion
             };
             try {
                 try {
-                    $one = $ledger->clickTransaction($clickId, $userId, $work);
+                    $one = $this->conn->transaction($work);
                 } catch (\Throwable $e) {
                     // A deadlock rolled the whole transaction back: run it
                     // again once. A lock wait timeout is not retried (CLAUDE.md #34).
                     if (!Connection::isMysqlError($e, 1213, 'Deadlock found')) {
                         throw $e;
                     }
-                    $one = $ledger->clickTransaction($clickId, $userId, $work);
+                    $one = $this->conn->transaction($work);
                 }
             } catch (ClickDeletionRefused | ClickDeletionConflict $e) {
                 if ($done['clicks_deleted'] > 0) {

@@ -3032,7 +3032,7 @@ try {
                 // PROPOSER's id: the write lands in the account that
                 // proposed it, while authorization (requireAdmin, scope)
                 // still runs against the applier's credentials below.
-                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard, $auth, $keyUse) {
+                function (string $m, string $p, array $body, int $proposerId, ?string $agent) use ($buildRouters, $agentGuard, $auth, $keyUse) {
                     $target = $buildRouters($body, [], $proposerId)['router']->match($m, $p);
                     if ($target === null) {
                         throw new ConflictException('The staged operation no longer matches a route on this server.');
@@ -3047,9 +3047,12 @@ try {
                         $auth->requireScope($area . ':write');
                     }
                     $guardLogs = checkAgentLimits($agentGuard, $proposerId, $m, $p, $body, AgentGuardGate::APPLY, true);
+                    // Applied by a person: logged as the agent's proposal, so the kill switch pauses what it changed.
+                    $approvedLogs = $guardLogs !== [] ? [] : $agentGuard->approved($proposerId, $agent, $m, $p, writtenAreas($m, $p, $body), $body);
                     $keyUse->movedTo(scopeAreaForPath($p));
                     try {
-                        $answer = ($target['handler'])($target['pathParams']);
+                        $answer = $agentGuard->run($proposerId, $p, $body, static fn (): mixed => ($target['handler'])($target['pathParams']));
+                        $agentGuard->answered($proposerId, [...$guardLogs, ...$approvedLogs], $answer);
                         if (KeyUse::isReplay($answer)) {
                             // Only the proposal was settled.
                             $keyUse->movedTo('staged-changes');
@@ -3057,12 +3060,15 @@ try {
 
                         return $answer;
                     } catch (\Throwable $e) {
-                        foreach ($guardLogs as $guardLog) {
+                        foreach ([...$guardLogs, ...$approvedLogs] as $guardLog) {
                             $agentGuard->notRun($proposerId, $guardLog, $e);
                         }
                         throw $e;
                     } finally {
                         foreach ($guardLogs as $guardLog) {
+                            $agentGuard->release($proposerId);
+                        }
+                        if ($approvedLogs !== []) {
                             $agentGuard->release($proposerId);
                         }
                     }
@@ -3366,7 +3372,13 @@ try {
             // A proposal the AI agent limits refuse outright is not recorded.
             checkAgentLimits($agentGuard, $userId, $method, $path, $payload, AgentGuardGate::STAGED, true);
         }
-        $response = ['_status' => 202] + $keyUse->run(static fn (): array => $stagedChanges()->stage($method, $path, $payload, $stagePreview));
+        $response = ['_status' => 202] + $keyUse->run(static fn (): array => $stagedChanges()->stage(
+            $method,
+            $path,
+            $payload,
+            $stagePreview,
+            $agentGuard->covers($userId) ? $agentGuard->callerLabel() : null
+        ));
         if ($answeredPayload !== null) {
             // The version added is a read of the campaign, which this key may not make.
             $response['data']['payload'] = $answeredPayload;
@@ -3410,7 +3422,9 @@ try {
             }
             try {
                 // A previewing write's handler reads dry_run itself.
-                $response = $keyUse->run(static fn (): mixed => ($match['handler'])($match['pathParams']));
+                $write = static fn (): mixed => $keyUse->run(static fn (): mixed => ($match['handler'])($match['pathParams']));
+                $response = $dryRun ? $write() : $agentGuard->run($userId, $path, $payload, $write);
+                $agentGuard->answered($userId, $guardLogs, $response);
             } catch (\Throwable $e) {
                 foreach ($guardLogs as $guardLog) {
                     $agentGuard->notRun($userId, $guardLog, $e);

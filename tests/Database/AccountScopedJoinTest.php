@@ -210,7 +210,7 @@ final class AccountScopedJoinTest extends TestCase
             'subquery table built at runtime | {$t[\'from\']} | AS refund_unverified FROM {{$t[\'from\']}} {$join} LEFT JOIN 202_conversion_logs l ON l.click_id =' =>
                 'SplitTestVersions supplies the rollup shape and binds its owner in clicks(); report breakdown joins are shared lookup tables',
         ],
-        '202-config/Click/FacebookPixelAssistantScript.php' => [
+        '202-config/Click/FacebookPixelValues.php' => [
             'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id AND cl.currency IN ( {$in} ) AND {LedgerReportSql::countedPredicate(\'cl\')}' =>
                 'the conversion is tied to the rollup click and its owner; the runtime parts, placeholders and the counted predicate, only narrow its ledger rows',
         ],

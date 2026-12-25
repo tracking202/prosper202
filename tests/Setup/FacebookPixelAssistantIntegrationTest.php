@@ -6,6 +6,7 @@ namespace Tests\Setup;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\FacebookPixelAssistantScript;
+use Prosper202\Click\FacebookPixelValues;
 use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Database\Connection;
 use Prosper202\Database\DataSeeder;
@@ -55,7 +56,7 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
         foreach ([self::USER, self::OTHER] as $u) {
             self::$db->query("DELETE fb FROM 202_bot202_facebook_pixel_assistant fb JOIN 202_landing_pages lp ON lp.landing_page_id = fb.landing_page_id WHERE lp.user_id = $u");
             self::$db->query("DELETE p FROM 202_ppc_account_pixels p JOIN 202_ppc_accounts a ON a.ppc_account_id = p.ppc_account_id WHERE a.user_id = $u");
-            foreach (['202_clicks', '202_dataengine', '202_conversion_logs', '202_landing_pages', '202_aff_campaigns', '202_ppc_accounts', '202_ppc_networks', '202_users_pref', '202_currency_changes'] as $table) {
+            foreach (['202_clicks', '202_dataengine', '202_conversion_logs', '202_landing_pages', '202_aff_campaigns', '202_ppc_accounts', '202_ppc_networks', '202_users_pref', '202_users', '202_currency_changes', '202_bot202_facebook_pixel_values'] as $table) {
                 self::$db->query("DELETE FROM $table WHERE user_id = $u");
             }
         }
@@ -75,12 +76,23 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
             $network = self::exec("INSERT INTO 202_ppc_networks SET user_id = $user, ppc_network_name = 'source $tag', ppc_network_time = 0");
             $this->ids["account $tag"] = self::exec("INSERT INTO 202_ppc_accounts SET user_id = $user, ppc_network_id = $network, ppc_account_name = 'account $tag', ppc_account_time = 0");
             self::exec("INSERT INTO 202_users_pref SET user_id = $user, user_account_currency = 'EUR'");
+            self::exec("INSERT INTO 202_users SET user_id = $user, user_name = 'fbpa$user', user_pass = '', user_email = '', user_dash_email = '', install_hash = '', user_timezone = 'UTC', user_time_register = 0, user_hash = ''");
         }
     }
 
     private function settings(): FacebookPixelAssistantSettings
     {
         return new FacebookPixelAssistantSettings(new Connection(self::$db));
+    }
+
+    /** The page's script for the source, the cron job having run just before. */
+    private static function script(int $page, int $source, int $now): string
+    {
+        $conn = new Connection(self::$db);
+        self::exec('DELETE FROM 202_bot202_facebook_pixel_values WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ')');
+        (new FacebookPixelValues($conn))->workOutDue($now);
+
+        return FacebookPixelAssistantScript::forClick($conn, self::USER, $page, $source, 4242, true, $now);
     }
 
     private const ON = ['status' => 1, 'dynamic_epv' => 1, 'content_name' => 'Spring sale', 'content_type' => 1, 'outbound_clicks' => 2];
@@ -135,7 +147,7 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
         self::exec('INSERT INTO 202_dataengine SET user_id = ' . self::USER . ", click_id = 990009, click_time = " . ($now - 9 * 86400)
             . ", ppc_account_id = $account, landing_page_id = $mine, payout = 0, income = 900, click_out = 1");
 
-        $answer = FacebookPixelAssistantScript::forClick(new Connection(self::$db), self::USER, $mine, $account, 4242, true);
+        $answer = self::script($mine, $account, $now);
         self::assertSame(1, preg_match('/p202FbPixelAssistant\((\{.*\})\)/', $answer, $m), $answer);
         // 40 income over 8 outbound clicks in the last seven days; JSON writes 5.0 as 5.
         self::assertEquals([
@@ -146,15 +158,15 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
         // One of those clicks earned in dollars: no one amount, so no value.
         self::exec('INSERT INTO 202_conversion_logs SET user_id = ' . self::USER . ", click_id = 990001, campaign_id = 0, click_payout = 10, click_time = $now,"
             . " conv_time = $now, time_difference = '', pixel_type = 0, user_agent = '', source = 'postback', payable = 1, currency = 'USD', dedupe_key = 'fbpa'");
-        $answer = FacebookPixelAssistantScript::forClick(new Connection(self::$db), self::USER, $mine, $account, 4242, true);
+        $answer = self::script($mine, $account, $now);
         self::assertSame(1, preg_match('/p202FbPixelAssistant\((\{.*\})\)/', $answer, $m), $answer);
         self::assertSame(['AddToCart', false, false], [json_decode($m[1], true)['clickEvent'], str_contains($m[1], '"value"'), str_contains($m[1], '"currency"')]);
         // All of it in dollars is not a value in euros either.
         self::exec('DELETE FROM 202_dataengine WHERE click_id = 990000');
-        self::assertStringNotContainsString('"value"', FacebookPixelAssistantScript::forClick(new Connection(self::$db), self::USER, $mine, $account, 4242, true));
+        self::assertStringNotContainsString('"value"', self::script($mine, $account, $now));
         // In the account's own currency it is.
         self::exec("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE user_id = " . self::USER);
-        self::assertStringContainsString('"value":2.5,"currency":"EUR"', FacebookPixelAssistantScript::forClick(new Connection(self::$db), self::USER, $mine, $account, 4242, true));
+        self::assertStringContainsString('"value":2.5,"currency":"EUR"', self::script($mine, $account, $now));
 
         // Another account's traffic source: its pixel is not this page's.
         $other = $this->ids['account theirs'];
@@ -169,7 +181,7 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
         self::exec('DELETE FROM 202_click_consent_refusals WHERE click_id = 4242');
         try {
             \Prosper202\Identity\ConsentRefusal::record(new Connection(self::$db), 4242, $now);
-            self::assertSame('', FacebookPixelAssistantScript::forClick(new Connection(self::$db), self::USER, $mine, $account, 4242, true));
+            self::assertSame('', self::script($mine, $account, $now));
             self::assertNotSame('', FacebookPixelAssistantScript::forClick(new Connection(self::$db), self::USER, $mine, $account, 4243, true), 'another click is not held back');
         } finally {
             self::exec('DELETE FROM 202_click_consent_refusals WHERE click_id = 4242');
@@ -244,13 +256,13 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
 
         try {
             $conn = new Connection(self::$db);
-            $answer = FacebookPixelAssistantScript::forClick($conn, self::USER, $page, $source, 4242, true);
+            $answer = self::script($page, $source, $now);
             self::assertStringContainsString('"clickEvent":"AddToCart"', $answer);
             self::assertSame($sent, str_contains($answer, '"value":5,"currency":"EUR"'), $answer);
             self::assertSame($sent, str_contains($answer, '"value"'), $answer);
 
             // A report of the source over the same week says the same.
-            $since = (intdiv($now, 3600) - FacebookPixelAssistantScript::EPV_DAYS * 24) * 3600;
+            $since = (intdiv($now, 3600) - FacebookPixelValues::DAYS * 24) * 3600;
             $others = ClickCurrencies::forReport($conn, self::USER, 'EUR', $since, null);
             $stmt = $conn->prepareRead('SELECT SUM(de.income) AS income' . $others?->columns() . ' FROM 202_dataengine de ' . ($others->join ?? '')
                 . ' WHERE de.user_id = ? AND de.click_time >= ? AND de.ppc_account_id = ?');
@@ -261,7 +273,7 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
         }
     }
 
-    /** The value is worked out while a visitor waits: old sales in another currency are not read for it. */
+    /** Worked out every hour for every source: old sales in another currency are not read for it. */
     public function testTheValueReadsNoSalesOfBeforeTheWeek(): void
     {
         $source = $this->ids['account mine'];
@@ -271,15 +283,14 @@ final class FacebookPixelAssistantIntegrationTest extends TestCase
         $sale = static fn (int $click, int $at, string $currency): string => "($click, 0, 5, " . self::USER . ", $at, $at, '', 0, '', 'postback', 'old$click', '$currency')";
         $insert = 'INSERT INTO 202_conversion_logs (click_id, campaign_id, click_payout, user_id, click_time, conv_time, time_difference, pixel_type, user_agent, source, dedupe_key, currency) VALUES ';
         self::exec($insert . $sale(990000, $now, 'EUR'));
-        $value = new \ReflectionMethod(FacebookPixelAssistantScript::class, 'dynamicEpv');
-        $reads = static function () use ($value, $source, $now): int {
+        $reads = static function () use ($source, $now): int {
             $conn = new Connection(self::$db);
             $read = static fn (): int => array_sum(array_map(intval(...), array_column(
                 self::$db->query("SHOW SESSION STATUS LIKE 'Handler_read%'")->fetch_all(MYSQLI_ASSOC),
                 'Value'
             )));
             $before = $read();
-            self::assertSame(['value' => 7.5, 'currency' => 'EUR'], $value->invoke(null, $conn, self::USER, $source, null, $now));
+            self::assertSame(['EUR', [$source => '7.50']], (new FacebookPixelValues($conn))->values(self::USER, [$source], $now));
 
             return $read() - $before;
         };

@@ -6532,6 +6532,11 @@ class UPGRADE
                 // Referral signing keys and the signed event ledger (Prosper202\Referral).
                 ...\Prosper202\Database\Tables\ReferralTables::getDefinitions(),
                 \Prosper202\Database\Tables\MiscTables::agentJournal(),
+                // What the agent limits' kill switch pauses (AgentGuard\TouchedStore), and that it has some to list.
+                \Prosper202\Database\Tables\MiscTables::agentGuard(),
+                \Prosper202\Database\Tables\MiscTables::agentGuardPauses(),
+                // What the Facebook Pixel Assistant's outbound clicks are worth (Click\FacebookPixelValues).
+                \Prosper202\Database\Tables\MiscTables::bot202FacebookPixelValues(),
             ]) && $switches_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.83' WHERE version='1.9.82'") !== false) {

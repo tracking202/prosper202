@@ -349,7 +349,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	// Account › AI agent limits: the caps, step limits and kill switch an agent's writes are held to, and the check
 	// an agent asks before a change it makes on an ad platform itself. Changing the limits is a person's, so no tool does.
 	{Name: "agent_guard_show", Command: []string{"agent-guard", "show"}, Title: "AI agent limits and spend against them", Kind: mcpRead,
-		Note:  "Whether the limits are on, in their dry run or enforcing, the caps and step limits, the kill switch, and spend today and this month against the caps. A person changes them on Account › AI agent limits.",
+		Note:  "Whether the limits are on, in their dry run or enforcing, the caps and step limits, the kill switch and what it paused (by_hand: the user pauses it), and spend today and this month against the caps. A person changes them on Account › AI agent limits.",
 		Words: []string{"ai agent limits", "spend caps", "agent spend limit", "kill switch", "budget guardrails", "how much may the agent spend", "agent guard"}},
 	{Name: "agent_guard_check", Command: []string{"agent-guard", "check"}, Title: "Check a change against the AI agent limits", Kind: mcpRead,
 		Required: []string{"tool"},

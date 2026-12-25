@@ -20,8 +20,14 @@ final class FacebookPixelAssistantScriptTest extends TestCase
 {
     private const PAGE = 'FROM 202_bot202_facebook_pixel_assistant AS fb';
     private const PIXEL = 'FROM 202_ppc_account_pixels AS p';
-    private const EPV = 'FROM 202_dataengine';
-    private const CURRENCY = 'FROM 202_users_pref';
+    private const VALUE = 'FROM 202_bot202_facebook_pixel_values';
+    private const NOW = 1_700_000_000;
+    private const STORED = [
+        'epv' => '3.75',
+        'currency' => 'GBP',
+        'worked_out_at' => self::NOW - 1800,
+        'user_account_currency' => 'GBP',
+    ];
     private const REFUSAL = 'FROM 202_click_consent_refusals';
 
     private function db(array $page, array $pixels = [['pixel_id' => 9, 'pixel_code' => '123456789012345']]): FakeMysqliConnection
@@ -32,8 +38,7 @@ final class FacebookPixelAssistantScriptTest extends TestCase
             'b202_fbpa_content_type' => '1', 'b202_fbpa_outbound_clicks' => '2', 'aff_campaign_id_public' => '42',
         ]]);
         $db->whenQueryContainsReturnRows(self::PIXEL, $pixels);
-        $db->whenQueryContainsReturnRows(self::EPV, [['income' => '30.00000', 'click_out' => '8']]);
-        $db->whenQueryContainsReturnRows(self::CURRENCY, [['user_account_currency' => 'GBP']]);
+        $db->whenQueryContainsReturnRows(self::VALUE, [self::STORED]);
         $db->whenQueryContainsReturnRows(self::REFUSAL, [['refused' => 0]]);
 
         return $db;
@@ -64,53 +69,65 @@ final class FacebookPixelAssistantScriptTest extends TestCase
         // Scoped to the user: the page through 202_landing_pages, the pixel through 202_ppc_accounts.
         self::assertSame([7, 41], $db->statementsContaining(self::PAGE)[0]->boundValues);
         self::assertSame([7, 3, 6], $db->statementsContaining(self::PIXEL)[0]->boundValues);
-        self::assertSame([], $db->statementsContaining(self::EPV), 'no EPV read with dynamic EPV off');
+        self::assertSame([], $db->statementsContaining(self::VALUE), 'no value read with dynamic EPV off');
     }
 
-    public function testDynamicEpvIsIncomeOverOutboundClicksInTheAccountsCurrency(): void
+    /** The value is the one row the cron job wrote for the source (FacebookPixelValues); the page sums nothing. */
+    public function testDynamicEpvIsTheStoredValueInItsCurrency(): void
     {
         $db = $this->db(['b202_fbpa_dynamic_epv' => '1']);
-        $now = 1_700_000_000;
 
-        $settings = self::settings(FacebookPixelAssistantScript::forClick(new Connection($db), 7, 41, 3, 9001, true, null, $now));
+        $script = FacebookPixelAssistantScript::forClick(new Connection($db), 7, 41, 3, 9001, true, self::NOW);
+        $settings = self::settings($script);
 
-        self::assertSame(3.75, $settings['value']);
-        self::assertSame('GBP', $settings['currency']);
-        // Since the start of the hour seven days back.
-        $since = (intdiv($now, 3600) - 168) * 3600;
-        self::assertSame([7, $since, 3], $db->statementsContaining(self::EPV)[0]->boundValues);
+        self::assertSame([3.75, 'GBP'], [$settings['value'], $settings['currency']]);
+        self::assertSame([3, 7], $db->statementsContaining(self::VALUE)[0]->boundValues, 'the source, of the account');
+        self::assertSame([], $db->statementsContaining('202_dataengine'));
     }
 
-    public function testTheEpvIsReadThroughTheCacheWhenGiven(): void
+    /**
+     * Rows that are no value to send: the event goes out without one.
+     *
+     * @return iterable<string, array{array<string, int|string|null>|null, bool}>
+     */
+    public static function storedValues(): iterable
     {
-        $db = $this->db(['b202_fbpa_dynamic_epv' => '1']);
-        $keys = [];
-        $cache = static function (string $key, \Closure $read) use (&$keys): mixed {
-            $keys[] = $key;
-
-            return '1.20';
-        };
-
-        $settings = self::settings(FacebookPixelAssistantScript::forClick(new Connection($db), 7, 41, 3, 9001, true, $cache, 1_700_000_000));
-
-        self::assertSame(1.2, $settings['value']);
-        self::assertSame(['p202-fbpa-epv-7-3-' . ((intdiv(1_700_000_000, 3600) - 168) * 3600) . '-GBP'], $keys);
-        self::assertSame([], $db->statementsContaining(self::EPV), 'a cached EPV is not read again');
+        yield 'none worked out yet' => [null, false];
+        yield 'no one amount' => [['epv' => null], false];
+        yield 'nothing earned' => [['epv' => '0.00'], false];
+        yield 'not a number' => [['epv' => 'n/a'], false];
+        yield 'a day old' => [['worked_out_at' => self::NOW - 86400], true];
+        yield 'older than a day' => [['worked_out_at' => self::NOW - 86401], false];
+        yield 'no time' => [['worked_out_at' => null], false];
+        yield 'the account has another currency now' => [['user_account_currency' => 'EUR'], false];
+        yield 'the account\'s currency is not known' => [['currency' => '', 'user_account_currency' => ''], false];
     }
 
-    /** Nothing to divide, or no event to carry it: no value. */
-    public function testNoValueWithoutEarningsOrAnOutboundEvent(): void
+    /**
+     * @dataProvider storedValues
+     * @param array<string, int|string|null>|null $row
+     */
+    public function testARowThatIsNoValueToSendSendsNone(?array $row, bool $sent): void
     {
         $db = $this->db(['b202_fbpa_dynamic_epv' => '1']);
-        $db->whenQueryContainsReturnRows(self::EPV, [['income' => null, 'click_out' => null]]);
-        self::assertArrayNotHasKey('value', self::settings(FacebookPixelAssistantScript::forClick(new Connection($db), 7, 41, 3, 1, true)));
+        $db->whenQueryContainsReturnRows(self::VALUE, $row === null ? [] : [$row + self::STORED]);
 
+        $script = FacebookPixelAssistantScript::forClick(new Connection($db), 7, 41, 3, 1, true, self::NOW);
+        $settings = self::settings($script);
+
+        self::assertSame('AddToCart', $settings['clickEvent']);
+        self::assertSame($sent, array_key_exists('value', $settings));
+        self::assertSame($sent, array_key_exists('currency', $settings));
+    }
+
+    public function testNoValueIsReadWithoutAnOutboundEvent(): void
+    {
         $db = $this->db(['b202_fbpa_dynamic_epv' => '1', 'b202_fbpa_outbound_clicks' => '0', 'b202_fbpa_content_type' => '0', 'b202_fbpa_content_name' => '']);
         self::assertSame(
             ['pixelId' => '123456789012345', 'eventId' => 'p202-1', 'contentId' => 't202id42'],
             self::settings(FacebookPixelAssistantScript::forClick(new Connection($db), 7, 41, 3, 1, true))
         );
-        self::assertSame([], $db->statementsContaining(self::EPV));
+        self::assertSame([], $db->statementsContaining(self::VALUE));
     }
 
     /**
@@ -241,28 +258,8 @@ final class FacebookPixelAssistantScriptTest extends TestCase
         self::assertSame(1, substr_count($source, 'FacebookPixelAssistantScript::forClick('));
         self::assertMatchesRegularExpression(
             '/FacebookPixelAssistantScript::forClick\(\s*\$conn,[^;]*?FacebookPixelAssistantScript::mayTrack\(p202MayRecogniseVisitor\(\$_GET, true\), \$_GET, '
-                . preg_quote($campaign, '/') . '\),/s',
+                . preg_quote($campaign, '/') . '\)\s*\);/s',
             $source
         );
-    }
-
-    /** No preferences row is no known currency: no value, not a guessed USD (logged). */
-    public function testAnUnknownCurrencySendsNoValue(): void
-    {
-        $db = $this->db(['b202_fbpa_dynamic_epv' => '1']);
-        $db->whenQueryContainsReturnRows(self::CURRENCY, []);
-        $log = (string) tempnam(sys_get_temp_dir(), 'p202-fbpa-log');
-        $previous = ini_set('error_log', $log);
-        try {
-            $settings = self::settings(FacebookPixelAssistantScript::forClick(new Connection($db), 7, 41, 3, 1, true));
-        } finally {
-            ini_set('error_log', (string) $previous);
-        }
-        $logged = (string) file_get_contents($log);
-        unlink($log);
-
-        self::assertArrayNotHasKey('value', $settings);
-        self::assertArrayNotHasKey('currency', $settings);
-        self::assertStringContainsString("user 7's currency is unknown", $logged);
     }
 }

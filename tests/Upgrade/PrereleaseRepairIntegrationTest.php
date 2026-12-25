@@ -70,7 +70,8 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' DROP COLUMN user_request_headers_days',
         'DELETE FROM 202_pixel_types WHERE pixel_type_id = 7',
         // What 1.9.83 adds.
-        'DROP TABLE 202_agent_journal, 202_audit_chain, 202_audit_log, 202_audit_state, 202_click_consent_states,'
+        'DROP TABLE 202_agent_guard_pauses, 202_agent_journal, 202_bot202_facebook_pixel_values, 202_audit_chain, 202_audit_log,'
+            . ' 202_audit_state, 202_click_consent_states,'
             . ' 202_extension_events, 202_extension_versions, 202_extensions, 202_ip_retention, 202_ledger_checkpoints,'
             . ' 202_ledger_entries, 202_ledger_records, 202_ledger_state, 202_licence_entitlement, 202_licence_revocations,'
             . ' 202_postback_queue, 202_privacy_requests, 202_referral_claims, 202_referral_documents, 202_referral_install,'

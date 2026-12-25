@@ -333,6 +333,8 @@ final class TableRegistry
     public const string BOT202_FACEBOOK_PIXEL_ASSISTANT = '202_bot202_facebook_pixel_assistant';
     public const string BOT202_FACEBOOK_PIXEL_CONTENT_TYPE = '202_bot202_facebook_pixel_content_type';
     public const string BOT202_FACEBOOK_PIXEL_CLICK_EVENTS = '202_bot202_facebook_pixel_click_events';
+    // What each traffic source's outbound click is worth, from the cron job (Prosper202\Click\FacebookPixelValues)
+    public const string BOT202_FACEBOOK_PIXEL_VALUES = '202_bot202_facebook_pixel_values';
 
     // Shared benchmarks (BenchmarkTables): each account's switches, group and what it sent
     public const string BENCHMARK_SETTINGS = '202_benchmark_settings';
@@ -363,6 +365,7 @@ final class TableRegistry
 
     // What an AI agent proposed, changed and tried on an account (Prosper202\Agent\Journal)
     public const string AGENT_JOURNAL = '202_agent_journal';
+    public const string AGENT_GUARD_PAUSES = '202_agent_guard_pauses';
 
     // An edge in front of the install (Prosper202\Edge)
     public const string EDGE_KEYS = '202_edge_keys';

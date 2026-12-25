@@ -20,6 +20,7 @@ final class RouteTool
     public const GOOGLE_ADS_GEO_BIDS_REASON = ['code' => 'geo_bids_require_approval',
         'text' => 'A person must apply the Google Ads location changes from the Geo Confidence report.'];
     private const GOOGLE_ADS_GEO_BIDS_ROUTE = '#^/destinations/[^/]+/google-ads/geo-bids$#D';
+    public const OFFER_TEST_PUBLISH = '/ltv/offer-tests/publish';
     private const AD_OBJECT = '#^/ad-connections/([1-9][0-9]*)/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings)$#D';
     /**
      * Writes not sent as DELETE that remove what they name, or set what is
@@ -46,6 +47,9 @@ final class RouteTool
     ];
     /** Writes that remove only when their body asks to: a sync that prunes the target. */
     private const PRUNING = ['#^/sync/jobs$#D', '#^/sync/re-sync$#D'];
+
+    /** Writes that only pause something: an experiment's and an offer test's area's tool says no such thing, and a policy may list no ad's. */
+    private const PAUSING = '#^(?:/ad-connections/[^/]+/(?:campaigns|ad-groups|ads)/[^/]+/pause|/maxx/experiments/[^/]+/pause|/ltv/offer-tests/pause)$#D';
 
     private function __construct()
     {
@@ -74,16 +78,54 @@ final class RouteTool
         if ($method === 'POST' && preg_match(self::GOOGLE_ADS_GEO_BIDS_ROUTE, $path) === 1) {
             return ['tool' => self::GOOGLE_ADS_GEO_BIDS, 'args' => ['method' => $method, 'path' => $path]];
         }
+        $args = ['method' => $method, 'path' => $path];
+        if ($method === 'POST' && $path === self::OFFER_TEST_PUBLISH && is_string($body['approval'] ?? null)) {
+            // The path does not say which test: the kill switch needs to know.
+            $args['approval'] = mb_substr($body['approval'], 0, GuardStore::CAMPAIGN_WIDTH);
+        }
         $candidates = $method === 'DELETE' || self::removes($method, $path, $body)
             ? [$area . '.delete', Policy::DELETE_TOOL]
             : [$area . '.write', Policy::SETUP_TOOL];
         foreach ($candidates as $name) {
             if (array_key_exists($name, $tools)) {
-                return ['tool' => $name, 'args' => ['method' => $method, 'path' => $path]];
+                return ['tool' => $name, 'args' => $args];
             }
         }
 
-        return ['tool' => $candidates[0], 'args' => ['method' => $method, 'path' => $path]];
+        return ['tool' => $candidates[0], 'args' => $args];
+    }
+
+    /**
+     * What a write changed, for the log's campaign column, where the path
+     * does not say and the policy names no argument that does.
+     *
+     * @param array{tool: string, args: array<string, mixed>} $call
+     */
+    public static function objectOf(array $call): ?string
+    {
+        return ($call['args']['path'] ?? null) === self::OFFER_TEST_PUBLISH && is_string($call['args']['approval'] ?? null) ? $call['args']['approval'] : null;
+    }
+
+    /**
+     * The kind the policy gives a call's tool, and what it changes, as the
+     * log's columns hold them.
+     *
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @param array<string, mixed> $policy
+     * @return array{0: string, 1: ?string}
+     */
+    public static function kindAndObject(array $call, array $policy): array
+    {
+        $rule = is_array($policy['tools'][$call['tool']] ?? null) ? $policy['tools'][$call['tool']] : [];
+        $object = $call['args'][$rule['campaign_arg'] ?? ''] ?? self::objectOf($call);
+
+        return [is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other', $object === null ? null : (string) $object];
+    }
+
+    /** Whether the write only pauses something, by its route: for the kill switch, which allows that. */
+    public static function pauses(string $method, string $path): bool
+    {
+        return strtoupper($method) === 'POST' && preg_match(self::PAUSING, $path) === 1;
     }
 
     /**

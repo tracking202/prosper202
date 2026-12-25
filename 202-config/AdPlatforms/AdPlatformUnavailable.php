@@ -22,9 +22,15 @@ final class AdPlatformUnavailable extends \RuntimeException
 
     /**
      * @param array<string, mixed> $context what stands after the failure (a check's connection, a setup's steps)
+     * @param bool $nothingDone whether it is certain that nothing at the platform was changed: the read before a write
+     *     failed, or the platform took none of it. False when that is not known.
      */
-    public function __construct(public readonly string $reason, string $message, public readonly array $context = [])
-    {
+    public function __construct(
+        public readonly string $reason,
+        string $message,
+        public readonly array $context = [],
+        public readonly bool $nothingDone = false,
+    ) {
         parent::__construct($message);
     }
 }

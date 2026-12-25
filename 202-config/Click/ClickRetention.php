@@ -390,11 +390,18 @@ final class ClickRetention
             return [];
         }
 
-        return $this->conn->transaction(fn (): array => $this->deleteClicksInTransaction($ids, $keepingReceipts));
+        $accounts = RollupDirty::accountsOf($this->conn, $ids);
+
+        return $this->conn->transaction(function () use ($ids, $accounts, $keepingReceipts): array {
+            RollupDirty::holdAccounts($this->conn, $accounts);
+
+            return $this->deleteClicksInTransaction($ids, $keepingReceipts);
+        });
     }
 
     /**
-     * deleteClicks() in the caller's transaction: ClickDeletion deletes a
+     * deleteClicks() in the caller's transaction, which holds the clicks'
+     * accounts (RollupDirty::holdAccounts()): ClickDeletion deletes a
      * click with its conversions and goal rows, all under the click's lock.
      * An edge may send a click deleted by name again, and no cutoff says it
      * was deleted: $keepingReceipts leaves its receipt (EdgeLedger).

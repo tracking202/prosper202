@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
-use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AgentGuardGate;
+use Api\V3\Support\AgentPauses;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\RequestFlag;
@@ -14,6 +14,7 @@ use Prosper202\AgentGuard\GuardEngine;
 use Prosper202\AgentGuard\GuardState;
 use Prosper202\AgentGuard\GuardStore;
 use Prosper202\AgentGuard\Policy;
+use Prosper202\AgentGuard\TouchedStore;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 
@@ -30,12 +31,14 @@ final class AgentGuardController
     private readonly Connection $conn;
     private readonly GuardStore $store;
 
+    /** @param ?AgentPauses $pauses test seam; the install's own when omitted */
     public function __construct(
         private readonly \mysqli $db,
         private readonly int $userId,
         private readonly AgentGuardGate $gate,
         private readonly string $by,
         private readonly \Closure $clock,
+        private readonly ?AgentPauses $pauses = null,
     ) {
         $this->conn = new Connection($db);
         $this->store = new GuardStore($this->conn);
@@ -43,23 +46,23 @@ final class AgentGuardController
 
     public function get(): array
     {
-        $guard = $this->store->load($this->userId);
-        $currency = $this->accountCurrency();
-        $policy = $guard['policy'] ?? Policy::starting($currency !== RowCurrency::UNKNOWN ? $currency : 'USD');
+        $guard = $this->inForce();
+        $policy = $guard['policy'];
         $nowMs = ($this->clock)();
-        $read = (new GuardState($this->conn, $this->store))->read($this->userId, $policy, $guard['killed'] ?? false, $nowMs);
+        $read = (new GuardState($this->conn, $this->store))->read($this->userId, $policy, $guard['killed'], $nowMs);
         $kill = GuardEngine::killStatus(GuardState::killPolicy($policy, $read['unknown']), $read['state']);
 
         return ['data' => [
-            'saved' => $guard !== null,
-            'enabled' => $guard['enabled'] ?? false,
-            'applies_to' => $guard['applies_to'] ?? 'ai_connections',
+            'saved' => $guard['saved'],
+            'enabled' => $guard['enabled'],
+            'applies_to' => $guard['applies_to'],
             'policy' => $policy,
-            'killed' => $guard['killed'] ?? false,
-            'killed_at' => isset($guard['killed_at']) ? gmdate('c', $guard['killed_at']) : null,
-            'killed_by' => $guard['killed_by'] ?? null,
-            'updated_at' => isset($guard['updated_at']) ? gmdate('c', $guard['updated_at']) : null,
-            'updated_by' => $guard['updated_by'] ?? null,
+            'killed' => $guard['killed'],
+            'killed_at' => $guard['killed_at'] !== null ? gmdate('c', $guard['killed_at']) : null,
+            'killed_by' => $guard['killed_by'],
+            'pauses' => (new TouchedStore($this->conn))->latest($this->userId, $this->store->killSwitch($this->userId)),
+            'updated_at' => $guard['updated_at'] !== null ? gmdate('c', $guard['updated_at']) : null,
+            'updated_by' => $guard['updated_by'],
             'status' => [
                 'kill_switch' => $kill,
                 'spend_today' => $read['state']['spend_today'],
@@ -103,25 +106,38 @@ final class AgentGuardController
     }
 
     /**
-     * Saves the starting limits over whatever is stored, read or not: in a
-     * dry run, holding every API key, so nothing a key sends runs until a
+     * Saves the starting limits over whatever is stored, read or not, as a
+     * dry run holding every API key, so nothing a key sends runs until a
      * person looks again. For the page, when the stored limits do not read.
      */
     public function startOver(): array
     {
         $currency = $this->accountCurrency();
-        $policy = Policy::starting($currency !== RowCurrency::UNKNOWN ? $currency : 'USD');
+        $policy = Policy::startingOver($currency !== RowCurrency::UNKNOWN ? $currency : 'USD');
         $this->store->save($this->userId, true, 'api_keys', $policy, $this->by, intdiv(($this->clock)(), 1000));
 
         return $this->get();
     }
 
-    /** @param array<string, mixed> $payload */
+    /**
+     * Turns the kill switch on, which also pauses what agents changed
+     * (AgentPauses), or resets it, which turns nothing back on.
+     *
+     * @param array<string, mixed> $payload
+     */
     public function kill(array $payload, bool $on): array
     {
         PayloadKeys::refuseUnknown($payload, [], $on ? 'turning the kill switch on' : 'resetting the kill switch');
-        if (!$this->store->setKilled($this->userId, $on, $this->by, intdiv(($this->clock)(), 1000))) {
-            throw new NotFoundException('This account has no AI agent limits saved yet: save them first (PUT /agent-guard, or p202 guard set).');
+        $now = intdiv(($this->clock)(), 1000);
+        if (!$this->store->setKilled($this->userId, $on, $this->by, $now) && $on) {
+            $this->store->saveStarting($this->userId, $this->by, $now);
+            $this->store->setKilled($this->userId, true, $this->by, $now);
+        }
+        if ($on) {
+            // The switch is on whatever comes of this.
+            ($this->pauses ?? new AgentPauses($this->db, $this->gate))->tryRun($this->userId);
+        } else {
+            (new TouchedStore($this->conn))->cancel($this->userId, $now);
         }
 
         return $this->get();
@@ -138,8 +154,7 @@ final class AgentGuardController
         $before = array_key_exists('before', $params) && $params['before'] !== '' && $params['before'] !== null
             ? QueryInt::param($params, 'before', 1, 1, PHP_INT_MAX, 'a log entry\'s id')
             : null;
-        $guard = $this->store->load($this->userId);
-        $keep = $guard === null ? GuardEngine::AUDIT_FIELDS : GuardEngine::auditKept($guard['policy']);
+        $keep = GuardEngine::auditKept($this->inForce()['policy']);
         $rows = $this->store->entries($this->userId, $limit + 1, $before, $keep);
         $more = count($rows) > $limit;
         $rows = array_slice($rows, 0, $limit);
@@ -209,18 +224,15 @@ final class AgentGuardController
      */
     private function checkLocked(string $tool, array $args, array $amounts, bool $willRun): array
     {
-        $guard = $this->store->load($this->userId);
-        if ($guard === null) {
-            throw new NotFoundException('This account has no AI agent limits saved yet: save them first (PUT /agent-guard, or p202 guard set).');
-        }
+        $guard = $this->inForce();
         $nowMs = ($this->clock)();
         $call = ['tool' => $tool, 'args' => $args];
         $budgets = isset($amounts['budgets']) || isset($amounts['paused_budgets'])
             ? ['budgets' => $amounts['budgets'] ?? [], 'paused_budgets' => $amounts['paused_budgets'] ?? []]
             : null;
         $res = $this->gate->decide($this->userId, $guard, $call, $nowMs, $budgets, null, $amounts['bids'] ?? null);
-        // Switched off, the limits hold nobody; on, only an allow in enforce mode may run.
-        $mayRun = !$guard['enabled'] || ($res['mode'] === 'enforce' && $res['decision'] === 'allow');
+        // Switched off, the limits hold nobody, unless the kill switch is on; else only an allow in enforce mode may run.
+        $mayRun = (!$guard['enabled'] && !$guard['killed']) || ($res['mode'] === 'enforce' && $res['decision'] === 'allow');
         $runs = $willRun && $mayRun;
         $logId = $this->store->recordDecision(
             $this->userId,
@@ -251,6 +263,13 @@ final class AgentGuardController
             'log_id' => $logId,
             'enabled' => $guard['enabled'],
         ]];
+    }
+
+    /** @return array<string, mixed> */
+    private function inForce(): array
+    {
+        return $this->store->inForce($this->userId)
+            ?? throw new \RuntimeException('The AI agent limits have no table yet: open Prosper202 to finish its upgrade.');
     }
 
     private function accountCurrency(): string

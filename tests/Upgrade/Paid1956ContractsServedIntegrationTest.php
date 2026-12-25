@@ -950,10 +950,29 @@ final class Paid1956ContractsServedIntegrationTest extends TestCase
             'pixel_code' => '123456789012345']);
         self::q('UPDATE 202_trackers SET ppc_account_id = ' . self::PPC_ACCOUNT . ' WHERE tracker_id = ' . self::LP_TRACKER);
         $lpip = self::LANDING_PAGE + self::PUBLIC_OFFSET;
-        [$status, $headers, $body] = self::http("/tracking202/static/record_simple.php?lpip=$lpip&t202id="
+        $load = static fn (): array => self::http("/tracking202/static/record_simple.php?lpip=$lpip&t202id="
             . (self::LP_TRACKER + self::PUBLIC_OFFSET));
-        self::q('UPDATE 202_trackers SET ppc_account_id = 0 WHERE tracker_id = ' . self::LP_TRACKER);
+        [$status, $headers, $body] = $load();
+        // With dynamic EPV the outbound event carries what the cron job worked out, once it has.
+        self::q('UPDATE 202_bot202_facebook_pixel_assistant SET b202_fbpa_dynamic_epv = 1'
+            . ' WHERE landing_page_id = ' . self::LANDING_PAGE);
+        self::q('INSERT INTO 202_dataengine SET user_id = ' . self::OWNER . ', click_id = 995691'
+            . ', click_time = ' . time() . ', ppc_account_id = ' . self::PPC_ACCOUNT
+            . ', landing_page_id = ' . self::LANDING_PAGE . ', payout = 0, income = 30, click_out = 8');
+        try {
+            $before = $load()[2];
+            $conn = new \Prosper202\Database\Connection(self::$db);
+            (new \Prosper202\Click\FacebookPixelValues($conn))->workOutDue(time());
+            $after = $load()[2];
+        } finally {
+            self::q('DELETE FROM 202_dataengine WHERE click_id = 995691');
+            self::q('DELETE FROM 202_bot202_facebook_pixel_values WHERE user_id = ' . self::OWNER);
+            self::q('UPDATE 202_trackers SET ppc_account_id = 0 WHERE tracker_id = ' . self::LP_TRACKER);
+        }
         self::assertSame(200, $status, $headers . $this->serverLog());
         self::assertStringContainsString('window.p202FbPixelAssistant({"pixelId":"123456789012345"', $body);
+        self::assertStringContainsString('"clickEvent":"AddToCart"}', $before, 'no value before the cron job has one');
+        $sent = '"clickEvent":"AddToCart","value":3.75,"currency":"USD"}';
+        self::assertStringContainsString($sent, $after, $this->serverLog());
     }
 }

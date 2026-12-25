@@ -350,7 +350,7 @@ final class OfferTestsController
         // still work after the paired page or the pool policy has changed.
         $existing = $this->publishedPlan($approval, $plan, false);
         if ($existing !== null) {
-            return ['data' => $existing];
+            return ['data' => $existing + ['unchanged' => true]];
         }
         $current = $this->validateLocal($plan, false);
         $page = $this->page($plan, $current['url']);
@@ -359,7 +359,7 @@ final class OfferTestsController
                 $local = $this->validateLocal($plan, true);
                 $published = $this->publishedPlan($approval, $plan, true);
                 if ($published !== null) {
-                    return ['data' => $published];
+                    return ['data' => $published + ['unchanged' => true]];
                 }
                 $review = $this->review($plan, $local, $page);
                 if (!$review['publishable'] || !hash_equals($review['approval'], $approval)) {

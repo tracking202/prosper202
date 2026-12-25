@@ -7,7 +7,6 @@ namespace Tests\Api\V3;
 use Api\V3\Controllers\AgentGuardController;
 use Api\V3\ErrorCode;
 use Api\V3\Exception\GuardRefusedException;
-use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\HttpException;
@@ -37,6 +36,8 @@ final class AgentGuardIntegrationTest extends TestCase
     private const OTHER = 6192;
     private const NOW_MS = 1767182400000; // 2025-12-31T12:00:00Z
     private const AI_KEY = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa61910001';
+    /** Approvals off, so the caps and steps are what decides. */
+    private const RULES_DECIDE = ['any_increase' => false, 'budget_increase_over' => 0, 'new_spend' => false];
     private const PLAIN_KEY = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb61910002';
 
     public static function setUpBeforeClass(): void
@@ -67,7 +68,7 @@ final class AgentGuardIntegrationTest extends TestCase
     protected function setUp(): void
     {
         self::requireScratch();
-        foreach (['202_agent_guard', '202_agent_guard_log', '202_spend_ledger', '202_ad_spend_sync', '202_ad_connections', '202_conversion_logs'] as $table) {
+        foreach (['202_agent_guard', '202_agent_guard_log', '202_agent_guard_pauses', '202_spend_ledger', '202_ad_spend_sync', '202_ad_connections', '202_conversion_logs'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
         }
         // The tests share one connection, and an allowed check keeps the account's lock until released.
@@ -76,7 +77,7 @@ final class AgentGuardIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach (['202_agent_guard', '202_agent_guard_log', '202_spend_ledger', '202_ad_spend_sync', '202_ad_connections', '202_conversion_logs', '202_api_keys', '202_users_pref', '202_users'] as $table) {
+        foreach (['202_agent_guard', '202_agent_guard_log', '202_agent_guard_pauses', '202_spend_ledger', '202_ad_spend_sync', '202_ad_connections', '202_conversion_logs', '202_api_keys', '202_users_pref', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
         }
     }
@@ -151,15 +152,52 @@ final class AgentGuardIntegrationTest extends TestCase
         return self::api()->log([])['data'];
     }
 
-    public function testAnAccountThatNeverSavedThemAnswersTheDryRunItWouldStartFrom(): void
+    public function testAnAccountThatNeverSavedThemIsHeldToTheStartingLimits(): void
     {
         $data = self::api()->get()['data'];
-        self::assertFalse($data['saved']);
-        self::assertFalse($data['enabled']);
-        self::assertSame('ai_connections', $data['applies_to']);
+        self::assertSame([false, true, 'ai_connections', false, null], [$data['saved'], $data['enabled'], $data['applies_to'], $data['killed'], $data['pauses']]);
         self::assertSame(Policy::starting('USD'), $data['policy']);
         self::assertSame([], Policy::errors($data['policy']), 'the starting policy is one PUT accepts');
-        self::assertFalse(self::gate(self::AI_KEY)->holds(self::USER), 'nothing is held before the limits are on');
+
+        $gate = self::gate(self::AI_KEY);
+        self::assertTrue($gate->holds(self::USER));
+        $on = self::guardRefusal(fn () => $gate->check(self::USER, 'POST', '/ad-connections/4/campaigns/cmp_1/activate', 'ad-connections', AgentGuardGate::DIRECT, true));
+        self::assertSame([ErrorCode::GUARD_ASK, 'new_spend'], [$on->errorCode(), $on->getDetails()['reasons'][0]['code']]);
+        foreach ([['POST', '/ppc-networks', 'ppc-networks'], ['DELETE', '/ppc-networks/5', 'ppc-networks'], ['POST', '/ad-connections/4/campaigns/cmp_1/pause', 'ad-connections']] as [$method, $path, $area]) {
+            self::assertIsInt($gate->check(self::USER, $method, $path, $area, AgentGuardGate::DIRECT, true), $method . ' ' . $path . ' runs, and is logged');
+        }
+        self::assertCount(4, self::log());
+        self::assertNull(self::gate(self::PLAIN_KEY)->check(self::USER, 'POST', '/ad-connections/4/campaigns/cmp_1/activate', 'ad-connections', AgentGuardGate::DIRECT, true), 'a plain API key is not held');
+
+        $check = self::api()->check(['tool' => 'google_ads.set_budget', 'args' => ['campaign_id' => '1', 'amount' => 11], 'budgets' => ['1' => 10]])['data'];
+        self::assertSame(['ask', false, true], [$check['decision'], $check['may_run'], $check['enabled']], 'a tool the policy does not list waits for a person');
+        self::assertFalse(self::api()->get()['data']['saved'], 'none of it saved anything');
+    }
+
+    public function testLimitsSavedBeforeEveryRaiseAskedNowAsk(): void
+    {
+        $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
+        self::api()->put(self::settings(['anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24], 'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]]));
+        self::q("UPDATE 202_agent_guard SET policy = JSON_REMOVE(policy, '$.approval.any_increase', '$.steps.max_budget_cut_pct', '$.kill_switch.pause_hours') WHERE user_id = " . self::USER);
+        $policy = self::api()->get()['data']['policy'];
+        self::assertSame([true, 0, 72], [$policy['approval']['any_increase'], $policy['steps']['max_budget_cut_pct'], $policy['kill_switch']['pause_hours']]);
+        $asked = self::api()->check(['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '1', 'amount' => 100.01], 'budgets' => ['1' => 100]])['data'];
+        self::assertSame(['ask', 'any_increase'], [$asked['decision'], $asked['reasons'][0]['code']]);
+        self::assertSame('allow', self::api()->check(['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '1', 'amount' => 1], 'budgets' => ['1' => 100]])['data']['decision'], 'a cut of any size runs until a limit is set');
+    }
+
+    public function testSmallCutsAddUpToTheDaysLimit(): void
+    {
+        $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
+        self::api()->put(self::settings(['steps' => ['max_budget_cut_pct' => 20, 'cooldown_hours' => 0] + Policy::starting('USD')['steps'],
+            'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24], 'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]]));
+        $cut = static fn (float $from, float $to): array => self::api()->check(['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '1', 'amount' => $to], 'budgets' => ['1' => $from], 'will_run' => true])['data'];
+        self::assertSame('allow', $cut(100, 90)['decision']);
+        self::assertSame('allow', $cut(90, 80)['decision'], '20% under the day\'s 100');
+        $third = $cut(80, 79);
+        self::assertSame(['ask', 'cut_too_big'], [$third['decision'], $third['reasons'][0]['code']]);
+        self::q('UPDATE 202_agent_guard_log SET created_ms = created_ms - 86400000 WHERE user_id = ' . self::USER);
+        self::assertSame('allow', $cut(80, 79)['decision'], 'a day later it is measured from 80');
     }
 
     public function testSavingTakesTheWholeBodyAndRefusesByNameWhatItCannotTake(): void
@@ -183,7 +221,7 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertTrue($saved['saved']);
         self::assertSame('USD', $saved['policy']['currency'], 'a policy without a currency takes the account\'s');
         self::assertSame(['daily_spend' => 0, 'monthly_spend' => 0, 'campaign_daily_budget' => 0], $saved['policy']['caps'], 'every group is stored');
-        self::assertSame(['max_budget_change_pct' => 50, 'max_bid_change_pct' => 15, 'max_changes_per_24h' => 12, 'cooldown_hours' => 24], $saved['policy']['steps'], 'a limit left out is the starting one, not 0 (off)');
+        self::assertSame(['max_budget_change_pct' => 50, 'max_bid_change_pct' => 15, 'max_budget_cut_pct' => 0, 'max_changes_per_24h' => 12, 'cooldown_hours' => 24], $saved['policy']['steps'], 'a limit left out is the starting one, not 0 (off)');
         self::assertSame('signed in as user ' . self::USER, $saved['updated_by']);
 
         $back = self::api()->get()['data'];
@@ -191,19 +229,14 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertFalse(self::api(self::OTHER)->get()['data']['saved'], 'another account is untouched');
     }
 
-    public function testTheKillSwitchNeedsSavedLimitsAndStaysUntilReset(): void
+    public function testTheKillSwitchWorksBeforeAnyLimitsAreSavedAndStaysUntilReset(): void
     {
-        try {
-            self::api()->kill([], true);
-            self::fail('killed limits never saved');
-        } catch (NotFoundException $e) {
-            self::assertStringContainsString('save them first', $e->getMessage());
-        }
-        self::api()->put(self::settings(['mode' => 'enforce']));
+        self::assertFalse(self::api()->kill([], false)['data']['saved'], 'a reset of what was never on saves nothing');
         self::assertArrayHasKey('why', self::refused(fn () => self::api()->kill(['why' => 'x'], true)));
 
         $on = self::api()->kill([], true)['data'];
-        self::assertTrue($on['killed']);
+        self::assertSame([true, true, Policy::starting('USD')], [$on['killed'], $on['saved'], $on['policy']], 'the starting limits are saved with it');
+        self::assertSame([true, []], [$on['pauses']['listed'], $on['pauses']['items']], 'no agent changed anything');
         self::assertSame(['tripped' => true, 'code' => 'kill_manual', 'text' => 'The kill switch is on.'], $on['status']['kill_switch']);
         $gate = self::gate(self::AI_KEY);
         $e = self::guardRefusal(fn () => $gate->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true));
@@ -243,7 +276,7 @@ final class AgentGuardIntegrationTest extends TestCase
 
         $fresh = self::api()->startOver()['data'];
         self::assertSame(['api_keys', 'dry_run', true, true], [$fresh['applies_to'], $fresh['policy']['mode'], $fresh['enabled'], $fresh['killed']], 'every key held, in a dry run, the kill switch kept');
-        self::assertSame(Policy::starting('USD'), $fresh['policy']);
+        self::assertSame(Policy::startingOver('USD'), $fresh['policy']);
         self::assertSame(ErrorCode::GUARD_DRY_RUN, self::guardRefusal(fn () => self::gate(self::PLAIN_KEY)->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true))->errorCode(), 'a plain key is held now');
     }
 
@@ -300,7 +333,7 @@ final class AgentGuardIntegrationTest extends TestCase
 
     public function testADryRunRefusesAndLogsWhatItWouldDecide(): void
     {
-        self::api()->put(self::settings());
+        self::api()->put(self::settings(['mode' => 'dry_run']));
         $e = self::guardRefusal(fn () => self::gate(self::AI_KEY)->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true));
         self::assertSame(ErrorCode::GUARD_DRY_RUN, $e->errorCode());
         self::assertSame(403, $e->getHttpStatus());
@@ -310,9 +343,15 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertSame([$e->getDetails()['log_id'], 'AI: Claude', 'direct', 'allow', false], [$entry['id'], $entry['agent'], $entry['source'], $entry['decision'], $entry['executed']]);
     }
 
+    /** @return array<string, array<string, mixed>> the starting tools, with deletes waiting for a person */
+    private static function deletesWait(): array
+    {
+        return [Policy::DELETE_TOOL => ['kind' => 'delete', 'action' => 'ask']] + Policy::starting('USD')['tools'];
+    }
+
     public function testEnforceRunsWhatItAllowsAndAsksOrRefusesTheRest(): void
     {
-        self::api()->put(self::settings(['mode' => 'enforce']));
+        self::api()->put(self::settings(['mode' => 'enforce', 'tools' => self::deletesWait()]));
         $gate = self::gate(self::AI_KEY);
         $logId = $gate->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true);
         self::assertIsInt($logId);
@@ -360,7 +399,7 @@ final class AgentGuardIntegrationTest extends TestCase
         // not be read and no connection syncs spend.
         $starting = Policy::starting('USD');
         self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 500, 'monthly_spend' => 0, 'campaign_daily_budget' => 0],
-            'approval' => ['budget_increase_over' => 0, 'new_spend' => false]]));
+            'approval' => self::RULES_DECIDE]));
         $e = self::guardRefusal(fn () => self::gate(self::AI_KEY)->check(self::USER, 'POST', '/ad-connections/4/campaigns/cmp_1/activate', 'ad-connections', AgentGuardGate::DIRECT, true));
         self::assertSame(ErrorCode::GUARD_ASK, $e->errorCode());
         $codes = array_column($e->getDetails()['reasons'], 'code');
@@ -422,7 +461,7 @@ final class AgentGuardIntegrationTest extends TestCase
         self::spendHours(100);
         // Six hours of 100 at a cost per sale of 40 would bring about 15 sales; none came.
         $kill = ['target_cpa' => 20, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 0];
-        self::api()->put(self::settings(['kill_switch' => $kill]));
+        self::api()->put(self::settings(['mode' => 'dry_run', 'kill_switch' => $kill]));
         $status = self::api()->get()['data']['status'];
         self::assertFalse($status['kill_switch']['tripped'], 'without a measured delay from click to sale, missing sales may still be coming');
         self::assertStringContainsString('0 of the 20 sales it needs', ((array) $status['unknown'])['sales_delay'] ?? '');
@@ -439,6 +478,7 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertSame('kill_cpa', $e->getDetails()['reasons'][0]['code']);
         $data = self::api()->get()['data'];
         self::assertTrue($data['killed'], 'enforced, the switch stays on until a person resets it');
+        self::assertSame([true, []], [$data['pauses']['listed'], $data['pauses']['items']], 'the write that tripped it made the list, of nothing here');
         self::assertSame('guard: kill_cpa', $data['killed_by']);
         self::assertEqualsWithDelta(1300.0, $data['status']['spend_month'], 1e-9);
     }
@@ -468,13 +508,7 @@ final class AgentGuardIntegrationTest extends TestCase
         $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount_micros', 'scale' => 1000000];
         // No connection syncs spend here; with the spike check on, an allow would rest on that and ask.
         $policy = ['mode' => 'enforce', 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
-            'tools' => Policy::starting('USD')['tools'] + ['google_ads.set_budget' => $budgetTool]];
-        try {
-            self::api()->check(['tool' => 'google_ads.set_budget']);
-            self::fail('checked limits never saved');
-        } catch (NotFoundException) {
-            self::addToAssertionCount(1);
-        }
+            'approval' => self::RULES_DECIDE, 'tools' => Policy::starting('USD')['tools'] + ['google_ads.set_budget' => $budgetTool]];
         self::api()->put(self::settings($policy));
 
         $call = ['tool' => 'google_ads.set_budget', 'args' => ['campaign_id' => '123', 'amount_micros' => 55000000], 'budgets' => ['123' => 50], 'will_run' => true];
@@ -503,7 +537,7 @@ final class AgentGuardIntegrationTest extends TestCase
 
     public function testTheLogPagesNewestFirstAndShowsAnEntryThatDoesNotRead(): void
     {
-        self::api()->put(self::settings());
+        self::api()->put(self::settings(['mode' => 'dry_run']));
         $ids = [];
         for ($i = 0; $i < 5; $i++) {
             $ids[] = self::guardRefusal(fn () => self::gate(self::AI_KEY)->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true))->getDetails()['log_id'];
@@ -529,7 +563,7 @@ final class AgentGuardIntegrationTest extends TestCase
 
     public function testAHeldWriteHoldsTheAccountUntilItHasRun(): void
     {
-        self::api()->put(self::settings(['mode' => 'enforce']));
+        self::api()->put(self::settings(['mode' => 'enforce', 'tools' => self::deletesWait()]));
         $other = self::otherConnection();
         try {
             $gate = self::gate(self::AI_KEY);
@@ -575,7 +609,7 @@ final class AgentGuardIntegrationTest extends TestCase
     public function testTurningOnIsHeldToTheCapPerCampaign(): void
     {
         self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 0, 'monthly_spend' => 0, 'campaign_daily_budget' => 150],
-            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24]]));
+            'approval' => self::RULES_DECIDE, 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24]]));
         $path = '/ad-connections/4/campaigns/cmp_1/activate';
         $over = self::guardRefusal(fn () => self::gate(self::AI_KEY, false, [['budgets' => [], 'paused_budgets' => ['cmp_1' => 200]], null])
             ->check(self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::DIRECT, true));
@@ -599,7 +633,7 @@ final class AgentGuardIntegrationTest extends TestCase
     {
         $enable = ['kind' => 'enable', 'action' => 'check', 'campaign_arg' => 'campaign_id'];
         self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 500, 'monthly_spend' => 0, 'campaign_daily_budget' => 0],
-            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'approval' => self::RULES_DECIDE, 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
             'tools' => Policy::starting('USD')['tools'] + ['meta.enable_campaign' => $enable]]));
         // No connection syncs spend here, so every allow under a cap asks; the budgets are the second unknown.
         $call = ['tool' => 'meta.enable_campaign', 'args' => ['campaign_id' => '9']];
@@ -630,7 +664,7 @@ final class AgentGuardIntegrationTest extends TestCase
             'meta.create_budgeted' => ['kind' => 'create', 'action' => 'check', 'value_arg' => 'daily_budget'],
         ];
         self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 500, 'monthly_spend' => 0, 'campaign_daily_budget' => 0],
-            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24], 'tools' => $tools]));
+            'approval' => self::RULES_DECIDE, 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24], 'tools' => $tools]));
         $budgets = ['budgets' => ['1' => 100], 'paused_budgets' => ['2' => 30]];
 
         $enable = ['tool' => 'meta.enable_campaign', 'args' => ['campaign_id' => '9']] + $budgets;
@@ -646,7 +680,7 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertSame('allow', self::api()->check(['tool' => 'meta.create_budgeted', 'args' => ['daily_budget' => 50]] + $budgets)['data']['decision']);
         self::assertSame('daily_cap', self::api()->check(['tool' => 'meta.create_budgeted', 'args' => ['daily_budget' => 450]] + $budgets)['data']['reasons'][0]['code']);
 
-        self::api()->put(self::settings(['mode' => 'enforce', 'approval' => ['budget_increase_over' => 0, 'new_spend' => false],
+        self::api()->put(self::settings(['mode' => 'enforce', 'approval' => self::RULES_DECIDE,
             'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24], 'tools' => $tools]));
         self::assertSame('allow', self::api()->check($enable)['data']['decision'], 'with no cap, nothing rests on the budget');
         self::assertSame('allow', self::api()->check(['tool' => 'meta.create_campaign', 'args' => []] + $budgets)['data']['decision']);
@@ -734,7 +768,7 @@ final class AgentGuardIntegrationTest extends TestCase
         $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
         self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 500, 'monthly_spend' => 0, 'campaign_daily_budget' => 0],
             'steps' => ['max_budget_change_pct' => 50, 'max_bid_change_pct' => 50, 'max_changes_per_24h' => 0, 'cooldown_hours' => 0],
-            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'approval' => self::RULES_DECIDE, 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
             'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]]));
         self::syncSpend();
         $budgets = ['1' => 200, '2' => 250];
@@ -791,7 +825,7 @@ final class AgentGuardIntegrationTest extends TestCase
         $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
         self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 500, 'monthly_spend' => 0, 'campaign_daily_budget' => 0],
             'steps' => ['max_budget_change_pct' => 50, 'max_bid_change_pct' => 50, 'max_changes_per_24h' => 0, 'cooldown_hours' => 0],
-            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'approval' => self::RULES_DECIDE, 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
             'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]]));
         self::syncSpend();
         $stale = ['1' => 200, '2' => 250];
@@ -821,7 +855,7 @@ final class AgentGuardIntegrationTest extends TestCase
         self::spendAt($hour, 5);
         self::syncSpend();
         self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 0, 'monthly_spend' => 3000, 'campaign_daily_budget' => 0],
-            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'approval' => self::RULES_DECIDE, 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
             'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]]));
         $call = ['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '1', 'amount' => 101], 'budgets' => ['1' => 100]];
 
@@ -852,7 +886,7 @@ final class AgentGuardIntegrationTest extends TestCase
             self::spendAt($hour - $i * 3600, 10);
         }
         self::syncSpend();
-        self::api()->put(self::settings(['mode' => 'enforce', 'approval' => ['budget_increase_over' => 0, 'new_spend' => false],
+        self::api()->put(self::settings(['mode' => 'enforce', 'approval' => self::RULES_DECIDE,
             'anomaly' => ['spend_multiple' => 3, 'baseline_hours' => 24], 'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]]));
         $call = ['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '1', 'amount' => 110], 'budgets' => ['1' => 100]];
         self::assertSame('allow', self::api()->check($call)['data']['decision']);
@@ -941,7 +975,7 @@ final class AgentGuardIntegrationTest extends TestCase
     {
         $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
         self::api()->put(self::settings(['mode' => 'enforce', 'steps' => ['max_budget_change_pct' => 50, 'max_bid_change_pct' => 50, 'max_changes_per_24h' => 0, 'cooldown_hours' => 48],
-            'caps' => ['daily_spend' => 0, 'monthly_spend' => 0, 'campaign_daily_budget' => 0], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'approval' => self::RULES_DECIDE, 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
             'tools' => Policy::starting('USD')['tools'] + ['x.set_budget' => $budgetTool]]));
         $values = ['(' . self::USER . ', ' . (self::NOW_MS - 30 * 3600000) . ", 'check', 'x.set_budget', 'budget', 'A', 'allow', 1, 'enforce', '[]', '{}')"];
         for ($i = 0; $i < Policy::MAX_CHANGES_PER_24H + 10; $i++) {

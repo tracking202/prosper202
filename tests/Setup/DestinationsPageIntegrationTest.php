@@ -124,7 +124,7 @@ final class DestinationsPageIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         foreach ([self::USER, self::OTHER] as $user) {
-            foreach (['202_ad_connections', '202_destination_deliveries', '202_destinations', '202_conversion_logs', '202_aff_campaigns', '202_aff_networks', '202_user_role', '202_users_pref', '202_users'] as $table) {
+            foreach (['202_agent_guard', '202_agent_guard_pauses', '202_ad_connections', '202_destination_deliveries', '202_destinations', '202_conversion_logs', '202_aff_campaigns', '202_aff_networks', '202_user_role', '202_users_pref', '202_users'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = $user");
             }
         }
@@ -755,6 +755,46 @@ final class DestinationsPageIntegrationTest extends TestCase
         } finally {
             $this->openAi();
         }
+    }
+
+    /** Turned on here by a person, it is taken off what the agents' kill switch still has to pause; a pause or a refusal takes nothing off. */
+    public function testWhatAPersonTurnsOnHereTheKillSwitchLeavesRunning(): void
+    {
+        $id = $this->connected();
+        $now = time();
+        self::q('INSERT INTO 202_agent_guard (user_id, enabled, applies_to, policy, killed, killed_at, killed_by, pauses_due, updated_at, updated_by) VALUES (' . self::USER
+            . ", 0, 'ai_connections', '{}', 1, $now - 5, 'x', 2, $now, 'x')");
+        foreach (['cmpn_101', 'cmpn_102'] as $campaign) {
+            self::q('INSERT INTO 202_agent_guard_pauses (user_id, killed_at, platform, connection_id, level, object_id, changed_ms, status, next_try_at, updated_at) VALUES (' . self::USER
+                . ", $now, 'chatgpt_ads', $id, 'campaigns', '$campaign', 1, 'pending', $now, $now)");
+        }
+        $turn = static fn (string $to, string $campaign): string => self::page(['ad_campaigns' => (string) $id],
+            ['action' => 'ad_campaign_' . $to, 'connection_id' => (string) $id, 'level' => 'campaigns', 'object_id' => $campaign]);
+        $states = static fn (): array => array_column((array) self::$db->query('SELECT object_id, status FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER)->fetch_all(MYSQLI_ASSOC), 'status', 'object_id');
+        $turn('pause', 'cmpn_102');
+        self::openAiControl('answer', ['status' => 503, 'body' => '{"error":{"message":"overloaded"}}']);
+        $turn('activate', 'cmpn_102');
+        self::assertSame(['cmpn_101' => 'pending', 'cmpn_102' => 'pending'], $states(), 'nothing was turned on');
+        self::openAiControl('answer', ['status' => 503, 'body' => '{"error":{"message":"lost"}}', 'path' => '/v1/campaigns/cmpn_102/activate']);
+        self::assertStringContainsString('It may have been applied all the same', $turn('activate', 'cmpn_102'));
+        self::assertSame(['cmpn_101' => 'pending', 'cmpn_102' => 'cancelled'], $states());
+        self::openAiControl('reset', []);
+        self::assertSame('', trim($turn('activate', 'cmpn_101')), 'done, so the page redirects');
+        self::assertSame(['cmpn_101' => 'cancelled', 'cmpn_102' => 'cancelled'], $states());
+
+        // The switch is pausing something else for longer than the page waits (15 seconds).
+        self::openAiControl('reset', []);
+        $lock = "CONCAT('p202_guard_', SHA1(DATABASE()), '_" . self::USER . "')";
+        self::assertSame('1', (string) self::$db->query("SELECT GET_LOCK($lock, 0)")->fetch_row()[0]);
+        try {
+            $html = $turn('activate', 'cmpn_102');
+        } finally {
+            self::$db->query("SELECT RELEASE_LOCK($lock)");
+        }
+        self::assertStringContainsString('is busy with this account just now, so this was not turned on. Try it again in a minute.', $html);
+        self::assertStringNotContainsString('That could not be done', $html);
+        $seen = file_get_contents(self::$openAiOrigin . '/control/requests', false, stream_context_create(['ssl' => ['cafile' => self::$openAiTls . '/cert.pem']]));
+        self::assertNotContains('POST', array_column(json_decode((string) $seen, true, 512, JSON_THROW_ON_ERROR)['requests'], 'method'), 'nothing was sent');
     }
 
     public function testFailuresAreCountedWithTheirReasonsAndSentAgain(): void

@@ -15459,7 +15459,7 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
         "409":
-          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer
+          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         "429":
           $ref: "#/components/responses/UpstreamRateLimited"
         "502":
@@ -15657,7 +15657,7 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
         "409":
-          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer
+          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         "429":
           $ref: "#/components/responses/UpstreamRateLimited"
         "502":
@@ -15855,7 +15855,7 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
         "409":
-          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer
+          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         "429":
           $ref: "#/components/responses/UpstreamRateLimited"
         "502":
@@ -16596,7 +16596,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused)"
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused); or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)"
         "422":
           $ref: "#/components/responses/ValidationError"
         "429":
@@ -19674,10 +19674,12 @@ paths:
         they are on, which keys they hold, the policy (spend caps, step
         limits, approval rules, the kill switch and the spend-spike check),
         and how the account stands against them now. An account that never
-        saved them answers `saved: false` with the policy it would start
-        from: a dry run with no caps. A request signed in through the app is
+        saved them answers `saved: false` with the starting policy, which
+        is in force: AI assistant connections are held, every raise of a
+        budget or a bid and turning on anything that spends asks a person,
+        and there are no caps. A request signed in through the app is
         a person and is never held; a key is held while the limits are on
-        and cover it.
+        and cover it, or cover it and the kill switch is on.
       operationId: getAgentGuard
       responses:
         "200":
@@ -19726,9 +19728,17 @@ paths:
       tags: [Agent Guard]
       summary: Turn the kill switch on
       description: >-
-        While the kill switch is on, a key the limits hold may only pause;
-        every other guarded write is refused. It stays on until a person
-        resets it. The limits also turn it on themselves, in enforce mode,
+        While the kill switch is on, a key the limits cover (`applies_to`)
+        may only pause, even when the limits are off; every other write it
+        sends is refused. It stays on until a person
+        resets it. Turning it on also pauses the ChatGPT ads, Maxx
+        experiments and offer tests such keys changed in the policy's
+        `kill_switch.pause_hours` hours before, and lists what they changed
+        on other ad platforms for a person to pause there; nothing is
+        deleted. What a person turns on while it is on, themselves or by
+        applying a proposal, keeps running. When it is on already, nothing
+        new is listed. What does not fit in 15 seconds is done by the cron job, and
+        `data.pauses` says how it stands. The limits also turn it on themselves, in enforce mode,
         when the sales (or their value) over the hours of clicks the kill
         switch reads are so far under what the policy's line would bring
         that chance gives that few less than once in 2,400 checks. Body
@@ -19753,8 +19763,6 @@ paths:
                     $ref: "#/components/schemas/AgentGuard"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -19763,7 +19771,8 @@ paths:
       tags: [Agent Guard]
       summary: Reset the kill switch
       description: >-
-        Turns the kill switch off. If the figures still pass the policy's
+        Turns the kill switch off. Nothing it paused is turned back on, and
+        what it had not paused yet is left running. If the figures still pass the policy's
         line, the next guarded write in enforce mode turns it on again.
         Body `{}`. Same permission as PUT.
       operationId: resetAgentGuard
@@ -19786,8 +19795,6 @@ paths:
                     $ref: "#/components/schemas/AgentGuard"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -19797,7 +19804,8 @@ paths:
       summary: The limits' decisions, newest first
       description: >-
         Every write a held key sent and every check, with what the limits
-        decided, why, and whether it ran. Entries are kept 90 days. Page
+        decided, why, and whether it ran. While the limits are off, only what
+        the kill switch could pause is noted. Entries are kept 90 days. Page
         with `before`: `meta.before` names the id to pass for the next page.
       operationId: listAgentGuardLog
       parameters:
@@ -19875,8 +19883,6 @@ paths:
                 properties:
                   data:
                     $ref: "#/components/schemas/AgentGuardCheck"
-        "404":
-          $ref: "#/components/responses/NotFound"
         "409":
           description: Another check with `will_run` for this account did not finish within 15 seconds; nothing was checked or logged
           content:
@@ -23648,13 +23654,16 @@ paths:
                 approval: {type: string, pattern: '^[0-9a-f]{64}$'}
       responses:
         '200':
-          description: Published snapshot and active state. The page experiment is managed separately
+          description: >-
+            Published snapshot and active state. The page experiment is managed separately.
+            `unchanged` is true, and present, when this approval was published before and
+            nothing was changed.
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Stale review, unavailable offer or conflicting assignment
+          description: Stale review, unavailable offer or conflicting assignment; or the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         '422':
           description: Invalid request
   /ltv/offer-tests/shown:
@@ -33353,6 +33362,15 @@ components:
           properties:
             max_budget_change_pct: {type: number, minimum: 0}
             max_bid_change_pct: {type: number, minimum: 0}
+            max_budget_cut_pct:
+              type: number
+              minimum: 0
+              exclusiveMaximum: 100
+              default: 0
+              description: >-
+                How far a campaign's budget may fall in 24 hours, in percent
+                of the most it had in that time, before a cut asks a person
+                first. 0 puts no limit on cuts; pausing is never held to it.
             max_changes_per_24h: {type: number, minimum: 0}
             cooldown_hours:
               type: number
@@ -33362,6 +33380,10 @@ components:
           type: object
           additionalProperties: false
           properties:
+            any_increase:
+              type: boolean
+              default: true
+              description: Every raise of a budget or a bid asks a person first, whatever its size.
             budget_increase_over:
               type: number
               minimum: 0
@@ -33392,6 +33414,14 @@ components:
             hours: {type: number, minimum: 0}
             min_spend: {type: number, minimum: 0}
             roas_floor: {type: number, minimum: 0}
+            pause_hours:
+              type: number
+              minimum: 0
+              maximum: 2160
+              default: 72
+              description: >-
+                When the switch goes on, what agents changed in this many
+                hours before is paused. 0 pauses nothing.
         anomaly:
           type: object
           additionalProperties: false
@@ -33463,7 +33493,7 @@ components:
           properties:
             saved:
               type: boolean
-              description: false until the limits are first saved.
+              description: false until the limits are first saved; the starting ones are in force until then.
             killed:
               type: boolean
             killed_at:
@@ -33473,6 +33503,8 @@ components:
             killed_by:
               type: string
               nullable: true
+            pauses:
+              $ref: "#/components/schemas/AgentGuardPauses"
             updated_at:
               type: string
               format: date-time
@@ -33507,6 +33539,72 @@ components:
                     asks a person.
                   additionalProperties:
                     type: string
+
+    AgentGuardPauses:
+      type: object
+      nullable: true
+      description: >-
+        What the kill switch paused, the last time it went on: the things
+        agents changed in the `pause_hours` hours before. Null when it never
+        listed anything.
+      properties:
+        killed_at:
+          type: string
+          format: date-time
+        listed:
+          type: boolean
+          description: false until the list is made, within a minute of the switch going on.
+        counts:
+          type: object
+          properties:
+            pending: {type: integer, description: Still to pause; the cron job tries again.}
+            paused: {type: integer}
+            not_paused: {type: integer, description: The platform refused; `detail` says why.}
+            by_hand: {type: integer, description: On a platform Prosper202 cannot pause on. A person does.}
+            cancelled: {type: integer, description: Still waiting when the switch was reset or a person turned it on.}
+        items:
+          type: array
+          description: The ones that need a person first, 200 at most.
+          items:
+            type: object
+            properties:
+              platform:
+                type: string
+                description: >-
+                  chatgpt_ads, maxx, prosper202 (offer tests), the first part
+                  of a checked tool's name such as google_ads, or another.
+              connection_id:
+                type: integer
+                nullable: true
+                description: The ad connection, for ChatGPT Ads.
+              level:
+                type: string
+                enum: [campaigns, ad-groups, ads, experiment, offer-test, campaign, call, location-bids]
+                description: >-
+                  `campaign` and `call` are on another platform; `call` is a
+                  checked call whose campaign cannot be told, and `object_id`
+                  holds its arguments.
+              object_id:
+                type: string
+                nullable: true
+              agent:
+                type: string
+              tool:
+                type: string
+              changed_at:
+                type: string
+                format: date-time
+              status:
+                type: string
+                enum: [pending, paused, not_paused, by_hand, cancelled]
+              detail:
+                type: string
+                nullable: true
+              updated_at:
+                type: string
+                format: date-time
+        has_more:
+          type: boolean
 
     AgentGuardCheckInput:
       type: object
@@ -33546,7 +33644,7 @@ components:
           enum: [allow, ask, deny]
         may_run:
           type: boolean
-          description: true when the limits are off, or allow the call in enforce mode.
+          description: true when the limits and the kill switch are off, or the limits allow the call in enforce mode.
         logged_as_run:
           type: boolean
         tool:
@@ -33636,7 +33734,10 @@ components:
           description: The key's label, or the person signed in.
         source:
           type: string
-          enum: [direct, staged, apply, check]
+          enum: [direct, staged, apply, approved, check]
+          description: >-
+            How it came: a write a key sent, one it proposed, a proposal it
+            applied, a key's proposal a person applied, or a check.
         method:
           type: string
         path:
@@ -33676,6 +33777,9 @@ components:
         note:
           type: string
           nullable: true
+          description: >-
+            What came of the write when it is not plain: it did not run,
+            changed nothing, or is `not confirmed`, which may have been made.
 
     AlertSettings:
       type: object

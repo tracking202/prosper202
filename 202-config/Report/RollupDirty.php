@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Report;
 
 use Prosper202\Database\Connection;
+use Prosper202\User\UserDataPurge;
 
 /**
  * The marks every writer of what the attribution report rollup sums leaves
@@ -31,6 +32,9 @@ final class RollupDirty
      * the two is the room a writer's transaction has to commit in.
      */
     public const HOT_PATH_SECONDS = 3600;
+
+    /** Connection::holdLock()'s name for an account held by holdAccounts(), before its id. */
+    private const ACCOUNT_LOCK = 'attribution account:';
 
     /**
      * Whether a redirect rewriting a click whose oldest row is from
@@ -131,17 +135,78 @@ final class RollupDirty
     }
 
     /**
+     * Keep the attribution worker from crediting a conversion of these
+     * accounts until the open transaction ends. A transaction that deletes
+     * clicks, or conversions, takes this before it locks or reads anything
+     * else: a credit is then either committed, and read by clicksDeleted()
+     * or conversion(), or written after the deletion, and its own mark sums
+     * the hour without what is gone.
+     *
+     * The lock is the account's row, which the worker reads with a shared
+     * lock before it writes a journey or a credit
+     * (AttributionWorker::USER_LOCK_SQL), as UserDataPurge::LOCK_USER takes
+     * it. The clicks' own rows are no substitute: a shared lock on them by
+     * click id is a lock on the end of every partition that has none of the
+     * ids, and the redirects' new clicks wait for it.
+     *
+     * @param list<int> $userIds
+     */
+    public static function holdAccounts(Connection $conn, array $userIds): void
+    {
+        if (!$conn->inTransaction()) {
+            throw new \LogicException('An account is held for a transaction, and none is open.');
+        }
+        if ($conn->snapshotTaken()) {
+            throw new \LogicException(
+                'Accounts were to be held after their transaction read, and nothing was locked: what it reads of'
+                    . ' their credits would be from before the lock (CLAUDE.md #36). Hold them first.'
+            );
+        }
+        $userIds = array_values(array_unique($userIds));
+        sort($userIds);
+        foreach ($userIds as $userId) {
+            $stmt = $conn->prepareWrite(UserDataPurge::LOCK_USER);
+            $conn->bind($stmt, 'i', [$userId]);
+            $conn->fetchOne($stmt);
+            $conn->holdLock(self::ACCOUNT_LOCK . $userId);
+        }
+    }
+
+    /**
+     * The accounts holdAccounts() is to hold for deleting these clicks,
+     * read before the deletion's transaction, which locks before it reads.
+     *
+     * @param list<int> $clickIds
+     * @return list<int>
+     */
+    public static function accountsOf(Connection $conn, array $clickIds): array
+    {
+        return $clickIds === [] ? [] : array_keys(self::visitHours($conn, $clickIds));
+    }
+
+    /**
      * Clicks are about to be deleted, with every row keyed by them
      * (click-data retention, Prosper202\Click\ClickRetention): mark the
      * hours the rollup summed them into (summedHours()), read before the
-     * rows go, in the transaction that deletes them.
+     * rows go, in the transaction that deletes them, which holds their
+     * accounts (holdAccounts()).
      *
      * @param list<int> $clickIds
      * @return int marks written
      */
     public static function clicksDeleted(Connection $conn, array $clickIds): int
     {
-        return self::hourRuns($conn, self::summedHours($conn, $clickIds));
+        ['hours' => $hours, 'accounts' => $accounts] = self::summed($conn, $clickIds);
+        foreach ($accounts as $userId) {
+            if (!$conn->holdsLock(self::ACCOUNT_LOCK . $userId)) {
+                throw new \LogicException(
+                    'Clicks of account ' . $userId . ' were to be deleted while the attribution worker could credit'
+                        . ' them. Call RollupDirty::holdAccounts() first in the transaction.'
+                );
+            }
+        }
+
+        return self::hourRuns($conn, $hours);
     }
 
     /**
@@ -176,19 +241,23 @@ final class RollupDirty
      */
     public static function summedHours(Connection $conn, array $clickIds): array
     {
+        return self::summed($conn, $clickIds)['hours'];
+    }
+
+    /**
+     * @param list<int> $clickIds
+     * @return array{hours: array<int, list<int>>, accounts: list<int>} summedHours(), and the accounts the click rows are of
+     */
+    private static function summed(Connection $conn, array $clickIds): array
+    {
         $ids = array_values(array_unique(array_map('intval', $clickIds)));
         if ($ids === []) {
-            return [];
+            return ['hours' => [], 'accounts' => []];
         }
         $in = implode(',', array_fill(0, count($ids), '?'));
         $types = str_repeat('i', count($ids));
 
-        $hours = [];
-        $stmt = $conn->prepareWrite("SELECT DISTINCT user_id, click_time DIV 3600 AS h FROM 202_clicks WHERE click_id IN ($in)");
-        $conn->bind($stmt, $types, $ids);
-        foreach ($conn->fetchAll($stmt) as $r) {
-            $hours[(int) $r['user_id']][] = (int) $r['h'];
-        }
+        $hours = self::visitHours($conn, $ids);
         // The accounts whose click rows these are: only their credits can
         // count these clicks (the credit part joins the click's row, and an
         // account's journeys, so its credits, hold its own clicks).
@@ -203,7 +272,7 @@ final class RollupDirty
             $hours[(int) $r['user_id']][] = (int) $r['h'];
         }
         if ($hours === []) {
-            return [];
+            return ['hours' => [], 'accounts' => []];
         }
 
         $users = array_keys($hours);
@@ -230,7 +299,24 @@ final class RollupDirty
             }
         }
 
-        return array_intersect_key($hours, $modelled);
+        return ['hours' => array_intersect_key($hours, $modelled), 'accounts' => $clickAccounts];
+    }
+
+    /**
+     * @param non-empty-list<int> $clickIds
+     * @return array<int, list<int>> user_id => the hours of the clicks' own rows, every visit's
+     */
+    private static function visitHours(Connection $conn, array $clickIds): array
+    {
+        $in = implode(',', array_fill(0, count($clickIds), '?'));
+        $stmt = $conn->prepareWrite("SELECT DISTINCT user_id, click_time DIV 3600 AS h FROM 202_clicks WHERE click_id IN ($in)");
+        $conn->bind($stmt, str_repeat('i', count($clickIds)), $clickIds);
+        $hours = [];
+        foreach ($conn->fetchAll($stmt) as $r) {
+            $hours[(int) $r['user_id']][] = (int) $r['h'];
+        }
+
+        return $hours;
     }
 
     /**

@@ -13,6 +13,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Http\StoredVisitorIp;
 use Prosper202\Identity\IdentityGraph;
 use Prosper202\InboundLog\InboundReplay;
+use Prosper202\Report\RollupDirty;
 use Prosper202\Repository\Mysql\MysqlLocationRepository;
 
 /**
@@ -154,6 +155,7 @@ final class AccountRetention
         }
 
         return $this->conn->transaction(function () use ($user, $rows): array {
+            RollupDirty::holdAccounts($this->conn, [$user]);
             $store = new AttributionStore($this->conn);
             $goals = new ClickDeletion($this->conn, null, new ClickRetention($this->conn));
             $ids = array_map(static fn (array $row): int => (int) $row['conv_id'], $rows);

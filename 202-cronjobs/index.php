@@ -548,6 +548,26 @@ function RunLearnedSettings(): void
 }
 
 /**
+ * What each traffic source's outbound click is worth to the Facebook Pixel
+ * Assistant: a source with no value yet is worked out in the minute, the
+ * others once an hour.
+ */
+function WorkOutPixelValues(): void
+{
+    try {
+        $conn = new \Prosper202\Database\Connection(getDatabaseConnection());
+        $done = (new \Prosper202\Click\FacebookPixelValues($conn))->workOutDue(time());
+        if ($done['sources'] + $done['failed'] > 0) {
+            echo 'Facebook Pixel Assistant values: ' . $done['sources'] . ' traffic source(s) worked out, '
+                . $done['failed'] . ' account(s) failed<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('The Facebook Pixel Assistant\'s values were not worked out, the next minute tries again: '
+            . $e->getMessage());
+    }
+}
+
+/**
  * The event ledger (Prosper202\Referral\EventLedger): records new clicks
  * and conversions, chains them, and has the witness, when one is set, date
  * the head. What a run leaves is the next minute's.
@@ -1002,6 +1022,16 @@ function SyncAdSpend(): void
     }
 }
 
+/** What the agents' kill switch has left to pause (Api\V3\Support\AgentPauses), under its own time budget. */
+function FinishAgentPauses(): void
+{
+    try {
+        \Api\V3\Support\AgentPauses::runDue(getDatabaseConnection());
+    } catch (\Throwable $error) {
+        error_log('The agents\' kill switch could not be finished: ' . $error->getMessage());
+    }
+}
+
 /** The hourly health checks of extensions, under their own time budget. */
 function CheckExtensionHealth(): void
 {
@@ -1233,6 +1263,8 @@ function RunSecondsCronjob()
             }
         }
 
+        FinishAgentPauses();
+
         SealAuditLog();
 
         RunReferralLedger();
@@ -1379,6 +1411,8 @@ function RunSecondsCronjob()
         } catch (\Throwable $e) {
             error_log('Slack notice queue failed: ' . $e->getMessage());
         }
+
+        WorkOutPixelValues();
 
         // IPQualityScore fraud scoring for the accounts that saved a key
         // (Prosper202\Fraud\IpqsScoring): the minute's new clicks, under its
