@@ -125,8 +125,8 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
         '202-config/Update/CpcUpdate.php::throughTime' => [1, 'MAX(click_time) over the rows the update\'s own scope'
             . ' chooses the click by: its first visit\'s, or, where it has no latest-visit record yet, each of its'
             . ' rows in the range, the latest of which the check counted up to.'],
-        '202-config/Report/RollupDirty.php::summedHours' => [1, 'DISTINCT over every visit\'s row of the clicks an'
-            . ' id list built at runtime names: each visit\'s hour is marked.'],
+        '202-config/Report/RollupDirty.php::visitHours' => [1, 'DISTINCT over every visit\'s row of the clicks an'
+            . ' id list built at runtime names: each visit\'s hour is marked, and each visit\'s account held.'],
         '202-config/Report/RollupDirty.php::clickCost' => [1, 'DISTINCT over every visit\'s row (an INSERT … SELECT):'
             . ' each visit\'s hour is marked.'],
         '202-config/Report/RollupDirty.php::clickOfAnyAccount' => [1, 'DISTINCT user_id and click_id over every'

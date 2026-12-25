@@ -28,7 +28,8 @@ use Throwable;
  *    handled in its own transaction, which rewrites its journey and credits
  *    and deletes the pending row only if its enqueue_seq is still the one
  *    that was read — a row re-queued while it was being processed stays
- *    queued and is processed again.
+ *    queued and is processed again, and one that is gone went with its
+ *    conversion, which is left no credits.
  * 4. The report rollup (AttributionRollup): the hours the outbox just made
  *    dirty are re-summed and newly sealed hours summed. It gets whatever
  *    the outbox left of the budget and at least a quarter of it, so a
@@ -577,9 +578,17 @@ final class AttributionWorker
                     'DELETE FROM 202_attribution_pending WHERE conv_id = ? AND enqueue_seq = ?'
                 );
                 $this->conn->bind($del, 'ii', [$pending['conv_id'], $pending['enqueue_seq']]);
-                $deleted = $this->conn->executeUpdate($del);
+                if ($this->conn->executeUpdate($del) === 1) {
+                    return $outcome;
+                }
+                if ($this->stillQueued($pending['conv_id'])) {
+                    return 'requeued';
+                }
+                // The conversion was deleted with its row (Prosper202\Privacy\AccountRetention)
+                // after this transaction read it.
+                $this->store->clear($pending['conv_id']);
 
-                return $deleted === 1 ? $outcome : 'requeued';
+                return 'missing';
             });
         } catch (QueryException $e) {
             // The engine, not this row: stop the run and leave every row as
@@ -594,6 +603,15 @@ final class AttributionWorker
 
             return 'failed';
         }
+    }
+
+    /** Read as it is now, not as the transaction's snapshot has it. */
+    private function stillQueued(int $convId): bool
+    {
+        $stmt = $this->conn->prepareWrite('SELECT conv_id FROM 202_attribution_pending WHERE conv_id = ? FOR UPDATE');
+        $this->conn->bind($stmt, 'i', [$convId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
     }
 
     /**
@@ -622,6 +640,10 @@ final class AttributionWorker
      * and a purge that starts after it waits for this transaction's
      * journey and credits to commit, and deletes them. A locking read also
      * reads the latest committed row, never an older snapshot.
+     *
+     * A deletion of the account's clicks or conversions takes the same lock
+     * (RollupDirty::holdAccounts()), so it is taken before any journey or
+     * credit is written, whatever the row says.
      *
      * An account with no user row at all is treated as deleted: its MTA
      * state has no owner to be shown to, and the fail-closed answer writes
