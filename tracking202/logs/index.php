@@ -73,6 +73,8 @@ if (($_GET['download'] ?? null) === 'csv' && $errors === [] && !$readFailed) {
     }
     // A long list is read in batches and streamed; the request's time limit is the list's length, not a fault.
     set_time_limit(0);
+    // Nor does the browser's next page wait for it.
+    session_write_close();
     // An install may hold a download to fewer rows in 202-config.php.
     $csvMax = defined('P202_CONVERSION_LOGS_CSV_MAX') && is_int(P202_CONVERSION_LOGS_CSV_MAX) && P202_CONVERSION_LOGS_CSV_MAX > 0
         ? min(P202_CONVERSION_LOGS_CSV_MAX, ConversionLog::EXPORT_MAX) : ConversionLog::EXPORT_MAX;
