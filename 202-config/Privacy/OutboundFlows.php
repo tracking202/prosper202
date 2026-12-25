@@ -141,7 +141,7 @@ final class OutboundFlows
             'when' => 'Daily, before a 1-click upgrade, and when you press the button.',
             'group' => self::WHEN_ON,
             'switch' => ['Settings › Backups', '202-account/administration.php#backups'],
-            'visitor' => 'It holds every visitor\'s records, readable only with your backup key.',
+            'visitor' => 'A refusal does not stop it: it is your own copy of your own database, readable only with your backup key.',
         ],
         'slack' => [
             'title' => 'Slack notices',
