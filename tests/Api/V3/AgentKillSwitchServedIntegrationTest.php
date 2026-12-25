@@ -342,6 +342,61 @@ final class AgentKillSwitchServedIntegrationTest extends TestCase
         self::assertSame([200, true, []], [$status, $body['data']['pauses']['listed'], $body['data']['pauses']['items']], $raw);
     }
 
+    /** @return list<array{0: string, 1: bool, 2: ?string}> source, whether it ran and the note, newest first */
+    private static function logged(): array
+    {
+        [$status, $body, $raw] = self::call('plain', 'GET', '/agent-guard/log');
+        self::assertSame(200, $status, $raw);
+
+        return array_map(static fn (array $e): array => [$e['source'], $e['executed'], $e['note']], $body['data']);
+    }
+
+    /** With the limits off nothing waits, and the switch still knows what the assistants changed, and stops them. */
+    public function testTheSwitchStopsAssistantsWithTheLimitsOff(): void
+    {
+        $campaigns = '/ad-connections/' . self::$connection . '/campaigns/';
+        [, $body] = self::call('plain', 'GET', '/agent-guard');
+        [$status, , $raw] = self::call('plain', 'PUT', '/agent-guard', ['enabled' => false, 'applies_to' => 'ai_connections', 'policy' => $body['data']['policy']]);
+        self::assertSame(200, $status, $raw);
+
+        [$status, , $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_102/activate', []);
+        self::assertSame(200, $status, $raw);
+        [$status, $body, $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_101/template?staged=1', ['template' => 'a={ad_id}']);
+        self::assertSame(202, $status, $raw);
+        [$status, , $raw] = self::call('plain', 'POST', '/staged-changes/' . rawurlencode((string) $body['data']['change_id']) . '/apply', []);
+        self::assertSame(200, $status, $raw);
+        // Already so: the platform is not written to, and it is nobody's change.
+        [$status, $body, $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_102/activate', []);
+        self::assertSame([200, true], [$status, $body['data']['unchanged'] ?? null], $raw);
+        [$status, $body, $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_102/activate?staged=1', []);
+        self::assertSame(202, $status, $raw);
+        [$status, , $raw] = self::call('plain', 'POST', '/staged-changes/' . rawurlencode((string) $body['data']['change_id']) . '/apply', []);
+        self::assertSame(200, $status, $raw);
+        // Not reached before anything was sent.
+        self::control('answer', 'POST', ['status' => 503, 'body' => '{"error":{"message":"down"}}']);
+        [$status, , $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_102/activate', []);
+        self::assertSame(503, $status, $raw);
+        self::control('answer', 'POST', ['status' => 200, 'body' => '', 'path' => '/none']);
+        $logged = self::logged();
+        self::assertStringStartsWith('did not run: ', (string) $logged[0][2]);
+        $logged[0][2] = null;
+        self::assertSame([
+            ['direct', false, null],
+            ['approved', false, 'changed nothing: it was already so'],
+            ['direct', false, 'changed nothing: it was already so'],
+            ['approved', true, 'proposed by the agent, applied by a person'],
+            ['direct', true, 'the limits are off'],
+        ], $logged);
+
+        [$status, $body, $raw] = self::call('plain', 'POST', '/agent-guard/kill', []);
+        self::assertSame([200, false, true, 2], [$status, $body['data']['enabled'], $body['data']['killed'], $body['data']['pauses']['counts']['paused']], $raw);
+        self::assertSame(['cmpn_101' => 'paused', 'cmpn_102' => 'paused'], self::atThePlatform());
+        [$status, $body, $raw] = self::call('ai', 'POST', $campaigns . 'cmpn_102/activate', []);
+        self::assertSame([403, 'guard_denied'], [$status, $body['code'] ?? null], $raw);
+        [$status, , $raw] = self::call('ai', 'POST', '/agent-guard/reset', []);
+        self::assertSame(403, $status, 'it cannot let itself go: ' . $raw);
+    }
+
     /** The figures trip the switch on an agent's own write, which is refused, and the same request pauses what it changed before. */
     public function testATripPausesToo(): void
     {

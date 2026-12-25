@@ -3052,6 +3052,7 @@ try {
                     $keyUse->movedTo(scopeAreaForPath($p));
                     try {
                         $answer = ($target['handler'])($target['pathParams']);
+                        $agentGuard->answered($proposerId, [...$guardLogs, ...$approvedLogs], $answer);
                         if (KeyUse::isReplay($answer)) {
                             // Only the proposal was settled.
                             $keyUse->movedTo('staged-changes');
@@ -3376,7 +3377,7 @@ try {
             $path,
             $payload,
             $stagePreview,
-            $agentGuard->holds($userId) ? $agentGuard->callerLabel() : null
+            $agentGuard->covers($userId) ? $agentGuard->callerLabel() : null
         ));
         if ($answeredPayload !== null) {
             // The version added is a read of the campaign, which this key may not make.
@@ -3422,6 +3423,7 @@ try {
             try {
                 // A previewing write's handler reads dry_run itself.
                 $response = $keyUse->run(static fn (): mixed => ($match['handler'])($match['pathParams']));
+                $agentGuard->answered($userId, $guardLogs, $response);
             } catch (\Throwable $e) {
                 foreach ($guardLogs as $guardLog) {
                     $agentGuard->notRun($userId, $guardLog, $e);

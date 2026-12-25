@@ -35,6 +35,14 @@ final class GuardStore
     public const PAUSES_ASKED = 1;
     /** Listed in TouchedStore's table. */
     public const PAUSES_LISTED = 2;
+    /** As PAUSES_ASKED, and it was the figures that turned it on, not a person. */
+    public const PAUSES_ASKED_BY_FIGURES = 3;
+    /** SQL's list of the values that ask. */
+    public const PAUSES_WAITING = '(' . self::PAUSES_ASKED . ', ' . self::PAUSES_ASKED_BY_FIGURES . ')';
+    /** How a log entry's note starts when its write may or may not have been made. */
+    public const UNSURE = 'not confirmed: ';
+    /** The note of a proposal a person applied knowing the kill switch was on, so that time's list leaves it running. */
+    public const APPLIED_WHILE_KILLED = 'proposed by the agent, applied by a person while the kill switch was on';
 
     public function __construct(private readonly Connection $conn)
     {
@@ -173,7 +181,8 @@ final class GuardStore
     public function setKilled(int $userId, bool $killed, string $by, int $now, bool $automatic = false): bool
     {
         try {
-            $this->writeKilled($userId, $killed, $by, $now, $automatic, ', pauses_due = ' . ($killed ? self::PAUSES_ASKED : self::PAUSES_NONE));
+            $due = $killed ? ($automatic ? self::PAUSES_ASKED_BY_FIGURES : self::PAUSES_ASKED) : self::PAUSES_NONE;
+            $this->writeKilled($userId, $killed, $by, $now, $automatic, ', pauses_due = ' . $due);
         } catch (\Throwable $e) {
             // Before the upgrade the switch still turns; there is no pausing yet.
             if (!$this->beforePauses($e)) {
@@ -211,9 +220,9 @@ final class GuardStore
      * The kill switch while it is on, with how far back it looks for what to
      * pause; null while it is off, and for one turned on before 1.9.83, which
      * paused nothing. Read apart from the policy: one that does not read has
-     * the starting look-back.
+     * the starting look-back and names no tools.
      *
-     * @return array{killed_at: int, pause_hours: float, listed: bool}|null
+     * @return array{killed_at: int, pause_hours: float, listed: bool, automatic: bool, tools: array<string, mixed>}|null
      */
     public function killSwitch(int $userId): ?array
     {
@@ -238,6 +247,8 @@ final class GuardStore
             'killed_at' => (int) $row['killed_at'],
             'pause_hours' => (is_int($hours) || is_float($hours)) && $hours >= 0 && $hours <= self::KEEP_DAYS * 24 ? (float) $hours : (float) Policy::PAUSE_HOURS,
             'listed' => (int) $row['pauses_due'] === self::PAUSES_LISTED,
+            'automatic' => (int) $row['pauses_due'] === self::PAUSES_ASKED_BY_FIGURES,
+            'tools' => is_array($policy) && is_array($policy['tools'] ?? null) ? $policy['tools'] : [],
         ];
     }
 
@@ -247,20 +258,64 @@ final class GuardStore
      *
      * @param array{tool: string, args: array<string, mixed>} $call
      * @param array<string, mixed> $policy the normalized policy in force
+     * @param bool $killed whether the person applied it with the kill switch already on
      */
-    public function recordApproved(int $userId, int $nowMs, string $agent, string $method, string $path, array $call, array $policy): int
+    public function recordApproved(int $userId, int $nowMs, string $agent, string $method, string $path, array $call, array $policy, bool $killed = false): int
     {
-        $rule = $policy['tools'][$call['tool']] ?? null;
-        $campaign = $call['args'][is_array($rule) ? ($rule['campaign_arg'] ?? '') : ''] ?? RouteTool::objectOf($call);
+        return $this->recordUndecided(
+            $userId,
+            $nowMs,
+            $agent,
+            self::APPROVED,
+            $method,
+            $path,
+            $call,
+            $policy,
+            ['code' => 'approved', 'text' => 'An agent proposed this change and a person applied it.'],
+            $killed ? self::APPLIED_WHILE_KILLED : 'proposed by the agent, applied by a person'
+        );
+    }
 
-        return $this->recordDecision($userId, $nowMs, $agent, self::APPROVED, $method, $path, [
+    /**
+     * Records a write of a key the limits cover while they are off, so the
+     * kill switch finds what it changed. Answers the entry's id.
+     *
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @param array<string, mixed> $policy the normalized policy saved
+     */
+    public function recordUnlimited(int $userId, int $nowMs, string $agent, string $source, string $method, string $path, array $call, array $policy): int
+    {
+        return $this->recordUndecided(
+            $userId,
+            $nowMs,
+            $agent,
+            $source,
+            $method,
+            $path,
+            $call,
+            $policy,
+            ['code' => 'limits_off', 'text' => 'The limits are off, so nothing was checked.'],
+            'the limits are off'
+        );
+    }
+
+    /**
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @param array<string, mixed> $policy
+     * @param array{code: string, text: string} $why
+     */
+    private function recordUndecided(int $userId, int $nowMs, string $agent, string $source, string $method, string $path, array $call, array $policy, array $why, string $note): int
+    {
+        [$kind, $campaign] = RouteTool::kindAndObject($call, $policy);
+
+        return $this->recordDecision($userId, $nowMs, $agent, $source, $method, $path, [
             'decision' => 'allow',
             'tool' => $call['tool'],
-            'kind' => is_array($rule) ? (string) $rule['kind'] : 'other',
+            'kind' => $kind,
             'mode' => (string) $policy['mode'],
-            'campaign' => $campaign === null ? null : (string) $campaign,
-            'reasons' => [['code' => 'approved', 'text' => 'An agent proposed this change and a person applied it.']],
-        ], $call['args'], true, $policy, 'proposed by the agent, applied by a person');
+            'campaign' => $campaign,
+            'reasons' => [$why],
+        ], $call['args'], true, $policy, $note);
     }
 
     /**
@@ -325,6 +380,14 @@ final class GuardStore
     {
         $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_LOG . ' SET executed = 0, note = ? WHERE log_id = ? AND user_id = ?');
         $this->conn->bind($stmt, 'sii', [mb_substr($note, 0, 255), $logId, $userId]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** A write the guard let through may or may not have been made: it still counts as a change, and as no proof of a delete. */
+    public function markUnsure(int $userId, int $logId, string $why): void
+    {
+        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_LOG . ' SET note = ? WHERE log_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'sii', [mb_substr(self::UNSURE . $why, 0, 255), $logId, $userId]);
         $this->conn->executeUpdate($stmt);
     }
 

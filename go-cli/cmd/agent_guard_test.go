@@ -218,7 +218,7 @@ func TestAgentGuardKillSaysWhatItPaused(t *testing.T) {
 	}
 	for _, c := range []struct{ pauses, want string }{
 		{`{"killed_at":"x","listed":false,"counts":{},"items":[],"has_more":false}`, "The cron job pauses what agents changed within a minute"},
-		{`{"killed_at":"x","listed":true,"counts":{},"items":[],"has_more":false}`, "there was nothing an agent changed to pause"},
+		{`{"killed_at":"x","listed":true,"counts":{},"items":[],"has_more":false}`, "there was nothing to pause: no key the limits cover changed"},
 	} {
 		var p agentGuardPauses
 		if err := json.Unmarshal([]byte(c.pauses), &p); err != nil {

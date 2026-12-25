@@ -1025,7 +1025,7 @@ final class MiscTables
                 `killed` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `killed_at` int(10) unsigned DEFAULT NULL,
                 `killed_by` varchar(64) DEFAULT NULL,
-                `pauses_due` tinyint(1) unsigned NOT NULL DEFAULT '0' COMMENT 'what agents changed: 0 not asked for, 1 still to list, 2 listed to pause',
+                `pauses_due` tinyint(1) unsigned NOT NULL DEFAULT '0' COMMENT 'what agents changed: 0 not asked for, 1 still to list, 2 listed to pause, 3 still to list and turned on by the figures',
                 `updated_at` int(10) unsigned NOT NULL,
                 `updated_by` varchar(64) NOT NULL DEFAULT '',
                 PRIMARY KEY (`user_id`)

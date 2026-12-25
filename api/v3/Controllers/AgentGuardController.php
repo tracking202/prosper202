@@ -231,8 +231,8 @@ final class AgentGuardController
             ? ['budgets' => $amounts['budgets'] ?? [], 'paused_budgets' => $amounts['paused_budgets'] ?? []]
             : null;
         $res = $this->gate->decide($this->userId, $guard, $call, $nowMs, $budgets, null, $amounts['bids'] ?? null);
-        // Switched off, the limits hold nobody; on, only an allow in enforce mode may run.
-        $mayRun = !$guard['enabled'] || ($res['mode'] === 'enforce' && $res['decision'] === 'allow');
+        // Switched off, the limits hold nobody, unless the kill switch is on; else only an allow in enforce mode may run.
+        $mayRun = (!$guard['enabled'] && !$guard['killed']) || ($res['mode'] === 'enforce' && $res['decision'] === 'allow');
         $runs = $willRun && $mayRun;
         $logId = $this->store->recordDecision(
             $this->userId,

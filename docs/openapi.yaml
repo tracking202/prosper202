@@ -19677,7 +19677,7 @@ paths:
         budget or a bid and turning on anything that spends asks a person,
         and there are no caps. A request signed in through the app is
         a person and is never held; a key is held while the limits are on
-        and cover it.
+        and cover it, or cover it and the kill switch is on.
       operationId: getAgentGuard
       responses:
         "200":
@@ -19726,10 +19726,11 @@ paths:
       tags: [Agent Guard]
       summary: Turn the kill switch on
       description: >-
-        While the kill switch is on, a key the limits hold may only pause;
-        every other guarded write is refused. It stays on until a person
+        While the kill switch is on, a key the limits cover (`applies_to`)
+        may only pause, even when the limits are off; every other write it
+        sends is refused. It stays on until a person
         resets it. Turning it on also pauses the ChatGPT ads, Maxx
-        experiments and offer tests agents changed in the policy's
+        experiments and offer tests such keys changed in the policy's
         `kill_switch.pause_hours` hours before, and lists what they changed
         on other ad platforms for a person to pause there; nothing is
         deleted. What does not fit in 15 seconds is done by the cron job, and
@@ -19799,7 +19800,8 @@ paths:
       summary: The limits' decisions, newest first
       description: >-
         Every write a held key sent and every check, with what the limits
-        decided, why, and whether it ran. Entries are kept 90 days. Page
+        decided, why, and whether it ran. While the limits are off, only what
+        the kill switch could pause is noted. Entries are kept 90 days. Page
         with `before`: `meta.before` names the id to pass for the next page.
       operationId: listAgentGuardLog
       parameters:
@@ -33570,7 +33572,11 @@ components:
                 description: The ad connection, for ChatGPT Ads.
               level:
                 type: string
-                enum: [campaigns, ad-groups, ads, experiment, offer-test, campaign]
+                enum: [campaigns, ad-groups, ads, experiment, offer-test, campaign, call]
+                description: >-
+                  `campaign` and `call` are on another platform; `call` is a
+                  checked call whose campaign cannot be told, and `object_id`
+                  holds its arguments.
               object_id:
                 type: string
                 nullable: true
@@ -33631,7 +33637,7 @@ components:
           enum: [allow, ask, deny]
         may_run:
           type: boolean
-          description: true when the limits are off, or allow the call in enforce mode.
+          description: true when the limits and the kill switch are off, or the limits allow the call in enforce mode.
         logged_as_run:
           type: boolean
         tool:
@@ -33721,7 +33727,10 @@ components:
           description: The key's label, or the person signed in.
         source:
           type: string
-          enum: [direct, staged, apply, check]
+          enum: [direct, staged, apply, approved, check]
+          description: >-
+            How it came: a write a key sent, one it proposed, a proposal it
+            applied, a key's proposal a person applied, or a check.
         method:
           type: string
         path:
@@ -33761,6 +33770,9 @@ components:
         note:
           type: string
           nullable: true
+          description: >-
+            What came of the write when it is not plain: it did not run,
+            changed nothing, or is `not confirmed`, which may have been made.
 
     AlertSettings:
       type: object

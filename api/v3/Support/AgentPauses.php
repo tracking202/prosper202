@@ -29,6 +29,8 @@ final class AgentPauses
     public const CRON_SECONDS = 20;
     /** Tries of one thing, each later than the last by twice as long up to an hour: about a day. */
     public const MAX_TRIES = 30;
+    /** Reads of an experiment someone is changing at that moment, before its pause waits for the next try. */
+    private const VERSION_TRIES = 3;
 
     private readonly Connection $conn;
     private readonly TouchedStore $touched;
@@ -73,7 +75,7 @@ final class AgentPauses
             // A write let through before the switch went on keeps this lock until it has run, so none is still turning something on.
             $this->gate->lock($userId);
             try {
-                $this->touched->begin($userId, $switch['killed_at'], $switch['pause_hours'], time());
+                $this->touched->begin($userId, $switch, time());
             } finally {
                 $this->gate->release($userId);
             }
@@ -152,13 +154,23 @@ final class AgentPauses
     private function pauseExperiment(int $userId, string $key): array
     {
         $maxx = $this->maxx ?? new MaxxController($this->db, $userId);
-        $status = $maxx->getExperiment($key)['data']['status'] ?? null;
-        if (is_string($status) && $status !== 'running') {
-            return [TouchedStore::PAUSED, 'It was not running (' . $status . ').'];
-        }
-        $maxx->setStatus($key, 'pause', [], false);
+        for ($try = 1; $try <= self::VERSION_TRIES; $try++) {
+            $status = $maxx->getExperiment($key)['data']['status'] ?? null;
+            if (is_string($status) && $status !== 'running') {
+                return [TouchedStore::PAUSED, 'It was not running (' . $status . ').'];
+            }
+            try {
+                $maxx->setStatus($key, 'pause', [], false);
 
-        return [TouchedStore::PAUSED, null];
+                return [TouchedStore::PAUSED, null];
+            } catch (ConflictException $e) {
+                if (($e->getDetails()['reason'] ?? null) !== 'version_conflict') {
+                    throw $e;
+                }
+            }
+        }
+
+        return [TouchedStore::PENDING, 'It was being changed at Maxx each time this tried to pause it.'];
     }
 
     /** @return array{0: string, 1: ?string} */

@@ -378,6 +378,22 @@ final class StagedChangesController
     }
 
     /**
+     * The key the AI agent limits cover that proposed the change, or null
+     * when a person or a key they do not cover did. A proposal a key made
+     * before 1.9.83 does not say which, so it counts as an agent's.
+     *
+     * @param array<string, mixed> $change
+     */
+    private static function proposingAgent(array $change): ?string
+    {
+        if (!array_key_exists('agent', $change)) {
+            return (string) ($change['staged_by_key_ref'] ?? '') !== '' ? 'an API key, before 1.9.83' : null;
+        }
+
+        return is_string($change['agent']) ? $change['agent'] : null;
+    }
+
+    /**
      * Apply a staged change: transition staged→applying atomically (so two
      * concurrent applies cannot both fire), re-dispatch the recorded write
      * through the router via $dispatch — which re-runs validation, route
@@ -491,7 +507,7 @@ final class StagedChangesController
                 (string)$change['path'],
                 $storedPayload,
                 $ownerId,
-                is_string($change['agent'] ?? null) ? $change['agent'] : null
+                self::proposingAgent($change)
             );
         } catch (WriteCommittedException $e) {
             // The handler's write landed and a later step failed. Returning

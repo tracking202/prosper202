@@ -39,7 +39,10 @@ final class TouchedStore
 
     private const AD = '#^/ad-connections/([1-9][0-9]{0,9})/(campaigns|ad-groups|ads)/([^/]+)/(?:activate|template|event-settings)$#D';
     private const EXPERIMENT = '#^/maxx/experiments/([^/]+)(?:/(?:sections|goal|publish))?$#D';
-    private const SPENDS = ['budget', 'bid', 'enable', 'create'];
+    /** A checked call of these kinds leaves nothing running that was not. */
+    private const HARMLESS = ['read', 'pause', 'delete'];
+    /** The arguments that name a campaign, for a tool whose rule names none. */
+    private const CAMPAIGN_ARGS = ['campaign_id', 'campaignId', 'campaign'];
     /** A campaign stops everything under it, so it goes first. */
     private const LEVEL_ORDER = "FIELD(level, 'campaigns', 'ad-groups', 'ads', 'experiment', 'offer-test')";
 
@@ -54,17 +57,21 @@ final class TouchedStore
      * The thing one logged change was made to, or null when there is nothing
      * about it to pause: a change to the setup, or a pause.
      *
+     * @param ?string $args the logged arguments as JSON, read for a check's campaign when the log names none
+     * @param mixed $rule the policy's rule for the tool, which may name the argument
      * @return array{platform: string, connection_id: int, level: string, object_id: string}|null
      */
-    public static function objectOf(string $source, string $path, string $tool, string $kind, ?string $campaign): ?array
+    public static function objectOf(string $source, string $path, string $tool, string $kind, ?string $campaign, ?string $args = null, mixed $rule = null): ?array
     {
         if ($source === 'check') {
+            if (in_array($kind, self::HARMLESS, true) || $tool === Policy::SETUP_TOOL) {
+                return null;
+            }
             // Asked before a call to another platform's own tool, whose name may say which (google_ads.set_budget).
             $parts = explode('.', $tool, 2);
+            [$level, $id] = self::checkedObject($campaign, $args, $rule);
 
-            return in_array($kind, self::SPENDS, true)
-                ? ['platform' => count($parts) === 2 && !in_array($parts[0], self::PAUSABLE, true) ? $parts[0] : 'another', 'connection_id' => 0, 'level' => 'campaign', 'object_id' => (string) $campaign]
-                : null;
+            return ['platform' => count($parts) === 2 && !in_array($parts[0], self::PAUSABLE, true) ? $parts[0] : 'another', 'connection_id' => 0, 'level' => $level, 'object_id' => $id];
         }
         if (preg_match(self::AD, $path, $m) === 1) {
             return ['platform' => self::CHATGPT_ADS, 'connection_id' => (int) $m[1], 'level' => $m[2], 'object_id' => rawurldecode($m[3])];
@@ -80,14 +87,50 @@ final class TouchedStore
     }
 
     /**
-     * Lists what agents changed in the $hours hours before the switch went on
-     * at $killedAt. The caller has waited for the writes let through before
-     * it to finish.
+     * What a checked call changes: its campaign, or, for a tool the policy
+     * says too little about, the arguments a person can find it by.
+     *
+     * @return array{0: string, 1: string} the level and the id
      */
-    public function begin(int $userId, int $killedAt, float $hours, int $now): void
+    private static function checkedObject(?string $campaign, ?string $args, mixed $rule): array
     {
-        $found = $hours > 0 ? $this->changed($userId, $killedAt * 1000 + 999, $hours) : [];
-        $this->conn->transaction(function () use ($userId, $killedAt, $now, $found): void {
+        if ($campaign !== null && $campaign !== '') {
+            return ['campaign', $campaign];
+        }
+        $read = json_decode((string) $args, true);
+        if (!is_array($read) || $read === [] || array_key_exists('_left_out', $read)) {
+            return ['campaign', ''];
+        }
+        $named = is_array($rule) && is_string($rule['campaign_arg'] ?? null) ? [$rule['campaign_arg']] : [];
+        foreach ([...$named, ...self::CAMPAIGN_ARGS] as $arg) {
+            $id = $read[$arg] ?? null;
+            if ((is_string($id) && $id !== '') || is_int($id)) {
+                return ['campaign', (string) $id];
+            }
+        }
+
+        return ['call', (string) $args];
+    }
+
+    /**
+     * Lists what agents changed in the look-back before the switch ($switch,
+     * GuardStore::killSwitch()) went on. The caller holds the guard's lock,
+     * so every write let through before the switch has run and is logged.
+     *
+     * @param array{killed_at: int, pause_hours: float, automatic: bool, tools: array<string, mixed>} $switch
+     */
+    public function begin(int $userId, array $switch, int $now): void
+    {
+        $killedAt = $switch['killed_at'];
+        $this->conn->transaction(function () use ($userId, $switch, $killedAt, $now): void {
+            // Reset while this waited for the lock: nothing is listed. The row's lock comes before the first plain read.
+            $stmt = $this->conn->prepareWrite('SELECT 1 AS waiting FROM ' . TableRegistry::AGENT_GUARD
+                . ' WHERE user_id = ? AND killed = 1 AND killed_at = ? AND pauses_due IN ' . GuardStore::PAUSES_WAITING . ' FOR UPDATE');
+            $this->conn->bind($stmt, 'ii', [$userId, $killedAt]);
+            if ($this->conn->fetchOne($stmt) === null) {
+                return;
+            }
+            $found = $switch['pause_hours'] > 0 ? $this->changed($userId, $switch) : [];
             foreach ($found as $o) {
                 $here = in_array($o['platform'], self::PAUSABLE, true);
                 $stmt = $this->conn->prepareWrite('INSERT INTO ' . TableRegistry::AGENT_GUARD_PAUSES
@@ -97,14 +140,11 @@ final class TouchedStore
                     . " next_try_at = IF(status = '" . self::CANCELLED . "', VALUES(next_try_at), next_try_at),"
                     . " detail = IF(status = '" . self::CANCELLED . "', VALUES(detail), detail),"
                     . " status = IF(status = '" . self::CANCELLED . "', VALUES(status), status)");
-                // An id no platform gave must not keep the rest from being listed.
-                $id = mb_substr(mb_scrub($o['object_id'], 'UTF-8'), 0, self::OBJECT_WIDTH, 'UTF-8');
-                $this->conn->bind($stmt, 'iisissssissii', [$userId, $killedAt, $o['platform'], $o['connection_id'], $o['level'], $id, $o['agent'], $o['tool'],
+                $this->conn->bind($stmt, 'iisissssissii', [$userId, $killedAt, $o['platform'], $o['connection_id'], $o['level'], $o['object_id'], $o['agent'], $o['tool'],
                     $o['changed_ms'], $here ? self::PENDING : self::BY_HAND, $o['detail'], $here ? $now : null, $now]);
                 $this->conn->executeUpdate($stmt);
             }
-            // Unless the switch went on again meanwhile, which asks for a list of its own.
-            $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD . ' SET pauses_due = ' . GuardStore::PAUSES_LISTED . ' WHERE user_id = ? AND killed_at = ? AND pauses_due = ' . GuardStore::PAUSES_ASKED);
+            $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD . ' SET pauses_due = ' . GuardStore::PAUSES_LISTED . ' WHERE user_id = ? AND killed_at = ? AND pauses_due IN ' . GuardStore::PAUSES_WAITING);
             $this->conn->bind($stmt, 'ii', [$userId, $killedAt]);
             $this->conn->executeUpdate($stmt);
             $stmt = $this->conn->prepareWrite('DELETE FROM ' . TableRegistry::AGENT_GUARD_PAUSES . ' WHERE user_id = ? AND killed_at < ? ORDER BY killed_at, pause_id LIMIT 500');
@@ -113,28 +153,53 @@ final class TouchedStore
         });
     }
 
-    /** @return array<string, array{platform: string, connection_id: int, level: string, object_id: string, agent: string, tool: string, changed_ms: int, detail: ?string}> */
-    private function changed(int $userId, int $until, float $hours): array
+    /**
+     * The log is read to its end rather than to killed_at: a write let
+     * through just before the switch may carry a later time, and what a key
+     * sends once the switch is on is logged as not run.
+     *
+     * @param array{killed_at: int, pause_hours: float, automatic: bool, tools: array<string, mixed>} $switch
+     * @return array<string, array{platform: string, connection_id: int, level: string, object_id: string, agent: string, tool: string, changed_ms: int, detail: ?string}>
+     */
+    private function changed(int $userId, array $switch): array
     {
-        $stmt = $this->conn->prepareWrite('SELECT created_ms, agent, source, method, path, tool, kind, campaign, executed FROM ' . TableRegistry::AGENT_GUARD_LOG
-            . " WHERE user_id = ? AND created_ms >= ? AND created_ms <= ? AND (executed = 1 OR (source = 'check' AND decision = 'ask'))"
+        $since = (int) ($switch['killed_at'] * 1000 + 999 - $switch['pause_hours'] * 3600000);
+        // After a person's reset the figures alone pause nothing twice: only what an agent changed since.
+        $before = $switch['automatic'] ? $this->listedBefore($userId) : [];
+        $stmt = $this->conn->prepareWrite('SELECT created_ms, agent, source, method, path, tool, kind, campaign, executed, note, '
+            . "IF(source = 'check' AND COALESCE(campaign, '') = '', args, NULL) AS args FROM " . TableRegistry::AGENT_GUARD_LOG
+            . " WHERE user_id = ? AND created_ms >= ? AND (executed = 1 OR (source = 'check' AND decision = 'ask'))"
             . " AND (source = 'check' OR path LIKE '/ad-connections/%' OR path LIKE '/maxx/experiments/%' OR path = ?)"
             . ' ORDER BY created_ms DESC, log_id DESC');
-        $this->conn->bind($stmt, 'iiis', [$userId, (int) ($until - $hours * 3600000), $until, RouteTool::OFFER_TEST_PUBLISH]);
+        $this->conn->bind($stmt, 'iis', [$userId, $since, RouteTool::OFFER_TEST_PUBLISH]);
         $found = [];
-        $gone = [];
-        $this->conn->eachRow($stmt, static function (array $r) use (&$found, &$gone): void {
-            $object = self::objectOf((string) $r['source'], (string) $r['path'], (string) $r['tool'], (string) $r['kind'], $r['campaign'] === null ? null : (string) $r['campaign']);
+        $done = [];
+        $tools = $switch['tools'];
+        $killedMs = $switch['killed_at'] * 1000;
+        $this->conn->eachRow($stmt, static function (array $r) use (&$found, &$done, $before, $tools, $killedMs): void {
+            $object = self::objectOf(
+                (string) $r['source'],
+                (string) $r['path'],
+                (string) $r['tool'],
+                (string) $r['kind'],
+                $r['campaign'] === null ? null : (string) $r['campaign'],
+                $r['args'] === null ? null : (string) $r['args'],
+                $tools[(string) $r['tool']] ?? null
+            );
             if ($object === null) {
                 return;
             }
-            $key = (string) json_encode(array_values($object));
+            $object['object_id'] = self::fitted($object['object_id']);
+            $key = self::keyOf($object);
             $made = (int) $r['executed'] === 1;
-            // Newest first: what an agent deleted last is not there to pause.
-            if ((string) $r['method'] === 'DELETE') {
-                $gone[$key] = true;
+            // Newest first: what an agent deleted last is not there to pause, and what a person applied with this switch on is to run.
+            if (
+                ((string) $r['method'] === 'DELETE' && !str_starts_with((string) $r['note'], GuardStore::UNSURE))
+                || ((string) $r['note'] === GuardStore::APPLIED_WHILE_KILLED && (int) $r['created_ms'] >= $killedMs)
+            ) {
+                $done[$key] = true;
             }
-            if (isset($gone[$key]) || (isset($found[$key]) && ($found[$key]['detail'] === null || !$made))) {
+            if (isset($done[$key]) || (int) $r['created_ms'] <= ($before[$key] ?? 0) || (isset($found[$key]) && ($found[$key]['detail'] === null || !$made))) {
                 return;
             }
             $found[$key] = $object + ['agent' => (string) $r['agent'], 'tool' => (string) $r['tool'], 'changed_ms' => (int) $r['created_ms'],
@@ -142,6 +207,44 @@ final class TouchedStore
         });
 
         return $found;
+    }
+
+    /**
+     * An id as the column holds it, so one no platform gave, or a long call,
+     * does not keep the rest from being listed. A cut one ends in its hash:
+     * two that start alike stay two.
+     */
+    private static function fitted(string $id): string
+    {
+        $id = mb_scrub($id, 'UTF-8');
+
+        return mb_strlen($id, 'UTF-8') <= self::OBJECT_WIDTH
+            ? $id
+            : mb_substr($id, 0, self::OBJECT_WIDTH - 17, 'UTF-8') . '…' . substr(hash('sha256', $id), 0, 16);
+    }
+
+    /** @param array{platform: string, connection_id: int, level: string, object_id: string} $object */
+    private static function keyOf(array $object): string
+    {
+        return (string) json_encode([$object['platform'], $object['connection_id'], $object['level'], $object['object_id']]);
+    }
+
+    /**
+     * What earlier lists hold, by keyOf(), with when an agent last changed it.
+     *
+     * @return array<string, int>
+     */
+    private function listedBefore(int $userId): array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT platform, connection_id, level, object_id, MAX(changed_ms) AS changed_ms FROM ' . TableRegistry::AGENT_GUARD_PAUSES
+            . ' WHERE user_id = ? GROUP BY platform, connection_id, level, object_id');
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $listed = [];
+        $this->conn->eachRow($stmt, static function (array $r) use (&$listed): void {
+            $listed[self::keyOf(['platform' => (string) $r['platform'], 'connection_id' => (int) $r['connection_id'], 'level' => (string) $r['level'], 'object_id' => (string) $r['object_id']])] = (int) $r['changed_ms'];
+        });
+
+        return $listed;
     }
 
     /**
@@ -248,7 +351,7 @@ final class TouchedStore
     public function due(int $now): array
     {
         try {
-            $stmt = $this->conn->prepareWrite('SELECT user_id FROM ' . TableRegistry::AGENT_GUARD . ' WHERE killed = 1 AND pauses_due = ' . GuardStore::PAUSES_ASKED
+            $stmt = $this->conn->prepareWrite('SELECT user_id FROM ' . TableRegistry::AGENT_GUARD . ' WHERE killed = 1 AND pauses_due IN ' . GuardStore::PAUSES_WAITING
                 . ' UNION SELECT user_id FROM ' . TableRegistry::AGENT_GUARD_PAUSES . ' WHERE status = ? AND next_try_at <= ? ORDER BY user_id');
             $this->conn->bind($stmt, 'si', [self::PENDING, $now]);
 

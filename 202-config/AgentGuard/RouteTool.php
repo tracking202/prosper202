@@ -104,6 +104,22 @@ final class RouteTool
     }
 
     /**
+     * The kind the policy gives a call's tool, and what it changes, as the
+     * log's columns hold them.
+     *
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @param array<string, mixed> $policy
+     * @return array{0: string, 1: ?string}
+     */
+    public static function kindAndObject(array $call, array $policy): array
+    {
+        $rule = is_array($policy['tools'][$call['tool']] ?? null) ? $policy['tools'][$call['tool']] : [];
+        $object = $call['args'][$rule['campaign_arg'] ?? ''] ?? self::objectOf($call);
+
+        return [is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other', $object === null ? null : (string) $object];
+    }
+
+    /**
      * Whether a write not sent as DELETE removes something. A sync's prune
      * counts unless the body says plainly that it does not: the handler
      * refuses a value it cannot read, and until then it is not known.

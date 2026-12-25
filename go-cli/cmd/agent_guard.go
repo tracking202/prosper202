@@ -143,13 +143,25 @@ var agentGuardSetCmd = &cobra.Command{
 var agentGuardKillCmd = &cobra.Command{
 	Use:   "kill",
 	Short: "Kill switch on: pauses what agents changed",
-	Long: "Turns the kill switch on: a key the limits hold may only pause until you reset it, and the ChatGPT ads, Maxx\n" +
+	Long: "Turns the kill switch on: a key the limits cover may only pause until you reset it, and the ChatGPT ads, Maxx\n" +
 		"experiments and offer tests agents changed in the last --pause-hours hours (72 unless you set it) are paused.\n" +
 		"Nothing is deleted. What agents changed on other ad platforms is listed for you to pause there, in the answer\n" +
-		"and in `p202 agent-guard show`. The cron job goes on with what a platform did not answer for.",
+		"and in `p202 agent-guard show`. The cron job goes on with what a platform did not answer for.\n\n" +
+		"It works with the limits off too. Agents are the keys the limits cover: those made by connecting an AI\n" +
+		"assistant, unless --applies-to is api_keys. Another key, this command's own included, is neither stopped nor\n" +
+		"listed.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return agentGuardSwitch(cmd, "agent-guard/kill")
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		// The server waits for an agent's write under way, then pauses for a while: longer than most requests get.
+		data, err := c.PostUpdate("agent-guard/kill", nil, map[string]interface{}{})
+		if err != nil {
+			return err
+		}
+		return renderAgentGuard(cmd, data)
 	},
 }
 
@@ -158,7 +170,15 @@ var agentGuardResetCmd = &cobra.Command{
 	Short: "Kill switch off; what it paused stays paused",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return agentGuardSwitch(cmd, "agent-guard/reset")
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		data, err := c.Post("agent-guard/reset", map[string]interface{}{})
+		if err != nil {
+			return err
+		}
+		return renderAgentGuard(cmd, data)
 	},
 }
 
@@ -231,19 +251,6 @@ var agentGuardCheckCmd = &cobra.Command{
 		}
 		return render(data)
 	},
-}
-
-// agentGuardSwitch posts the kill switch's on or reset.
-func agentGuardSwitch(cmd *cobra.Command, path string) error {
-	c, err := api.NewFromConfig()
-	if err != nil {
-		return err
-	}
-	data, err := c.Post(path, map[string]interface{}{})
-	if err != nil {
-		return err
-	}
-	return renderAgentGuard(cmd, data)
 }
 
 // agentGuardOverlay reads set's flags, refusing before any request what the server would refuse.
@@ -516,7 +523,7 @@ func agentGuardPaused(out io.Writer, p *agentGuardPauses) error {
 		return err
 	}
 	if len(p.Items) == 0 {
-		_, err := fmt.Fprintf(out, "\nWhen it went on (%s) there was nothing an agent changed to pause.\n", p.KilledAt)
+		_, err := fmt.Fprintf(out, "\nWhen it went on (%s) there was nothing to pause: no key the limits cover changed an ad, an experiment or an offer test in those hours.\n", p.KilledAt)
 		return err
 	}
 	said := map[string]string{"paused": "paused", "pending": "still to pause", "not_paused": "NOT paused", "by_hand": "pause it yourself", "cancelled": "left running"}

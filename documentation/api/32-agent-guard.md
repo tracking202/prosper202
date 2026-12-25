@@ -29,9 +29,10 @@ save.
 
 A request signed in through the app is a person and is never held. A key is
 held while the limits are on (`enabled`) and cover it: `applies_to:
-ai_connections` holds the keys made by connecting an AI assistant (the
-default), `api_keys` holds every key. A key whose kind cannot be read counts
-as an AI connection's.
+ai_connections` covers the keys made by connecting an AI assistant (the
+default), `api_keys` covers every key. A key whose kind cannot be read counts
+as an AI connection's. While the kill switch is on, a key the limits cover is
+held even when they are off.
 
 Reading the limits needs a key that may read (`agent-guard:read`, which an AI
 connection's read scopes include). Saving them and the kill switch need the
@@ -157,8 +158,9 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
   come by chance as rarely, allowing for how much one sale's value varies.
   It needs positive spend in the window: a refund with no spend cannot trip
   it.
-  While it is on, a held key may only pause, until a person resets it, and
-  what agents changed in the `pause_hours` hours before is paused (below). The
+  While it is on, a key the limits cover may only pause, until a person
+  resets it, and what agents changed in the `pause_hours` hours before is
+  paused (below). The
   delay is measured on sales of clicks 30 to 120 days old; until 20 of them
   are there neither rule is judged. A rule whose figures are not known is not
   applied: with conversions in another currency (or none recorded) in those
@@ -189,19 +191,33 @@ changed in the last `pause_hours` hours (72 to start with, at most 2160; 0
 pauses nothing). It never deletes anything, and resetting it turns nothing
 back on: you decide what runs again.
 
+Agents are the keys the limits cover (`applies_to`), whether the limits are
+on or off. Under `ai_connections` an ordinary API key, such as a script's or
+the one `p202` and `p202 mcp` use, is neither stopped nor listed; choose
+`api_keys` to cover it.
+
 What was changed is read from the log below:
 
 - ChatGPT ads (campaigns, ad groups, ads), Maxx experiments and offer tests
-  that a held key changed are paused by Prosper202. One the agent deleted last
-  is left out, since there is nothing to pause.
-- A budget, a bid or anything else an agent said it changed on another ad
-  platform (`POST /agent-guard/check` with `will_run`), or asked about and was
-  told to ask a person, is listed for you to pause there: Prosper202 has no
-  connection that could.
+  that such a key changed are paused by Prosper202. One the agent deleted last
+  is left out, since there is nothing to pause; so is a write that changed
+  nothing (turning on an ad that was on).
+- Whatever an agent said it changed on another ad platform (`POST
+  /agent-guard/check` with `will_run`), or asked about and was told to ask a
+  person, is listed for you to pause there: Prosper202 has no connection that
+  could. Only calls the policy lists as reading, pausing or deleting are left
+  out. A tool whose campaign cannot be told from its arguments is listed by
+  them, with the level `call`.
 - A change you applied from Staged changes counts as the agent's, since the
-  agent proposed it.
+  agent proposed it. One you apply while the switch is already on is your
+  decision and keeps running. One still being applied when the switch goes on
+  is not made (409 `conflict`): apply it again if you still want it.
 - Campaigns, trackers, rotators, links and landing pages in Prosper202 itself
   spend nothing and have no paused state, so they are left as they are.
+
+Turned on by a person, the switch pauses all of that again, also what you
+turned back on after an earlier time. Turned on by the figures, it leaves what
+an earlier list held as you left it, unless an agent has changed it since.
 
 A platform that does not answer is tried again by the cron job, at growing
 intervals of up to an hour and 30 times in all. `GET /agent-guard` says how it
@@ -251,10 +267,10 @@ budget and `paused_budgets` the paused ones', since the caps add them all up;
 a call that raises or turns on spend without them asks, since what they add up
 to is not known. A logged check keeps the tool's arguments with any whose name
 says it holds a credential (a token, secret, password or key) replaced by
-`[redacted]`. `may_run` is true when the limits are off or allow the call in
-enforce mode. With `will_run`, an allowed call is logged as run and counts
-toward the change limit and the cooldown, and its new budget is laid over the
-budgets the next check is given. Every check to one account is made one at a
+`[redacted]`. `may_run` is true when the limits are off and the kill switch
+is too, or when they allow the call in enforce mode. With `will_run`, an
+allowed call is logged as run and counts toward the change limit and the
+cooldown, and its new budget is laid over the budgets the next check is given. Every check to one account is made one at a
 time, so two cannot both be let through on the same count or the same cap (409
 `conflict` after 15 seconds' wait).
 
@@ -263,7 +279,10 @@ time, so two cannot both be let through on the same count or the same cap (409
 `GET /agent-guard/log` lists each write a held key sent and each check, with
 the decision, its reasons, whether it ran, the arguments and the policy
 version, keeping only the fields the policy's `audit` lists (all of them when
-it is empty). The fields the limits count changes by (the time, tool, kind,
+it is empty). While the limits are off, a covered key's write is listed only
+when the kill switch could pause what it changed. `note` says when a write did
+not run, changed nothing, or is `not confirmed`: the platform's answer was
+lost, so it counts as a change and may have been made. The fields the limits count changes by (the time, tool, kind,
 campaign, the amounts from and to, the decision and whether it ran) are kept
 whatever `audit` lists, and shown only when it lists them. Entries are kept 90
 days. `meta.before` names the id to pass as
