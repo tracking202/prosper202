@@ -42,7 +42,7 @@ func hintTrackingCheckError(c *api.Client, err error) error {
 			return withHint(err, "This server has no tracking check (capabilities features.tracking_check): upgrade Prosper202, or follow one tracker's link with `p202 conversion simulate`.")
 		case apiErr.Status == 422 && apiErr.FieldErrors["url"] != "":
 			return withHint(err, "Pass a postback or pixel URL of this install, as `p202 conversion postback-url` or `p202 conversion pixel` prints it, with your network's macros in it and in single quotes.")
-		case apiErr.Status == 409 && strings.Contains(apiErr.Message, "one at a time"):
+		case refusalStatus(apiErr) == 409 && strings.Contains(apiErr.Message, "one at a time"):
 			return withHint(err, "Nothing was recorded. Wait a minute, then run `p202 setup check` again; `p202 setup health` shows the last check now.")
 		case apiErr.Status == 429 && apiErr.RetryAfter > 0:
 			return withHint(err, "Nothing was recorded. Wait %d seconds, then run `p202 setup check` again; `p202 setup health` shows the last check now.", apiErr.RetryAfter)

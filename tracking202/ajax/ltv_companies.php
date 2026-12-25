@@ -31,7 +31,6 @@ if (!is_string($action)) {
 $limit = 50;
 
 require_once __DIR__ . '/ltv_ui.php';
-$money = p202_ltv_money(...);
 $esc = p202_ltv_esc(...);
 $when = p202_ltv_when(...);
 
@@ -175,8 +174,8 @@ if ($error !== null && $action === 'update_company') {
                                 placeholder="example.com" value="<?php echo $esc($companyRow['domain'] ?? ''); ?>"></td>
                         <td class="num"><?php echo number_format((int) ($companyRow['contacts'] ?? 0)); ?></td>
                         <td class="num"><?php echo number_format((int) ($companyRow['order_count'] ?? 0)); ?></td>
-                        <td class="num">$<?php echo $money($companyRow['total_revenue'] ?? 0); ?></td>
-                        <td class="num">$<?php echo $money($companyRow['mrr'] ?? 0); ?></td>
+                        <?php echo p202_ltv_sum_cell($companyRow, 'total_revenue'); ?>
+                        <?php echo p202_ltv_sum_cell($companyRow, 'mrr'); ?>
                         <td><?php echo $when($companyRow['last_activity_time'] ?? 0); ?></td>
                         <td class="num" style="white-space: nowrap;">
                             <button type="button" class="btn btn-sm btn-primary" onclick="ltvCompanySave(<?php echo $companyId; ?>);">Save</button>
@@ -193,8 +192,8 @@ if ($error !== null && $action === 'update_company') {
                         <td><?php echo $esc($companyRow['domain'] ?? '') ?: '<span class="text-secondary">—</span>'; ?></td>
                         <td class="num"><?php echo number_format((int) ($companyRow['contacts'] ?? 0)); ?></td>
                         <td class="num"><?php echo number_format((int) ($companyRow['order_count'] ?? 0)); ?></td>
-                        <td class="num fw-bold">$<?php echo $money($companyRow['total_revenue'] ?? 0); ?></td>
-                        <td class="num">$<?php echo $money($companyRow['mrr'] ?? 0); ?></td>
+                        <?php echo p202_ltv_sum_cell($companyRow, 'total_revenue', 'num fw-bold'); ?>
+                        <?php echo p202_ltv_sum_cell($companyRow, 'mrr'); ?>
                         <td><?php echo $when($companyRow['last_activity_time'] ?? 0); ?></td>
                         <td class="num" style="white-space: nowrap;">
                             <button type="button" class="btn btn-secondary btn-sm" onclick="ltvCompanyEdit(<?php echo $companyId; ?>);"><i class="bi bi-pencil"></i> Edit</button>

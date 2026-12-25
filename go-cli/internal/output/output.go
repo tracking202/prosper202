@@ -505,6 +505,9 @@ func tableCell(v interface{}, kind Kind) string {
 			o, _ := item.(map[string]interface{})
 			code, named := o["currency"]
 			amount, ok := o["amount"]
+			if !ok {
+				amount, ok = o["attributed_revenue"]
+			}
 			if !named || !ok {
 				return trimLongDecimal(formatKind(v, kind))
 			}
@@ -864,6 +867,9 @@ func renderObjectCSV(obj map[string]interface{}) {
 func FormatNumber(v float64) string {
 	return trimLongDecimal(formatValue(v))
 }
+
+// TrimDecimal is a decimal the API sent as a string, as the table shows it.
+func TrimDecimal(s string) string { return trimLongDecimal(s) }
 
 // formatValue renders a value for human display, a float to 4 decimals at most.
 func formatValue(v interface{}) string {

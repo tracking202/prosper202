@@ -32,7 +32,7 @@ final class TouchedStore
     public const NOT_PAUSED = 'not_paused';
     /** Changed on a platform Prosper202 does not write to. */
     public const BY_HAND = 'by_hand';
-    /** The switch was reset, or a person turned it on, before its turn came. */
+    /** Left alone: the switch was reset before its turn came, or a person turned it on with the switch on, paused by then or not. */
     public const CANCELLED = 'cancelled';
     /** In the order a person acts on them. */
     public const STATUSES = [self::NOT_PAUSED, self::BY_HAND, self::PENDING, self::PAUSED, self::CANCELLED];
@@ -122,27 +122,35 @@ final class TouchedStore
     }
 
     /**
-     * The write at $path was under way when the switch went on, and turned
-     * its thing on: it is due again when it was paused meanwhile. A pause
-     * still under way may have come first, so tried() does not write that
-     * one down: it goes by changed_ms.
+     * The write at $path was under way when the switch that went on at
+     * $killedAt did, and turned its thing on: it is due again when it was
+     * paused meanwhile. A pause still under way may have come first, so the
+     * row's stamp (changed_ms) moves on by a millisecond, and tried() does
+     * not write that one down. A switch reset since pauses nothing more: its
+     * row is locked first, so a reset comes wholly before this or after it.
      */
-    public function pauseAgain(int $userId, int $killedAt, string $path, ?string $campaign, int $nowMs): void
+    public function pauseAgain(int $userId, int $killedAt, string $path, ?string $campaign, int $now): void
     {
         $object = self::objectOf('direct', $path, '', '', $campaign);
         if ($object === null) {
             return;
         }
-        $now = intdiv($nowMs, 1000);
-        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES
-            . ' SET status = ?, next_try_at = ?, detail = NULL, changed_ms = GREATEST(changed_ms + 1, ?), updated_at = ?'
-            . ' WHERE user_id = ? AND killed_at = ? AND platform = ? AND connection_id = ? AND level = ? AND object_id = ? AND status IN (?, ?)');
-        $this->conn->bind($stmt, 'siiiiisissss', [
-            self::PENDING, $now, $nowMs, $now,
-            $userId, $killedAt, $object['platform'], $object['connection_id'], $object['level'], self::fitted($object['object_id']),
-            self::PENDING, self::PAUSED,
-        ]);
-        $this->conn->executeUpdate($stmt);
+        $this->conn->transaction(function () use ($userId, $killedAt, $object, $now): void {
+            $stmt = $this->conn->prepareWrite('SELECT 1 AS still_on FROM ' . TableRegistry::AGENT_GUARD . ' WHERE user_id = ? AND killed = 1 AND killed_at = ? FOR UPDATE');
+            $this->conn->bind($stmt, 'ii', [$userId, $killedAt]);
+            if ($this->conn->fetchOne($stmt) === null) {
+                return;
+            }
+            $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES
+                . ' SET status = ?, next_try_at = ?, detail = NULL, changed_ms = changed_ms + 1, updated_at = ?'
+                . ' WHERE user_id = ? AND killed_at = ? AND platform = ? AND connection_id = ? AND level = ? AND object_id = ? AND status IN (?, ?)');
+            $this->conn->bind($stmt, 'siiiisissss', [
+                self::PENDING, $now, $now,
+                $userId, $killedAt, $object['platform'], $object['connection_id'], $object['level'], self::fitted($object['object_id']),
+                self::PENDING, self::PAUSED,
+            ]);
+            $this->conn->executeUpdate($stmt);
+        });
     }
 
     /**

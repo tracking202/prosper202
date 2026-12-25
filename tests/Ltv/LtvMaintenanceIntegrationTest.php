@@ -32,7 +32,7 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         '202_customers', '202_subscriptions', '202_revenue_events', '202_personalization_tokens',
         '202_offer_transitions', '202_offer_recommendations', '202_offer_pools', '202_offer_exposures',
         '202_companies', '202_conversion_logs',
-        '202_ltv_webhooks', '202_ltv_webhook_deliveries',
+        '202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries',
     ];
 
     private static ?\mysqli $db = null;
@@ -355,7 +355,7 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         self::assertSame([0, 0, 0], [$report['past_due'], $report['canceled'], $report['announced']], $out);
         self::assertSame('active', self::sub($s)['status']);
         self::assertSame('10.00000', self::rollups($c)['mrr']);
-        $queued = self::row('SELECT COUNT(*) AS n FROM 202_ltv_webhook_deliveries')['n'];
+        $queued = self::row('SELECT COUNT(*) AS n FROM 202_outbox')['n'];
         self::assertSame('0', $queued, 'nothing announced');
     }
 

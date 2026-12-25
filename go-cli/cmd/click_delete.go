@@ -356,7 +356,7 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 // clickDeleteRequestError attaches the next step to a failed delete without rerunning a filter.
 func clickDeleteRequestError(err error, byFilter bool, profile string, originalIDs []string) error {
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == 409 {
+	if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 		if byFilter {
 			return withHint(err, "The server says nothing was deleted. Review its reason and run the preview again with --dry-run on profile %q before confirming.", profile)
 		}

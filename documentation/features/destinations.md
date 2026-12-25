@@ -29,7 +29,10 @@ Set them up on **Setup › Destinations**, with `p202 destination`, or through
    conversion deleted or replaced before it goes out is cancelled.
 2. The minutely cron job (`202-cronjobs/index.php`, which every default
    deployment runs) sends what is due. A send that fails is tried again 1
-   minute later, then 2, 4, … up to 6 hours apart, 8 tries in all. A
+   minute later, then 2, 4, … up to 6 hours apart, 21 tries over about three
+   days, each wait shortened at random by up to a fifth. A platform that
+   answers with a `Retry-After` is asked nothing for that long (6 hours at
+   most). A
    platform that refuses the conversion outright, or an address the server
    never calls (private, loopback, metadata), fails it at once. A host name
    that does not resolve, or a `P202_WEBHOOK_ALLOW_NETWORKS` that does not

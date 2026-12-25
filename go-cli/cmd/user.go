@@ -473,7 +473,7 @@ var userAPIKeyRotateCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) {
-				switch apiErr.Status {
+				switch refusalStatus(apiErr) {
 				case 404:
 					return withHint(err, "%s", "Check the old key against `p202 user apikey list "+userID+"` (each key shows its first 8 characters). A server older than 1.9.80 has no replace: there, run `p202 user apikey create "+userID+"` and then `p202 user apikey delete "+userID+" <old_api_key>`.")
 				case 409:

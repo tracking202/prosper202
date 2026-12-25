@@ -81,7 +81,7 @@ cleanup() {
   local hooks cust
   hooks=$(Q "SELECT GROUP_CONCAT(webhook_id) FROM 202_ltv_webhooks WHERE user_id=$USER_ID AND webhook_url LIKE '%$MARK%'")
   if [ -n "$hooks" ] && [ "$hooks" != NULL ]; then
-    Q "DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id IN ($hooks); DELETE FROM 202_ltv_webhooks WHERE webhook_id IN ($hooks)"
+    Q "DELETE FROM 202_outbox WHERE endpoint_id IN ($hooks); DELETE FROM 202_ltv_webhooks WHERE webhook_id IN ($hooks)"
   fi
   cust=$(Q "SELECT GROUP_CONCAT(customer_id) FROM 202_customer_aliases WHERE user_id=$USER_ID AND alias_value LIKE '$MARK-%'" 2>/dev/null)
   if [ -n "$cust" ] && [ "$cust" != NULL ]; then
@@ -161,7 +161,7 @@ say "a revenue event queues a delivery for each, and the cron entry sends them"
 status=$(api -o "$OUT/revenue.json" -w '%{http_code}' -X POST "$BASE/api/v3/ltv/revenue" -d "{\"customer_ref\":\"$CUSTOMER_REF\",\"amount\":49,\"idempotency_key\":\"$CUSTOMER_REF\"}")
 eq "$status" "201" "POST /ltv/revenue"
 HOOKS=$(Q "SELECT COUNT(*) FROM 202_ltv_webhooks WHERE user_id=$USER_ID AND webhook_url LIKE '%$MARK%'")
-eq "$(Q "SELECT COUNT(*) FROM 202_ltv_webhook_deliveries d JOIN 202_ltv_webhooks w USING (webhook_id) WHERE w.webhook_url LIKE '%$MARK%' AND d.status='pending' AND d.attempts=0")" "$HOOKS" "one pending delivery per webhook"
+eq "$(Q "SELECT COUNT(*) FROM 202_outbox d JOIN 202_ltv_webhooks w ON w.webhook_id = d.endpoint_id WHERE w.webhook_url LIKE '%$MARK%' AND d.status='pending' AND d.attempts=0")" "$HOOKS" "one pending delivery per webhook"
 "$PHP" 202-cronjobs/ltv_webhooks.php > "$OUT/cron.out" 2>&1
 eq "$?" "0" "202-cronjobs/ltv_webhooks.php ran: $(tail -1 "$OUT/cron.out")"
 sleep 0.5
@@ -171,7 +171,7 @@ say "each refused delivery's log says why, and nothing was sent"
 check_blocked() { # url-pattern, reason
   local row
   row=$(Q "SELECT CONCAT_WS('|', d.status, d.attempts, IFNULL(d.last_status_code, 'NULL'), d.last_response_body)
-           FROM 202_ltv_webhook_deliveries d JOIN 202_ltv_webhooks w USING (webhook_id)
+           FROM 202_outbox d JOIN 202_ltv_webhooks w ON w.webhook_id = d.endpoint_id
            WHERE w.webhook_url = '$1' ORDER BY d.delivery_id DESC LIMIT 1")
   contains "$row" "pending|1|NULL|blocked: " "$1: attempted once, no status, blocked"
   contains "$row" "$2" "  $2"
@@ -187,11 +187,11 @@ contains "$(js "d['data'][0]['last_response_body']" < "$OUT/log.json")" "blocked
 
 if [ -n "$PUBLIC_HOST" ]; then
   say "the public receiver received its delivery"
-  row=$(Q "SELECT CONCAT_WS('|', d.status, d.attempts, d.last_status_code) FROM 202_ltv_webhook_deliveries d JOIN 202_ltv_webhooks w USING (webhook_id)
+  row=$(Q "SELECT CONCAT_WS('|', d.status, d.attempts, d.last_status_code) FROM 202_outbox d JOIN 202_ltv_webhooks w ON w.webhook_id = d.endpoint_id
            WHERE w.webhook_url = 'https://$PUBLIC_HOST/anything/$MARK'")
   eq "$row" "delivered|1|200" "https://$PUBLIC_HOST/anything/$MARK: delivered, 200"
-  body=$(Q "SELECT d.last_response_body FROM 202_ltv_webhook_deliveries d JOIN 202_ltv_webhooks w USING (webhook_id) WHERE w.webhook_url = 'https://$PUBLIC_HOST/anything/$MARK'")
-  payload=$(Q "SELECT d.payload FROM 202_ltv_webhook_deliveries d JOIN 202_ltv_webhooks w USING (webhook_id) WHERE w.webhook_url = 'https://$PUBLIC_HOST/anything/$MARK'")
+  body=$(Q "SELECT d.last_response_body FROM 202_outbox d JOIN 202_ltv_webhooks w ON w.webhook_id = d.endpoint_id WHERE w.webhook_url = 'https://$PUBLIC_HOST/anything/$MARK'")
+  payload=$(Q "SELECT d.payload FROM 202_outbox d JOIN 202_ltv_webhooks w ON w.webhook_id = d.endpoint_id WHERE w.webhook_url = 'https://$PUBLIC_HOST/anything/$MARK'")
   want="sha256=$(printf '%s' "$payload" | openssl dgst -sha256 -hmac "$PUBLIC_SECRET" -r | cut -d' ' -f1)"
   contains "$body" "\"X-P202-Signature\": \"$want\"" "  the receiver got the body signed with the webhook's secret"
   contains "$body" "\"X-P202-Event\": \"revenue.recorded\"" "  and its event"

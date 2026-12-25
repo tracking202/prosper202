@@ -79,6 +79,12 @@ final class ExportFiles
         return $name;
     }
 
+    /** Whether a stored name's file is on disk. */
+    public function isThere(string $name): bool
+    {
+        return self::isName($name) && is_file($this->path($name));
+    }
+
     /**
      * The file's contents, or null when there is no such file.
      *

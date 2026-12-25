@@ -86,7 +86,7 @@ func offerPoolRun(cmd *cobra.Command, args []string) error {
 	}
 	if err != nil {
 		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == 409 {
+		if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			if compare {
 				return withHint(err, "Restart the comparison without --after or --revision. Discard results from earlier pages.")
 			}

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Notifications;
 
+use Prosper202\Delivery\RetryPolicy;
+
 /** Bounded delivery history for an announcement's worker claims and results. */
 final class NotificationAttemptEvidence
 {
@@ -12,17 +14,28 @@ final class NotificationAttemptEvidence
     public const REJECTED = 'rejected';
     public const UNCERTAIN = 'uncertain';
     private const COVERED = 'covered_by_receipt';
+    /** The object's key for the last try a replayed row is given. */
+    public const LAST_TRY = 'last_try';
 
     public static function path(int $attempt): string
     {
         return sprintf('%s."%d"', '$', $attempt);
     }
 
+    /** The try after which a row is given up: the rules' last one, or the one a replay allowed (NotificationOutbox::replay()). */
+    public static function lastTry(?string $raw): int
+    {
+        $evidence = $raw === null ? null : json_decode($raw, true);
+
+        return is_array($evidence) && is_numeric($evidence[self::LAST_TRY] ?? null)
+            ? max(RetryPolicy::MAX_ATTEMPTS, (int) $evidence[self::LAST_TRY]) : RetryPolicy::MAX_ATTEMPTS;
+    }
+
     /** @param array<string, mixed> $row */
     public static function legacyClaimTime(array $row): ?int
     {
         $attempt = (int) $row['attempts'];
-        $claimedAt = (int) $row['next_attempt_at'] - NotificationOutbox::backoff($attempt);
+        $claimedAt = (int) $row['next_attempt_at'] - RetryPolicy::backoff($attempt);
 
         return $attempt > 0 && $claimedAt > 0 && $claimedAt >= (int) $row['created_at'] ? $claimedAt : null;
     }
@@ -36,9 +49,9 @@ final class NotificationAttemptEvidence
     {
         $evidence = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
         $changed = false;
-        for ($i = 1; $i <= NotificationOutbox::MAX_ATTEMPTS; $i++) {
-            if (($evidence[$i][0] ?? null) === self::UNCERTAIN) {
-                $evidence[$i][0] = self::COVERED;
+        foreach ($evidence as $attempt => $result) {
+            if (is_int($attempt) && ($result[0] ?? null) === self::UNCERTAIN) {
+                $evidence[$attempt][0] = self::COVERED;
                 $changed = true;
             }
         }
@@ -61,7 +74,7 @@ final class NotificationAttemptEvidence
         $attempts = (int) $row['attempts'];
         $raw = $row['attempt_evidence'] ?? null;
         $evidence = $raw === null ? null : json_decode($raw, true);
-        if (!is_array($evidence) || $attempts > NotificationOutbox::MAX_ATTEMPTS) {
+        if (!is_array($evidence) || $attempts > self::lastTry($raw)) {
             return [
                 'possible' => $sentAt !== null || $attempts > 0 || in_array($row['status'], ['sent', 'failed'], true),
                 'at' => $sentAt ?? self::legacyClaimTime($row),

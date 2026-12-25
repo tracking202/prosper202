@@ -164,7 +164,7 @@ func shopifyRefundError(err error) error {
 	if !asAPIError(err, &apiErr) {
 		return err
 	}
-	switch apiErr.Status {
+	switch refusalStatus(apiErr) {
 	case 403:
 		return withHint(err, "Listing needs a role with access to the Setup section or to Account > API Integrations; recording or closing needs API Integrations, or Setup and Update together. `p202 user role list` shows the roles; use a key of such a role.")
 	case 404:

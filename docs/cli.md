@@ -978,6 +978,46 @@ them too. `list`, `get`, `update`, `readiness` and `delete` do the rest, and
 `conversion inbound-log --postback-id 3` lists the requests that named it. See
 the [Setup API](../documentation/api/27-setup.md#saved-postbacks).
 
+### Delivery log: what was sent to webhooks, Slack, traffic sources and destinations
+
+```bash
+p202 delivery list --status failed
+p202 delivery list --channel postback --limit 20 --json
+p202 delivery replay postback 4812
+```
+
+One log over the five channels (`webhook`, `postback`, `destination`, `slack`,
+`export`), newest first: where each went, its event, status, tries, the
+receiver's last answer, when it first failed and when the next try is. A delivery that fails is tried up to 21 times over
+about three days, no sooner than the receiver's `Retry-After` asks; one that
+still fails stays `failed`, and `delivery replay <channel> <delivery_id>` sends
+it again under the same id (rows with `can_replay`). A stopped webhook is
+revived first (`p202 ltv webhooks revive`), which sends what it missed; the
+row's `replay_note` says so. An attribution export sends the file it wrote,
+without running again. Slack notices are kept 30 days, by name and never with
+their text. Same as Setup › Outbound Log.
+
+`--endpoint-id` with `--channel webhook` or `destination` lists one receiver's
+deliveries alone.
+
+### Connections: how each one is doing
+
+```bash
+p202 integration list
+p202 integration get webhook-3 --json
+p202 integration test postbacks
+```
+
+`list` has every connection in one table: providers that notify this install,
+postbacks and pixels, traffic sources, destinations, webhooks, ad accounts,
+apps and offer networks, each with its status, its last event and how many of
+its newest 100 failed. `get <key>` adds its newest 10 events with why each
+failed, the URLs its provider is given and whether its secret is stored (never
+the secret). `test <key>` walks a sample through and records nothing; for a
+webhook, destination, ad account or chat webhook it sends one test to the real
+address, which `get` says first (`test.sends`). It is not staged: `--staged` is
+refused. Same as Account › API integrations › Your connections.
+
 ### Inbound log: postbacks, pixels and payment notifications received
 
 ```bash
@@ -1948,7 +1988,9 @@ through 1.9.82 also `X-P202-Signature: sha256=<hex>` over `<X-P202-Timestamp>.<b
 The create response carries `webhook_secret` once. Webhooks go only to public
 addresses (every resolved address is checked, the connection is pinned to it,
 redirects are not followed); a refused URL is a validation error naming the
-address.
+address. A webhook that does not take the file is sent the same file again for
+about three days (`webhook_delivery` in `export get`), and `export retry` sends it
+once more after that.
 
 | Flag | Default | Description |
 |------|---------|-------------|

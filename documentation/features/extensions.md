@@ -221,6 +221,7 @@ message.
 | You see | What to do |
 | --- | --- |
 | Quarantined | Its page says what this version lacks. Install a version made for it, or uninstall it |
+| Its deliveries say "held: its extension is stopped" | They came due while it was quarantined. After the update, **Send again** in Setup › Outbound Log sends one |
 | Failing | The service did not answer its health path as it should. The message says how |
 | "This extension cannot be shown", because of the domain its pages are on | The publisher serves its pages from the install's own domain. They have to move them |
 | The API answers 401 to its key | It is off, quarantined or uninstalled |

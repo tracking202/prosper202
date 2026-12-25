@@ -517,21 +517,22 @@ final class AgentGuardGate
         try {
             $conn = new Connection($this->db);
             $switch = (new GuardStore($conn))->killSwitch($accountId);
-            if ($switch === null) {
+            if ($switch === null || ($decided !== null && $switch['killed_at'] !== $decided)) {
+                // None is on, or it was reset meanwhile and turned on again: that one lists what to pause
+                // once this write has answered (answered()), and nothing is decided for it here.
                 return;
             }
             $touched = new TouchedStore($conn);
-            $nowMs = ($this->clock)();
+            $now = intdiv(($this->clock)(), 1000);
             $approval = is_string($body['approval'] ?? null) ? $body['approval'] : null;
             if ($decided === null) {
-                $touched->pauseAgain($accountId, $switch['killed_at'], $path, $approval, $nowMs);
+                $touched->pauseAgain($accountId, $switch['killed_at'], $path, $approval, $now);
 
                 return;
             }
             // Listed first when it is not yet: a person's own write is in no log the list is made from.
-            // One turned on after a reset meanwhile is another switch, with a list of its own: this decides nothing there.
-            $touched->begin($accountId, $switch, intdiv($nowMs, 1000));
-            $touched->letRun($accountId, $decided, $path, $approval, intdiv($nowMs, 1000));
+            $touched->begin($accountId, $switch, $now);
+            $touched->letRun($accountId, $decided, $path, $approval, $now);
         } catch (\Throwable $e) {
             error_log('p202: the agents\' kill switch of account ' . $accountId . ' was not told that ' . $path . ' turned something on, so what it lists may be wrong: ' . $e->getMessage());
         }

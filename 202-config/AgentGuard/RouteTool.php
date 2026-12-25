@@ -129,6 +129,20 @@ final class RouteTool
     }
 
     /**
+     * pauses() for a tool that only routes here carry, so that a check of it
+     * is answered as its write is; null for any other name, which does not
+     * say what its call does. RouteToolTest holds it to of().
+     */
+    public static function namedToolPauses(string $tool): ?bool
+    {
+        if (in_array($tool, Policy::PAUSE_TOOLS, true)) {
+            return true;
+        }
+
+        return in_array($tool, [...Policy::ENABLE_TOOLS, Policy::TEMPLATE_TOOL, Policy::EVENT_SETTINGS_TOOL, self::GOOGLE_ADS_GEO_BIDS], true) ? false : null;
+    }
+
+    /**
      * Whether a write not sent as DELETE removes something. A sync's prune
      * counts unless the body says plainly that it does not: the handler
      * refuses a value it cannot read, and until then it is not known.

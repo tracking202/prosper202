@@ -70,4 +70,12 @@ interface ProviderAdapter
      * @return array{type: ?string, receipt: ?string}
      */
     public function refusedReading(InboundRequest $request): array;
+
+    /**
+     * A sale of 1.00 on $clickId as the provider would send it, signed (or
+     * encrypted) with $secret: what an integration's test walks through
+     * verify() and parse(). Its transaction id starts "P202TEST" where the
+     * provider's ids allow letters.
+     */
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest;
 }

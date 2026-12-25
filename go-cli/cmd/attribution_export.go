@@ -22,6 +22,8 @@ var attrExportCmd = &cobra.Command{
 	Long: `An export is a job: the export runner (the minutely cron) builds the breakdown it names,
 writes every group to a CSV file, and, when the export has a webhook, POSTs the file there,
 signed with HMAC-SHA256 (X-P202-Signature: sha256=<hex> over "<X-P202-Timestamp>.<body>").
+A webhook that does not take the file is tried again for about three days, always with the same
+file under the same id; webhook_delivery says how that went (also ` + "`p202 delivery list --channel export`" + `).
 
 Webhooks go to https URLs on public addresses only: every address the host resolves to is
 checked, the connection is pinned to the checked address, and redirects are not followed.`,
@@ -64,7 +66,7 @@ var attrExportListCmd = &cobra.Command{
 
 var attrExportGetCmd = &cobra.Command{
 	Use:   "get <id>",
-	Short: "One export: its status, rows, webhook answer and last error",
+	Short: "One export: its status, rows, webhook delivery and last error",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := exportIDArg(args[0]); err != nil {
@@ -174,7 +176,7 @@ response carries webhook_secret once when the export has a webhook: keep it with
 			if asAPIError(err, &apiErr) && apiErr.FieldErrors["webhook_url"] != "" {
 				return withHint(err, "Point --webhook-url at a public https address. Private, loopback, link-local and metadata addresses are refused, whatever the name resolves through; an operator whose receiver is on their own network can allow that network with P202_WEBHOOK_ALLOW_NETWORKS in 202-config.php.")
 			}
-			if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+			if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				return withHint(err, "That model is inactive or invalid, so it has no credits to export. Check it with `p202 attribution model get <id>`, or leave --model out to export the default.")
 			}
 			if asAPIError(err, &apiErr) && apiErr.Status == 422 && refusesDates(body, apiErr) {
@@ -213,7 +215,7 @@ var attrExportDownloadCmd = &cobra.Command{
 		data, err := c.Download("attribution/exports/" + args[0] + "/download")
 		if err != nil {
 			var apiErr *api.APIError
-			if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+			if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				return withHint(err, "The file is written when the export runs. Check its status with `p202 attribution export get %s`; a failed export can be queued again with `p202 attribution export retry %s`.", args[0], args[0])
 			}
 			return err
@@ -234,7 +236,7 @@ var attrExportDownloadCmd = &cobra.Command{
 
 var attrExportRetryCmd = &cobra.Command{
 	Use:   "retry <id>",
-	Short: "Queue a failed export again, with its attempts reset",
+	Short: "Run a failed export again, or resend its file",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := exportIDArg(args[0]); err != nil {
@@ -247,8 +249,8 @@ var attrExportRetryCmd = &cobra.Command{
 		data, err := c.Post("attribution/exports/"+args[0]+"/retry", map[string]interface{}{})
 		if err != nil {
 			var apiErr *api.APIError
-			if asAPIError(err, &apiErr) && apiErr.Status == 409 {
-				return withHint(err, "Only a failed export can be retried. A pending one runs within a minute; a completed one can be downloaded with `p202 attribution export download %s`.", args[0])
+			if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
+				return withHint(err, "The message says why. A pending export runs within a minute, and a waiting delivery is tried again by itself; a completed one can be downloaded with `p202 attribution export download %s`.", args[0])
 			}
 			return err
 		}
@@ -268,7 +270,7 @@ var attrExportDeleteCmd = &cobra.Command{
 		}
 		err := bulkOrSingleDelete(cmd, "attribution/exports", "attribution export")
 		var apiErr *api.APIError
-		if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+		if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "The export is running; it finishes within a minute. Delete it then.")
 		}
 		return err

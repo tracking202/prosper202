@@ -63,7 +63,7 @@ final class ProposalNoticesIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         foreach ([self::USER, self::OTHER] as $user) {
-            foreach (['202_proposal_notices', '202_slack_notices', '202_alert_settings', '202_users_pref', '202_users'] as $table) {
+            foreach (['202_proposal_notices', '202_outbox', '202_alert_settings', '202_users_pref', '202_users'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = $user");
             }
         }
@@ -99,10 +99,10 @@ final class ProposalNoticesIntegrationTest extends TestCase
     /** @return list<string> the Slack texts queued for the user */
     private static function slack(int $user): array
     {
-        $rows = self::requireScratch()->query("SELECT body FROM 202_slack_notices WHERE user_id = $user ORDER BY 1")->fetch_all(MYSQLI_ASSOC);
+        $rows = self::requireScratch()->query("SELECT payload FROM 202_outbox WHERE channel = 'slack' AND user_id = $user ORDER BY 1")->fetch_all(MYSQLI_ASSOC);
 
         return array_map(static function (array $row): string {
-            parse_str($row['body'], $form);
+            parse_str($row['payload'], $form);
 
             return json_decode($form['payload'], true, 8, JSON_THROW_ON_ERROR)['text'];
         }, $rows);

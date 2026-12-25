@@ -160,6 +160,8 @@ If a generic postback arrives first, a verified provider notification for that s
 
 When Shopify confirms a refund and Prosper202 is still waiting to record its reversal, the paired Maxx delivery waits for settlement. A Shopify order reported as fully refunded keeps its gross sale in the ledger and is ineligible for paid-order credit, including on later retries.
 
+The reversal itself then reaches the paired webhook as a `conversion.recorded` with a negative `payout` and `paid_order` set to false. See [Maxx direct attribution](../features/maxx-direct-attribution.md) for its fields and for what is not sent.
+
 Early installations already stamped 1.9.81 need the payment receipt schema as well. Check `database_upgrade_needed` in system info or open `202-config/upgrade.php` while signed in. Verified provider notifications return a retryable 503 until the missing schema is repaired. Resend them after the upgrade.
 
 Prosper202 binds each verified receipt to one sale per account and payment provider, whether the provider or a generic postback arrives first. A receipt already linked to one click cannot confirm a sale on another click. If queueing a confirmation fails, the provider can retry the same sale. A successful retry queues one confirmation. Different payment providers can issue the same receipt number for distinct sales.

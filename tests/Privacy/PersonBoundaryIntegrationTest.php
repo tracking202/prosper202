@@ -155,17 +155,23 @@ final class PersonBoundaryIntegrationTest extends PersonDataTestCase
         self::convert(self::USER, $this->clicks['stranger'], 'theirs', '');
         $ada = (int) self::column("SELECT customer_id FROM 202_customers WHERE first_name = 'Ada' AND user_id = " . self::USER)[0];
         (new \Prosper202\Ltv\MysqlEngagementRepository(self::conn()))->recordEvent(self::USER, $ada, 'watched');
-        self::assertSame(['conversion.recorded', 'conversion.recorded', 'engagement.recorded'], self::column('SELECT event_name FROM 202_ltv_webhook_deliveries ORDER BY event_name'));
-        self::sql("UPDATE 202_ltv_webhook_deliveries SET status = 'delivered' WHERE event_name = 'engagement.recorded'");
+        self::assertSame(['conversion.recorded', 'conversion.recorded', 'engagement.recorded'], self::column('SELECT event_name FROM 202_outbox ORDER BY event_name'));
+        self::sql("UPDATE 202_outbox SET status = 'delivered' WHERE event_name = 'engagement.recorded'");
+        // As the queue of before 1.9.82 still holds them until the dispatcher has moved them.
+        self::sql('INSERT INTO 202_ltv_webhook_deliveries (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)'
+            . ' SELECT endpoint_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at FROM 202_outbox');
 
         self::api()->delete([PersonData::VISITOR_ID => self::PHONE], false);
 
-        $left = self::column('SELECT payload FROM 202_ltv_webhook_deliveries ORDER BY delivery_id');
+        $left = self::column('SELECT payload FROM 202_outbox ORDER BY delivery_id');
         self::assertStringNotContainsString('hooked', implode('', $left));
         self::assertStringNotContainsString('watched', implode('', $left));
         self::assertCount(2, $left, 'the stranger\'s sale, and the word that the customer was erased');
         self::assertStringContainsString('theirs', $left[0]);
         self::assertStringContainsString('"erased":true', $left[1]);
+        $old = self::column('SELECT payload FROM 202_ltv_webhook_deliveries');
+        self::assertCount(1, $old);
+        self::assertStringContainsString('theirs', $old[0]);
         self::assertGreaterThan(0, $hook);
         self::assertSame(['0'], self::column("SELECT COUNT(*) FROM 202_engagement_events WHERE customer_id = $ada"));
     }
@@ -174,9 +180,9 @@ final class PersonBoundaryIntegrationTest extends PersonDataTestCase
     {
         (new MysqlWebhookRepository(self::conn()))->create(self::USER, 'https://hooks.example.com/x', ['customer.updated']);
         $ada = (int) self::column("SELECT customer_id FROM 202_customers WHERE first_name = 'Ada' AND user_id = " . self::USER)[0];
-        self::sql('INSERT INTO 202_ltv_webhook_deliveries (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)'
-            . " VALUES (1, " . self::USER . ", 'customer.updated', '{\"data\":{\"customer_id\":$ada,\"first_name\":\"Ada\"}}', 'delivered', 1, 0, 1, 1)");
-        self::sql("CREATE TRIGGER stop_event BEFORE INSERT ON 202_ltv_webhook_deliveries FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'planted'");
+        self::sql('INSERT INTO 202_outbox (channel, endpoint_id, user_id, event_name, message_id, payload, status, attempts, next_attempt_at, created_at, updated_at)'
+            . " VALUES ('webhook', 1, " . self::USER . ", 'customer.updated', 'msg_1', '{\"data\":{\"customer_id\":$ada,\"first_name\":\"Ada\"}}', 'delivered', 1, 0, 1, 1)");
+        self::sql("CREATE TRIGGER stop_event BEFORE INSERT ON 202_outbox FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'planted'");
         $log = ini_set('error_log', '/dev/null');
         try {
             self::api()->delete([PersonData::VISITOR_ID => self::PHONE], false);
@@ -189,11 +195,11 @@ final class PersonBoundaryIntegrationTest extends PersonDataTestCase
         self::assertSame(['anonymized'], self::column("SELECT status FROM 202_customers WHERE customer_id = $ada"));
 
         self::assertTrue(self::api()->delete([PersonData::VISITOR_ID => self::PHONE], false)['data']['complete']);
-        $left = self::column('SELECT payload FROM 202_ltv_webhook_deliveries');
+        $left = self::column('SELECT payload FROM 202_outbox');
         self::assertCount(1, $left);
         self::assertStringContainsString('"erased":true', $left[0]);
         self::api()->delete([PersonData::VISITOR_ID => self::PHONE], false);
-        self::assertSame(['1'], self::column('SELECT COUNT(*) FROM 202_ltv_webhook_deliveries'), 'said once');
+        self::assertSame(['1'], self::column('SELECT COUNT(*) FROM 202_outbox'), 'said once');
     }
 
     private function visitorsRequest(string $cookie): int

@@ -118,8 +118,9 @@ final class OutboundFlows
         'webhooks' => [
             'title' => 'Your webhooks',
             'to' => 'The addresses you enter',
-            'sends' => 'The events you subscribe to: conversions, customers, subscriptions, alerts, or a finished attribution export.',
-            'when' => 'As each happens.',
+            'sends' => 'The events you subscribe to: conversions, customers, subscriptions, alerts, or a finished attribution export.'
+                . ' A test sends an event that names nobody.',
+            'when' => 'As each happens, and when you press Test.',
             'group' => self::WHEN_ON,
             'switch' => ['Customer LTV › Settings', 'tracking202/analyze/ltv.php'],
             'visitor' => 'It is your own system, so a conversion still goes when its visitor refused consent, marked consent_withheld.',
@@ -147,7 +148,7 @@ final class OutboundFlows
             'title' => 'Slack notices',
             'to' => 'Your Slack webhook',
             'sends' => 'Setup and settings changes and who made them, failed sign-ins with the address they came from, and alerts.',
-            'when' => 'As each happens.',
+            'when' => 'As each happens, and when you press Test.',
             'group' => self::WHEN_ON,
             'switch' => ['3rd Party API Integrations', '202-account/api-integrations.php'],
         ],
@@ -162,8 +163,9 @@ final class OutboundFlows
         'ipqs' => [
             'title' => 'IPQualityScore fraud checks',
             'to' => 'ipqualityscore.com',
-            'sends' => 'The address of a click placed outside Europe. A redirector\'s fraud rule also sends the browser name and language.',
-            'when' => 'After a click, or during it where a redirector rule asks.',
+            'sends' => 'The address of a click placed outside Europe. A redirector\'s fraud rule also sends the browser name and language.'
+                . ' A test sends 8.8.8.8, no visitor\'s address.',
+            'when' => 'After a click, or during it where a redirector rule asks; and when you press Test.',
             'group' => self::WHEN_ON,
             'switch' => ['3rd Party API Integrations', '202-account/api-integrations.php'],
             'visitor' => 'Never for a visitor in Europe or one that cannot be placed. A refusal elsewhere does not stop it: it is a fraud check.',

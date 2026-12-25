@@ -9,6 +9,7 @@ use Prosper202\Click\LatestVisit;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\DataEngine\UserPrefFilters;
 use Prosper202\Rotator\RuleOrder;
 use Prosper202\Spend\ClickRowCost;
@@ -96,9 +97,12 @@ final class RotatorBreakdown
             $rulesByRotator[(int) $rule['rotator_id']][(int) $rule['id']] = (string) $rule['rule_name'];
         }
 
+        // A repeat visit's outcomes are where every report counts them.
+        $shown = ShowRows::of($this->conn, $userId, [$show]);
         // Income in other currencies than the account's is apart (ClickCurrencies).
-        $income = 'c.click_payout * c.click_lead';
-        $currencies = ClickCurrencies::forReport($this->conn, $userId, RowCurrency::ofAccount($this->conn, $userId), $from, $to, 'c', $income, 'c.click_lead');
+        $income = $shown->column('income', 'c.click_payout * c.click_lead', 'c');
+        $leads = $shown->column('leads', 'c.click_lead', 'c');
+        $currencies = ClickCurrencies::forReport($this->conn, $userId, RowCurrency::ofAccount($this->conn, $userId), $from, $to, $shown, 'c', $income, $leads);
         $income = $currencies?->incomeSql() ?? $income;
 
         $othersJoin = $currencies === null ? '' : $currencies->join;
@@ -112,15 +116,16 @@ final class RotatorBreakdown
             'SELECT counted.rotator_id, counted.rule_id, counted.clicks, counted.leads, counted.income, counted.cost'
             . implode('', array_map(static fn (string $c): string => ", counted.$c", $currencies?->columnNames() ?? []))
             . ' FROM (SELECT c.user_id, cr.rotator_id, cr.rule_id,'
-            . ' COUNT(*) AS clicks, SUM(c.click_lead) AS leads,'
-            . " SUM($income) AS income, SUM(" . $cost->costSql() . ') AS cost'
+            . ' SUM(' . $shown->column('clicks', '1', 'c') . ') AS clicks,'
+            . " SUM($leads) AS leads, SUM($income) AS income, SUM(" . $cost->costSql($shown) . ') AS cost'
             . ($currencies?->columns() ?? '')
-            . ' FROM 202_clicks AS c' . $cost->join()
+            . ' FROM 202_clicks AS c' . $cost->join() . ' ' . $shown->columnJoin('c')
             . ' INNER JOIN 202_clicks_rotator AS cr ON cr.click_id = c.click_id'
             . " $othersJoin"
             . ' WHERE c.user_id = ? AND c.click_time >= ? AND c.click_time <= ?'
             . ' AND ' . LatestVisit::isLatest('c')
-            . UserPrefFilters::showFilter($show, 'c.')
+            . ($shown->isPlain() ? UserPrefFilters::showFilter($show, 'c.')
+                : ' AND ' . $shown->column('click_filtered', 'c.click_filtered', 'c') . ' = ' . ($show === 'filtered' ? '1' : '0'))
             . ' GROUP BY c.user_id, cr.rotator_id, cr.rule_id) AS counted'
             . ' INNER JOIN 202_rotators AS ro ON ro.id = counted.rotator_id AND ro.user_id = counted.user_id'
         );

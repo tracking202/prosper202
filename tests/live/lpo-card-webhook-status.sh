@@ -100,7 +100,7 @@ Q "UPDATE 202_ltv_webhooks SET status = 'dead' WHERE webhook_id = $HOOK"
 card "$WORK/card"
 has "$WORK/card" 'p202-pill--bad">Not receiving events<' 'the card reads Not receiving events'
 hasnt "$WORK/card" '>Connected<' 'not Connected'
-has "$WORK/card" "The optimizer is not receiving events: its webhook (#$HOOK) was stopped after a delivery to it failed 6 times. Fix the endpoint, then revive the webhook in LTV Settings." 'and says why, and where to revive it'
+has "$WORK/card" "The optimizer is not receiving events: its webhook (#$HOOK) was stopped after deliveries to it kept failing. Its events are held for 7 days. Fix the endpoint, then revive the webhook in LTV Settings, and they are sent." 'and says why, and where to revive it'
 LINK=$(grep -o 'href="[^"]*tracking202/analyze/ltv.php?view=settings"' "$WORK/card" | head -1 | sed 's/^href="//; s/"$//')
 [ -n "$LINK" ] && ok "with a link to LTV Settings ($LINK)" || bad 'no LTV Settings link'
 case "$LINK" in http*) URL=$LINK ;; *) URL="$BASE/${LINK#/}" ;; esac

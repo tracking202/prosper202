@@ -75,6 +75,9 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'name="lpo_retry"' => 'retries the pairing; posts no values',
             'type="submit">Connect</button>' => 'starts the pairing; posts no values',
         ],
+        '202-account/integration.php' => [
+            'name="connection_action" value="test"' => 'walks a sample through the connection; posts no values',
+        ],
         '202-account/ai-skills.php' => [
             'name="skill_md"' => 'checks pasted text against the skill format; stores nothing',
         ],
@@ -172,10 +175,12 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
     /**
      * Forms whose name is an expression, each with where its names come from:
      * the api-integrations key cards render one form, and save one, per
-     * $keyIntegrations entry, named for its secret.
+     * $keyIntegrations entry, named for its secret; a connection's own page
+     * disconnects the one provider it shows.
      */
     private const DYNAMIC = [
         '202-account/api-integrations.php' => ['field' => '$secret->name', 'guard' => '$keySecret->name'],
+        '202-account/integration.php' => ['field' => '$secret->name', 'guard' => '$secret->name'],
     ];
 
     private static function root(): string

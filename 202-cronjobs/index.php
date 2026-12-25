@@ -1309,6 +1309,17 @@ function RunSecondsCronjob()
                 . ' ("Re-click backfill failed: ...").<br>';
         }
 
+        // Where the outcomes of the repeat visits recorded before 1.9.82
+        // count (Prosper202\Click\RepeatVisitBackfill). A no-op once done.
+        try {
+            (new \Prosper202\Click\RepeatVisitBackfill(new \Prosper202\Database\Connection($db)))
+                ->run(time() + \Prosper202\Click\RepeatVisitBackfill::RUN_SECONDS);
+        } catch (\Throwable $e) {
+            error_log('Repeat visit backfill failed: ' . $e->getMessage());
+            echo 'Repeat visit backfill: this run stopped early and the next one goes on from there; the server\'s'
+                . ' error log says why ("Repeat visit backfill failed: ...").<br>';
+        }
+
         // Multi-touch attribution: drain the conversion outbox into
         // journeys and credits (202-cronjobs/attribution-worker.php is
         // the same run for deployments that schedule it on its own; the
@@ -1331,14 +1342,14 @@ function RunSecondsCronjob()
         }
 
         // Attribution exports whose time has come (202-cronjobs/
-        // attribution-exports.php is the same run on its own). A job's
-        // failure is recorded on its row; only a database error lands
-        // here, and every job it did not reach is still pending.
+        // attribution-exports.php is the same run on its own), and the
+        // finished ones' files that are due at their webhooks. A failure
+        // is recorded on its row; only a database error lands here, and
+        // what it did not reach is still pending.
         try {
             $exports = (new \Prosper202\Attribution\ExportRunner(new \Prosper202\Database\Connection($db)))->run(15);
-            if ($exports['completed'] + $exports['failed'] + $exports['retrying'] + $exports['lost'] > 0) {
-                echo 'Attribution exports: ' . (int) $exports['completed'] . ' completed, ' . (int) $exports['failed'] . ' failed'
-                    . ($exports['lost'] > 0 ? ', ' . (int) $exports['lost'] . ' taken by another run or deleted' : '') . '<br>';
+            if (array_sum($exports) > 0) {
+                echo 'Attribution exports: ' . \Prosper202\Attribution\ExportRunner::summary($exports) . '<br>';
             }
         } catch (\Throwable $e) {
             error_log('Attribution export runner failed: ' . $e->getMessage());
@@ -1400,13 +1411,13 @@ function RunSecondsCronjob()
         }
 
         // Slack notices the pages queued (Prosper202\Notifications\SlackNoticeQueue),
-        // claimed as the outbox's rows are and retried with its backoff.
+        // through the delivery queue and by its retry rules.
         try {
             $slackQueue = new \Prosper202\Notifications\SlackNoticeQueue(new \Prosper202\Database\Connection($db));
             $slackNotices = $slackQueue->sendDue(200);
             if ($slackNotices['sent'] + $slackNotices['failed'] + $slackNotices['retrying'] > 0) {
                 echo 'Slack notices: ' . (int) $slackNotices['sent'] . ' sent, '
-                    . (int) $slackNotices['retrying'] . ' retrying, ' . (int) $slackNotices['failed'] . ' dropped<br>';
+                    . (int) $slackNotices['retrying'] . ' retrying, ' . (int) $slackNotices['failed'] . ' given up on<br>';
             }
         } catch (\Throwable $e) {
             error_log('Slack notice queue failed: ' . $e->getMessage());

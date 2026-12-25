@@ -337,7 +337,7 @@ var ltvPaybackRefitCmd = &cobra.Command{
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
 				return withHint(err, "POST /reports/payback/learning is served from Prosper202 1.9.81; upgrade the server.")
 			}
-			if errors.As(err, &apiErr) && apiErr.Status == 409 {
+			if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				return withHint(err, "Another fit of this account is running (the message names it); run `p202 ltv payback refit` again once it ends, within a minute.")
 			}
 			return err

@@ -7,6 +7,7 @@ namespace Tests\Ltv;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Delivery\Outbox;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Tests\Support\FakeMysqliConnection;
 
@@ -16,7 +17,7 @@ use Tests\Support\FakeMysqliConnection;
  */
 final class WebhookDispatchWriteRetryTest extends TestCase
 {
-    private const SQL = 'UPDATE 202_ltv_webhook_deliveries d';
+    private const SQL = 'UPDATE 202_outbox d';
 
     /** @return array<string, array{\Throwable}> */
     public static function deadlocks(): array
@@ -34,10 +35,10 @@ final class WebhookDispatchWriteRetryTest extends TestCase
         $write->whenQueryContainsAffectedRows(self::SQL, 1);
         $write->whenQueryContainsExecuteThrows(self::SQL, $deadlock, $deadlock);
 
-        self::assertTrue($repo->holdDelivery(5, 1000));
+        self::assertTrue($repo->holdDelivery(7, 5, 1300, 1000));
         self::assertCount(3, $write->statementsContaining(self::SQL));
         foreach ($write->statementsContaining(self::SQL) as $stmt) {
-            self::assertSame([MysqlWebhookRepository::HELD_REASON, 1000, 5], $stmt->boundValues);
+            self::assertSame([MysqlWebhookRepository::HELD_REASON, MysqlWebhookRepository::OFF_REASON, 1000, 5, 7, 1300], $stmt->boundValues);
         }
     }
 
@@ -45,16 +46,16 @@ final class WebhookDispatchWriteRetryTest extends TestCase
     public function testTheTriesAreBounded(\Throwable $deadlock): void
     {
         [$write, $repo] = self::repo();
-        $write->whenQueryContainsExecuteThrows(self::SQL, ...array_fill(0, MysqlWebhookRepository::DEADLOCK_TRIES, $deadlock));
+        $write->whenQueryContainsExecuteThrows(self::SQL, ...array_fill(0, Outbox::DEADLOCK_TRIES, $deadlock));
 
         $passedOn = null;
         try {
-            $repo->holdDelivery(5, 1000);
+            $repo->holdDelivery(7, 5, 1300, 1000);
         } catch (\mysqli_sql_exception|QueryException $e) {
             $passedOn = $e;
         }
         self::assertSame($deadlock, $passedOn, 'the last deadlock is passed on');
-        self::assertCount(MysqlWebhookRepository::DEADLOCK_TRIES, $write->statementsContaining(self::SQL));
+        self::assertCount(Outbox::DEADLOCK_TRIES, $write->statementsContaining(self::SQL));
     }
 
     public function testALockWaitTimeoutOrAnotherErrorIsNotRunAgain(): void
@@ -66,7 +67,7 @@ final class WebhookDispatchWriteRetryTest extends TestCase
             [$write, $repo] = self::repo();
             $write->whenQueryContainsExecuteThrows(self::SQL, $error);
             try {
-                $repo->holdDelivery(5, 1000);
+                $repo->holdDelivery(7, 5, 1300, 1000);
                 self::fail('errno ' . $error->getCode() . ' is passed on');
             } catch (\mysqli_sql_exception $e) {
                 self::assertSame($error, $e);

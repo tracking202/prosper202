@@ -162,7 +162,7 @@ var appIntegrityCredentialClearCmd = &cobra.Command{
 		data, err := c.DeleteReturning("apps/" + args[0] + "/integrity-credential")
 		if err != nil {
 			var apiErr *api.APIError
-			if errors.As(err, &apiErr) && apiErr.Status == 409 {
+			if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				// Two refusals share the status; the message says which. The
 				// hint covers both so an agent never has to parse it.
 				return withHint(err, "%s", "If the mode is observe or require, switch Play Integrity off first (`p202 app update "+args[0]+" --integrity-mode off`). "+

@@ -9,6 +9,7 @@ use Prosper202\Click\FacebookPixelAssistantScript;
 use Prosper202\Click\FacebookPixelValues;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\User\UserDataPurge;
 use Tests\Api\V3\SetupScratchDatabase;
 
@@ -227,7 +228,7 @@ final class FacebookPixelValuesIntegrationTest extends TestCase
         foreach ($s as $name => $source) {
             $alone = self::values()->values(self::USER, [$source], self::NOW)[1];
             self::assertSame([$source => $together[$source]], $alone, "$name, alone");
-            $others = ClickCurrencies::forReport($conn, self::USER, 'EUR', $since, null);
+            $others = ClickCurrencies::forReport($conn, self::USER, 'EUR', $since, null, ShowRows::plain());
             $stmt = $conn->prepareRead('SELECT SUM(de.income) AS income, SUM(de.click_out) AS click_out'
                 . $others?->columns() . ' FROM 202_dataengine de '
                 . ($others->join ?? '') . ' WHERE de.user_id = ? AND de.click_time >= ? AND de.ppc_account_id = ?');

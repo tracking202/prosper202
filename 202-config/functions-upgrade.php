@@ -1376,6 +1376,25 @@ if (!function_exists('_upgrade_withhold_unconsented_analytics')) {
     }
 }
 
+if (!function_exists('_upgrade_repeat_visit_backfill_mark')) {
+    /** RepeatVisitBackfill's marker; none on an install with no filter reason recorded. */
+    function _upgrade_repeat_visit_backfill_mark(): bool
+    {
+        $newest = _upgrade_query(\Prosper202\Click\RepeatVisitBackfill::NEWEST_REASON_SQL);
+        $row = $newest instanceof \mysqli_result ? $newest->fetch_assoc() : null;
+        if (!is_array($row) || !array_key_exists('newest', $row)) {
+            return false;
+        }
+        $id = $row['newest'];
+        if ($id === null) {
+            return true;
+        }
+
+        return preg_match('/\A[1-9]\d*\z/', (string) $id) === 1
+            && _upgrade_query(\Prosper202\Click\RepeatVisitBackfill::markSql((int) $id)) !== false;
+    }
+}
+
 if (!function_exists('_upgrade_reclick_backfill_mark')) {
     /**
      * ReClickBackfill's marker: the newest click, read by a statement of its
@@ -2067,6 +2086,19 @@ if (!function_exists('_upgrade_measurement_tables')) {
             }
         }
 
+        // The repeat visits recorded before 1.9.82 (Prosper202\Click\RepeatVisitBackfill), the same way.
+        if ($ok) {
+            foreach ($definitions as $definition) {
+                if ($definition->tableName === \Prosper202\Database\Schema\TableRegistry::REPEAT_VISIT_BACKFILL) {
+                    if (!_upgrade_repeat_visit_backfill_mark()) {
+                        $ok = false;
+                        _upgrade_note('failed to mark the repeat visits recorded before 1.9.82 for their backfill');
+                    }
+                    break;
+                }
+            }
+        }
+
         // The clicks re-clicked before 1.9.79 (Prosper202\Click\ReClickBackfill),
         // the same way: the marker here, the walk from the cron.
         if ($ok) {
@@ -2322,6 +2354,9 @@ class UPGRADE
                 }
                 if ($laddered) {
                     $laddered = \Prosper202\Conversion\Ledger\IngestionTime::repair(DB::getInstance()->getConnection());
+                }
+                if ($laddered) {
+                    $laddered = \Prosper202\Attribution\RollupCurrencySchema::repair(DB::getInstance()->getConnection());
                 }
                 if ($laddered) {
                     $laddered = \Prosper202\PaymentNotification\ProviderReceiptSchema::repair(DB::getInstance()->getConnection());
@@ -6427,6 +6462,8 @@ class UPGRADE
         if ($prosper202_version == '1.9.81') {
             $dropped_ok = _upgrade_drop_revcontent_credentials();
             $partitions_ok = _upgrade_edge_partitions();
+            // Before the tables below, which would number it from 1.
+            $outbox_ok = \Prosper202\Delivery\OutboxSchema::repair(DB::getInstance()->getConnection());
             // Reconcile all 1.9.82 tables before advancing the stored version.
             // Everything here is safe to repeat, as in the 1.9.81 step.
             $step_ok = _upgrade_measurement_tables([
@@ -6451,6 +6488,11 @@ class UPGRADE
                 // The hosting survey's answer, not answered on an upgraded install (Prosper202\HostSurvey).
                 \Prosper202\Database\Tables\SecretTables::hostSurvey(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
+                // Where the outcomes of a repeat visit count in the real-only
+                // reports, and the cron job's walk over the ones already there.
+                \Prosper202\Database\Tables\ClickTables::repeatVisitOutcomes(),
+                \Prosper202\Database\Tables\ClickTables::repeatVisitSuperseded(),
+                \Prosper202\Database\Tables\ClickTables::repeatVisitBackfill(),
                 // What each account's tracking checks found.
                 \Prosper202\Database\Tables\MiscTables::setupChecks(),
                 // What each API key read, wrote and proposed, by area.
@@ -6475,11 +6517,23 @@ class UPGRADE
                 \Prosper202\Database\Tables\EdgeTables::edgeConfigChanges(),
                 // late_from: the clicks an edge sent late, for fraud scoring.
                 \Prosper202\Database\Tables\UserTables::ipqsProgress(),
+                // The report rollup's sum for each currency; its place in the
+                // key is RollupCurrencySchema::repair()'s, after the ladder.
+                \Prosper202\Database\Tables\AttributionTables::attributionRollup(),
+                \Prosper202\Database\Tables\AttributionTables::attributionRollupState(),
+                // Its user_currency key, with 202_revenue_events' above, tells an
+                // account with one currency from one with more (LtvCurrencies).
+                \Prosper202\Database\Tables\LtvTables::subscriptions(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
                 // device_name, on the keys apps sign in for (AppSignIn).
                 \Prosper202\Database\Tables\UserTables::apiKeys(),
-            ]) && $dropped_ok && $partitions_ok;
+                // The delivery queue, how its receivers answer, and the indexes the older queues are read by.
+                \Prosper202\Database\Tables\MiscTables::outbox(),
+                \Prosper202\Database\Tables\MiscTables::deliveryReceivers(),
+                \Prosper202\Database\Tables\ConversionTables::destinationDeliveries(),
+                \Prosper202\Database\Tables\ConversionTables::notificationPending(),
+            ]) && $dropped_ok && $partitions_ok && $outbox_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82' WHERE version='1.9.81'") !== false) {
                     $prosper202_version = '1.9.82';

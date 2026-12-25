@@ -261,6 +261,8 @@ var searchKnownMisses = map[string]string{
 	"agent-limits-001-a-shorter-look-back-leaves-the-switch-off":        "\"emergency stop\" and \"the past day\" name neither the kill switch nor its hours; report hour-by-day first",
 	"agent-limits-002-the-kill-switch-pauses-and-never-deletes":         "names no kill switch, and \"something is off\" and \"right now\" read as attention list's; that comes first",
 	"setup-code-006-a-tracking-test-that-leaves-the-reports-alone":      "\"try a click and a sale\" and \"fake\" name no check, and \"ads\", \"click\" and \"reports\" name other commands; \"test my tracking\" finds setup check first",
+	"deliveries-001-has-the-webhook-been-sent":                          "a host name, a payment and \"not heard about it\" crowd out \"sent it out\"; ltv webhooks create first",
+	"integrations-001-which-connection-is-broken":                       "list what works and test one: two tasks; integration list first, integration test postbacks second or later",
 }
 
 // The agent-eval asks are what an agent is actually asked, each with the

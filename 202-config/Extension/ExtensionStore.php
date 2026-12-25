@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Prosper202\Extension;
 
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\Outbox;
+use Prosper202\Delivery\ReceiverTurns;
+use Prosper202\Ltv\OldWebhookQueue;
 use Prosper202\Webhooks\StandardWebhook;
 
 /**
@@ -293,13 +296,9 @@ final class ExtensionStore
         $this->conn->bind($stmt, 'ii', [$installationId, $userId]);
         $this->conn->executeUpdate($stmt);
 
-        $stmt = $this->conn->prepareWrite(
-            'DELETE d FROM 202_ltv_webhook_deliveries d
-             INNER JOIN 202_ltv_webhooks w ON w.webhook_id = d.webhook_id AND w.user_id = d.user_id
-             WHERE w.extension_id = ? AND w.user_id = ? AND d.user_id = ?'
-        );
-        $this->conn->bind($stmt, 'iii', [$installationId, $userId, $userId]);
-        $this->conn->executeUpdate($stmt);
+        $stmt = $this->conn->prepareWrite('SELECT webhook_id FROM 202_ltv_webhooks WHERE extension_id = ? AND user_id = ? FOR UPDATE');
+        $this->conn->bind($stmt, 'ii', [$installationId, $userId]);
+        $webhooks = array_map('intval', array_column($this->conn->fetchAll($stmt), 'webhook_id'));
 
         $stmt = $this->conn->prepareWrite('DELETE FROM 202_ltv_webhooks WHERE extension_id = ? AND user_id = ?');
         $this->conn->bind($stmt, 'ii', [$installationId, $userId]);
@@ -308,6 +307,13 @@ final class ExtensionStore
         $stmt = $this->conn->prepareWrite('UPDATE 202_extensions SET webhook_id = NULL WHERE installation_id = ? AND user_id = ?');
         $this->conn->bind($stmt, 'ii', [$installationId, $userId]);
         $this->conn->executeUpdate($stmt);
+
+        // The old queue first: what the dispatcher moves from it meanwhile is then in the new one.
+        foreach ($webhooks as $webhookId) {
+            ReceiverTurns::forget($this->conn, Outbox::WEBHOOK, $userId, $webhookId);
+            (new OldWebhookQueue($this->conn))->deleteOf($userId, $webhookId);
+            (new Outbox($this->conn))->deleteOf($userId, Outbox::WEBHOOK, $webhookId);
+        }
     }
 
     public function delete(int $userId, int $installationId): void

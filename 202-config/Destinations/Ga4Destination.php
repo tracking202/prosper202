@@ -179,7 +179,7 @@ final class Ga4Destination implements CorrectingDestination
             return new SendResult(false, false, null, 'not sent: the conversion is more than 72 hours old, which GA4 no longer takes', $summary);
         }
 
-        return $this->post($settings, $secret, $body, $test, $facts->beforeTransport, $summary);
+        return $this->post($settings, $secret, $body, $test, $facts->beforeTransport, $summary, $now);
     }
 
     public function correctionStyle(): string
@@ -212,7 +212,7 @@ final class Ga4Destination implements CorrectingDestination
         $refund = $body['events'][0]['params'];
         $summary['ga4_refund'] = ['units' => self::eventValueUnits($correction->refund, $correction->currency), 'currency' => $refund['currency']];
 
-        return $this->post($settings, (string) ($credentials['api_secret'] ?? ''), $body, false, $correction->beforeTransport, $summary, refund: true);
+        return $this->post($settings, (string) ($credentials['api_secret'] ?? ''), $body, false, $correction->beforeTransport, $summary, $now, refund: true);
     }
 
     /**
@@ -252,7 +252,7 @@ final class Ga4Destination implements CorrectingDestination
      * @param array<string, mixed> $body
      * @param array<string, mixed> $summary
      */
-    private function post(array $settings, string $secret, array $body, bool $test, ?\Closure $beforeTransport, array $summary, bool $refund = false): SendResult
+    private function post(array $settings, string $secret, array $body, bool $test, ?\Closure $beforeTransport, array $summary, int $now, bool $refund = false): SendResult
     {
         $json = json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
         $url = 'https://' . self::HOST . ($test ? '/debug/mp/collect' : '/mp/collect')
@@ -292,14 +292,14 @@ final class Ga4Destination implements CorrectingDestination
         if ($status < 200 || $status >= 300) {
             $snippet = trim(mb_substr((string) preg_replace('/\s+/', ' ', $sent['body']), 0, 200));
 
-            return new SendResult(
+            return (new SendResult(
                 false,
                 !$refund && ($status >= 500 || $status === 408 || $status === 429),
                 $status,
                 $redact('GA4 answered ' . $status . ($snippet !== '' ? ': ' . $snippet : '')),
                 $summary,
                 handedOff: $handedOff,
-            );
+            ))->askedToWait($sent['retry_after'], $now);
         }
         if (!$test) {
             return new SendResult(true, false, $status, self::leftOutText($summary['left_out'] ?? []), $summary, handedOff: $handedOff);

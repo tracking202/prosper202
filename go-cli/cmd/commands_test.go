@@ -173,7 +173,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised when 1.9.82's app sign-in, backups and split winners merged on top, bringing it to 47,035.
 // Raised when 1.9.82's edge and partition commands merged on top, bringing it to 47,350.
 // Raised for two-factor sign-in, a page with no command, bringing it to 47,509.
-const briefCatalogBudget = 47600
+// Raised when 1.9.82's delivery and integration commands merged on top, bringing it to 47,881.
+const briefCatalogBudget = 47950
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

@@ -279,6 +279,22 @@ final class ClickBankAdapter implements
         ];
     }
 
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest
+    {
+        [$notification, $iv] = ClickBankCipher::encrypt([
+            'transactionType' => 'SALE',
+            'receipt' => 'P202TEST' . $now,
+            'totalAccountAmount' => 1.00,
+            'transactionTime' => gmdate('Y-m-d\TH:i:s\Z', $now),
+            'trackingCodes' => [(string) $clickId],
+        ], $secret);
+
+        return new InboundRequest('POST', 'application/json', [], body: json_encode(
+            ['notification' => base64_encode($notification), 'iv' => base64_encode($iv)],
+            JSON_THROW_ON_ERROR
+        ));
+    }
+
     public function ignoredNote(InboundRequest $request): string
     {
         if ($request !== $this->decrypted) {

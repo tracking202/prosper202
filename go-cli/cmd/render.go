@@ -159,8 +159,10 @@ func emptyAnswerError() *CLIError {
 // not all in one currency: the server lists, as `other_currencies`, the
 // revenue of the period that its ledger recorded in another currency than
 // the account's (`currency`), and since 1.9.82 the answer's totals leave it
-// out. "" for any other answer, and for one whose only sales in another
-// currency were refunded in full. Under --json the list itself is there.
+// out. The attribution breakdown lists its own in its totals
+// (creditsInOthersNote). "" for any other answer, and for one whose only
+// sales in another currency were refunded in full. Under --json the list
+// itself is there.
 func otherCurrenciesNote(data []byte) string {
 	var answer struct {
 		Currency string `json:"currency"`
@@ -173,7 +175,7 @@ func otherCurrenciesNote(data []byte) string {
 	}
 	var whole map[string]interface{}
 	if json.Unmarshal(data, &answer) != nil || json.Unmarshal(data, &whole) != nil || !hasOtherMoney(whole[summaryOtherCurrenciesField]) {
-		return ""
+		return creditsInOthersNote(data)
 	}
 	account := answer.Currency
 	if account == "" {
@@ -197,5 +199,56 @@ func otherCurrenciesNote(data []byte) string {
 		}
 	}
 	return fmt.Sprintf("not all revenue in this period is in %s. The account also recorded %s. Nothing converts them: a 1.9.82 server leaves them out of the figures, lists a row's own in its other_currencies and leaves its net, epc and roi empty (an older server adds them as recorded). `p202 conversion list` shows each conversion's own currency.",
+		account, strings.Join(parts, ", "))
+}
+
+// creditsInOthersNote is otherCurrenciesNote's for an attribution breakdown:
+// its totals hold the credited revenue of each other currency, exact
+// decimals as strings.
+func creditsInOthersNote(data []byte) string {
+	type credited struct {
+		Currency    *string `json:"currency"`
+		Conversions string  `json:"attributed_conversions"`
+		Revenue     string  `json:"attributed_revenue"`
+	}
+	var answer struct {
+		Totals struct {
+			Currency string     `json:"currency"`
+			Others   []credited `json:"other_currencies"`
+			Compared []credited `json:"compare_other_currencies"`
+		} `json:"totals"`
+	}
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return ""
+	}
+	// A sale refunded in full is listed at 0: its row's ROI is known.
+	withMoney := func(list []credited) (out []credited) {
+		for _, o := range list {
+			if strings.Trim(o.Revenue, "-0.") != "" {
+				out = append(out, o)
+			}
+		}
+		return out
+	}
+	others := withMoney(answer.Totals.Others)
+	if len(others) == 0 {
+		others = withMoney(answer.Totals.Compared)
+	}
+	if len(others) == 0 {
+		return ""
+	}
+	account := answer.Totals.Currency
+	if account == "" {
+		account = "the account's currency"
+	}
+	parts := make([]string, 0, len(others))
+	for _, o := range others {
+		what := output.TrimDecimal(o.Revenue) + " with no currency recorded"
+		if o.Currency != nil && *o.Currency != "" {
+			what = *o.Currency + " " + output.TrimDecimal(o.Revenue)
+		}
+		parts = append(parts, fmt.Sprintf("%s (%s conversions)", what, output.TrimDecimal(o.Conversions)))
+	}
+	return fmt.Sprintf("not all credited revenue is in %s. The models also credited %s. Nothing converts them: attributed_revenue leaves them out, a row lists its own in its other_currencies, and its roi is empty. `p202 conversion list` shows each conversion's own currency.",
 		account, strings.Join(parts, ", "))
 }

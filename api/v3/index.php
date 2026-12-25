@@ -1468,6 +1468,43 @@ try {
             },
         ]);
 
+        // ── Deliveries: what was sent out, on every channel (Setup › Outbound Log) ──
+        // A role is answered the channels whose pages it may open, and
+        // refused one it may not (DeliveriesController).
+        $router->group('/deliveries', function (Router $r) use ($db, $auth, $actorUserId, $queryParams, $payload) {
+            $log = static fn (): \Api\V3\Controllers\DeliveriesController => new \Api\V3\Controllers\DeliveriesController(
+                $db,
+                $actorUserId,
+                \Api\V3\Controllers\DeliveriesController::channelsFor(static fn (string $p): bool => $auth->hasPermission($db, $p))
+            );
+            $r->get('', fn() => $log()->list($queryParams));
+            $r->post('/{channel}/{id}/replay', fn($ctx) => $log()->replay((string) $ctx['channel'], PathId::of($ctx), $payload));
+        }, [static function () use ($auth, $db): void {
+            if (\Api\V3\Controllers\DeliveriesController::channelsFor(static fn (string $p): bool => $auth->hasPermission($db, $p)) === []) {
+                $auth->requirePermission($db, 'access_to_api_integrations');
+            }
+        }]);
+
+        // ── Integrations: everything the account is connected to ───────────
+        // A role is answered the connections whose own pages it may open
+        // (Connections). A test that is another endpoint's asks what that
+        // endpoint asks (IntegrationsController::test()).
+        $router->group('/integrations', function (Router $r) use ($db, $auth, $actorUserId, $payload) {
+            $cls = static fn (): \Api\V3\Controllers\IntegrationsController => new \Api\V3\Controllers\IntegrationsController(
+                $db,
+                $actorUserId,
+                static fn (string $p): bool => $auth->hasPermission($db, $p),
+                $auth->requireScope(...)
+            );
+            $r->get('', fn() => $cls()->list());
+            $r->get('/{key}', fn($ctx) => $cls()->get((string) $ctx['key'], $_SERVER));
+            $r->post('/{key}/test', fn($ctx) => $cls()->test((string) $ctx['key'], $payload));
+        }, [static function () use ($auth, $db): void {
+            if (!$auth->hasPermission($db, 'access_to_setup_section')) {
+                $auth->requirePermission($db, 'access_to_api_integrations');
+            }
+        }]);
+
         // ── Destinations: the ad platforms conversions are sent to ───────
         // Setup's, like the traffic sources; the delivery log carries
         // conversion values, so it asks for campaign data too.
@@ -2550,6 +2587,8 @@ try {
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',
                 'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/campaigns|/google-ads/pick|/google-ads/geo-bids]',
+                'deliveries'    => '/deliveries[/{channel}/{id}/replay]',
+                'integrations'  => '/integrations[/{key}][/test]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',

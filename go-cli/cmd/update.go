@@ -319,7 +319,7 @@ func runClickUpdateCPC(cmd *cobra.Command, _ []string) error {
 	data, err = c.PostUpdate("clicks/cpc", nil, body)
 	if err != nil {
 		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == 409 {
+		if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "The clicks in this selection changed between the check and the update, so nothing was written. Run the same command again: it counts them again and asks again.")
 		}
 		return updateRequestError(err, "The update is one transaction: either every counted click has the new CPC or none does. Check with `p202 click update-cpc ... --dry-run`, then run it again; setting the same CPC again changes nothing more.")

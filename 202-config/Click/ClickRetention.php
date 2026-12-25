@@ -102,6 +102,8 @@ final class ClickRetention
         '202_identity_observations',
         '202_clicks_visitor',
         '202_clicks_filter_reason',
+        '202_repeat_visit_outcomes',
+        '202_repeat_visit_superseded',
         '202_purlink_exit_order',
         '202_purlink_pixel_fires',
         '202_clicks_publisher',
@@ -135,6 +137,8 @@ final class ClickRetention
         '202_attribution_backfill' => 'next_click_id and through_click_id are the ledger backfill\'s cursor, not a click\'s row',
         '202_postback_queue' => 'postbacks waiting to be recorded, pruned on their own ages; one whose click is gone fails and is shown',
         '202_reclick_backfill' => 'next_click_id and through_click_id are the re-click backfill\'s cursor,'
+            . ' not a click\'s row',
+        '202_repeat_visit_backfill' => 'next_click_id and through_click_id are the repeat visits\' backfill\'s cursor,'
             . ' not a click\'s row',
         '202_ipqs_progress' => 'cursor_click_id is IPQualityScore scoring\'s cursor, not a click\'s row',
         '202_identity_merges' => 'a merge of two visitors, with the click that proved it: the visitors stay merged, and the row goes with its account',
@@ -391,35 +395,39 @@ final class ClickRetention
         }
 
         $accounts = RollupDirty::accountsOf($this->conn, $ids);
-
-        return $this->conn->transaction(function () use ($ids, $accounts, $keepingReceipts): array {
+        $deleted = $this->conn->transaction(function () use ($ids, $accounts, $keepingReceipts): array {
             RollupDirty::holdAccounts($this->conn, $accounts);
 
             return $this->deleteClicksInTransaction($ids, $keepingReceipts);
         });
+        self::refreshLeftBehind($this->conn, $deleted['left']);
+
+        return $deleted['rows'];
     }
 
     /**
      * deleteClicks() in the caller's transaction, which holds the clicks'
      * accounts (RollupDirty::holdAccounts()): ClickDeletion deletes a
      * click with its conversions and goal rows, all under the click's lock.
+     * The caller passes `left` to refreshLeftBehind() once it has committed.
      * An edge may send a click deleted by name again, and no cutoff says it
      * was deleted: $keepingReceipts leaves its receipt (EdgeLedger).
      *
      * @param list<int> $clickIds
-     * @return array<string, int> rows deleted per table
+     * @return array{rows: array<string, int>, left: list<int>} rows deleted per table, and RepeatVisitOutcomes::leftBehindBy()
      */
     public function deleteClicksInTransaction(array $clickIds, bool $keepingReceipts = false): array
     {
         $ids = array_values(array_unique(array_map('intval', $clickIds)));
         if ($ids === []) {
-            return [];
+            return ['rows' => [], 'left' => []];
         }
         $in = implode(',', array_fill(0, count($ids), '?'));
         $types = str_repeat('i', count($ids));
 
         return $this->conn->joinTransaction(function () use ($ids, $in, $types, $keepingReceipts): array {
             $this->preserveLegacyPurchaseStanding($ids, $in, $types);
+            $left = RepeatVisitOutcomes::leftBehindBy($this->conn, $ids);
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
@@ -434,8 +442,21 @@ final class ClickRetention
                 $rows[$table] = $this->conn->executeUpdate($stmt);
             }
 
-            return $rows;
+            return ['rows' => $rows, 'left' => $left];
         });
+    }
+
+    /**
+     * Work out again where the outcomes of these clicks count. It takes its
+     * own transactions, so the deletion's has committed.
+     *
+     * @param list<int> $left
+     */
+    public static function refreshLeftBehind(Connection $conn, array $left): void
+    {
+        foreach ($left as $clickId) {
+            RepeatVisitOutcomes::refreshOrQueue($conn, $clickId, 'click deletion');
+        }
     }
 
     /**

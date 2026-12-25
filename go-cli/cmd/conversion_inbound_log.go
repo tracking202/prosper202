@@ -174,7 +174,7 @@ var conversionInboundLogRecordCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if asAPIError(err, &apiErr) {
-				switch apiErr.Status {
+				switch refusalStatus(apiErr) {
 				case 422:
 					return withHint(err, "%s", "This request cannot be recorded from the log; the message says why. `p202 conversion inbound-log --outcome refused` shows can_record for the ones that can; for the rest, ask the sender to send it again or use `p202 conversion create`.")
 				case 404:

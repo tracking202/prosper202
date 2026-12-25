@@ -66,6 +66,22 @@ final class InsertReportingFakeMysqliConnection extends \mysqli
         return true;
     }
 
+    #[\ReturnTypeWillChange]
+    public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): \mysqli_result|bool
+    {
+        return str_starts_with($query, 'ROLLBACK TO SAVEPOINT ') || parent::query($query, $result_mode);
+    }
+
+    public function savepoint(string $name): bool
+    {
+        return true;
+    }
+
+    public function release_savepoint(string $name): bool
+    {
+        return true;
+    }
+
     public function commit(int $flags = 0, ?string $name = null): bool
     {
         $this->commitCalled = true;

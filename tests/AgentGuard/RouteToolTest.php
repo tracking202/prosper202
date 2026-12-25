@@ -27,6 +27,30 @@ final class RouteToolTest extends TestCase
         self::assertSame(Policy::SETUP_TOOL, RouteTool::of('put', '/ppc-networks/3', 'ppc-networks', $policy)['tool']);
     }
 
+    /** A check names a tool and no route: for a name only one kind of route carries, it is judged as that route's write is. */
+    public function testAToolOnlyTheseRoutesCarryIsJudgedAsItsRouteIs(): void
+    {
+        $policy = Policy::starting('USD');
+        $named = [];
+        foreach (['campaigns', 'ad-groups', 'ads'] as $level) {
+            foreach (['pause', 'activate', 'template', 'event-settings'] as $action) {
+                $path = "/ad-connections/7/$level/x_1/$action";
+                $tool = RouteTool::of('POST', $path, 'ad-connections', $policy)['tool'];
+                self::assertSame(RouteTool::pauses('POST', $path), RouteTool::namedToolPauses($tool), $tool);
+                $named[$tool] = true;
+            }
+        }
+        $bids = '/destinations/3/google-ads/geo-bids';
+        $tool = RouteTool::of('POST', $bids, 'destinations', $policy)['tool'];
+        self::assertSame([RouteTool::GOOGLE_ADS_GEO_BIDS, false, false], [$tool, RouteTool::pauses('POST', $bids), RouteTool::namedToolPauses($tool)]);
+        self::assertEqualsCanonicalizing([...Policy::PAUSE_TOOLS, ...Policy::ENABLE_TOOLS, Policy::TEMPLATE_TOOL, Policy::EVENT_SETTINGS_TOOL], array_keys($named));
+
+        // A name an area's writes share, or one of a tool elsewhere, does not say what its call does.
+        foreach (['maxx.write', 'ltv.write', Policy::SETUP_TOOL, Policy::DELETE_TOOL, 'google_ads.search', 'pause'] as $other) {
+            self::assertNull(RouteTool::namedToolPauses($other), $other);
+        }
+    }
+
     public function testAnIdOfAnyLengthNamesTheAdObject(): void
     {
         $named = RouteTool::of('POST', '/ad-connections/12345678901/campaigns/c/activate', 'ad-connections', Policy::starting('USD'));

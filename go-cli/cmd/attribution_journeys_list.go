@@ -36,7 +36,7 @@ keeps the conversions with a click from it anywhere in the journey, not only the
 source_touches is how many of the journey's clicks were its, and source_converted says whether the
 converting click was.
 
-amount is what the conversion counts for, net of its reversals. Read one journey's clicks and each
+amount is what the conversion counts for, net of its reversals, in the row's currency. Read one journey's clicks and each
 model's credit with ` + "`p202 attribution journey <conv_id>`" + `.
 
 Without a range it reads the last 30 days; --period alltime reads them all.`,

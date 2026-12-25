@@ -685,7 +685,7 @@ var ltvCompanyCmd = &cobra.Command{
 // ltvCompanyConflict names the next step for a duplicate name or domain.
 func ltvCompanyConflict(err error) error {
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == 409 {
+	if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 		return withHint(err, "The message names the company that has it: change that one with `p202 ltv company update <id>`, or combine the two with `p202 ltv company merge <id> --from <other id>`.")
 	}
 	return ltvNotFound(err, ltvCompanyListHint)
@@ -813,7 +813,7 @@ var ltvCompanyDeleteCmd = &cobra.Command{
 				var apiErr *api.APIError
 				// 409 now (a refusal by what the company holds, not by a
 				// field sent); servers before answered 422.
-				if errors.As(err, &apiErr) && (apiErr.Status == 409 || apiErr.Status == 422) &&
+				if errors.As(err, &apiErr) && (refusalStatus(apiErr) == 409 || apiErr.Status == 422) &&
 					strings.Contains(apiErr.Message, "attached customer") {
 					return withHint(err, "Move its customers with `p202 ltv company merge <target-company-id> --from <this id>`, which also deletes it.")
 				}
@@ -1238,7 +1238,7 @@ var ltvProductUpdateCmd = &cobra.Command{
 // that order line items name.
 func ltvProductDeleteRefused(err error) error {
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == 409 {
+	if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 		if strings.Contains(apiErr.Message, "cannot be deleted") {
 			return withHint(err, "A product sold on an order stays in the catalog (its line items name it). Rename it with `p202 ltv product update <id> --name ...` instead.")
 		}

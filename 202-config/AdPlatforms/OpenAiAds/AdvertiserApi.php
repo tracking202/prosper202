@@ -187,16 +187,7 @@ final class AdvertiserApi
      */
     public static function retryAfterSeconds(?string $header, float $now): ?int
     {
-        $header = trim((string) $header);
-        if (preg_match('/^[0-9]{1,10}$/D', $header) === 1) {
-            return (int) $header;
-        }
-        $date = \DateTimeImmutable::createFromFormat('!D, d M Y H:i:s \G\M\T', $header, new \DateTimeZone('UTC'));
-        if ($date === false || $date->format('D, d M Y H:i:s \G\M\T') !== $header) {
-            return null;
-        }
-
-        return max(0, $date->getTimestamp() - (int) floor($now));
+        return \Prosper202\Http\RetryAfter::seconds($header, $now);
     }
 
     /** OpenAI's own words from an error body, cut short; '' when it has none. */

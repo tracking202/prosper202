@@ -131,7 +131,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Raised to 145,300 for report_refused_sales, bringing it to 145,245.
 	// Raised to 152,050 when 1.9.82's last tools merged on top, bringing it to 151,988.
 	// Raised to 154,550 when its winner tools and visitors' text merged on top, bringing it to 154,475.
-	const budget = 154550
+	// Raised to 158,100 when its delivery and integration tools merged on top, bringing it to 158,022.
+	const budget = 158100
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -449,6 +450,8 @@ var mcpAnswerKeyRef = regexp.MustCompile(`\b([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*
 // from as it is (the destination commands render the API's answer).
 var mcpDeferredAnswerSources = map[string][]string{
 	"destination":             {"DestinationsController.php"},
+	"delivery":                {"DeliveriesController.php"},
+	"integration":             {"IntegrationsController.php"},
 	"ad-connection":           {"AdConnectionsController.php"},
 	"ad-campaign":             {"AdCampaignsController.php"},
 	"spend":                   {"SpendLedgerController.php"},
@@ -564,7 +567,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		return out
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_send_to_winner,rotator_send_to_winner,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
-		"destination_deliveries,destination_test,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,ad_campaign_list,ad_campaign_pause,"+
+		"destination_deliveries,delivery_list,delivery_replay,integration_list,integration_get,integration_test,destination_test,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,ad_campaign_list,ad_campaign_pause,"+
 		"ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,ppc_account_pixel_create,"+
 		"ppc_account_pixel_update,ppc_account_pixel_delete,campaign_setup,campaign_templates,report_bids,campaign_economics_get,campaign_economics_set,calc,maxx_site_list,"+
 		"maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,"+
@@ -580,7 +583,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		t.Errorf("--deferred lists %s", got)
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
-		"destination_deliveries,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,"+
+		"destination_deliveries,delivery_list,integration_list,integration_get,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,"+
 		"ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,campaign_templates,report_bids,campaign_economics_get,calc,maxx_site_list,maxx_site_seen,maxx_experiment_list,"+
 		"maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,"+
 		"maxx_experiment_live,attention_list,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,"+
@@ -591,7 +594,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_send_to_winner,rotator_send_to_winner,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
-		"destination_deliveries,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,"+
+		"destination_deliveries,delivery_list,integration_list,integration_get,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,"+
 		"ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,"+
 		"ppc_account_pixel_delete,campaign_setup,campaign_templates,report_bids,campaign_economics_get,calc,maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,"+
 		"maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,"+
@@ -619,7 +622,9 @@ func TestMCPDeferredToolsSayWhenTheyReachOut(t *testing.T) {
 	for _, tool := range tools {
 		// The test fire, the connection check and every campaign tool make the install call OpenAI.
 		// Maxx tools and offer test preview/publish call the paired Maxx service.
-		want := tool.Name == "destination_test" || tool.Name == "ad_connection_check" || strings.HasPrefix(tool.Name, "ad_campaign_") ||
+		// A delivery sent again goes to the webhook, traffic source or platform it was for.
+		// A connection's test may send to the address it is for.
+		want := tool.Name == "destination_test" || tool.Name == "delivery_replay" || tool.Name == "integration_test" || tool.Name == "ad_connection_check" || strings.HasPrefix(tool.Name, "ad_campaign_") ||
 			strings.HasPrefix(tool.Name, "maxx_") || tool.Name == "offer_test_preview" || tool.Name == "offer_test_publish"
 		if tool.Annotations.OpenWorldHint != want {
 			t.Errorf("%s openWorldHint %v, want %v", tool.Name, tool.Annotations.OpenWorldHint, want)

@@ -44,7 +44,7 @@ final class AccountRetentionIntegrationTest extends TestCase
         foreach (
             ['202_clicks', '202_clicks_advance', '202_clicks_spy', '202_clicks_record', '202_clicks_site', '202_clicks_tracking', '202_dataengine',
             '202_click_latest_visits', '202_conversion_logs', '202_identity_visitors', '202_identity_signals', '202_identity_observations',
-            '202_identity_merges', '202_clicks_visitor', '202_ip_retention', '202_ltv_webhook_deliveries', '202_goal_outcomes', '202_goal_events',
+            '202_identity_merges', '202_clicks_visitor', '202_ip_retention', '202_outbox', '202_ltv_webhook_deliveries', '202_goal_outcomes', '202_goal_events',
             '202_goal_subjects', '202_attribution_pending', '202_ledger_records', '202_users_pref'] as $table
         ) {
             self::q("TRUNCATE TABLE $table");
@@ -269,10 +269,17 @@ final class AccountRetentionIntegrationTest extends TestCase
         ) {
             self::q("INSERT INTO 202_ltv_webhook_deliveries SET webhook_id = 1, user_id = $user, event_name = 'e', payload = '{}',"
                 . " status = '$status', created_at = $at, updated_at = $at");
+            self::q("INSERT INTO 202_outbox SET channel = 'webhook', endpoint_id = 1, user_id = $user, event_name = 'e', message_id = 'm-$user-$status-$at', payload = '{}',"
+                . " status = '$status', next_attempt_at = $at, created_at = $at, updated_at = $at");
         }
+        self::q("INSERT INTO 202_outbox SET channel = 'slack', endpoint_id = 1, user_id = " . self::USER . ", event_name = 'notice', message_id = 'm', payload = '',"
+            . " status = 'delivered', next_attempt_at = $old, created_at = $old, updated_at = $old");
         self::set(self::USER, Windows::WEBHOOKS, 30);
-        self::assertSame(2, self::sweep()['done'][Windows::WEBHOOKS]);
-        self::assertSame(['pending', 'delivered', 'delivered'], self::column('SELECT status FROM 202_ltv_webhook_deliveries ORDER BY delivery_id'));
+        self::assertSame(4, self::sweep()['done'][Windows::WEBHOOKS]);
+        $left = ['pending', 'delivered', 'delivered'];
+        self::assertSame($left, self::column('SELECT status FROM 202_ltv_webhook_deliveries ORDER BY delivery_id'));
+        self::assertSame($left, self::column("SELECT status FROM 202_outbox WHERE channel = 'webhook' ORDER BY delivery_id"));
+        self::assertSame(['1'], self::column("SELECT COUNT(*) FROM 202_outbox WHERE channel = 'slack'"), 'a notice has its own 30 days');
     }
 
     public function testAWindowThatIsNotOneDeletesNothingAndTheRestGoOn(): void

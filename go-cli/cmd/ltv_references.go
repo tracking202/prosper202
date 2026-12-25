@@ -143,7 +143,7 @@ func ltvReferencesFillRun(cmd *cobra.Command, args []string) error {
 // ltvReferenceRefused points a 409 at the event as it stands now.
 func ltvReferenceRefused(err error, id string) error {
 	var apiErr *api.APIError
-	if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+	if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 		return withHint(err, "Nothing was written. Read the event again with `p202 ltv references show %s`; do not repeat the same request.", id)
 	}
 	return err

@@ -635,8 +635,7 @@ class LtvController
         PayloadKeys::refuse(LtvBody::crm($payload)
             + LtvBody::identity($payload)
             + PayloadKeys::listErrors($payload, 'aliases', LtvBody::ALIAS_KEYS, 'an alias', LtvBody::alias(...)));
-        $customerId = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload));
-        $this->enqueueEvent('customer.updated', ['customer_id' => $customerId]);
+        $customerId = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload, $this->customerUpdated(...)));
 
         return $this->customerDetail($customerId);
     }
@@ -656,8 +655,7 @@ class LtvController
         $payload['customer_id'] = $customerId;
         unset($payload['customer_ref'], $payload['customer_ref_type']);
 
-        $resolved = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload));
-        $this->enqueueEvent('customer.updated', ['customer_id' => $resolved]);
+        $resolved = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload, $this->customerUpdated(...)));
 
         return $this->customerDetail($resolved);
     }
@@ -674,9 +672,13 @@ class LtvController
         }
 
         $this->wrap(function () use ($sourceId, $targetId): void {
-            $this->crm->merge($this->userId, $sourceId, $targetId);
+            $this->crm->merge(
+                $this->userId,
+                $sourceId,
+                $targetId,
+                fn () => $this->customerUpdated($targetId, ['merged_from' => $sourceId])
+            );
         });
-        $this->enqueueEvent('customer.updated', ['customer_id' => $targetId, 'merged_from' => $sourceId]);
 
         return $this->customerDetail($targetId);
     }
@@ -685,9 +687,8 @@ class LtvController
     {
         $this->requireCustomer($customerId);
         $this->wrap(function () use ($customerId): void {
-            $this->crm->erase($this->userId, $customerId);
+            $this->crm->erase($this->userId, $customerId, fn () => $this->customerUpdated($customerId, ['erased' => true]));
         });
-        $this->enqueueEvent('customer.updated', ['customer_id' => $customerId, 'erased' => true]);
     }
 
     public function addAlias(int $customerId, array $payload): array
@@ -1011,6 +1012,13 @@ class LtvController
                         if ($items !== []) {
                             $this->customers->insertLineItems($this->userId, $event['eventId'], $items, $currency, $now, $amount);
                         }
+                        $this->webhooks->enqueueBeside($this->userId, 'revenue.recorded', [
+                            'event_id' => $event['eventId'],
+                            'customer_id' => $customerId,
+                            'event_type' => $eventType,
+                            'amount' => $amount,
+                            'currency' => $currency,
+                        ]);
                     } elseif ($idempotencyKey !== null) {
                         // Lost a concurrent race on the key: abort so the
                         // identity this request resolved rolls back with the
@@ -1040,16 +1048,6 @@ class LtvController
                 // not answered with the winner's event.
                 $this->refuseADifferentRequest((string) $idempotencyKey, $existing, $stated);
                 $result = ['eventId' => $existing['event_id'], 'inserted' => false, 'customerId' => $existing['customer_id']];
-            }
-
-            if ($result['inserted']) {
-                $this->enqueueEvent('revenue.recorded', [
-                    'event_id' => $result['eventId'],
-                    'customer_id' => $result['customerId'],
-                    'event_type' => $eventType,
-                    'amount' => $amount,
-                    'currency' => $currency,
-                ]);
             }
 
             return [
@@ -1127,8 +1125,9 @@ class LtvController
             + PayloadKeys::objectErrors($payload, 'customer_crm', LtvBody::crmKeys(), 'customer_crm', LtvBody::crm(...))
             + LtvBody::identity($payload)
         );
-        $result = $this->wrap(fn (): array => $this->subscriptions->upsert($this->userId, $payload));
-        $this->announceSubscription('upsert', $result);
+        $result = $this->wrap(
+            fn (): array => $this->subscriptions->upsert($this->userId, $payload, $this->subscriptionChanged('upsert'))
+        );
 
         // snake_case, the v3 convention; the camelCase keys are deprecated, removed in 1.9.85.
         return ['data' => [
@@ -1137,18 +1136,6 @@ class LtvController
             'subscriptionId' => $result['subscriptionId'],
             'customerId' => $result['customerId'],
         ]];
-    }
-
-    /** @param array{subscriptionId: int, customerId: int, status: string, previousStatus: ?string} $result */
-    private function announceSubscription(string $action, array $result): void
-    {
-        $this->enqueueEvent('subscription.changed', SubscriptionChange::body(
-            $result['subscriptionId'],
-            $result['customerId'],
-            $action,
-            $result['status'],
-            $result['previousStatus']
-        ));
     }
 
     public function subscriptionEvent(string $externalSubId, array $payload): array
@@ -1172,15 +1159,14 @@ class LtvController
         // subscription is a 404, anything else the server's failure. This
         // caught every RuntimeException as a 422 with no field.
         $result = $this->wrap(
-            fn (): array => $this->subscriptions->recordEvent($this->userId, $externalSubId, $eventType, $payload)
+            fn (): array => $this->subscriptions->recordEvent(
+                $this->userId,
+                $externalSubId,
+                $eventType,
+                $payload,
+                $this->subscriptionChanged($eventType)
+            )
         );
-
-        // Idempotent replays (duplicate renewal/refund keys, repeat cancels)
-        // change nothing — notifying downstream would duplicate side effects.
-        if (!empty($result['changed'])) {
-            $this->announceSubscription($eventType, $result);
-        }
-        unset($result['status'], $result['previousStatus']); // the webhook's, not this answer's
 
         return ['data' => $result];
     }
@@ -2426,19 +2412,19 @@ class LtvController
         }
     }
 
-    /**
-     * Queue a webhook event. Enqueue failures are logged, never fatal — a
-     * broken webhook must not fail the API write that triggered it.
-     *
-     * @param array<string, mixed> $payload
-     */
-    private function enqueueEvent(string $eventName, array $payload): void
+    /** @param array<string, mixed> $more Queued in the write's transaction. */
+    private function customerUpdated(int $customerId, array $more = []): void
     {
-        try {
-            $this->webhooks->enqueue($this->userId, $eventName, $payload);
-        } catch (\Throwable $e) {
-            error_log('ltv webhook enqueue failed (' . $eventName . '): ' . $e->getMessage());
-        }
+        $this->webhooks->enqueueBeside($this->userId, 'customer.updated', ['customer_id' => $customerId] + $more);
+    }
+
+    /** @return \Closure(int, int, string, ?string): void what announces the change in its transaction */
+    private function subscriptionChanged(string $action): \Closure
+    {
+        return function (int $subscriptionId, int $customerId, string $status, ?string $previousStatus) use ($action): void {
+            $this->webhooks->enqueueBeside($this->userId, 'subscription.changed',
+                SubscriptionChange::body($subscriptionId, $customerId, $action, $status, $previousStatus));
+        };
     }
 
     /**

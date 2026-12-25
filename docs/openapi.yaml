@@ -209,7 +209,7 @@ info:
     | `upstream_unavailable` | 502, 503 | A service this install had to ask (an ad platform) failed |
     | `sync_remote_failed` | 502 | Sync: the remote install did not answer usably |
     | `service_unavailable` | 503 | The API cannot serve requests right now |
-    | `upgrade_pending` | 503 | The database is behind the code: run the upgrade |
+    | `upgrade_pending` | 503 | The database is behind the code, or an earlier build of this version set it up: run the upgrade |
     | `install_paused` | 403 | The company that hosts this install has paused it; tracking goes on |
   contact:
     name: Prosper202
@@ -311,6 +311,10 @@ tags:
     description: Server-side sync between Prosper202 instances — plans, jobs, the change feed and the audit trail (admin, scopes `sync:read` / `sync:write`)
   - name: Destinations
     description: Ad platforms (GA4 first) the account's conversions are sent to from this server, a test fire, and each one's delivery log (scopes destinations:read / destinations:write; role permission access_to_setup_section)
+  - name: Deliveries
+    description: What was sent to webhooks, Slack, traffic sources and destinations, in one log, and sending a failed one again (scopes deliveries:read / deliveries:write)
+  - name: Integrations
+    description: Everything the account is connected to and how each connection is doing, and a test that records nothing (scopes integrations:read / integrations:write)
   - name: Ad Connections
     description: Ad platform accounts (ChatGPT Ads) reached through their own API with the operator's key, checked and set up from here (scopes ad-connections:read / ad-connections:write; role permission access_to_setup_section)
   - name: Maxx
@@ -647,7 +651,7 @@ paths:
       description: |
         The Administration page's tiles and its System and PHP limits panels:
         the code and database versions (`database_upgrade_needed` when they differ
-        or receipt storage requires repair through `202-config/upgrade.php`), PHP and MySQL
+        or an earlier build of this version set the database up; `202-config/upgrade.php` finishes it), PHP and MySQL
         versions, memcache (installed, and whether its server answers), the
         PHP limits, clicks recorded to date, database size, when the cron job
         last ran, the DataEngine's progress, the caller's keyword
@@ -680,7 +684,7 @@ paths:
                         description: The database's (202_version)
                       database_upgrade_needed:
                         type: boolean
-                        description: The schema version differs from the code version or provider payment receipt storage needs repair
+                        description: The schema version differs from the code version, or an earlier build of that version set the database up
                       php_version:
                         type: string
                       mysql_version:
@@ -2611,6 +2615,25 @@ paths:
                               type: string
                       pending_dirty_hours:
                         type: integer
+                      repeat_visit_backfill:
+                        type: object
+                        nullable: true
+                        description: >-
+                          How far the cron job has worked out where the outcomes
+                          of the repeat visits recorded before 1.9.82 count in
+                          `show=real` reports; null when there is nothing to
+                          work out or it is done. Until it reaches one, its
+                          outcomes are left out of those reports.
+                        properties:
+                          started_at:
+                            type: integer
+                            description: Unix time of the upgrade that started it
+                          worked_out_clicks:
+                            type: integer
+                            description: Repeat visits with a conversion worked out so far
+                          percent:
+                            type: integer
+                            description: Share of the click ids up to the newest filtered one at the upgrade walked so far
                       reclick_backfill:
                         type: object
                         nullable: true
@@ -4569,6 +4592,13 @@ paths:
         `ledger_state: pre_ledger`: its value is its own figure until its
         next conversion carries it in as a `legacy_baseline` row, and it
         matches by definition.
+
+        A `show=real` report counts the outcomes of a repeat visit
+        (`filter_reason: repeat_visit`) on the visitor's real click:
+        `outcomes_moved_to` and each row's `moved_to_click_id` name it, and
+        the real click lists the repeat visits in `outcomes_moved_from`.
+        `lead` and `click_payout` are the click's own, as `show=all` reports
+        them.
 
         Needs read scope on both `clicks` and `conversions`. Not paged: a
         click's rows are all returned.
@@ -14640,7 +14670,7 @@ paths:
         - name: offset
           in: query
           description: >-
-            Rows to skip in the report's order (attributed revenue, then key), to read past
+            Rows to skip in the report's order (attributed revenue in the account's currency, then key), to read past
             the first `limit` rows. A whole number written without leading zeros; an offset
             past the end returns `data: []`. Page while offset + rows < meta.groups.
           schema:
@@ -14690,7 +14720,7 @@ paths:
             minimum: 1
       responses:
         "200":
-          description: One row per dimension value, sorted by attributed revenue
+          description: One row per dimension value, sorted by attributed revenue in the account's currency
           content:
             application/json:
               schema:
@@ -15013,7 +15043,9 @@ paths:
         The file the runner wrote: key, name, clicks, cost,
         attributed_conversions, attributed_revenue, roi, assisted_conversions,
         and compare_attributed_conversions, compare_attributed_revenue,
-        compare_roi with a comparison model. Money and credit are exact
+        compare_roi with a comparison model, then currency. A row that earned
+        in another currency is followed by a line for it with key, name, that
+        currency and the revenue in it, the other cells empty. Money and credit are exact
         decimals; a text cell starting with =, +, - or @ is prefixed with an
         apostrophe so a spreadsheet does not run it.
       operationId: downloadAttributionExport
@@ -15034,8 +15066,12 @@ paths:
       - $ref: "#/components/parameters/resourceId"
     post:
       tags: [Attribution]
-      summary: Queue a failed export again
-      description: Resets its attempts; only a failed export can be retried (409 otherwise).
+      summary: Run a failed export again, or send its file again
+      description: >-
+        A `failed` export is queued with its attempts reset. A `completed` one
+        whose `webhook_delivery` is `failed` has the same file sent again under
+        the same `webhook-id`; it does not run again. Anything else is a 409,
+        and so is a file that is gone.
       operationId: retryAttributionExport
       responses:
         "200":
@@ -15050,7 +15086,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The export is not failed.
+          description: Neither the export nor its delivery failed, or its file is gone; the message says which.
 
   # ─── Ad Connections ──────────────────────────────────────────────────
 
@@ -17954,7 +17990,7 @@ paths:
       summary: A destination's delivery log
       description: |
         Newest first. `status` is `pending` (waiting, or backing off after
-        a failed attempt; 8 attempts in all, 1 minute doubling to 6 hours
+        a failed attempt; 21 attempts in all, 1 minute doubling to 6 hours
         apart), `sent`, `failed` (attempts ran out, the platform refused it,
         or the request was refused before it was sent), `withheld` (nothing
         was sent, for example because the click was guessed rather than named, the privacy
@@ -18005,6 +18041,228 @@ paths:
                           failed: {type: integer}
                           withheld: {type: integer}
                           cancelled: {type: integer}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  # ─── Deliveries ──────────────────────────────────────────────────────
+
+  /deliveries:
+    get:
+      tags: [Deliveries]
+      summary: What was sent out, on every channel
+      description: |
+        Newest first: LTV webhooks (`webhook`), postbacks to traffic sources
+        (`postback`), conversions sent to ad platforms (`destination`), Slack
+        notices (`slack`, kept 30 days) and attribution exports' files
+        (`export`). A failed delivery is tried again up to 21 times over about three days,
+        waiting from 1 minute to 6 hours between tries, or for as long as the
+        receiver's `Retry-After` asks (6 hours at most); a 410 ends it at
+        once. The answer holds the channels the key's role may see
+        (`channels`): webhooks and Slack notices need
+        `access_to_api_integrations`, exports `view_attribution_reports`, the
+        others `access_to_setup_section` and `access_to_campaign_data`. A URL
+        is shown as its host only, and a payload, a Slack notice's text
+        included, never.
+      operationId: listDeliveries
+      parameters:
+        - {name: channel, in: query, schema: {type: string, enum: [webhook, postback, destination, slack, export]}}
+        - {name: status, in: query, schema: {type: string, enum: [pending, delivered, failed, withheld, cancelled]}}
+        - {name: endpoint_id, in: query, schema: {type: integer, minimum: 1}, description: "One webhook's, destination's or export's deliveries alone; needs `channel` webhook, destination or export"}
+        - {name: limit, in: query, schema: {type: integer, default: 50, minimum: 1, maximum: 500}}
+        - {name: before, in: query, schema: {type: string}, description: "The `next_before` of the previous page, as it was answered"}
+      responses:
+        "200":
+          description: Deliveries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Delivery"
+                  next_before: {type: string, nullable: true, description: "Pass as `before` for the next page; null on the last"}
+                  channels:
+                    type: array
+                    items: {type: string, enum: [webhook, postback, destination, slack, export]}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /deliveries/{channel}/{id}/replay:
+    post:
+      tags: [Deliveries]
+      summary: Send a failed delivery again
+      description: |
+        Puts the delivery back in its queue with all its tries, under the
+        same idempotency key, so a receiver that already took it knows it as
+        a repeat. The worker sends it within a minute or two. Only a `failed`
+        delivery is queued: a second call answers 409. So does one whose
+        webhook was stopped (revive it first), whose conversion was deleted
+        or corrected since, whose export's file is gone, or that is a Slack
+        notice while no Slack webhook is saved. An export is sent as the file
+        it wrote; it does not run again.
+      operationId: replayDelivery
+      parameters:
+        - {name: channel, in: path, required: true, schema: {type: string, enum: [webhook, postback, destination, slack, export]}}
+        - {name: id, in: path, required: true, schema: {type: integer}, description: "The delivery's `delivery_id`, which is its channel's own"}
+      responses:
+        "200":
+          description: Queued again
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      channel: {type: string}
+                      delivery_id: {type: integer}
+                      status: {type: string, enum: [pending]}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Not queued; the message says why
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  # ─── Integrations ────────────────────────────────────────────────────
+
+  /integrations:
+    get:
+      tags: [Integrations]
+      summary: Every connection and how it is doing
+      description: |
+        The providers that notify this install, its postbacks and pixels, what
+        it sends to traffic sources, its destinations, webhooks, ad accounts,
+        apps and offer networks, in one shape. A key's role sees the
+        connections whose own pages it may open: providers, postbacks,
+        webhooks and offer networks with `access_to_api_integrations`; apps
+        and ad accounts with `access_to_setup_section`; traffic sources and
+        destinations with that and `access_to_campaign_data`. 403 when it has
+        neither of the first two. No secret is answered.
+      operationId: listIntegrations
+      responses:
+        "200":
+          description: The connections
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Connection"
+                  unread:
+                    type: array
+                    description: >-
+                      The kinds that could not be read just now. Their connections are missing from
+                      `data`; it does not mean the account has none
+                    items: {type: string}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /integrations/{key}:
+    get:
+      tags: [Integrations]
+      summary: One connection, with its newest events and URLs
+      operationId: getIntegration
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}, description: "The connection's `key`, as the list answers it"}
+      responses:
+        "200":
+          description: The connection
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/Connection"
+                      - type: object
+                        properties:
+                          events:
+                            type: array
+                            nullable: true
+                            description: >-
+                              Its newest 10 events, newest first; null when it keeps no log or the role may
+                              not open the log
+                            items:
+                              type: object
+                              properties:
+                                at: {type: integer, description: Unix time}
+                                event: {type: string}
+                                ok: {type: boolean, nullable: true, description: "Null while a delivery waits, or when it was never sent"}
+                                status: {type: string, description: "The log's own word for it"}
+                                reason: {type: string, nullable: true}
+                          urls:
+                            type: array
+                            description: The URLs its provider is given; empty when it takes none
+                            items:
+                              type: object
+                              properties:
+                                label: {type: string}
+                                url: {type: string}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /integrations/{key}/test:
+    post:
+      tags: [Integrations]
+      summary: Walk a sample through a connection
+      description: |
+        Says how each step went. No click, conversion or sale is recorded,
+        here or at the other end. For a provider that notifies this install,
+        and for postbacks, the sample is made and read on the server and
+        nothing is sent. For the others something goes to the real address,
+        once, and `test.sends` says what before you ask: a webhook gets one
+        signed `webhook.test` event, a destination a made-up conversion marked
+        as a test, an ad account one read. Takes no body. A destination's test
+        also needs `destinations:write`, an ad account's
+        `ad-connections:write`.
+      operationId: testIntegration
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}, description: "The connection's `key`"}
+      responses:
+        "200":
+          description: The test ran; `passed` says how it went
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      key: {type: string}
+                      name: {type: string}
+                      sends: {type: string, nullable: true, description: "What was sent; null when nothing was"}
+                      passed: {type: boolean}
+                      steps:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            step: {type: string}
+                            ok: {type: boolean, nullable: true, description: "Null for a step that was not made; `detail` says why"}
+                            detail: {type: string}
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -20006,7 +20264,12 @@ paths:
         "409":
           description: >-
             Not staged, expired, applied concurrently, or (with `shown`)
-            changed since it was shown
+            changed since it was shown. For a change an AI agent proposed,
+            also `details.reason` `kill_switch_on` (the AI agent limits' kill
+            switch went on while it was being applied) or `agent_limits_busy`
+            (another change was still under way after 15 seconds). The change
+            stays staged and nothing was sent: apply it again if you still
+            want it.
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -21608,8 +21871,8 @@ paths:
       summary: Exchange an app's approval for its device's API key
       description: >-
         Called by the app, with no API key: the one-time code the approval page
-        sent to its loopback address, the verifier whose S256 challenge went
-        with the person (RFC 7636), and that same redirect_uri. A code works
+        sent to its redirect_uri, the verifier whose S256 challenge went with
+        the person (RFC 7636), and that same redirect_uri. A code works
         once and for two minutes, and ends with the session that approved it
         (a new password, or the user switched off). The answer is a new API key
         of the user who approved, with the access they chose. Codes of
@@ -21634,7 +21897,11 @@ paths:
                   pattern: '^[A-Za-z0-9._~-]{43,128}$'
                 redirect_uri:
                   type: string
-                  description: The one the approval page was opened with
+                  description: >-
+                    The one the approval page was opened with. That page takes
+                    http://127.0.0.1:<port>/callback,
+                    http://[::1]:<port>/callback and
+                    https://app.tracking202.com/callback, and no other
                   example: http://127.0.0.1:49152/callback
       responses:
         '200':
@@ -25693,13 +25960,15 @@ paths:
       - LTV
       summary: Revive an outbound webhook
       description: |
-        Needs the `ltv:write` scope. A webhook is marked dead when one delivery fails 6 times (about an hour of
-        retries); while it is dead its deliveries are held, never tried (`last_response_body` "held: …").
+        Needs the `ltv:write` scope. A webhook is marked dead when one delivery fails 21 times (about three days
+        of retries) or it has failed without a break for four days, and disabled when its receiver answers 410; while it
+        is either its events are still queued and held for 7 days, never tried
+        (`last_response_body` "held: …").
         `{"status": "active"}` makes it active again with the same id, URL and secret, so anything set up with them
         (the Landing Page Optimizer's pairing) goes on without pairing again. With `requeue` (default true) every
-        delivery of it that was not delivered and was queued in the last 7 days is sent: the one that failed 6
-        times and those held are sent again, and those still pending are sent too, their attempts back at 0 (one
-        waiting out a retry's backoff keeps its time, at most 32 minutes); oldest first, each with its own
+        delivery of it that was not delivered and was queued, or sent again, in the last 7 days is sent: the one that failed 21
+        times and those held are sent again, and those still pending are sent too, their attempts back at 0;
+        oldest first, each with its own
         `X-P202-Delivery`. A delivered one is never sent again, and older ones stay failed. `"requeue": false`
         revives it for new events only: those still pending are held as well (failed, "held: its webhook was
         revived for new events only, …"). A revival waits up to 20 seconds for a cron run that is sending; one
@@ -29079,6 +29348,9 @@ components:
         real (not filtered), filtered, filtered_bot (filtered as bots), leads
         (converted). Several separated by commas (`filtered,leads`) count the
         clicks any of them counts; `all` stands alone.
+        With `real`, an outcome on a click filtered as a repeat visit counts on
+        the visitor's real click of the same campaign, or, with none, on its own
+        click without adding to the clicks; `filtered` leaves it out.
       schema:
         type: string
         pattern: '^(all|(real|filtered|filtered_bot|leads)(,(real|filtered|filtered_bot|leads))*)$'
@@ -33561,7 +33833,12 @@ components:
             paused: {type: integer}
             not_paused: {type: integer, description: The platform refused; `detail` says why.}
             by_hand: {type: integer, description: On a platform Prosper202 cannot pause on. A person does.}
-            cancelled: {type: integer, description: Still waiting when the switch was reset or a person turned it on.}
+            cancelled:
+              type: integer
+              description: >-
+                Left running: the switch was reset before their turn came, or
+                a person turned them on with the switch on, paused by then or
+                not.
         items:
           type: array
           description: The ones that need a person first, 200 at most.
@@ -33594,6 +33871,7 @@ components:
               changed_at:
                 type: string
                 format: date-time
+                description: When the agent last changed it.
               status:
                 type: string
                 enum: [pending, paused, not_paused, by_hand, cancelled]
@@ -34729,6 +35007,20 @@ components:
           nullable: true
         conv_time:
           type: integer
+        moved_to_click_id:
+          type: integer
+          nullable: true
+          description: >-
+            On a click filtered as a repeat visit: the visitor's real click a
+            `show=real` report counts this row on. Null when it counts on this
+            click, or the row is deleted.
+        replaced_in_real_by:
+          type: integer
+          nullable: true
+          description: >-
+            The conversion that replaces this one in a `show=real` report, once
+            a repeat visit's outcomes are combined with the real click's; null
+            when none does.
 
     ClickConversionsResponse:
       type: object
@@ -34777,6 +35069,15 @@ components:
               type: integer
             counted_rows:
               type: integer
+            outcomes_moved_to:
+              type: integer
+              nullable: true
+              description: On a repeat visit, the real click its outcomes count on in a `show=real` report; null when they count on this click, or it has none.
+            outcomes_moved_from:
+              type: array
+              items:
+                type: integer
+              description: On a real click, the repeat visits whose outcomes count on it in a `show=real` report.
 
     # ── Update (the UI's Update section) ───────────────────────────────
 
@@ -35382,7 +35683,9 @@ components:
         status: {type: string, enum: [matched, hold]}
         reason: {type: string}
         customer_id: {type: integer}
-        mrr: {type: number, nullable: true}
+        mrr: {type: number, nullable: true, description: "Active MRR in the account's currency"}
+        currency: {type: string, description: "The account's currency, which mrr is in; on a matched profile"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "The customer's MRR in other currencies (currency and mrr), in none of the mrr above; absent when there is none"}
         contacts: {type: object, description: Preview only}
         signup_at: {type: integer, nullable: true}
         first_payment_at: {type: integer, nullable: true}
@@ -35493,6 +35796,7 @@ components:
         A customer and its rollups, as GET /ltv/customers lists it. Money is a JSON number and a count an
         integer. Until 1.9.79 the money was MySQL's decimal text ("54.12500") here and in a customer's detail,
         while GET /ltv/summary answered numbers.
+      required: [customer_id, primary_ref, first_name, last_name, email, company, city, region, country, status, first_seen_time, last_activity_time, first_click_id, order_count, total_revenue, refunded_amount, active_subscription_count, mrr, currency]
       properties:
         customer_id: {type: integer}
         primary_ref: {type: string, description: "Your reference for the customer; erased:<id> once erased"}
@@ -35512,6 +35816,8 @@ components:
         refunded_amount: {type: number, example: 5}
         active_subscription_count: {type: integer}
         mrr: {type: number, example: 39.99}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvCustomerDetail:
       description: >-
@@ -35519,6 +35825,7 @@ components:
         (POST and PATCH /ltv/customers, a merge, a new alias): the rollups of LtvCustomer, the rest of the
         record, its aliases, custom fields and subscriptions, and its 20 most recent revenue events with their
         line items, newest first.
+      required: [customer_id, primary_ref, first_name, last_name, email, company, city, region, country, status, first_seen_time, last_activity_time, first_click_id, order_count, total_revenue, refunded_amount, active_subscription_count, mrr, currency, merged_into_customer_id, phone, company_id, address_line1, address_line2, postal_code, created_at, updated_at, aliases, custom_fields, subscriptions, recent_events]
       allOf:
       - $ref: '#/components/schemas/LtvCustomer'
       - type: object
@@ -35733,18 +36040,33 @@ components:
       description: >-
         The customers acquired in the window and their realized value. Money and rates are JSON numbers and counts
         integers, here and in every /ltv read since 1.9.79.
+      required: [customers, total_revenue, refunded_amount, total_orders, avg_ltv, aov, repeat_customers, purchasing_customers, repeat_rate, mrr, active_subscriptions, currency]
       properties:
         customers: {type: integer}
         total_revenue: {type: number, example: 89.125}
         refunded_amount: {type: number, example: 5}
         total_orders: {type: integer}
-        avg_ltv: {type: number, example: 44.5625}
-        aov: {type: number, example: 22.28125, description: "Revenue per order"}
+        avg_ltv: {type: number, nullable: true, example: 44.5625}
+        aov: {type: number, nullable: true, example: 22.28125, description: "Revenue per order"}
         repeat_customers: {type: integer}
         purchasing_customers: {type: integer}
         repeat_rate: {type: number, example: 0.5, description: "Repeat customers over purchasing customers, 0 to 1"}
         mrr: {type: number, example: 29.99}
         active_subscriptions: {type: integer}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
+
+    LtvOtherCurrency:
+      type: object
+      description: >-
+        Amounts recorded in a currency other than the account's; nothing converts them. An entry has the amounts
+        its row has. avg_ltv, aov, ltv_cac, ltv_per_customer and avg_revenue_per_customer are null in a row with
+        revenue here, since they would need both; counts are of everything.
+      properties:
+        currency: {type: string, nullable: true, description: "The currency recorded; null when none was"}
+        total_revenue: {type: number}
+        refunded_amount: {type: number}
+        mrr: {type: number}
 
     LtvAcquisitionBreakdownRow:
       type: object
@@ -35752,25 +36074,29 @@ components:
         One campaign, traffic source account or landing page (GET /ltv/breakdown with by=campaign, ppc_account or
         landing_page) and the customers it acquired, by their first click. Until 1.9.79 every amount here was
         MySQL's decimal text ("44.562500000") and total_orders the text "4".
+      required: [id, name, customers, total_revenue, avg_ltv, total_orders, aov, repeat_rate, mrr, spend, cac, ltv_cac, currency]
       properties:
         id: {type: integer}
         name: {type: string, description: "The campaign's name, the account's name or the landing page's URL"}
         customers: {type: integer}
         total_revenue: {type: number, example: 89.125}
-        avg_ltv: {type: number, example: 44.5625}
+        avg_ltv: {type: number, nullable: true, example: 44.5625}
         total_orders: {type: integer}
-        aov: {type: number, example: 22.28125}
+        aov: {type: number, nullable: true, example: 22.28125}
         repeat_rate: {type: number, example: 0.5, description: "0 to 1"}
         mrr: {type: number, example: 29.99}
         spend: {type: number, example: 0.75, description: "Click cost in the window, what the platform billed where the spend ledger has it"}
         cac: {type: number, example: 0.375, description: "Spend per customer acquired"}
-        ltv_cac: {type: number, example: 118.833333333, description: "Revenue per ad dollar; 0 with no spend"}
+        ltv_cac: {type: number, nullable: true, example: 118.833333333, description: "Revenue per ad dollar; 0 with no spend"}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvProductBreakdownRow:
       type: object
       description: >-
         One product and the customers whose orders carried it (GET /ltv/breakdown?by=product). Until 1.9.79 the
         amounts were decimal text, units text such as "1.500" and orders the text "1".
+      required: [id, name, sku, customers, orders, units, total_revenue, avg_revenue_per_customer, aov, repeat_rate, mrr, currency]
       properties:
         id: {type: integer, description: "The product id"}
         name: {type: string, description: "Its name, else its sku, else its key"}
@@ -35779,10 +36105,12 @@ components:
         orders: {type: integer}
         units: {type: number, example: 1.5, description: "A sum of quantities, so it may be fractional"}
         total_revenue: {type: number, example: 10.125}
-        avg_revenue_per_customer: {type: number, example: 10.125}
-        aov: {type: number, example: 10.125}
+        avg_revenue_per_customer: {type: number, nullable: true, example: 10.125}
+        aov: {type: number, nullable: true, example: 10.125}
         repeat_rate: {type: number, example: 0, description: "0 to 1"}
         mrr: {type: number, example: 0, description: "Active subscriptions' MRR, split evenly across the products each bills for"}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvCohortCurveRange:
       type: object
@@ -35916,6 +36244,7 @@ components:
 
     LtvCohort:
       type: object
+      required: [cohort_month, customers, m0, m1, m2, m3, m4, m5_plus, total_revenue, ltv_per_customer, currency]
       properties:
         cohort_month: {type: string, example: "2026-10", description: "The month first seen, Y-m, in the account's timezone"}
         customers: {type: integer}
@@ -35926,10 +36255,13 @@ components:
         m4: {type: number}
         m5_plus: {type: number, description: "Revenue five or more months on"}
         total_revenue: {type: number}
-        ltv_per_customer: {type: number}
+        ltv_per_customer: {type: number, nullable: true}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvMrr:
       type: object
+      required: [mrr, arr, active_subscriptions, trialing, past_due, paused, canceled_total, monthly_churn_rate, churn_inputs, currency]
       properties:
         mrr: {type: number, example: 29.99, description: "Active subscriptions' MRR"}
         arr: {type: number, example: 359.88}
@@ -35940,6 +36272,8 @@ components:
         canceled_total: {type: integer}
         monthly_churn_rate: {type: number, example: 0.01}
         churn_inputs: {$ref: '#/components/schemas/LtvChurnInputs'}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvPaybackMeasured:
       type: object
@@ -36469,8 +36803,8 @@ components:
       required: [basis, predicted_ltv_per_customer, predicted_subscriber_pool_value, inputs, caps_applied]
       properties:
         basis: {type: string, enum: [account, cohort, account_fallback]}
-        predicted_ltv_per_customer: {type: number}
-        predicted_subscriber_pool_value: {type: number}
+        predicted_ltv_per_customer: {type: number, nullable: true, description: "null when part of the revenue is in another currency"}
+        predicted_subscriber_pool_value: {type: number, nullable: true, description: "null when part of the MRR is in another currency"}
         inputs: {$ref: '#/components/schemas/LtvPredictionInputs'}
         caps_applied: {type: array, items: {type: string}}
         fallback_reason: {type: string, description: "Why a group took the account's projection; only with basis account_fallback"}
@@ -36479,7 +36813,7 @@ components:
       type: object
       properties:
         customers: {type: integer}
-        aov: {type: number}
+        aov: {type: number, nullable: true}
         repeat_rate: {type: number}
         mrr: {type: number}
         monthly_churn_rate: {type: number}
@@ -36519,6 +36853,7 @@ components:
       description: >-
         A company with its attached customers' rollups (GET /ltv/companies). Until 1.9.79 order_count and
         last_activity_time were text, and the money decimal text.
+      required: [company_id, name, domain, created_at, contacts, order_count, total_revenue, mrr, last_activity_time, currency]
       properties:
         company_id: {type: integer}
         name: {type: string}
@@ -36529,6 +36864,8 @@ components:
         total_revenue: {type: number, example: 89.125}
         mrr: {type: number, example: 29.99}
         last_activity_time: {type: integer, description: "Unix seconds; 0 for a company with no customer"}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvCompany:
       type: object
@@ -36546,6 +36883,7 @@ components:
       description: >-
         A subscription with its customer (GET /ltv/subscriptions). Until 1.9.79 amount, mrr and customer_ltv were
         decimal text here while the same subscription in GET /ltv/customers/{id} answered numbers.
+      required: [subscription_id, external_sub_id, plan_name, amount, currency, billing_interval, billing_interval_count, status, mrr, started_at, current_period_end, canceled_at, customer_id, first_name, last_name, email, company, customer_ltv, customer_ltv_currency]
       properties:
         subscription_id: {type: integer}
         external_sub_id: {type: string}
@@ -36564,13 +36902,16 @@ components:
         last_name: {type: string, nullable: true}
         email: {type: string, nullable: true}
         company: {type: string, nullable: true}
-        customer_ltv: {type: number, nullable: true, example: 54.125, description: "The customer's total_revenue"}
+        customer_ltv: {type: number, nullable: true, example: 54.125, description: "The customer's total_revenue, in customer_ltv_currency"}
+        customer_ltv_currency: {type: string, description: "The account's currency; `currency` is that of the subscription's own amounts"}
+        customer_ltv_other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "The customer's revenue in other currencies; absent when there is none"}
 
     LtvAbmAccount:
       type: object
       description: >-
         A company (the customers' CRM company) and its engagement in the window (GET /ltv/abm). Until 1.9.79 the
         money and the averages were decimal text ("30.0000000").
+      required: [company, contacts, total_revenue, mrr, last_activity, engagements, custom_events, top_campaign_name, top_event_name, avg_time_on_page, avg_scroll_depth, avg_video_pct, engagement_score, currency]
       properties:
         company: {type: string}
         contacts: {type: integer}
@@ -36585,12 +36926,15 @@ components:
         avg_scroll_depth: {type: number, description: "Percent"}
         avg_video_pct: {type: number, description: "Percent"}
         engagement_score: {type: integer, description: "0 to 100"}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvAbmContact:
       type: object
       description: >-
         One of a company's customers and its engagement in the window (GET /ltv/abm/company). Until 1.9.79 the
         money, the averages and last_activity were text.
+      required: [customer_id, first_name, last_name, email, order_count, total_revenue, mrr, last_activity_time, engagements, avg_time_on_page, avg_scroll_depth, avg_video_pct, last_activity, engagement_score, currency]
       properties:
         customer_id: {type: integer}
         first_name: {type: string, nullable: true}
@@ -36606,6 +36950,8 @@ components:
         avg_video_pct: {type: number}
         last_activity: {type: integer, description: "Unix seconds of the last click or event in the window; 0 for none"}
         engagement_score: {type: integer, description: "0 to 100"}
+        currency: {type: string, description: "The account's currency, which the amounts are in"}
+        other_currencies: {type: array, items: {$ref: '#/components/schemas/LtvOtherCurrency'}, description: "What was recorded in other currencies, in none of the amounts above; absent when there is none"}
 
     LtvField:
       type: object
@@ -36629,7 +36975,9 @@ components:
         webhook_id: {type: integer}
         webhook_url: {type: string}
         subscribed_events: {type: string, description: "Comma-separated event names; empty for every event"}
-        status: {type: string, enum: [active, disabled, dead]}
+        status: {type: string, enum: [active, disabled, dead], description: "dead when its receiver kept failing, disabled when it answered 410; either way its events are held for 7 days. An extension's is dead in both cases, and disabled, with nothing queued for it, while its extension is quarantined"}
+        extension_id: {type: integer, nullable: true, description: "The extension it was made for (installation_id), which is where it is changed; null for one the account made"}
+        status_reason: {type: string, nullable: true, description: "Why it is off and what to do; null while it is active"}
         created_at: {type: integer, description: "Unix seconds"}
         updated_at: {type: integer, description: "Unix seconds"}
 
@@ -38154,14 +38502,14 @@ components:
           description: Sum of the dimension's own click costs in range.
         attributed_conversions:
           type: string
-          description: Sum of credit (8 decimal places).
+          description: Sum of credit (8 decimal places), whatever currency the conversions were in.
         attributed_revenue:
           type: string
-          description: Sum of credited revenue (5 decimal places).
+          description: Sum of the credited revenue in the account's currency (5 decimal places).
         roi:
           type: number
           nullable: true
-          description: "Percentage, (attributed_revenue - cost) / cost × 100; null without cost"
+          description: "Percentage, (attributed_revenue - cost) / cost × 100; null without cost, and when the row earned an amount in another currency, which nothing converts"
         assisted_conversions:
           type: integer
           description: Conversions whose journey had a touch here before the converting click
@@ -38175,6 +38523,35 @@ components:
           type: number
           nullable: true
           description: "With compare_model_id only: the ROI under that model"
+        currency:
+          type: string
+          description: The account's currency, which cost, attributed_revenue and compare_attributed_revenue are in.
+        other_currencies:
+          type: array
+          description: What the row earned in other currencies. Absent when it earned in one.
+          items:
+            $ref: "#/components/schemas/AttributionOtherCurrency"
+        compare_other_currencies:
+          type: array
+          description: The same under the comparison model.
+          items:
+            $ref: "#/components/schemas/AttributionOtherCurrency"
+
+    AttributionOtherCurrency:
+      type: object
+      description: >-
+        Credited revenue the ledger recorded in a currency other than the
+        account's. The revenue beside it leaves it out; the conversions
+        beside it count it.
+      properties:
+        currency:
+          type: string
+          nullable: true
+          description: The currency the conversions recorded; null when they recorded none.
+        attributed_conversions:
+          type: string
+        attributed_revenue:
+          type: string
 
     AttributionBreakdownResponse:
       type: object
@@ -38200,6 +38577,16 @@ components:
               type: string
             compare_attributed_revenue:
               type: string
+            currency:
+              type: string
+            other_currencies:
+              type: array
+              items:
+                $ref: "#/components/schemas/AttributionOtherCurrency"
+            compare_other_currencies:
+              type: array
+              items:
+                $ref: "#/components/schemas/AttributionOtherCurrency"
         meta:
           type: object
           properties:
@@ -38281,6 +38668,10 @@ components:
           description: The conversion's own recorded amount, before reversals (negative for a reversal row).
         counted:
           type: boolean
+        currency:
+          type: string
+          nullable: true
+          description: The currency both amounts are in; null when none was recorded.
 
     AttributionExportInput:
       type: object
@@ -38366,9 +38757,30 @@ components:
         webhook_status_code:
           type: integer
           nullable: true
+          description: The webhook's last answer
+        webhook_delivery:
+          type: object
+          nullable: true
+          description: >-
+            What became of the file's delivery to the webhook, as the delivery
+            log (`GET /deliveries?channel=export`) says it. Null without a
+            webhook, before the file is written, and for a file delivered
+            before 1.9.82.
+          properties:
+            delivery_id: {type: integer}
+            status: {type: string, enum: [pending, delivered, failed]}
+            attempts: {type: integer}
+            max_attempts: {type: integer}
+            next_attempt_at: {type: integer, nullable: true}
+            last_status_code: {type: integer, nullable: true}
+            reason: {type: string, nullable: true}
+            first_failed_at: {type: integer, nullable: true}
+            settled_at: {type: integer, nullable: true}
+            can_replay: {type: boolean}
+            replay_note: {type: string, nullable: true}
         attempts:
           type: integer
-          description: Runs so far; a retryable webhook failure (no connection, timeout, 5xx, 408, 429, a host that does not resolve) is retried after 1 and then 2 minutes, 3 runs in all.
+          description: Runs so far; a run that stops without ending is taken up again, 3 runs in all.
         last_error:
           type: string
           nullable: true
@@ -38457,6 +38869,10 @@ components:
                 description: The conversion's own recorded amount, before reversals.
               counted:
                 type: boolean
+              currency:
+                type: string
+                nullable: true
+                description: The currency both amounts are in; null when none was recorded.
               campaign_name:
                 type: string
                 nullable: true
@@ -38482,6 +38898,10 @@ components:
         counted:
           type: boolean
           description: false when the conversion counts for nothing - not payable, superseded, deleted, itself a reversal, or reversed in full.
+        currency:
+          type: string
+          nullable: true
+          description: The currency the amounts and every credit's revenue are in; null when none was recorded.
         conv_time:
           type: integer
           description: Unix seconds
@@ -39140,8 +39560,8 @@ components:
                 private, loopback, link-local or metadata address, a local name,
                 a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in
                 `202-config.php` admits the operator's own network). Each notice
-                is checked again when it is sent and gives up after 2 seconds.
-                "" removes it.
+                is checked again when it is sent, and one that fails is tried
+                again for about three days. "" removes it.
             - $ref: "#/components/schemas/StoredSecret"
         zaxaa_api_signature:
           oneOf:
@@ -41134,6 +41554,77 @@ components:
           description: >-
             Meta, TikTok or LinkedIn access token for its conversions API (Meta: a system user token from Events Manager;
             TikTok: the Events API token; LinkedIn: an OAuth token with the rw_conversions scope).
+    Delivery:
+      type: object
+      properties:
+        channel: {type: string, enum: [webhook, postback, destination, slack, export]}
+        delivery_id: {type: integer, description: "Unique within its channel"}
+        endpoint_id: {type: integer, description: "The webhook, traffic source pixel or destination it goes to; for `slack` the account, for `export` the export"}
+        endpoint: {type: string, nullable: true, description: "The host of a webhook, postback, Slack or export, or the destination's name; null when it was deleted"}
+        event: {type: string, description: "A webhook's event, `reached`, `correction` or `retraction` for a postback, `conversion`, `correction` or `test` for a destination, the notice's name for Slack, `attribution.export.completed` for an export"}
+        conversion_id: {type: integer, nullable: true}
+        status: {type: string, enum: [pending, delivered, failed, withheld, cancelled]}
+        attempts: {type: integer}
+        max_attempts: {type: integer}
+        next_attempt_at: {type: integer, nullable: true, description: "Unix time, while it is pending"}
+        last_status_code: {type: integer, nullable: true}
+        reason: {type: string, nullable: true, description: "The receiver's last answer or why nothing was sent, with credentials removed. For `slack` and `export` an answer is its status alone (and the word Slack refuses with), never the receiver's text"}
+        created_at: {type: integer}
+        first_failed_at: {type: integer, nullable: true, description: "Unix time of its first failed try, kept through retries and replays; null when none failed, or for a channel that does not keep it (`postback`, `destination`)"}
+        settled_at: {type: integer, nullable: true}
+        can_replay: {type: boolean, description: "Whether it failed and can be sent again now"}
+        replay_note: {type: string, nullable: true, description: "What to do first when it failed but cannot be sent again now: its webhook is stopped and has to be revived, its export's file is gone, or no Slack webhook is saved"}
+    Connection:
+      type: object
+      properties:
+        key: {type: string, description: "Names it in the paths: a provider's id, `postbacks`, `traffic-sources`, `webhook-3`, `destination-2`, `ad-1`, `app-4` or `network-5`"}
+        kind: {type: string, enum: [integration, postbacks, traffic_sources, destination, webhook, ad_connection, app, network]}
+        name: {type: string}
+        direction: {type: string, enum: [in, out]}
+        status:
+          type: string
+          enum: [working, some_failed, failing, waiting, "off", not_set_up, no_history]
+          description: >-
+            `working` when the newest event went through; `some_failed` when it failed and most before it did not;
+            `failing` when at least half of the recent ones failed, or nothing can get through as it is set up;
+            `waiting` when its log has nothing yet; `no_history` when no log is kept of it, or the log no longer holds any of it
+        detail: {type: string, description: One sentence on the status}
+        last_in_at: {type: integer, nullable: true, description: "Unix time of the newest event received"}
+        last_out_at: {type: integer, nullable: true, description: "Unix time of the newest delivery that arrived; null when none of the recent ones did"}
+        recent:
+          type: object
+          nullable: true
+          description: The newest events that went through or failed, 100 at most; null when there are none. Tests are not counted
+          properties:
+            tries: {type: integer}
+            failed: {type: integer}
+            error_rate: {type: number, description: "failed / tries, 0 to 1"}
+            since: {type: integer, description: "Unix time of the oldest one counted"}
+        secret:
+          type: object
+          nullable: true
+          description: What is known of its secret, never the secret; null when it has none
+          properties:
+            stored: {type: boolean, nullable: true, description: "Null when it cannot be told, for one that no longer opens on this server"}
+            does: {type: string, description: What the secret is used for}
+            set_at: {type: integer, nullable: true, description: "When it was saved, where that is kept"}
+            previous_expires_at: {type: integer, nullable: true, description: "Until when the one it replaced still works"}
+            count: {type: integer, description: "How many are stored, for a provider that takes several"}
+            verified: {type: boolean, description: "Whether a notification was read with it, for a provider that is told so"}
+        test:
+          type: object
+          nullable: true
+          description: Null when it has no test
+          properties:
+            sends: {type: string, nullable: true, description: "What a test sends to the other end; null when it sends nothing"}
+        log:
+          type: object
+          nullable: true
+          description: Where the whole log is; null when none is kept or the role may not open it
+          properties:
+            api: {type: string}
+            page: {type: string, nullable: true}
+        settings: {type: string, description: "The page it is set up on, under the install's URL"}
     DestinationDelivery:
       type: object
       properties:

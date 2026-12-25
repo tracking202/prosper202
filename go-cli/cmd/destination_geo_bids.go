@@ -131,7 +131,7 @@ func geoBidsError(c *api.Client, err error, id string) error {
 	if apiErr.Status == http.StatusNotFound && !c.SupportsCapability("features", "google_ads_geo_bids") && c.CapabilitiesError() == nil {
 		return withHint(err, "%s", geoBidsUpgradeHint)
 	}
-	switch apiErr.Status {
+	switch refusalStatus(apiErr) {
 	case http.StatusConflict:
 		details, _ := apiErr.Raw["details"].(map[string]interface{})
 		switch details["reason"] {

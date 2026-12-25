@@ -512,7 +512,7 @@ final class InboundLog
      * the values those rows withhold, never runs over them: a search lists
      * only the account's own rows, or an admin's whole view.
      *
-     * @param array{outcome?: string, endpoint?: string, before?: int, search?: string, click_id?: int, postback_id?: int} $filters
+     * @param array{outcome?: string, endpoint?: string|non-empty-list<string>, before?: int, search?: string, click_id?: int, postback_id?: int} $filters
      *        outcome: 'refused' (anything not in ACCEPTED_OUTCOMES), 'accepted', or one outcome name;
      *        search: a subid (click id), conversion id or transaction id, matched whole;
      *        click_id: only the requests the endpoint found that click for;
@@ -545,9 +545,10 @@ final class InboundLog
             $values[] = $outcome;
         }
         if (isset($filters['endpoint'])) {
-            $where .= ' AND endpoint = ?';
-            $types .= 's';
-            $values[] = $filters['endpoint'];
+            $endpoints = (array) $filters['endpoint'];
+            $where .= ' AND endpoint IN (' . implode(', ', array_fill(0, count($endpoints), '?')) . ')';
+            $types .= str_repeat('s', count($endpoints));
+            array_push($values, ...$endpoints);
         }
         if (isset($filters['search']) && $filters['search'] !== '') {
             [$clause, $searchTypes, $searchValues] = self::searchClause($filters['search']);
@@ -593,6 +594,38 @@ final class InboundLog
         }
 
         return $rows;
+    }
+
+    /**
+     * The account's newest $rows requests, newest first, without what they
+     * carried: what a connection's health is counted from.
+     *
+     * @return list<array{inbound_id: int, received_at: int, endpoint: string, outcome: string}>
+     */
+    public function newest(int $userId, int $rows): array
+    {
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareRead('SELECT inbound_id, received_at, endpoint, outcome FROM ' . TableRegistry::INBOUND_LOG
+            . ' FORCE INDEX (user_recent) WHERE user_id = ? ORDER BY inbound_id DESC LIMIT ?');
+        $conn->bind($stmt, 'ii', [$userId, $rows]);
+
+        return array_map(static fn (array $row): array => [
+            'inbound_id' => (int) $row['inbound_id'],
+            'received_at' => (int) $row['received_at'],
+            'endpoint' => (string) $row['endpoint'],
+            'outcome' => (string) $row['outcome'],
+        ], $conn->fetchAll($stmt));
+    }
+
+    /** Why one of the account's requests was answered as it was, or null when it is no longer kept. */
+    public function reasonOf(int $userId, int $inboundId): ?string
+    {
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareRead('SELECT reason FROM ' . TableRegistry::INBOUND_LOG . ' WHERE inbound_id = ? AND user_id = ?');
+        $conn->bind($stmt, 'ii', [$inboundId, $userId]);
+        $row = $conn->fetchOne($stmt);
+
+        return $row === null ? null : (string) $row['reason'];
     }
 
     /**

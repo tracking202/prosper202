@@ -1088,6 +1088,17 @@ p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint p
 p202 conversion inbound-log record <inbound_id> [--json]
                        # record a refused postback's or pixel's conversion or event from the log (rows with can_record);
                        # run twice, it records once
+p202 delivery list [--channel webhook|postback|destination|slack|export] [--status pending|delivered|failed|withheld|cancelled]
+                       [--endpoint-id N] [--limit 1-500] [--before CURSOR] [--json]
+                       # Setup › Outbound Log: what was sent to webhooks, Slack, traffic sources and destinations, newest first
+p202 delivery replay <channel> <delivery_id> [--json]
+                       # send a failed one again under the same id (rows with can_replay; replay_note says what to do first)
+p202 integration list [--json]
+                       # Account › API integrations › Your connections: every connection, its status, last event and failures
+p202 integration get <key> [--json]
+                       # one of them (postbacks, webhook-3, ...): newest events with why each failed, URLs, the secret's state, what a test sends
+p202 integration test <key> [--json]
+                       # walk a sample through; records nothing. test.sends of get says what goes to the real address (null: nothing)
 p202 conversion shopify-refunds list [--json]
                        # Shopify refunds still counted in a sale: waiting to settle or refused (Setup › Inbound Log);
                        # Setup or Account › API Integrations lists them; Setup+Update or API Integrations records and closes
@@ -1392,7 +1403,7 @@ p202 attribution export create   [--group-by D] [--model ID|TYPE] [--compare-mod
 p202 attribution export list     [--status pending|running|completed|failed] [--limit 1-200] [--json]
 p202 attribution export get      <id> [--json]
 p202 attribution export download <id> [--output FILE]
-p202 attribution export retry    <id> [--json]        (failed exports only)
+p202 attribution export retry    <id> [--json]        (a failed export, or a file its webhook did not take)
 p202 attribution export delete   <id> [--force] [--dry-run] [--json]   (not while running)
 ```
 
@@ -1402,7 +1413,9 @@ is in the create response only. A webhook aimed at a private, loopback,
 link-local or metadata address — or a name resolving to one — is refused with
 `Error [validation]`, the address in `field_errors.webhook_url`, and a hint.
 `download` exits non-zero with nothing written when the file is not ready (409:
-check `export get`, `export retry` a failed one).
+check `export get`, `export retry` a failed one). An export is `completed` once
+its file is written; `webhook_delivery` in `export get` says whether the webhook
+took it, and `export retry` sends the same file again when its status is `failed`.
 
 Model types: last_touch, first_touch, linear, time_decay
 (`{"half_life_hours":48}`), position_based (`{"first_weight":0.4,"last_weight":0.4}`).
@@ -1552,13 +1565,14 @@ p202 ltv integrations list | create --provider P [--name S] [--config JSON | --c
   payload. The minutely cron job sends what is due, so a `pending`
   delivery whose `next_attempt_at` is past waits for the next cron run. An
   unknown webhook id is a 404 whose hint names `p202 ltv webhooks list`.
-- `ltv webhooks revive` makes a dead webhook (one delivery failed 6 times)
+- `ltv webhooks revive` makes a dead webhook (one delivery failed 21
+  times, about three days, or everything did for four) or a disabled one
+  (its receiver answered 410; `status_reason` in `webhooks list` says which)
   active again with its id, URL and secret, and sends every delivery it did
   not deliver from the last 7 days: again for the one that failed and the
-  ones held while it was dead (`failed`, `held: …` in `deliveries`), and the
+  ones held while it was off (`failed`, `held: …` in `deliveries`), and the
   ones still pending, their attempts back at 0; oldest first on the next
-  cron run (a pending one waiting out a retry's backoff keeps its time, at
-  most 32 minutes); never a delivered one. `--requeue=false` revives it for
+  cron run; never a delivered one. `--requeue=false` revives it for
   new events only, and holds the ones still pending too. The answer says
   `revived` (false when it was already active), `requeued`, `attempts_reset`
   and `held`. A 409 means a cron run was still sending after 20 seconds and
@@ -1995,6 +2009,7 @@ The [LTV guide](../documentation/api/20-ltv.md) describes the version 1 export. 
 private file or `--file -` for billing data. Local MCP provides `ltv_ledger`,
 `ltv_reconcile_preview`, `ltv_reconcile_apply` and `ltv_reconcile_receipt`.
 Pass the export as the `export` object and the approved `batch_id` as `batch`.
+A profile's `mrr` is in the account's currency; `other_currencies` lists the rest.
 Use `customer_id`, `after` and `limit` to page the ledger. Never apply on a
 different account or assume an interrupted request failed. The server keeps
 the receipt. Hosted MCP does not expose these four tools.

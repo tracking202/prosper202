@@ -111,6 +111,14 @@ class ClickConversionsCommand extends BaseCommand
                 $value
             );
         }
+        if (isset($click['outcomes_moved_to'])) {
+            $lines[] = 'It is a repeat visit: --show real reports count its outcomes on the visitor\'s real click, '
+                . $click['outcomes_moved_to'] . '.';
+        }
+        if (is_array($click['outcomes_moved_from'] ?? null) && $click['outcomes_moved_from'] !== []) {
+            $lines[] = '--show real reports also count on it the outcomes of its visitor\'s repeat visits: '
+                . implode(', ', $click['outcomes_moved_from']) . '.';
+        }
 
         return $lines;
     }

@@ -23,6 +23,7 @@ use Prosper202\Click\ClickRetention;
 use Prosper202\Conversion\BatchInterrupted;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ShowRows;
 
 class ClicksController
 {
@@ -257,13 +258,15 @@ class ClicksController
         // A deletion rechecks the joined credit with the outer locking read.
         // A nested membership query could still read the ledger's earlier snapshot.
         $joinPublisher = $forDeletion && ($params['publisher_id'] ?? '') !== '';
+        // So does whether the click is a repeat visit.
+        $shown = ShowRows::of(new Connection($this->db), $this->userId, ReportFilter::shows($params));
         ReportFilter::apply(
             $params,
             $timezone,
             $where,
             $binds,
             $types,
-            self::FILTER_COLUMNS,
+            ['click_filtered' => $forDeletion ? $shown->clickFilteredJoined('c') : $shown->clickFiltered('c')] + self::FILTER_COLUMNS,
             $joinPublisher ? 'credit.publisher_user_id' : null
         );
 
@@ -305,7 +308,8 @@ class ClicksController
             'types' => $types,
             'joins' => self::FILTER_JOINS
                 . (array_key_exists('filter_reason', $params) ? self::REASON_JOIN : '')
-                . ($joinPublisher ? ' LEFT JOIN 202_clicks_publisher credit ON credit.click_id = c.click_id' : ''),
+                . ($joinPublisher ? ' LEFT JOIN 202_clicks_publisher credit ON credit.click_id = c.click_id' : '')
+                . ($forDeletion ? ' ' . $shown->columnJoin('c') : ''),
             'window' => count($windowWhere),
             'narrowing' => $forDeletion
                 ? count($where) - 1 - count($windowWhere) - ReportFilter::unrestrictedChoiceCount($params)

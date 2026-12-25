@@ -241,7 +241,8 @@ func upstreamReason(apiErr *APIError) string {
 
 // AgentLimitsBusy reports whether the server put the write off, sending
 // nothing, because the AI agent limits' lock was held (details.reason,
-// AgentGuardGate::BUSY). Any command that turns something on can get it.
+// AgentGuardGate::BUSY). Any write with a key the limits hold can get it,
+// and so can turning something on with the kill switch on, whoever does.
 func AgentLimitsBusy(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.Status == 409 && upstreamReason(apiErr) == "agent_limits_busy"
@@ -355,6 +356,9 @@ func HintFor(err error) string {
 		// the specific causes first; the duplicate stays the fallback.
 		case AgentLimitsBusy(err):
 			return "Nothing was sent. The AI agent limits were pausing something, or checking another change, for longer than this waited: run the same command again in a minute. `p202 agent-guard show` says whether the kill switch is on."
+		case apiErr.Status == 409 && upstreamReason(apiErr) == "kill_switch_on":
+			// Going on just then, the switch is a reason to look again first.
+			return "Nothing was changed, and the change is still staged. `p202 agent-guard show` says what the kill switch paused; then apply the change again if you still want it, or withdraw it with `p202 change discard <change_id>`."
 		case apiErr.Status == 409 && DeletedConversionID(err) > 0:
 			return "The click's ledger keeps a deleted conversion's key, so the same conversion is never recorded again; nothing was written. `p202 click conversions <click_id>` shows the deleted row. A different sale needs its own --transaction-id."
 		case apiErr.Status == 409 && strings.Contains(strings.ToLower(apiErr.Message), "still in flight"):

@@ -76,6 +76,12 @@ if ($click['ledger_state'] === 'pre_ledger') {
 	echo $flash('warning', 'bi-exclamation-triangle', 'The counted conversions add up to <strong>' . $e($valueMoney($click['ledger_value'])) . '</strong>, but the click shows <strong>'
 		. $e($click['lead'] ? $valueMoney($click['click_payout']) : 'not converted') . '</strong>. The next conversion on this click recomputes its value from these rows.');
 }
+if ($click['outcomes_moved_to'] !== null) {
+	echo $flash('info', 'bi-info-circle', 'This click is a repeat visit. Reports of real clicks count its conversions on the visitor\'s real click, <strong>' . $e($click['outcomes_moved_to']) . '</strong>.');
+}
+if ($click['outcomes_moved_from'] !== []) {
+	echo $flash('info', 'bi-info-circle', 'Reports of real clicks also count here the conversions of this visitor\'s repeat visits: click <strong>' . $e(implode(', ', $click['outcomes_moved_from'])) . '</strong>.');
+}
 if ($click['mixed_currencies']) {
 	echo $flash('warning', 'bi-exclamation-triangle', 'The counted conversions are in more than one currency, and nothing converted them: the click\'s value adds their numbers as they stand. Each row below shows its own currency.');
 }

@@ -106,7 +106,7 @@ func systemMalformed(what string, err error) error {
 var systemInfoCmd = &cobra.Command{
 	Use:   "info",
 	Short: "Versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database",
-	Long: "The Prosper202 code and database versions (database_upgrade_needed for version changes or receipt repair), PHP\n" +
+	Long: "The Prosper202 code and database versions (database_upgrade_needed: open 202-config/upgrade.php), PHP\n" +
 		"and MySQL versions, memcache, the PHP limits uploads and long reports run under, clicks\n" +
 		"recorded to date, database size, when the cron job last ran, and the DataEngine's progress.\n" +
 		"Whether a newer release exists is not reported: the UI asks a remote service for that.\n\n" +
@@ -579,7 +579,7 @@ func runSystemRetentionDeleteBefore(cmd *cobra.Command, _ []string) error {
 	data, err = c.PostUpdate("system/retention/delete-before", nil, map[string]interface{}{"before": date, "cutoff_time": cutoff})
 	if err != nil {
 		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == 409 {
+		if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "The time that day begins changed between the preview and the write (the account's time zone), so nothing was scheduled. Run the same command again: it previews again and asks again.")
 		}
 		return systemAdminError(err)

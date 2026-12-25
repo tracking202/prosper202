@@ -37,8 +37,8 @@ final class PairingWebhookTest extends TestCase
         [$kind, $text] = PairingWebhook::notice(['state' => PairingWebhook::DEAD, 'webhook_id' => 12]);
         self::assertSame('bad', $kind);
         self::assertSame(
-            'The optimizer is not receiving events: its webhook (#12) was stopped after a delivery to it failed'
-                . ' 6 times. Fix the endpoint, then revive the webhook in LTV Settings.',
+            'The optimizer is not receiving events: its webhook (#12) was stopped after deliveries to it kept'
+                . ' failing. Its events are held for 7 days. Fix the endpoint, then revive the webhook in LTV Settings, and they are sent.',
             $text
         );
     }
