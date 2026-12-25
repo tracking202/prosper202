@@ -88,6 +88,28 @@ final class RepeatVisitOutcomes
         }
     }
 
+    /**
+     * After clicks were stored some time after they were made: one may be the
+     * real click of a repeat visit already worked out, so the hours of the
+     * accounts' repeat visits since are queued for the cron job.
+     *
+     * @param non-empty-list<int> $clickIds rolled up
+     * @param int $from the first time one was made
+     */
+    public static function storedLate(Connection $conn, array $clickIds, int $from): void
+    {
+        $stmt = $conn->prepareWrite(
+            'SELECT DISTINCT rv.user_id, rv.click_time DIV 3600 * 3600 AS hour'
+            . ' FROM (SELECT DISTINCT user_id FROM 202_dataengine WHERE click_id IN ('
+            . implode(',', array_fill(0, count($clickIds), '?')) . ')) AS late'
+            . ' JOIN 202_repeat_visit_outcomes AS rv ON rv.user_id = late.user_id AND rv.click_time >= ? AND rv.is_repeat = 1'
+        );
+        $conn->bind($stmt, str_repeat('i', count($clickIds) + 1), [...$clickIds, $from]);
+        foreach ($conn->fetchAll($stmt) as $row) {
+            ClickRollupSql::queueHourOf($conn, (int) $row['user_id'], (int) $row['hour']);
+        }
+    }
+
     /** Whether $e is the server's 1146 for a table the 1.9.82 upgrade makes. */
     public static function tableMissing(\Throwable $e): bool
     {
@@ -403,7 +425,9 @@ final class RepeatVisitOutcomes
             return null;
         }
         $real = ' AND c.aff_campaign_id = ? AND c.click_filtered = 0 AND c.click_bot = 0'
-            . ' AND NOT EXISTS (SELECT 1 FROM 202_clicks_filter_reason AS fr WHERE fr.click_id = c.click_id)'
+            // NOT_RECORDED stands for no reason, so it is none here either.
+            . ' AND NOT EXISTS (SELECT 1 FROM 202_clicks_filter_reason AS fr WHERE fr.click_id = c.click_id'
+            . " AND fr.filter_reason <> '" . ClickFilterVerdict::NOT_RECORDED . "')"
             . ' AND c.click_time >= ? AND c.click_time <= ? AND (c.click_time < ? OR (c.click_time = ? AND c.click_id < ?))'
             . ' AND ' . LatestVisit::isLatest('c')
             . ' ORDER BY c.click_time DESC, c.click_id DESC LIMIT 1';

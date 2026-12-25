@@ -12,6 +12,7 @@ use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\Report\ReviewPlan\AccountReports;
 use Prosper202\Report\ReviewPlan\PlanSuggestion;
 
@@ -279,10 +280,10 @@ final class ReportCurrenciesIntegrationTest extends TestCase
     public function testAnUncountedAmountIsNoCurrencyOfTheReport(): void
     {
         $conn = new Connection(self::$db);
-        self::assertNotNull(ClickCurrencies::forReport($conn, self::EURO, 'EUR', self::FROM, self::TO));
+        self::assertNotNull(ClickCurrencies::forReport($conn, self::EURO, 'EUR', self::FROM, self::TO, ShowRows::plain()));
         self::q('UPDATE 202_conversion_logs SET deleted = 1 WHERE user_id = ' . self::EURO . " AND currency <> 'EUR'");
         try {
-            self::assertNull(ClickCurrencies::forReport($conn, self::EURO, 'EUR', self::FROM, self::TO));
+            self::assertNull(ClickCurrencies::forReport($conn, self::EURO, 'EUR', self::FROM, self::TO, ShowRows::plain()));
         } finally {
             self::q('UPDATE 202_conversion_logs SET deleted = 0 WHERE user_id = ' . self::EURO . " AND currency <> 'EUR'");
         }
@@ -381,8 +382,8 @@ final class ReportCurrenciesIntegrationTest extends TestCase
     public function testAnAccountWithOneCurrencyIsAnsweredAsBefore(): void
     {
         $conn = new Connection(self::$db);
-        self::assertNull(ClickCurrencies::forReport($conn, self::PLAIN, 'USD', self::FROM, self::TO));
-        self::assertNull(ClickCurrencies::forReport($conn, self::PLAIN, 'USD', null, null));
+        self::assertNull(ClickCurrencies::forReport($conn, self::PLAIN, 'USD', self::FROM, self::TO, ShowRows::plain()));
+        self::assertNull(ClickCurrencies::forReport($conn, self::PLAIN, 'USD', null, null, ShowRows::plain()));
 
         $row = self::reports(self::PLAIN)->breakdown(self::WINDOW + ['breakdown' => 'campaign', 'sort' => 'total_income'])['data'][0];
         self::assertSame([12.5, 11.5, 1150.0, 'USD'], [$row['total_income'], $row['total_net'], $row['roi'], $row['currency']]);

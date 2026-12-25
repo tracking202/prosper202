@@ -370,10 +370,9 @@ SQL;
     }
 
     /**
-     * queueRetry()'s queueing.
+     * Queue the hour of the click's latest visit, as queueRetry() describes.
      *
-     * @return bool false when the click has no row, and so no report rows to make
-     * @throws \Throwable when the hour is not queued
+     * @return bool false when the click has no visit
      */
     public static function queueHour(Connection $conn, int $clickId): bool
     {

@@ -20,8 +20,9 @@ use Prosper202\DataEngine\ShowRows;
  * is the part's own amount; the click's clicks, click-throughs, leads and
  * cost sit on exactly one part of it. So a click with three goal outcomes
  * shows three amounts and is counted once, and every group adds up to its
- * parent. A click with no counted row is one part, carrying its report row
- * whole.
+ * parent. A click with no part is one row, carrying its report row whole; a
+ * part with no conv_id is a click's value from before the ledger, beside the
+ * outcomes of a repeat visit (partsTable()).
  */
 final class LedgerLevels
 {
@@ -34,15 +35,22 @@ final class LedgerLevels
 
     /**
      * The parts of the clicks `$clickScope` selects (partsTable()'s
-     * argument), joined to their click within its account. $withCurrency for
-     * sums() given the window's other currencies; $shown is what the report
-     * reads its rows from.
+     * argument), joined to their click within its account. $shown and
+     * $currencies are what the report reads its rows and its money from, the
+     * latter as sums() is given it.
+     *
+     * @param ?\mysqli $db as sums() takes it
      */
-    public static function join(string $click, string $clickScope, bool $withCurrency = false, ?ShowRows $shown = null): string
+    public static function join(string $click, string $clickScope, ShowRows $shown, ?ClickCurrencies $currencies = null, ?\mysqli $db = null): string
     {
         $p = self::PART;
+        $carried = $shown->combinesClicks() ? $currencies?->carriedTable() : null;
+        if ($carried !== null) {
+            $db ?? throw new \LogicException('The currencies of a report are quoted by its connection');
+            $carried = LedgerClicks::inline($db, ...$carried);
+        }
 
-        return ' LEFT JOIN ' . LedgerReportSql::partsTable($clickScope, $withCurrency, $shown)
+        return ' LEFT JOIN ' . LedgerReportSql::partsTable($clickScope, $currencies !== null, $shown, $carried ?? '')
             . " AS $p ON ($p.click_id = $click.click_id AND $p.user_id = $click.user_id) ";
     }
 
@@ -88,7 +96,7 @@ final class LedgerLevels
     {
         $p = self::PART;
 
-        return "($p.conv_id IS NULL OR $p.primary_part = 1)";
+        return "($p.click_id IS NULL OR $p.primary_part = 1)";
     }
 
     /** True where keys() are not `n`: the part is a conversion, or a pre-ledger lead's cached value. */
@@ -115,7 +123,7 @@ final class LedgerLevels
         $own ??= static fn (string $column): string => "$click.$column";
         $binds = [];
         $partIncome = $currencies?->partIncomeSql($p, $binds) ?? "$p.amount";
-        $money = ['income' => "SUM(IF($p.conv_id IS NULL, {$own('income')}, $partIncome))"]
+        $money = ['income' => "SUM(IF($p.click_id IS NULL, {$own('income')}, $partIncome))"]
             + ($currencies?->partSums($p, $own, $binds) ?? []);
         if ($binds !== []) {
             $db ?? throw new \LogicException('The currencies of a report are quoted by its connection');

@@ -4,21 +4,26 @@ declare(strict_types=1);
 
 namespace Tests\Click;
 
+use Api\V3\Controllers\CampaignsController;
+use Api\V3\Controllers\FatigueController;
+use Api\V3\Controllers\PriceTestsController;
 use Api\V3\Controllers\ReportsController;
+use Api\V3\Controllers\SplitTestsController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\Filter\ClickFilterVerdict;
-use Prosper202\Conversion\Ledger\RevenueCurrencies;
-use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\Click\RepeatVisitOutcomes;
+use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\DataEngine\ClickRollupSql;
+use Prosper202\DataEngine\LedgerClicks;
 use Prosper202\DataEngine\ShowRows;
-use Tracking202\Report\RotatorBreakdown;
 
 require_once dirname(__DIR__, 2) . '/202-config/static-endpoint-helpers.php';
 
 /**
- * A repeat visit's sale in another currency than the account's (EUR here)
- * is in that currency wherever `show` counts it: in every report, whether the
- * campaign replaces or adds up a click's sales, and beside a value the real
- * click has from before the ledger.
+ * A repeat visit's sale in euros, in an account that counts in dollars: it
+ * counts on the visitor's real click (RepeatVisitOutcomes) and stays euros
+ * there. One test for each kind of reader of ClickCurrencies; the pages are
+ * RepeatVisitCurrencyPagesIntegrationTest's.
  *
  * @group integration
  */
@@ -26,7 +31,20 @@ final class RepeatVisitCurrenciesIntegrationTest extends TestCase
 {
     use RepeatVisitFixture;
 
-    private const array REPEAT = ['reason' => ClickFilterVerdict::REPEAT_VISIT];
+    private const REPEAT = ['reason' => ClickFilterVerdict::REPEAT_VISIT];
+    private const PLACE = 990871;
+
+    /** [clicks, leads, income, net, others] of the window, and of the campaign the sale is on, by `show`. */
+    private const WHOLE = [
+        'real' => [2, 2, 13.0, null, ['EUR' => [1, 25.0]]],
+        'filtered' => [1, 0, 0.0, -0.5, []],
+        'all' => [3, 3, 13.0, null, ['EUR' => [1, 25.0]]],
+    ];
+    private const ITS_ROW = [
+        'real' => [1, 1, 4.0, null, ['EUR' => [1, 25.0]]],
+        'filtered' => [1, 0, 0.0, -0.5, []],
+        'all' => [2, 2, 4.0, null, ['EUR' => [1, 25.0]]],
+    ];
 
     public static function setUpBeforeClass(): void
     {
@@ -36,7 +54,7 @@ final class RepeatVisitCurrenciesIntegrationTest extends TestCase
     public static function tearDownAfterClass(): void
     {
         if (self::$db !== null) {
-            self::cleanUp();
+            self::removeAll();
             self::$db->close();
             self::$db = null;
         }
@@ -45,261 +63,349 @@ final class RepeatVisitCurrenciesIntegrationTest extends TestCase
     protected function setUp(): void
     {
         self::requireScratch();
-        self::cleanUp();
+        self::removeAll();
         self::seedAccounts();
-        self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::USER);
     }
 
-    private static function sale(int $click, string $amount, string $currency): void
+    private static function removeAll(): void
     {
-        self::convert($click, $amount, ['currency' => $currency, 'transaction_id' => "t$click"]);
+        self::cleanUp();
+        self::q('DELETE FROM 202_currency_changes WHERE user_id = ' . self::USER);
+        self::q('DELETE FROM 202_tracking_c1 WHERE c1_id = ' . self::PLACE);
+        self::q('DELETE FROM 202_locations_country WHERE country_id = ' . self::PLACE);
+        self::q('DELETE FROM 202_rotator_rules WHERE rotator_id = ' . self::USER);
+        self::q('DELETE FROM 202_rotator_rules_redirects WHERE rule_id = ' . self::USER);
     }
 
-    /** A real click that converted before the ledger: its value, and the row its conversion had. */
-    private static function oldLead(int $n, int $minute, string $value, string $currency, int $campaign): int
+    /** A real click with a sale of 4 dollars, its repeat visit's 25 euros, and another visitor's 9 dollars. */
+    private static function seedSales(array $on = []): int
     {
-        $click = self::click($n, $minute, ['campaign' => $campaign, 'lead' => 1, 'payout' => $value]);
-        self::row('202_conversion_logs', ['click_id' => $click, 'transaction_id' => "old$n", 'campaign_id' => $campaign,
-            'click_payout' => $value, 'user_id' => self::USER, 'click_time' => self::$base + $minute * 60,
-            'conv_time' => self::$base + $minute * 60 + 60, 'time_difference' => '', 'pixel_type' => 0, 'user_agent' => '',
-            'source' => 'postback', 'payable' => 1, 'superseded_reason' => 'pre_ledger', 'dedupe_key' => "tx:old$n", 'currency' => $currency]);
+        $on += ['campaign' => self::ACCUMULATE_CAMPAIGN];
+        self::convert(self::click(1, 0, $on), '4', ['transaction_id' => 'own']);
+        $sale = self::inEuros(self::convert(self::click(2, 75, self::REPEAT + $on), '25', ['transaction_id' => 'moved']));
+        self::convert(self::click(3, 80, ['visitor' => 5, 'ip' => self::SECOND_IP] + $on), '9', ['transaction_id' => 'other']);
 
-        return $click;
+        return $sale;
     }
 
-    /**
-     * What a report over [$from, $to] says it earned: in euros, and by the
-     * other currencies as [conversions, amount]. Every report says the same.
-     *
-     * @return array{0: float, 1: array<string, array{0: int, 1: float}>}
-     */
-    private static function earned(string $show, ?int $from = null, ?int $to = null): array
+    private static function inEuros(int $conversion): int
     {
-        $w = self::window();
-        [$from, $to] = [$from ?? $w['from'], $to ?? $w['to']];
-        $params = ['time_from' => (string) $from, 'time_to' => (string) $to, 'show' => $show];
-        $said = static function (array $figures, array $others): array {
-            $by = [];
-            foreach ($others as $o) {
-                $by[$o['currency'] ?? 'none'] = [(int) $o['conversions'], (float) $o['amount']];
-            }
+        self::q("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE conv_id = $conversion");
 
-            return [(float) $figures['total_income'], $by];
-        };
-        $reports = new ReportsController(self::requireScratch(), self::USER);
-        $summary = $reports->summary($params);
-        $earned = $said($summary['data'], $summary['other_currencies']);
-
-        foreach (['campaign', 'keyword'] as $by) {
-            $answer = $reports->breakdown($params + ['breakdown' => $by]);
-            self::assertSame($earned[1], $said(['total_income' => 0], $answer['other_currencies'])[1], "show=$show beside the $by breakdown");
-        }
-        $groups = $reports->groups($params + ['by' => 'campaign']);
-        self::assertSame($earned, $said($groups['totals'], $groups['totals']['other_currencies'] ?? []), "show=$show in the groups");
-        $figures = $reports->campaignFigures($params);
-        self::assertSame($earned[1], $said(['total_income' => 0], $figures['answer']['other_currencies'])[1], "show=$show on the campaigns page");
-
-        $page = (new RotatorBreakdown(self::requireScratch()))->rotators(self::USER, $from, $to, $show)[0]['totals'];
-        self::assertSame($earned, $said(['total_income' => $page['income']], ClickCurrencies::others($page['others'])), "show=$show on the rotator page");
-
-        $flag = $show === 'all' ? [] : ['de.click_filtered = ' . ($show === 'filtered' ? 1 : 0)];
-        $shown = ShowRows::of(self::conn(), self::USER, [$show]);
-        self::assertSame($earned[1], $said(['total_income' => 0], RevenueCurrencies::othersOfReportRows(
-            self::conn(),
-            self::USER,
-            'EUR',
-            ['de.user_id = ?', 'de.click_time >= ?', 'de.click_time <= ?', ...$flag],
-            [self::USER, $from, $to],
-            'iii',
-            $shown
-        ))[1], "show=$show in the notice");
-
-        return $earned;
+        return $conversion;
     }
 
-    /** What the levels that split a click by its conversions add up to, by their transaction. */
-    private static function byTransaction(string $show): array
+    private static function reports(): ReportsController
+    {
+        return new ReportsController(self::requireScratch(), self::USER);
+    }
+
+    /** @return array<string, string> */
+    private static function params(string $show, ?int $from = null, ?int $to = null): array
     {
         $w = self::window();
-        $rows = (new ReportsController(self::requireScratch(), self::USER))
-            ->groups(['time_from' => (string) $w['from'], 'time_to' => (string) $w['to'], 'show' => $show, 'by' => 'transaction'])['data'];
+
+        return ['time_from' => (string) ($from ?? $w['from']), 'time_to' => (string) ($to ?? $w['to']), 'show' => $show];
+    }
+
+    /** @param list<array{currency: ?string, conversions: int, amount: float}> $others */
+    private static function byCode(array $others): array
+    {
         $out = [];
-        foreach ($rows as $row) {
-            if ($row['total_leads'] > 0 || $row['total_income'] != 0 || ($row['other_currencies'] ?? []) !== []) {
-                $out[$row['name'] ?? 'none'] = [(float) $row['total_income'], array_map(
-                    static fn (array $o): string => $o['conversions'] . ' ' . $o['currency'] . ' ' . (float) $o['amount'],
-                    $row['other_currencies'] ?? []
-                )];
-            }
+        foreach ($others as $o) {
+            self::assertArrayNotHasKey($o['currency'] ?? 'none', $out);
+            $out[$o['currency'] ?? 'none'] = [$o['conversions'], (float) $o['amount']];
         }
-        ksort($out);
 
         return $out;
     }
 
-    /** @return iterable<string, array{int, array<string, array{0: float, 1: array<string, array{0: int, 1: float}>}>}> */
-    public static function campaigns(): iterable
+    /** @param array<string, mixed> $row */
+    private static function figures(array $row): array
     {
-        $all = [5.0, ['USD' => [1, 10.0]]];
-        yield 'the latest sale replaces the others' => [self::CAMPAIGN, ['all' => $all, 'real' => [0.0, ['USD' => [1, 10.0]]], 'filtered' => [0.0, []]]];
-        yield 'sales add up' => [self::ACCUMULATE_CAMPAIGN, ['all' => $all, 'real' => $all, 'filtered' => [0.0, []]]];
+        return [(int) $row['total_clicks'], (int) $row['total_leads'], round((float) $row['total_income'], 5),
+            $row['total_net'] === null ? null : round((float) $row['total_net'], 5), self::byCode($row['other_currencies'] ?? [])];
     }
 
-    /**
-     * @dataProvider campaigns
-     * @param array<string, array{0: float, 1: array<string, array{0: int, 1: float}>}> $expected
-     */
-    public function testTheMovedSaleKeepsItsCurrency(int $campaign, array $expected): void
+    /** What $rows add up to, one of them earning in another currency leaving no profit. */
+    private static function sum(array $rows): array
     {
-        $real = self::click(1, 0, ['campaign' => $campaign]);
-        $repeat = self::click(2, 15, self::REPEAT + ['campaign' => $campaign]);
-        self::sale($real, '5', 'EUR');
-        self::sale($repeat, '10', 'USD');
-
-        foreach ($expected as $show => $earned) {
-            self::assertSame($earned, self::earned($show), "show=$show");
-        }
-        $own = $campaign === self::CAMPAIGN ? [] : ["t$real" => [5.0, []]];
-        self::assertSame($own + ["t$repeat" => [0.0, ['1 USD 10']]], self::byTransaction('real'));
-    }
-
-    /**
-     * The report pages' euros are the API's, Group Overview's ledger levels
-     * too (RepeatVisitReportPagesIntegrationTest's runner).
-     *
-     * @dataProvider campaigns
-     * @param array<string, array{0: float, 1: array<string, array{0: int, 1: float}>}> $expected
-     */
-    public function testThePagesHaveNoDollarsInTheirEuros(int $campaign, array $expected): void
-    {
-        self::sale(self::click(1, 0, ['campaign' => $campaign]), '5', 'EUR');
-        self::sale(self::click(2, 15, self::REPEAT + ['campaign' => $campaign]), '10', 'USD');
-        $w = self::window();
-        foreach ($expected as $show => [$euros]) {
-            exec(implode(' ', array_map('escapeshellarg', [PHP_BINARY, __DIR__ . '/fixtures/repeat-visit-pages-runner.php',
-                (string) self::USER, $show, (string) $w['from'], (string) $w['to']])), $out, $code);
-            $pages = json_decode((string) array_pop($out), true);
-            self::assertSame([0, 13], [$code, is_array($pages) ? count($pages) : null], implode("\n", $out));
-            unset($pages['visitors']);
-            self::assertSame(array_fill_keys(array_keys($pages), $euros), array_map(static fn (array $p): float => (float) $p['income'], $pages), "show=$show");
-        }
-    }
-
-    /**
-     * @dataProvider campaigns
-     */
-    public function testAsDoesOneMovedToAClickThatSoldNothing(int $campaign): void
-    {
-        self::click(1, 0, ['campaign' => $campaign]);
-        self::sale(self::click(2, 15, self::REPEAT + ['campaign' => $campaign]), '10', 'USD');
-
-        foreach (['all' => [0.0, ['USD' => [1, 10.0]]], 'real' => [0.0, ['USD' => [1, 10.0]]], 'filtered' => [0.0, []]] as $show => $earned) {
-            self::assertSame($earned, self::earned($show), "show=$show");
-        }
-    }
-
-    public function testOneWithNoRealClickIsInDollarsWhereItHappened(): void
-    {
-        self::sale(self::click(1, 0, self::REPEAT), '10', 'USD');
-
-        foreach (['all' => [0.0, ['USD' => [1, 10.0]]], 'real' => [0.0, ['USD' => [1, 10.0]]], 'filtered' => [0.0, []]] as $show => $earned) {
-            self::assertSame($earned, self::earned($show), "show=$show");
-        }
-    }
-
-    /** The window is by the click a sale counts on. */
-    public function testTheSaleIsInTheWindowOfTheRealClick(): void
-    {
-        self::click(1, 0);
-        self::sale(self::click(2, 120, self::REPEAT), '10', 'USD');
-        $between = self::$base + 3600;
-
-        self::assertSame([0.0, ['USD' => [1, 10.0]]], self::earned('real', to: $between), 'the real click is in, the repeat visit is not');
-        self::assertSame([0.0, []], self::earned('real', from: $between), 'the repeat visit is in, and counts on a click before it');
-        self::assertSame([0.0, []], self::earned('all', to: $between));
-        self::assertSame([0.0, ['USD' => [1, 10.0]]], self::earned('all', from: $between));
-    }
-
-    /** The real click was clicked again after the sale was worked out, so it is in the later window. */
-    public function testAndOfItsLatestVisit(): void
-    {
-        $real = self::click(1, 0);
-        self::sale(self::click(2, 15, self::REPEAT), '10', 'USD');
-        $later = self::$base + 5 * 3600;
-        self::q("UPDATE 202_click_latest_visits SET click_time = $later WHERE click_id = $real");
-        self::q("UPDATE 202_dataengine SET click_time = $later WHERE click_id = $real");
-        $w = self::window();
-        $answer = (new ReportsController(self::requireScratch(), self::USER))
-            ->summary(['time_from' => (string) ($later - 60), 'time_to' => (string) $w['to'], 'show' => 'real']);
-
-        self::assertSame([0.0, 10.0], [$answer['data']['total_income'], $answer['other_currencies'][0]['amount'] ?? null]);
-    }
-
-    /** @return iterable<string, array{int, string, string, string, array{0: float, 1: array<string, array{0: int, 1: float}>}}> */
-    public static function oldValues(): iterable
-    {
-        yield 'euros, and dollars added' => [self::ACCUMULATE_CAMPAIGN, 'EUR', '10', 'USD', [50.0, ['USD' => [1, 10.0]]]];
-        yield 'euros, replaced by dollars' => [self::CAMPAIGN, 'EUR', '10', 'USD', [0.0, ['USD' => [1, 10.0]]]];
-        yield 'dollars, and euros added' => [self::ACCUMULATE_CAMPAIGN, 'USD', '3', 'EUR', [3.0, ['USD' => [1, 50.0]]]];
-        yield 'dollars, replaced by euros' => [self::CAMPAIGN, 'USD', '3', 'EUR', [3.0, []]];
-        yield 'dollars, and dollars added' => [self::ACCUMULATE_CAMPAIGN, 'USD', '10', 'USD', [0.0, ['USD' => [2, 60.0]]]];
-        yield 'dollars, and pounds added' => [self::ACCUMULATE_CAMPAIGN, 'USD', '7', 'GBP', [0.0, ['GBP' => [1, 7.0], 'USD' => [1, 50.0]]]];
-    }
-
-    /**
-     * The real click's value is from before the ledger, 50 in $currency, and
-     * no ledger row says it: it stays in that beside the sale moved to it.
-     *
-     * @dataProvider oldValues
-     * @param array{0: float, 1: array<string, array{0: int, 1: float}>} $real
-     */
-    public function testAValueFromBeforeTheLedgerIsNoPartOfTheMovedSale(int $campaign, string $currency, string $amount, string $sold, array $real): void
-    {
-        self::oldLead(1, 0, '50', $currency, $campaign);
-        self::assertSame($currency === 'EUR' ? [50.0, []] : [0.0, ['USD' => [1, 50.0]]], self::earned('real'), 'before the repeat visit');
-        self::sale(self::click(2, 15, self::REPEAT + ['campaign' => $campaign]), $amount, $sold);
-
-        self::assertSame($real, self::earned('real'));
-        self::assertSame([0.0, []], self::earned('filtered'));
-    }
-
-    public function testARefundOfTheMovedSaleIsInItsCurrency(): void
-    {
-        self::sale(self::click(1, 0, ['campaign' => self::ACCUMULATE_CAMPAIGN]), '5', 'EUR');
-        $repeat = self::click(2, 15, self::REPEAT + ['campaign' => self::ACCUMULATE_CAMPAIGN]);
-        self::sale($repeat, '10', 'USD');
-        self::convert($repeat, '4', ['currency' => 'USD', 'transaction_id' => "t$repeat", 'reversal' => true, 'reversal_ref' => 'r1']);
-
-        self::assertSame([5.0, ['USD' => [1, 6.0]]], self::earned('real'));
-        $w = self::window();
-        $summary = (new ReportsController(self::requireScratch(), self::USER))
-            ->summary(['time_from' => (string) $w['from'], 'time_to' => (string) $w['to'], 'show' => 'real'])['data'];
-        self::assertSame([1, 0.0, [['currency' => 'USD', 'amount' => 4.0]]],
-            [$summary['total_refunds'], $summary['total_refund_amount'], $summary['other_refund_amounts']]);
-    }
-
-    /** As CarriedCurrenciesIntegrationTest asks of a report of every click: MariaDB builds a UNION once. */
-    public function testNoTableOfTheSplitIsFilledForEveryClick(): void
-    {
-        self::oldLead(1, 0, '50', 'USD', self::ACCUMULATE_CAMPAIGN);
-        self::sale(self::click(2, 15, self::REPEAT + ['campaign' => self::ACCUMULATE_CAMPAIGN]), '10', 'GBP');
-        $w = self::window();
-        foreach (['real', 'filtered'] as $show) {
-            $shown = ShowRows::of(self::conn(), self::USER, [$show]);
-            self::assertFalse($shown->isPlain());
-            foreach ([[null, null], [$w['from'], $w['to']]] as [$from, $to]) {
-                $split = ClickCurrencies::forReport(self::conn(), self::USER, 'EUR', $from, $to, shown: $shown);
-                self::assertNotNull($split);
-                $tables = [$split->join];
-                for ($i = 0; $i < count($tables); $i++) {
-                    preg_match_all('/(?:FROM|JOIN) (\((?:[^()]++|(?1))*\))/', $tables[$i], $inner);
-                    foreach ($inner[1] as $table) {
-                        $tables[] = $table = substr($table, 1, -1);
-                        self::assertMatchesRegularExpression('/ UNION /', (string) preg_replace('/(\((?:[^()]++|(?1))*\))/', '', $table), "$show: $table");
-                    }
-                }
-                self::assertGreaterThanOrEqual(3, count($tables));
+        $sum = [0, 0, 0.0, 0.0, []];
+        foreach (array_map(self::figures(...), $rows) as [$clicks, $leads, $income, $net, $others]) {
+            $sum = [$sum[0] + $clicks, $sum[1] + $leads, $sum[2] + $income, $sum[3] === null || $net === null ? null : $sum[3] + $net, $sum[4]];
+            foreach ($others as $code => [$n, $amount]) {
+                $sum[4][$code] = [($sum[4][$code][0] ?? 0) + $n, ($sum[4][$code][1] ?? 0.0) + $amount];
             }
         }
+
+        return $sum;
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function shows(): iterable
+    {
+        foreach (array_keys(self::WHOLE) as $show) {
+            yield $show => [$show];
+        }
+    }
+
+    /** @dataProvider shows */
+    public function testEveryRowsReportOfTheApiHasTheEurosApart(string $show): void
+    {
+        self::seedSales();
+        self::q('UPDATE 202_dataengine SET aff_campaign_id = ' . self::SECOND_CAMPAIGN . ' WHERE click_id = ' . (self::FIRST_CLICK + 3));
+        $summary = self::reports()->summary(self::params($show));
+        self::assertSame(self::WHOLE[$show], self::figures($summary['data'] + ['other_currencies' => $summary['other_currencies']]), 'summary');
+
+        $reads = [
+            'campaign overview' => static fn (array $p): array => (new CampaignsController(self::requireScratch(), self::USER))->overview($p),
+            'breakdown' => static fn (array $p): array => self::reports()->breakdown($p + ['breakdown' => 'campaign']),
+            'groups' => static fn (array $p): array => self::reports()->groups($p + ['by' => 'campaign']),
+            'groups in two levels' => static fn (array $p): array => self::reports()->groups($p + ['by' => 'campaign,country']),
+            'groups by conversion' => static fn (array $p): array => self::reports()->groups($p + ['by' => 'campaign,transaction,match_method']),
+            'timeseries' => static fn (array $p): array => self::reports()->timeseries($p + ['interval' => 'hour', 'group_by' => 'campaign']),
+            'daypart' => static fn (array $p): array => self::reports()->daypart($p),
+            'weekpart' => static fn (array $p): array => self::reports()->weekpart($p),
+        ];
+        foreach ($reads as $name => $read) {
+            $answer = $read(self::params($show));
+            $rows = array_values(array_filter($answer['data'], static fn (array $r): bool => $r['total_clicks'] > 0 || $r['total_leads'] > 0));
+            self::assertSame(self::WHOLE[$show], self::sum($rows), "$name, its rows");
+            self::assertSame(self::WHOLE[$show][4], self::byCode($answer['other_currencies']), "$name, its totals");
+            if (isset($answer['totals'])) {
+                self::assertSame(self::WHOLE[$show], self::figures($answer['totals']), "$name, its totals row");
+            }
+        }
+        $row = array_column(self::reports()->breakdown(self::params($show) + ['breakdown' => 'campaign'])['data'], null, 'id')[self::ACCUMULATE_CAMPAIGN];
+        self::assertSame(self::ITS_ROW[$show], self::figures($row));
+        self::assertSame($show === 'filtered' ? 0.0 : null, $row['epc'], 'nor earnings per click');
+
+        // The hour is the real click's, not the repeat visit's.
+        $hours = [];
+        foreach (self::reports()->timeseries(self::params($show) + ['interval' => 'hour'])['data'] as $hour) {
+            if (($hour['other_currencies'] ?? []) !== []) {
+                $hours[] = $hour['period'];
+            }
+        }
+        self::assertSame(match ($show) {
+            'real' => [gmdate('Y-m-d H:00', self::$base)], 'all' => [gmdate('Y-m-d H:00', self::$base + 75 * 60)], default => [],
+        }, $hours);
+    }
+
+    /** @dataProvider shows */
+    public function testTheReportsThatJudgeSpendHaveThemApart(string $show): void
+    {
+        self::seedSales();
+        self::row('202_locations_country', ['country_id' => self::PLACE, 'country_code' => 'ZQ', 'country_name' => 'Testland']);
+        self::q('UPDATE 202_dataengine SET country_id = ' . self::PLACE . ' WHERE user_id = ' . self::USER);
+        [, $leads, , , $others] = self::WHOLE[$show];
+        $now = self::window()['to'];
+
+        $geo = self::reports()->geo(self::params($show) + ['level' => 'country', 'target' => '10'], $now);
+        self::assertSame($others, self::byCode($geo['other_currencies']), 'geo');
+        self::assertSame(self::WHOLE[$show], self::sum($geo['data']), 'geo, its rows');
+        $waste = self::reports()->waste(self::params($show) + ['breakdown' => 'campaign', 'payout' => '10'], $now);
+        self::assertSame($others, self::byCode($waste['other_currencies']), 'waste');
+        self::assertSame($leads, array_sum(array_column($waste['data'], 'total_leads')), 'waste, its rows');
+        $hours = self::reports()->hourByDay(self::params($show), $now);
+        self::assertSame($others, self::byCode($hours['other_currencies']), 'hour by day');
+        $bots = self::reports()->botClicks(self::params($show));
+        self::assertSame($others, self::byCode($bots['other_currencies']), 'bot clicks');
+
+        $rotator = self::reports()->rotatorStats(self::USER, self::params($show))['data'];
+        self::assertSame(self::WHOLE[$show], self::figures($rotator['totals']), 'rotator stats');
+        self::assertSame(self::WHOLE[$show], self::sum([...$rotator['rules'], $rotator['default']]), 'rotator stats, by rule');
+    }
+
+    public function testASaleIsReportedByItsRealClicksTime(): void
+    {
+        self::seedSales();
+        self::convert(self::FIRST_CLICK + 2, '5', ['transaction_id' => 'moved', 'reversal' => true, 'currency' => 'EUR']);
+        $before = self::$base + 10 * 60;
+
+        // The window holds the real click alone.
+        $real = self::reports()->summary(self::params('real', null, $before));
+        self::assertSame([1, 1, 4.0, null, ['EUR' => [1, 20.0]]], self::figures($real['data'] + ['other_currencies' => $real['other_currencies']]));
+        self::assertSame([1, 0.0, [['currency' => 'EUR', 'amount' => 5.0]]],
+            [$real['data']['total_refunds'], $real['data']['total_refund_amount'], $real['data']['other_refund_amounts']]);
+        self::assertSame([0 => ['conversions' => 2, 'refund_amount' => 0.0]], self::reports()->salesBySource(self::params('real', null, $before)));
+        // Its own sale is what the plain report has of it.
+        $all = self::reports()->summary(self::params('all', null, $before));
+        self::assertSame([1, 1, 4.0, 3.5, []], self::figures($all['data'] + ['other_currencies' => $all['other_currencies']]));
+
+        // The window holds the repeat visit, whose sale is on a click before it.
+        $real = self::reports()->summary(self::params('real', $before));
+        self::assertSame([1, 1, 9.0, 8.5, []], self::figures($real['data'] + ['other_currencies' => $real['other_currencies']]));
+        self::assertSame([0 => ['conversions' => 1, 'refund_amount' => 0.0]], self::reports()->salesBySource(self::params('real', $before)));
+    }
+
+    /**
+     * The real click was clicked again since the sale was moved to it: the
+     * report has it at that visit, and 202_repeat_visit_outcomes at the one
+     * before until the next run of the cron.
+     */
+    public function testAndByItsLatestVisit(): void
+    {
+        self::seedSales();
+        $real = self::FIRST_CLICK + 1;
+        $again = self::$base + 5 * 3600;
+        self::q("UPDATE 202_click_latest_visits SET click_time = $again WHERE click_id = $real");
+        self::q("UPDATE 202_dataengine SET click_time = $again WHERE click_id = $real");
+
+        $params = self::params('real', $again - 60, $again + 60);
+        $summary = self::reports()->summary($params);
+        self::assertSame(self::ITS_ROW['real'], self::figures($summary['data'] + ['other_currencies' => $summary['other_currencies']]));
+        $rows = [
+            'campaign' => self::reports()->breakdown($params + ['breakdown' => 'campaign'])['data'],
+            'transaction' => self::reports()->breakdown($params + ['breakdown' => 'transaction'])['data'],
+            'hour' => self::reports()->timeseries($params + ['interval' => 'hour'])['data'],
+        ];
+        foreach ($rows as $by => $of) {
+            [, , $income, , $others] = self::sum($of);
+            self::assertSame([4.0, ['EUR' => [1, 25.0]]], [$income, $others], $by);
+        }
+
+        // It is in neither the hours before that visit nor the ones after.
+        $columns = static fn (int $from, int $to): array => array_filter(
+            LedgerClicks::otherColumns(LedgerClicks::forPage(self::requireScratch(), self::USER, $from, $to, ShowRows::of(self::conn(), self::USER, ['real'])))
+        );
+        self::assertSame(['other_amount_EUR', 'other_conversions_EUR'], $columns($again - 60, $again + 60));
+        self::assertSame([], $columns($again - 7200, $again - 3600));
+        self::assertSame([], $columns($again + 60, $again + 3600));
+    }
+
+    public function testNoCurrencyIsNamedThatTheReportHoldsNoneOf(): void
+    {
+        self::seedSales();
+        $columns = static fn (string $show): array => array_filter(
+            LedgerClicks::otherColumns(LedgerClicks::forPage(
+                self::requireScratch(), self::USER, self::window()['from'], self::window()['to'],
+                ShowRows::of(self::conn(), self::USER, [$show])
+            ))
+        );
+        self::assertSame(['other_amount_EUR', 'other_conversions_EUR'], $columns('real'));
+        self::assertSame([], $columns('filtered'), 'the sale is no filtered click\'s');
+        // Moved to a click outside the window.
+        self::q('UPDATE 202_dataengine SET click_time = click_time - 864000 WHERE click_id = ' . (self::FIRST_CLICK + 1));
+        self::q('UPDATE 202_repeat_visit_outcomes SET click_time = click_time - 864000 WHERE click_id = ' . (self::FIRST_CLICK + 1));
+        self::q('UPDATE 202_click_latest_visits SET click_time = click_time - 864000 WHERE click_id = ' . (self::FIRST_CLICK + 1));
+        self::assertSame([], $columns('real'));
+    }
+
+    /**
+     * The real click has a value from before the ledger, with no counted row,
+     * and a sale is moved beside it.
+     *
+     * @return iterable<string, array{string, ?string, bool, array<int, mixed>}>
+     */
+    public static function oldValues(): iterable
+    {
+        // [campaign's payout mode, the old value's currency, the moved sale is in euros, the figures]
+        yield 'euros beside dollars, added up' => ['accumulate', 'EUR', false, [1, 1, 6.0, null, ['EUR' => [1, 20.0]]]];
+        yield 'dollars beside euros, added up' => ['accumulate', 'USD', true, [1, 1, 20.0, null, ['EUR' => [1, 6.0]]]];
+        yield 'euros beside euros, added up' => ['accumulate', 'EUR', true, [1, 1, 0.0, null, ['EUR' => [2, 26.0]]]];
+        yield 'euros replaced by dollars' => ['replace', 'EUR', false, [1, 1, 6.0, 5.5, []]];
+        yield 'dollars replaced by euros' => ['replace', 'USD', true, [1, 1, 0.0, null, ['EUR' => [1, 6.0]]]];
+        yield 'with no row of its own, in the currency of its day' => ['accumulate', null, false, [1, 1, 6.0, null, ['EUR' => [1, 20.0]]]];
+        yield 'dollars beside dollars' => ['accumulate', 'USD', false, [1, 1, 26.0, 25.5, []]];
+    }
+
+    /**
+     * @dataProvider oldValues
+     * @param array<int, mixed> $expected
+     */
+    public function testAValueFromBeforeTheLedgerKeepsItsCurrencyBesideAMovedSale(string $mode, ?string $old, bool $euros, array $expected): void
+    {
+        $on = ['campaign' => $mode === 'replace' ? self::CAMPAIGN : self::ACCUMULATE_CAMPAIGN];
+        $real = self::click(1, 0, $on + ['lead' => 1, 'payout' => '20']);
+        if ($old === null) {
+            self::row('202_currency_changes', ['user_id' => self::USER, 'changed_at' => self::$base + 60, 'from_currency' => 'EUR',
+                'to_currency' => 'USD', 'kind' => 'change']);
+        } else {
+            self::row('202_conversion_logs', ['click_id' => $real, 'transaction_id' => 'old', 'campaign_id' => $on['campaign'], 'click_payout' => '20',
+                'user_id' => self::USER, 'click_time' => self::$base, 'conv_time' => self::$base + 60, 'time_difference' => '', 'pixel_type' => 0,
+                'user_agent' => '', 'source' => 'postback', 'payable' => 1, 'superseded_reason' => 'pre_ledger', 'dedupe_key' => 'tx:old',
+                'currency' => $old, 'currency_basis' => RowCurrency::BASIS_UPGRADE]);
+        }
+        $alone = [1, 1, $old === 'USD' ? 20.0 : 0.0, $old === 'USD' ? 19.5 : null, $old === 'USD' ? [] : ['EUR' => [1, 20.0]]];
+        $read = static function (string $show): array {
+            $summary = self::reports()->summary(self::params($show));
+            $figures = self::figures($summary['data'] + ['other_currencies' => $summary['other_currencies']]);
+            $campaigns = self::reports()->breakdown(self::params($show) + ['breakdown' => 'campaign']);
+            self::assertSame($figures, self::sum($campaigns['data']), "$show, by campaign");
+            self::assertSame($figures[4], self::byCode($campaigns['other_currencies']), "$show, the campaigns' total");
+
+            return $figures;
+        };
+        self::assertSame($alone, $read('real'), 'before the repeat visit');
+
+        $sale = self::convert(self::click(2, 15, self::REPEAT + $on), '6', ['transaction_id' => 'moved']);
+        if ($euros) {
+            self::inEuros($sale);
+        }
+        self::assertSame($expected, $read('real'));
+        self::assertSame([1, 0, 0.0, -0.5, []], $read('filtered'));
+
+        // A third currency elsewhere in the window changes nothing here.
+        $pounds = self::convert(self::click(3, 80, ['visitor' => 5, 'ip' => self::SECOND_IP] + $on), '9', ['transaction_id' => 'pounds']);
+        self::q("UPDATE 202_conversion_logs SET currency = 'GBP' WHERE conv_id = $pounds");
+        self::assertEquals([2, 2, $expected[2], null, $expected[4] + ['GBP' => [1, 9.0]]], $read('real'));
+    }
+
+    public function testARepeatVisitWithNoRealClickKeepsItsEurosWhereTheyAre(): void
+    {
+        self::inEuros(self::convert(self::click(1, 0, self::REPEAT), '25'));
+        foreach (['real' => [0, 1, 0.0, null, ['EUR' => [1, 25.0]]], 'filtered' => [1, 0, 0.0, -0.5, []]] as $show => $expected) {
+            $campaigns = self::reports()->breakdown(self::params($show) + ['breakdown' => 'campaign']);
+            self::assertSame($expected, self::sum($campaigns['data']), $show);
+            self::assertSame($expected[4], self::byCode($campaigns['other_currencies']), "$show, the total");
+        }
+    }
+
+    public function testTheReadsOfWhatASaleIsWorthLeaveTheEurosOut(): void
+    {
+        self::seedSales();
+        $w = self::window();
+        // Two dollar sales, 4 and 9: 2 * (16 + 81) / 13^2. The third click's is euros and worth no dollars.
+        $client = self::reports()->clientReport(['time_from' => (string) $w['from'], 'time_to' => (string) $w['to'], 'show' => 'real', 'goal' => 'roas'], $w['to']);
+        self::assertSame(['EUR' => [1, 25.0]], self::byCode($client['other_currencies']));
+        $spread = new \ReflectionMethod(ReportsController::class, 'saleValueSpread');
+        self::assertEqualsWithDelta(2 * (16 + 81) / 13 ** 2, $spread->invoke(self::reports(), self::params('real'), 'UTC'), 1e-9);
+
+        $history = new \ReflectionMethod(ReportsController::class, 'lateSalesHistoryClicks');
+        foreach (self::WHOLE as $show => [$clicks, $leads, $income]) {
+            self::assertSame([[$clicks, $leads, $income]], array_map(
+                static fn (array $r): array => [$r['clicks'], $r['sales'], $r['income']],
+                $history->invoke(self::reports(), ['show' => $show], $w['from'], $w['to'])
+            ), "late sales' history, show=$show");
+        }
+        self::assertFalse(self::reports()->firstOrderAmounts(self::params('real'), 'USD')['verified']);
+        self::assertTrue(self::reports()->firstOrderAmounts(self::params('real', $w['from'], self::$base - 1), 'USD')['verified']);
+    }
+
+    /** They split nothing: money in another currency leaves their revenue unknown, on the version the sale counts for. */
+    public function testTheTestsAndTheFatigueReportSayTheirRevenueIsNoOneAmount(): void
+    {
+        self::row('202_rotator_rules', ['id' => self::USER, 'rotator_id' => self::USER, 'rule_name' => 'Split', 'splittest' => 1, 'status' => 1]);
+        foreach ([self::PLACE => 'Low', self::PLACE + 1 => 'High'] as $id => $name) {
+            self::row('202_rotator_rules_redirects', ['id' => $id, 'rule_id' => self::USER, 'redirect_campaign' => 0, 'weight' => 50, 'name' => $name]);
+        }
+        self::seedSales(['rule' => self::USER, 'redirect' => self::PLACE]);
+        self::convert(self::click(4, 90, ['visitor' => 6, 'ip' => 0, 'rule' => self::USER, 'redirect' => self::PLACE + 1]), '8', ['transaction_id' => 'high']);
+        self::row('202_tracking_c1', ['c1_id' => self::PLACE, 'c1' => 'rv-ad']);
+        self::q('UPDATE 202_dataengine SET c1_id = ' . self::PLACE . ' WHERE user_id = ' . self::USER);
+
+        $revenue = static fn (array $data): array => array_combine(array_column($data['versions'], 'name'), array_column($data['versions'], 'revenue'));
+        $price = (new PriceTestsController(self::requireScratch(), self::USER))->rotatorRule(self::USER, self::USER, self::params('real'))['data'];
+        self::assertSame(['Low' => null, 'High' => 8.0], $revenue($price), 'price test');
+        $split = (new SplitTestsController(self::requireScratch(), self::USER))->rotatorRule(self::USER, self::USER, self::params('real'))['data'];
+        self::assertSame([null, null], array_values($revenue($split)), 'split test: no version is compared by revenue');
+        $fatigue = static fn (string $show): ?float => (new FatigueController(self::requireScratch(), self::USER))
+            ->fatigue(self::params($show) + ['by' => 'c1'])['revenue_per_sale'];
+        self::assertNull($fatigue('real'));
+        self::q("DELETE FROM 202_conversion_logs WHERE click_id = " . (self::FIRST_CLICK + 2));
+        (new RepeatVisitOutcomes(self::conn()))->refresh(self::FIRST_CLICK + 2);
+        ClickRollupSql::rollUpClick(self::conn(), self::FIRST_CLICK + 2);
+        self::assertSame(7.0, $fatigue('real'), '(4 + 9 + 8) / 3 without the sale in euros');
     }
 }

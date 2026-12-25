@@ -6411,17 +6411,17 @@ class UPGRADE
                 // The hosting survey's answer, not answered on an upgraded install (Prosper202\HostSurvey).
                 \Prosper202\Database\Tables\SecretTables::hostSurvey(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
+                // Where the outcomes of a repeat visit count in the real-only
+                // reports, and the cron job's walk over the ones already there.
+                \Prosper202\Database\Tables\ClickTables::repeatVisitOutcomes(),
+                \Prosper202\Database\Tables\ClickTables::repeatVisitSuperseded(),
+                \Prosper202\Database\Tables\ClickTables::repeatVisitBackfill(),
                 // What each account's tracking checks found.
                 \Prosper202\Database\Tables\MiscTables::setupChecks(),
                 // What each API key read, wrote and proposed, by area.
                 \Prosper202\Database\Tables\UserTables::apiKeyActivity(),
                 // What is kept of a revoked key for 30 days.
                 \Prosper202\Database\Tables\UserTables::apiKeyRevocations(),
-                // Where the outcomes of a repeat visit count in the real-only
-                // reports, and the cron job's walk over the ones already there.
-                \Prosper202\Database\Tables\ClickTables::repeatVisitOutcomes(),
-                \Prosper202\Database\Tables\ClickTables::repeatVisitSuperseded(),
-                \Prosper202\Database\Tables\ClickTables::repeatVisitBackfill(),
                 // What proved each conversion's report (confirmed_by,
                 // Ledger\ConfirmedBy); every row already there is '', not recorded.
                 \Prosper202\Database\Tables\ConversionTables::conversionLogs(),

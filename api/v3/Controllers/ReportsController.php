@@ -527,9 +527,10 @@ class ReportsController
      *
      * @param list<ReportDimension> $dimensions
      * @param array<string, mixed> $params already through rejectUnknown()
+     * @param ShowRows $shown what the report reads as `de`
      * @param ?ReportMoney $ledger the report's, as sumsOf() takes it
      */
-    private function conversionsJoin(array $dimensions, array $params, ?ReportMoney $ledger): string
+    private function conversionsJoin(array $dimensions, array $params, ShowRows $shown, ?ReportMoney $ledger): string
     {
         if (array_filter($dimensions, static fn (ReportDimension $d): bool => $d->splitsByConversion()) === []) {
             return '';
@@ -538,7 +539,7 @@ class ReportsController
 
         return LedgerLevels::join('de', 's.user_id = ' . $this->userId
             . ($from === null ? '' : ' AND s.click_time >= ' . $from)
-            . ($to === null ? '' : ' AND s.click_time <= ' . $to), $ledger?->currencies !== null, $this->shown($params));
+            . ($to === null ? '' : ' AND s.click_time <= ' . $to), $shown, $ledger?->currencies, $this->db);
     }
 
     /**
@@ -620,7 +621,7 @@ class ReportsController
     private function readSummary(array $params, bool $includeDetails): array
     {
         [$where, $binds, $types, $shown] = $this->filtered($params);
-        $ledger = $this->ledger($params);
+        $ledger = $this->ledger($params, $shown);
         $people = $includeDetails ? $this->visitorsAndRefunds($where, $binds, $types, $shown, $ledger?->currencies) : [];
         $sum = self::summed($ledger);
         if ($ledger !== null) {
@@ -699,13 +700,8 @@ class ReportsController
      *     total_conversions: int, total_refunds: int, total_refund_amount: float, refund_rate: float,
      *     other_refund_amounts?: list<array{currency: ?string, amount: float}>}
      */
-    private function visitorsAndRefunds(
-        array $where,
-        array $binds,
-        string $types,
-        ShowRows $shown,
-        ?ClickCurrencies $currencies = null
-    ): array {
+    private function visitorsAndRefunds(array $where, array $binds, string $types, ShowRows $shown, ?ClickCurrencies $currencies = null): array
+    {
         $whereClause = 'WHERE ' . implode(' AND ', $where);
         // A repeat visit counted for its outcomes alone is no click.
         $clicked = $shown->isPlain() ? '' : 'de.clicks > 0 AND ';
@@ -872,18 +868,20 @@ class ReportsController
         $counts = $shown->outcomeClick('l.click_id');
         $refund = 'l.reverses_conv_id IS NOT NULL';
         $refundBinds = [];
-        $currencies = $this->currencies($params);
+        $currencies = $this->currencies($params, $shown);
         if ($currencies !== null) {
             $refund .= ' AND NOT ' . $currencies->inAnySql('l', $refundBinds);
         }
+        // Beside a repeat visit's rows, what the click's income has beyond them is its sale from before the ledger.
+        [$beside, $old] = $shown->combinesClicks() ? [$shown->columnJoin('de'), ' + IF(de_rv.income <> lc.amount, 1, 0)'] : ['', ''];
         $stmt = $this->prepare(
             "SELECT COALESCE(de.ppc_network_id, 0) AS id,
-                COALESCE(SUM(GREATEST(COALESCE(lc.sales, 0), IF(de.leads > 0, 1, 0))), 0) AS conversions,
+                COALESCE(SUM(GREATEST(COALESCE(lc.sales$old, 0), IF(de.leads > 0, 1, 0))), 0) AS conversions,
                 COALESCE(SUM(lc.refund_amount), 0) AS refund_amount
-            FROM {$shown->table()} de
+            FROM {$shown->table()} de $beside
             LEFT JOIN (
                 SELECT $counts AS click_id, l.user_id,
-                    SUM(l.reverses_conv_id IS NULL) AS sales,
+                    SUM(l.reverses_conv_id IS NULL) AS sales, SUM(l.click_payout) AS amount,
                     -SUM(CASE WHEN $refund THEN l.click_payout ELSE 0 END) AS refund_amount
                 FROM 202_conversion_logs l
                 {$shown->outcomeJoin('l.click_id', 'l.user_id')}
@@ -1127,7 +1125,7 @@ class ReportsController
         $goalTotals = $funnel === null
             ? null
             : $this->goalTotals($funnel, 'WHERE ' . implode(' AND ', $where), $binds, $types, $shown);
-        $ledger = $this->ledger($params);
+        $ledger = $this->ledger($params, $shown);
         $rows = $this->dimensionRows(
             $dimension,
             $where,
@@ -1141,7 +1139,7 @@ class ReportsController
             $offset,
             $funnel,
             '',
-            $this->conversionsJoin([$dimension], $params, $ledger)
+            $this->conversionsJoin([$dimension], $params, $shown, $ledger)
         );
 
         [$rows, $truncated] = PageRows::cut($rows, $limit);
@@ -1227,7 +1225,7 @@ class ReportsController
         }
 
         [$where, $binds, $types, $shown] = $this->filtered($params);
-        $ledger = $this->ledger($params);
+        $ledger = $this->ledger($params, $shown);
 
         // The account's totals over the same clicks: the prior every row
         // starts from, and what a conversion is worth on average.
@@ -1836,7 +1834,7 @@ class ReportsController
     private function campaignFiguresNow(array $params): array
     {
         [$where, $binds, $types, $shown] = $this->filtered($params);
-        $ledger = $this->ledger($params);
+        $ledger = $this->ledger($params, $shown);
 
         return [
             'sql' => 'SELECT ref.aff_campaign_id AS figures_campaign_id, ' . self::metricsSelect(self::summed($ledger)) . "
@@ -1935,7 +1933,7 @@ class ReportsController
         $sortDir = self::sortDirection($params, $sortBy === 'name' ? 'ASC' : 'DESC');
 
         [$where, $binds, $types, $shown] = $this->filtered($params);
-        $ledger = $this->ledger($params);
+        $ledger = $this->ledger($params, $shown);
         $currencies = $ledger?->currencies;
         $cost = $ledger?->costSql() ?? 'de.cost';
         $income = $ledger?->incomeSql() ?? 'de.income';
@@ -1943,7 +1941,7 @@ class ReportsController
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
         }
-        $conversions = $this->conversionsJoin($dimensions, $params, $ledger);
+        $conversions = $this->conversionsJoin($dimensions, $params, $shown, $ledger);
         $sums = $conversions !== '' ? $this->conversionSums($ledger) : [
             'clicks' => 'SUM(de.clicks)', 'click_out' => 'SUM(de.click_out)', 'leads' => 'SUM(de.leads)',
             'income' => 'SUM(' . $income . ')', 'cost' => 'SUM(' . $cost . ')',
@@ -2241,7 +2239,7 @@ class ReportsController
 
         $timezone = $this->accountTimezone();
         [$where, $binds, $types, $shown] = $this->filtered($params, $timezone);
-        $ledger = $this->ledger($params, $timezone);
+        $ledger = $this->ledger($params, $shown, $timezone);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
@@ -2621,7 +2619,7 @@ class ReportsController
         array_push($binds, $from, $to);
         $types .= 'ii';
 
-        $currencies = ClickCurrencies::forReport(new Connection($this->db), $this->userId, $this->accountCurrency(), $from, $to - 1, shown: $shown);
+        $currencies = ClickCurrencies::forReport(new Connection($this->db), $this->userId, $this->accountCurrency(), $from, $to - 1, $shown);
         $income = $currencies?->incomeSql() ?? 'de.income';
         if ($currencies !== null) {
             $binds = [...$currencies->binds, ...$binds];
@@ -2721,7 +2719,7 @@ class ReportsController
         $timezone = $this->accountTimezone();
 
         [$where, $binds, $types, $shown] = $this->filtered($params, $timezone);
-        $ledger = $this->ledger($params, $timezone);
+        $ledger = $this->ledger($params, $shown, $timezone);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
@@ -2786,7 +2784,7 @@ class ReportsController
         $timezone = $this->accountTimezone();
 
         [$where, $binds, $types, $shown] = $this->filtered($params, $timezone);
-        $ledger = $this->ledger($params, $timezone);
+        $ledger = $this->ledger($params, $shown, $timezone);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
@@ -3012,7 +3010,7 @@ class ReportsController
     {
         [$where, $binds, $types, $shown] = $this->filtered($window, $timezone);
         $where[] = 'de.leads > 0';
-        $currencies = $this->currencies($window, $timezone);
+        $currencies = $this->currencies($window, $shown, $timezone);
         $income = $currencies?->incomeSql() ?? 'de.income';
         if ($currencies !== null) {
             $binds = [...$currencies->binds, ...$binds];
@@ -3161,7 +3159,7 @@ class ReportsController
             ]);
         }
 
-        $money = $this->ledger($params, $timezone);
+        $money = $this->ledger($params, $shown, $timezone);
         $ledger = $money?->costOnly();
         $cost = $ledger?->costSql() ?? 'de.cost';
         if ($ledger !== null) {
@@ -3357,7 +3355,7 @@ class ReportsController
         }
 
         [$where, $binds, $types, $shown] = $this->filtered($params, $timezone);
-        $ledger = $this->ledger($params, $timezone);
+        $ledger = $this->ledger($params, $shown, $timezone);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
@@ -3531,7 +3529,7 @@ class ReportsController
         $earlier = ['time_from' => (string) max(0, $since), 'time_to' => (string) max(0, $until)]
             + array_diff_key($params, array_flip(ReportFilter::WINDOW));
         [$where, $binds, $types, $shown] = $this->filtered($earlier, $timezone);
-        $ledger = $this->ledger($earlier, $timezone)?->costOnly();
+        $ledger = $this->ledger($earlier, $shown, $timezone)?->costOnly();
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
@@ -3735,7 +3733,7 @@ class ReportsController
         $binds[] = $rotatorId;
         $types .= 'i';
         $whereClause = 'WHERE ' . implode(' AND ', $where);
-        $ledger = $this->ledger($params);
+        $ledger = $this->ledger($params, $shown);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
@@ -3999,7 +3997,7 @@ class ReportsController
         bool $includeObservations = false
     ): array {
         [$where, $binds, $types, $shown] = $this->filtered($filters);
-        $ledger = $this->ledger($filters);
+        $ledger = $this->ledger($filters, $shown);
         $rows = $this->geoRows($level, $where, $binds, $types, $shown, $ledger, $currency);
         $costs = $ledger?->costOnly();
         $arrived = $this->geoArrived($level, $where, $binds, $types, $shown, $costs, $curves, $now);
@@ -4773,7 +4771,7 @@ class ReportsController
      *
      * @param array<string, mixed> $params already through rejectUnknown()
      */
-    private function ledger(array $params, ?string $timezone = null): ?ReportMoney
+    private function ledger(array $params, ShowRows $shown, ?string $timezone = null): ?ReportMoney
     {
         [$from, $to] = ReportFilter::bounds($params, fn (): string => $timezone ?? $this->accountTimezone());
         $conn = new Connection($this->db);
@@ -4783,7 +4781,7 @@ class ReportsController
             $this->ledgerFor !== null
                 ? ($this->ledgerFor)($from, $to)
                 : LedgerCost::forReport($conn, $this->userId, $from, $to, $currency),
-            ClickCurrencies::forReport($conn, $this->userId, $currency, $from, $to, shown: $this->shown($params))
+            ClickCurrencies::forReport($conn, $this->userId, $currency, $from, $to, $shown)
         );
     }
 
@@ -4801,11 +4799,11 @@ class ReportsController
     }
 
     /** The income's part of ledger() alone, for a read that costs nothing from the spend ledger. */
-    private function currencies(array $params, ?string $timezone = null): ?ClickCurrencies
+    private function currencies(array $params, ShowRows $shown, ?string $timezone = null): ?ClickCurrencies
     {
         [$from, $to] = ReportFilter::bounds($params, fn (): string => $timezone ?? $this->accountTimezone());
 
-        return ClickCurrencies::forReport(new Connection($this->db), $this->userId, $this->accountCurrency(), $from, $to, shown: $this->shown($params));
+        return ClickCurrencies::forReport(new Connection($this->db), $this->userId, $this->accountCurrency(), $from, $to, $shown);
     }
 
     /** metricsSelect()'s sums as $ledger reads them; null (its own sums) when it has no part. */
@@ -4967,14 +4965,9 @@ class ReportsController
             $binds,
             $types
         );
+        $shown = ShowRows::of(new Connection($this->db), $this->userId, ReportFilter::shows($params));
 
-        return [$where, $binds, $types, $this->shown($params)];
-    }
-
-    /** What a report with these filters reads as 202_dataengine. */
-    private function shown(array $params): ShowRows
-    {
-        return ShowRows::of(new Connection($this->db), $this->userId, ReportFilter::shows($params));
+        return [$where, $binds, $types, $shown];
     }
 
     /**

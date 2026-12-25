@@ -116,8 +116,8 @@ final class ShowRows
         return $this->mode === self::PLAIN;
     }
 
-    /** Whether a click here can hold the outcomes of another one. */
-    public function movesOutcomes(): bool
+    /** Whether a row has other clicks' outcomes beside its own. */
+    public function combinesClicks(): bool
     {
         return $this->mode === self::REAL;
     }
@@ -242,6 +242,30 @@ final class ShowRows
         }
 
         return "FROM (SELECT 1 AS one) {$row}_one " . $this->logJoin($row) . " INNER JOIN 202_conversion_logs $log ON $tied WHERE 1 = 1";
+    }
+
+    /**
+     * For a read that finds a window's clicks by their ledger rows ($log)
+     * before it reads them through logs(): the real clicks that an outcome
+     * moved from another click counts on, where a row of that click $holds,
+     * by the real click's own time, or by its latest visit where it was
+     * clicked again. '' when no outcome is moved to a click here. Binds the
+     * account, $holds', then the bounds twice, or $to once with no $from.
+     */
+    public function movedKeys(string $log, string $holds, bool $from, bool $to): string
+    {
+        return $this->mode !== self::REAL ? ''
+            : 'SELECT DISTINCT mvr.click_id FROM 202_repeat_visit_outcomes mv'
+                . ' INNER JOIN 202_repeat_visit_outcomes mvr ON mvr.click_id = mv.counted_click_id AND mvr.user_id = mv.user_id'
+                . " INNER JOIN 202_conversion_logs $log ON $log.click_id = mv.click_id AND $log.user_id = mv.user_id"
+                . ($from ? ' LEFT JOIN 202_click_latest_visits mvl ON mvl.click_id = mvr.click_id' : '')
+                . " WHERE mv.user_id = ? AND mv.is_repeat = 1 AND mv.has_outcomes = 1 AND mv.counted_click_id <> mv.click_id AND $holds"
+                . match (true) {
+                    $from && $to => ' AND (mvr.click_time BETWEEN ? AND ? OR (mvr.click_time < mvl.click_time AND mvl.click_time BETWEEN ? AND ?))',
+                    $from => ' AND (mvr.click_time >= ? OR mvl.click_time >= ?)',
+                    $to => ' AND mvr.click_time <= ?',
+                    default => '',
+                };
     }
 
     /** LedgerReportSql::countedPredicate(), once the clicks' rows are combined. */

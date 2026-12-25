@@ -48,7 +48,7 @@ final class RecordReadsWithoutAnAccountTest extends TestCase
         '202-config/Click/PublisherCredit.php' => [1, 'a subquery of clicks one publisher is credited with; the caller compares the account, and a test link credits nobody'],
         '202-config/Click/PurLinkPaidCarryOver.php' => [2, 'the purlink rows of an old upgrade; a test link has no landing page'],
         '202-config/Click/ReClickBackfill.php' => [2, 'fills a column of old clicks'],
-        '202-config/Click/RepeatVisitBackfill.php' => [2, 'the repeat visits recorded before 1.9.82, each worked out against clicks of its own account'],
+        '202-config/Click/RepeatVisitBackfill.php' => [2, 'old repeat visits, each worked out under its own account; a test account\'s are in no other\'s report'],
         '202-config/Conversion/ConversionLog.php' => [1, 'the columns; list() adds the account'],
         '202-config/Conversion/Ledger/CarriedValues.php' => [1, 'the start of a statement; the WHERE added to it names the account'],
         '202-config/Conversion/Ledger/ConfirmedBy.php' => [2, 'asks whether a column exists'],
@@ -84,7 +84,7 @@ final class RecordReadsWithoutAnAccountTest extends TestCase
         '202-config/Attribution/AttributionRollup.php',
         '202-config/Click/ClickDeletion.php',
         '202-config/Click/MysqlClickRepository.php', // keepUnrecordedVerdict(): the one click it is given, by FirstVisit::of()
-        '202-config/Click/RepeatVisitOutcomes.php', // click(): the one click it is given, by LatestVisit::of()
+        '202-config/Click/RepeatVisitOutcomes.php',
         '202-config/Conversion/ConversionLog.php',
         '202-config/Conversion/Ledger/LedgerReportSql.php',
         '202-config/Conversion/Ledger/MysqlConversionLedger.php',
@@ -92,7 +92,7 @@ final class RecordReadsWithoutAnAccountTest extends TestCase
         '202-config/Conversion/Ledger/RowCurrency.php',
         '202-config/Conversion/MysqlConversionRepository.php',
         '202-config/DataEngine/ClickCurrencies.php',
-        '202-config/DataEngine/ShowRows.php', // what stands for 202_dataengine in a report, whose WHERE names the account
+        '202-config/DataEngine/ShowRows.php',
         '202-config/Destinations/DestinationQueue.php',
         '202-config/Destinations/RefundRate.php',
         '202-config/Goals/MysqlGoalRepository.php',

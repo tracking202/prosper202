@@ -102,7 +102,7 @@ final class RotatorBreakdown
         // Income in other currencies than the account's is apart (ClickCurrencies).
         $income = $shown->column('income', 'c.click_payout * c.click_lead', 'c');
         $leads = $shown->column('leads', 'c.click_lead', 'c');
-        $currencies = ClickCurrencies::forReport($this->conn, $userId, RowCurrency::ofAccount($this->conn, $userId), $from, $to, 'c', $income, $leads, $shown);
+        $currencies = ClickCurrencies::forReport($this->conn, $userId, RowCurrency::ofAccount($this->conn, $userId), $from, $to, $shown, 'c', $income, $leads);
         $income = $currencies?->incomeSql() ?? $income;
 
         $othersJoin = $currencies === null ? '' : $currencies->join;
@@ -116,8 +116,8 @@ final class RotatorBreakdown
             'SELECT counted.rotator_id, counted.rule_id, counted.clicks, counted.leads, counted.income, counted.cost'
             . implode('', array_map(static fn (string $c): string => ", counted.$c", $currencies?->columnNames() ?? []))
             . ' FROM (SELECT c.user_id, cr.rotator_id, cr.rule_id,'
-            . ' SUM(' . $shown->column('clicks', '1', 'c') . ") AS clicks, SUM($leads) AS leads,"
-            . " SUM($income) AS income, SUM(" . $cost->costSql($shown) . ') AS cost'
+            . ' SUM(' . $shown->column('clicks', '1', 'c') . ') AS clicks,'
+            . " SUM($leads) AS leads, SUM($income) AS income, SUM(" . $cost->costSql($shown) . ') AS cost'
             . ($currencies?->columns() ?? '')
             . ' FROM 202_clicks AS c' . $cost->join() . ' ' . $shown->columnJoin('c')
             . ' INNER JOIN 202_clicks_rotator AS cr ON cr.click_id = c.click_id'

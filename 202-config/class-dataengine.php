@@ -110,17 +110,15 @@ class DataEngine
 
     /**
      * What this request's reports read in place of 202_dataengine over
-     * [$from, $to] (LedgerClicks): null for clickTable()'s own rows, or its
-     * clicks costed from the spend ledger and with their income by currency,
-     * with the outcomes of repeat visits where the page's `show` counts them
-     * (ShowRows), as the REST reports read them.
+     * [$from, $to] (LedgerClicks): null for the table its `show` reads
+     * (ShowRows), or its clicks costed from the spend ledger and with their
+     * income by currency, as the REST reports read them.
      */
     private function clicks(int|string $from, int|string $to): ?LedgerClicks
     {
         $from = (int) $from;
         $to = (int) $to;
-        $shown = $this->shownRows();
-        $show = self::$db instanceof mysqli ? $this->show ?? $this->showPreference() : '';
+        [$show, $shown] = $this->shownRows();
         $key = $from . '-' . $to . '-' . $show;
         if (!array_key_exists($key, $this->ledgers)) {
             $this->ledgers[$key] = self::$db instanceof mysqli
@@ -132,15 +130,19 @@ class DataEngine
         return $this->ledgers[$key];
     }
 
-    /** What the page's `show` reads in place of 202_dataengine. */
-    private function shownRows(): ShowRows
+    /**
+     * The `show` this request's reports are narrowed by, and what it reads.
+     *
+     * @return array{0: string, 1: ShowRows}
+     */
+    private function shownRows(): array
     {
         if (!self::$db instanceof mysqli) {
-            return ShowRows::plain();
+            return ['', ShowRows::plain()];
         }
         $show = $this->show ?? $this->showPreference();
 
-        return $this->shown[$show] ??= ShowRows::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $show);
+        return [$show, $this->shown[$show] ??= ShowRows::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $show)];
     }
 
     /**
@@ -182,7 +184,7 @@ class DataEngine
     /** What the reports over [$from, $to] read in their FROM. */
     private function clickTable(int|string $from, int|string $to): string
     {
-        return LedgerClicks::table($this->clicks($from, $to), $this->shownRows());
+        return LedgerClicks::table($this->clicks($from, $to), $this->shownRows()[1]);
     }
 
     /** The metrics they select, grouped by a dimension. */

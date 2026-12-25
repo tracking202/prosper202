@@ -12,6 +12,8 @@ use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickId;
 use Prosper202\Click\ClickRetention;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Click\RepeatVisitOutcomes;
+use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Edge\EdgeClick;
@@ -87,7 +89,8 @@ final class EdgeIngestIntegrationTest extends TestCase
             '202_users_pref' => 'user_id', '202_last_ips' => 'user_id', '202_identity_visitors' => 'user_id',
             '202_identity_signals' => 'user_id', '202_attribution_rollup_dirty' => 'user_id', '202_ipqs_progress' => 'user_id',
             '202_attribution_models' => 'user_id', '202_attribution_rollup_dirty_clicks' => 'user_id',
-            '202_conversion_logs' => 'user_id', '202_users' => 'user_id',
+            '202_conversion_logs' => 'user_id', '202_users' => 'user_id', '202_repeat_visit_outcomes' => 'user_id',
+            '202_repeat_visit_superseded' => 'user_id', '202_dirty_hours' => 'user_id',
         ] as $table => $id) {
             self::q("DELETE FROM $table WHERE $id BETWEEN 5300 AND 5399");
         }
@@ -471,6 +474,46 @@ final class EdgeIngestIntegrationTest extends TestCase
             . " AND hour_from <= $hour AND hour_to >= $hour"));
         self::assertSame((string) $at, self::one('SELECT late_from FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER));
         self::assertSame('late_click', self::one('SELECT reason FROM 202_attribution_pending WHERE conv_id = 5390'));
+    }
+
+    /** A repeat visit's outcomes count on the real click before it, which may be the one that comes last. */
+    public function testALateClickIsTheRealClickOfARepeatVisitAlreadyCounted(): void
+    {
+        $at = time() - 5 * 86400;
+        $visitor = str_repeat('8b', 16);
+        $repeat = self::click(['at' => $at + 7200, 'visitor_id' => $visitor, 'ip' => '81.2.69.161']);
+        self::statuses([$repeat]);
+        self::q("REPLACE INTO 202_clicks_filter_reason (click_id, filter_reason) VALUES ({$repeat['id']}, 'repeat_visit')");
+        self::q('UPDATE 202_clicks SET click_filtered = 1 WHERE click_id = ' . $repeat['id']);
+        $conn = new Connection(self::requireScratch());
+        (new MysqlConversionRepository($conn))->record(self::OWNER, [
+            'click_id' => $repeat['id'], 'payout' => '1', 'source' => 'postback', 'transaction_id' => 'repeat',
+            'conv_time' => $at + 7300, 'skip_ltv' => true, 'skip_bridge' => true,
+        ], MatchMethod::CLICK_ID);
+        $counted = static fn (): ?string => self::one('SELECT counted_click_id FROM 202_repeat_visit_outcomes WHERE click_id = ' . $repeat['id']);
+        self::assertSame((string) $repeat['id'], $counted());
+        $hour = intdiv($at + 7200, 3600) * 3600;
+        $queued = static fn (): ?string => self::one('SELECT 1 FROM 202_dirty_hours WHERE processed = 0 AND user_id = ' . self::OWNER . " AND click_time_from = $hour");
+        self::q('DELETE FROM 202_dirty_hours WHERE user_id = ' . self::OWNER);
+
+        self::statuses([self::click(['at' => $at + 9000, 'visitor_id' => $visitor, 'ip' => '81.2.69.162'])]);
+        self::assertNull($queued(), 'a click after the repeat visit');
+        $real = self::click(['at' => $at, 'visitor_id' => $visitor, 'ip' => '81.2.69.163']);
+        self::statuses([$real]);
+        self::assertSame('1', $queued());
+        (new RepeatVisitOutcomes($conn))->refreshRange(self::OWNER, $hour, $hour + 3599);
+        self::assertSame((string) $real['id'], $counted());
+
+        $redirected = self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'at' => $at + 7300,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        self::assertSame(['stored'], self::statuses([$redirected]));
+        self::row('202_repeat_visit_outcomes', ['click_id' => $redirected['id'], 'user_id' => self::OWNER, 'campaign_id' => 0,
+            'click_time' => $at + 7300, 'counted_click_id' => $redirected['id'], 'is_repeat' => 1, 'has_outcomes' => 1]);
+        self::q('DELETE FROM 202_dirty_hours WHERE user_id = ' . self::OWNER);
+        self::assertSame(['stored'], self::statuses([['reclick' => true, 'at' => $at + 20000] + $redirected]));
+        self::assertSame('1', $queued(), 'a re-click moves a repeat visit out of the hour it is counted in');
     }
 
     public function testWhileAnotherBatchIsBeingStoredTheClicksAreAskedForAgain(): void

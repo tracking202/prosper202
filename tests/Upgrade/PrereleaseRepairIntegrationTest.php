@@ -36,9 +36,9 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' 202_payback_learning, 202_provider_payment_aliases, 202_provider_receipt_claims, 202_publisher_grants,'
             . ' 202_review_plan_checks, 202_review_plan_runs, 202_review_plans, 202_sign_in_page, 202_slack_notices,'
             . ' 202_offer_decisions, 202_offer_tests, 202_revenue_receipts, 202_click_agents, 202_host_survey,'
-            . ' 202_proposal_notices, 202_revenue_reference_repairs, 202_setup_checks, 202_edge_keys, 202_edge_clicks,'
+            . ' 202_proposal_notices, 202_repeat_visit_backfill, 202_repeat_visit_outcomes, 202_repeat_visit_superseded,'
+            . ' 202_revenue_reference_repairs, 202_setup_checks, 202_edge_keys, 202_edge_clicks,'
             . ' 202_edge_state, 202_edge_refusals, 202_edge_deliveries, 202_edge_config, 202_edge_config_changes,'
-            . ' 202_repeat_visit_outcomes, 202_repeat_visit_superseded, 202_repeat_visit_backfill,'
             . ' 202_outbox, 202_delivery_receivers',
         'ALTER TABLE 202_api_keys DROP COLUMN device_name',
         'ALTER TABLE 202_campaign_goals DROP COLUMN payable',

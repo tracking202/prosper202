@@ -7,10 +7,11 @@
  * 202-config.php. Here DB is a stand-in that hands back the scratch
  * connection. For RepeatVisitReportPagesIntegrationTest.
  *
- * argv: <user id> <show> <from> <to>
+ * argv: <user id> <show> <from> <to> ['groups']
  * env:  P202_TEST_DB_HOST/PORT/USER/PASS/NAME
  * Prints each page's totals as JSON: the engine's from the data its row
  * reader is handed, Group Overview's from its form, the Visitors list's count.
+ * With 'groups', Group Overview's rows instead, by level and the row's key.
  */
 
 declare(strict_types=1);
@@ -21,7 +22,7 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
-[, $user, $show, $from, $to] = $argv + array_fill(0, 5, '');
+[, $user, $show, $from, $to, $only] = $argv + array_fill(0, 6, '');
 $root = dirname(__DIR__, 3);
 require $root . '/vendor/autoload.php';
 require $root . '/202-config/mysql-error-args.php';
@@ -68,15 +69,17 @@ if ($db->query("UPDATE 202_users_pref SET user_pref_show = '" . $db->real_escape
 $prefs = $db->query('SELECT * FROM 202_users_pref WHERE user_id = ' . (int) $user)->fetch_assoc();
 $number = static fn (mixed $v): float => (float) preg_replace('/[^0-9.\-]/', '', html_entity_decode((string) $v));
 
-$out = [];
-foreach (['ip', 'breakdown', 'hourly', 'weekly', 'campaignOverview'] as $type) {
+$out = $groups = [];
+foreach ($only === 'groups' ? [] : ['ip', 'breakdown', 'hourly', 'weekly', 'campaignOverview'] as $type) {
     $rows = (new DataEngine())->getReportData($type, $from, $to, false);
     $out[$type] = $rows[array_key_last($rows)];
 }
-$engine = new DataEngine();
-$engine->prepareAccountOverview((int) $from, (int) $to);
-$rows = $engine->getReportData('campaignOverview', $from, $to, false);
-$out['prepared campaignOverview'] = $rows[array_key_last($rows)];
+if ($only !== 'groups') {
+    $engine = new DataEngine();
+    $engine->prepareAccountOverview((int) $from, (int) $to);
+    $rows = $engine->getReportData('campaignOverview', $from, $to, false);
+    $out['prepared campaignOverview'] = $rows[array_key_last($rows)];
+}
 foreach ($out as $type => $row) {
     $out[$type] = [
         'clicks' => $number($row['total_clicks'] ?? $row['clicks'] ?? 'x'),
@@ -101,12 +104,22 @@ foreach ($levels as $level) {
         exit(2);
     }
     $sum = ['clicks' => 0.0, 'leads' => 0.0, 'income' => 0.0, 'cost' => 0.0];
+    $key = ReportSummaryForm::translateDetailKeyById(constant($constant));
     foreach ($rows->fetch_all(MYSQLI_ASSOC) as $row) {
         foreach (array_keys($sum) as $k) {
             $sum[$k] += (float) $row[$k];
+            $groups[$level][(string) $row[$key]][$k] = (float) $row[$k];
+        }
+        foreach (Prosper202\DataEngine\ClickCurrencies::others($row) as $other) {
+            $groups[$level][(string) $row[$key]][$other['currency'] ?? 'none'] = [$other['conversions'], (float) $other['amount']];
         }
     }
     $out['group ' . $level] = $sum;
+}
+
+if ($only === 'groups') {
+    echo json_encode($groups, JSON_THROW_ON_ERROR);
+    exit;
 }
 
 $breakdown = (new Tracking202\Report\RotatorBreakdown($db))->rotators((int) $user, (int) $from, (int) $to, $show);

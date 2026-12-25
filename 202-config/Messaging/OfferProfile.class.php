@@ -121,7 +121,8 @@ final class OfferProfile
         $others = null;
         try {
             $others = \Prosper202\DataEngine\ClickCurrencies::forReport(
-                $conn, $userId, \Prosper202\Conversion\Ledger\RowCurrency::ofAccount($conn, $userId), $since, null, 'd');
+                $conn, $userId, \Prosper202\Conversion\Ledger\RowCurrency::ofAccount($conn, $userId), $since, null,
+                \Prosper202\DataEngine\ShowRows::plain(), 'd');
         } catch (\Throwable $e) {
             self::$readFailed ??= $e->getMessage();
         }

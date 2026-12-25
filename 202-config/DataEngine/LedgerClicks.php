@@ -46,18 +46,17 @@ final class LedgerClicks
 
     /**
      * What stands for $userId's clicks in a page over [$from, $to], or null
-     * when what its `show` reads does ($shown, 202_dataengine itself by
-     * default). A page reading every account's clicks ($userId null,
-     * DataScope) reads it as it is: a spend ledger and a currency are an
-     * account's.
+     * when what the page's `show` reads ($shown) does. A page reading every
+     * account's clicks ($userId null, DataScope) reads it as it is: a spend
+     * ledger and a currency are an account's.
      *
      * Read at the moment of the figures (Connection::atOneMoment()): a sale
      * in a currency this did not see would be added as the account's money.
      *
      * @param ?self $earlier what an earlier moment of the request read over
-     *        the same window, whose costs are kept
+     *        the same window and `show`, whose costs are kept
      */
-    public static function forPage(\mysqli $db, ?int $userId, int $from, int $to, ?ShowRows $shown = null, ?self $earlier = null): ?self
+    public static function forPage(\mysqli $db, ?int $userId, int $from, int $to, ShowRows $shown, ?self $earlier = null): ?self
     {
         if ($userId === null || $userId <= 0) {
             return null;
@@ -69,7 +68,7 @@ final class LedgerClicks
         $currency = \Api\V3\Controllers\UsersController::normalizeCurrency($row['user_account_currency'] ?? null);
 
         $ledger = $earlier?->ledger ?? LedgerCost::forReport($conn, $userId, $from, $to, $currency, 'de');
-        $currencies = ClickCurrencies::forReport($conn, $userId, $currency, $from, $to, 'de', shown: $shown);
+        $currencies = ClickCurrencies::forReport($conn, $userId, $currency, $from, $to, $shown);
         if ($ledger === null && $currencies === null) {
             return null;
         }
@@ -109,9 +108,9 @@ final class LedgerClicks
     }
 
     /** What a page reads in place of 202_dataengine: what its `show` reads without a ledger. */
-    public static function table(?self $ledger, ?ShowRows $shown = null): string
+    public static function table(?self $ledger, ShowRows $shown): string
     {
-        return $ledger === null ? ($shown ?? ShowRows::plain())->table() : $ledger->table;
+        return $ledger === null ? $shown->table() : $ledger->table;
     }
 
     /**

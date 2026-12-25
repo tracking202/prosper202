@@ -386,9 +386,9 @@ final class ClickRetention
     /**
      * deleteClicks() in the caller's transaction: ClickDeletion deletes a
      * click with its conversions and goal rows, all under the click's lock.
+     * The caller passes `left` to refreshLeftBehind() once it has committed.
      * An edge may send a click deleted by name again, and no cutoff says it
      * was deleted: $keepingReceipts leaves its receipt (EdgeLedger).
-     * The caller passes `left` to refreshLeftBehind() once it has committed.
      *
      * @param list<int> $clickIds
      * @return array{rows: array<string, int>, left: list<int>} rows deleted per table, and RepeatVisitOutcomes::leftBehindBy()

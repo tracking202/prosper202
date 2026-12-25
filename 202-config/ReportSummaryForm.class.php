@@ -1010,7 +1010,7 @@ class ReportSummaryForm extends ReportBasicForm
 			$clickScope = "s.user_id" . $user_id_query
 				. " AND s.click_time >= " . (int) $this->getStartTime()
 				. " AND s.click_time <= " . (int) $this->getEndTime();
-			$info_sql .= \Prosper202\Conversion\Ledger\LedgerLevels::join('2c', $clickScope, $currencies !== null, $shown);
+			$info_sql .= \Prosper202\Conversion\Ledger\LedgerLevels::join('2c', $clickScope, $shown, $currencies, $db);
 		}
 
 		if ($this->isDetailIdSelected(ReportBasicForm::DETAIL_LEVEL_PUBLISHERS)) {

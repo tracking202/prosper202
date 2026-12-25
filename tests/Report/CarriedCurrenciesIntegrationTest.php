@@ -12,6 +12,7 @@ use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\DataEngine\ClickRollupSql;
 use Tracking202\Report\RotatorBreakdown;
 
@@ -232,7 +233,7 @@ final class CarriedCurrenciesIntegrationTest extends TestCase
                 self::q("UPDATE 202_conversion_logs SET currency = 'GBP' WHERE user_id = " . self::USER . " AND transaction_id = 'n1'");
             }
             foreach ([[null, null], [self::FROM, self::TO]] as [$from, $to]) {
-                $split = ClickCurrencies::forReport($conn, self::USER, 'EUR', $from, $to);
+                $split = ClickCurrencies::forReport($conn, self::USER, 'EUR', $from, $to, ShowRows::plain());
                 self::assertNotNull($split);
                 self::assertSame($holds === 'both' ? ['GBP', 'USD'] : ($holds === 'counted' ? ['GBP'] : ['USD']), $split->currencies);
                 preg_match_all('/(?:FROM|JOIN) (\((?:[^()]++|(?1))*\))/', $split->join, $m);
@@ -263,7 +264,7 @@ final class CarriedCurrenciesIntegrationTest extends TestCase
         self::oldClick(11, '50');
         self::q('ANALYZE TABLE 202_conversion_logs, 202_dataengine');
         $conn = new Connection(self::$db);
-        $split = ClickCurrencies::forReport($conn, self::USER, 'EUR', null, null);
+        $split = ClickCurrencies::forReport($conn, self::USER, 'EUR', null, null, ShowRows::plain());
         self::assertNotNull($split);
         $explain = static function (string $join) use ($conn, $split): array {
             $stmt = $conn->prepareRead("EXPLAIN SELECT SUM(oc.other_amount_USD) FROM 202_dataengine de $join WHERE de.user_id = ?");
@@ -407,7 +408,7 @@ final class CarriedCurrenciesIntegrationTest extends TestCase
         $old = self::oldClick(1, '50', self::FROM - 5000);
         self::oldRow($old, 'old', '50', 'USD', self::FROM - 5000);
         $conn = new Connection(self::$db);
-        self::assertNull(ClickCurrencies::forReport($conn, self::USER, 'EUR', self::FROM, self::TO));
+        self::assertNull(ClickCurrencies::forReport($conn, self::USER, 'EUR', self::FROM, self::TO, ShowRows::plain()));
 
         self::q('UPDATE 202_clicks SET click_time = ' . (self::FROM + 50) . " WHERE click_id = $old");
         self::q("INSERT INTO 202_click_latest_visits SET click_id = $old, click_time = " . (self::FROM + 50));
@@ -443,7 +444,7 @@ final class CarriedCurrenciesIntegrationTest extends TestCase
         $old = self::oldClick(1, '50');
         self::oldRow($old, 'old', '50', 'EUR');
         self::oldClick(2, '7');
-        self::assertNull(ClickCurrencies::forReport(new Connection(self::$db), self::USER, 'EUR', null, null));
+        self::assertNull(ClickCurrencies::forReport(new Connection(self::$db), self::USER, 'EUR', null, null, ShowRows::plain()));
         self::assertSame([57.0, 55.0, []], self::summary());
     }
 }

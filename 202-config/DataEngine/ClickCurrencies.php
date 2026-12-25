@@ -31,16 +31,15 @@ use Prosper202\Database\Connection;
  * (CarriedValues), so it is under that one before and after; the joined row
  * then names it in `carried`, and the amount is the report's row's own.
  *
- * In a report narrowed by `show` the outcomes of a repeat visit count on
- * another click (ShowRows): each amount is then under the click it counts on,
- * and one replaced there is left out. A click with a value from before the
- * ledger can hold such outcomes beside it; `moved_amount` is what those come
- * to, and the rest of the report's row is that value.
+ * A report of real or filtered clicks has a repeat visit's outcomes on the
+ * click ShowRows counts them on, so each amount is split there, in the
+ * currency its own ledger row recorded. On a real click they stand beside a
+ * value of its own from before the ledger, which has no counted row: that is
+ * what is left of the report's income (restSql()).
  *
  * forReport() answers null when the window holds no such money: the report
  * then runs the statement it always did (ReportCurrenciesIntegrationTest,
- * PageCurrenciesIntegrationTest, CarriedCurrenciesIntegrationTest,
- * RepeatVisitCurrenciesIntegrationTest).
+ * PageCurrenciesIntegrationTest, CarriedCurrenciesIntegrationTest).
  */
 final class ClickCurrencies
 {
@@ -55,23 +54,13 @@ final class ClickCurrencies
     private const string NONE = CarriedValues::NONE;
 
     /**
-     * What the rows counted on click `k` come to when its own value is from
-     * before the ledger (it has no row but pre_ledger ones), so that they are
-     * a repeat visit's; NULL for any other click.
-     */
-    private const string MOVED_AMOUNT = "IF(EXISTS (SELECT 1 FROM 202_conversion_logs ow WHERE ow.click_id = k.click_id"
-        . " AND ow.user_id = k.user_id AND (ow.superseded_reason IS NULL OR ow.superseded_reason <> 'pre_ledger')),"
-        . ' NULL, SUM(cl.click_payout))';
-
-    /**
      * @param string $join a LEFT JOIN onto the report's rows
      * @param list<int|string> $binds the join's, which come before the report's own
      * @param list<string> $currencies the other currencies, NONE last when some amounts have none recorded
      * @param array<string, list<string>> $stored the values the ledger holds for each of them
-     * @param list<string> $carried those of $currencies some clicks' values from before the ledger are in
+     * @param ?CarriedValues $carried the clicks whose values from before the ledger are in some of them
      * @param string $income one report row's income in every currency
      * @param string $leads one report row's leads
-     * @param ShowRows $shown what the report reads its rows from
      */
     private function __construct(
         public readonly string $join,
@@ -82,7 +71,7 @@ final class ClickCurrencies
         private readonly string $row,
         private readonly string $table,
         private readonly int $userId,
-        private readonly array $carried,
+        private readonly ?CarriedValues $carried,
         private readonly string $income,
         private readonly string $leads,
         private readonly ShowRows $shown,
@@ -93,8 +82,10 @@ final class ClickCurrencies
      * The split of [$from, $to] (inclusive, null for no bound) of $userId's
      * clicks, or null when every amount in it is in $accountCurrency. $row is
      * the alias the report gives 202_dataengine; a report that reads another
-     * table by it names that table's income and leads. $shown is what the
-     * report reads its rows from, 202_dataengine itself by default.
+     * table by it names that table's income and leads.
+     *
+     * $shown is what the report reads its rows from (ShowRows::plain() when
+     * its `show` narrows nothing), and $income and $leads are those rows'.
      */
     public static function forReport(
         Connection $conn,
@@ -102,12 +93,11 @@ final class ClickCurrencies
         string $accountCurrency,
         ?int $from,
         ?int $to,
+        ShowRows $shown,
         string $row = 'de',
         ?string $income = null,
-        ?string $leads = null,
-        ?ShowRows $shown = null
+        ?string $leads = null
     ): ?self {
-        $shown ??= ShowRows::plain();
         if (preg_match('/^[a-z0-9_]+$/D', $row) !== 1) {
             throw new \InvalidArgumentException("Not a table alias: $row");
         }
@@ -125,13 +115,14 @@ final class ClickCurrencies
             }
         }
         $counted = $shown->counted('cl');
-        $ledger = ' ' . $shown->logs('INNER', 'cl', 'k');
         if ($stored !== []) {
             // Which of them the window's clicks hold counted money or sales in.
             // Superseded and rejected rows alone leave the report as it was.
-            [$keys, $keyBinds, $keyTypes] = self::keys($shown, $userId, array_merge(...array_values($stored)), $from, $to);
-            $stmt = $conn->prepareRead("SELECT DISTINCT cl.currency FROM ($keys) k$ledger WHERE $counted");
-            $conn->bind($stmt, $keyTypes, $keyBinds);
+            [$keys, $keyBinds, $keyTypes] = self::shownKeys($userId, array_merge(...array_values($stored)), $from, $to, $shown);
+            $stmt = $conn->prepareRead(
+                'SELECT DISTINCT cl.currency FROM ' . self::ledgerOf($keys, $userId, $shown) . ' WHERE ' . $counted
+            );
+            $conn->bind($stmt, $keyTypes . 'i', [...$keyBinds, $userId]);
             $seen = [];
             foreach ($conn->fetchAll($stmt) as $held) {
                 $seen[self::name($held['currency'] ?? null)] = true;
@@ -164,48 +155,47 @@ final class ClickCurrencies
         }
         $parts = [];
         $types = '';
-        $moves = $shown->movesOutcomes();
-        if ($inCounted !== [] || $moves) {
+        $combined = $shown->combinesClicks();
+        if ($inCounted !== [] || ($combined && $carried !== null)) {
             $all = array_merge(...array_values($inCounted));
             $ownSum = $all === [] ? 'SUM(cl.click_payout)'
                 : 'SUM(IF(cl.currency IN (' . implode(', ', array_fill(0, count($all), '?')) . '), 0, cl.click_payout))';
-            [$keys, $keyBinds, $keyTypes] = self::keys($shown, $userId, $all, $from, $to);
-            $parts[] = "SELECT k.click_id, $ownSum AS own_amount, " . implode(', ', $columns) . ($carried === null ? '' : ', NULL AS carried')
-                . ($moves ? ', ' . self::MOVED_AMOUNT . ' AS moved_amount' : '')
-                . " FROM ($keys) k$ledger WHERE $counted GROUP BY k.click_id, k.user_id";
-            $binds = [...$all, ...$binds, ...$keyBinds];
-            $types = str_repeat('s', 3 * count($all)) . $keyTypes;
+            // Beside a value from before the ledger, outcomes moved there in any currency.
+            [$keys, $keyBinds, $keyTypes] = self::shownKeys($userId, $all, $from, $to, $shown, $carried !== null);
+            $click = $shown->isPlain() ? 'cl.click_id' : 'k.click_id';
+            $parts[] = "SELECT $click, $ownSum AS own_amount, " . implode(', ', $columns) . ($carried === null ? '' : ', NULL AS carried')
+                . ($combined ? ', SUM(cl.click_payout) AS counted_amount, SUM(cl.click_id = k.click_id) > 0 AS recorded' : '')
+                . ' FROM ' . self::ledgerOf($keys, $userId, $shown) . " WHERE $counted GROUP BY $click";
+            $binds = [...$all, ...$binds, ...$keyBinds, $userId];
+            $types = str_repeat('s', 3 * count($all)) . $keyTypes . 'i';
         }
         if ($carried !== null) {
-            // A click here holds no counted row of its own, so it is in this
-            // part alone unless a repeat visit's outcomes count on it.
+            // A click here holds no counted row of its own.
             $none = [];
             foreach (array_keys($stored) as $name) {
                 array_push($none, '0 AS ' . self::AMOUNT . $name, '0 AS ' . self::CONVERSIONS . $name);
             }
             $parts[] = 'SELECT cv.click_id, 0 AS own_amount, ' . implode(', ', $none) . ', cv.carried'
-                . ($moves ? ', NULL AS moved_amount' : '') . " FROM ({$carried->sql}) cv";
+                . ($combined ? ', NULL AS counted_amount, 0 AS recorded' : '') . " FROM ({$carried->sql}) cv";
             array_push($binds, ...$carried->binds);
             $types .= $carried->types;
         }
-
-        $names = array_map('strval', array_keys($stored));
-        $width = 2 + 2 * count($stored) + (int) ($carried !== null) + (int) $moves;
-        $table = implode(' UNION ALL ', $parts);
-        if ($moves && $carried !== null) {
-            // One row for a click in both.
-            $sums = ['SUM(pt.own_amount) AS own_amount'];
-            foreach ($names as $name) {
-                foreach ([self::AMOUNT . $name, self::CONVERSIONS . $name] as $column) {
-                    $sums[] = "SUM(pt.$column) AS $column";
+        if ($combined && count($parts) > 1) {
+            // One row a click, or the join would repeat the report's.
+            $sums = [];
+            foreach (array_keys($stored) as $name) {
+                foreach ([self::AMOUNT, self::CONVERSIONS] as $prefix) {
+                    $sums[] = "SUM(p.$prefix$name) AS $prefix$name";
                 }
             }
-            $parts = ['SELECT pt.click_id, ' . implode(', ', $sums) . ', MAX(pt.carried) AS carried,'
-                . " MAX(pt.moved_amount) AS moved_amount FROM ($table) pt GROUP BY pt.click_id"];
+            $parts = ['SELECT p.click_id, SUM(p.own_amount) AS own_amount, ' . implode(', ', $sums) . ', MAX(p.carried) AS carried,'
+                . ' SUM(p.counted_amount) AS counted_amount, MAX(p.recorded) AS recorded'
+                . ' FROM (' . implode(' UNION ALL ', $parts) . ') p GROUP BY p.click_id'];
         }
-        if (count($parts) === 1) {
-            $table = self::builtOnce($parts[0], $width);
-        }
+        $width = 2 + 2 * count($stored) + (int) ($carried !== null) + ($combined ? 2 : 0);
+        $table = count($parts) > 1 ? implode(' UNION ALL ', $parts) : self::builtOnce($parts[0], $width);
+
+        $names = array_map('strval', array_keys($stored));
         usort($names, static fn (string $a, string $b): int => [$a === self::NONE, $a] <=> [$b === self::NONE, $b]);
 
         return new self(
@@ -217,7 +207,7 @@ final class ClickCurrencies
             $row,
             $table,
             $userId,
-            $carried->currencies ?? [],
+            $carried,
             $income ?? "$row.income",
             $leads ?? "$row.leads",
             $shown
@@ -227,31 +217,37 @@ final class ClickCurrencies
     /** One report row's income in the account's currency, for SUM(). */
     public function incomeSql(): string
     {
-        $oc = self::ALIAS;
-        $own = "$oc.own_amount";
-        if ($this->shown->movesOutcomes()) {
-            $own .= " + IF($oc.moved_amount IS NULL" . ($this->carried === [] ? '' : " OR $oc.carried IS NOT NULL")
-                . ", 0, $this->income - $oc.moved_amount)";
+        $own = self::ALIAS . '.own_amount';
+        if ($this->shown->combinesClicks()) {
+            $own .= ' + ' . ($this->carried === null ? $this->restSql() : 'IF(' . self::ALIAS . '.carried IS NULL, ' . $this->restSql() . ', 0)');
         }
 
-        return "IF($oc.click_id IS NULL, $this->income, $own)";
+        return 'IF(' . self::ALIAS . '.click_id IS NULL, ' . $this->income . ', ' . $own . ')';
+    }
+
+    /**
+     * On a click whose outcomes are combined with other clicks', the part of
+     * its income no counted row holds: its value from before the ledger, when
+     * the outcomes moved to it left that counted. 0 on a click with a counted
+     * row of its own, whose value the ledger holds whole.
+     */
+    private function restSql(): string
+    {
+        return 'IF(' . self::ALIAS . '.recorded = 1, 0, ' . $this->income . ' - COALESCE(' . self::ALIAS . '.counted_amount, 0))';
     }
 
     /** One report row's value for $column, one of columnNames(), for SUM(). */
     public function columnSql(string $column): string
     {
         $joined = self::ALIAS . '.' . $column;
-        $wholes = [self::AMOUNT => $this->income, self::CONVERSIONS => $this->leads];
-        if ($this->shown->movesOutcomes()) {
-            // Its value from before the ledger, beside what was moved to it.
-            $moved = self::ALIAS . '.moved_amount';
-            $wholes = [
-                self::AMOUNT => "$this->income - COALESCE($moved, 0) + $joined",
-                self::CONVERSIONS => "IF($moved IS NULL, $this->leads, ($this->income <> $moved) + $joined)",
-            ];
-        }
-        foreach ($wholes as $prefix => $whole) {
-            if (str_starts_with($column, $prefix) && in_array(substr($column, strlen($prefix)), $this->carried, true)) {
+        foreach ([self::AMOUNT => $this->income, self::CONVERSIONS => $this->leads] as $prefix => $whole) {
+            if (str_starts_with($column, $prefix) && in_array(substr($column, strlen($prefix)), $this->carried->currencies ?? [], true)) {
+                if ($this->shown->combinesClicks()) {
+                    $rest = $this->restSql();
+                    $whole = "$joined + " . ($prefix === self::AMOUNT ? $rest
+                        : 'IF(' . self::ALIAS . ".counted_amount IS NULL, $whole, $rest <> 0)");
+                }
+
                 return 'IF(' . self::ALIAS . ".carried = '" . substr($column, strlen($prefix)) . "', $whole, $joined)";
             }
         }
@@ -266,7 +262,7 @@ final class ClickCurrencies
      * currency, and the sum of each of columnNames(). Each adds its values to
      * $binds, all strings, in the order the two are written.
      *
-     * A click from before the ledger has no part ($alias.conv_id is NULL) and
+     * A click from before the ledger has no part ($alias.click_id is NULL) and
      * its money is in the report's own row: $own names its value for one of
      * columnNames().
      *
@@ -289,11 +285,37 @@ final class ClickCurrencies
             $amount = 'IF(' . $this->inSql($currency, $alias, $binds) . ", $alias.amount, 0)";
             $conversions = "IF($alias.reverses_conv_id IS NULL AND " . $this->inSql($currency, $alias, $binds) . ', 1, 0)';
             foreach ([self::AMOUNT . $currency => $amount, self::CONVERSIONS . $currency => $conversions] as $column => $part) {
-                $sums[$column] = 'SUM(' . (in_array($currency, $this->carried, true) ? "IF($alias.conv_id IS NULL, {$own($column)}, $part)" : $part) . ')';
+                $sums[$column] = 'SUM(' . (in_array($currency, $this->carried->currencies ?? [], true) ? "IF($alias.click_id IS NULL, {$own($column)}, $part)" : $part) . ')';
             }
         }
 
         return $sums;
+    }
+
+    /**
+     * For partsTable(), whose part for a value from before the ledger is no
+     * ledger row: the currency of each such value that is not in the
+     * account's, by click_id, as inSql() reads it. Null when there is none.
+     *
+     * @return ?array{0: string, 1: string, 2: list<int|string>} SQL, its bind types and its binds
+     */
+    public function carriedTable(): ?array
+    {
+        if ($this->carried === null) {
+            return null;
+        }
+        $case = '';
+        $values = [];
+        foreach ($this->carried->currencies as $name) {
+            $case .= " WHEN '$name' THEN ?";
+            $values[] = $this->stored[$name][0];
+        }
+
+        return [
+            "SELECT cv.click_id, CASE cv.carried$case END AS currency FROM ({$this->carried->sql}) cv",
+            str_repeat('s', count($values)) . $this->carried->types,
+            [...$values, ...$this->carried->binds],
+        ];
     }
 
     /**
@@ -410,11 +432,10 @@ final class ClickCurrencies
      * their `click_id`, joined to it as $alias. For a FROM whose WHERE names
      * de.user_id. See totals() for the order.
      */
-    public static function rowsOf(string $table, string $alias, ?ShowRows $shown = null): string
+    public static function rowsOf(string $table, string $alias, ShowRows $shown): string
     {
         return "202_dataengine w STRAIGHT_JOIN ($table) $alias ON $alias.click_id = w.click_id"
-            . ' STRAIGHT_JOIN ' . ($shown ?? ShowRows::plain())->table() . ' de'
-            . ' ON de.click_id = w.click_id AND de.click_time = w.click_time AND de.user_id = w.user_id';
+            . ' STRAIGHT_JOIN ' . $shown->table() . ' de ON de.click_id = w.click_id AND de.click_time = w.click_time AND de.user_id = w.user_id';
     }
 
     /**
@@ -568,58 +589,64 @@ final class ClickCurrencies
     }
 
     /**
-     * The clicks with a ledger row in one of $currencies whose visit is in
-     * the window: by the click's time on the ledger row
-     * (user_currency_click_time), and by its latest visit where it was
-     * clicked again after the row was written, since a report holds a click
-     * at its latest visit. Where $shown moves outcomes, each is a click the
-     * rows count on, in the window by its own visit: a sale on a repeat visit
-     * is under the real click, and every real click with outcomes moved to it
-     * is here, whatever their currency.
+     * The clicks of [$from, $to] on which rows in $currencies may count, by
+     * ledgerOf()'s reading of them; more is no harm. In a report that counts
+     * outcomes on another click than their own, the clicks they were moved
+     * to as well, by those clicks' own visits; for any currency when $anyMoved.
      *
      * @param list<string> $currencies
      * @return array{0: string, 1: list<int|string>, 2: string}
      */
-    private static function keys(ShowRows $shown, int $userId, array $currencies, ?int $from, ?int $to): array
+    private static function shownKeys(int $userId, array $currencies, ?int $from, ?int $to, ShowRows $shown, bool $anyMoved = false): array
     {
-        [$sql, $binds, $types] = $currencies === [] ? ['', [], ''] : self::ownKeys($shown, $userId, $currencies, $from, $to);
-        if (!$shown->movesOutcomes()) {
-            return [$from === null ? self::builtOnce($sql . ' GROUP BY o.click_id, o.user_id', 2) : $sql, $binds, $types];
-        }
-        $moved = 'SELECT rt.click_id, rt.user_id FROM 202_repeat_visit_outcomes rt'
-            . ' LEFT JOIN 202_click_latest_visits rlv ON rlv.click_id = rt.click_id'
-            . ' WHERE rt.user_id = ? AND rt.is_repeat = 0';
-        $binds[] = $userId;
-        $types .= 'i';
-        if ($to !== null) {
-            $moved .= ' AND rt.click_time <= ?';
-            $binds[] = $to;
-            $types .= 'i';
-        }
-        if ($from !== null) {
-            $moved .= ' AND (rt.click_time >= ? OR rlv.click_time >= ?)';
-            array_push($binds, $from, $from);
-            $types .= 'ii';
+        [$sql, $binds, $types] = $currencies === [] ? ['', [], ''] : self::keys($userId, $currencies, $from, $to);
+        $held = $anyMoved ? [] : $currencies;
+        $moved = $shown->movedKeys('o', $held === [] ? '1 = 1' : 'o.currency IN (' . implode(', ', array_fill(0, count($held), '?')) . ')', $from !== null, $to !== null);
+        if ($moved === '') {
+            return [$sql, $binds, $types];
         }
 
-        return [$sql === '' ? self::builtOnce($moved, 2) : "$sql UNION $moved", $binds, $types];
+        $bounds = array_values(array_filter([$from, $to], is_int(...)));
+        if ($from !== null) {
+            $bounds = [...$bounds, ...$bounds];
+        }
+
+        return [
+            ($sql === '' ? '' : $sql . ' UNION ') . $moved,
+            [...$binds, $userId, ...$held, ...$bounds],
+            $types . 'i' . str_repeat('s', count($held)) . str_repeat('i', count($bounds)),
+        ];
     }
 
     /**
-     * keys() of the clicks whose rows count on themselves.
+     * The clicks of $keys (k) with the ledger rows (cl) that count on each in
+     * the report's rows, up to a WHERE. One bind after $keys', the account.
+     */
+    private static function ledgerOf(string $keys, int $userId, ShowRows $shown): string
+    {
+        if ($shown->isPlain()) {
+            return "($keys) k INNER JOIN 202_conversion_logs cl ON cl.click_id = k.click_id AND cl.user_id = ?";
+        }
+
+        return "(SELECT kk.click_id, $userId AS user_id FROM (SELECT kk.click_id, " . $shown->outcomeClick('kk.click_id') . ' AS counted_on'
+            . " FROM ($keys) kk " . $shown->outcomeJoin('kk.click_id', (string) $userId) . ') kk WHERE kk.counted_on = kk.click_id) k '
+            . $shown->logs('INNER', 'cl', 'k') . ' AND cl.user_id = ?';
+    }
+
+    /**
+     * The clicks with a ledger row in one of $currencies whose visit is in
+     * the window: by the click's time on the ledger row
+     * (user_currency_click_time), and by its latest visit where it was
+     * clicked again after the row was written, since a report holds a click
+     * at its latest visit.
      *
-     * @param non-empty-list<string> $currencies
+     * @param list<string> $currencies
      * @return array{0: string, 1: list<int|string>, 2: string}
      */
-    private static function ownKeys(ShowRows $shown, int $userId, array $currencies, ?int $from, ?int $to): array
+    private static function keys(int $userId, array $currencies, ?int $from, ?int $to): array
     {
         $in = 'o.user_id = ? AND o.currency IN (' . implode(', ', array_fill(0, count($currencies), '?')) . ')';
-        $join = '';
-        if (!$shown->isPlain()) {
-            $join = ' ' . $shown->outcomeJoin('o.click_id', 'o.user_id');
-            $in .= ' AND ' . $shown->outcomeClick('o.click_id') . ' = o.click_id';
-        }
-        $sql = "SELECT o.click_id, o.user_id FROM 202_conversion_logs o$join WHERE $in";
+        $sql = "SELECT o.click_id FROM 202_conversion_logs o WHERE $in";
         $binds = [$userId, ...$currencies];
         $types = 'i' . str_repeat('s', count($currencies));
         if ($to !== null) {
@@ -628,14 +655,14 @@ final class ClickCurrencies
             $types .= 'i';
         }
         if ($from === null) {
-            return [$sql, $binds, $types];
+            return [self::builtOnce($sql . ' GROUP BY o.click_id', 1), $binds, $types];
         }
         $sql .= ' AND o.click_time >= ?';
         $binds[] = $from;
         $types .= 'i';
 
-        $sql .= ' UNION SELECT o.click_id, o.user_id FROM 202_conversion_logs o'
-            . " INNER JOIN 202_click_latest_visits lv ON lv.click_id = o.click_id$join"
+        $sql .= ' UNION SELECT o.click_id FROM 202_conversion_logs o'
+            . ' INNER JOIN 202_click_latest_visits lv ON lv.click_id = o.click_id'
             . " WHERE $in AND o.click_time < ? AND lv.click_time >= ?";
         array_push($binds, $userId, ...$currencies, ...[$from, $from]);
         $types .= 'i' . str_repeat('s', count($currencies)) . 'ii';

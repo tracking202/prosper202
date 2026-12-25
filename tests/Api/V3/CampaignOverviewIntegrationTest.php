@@ -175,6 +175,30 @@ final class CampaignOverviewIntegrationTest extends TestCase
         self::assertSame(['beta'], $withClicks['filtered']);
     }
 
+    public function testARepeatVisitsSaleCountsWhereTheBreakdownCountsIt(): void
+    {
+        self::row(self::ME, 'quiet', [1, 1, 0, '0', '0.50000']);
+        $real = self::$clickId;
+        self::row(self::ME, 'quiet', [1, 1, 1, '6.00000', '0.50000'], filtered: 1);
+        $repeat = self::$clickId;
+        try {
+            foreach ([[$real, 0, 0, 1, '6.00000'], [$repeat, 1, 1, 0, '0']] as [$click, $isRepeat, $has, $leads, $income]) {
+                self::$db->query("INSERT INTO 202_repeat_visit_outcomes SET click_id = $click, user_id = " . self::ME . ', click_time = ' . self::NOW_ISH
+                    . ", counted_click_id = $real, is_repeat = $isRepeat, has_outcomes = $has, leads = $leads, income = $income");
+            }
+            foreach (['real' => 6.0, 'filtered' => 0.0, 'all' => 6.0] as $show => $income) {
+                $row = array_column(self::overview(['show' => $show])['data'], null, 'aff_campaign_id')[self::$ids['quiet']];
+                $breakdown = array_column((new ReportsController(self::$db, self::ME))
+                    ->breakdown(self::window() + ['breakdown' => 'campaign', 'show' => $show])['data'], null, 'id')[self::$ids['quiet']];
+                self::assertSame($income, $row['total_income'], $show);
+                self::assertSame(array_intersect_key($breakdown, array_flip(self::METRICS)), array_intersect_key($row, array_flip(self::METRICS)), $show);
+            }
+        } finally {
+            self::$db->query("DELETE FROM 202_repeat_visit_outcomes WHERE click_id IN ($real, $repeat)");
+            self::$db->query("DELETE FROM 202_dataengine WHERE click_id IN ($real, $repeat)");
+        }
+    }
+
     public function testARowIsTheListsRecordWithTheFiguresAdded(): void
     {
         $list = (new CampaignsController(self::$db, self::ME))->list(['filter' => ['aff_campaign_id' => (string) self::$ids['beta']]])['data'];
