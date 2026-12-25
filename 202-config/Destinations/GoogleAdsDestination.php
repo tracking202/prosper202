@@ -300,7 +300,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             }
         }
         if (self::api($settings) === GoogleDataManager::DATA_MANAGER) {
-            return $this->ingest(
+            return $this->postEvent(
                 GoogleDataManager::request($conversion, $settings, $test ? $now : $facts->convTime, $facts->zone, $test),
                 $credentials,
                 $summary + [GoogleDataManager::SETTING => GoogleDataManager::DATA_MANAGER],
@@ -552,7 +552,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         if ($now - $correction->saleTime > self::ADJUSTMENT_MAX_AGE) {
             return new SendResult(false, false, null, 'not sent: the sale is more than 54 days old, and Google may count a change to an older one as a second sale', $summary);
         }
-        $result = $this->ingest(
+        $result = $this->postEvent(
             GoogleDataManager::request($conversion, $settings, $correction->saleTime, $correction->zone, false),
             $credentials,
             $summary,
@@ -574,7 +574,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
      * @param array<string, mixed> $credentials
      * @param array<string, mixed> $summary
      */
-    private function ingest(array $request, #[\SensitiveParameter] array $credentials, array $summary, bool $test, int $now, ?\Closure $beforeTransport): SendResult
+    private function postEvent(array $request, #[\SensitiveParameter] array $credentials, array $summary, bool $test, int $now, ?\Closure $beforeTransport): SendResult
     {
         $secrets = self::secrets($credentials);
         $token = $this->accessToken($credentials, $now);

@@ -136,7 +136,7 @@ final class DestinationVerdicts
             $verdict = $unread[$key] ?? ($destination === null
                 ? ['state' => GoogleDataManager::UNREAD, 'reason' => 'the destination cannot be read', 'status' => 0]
                 : $destination['adapter']->verdict($destination['credentials'], (string) $row['request_id'], $now));
-            $done = $this->settle($row, $verdict, $now);
+            $done = $this->closeQuestion($row, $verdict, $now);
             if ($done !== null) {
                 $out[$done]++;
             }
@@ -181,7 +181,7 @@ final class DestinationVerdicts
      * @param array{state: string, reason: string, status: int} $verdict
      * @return 'counted'|'retrying'|'failed'|'undecided'|null null while the question stays open
      */
-    private function settle(array $row, array $verdict, int $now): ?string
+    private function closeQuestion(array $row, array $verdict, int $now): ?string
     {
         $age = $now - (int) $row['accepted_at'];
         $state = $verdict['state'];

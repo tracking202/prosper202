@@ -65,8 +65,10 @@ final class AdClickIdsTravelTogetherTest extends TestCase
         '202-config/OfflineConversion/OfflineExport.php' => [1, 'reads the ids the import files carry'
             . ' (Format::idColumns())'],
         'tracking202/setup/offline_conversions.php' => [1, 'says which ids each import file carries'],
-        '202-config/Destinations/GoogleAdsDestination.php' => [4, 'the Google Ads upload: Google matches a click'
+        '202-config/Destinations/GoogleAdsDestination.php' => [5, 'the Google Ads upload: Google matches a click'
             . ' by gclid, wbraid or gbraid only, and never takes a ttclid, msclkid or fbclid'],
+        '202-config/Destinations/GoogleDataManager.php' => [1, 'answer(): the click id a test fire makes up is a gclid,'
+            . ' the one thing Google may refuse of it'],
         'tracking202/setup/destinations.php' => [1, 'says which ids a Google Ads upload carries'],
         '202-config/Destinations/Capi/PayloadCheck.php' => [4, 'checks a Google Ads or Data Manager body someone pasted:'
             . ' Google matches only its own ids'],
