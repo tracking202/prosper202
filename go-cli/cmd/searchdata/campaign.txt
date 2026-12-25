@@ -1,0 +1,741 @@
+[campaign check-urls]
+find broken offer links
+are my offer pages still up
+dead domains in my offer urls
+test offer links without clicking
+expired ssl on offer urls
+Find offer URLs whose host is dead, without sending clicks
+campaign check-urls
+Checks campaign offer URL slots (aff_campaign_url, _2 to _5) and reports which point at a host that no longer works.
+Opening an offer link can register a click, so by default no HTTP request is sent:
+each unique host is resolved (DNS), connected to (TCP) and, for https, put through a TLS handshake with normal certificate verification, then the connection is closed.
+ok, invalid_url, dns_failed, connect_failed, timeout, tls_failed (and http_failed with --http);
+--http also sends one HEAD request per unique URL (GET only if HEAD answers 405), follows no redirect, and reports http_status and location.
+The offer's network may count these as clicks, so it asks first (--force skips).
+Tokens such as [[subid]] are sent as "p202check".
+every row is still printed on stdout.
+check offer urls
+dead offer links
+advertiser site down?
+are any of my advertisers' pages down
+find campaigns pointing at a domain that's gone
+test my outgoing links without registering clicks
+did any network's link domain expire
+check the cert and dns on every offer url
+am i sending people anywhere that doesnt load
+maxbounty swapped their tracking domains last week and im scared some of my stuff now goes nowhere
+scan every backup offer url too, slots 1 through 5, and tell me which hosts fail
+also want the http status of each advertiser page, i'm ok with the network counting a few hits
+dead offer links?
+broken advertiser pages
+do any of our advertisers' pages no longer exist?
+test all offer addresses without registering clicks
+an advertiser shut down, which destinations no longer load?
+which advertiser pages have an expired https certificate?
+verify that the servers we send visitors to resolve
+check the offer hosts in category 5 only
+we pay for traffic every hour, so make sure none of the pages we send people to is offline
+a network quietly dropped its domain last night, and i need everything whose destination no longer answers
+also send a head request to each clickbooth offer and tell me which return an error, clicks there are acceptable
+my shop links broken?
+any dead destinations
+buyers land on errors
+are my paid visitors landing on dead pages
+which offers send people to a missing website
+test every destination without counting as a visit
+one advertiser went bust, is their website still there
+sales stopped overnight and i fear the page i send people to no longer exists, go through all of them
+before i put money in tomorrow make sure each place i send people actually opens, but don't trip their counters
+a customer emailed saying the link just spins, can you see which of my destinations aren't answering at all
+offer domains still resolving
+SSL broken on offers
+any advertiser domains down, don't fire clicks at them
+sweep slots 1-5 for hosts that stopped answering
+HEAD every offer link and give me status codes
+network migrated domains, which of my offers point nowhere
+sent 3k clicks into a DNS error last weekend, so test every advertiser host without burning a click
+just want the nutra category verified: does each offer host connect and is its cert okay
+nightly job idea: fail loudly if any offer destination has gone dark, but don't inflate the network's click count
+broken offer urls
+dead links
+check campaign urls
+
+[campaign clone]
+duplicate a campaign
+copy an existing offer
+make another campaign like this one
+Clone a campaign
+campaign clone
+clone campaign 14
+duplicate an offer
+same offer, new name
+make another one just like my keto offer
+i want a second copy of offer 88
+same setup again but call it "keto uk"
+replicate the auto insurance campaign settings
+can i duplicate an offer instead of retyping everything
+copy the solar leads campaign as "solar leads tx"
+launching the same offer in canada, so take the us one and make a second from it to edit
+don't want to fill in payout, url and category again, just spin off campaign 203 into a new one
+make a duplicate of our best offer so i can test different settings without touching the original
+duplicate campaign 14
+copy an existing campaign
+clone the keto offer
+make a second version of the solar offer, renamed
+i want the same offer setup again for canada
+reuse the solar offer's settings for a new one
+start from a copy instead of typing it again
+replicate campaign 203 as "vpn deal uk"
+can i base a new offer on another one?
+the user runs the same insurance offer in two countries and wants an identical one, called auto de, for germany
+everything about the sweepstakes offer is right except its title, so produce a twin of it named sweeps july
+rather than filling in payout, category and urls again, take what campaign 61 has and give me another like it
+same again for spain
+copy my best seller
+another just like it
+duplicate number 12 and call it winter version
+don't make me fill it all in twice
+use the yoga one as another's starting point
+make a twin so i can tweak the twin
+the ski boots one is set up perfectly and i need an identical one for snowboards, only with another name
+i'd like to try a different payout without risking the original, so give me a second one that matches it
+we're launching in portugal with the exact same details as france, save me from typing everything over again
+dupe campaign 118
+copy keto for UK
+replicate solar offer setup
+second buyer needs an identical twin of offer 204
+use my dating CPA offer as template for CA
+duplicate offer 56 and call it Keto DE v2
+carbon copy of offer 12 to test higher payout
+network gave me a private payout link, so I want a second version of campaign 77 named Private Payout
+scaling the auto insurance offer to a new geo, take everything from the US one so I don't retype it
+don't touch the original, give me a duplicate I can wreck while I play with cloaking and rotation
+
+[campaign create]
+add a campaign
+new campaign
+add an offer
+Create a new campaign
+campaign create
+new offer $42 payout
+set up offer
+put my new weight loss offer into the tracker
+add an offer that pays $18.50 a lead
+start tracking a new affiliate offer from clickbank
+create campaign "roof leads fl" under category 3
+i got approved for a new offer, add it
+new campaign with 3 offer urls rotating evenly
+just signed with everflow for a debt relief offer paying 65 dollars, enter it with the link they gave me
+i sell my own course for $197, want to add it so i can track ads to the checkout page
+offer pays 30 euros per sale and i want every repeat sale added up, enter it as a fresh campaign
+add a new campaign
+set up an offer
+new campaign, $42 payout
+i got accepted for a new offer, track it
+start tracking a vpn offer paying 18 dollars
+add the maxbounty loan offer under category 3
+where do i enter an offer's link and commission?
+make a campaign that rotates between three offer urls
+register our own product page as something to advertise
+the network just approved us for a gut health offer at $65, so enter its link and commission before launch
+i need a campaign from scratch where repeat sales on a click add up instead of replacing the earlier value
+create an entry for the android game offer with its url, a payout of 2.10 and the app it installs
+something new to sell
+add my first product
+track my etsy page
+i get $30 per course sale, add it
+where do i put in the thing i'm promoting
+nothing here yet, i want to promote mattresses
+get my dog food deal into the system
+i got approved to promote a vpn that pays 45 dollars a sale, how do i put that in
+i have the web address where people buy and know what i earn each time, now i need it added
+my cousin's gym wants sign-ups and pays me 12 euros each, help me start following that from scratch
+add new CPA offer
+new $42 CPA offer
+load MaxBounty offer
+fresh sweeps offer from the AM, get it tracked
+add an EUR offer paying 18 with cloaking on
+new offer rotating between three advertiser links evenly
+put the refinance lead gen in, $65 a lead
+AM just sent me an exclusive hearing aid offer, 85 bucks CPA, need it in the tracker before launch
+new rebill offer where each upsell should add to the click's value rather than overwrite it, set it up
+launching our own SaaS trial, get the signup URL into the tracker worth 12 dollars a conversion under category 4
+add a new offer
+set up an offer paying $35 with its link
+new campaign called Winter Boots, payout 18
+create an offer in the Finance category
+add an offer with three URLs that rotate
+new offer paid in euros
+start tracking a new product I'm promoting
+make a cloaked campaign
+new campaign where every sale on a click adds up instead of replacing
+add my Shopify store as something to advertise
+set up a campaign for my Android app's Play Store link
+new campaign credited with attribution model 4
+register the vpn offer from MaxBounty at $42 a sale
+create campaign without linking clicks into customer journeys
+I just got approved for an offer, put it in the tracker
+we're launching a webinar, put it in the system with a $0 payout and its registration link
+create a campaign
+set up a campaign
+make a new campaign
+i need another campaign
+new offer
+create an offer
+make a new offer
+i need another offer
+
+[campaign delete]
+remove a campaign
+get rid of old offers
+bulk remove campaigns
+Delete a campaign
+campaign delete
+delete campaign 56
+remove dead offers
+trash old offer
+get rid of the offer that got pulled
+bulk remove campaigns 12, 15 and 19
+i don't promote this offer anymore, take it out
+erase the test offer i made
+what gets removed along with campaign 40 on delete
+take "cbd gummies" out of the tracker, it's discontinued
+the network killed three of my offers last month and they're cluttering my list, take them out altogether
+made the same campaign twice by accident, drop number 118 and dont ask me to confirm
+see how many links would go with it before i permanently remove the old payday loan offer
+delete campaign 37
+remove an old offer
+drop three dead campaigns
+get rid of the crypto offer we stopped running
+throw away the test offers i made yesterday
+what else goes away if campaign 9 is removed?
+wipe campaigns 101, 102 and 103 without asking
+the advertiser went bankrupt, take the offer out
+clear out the duplicate vpn campaign for good
+i entered the same loan offer twice, so the second one, number 58, needs to go from the tracker completely
+show me the trackers and pages tied to the hair loss offer before i remove it, then wait for confirmation
+the client cancelled their contract, and all four of their offers should leave the tracker, by id, in one go
+we stopped selling that
+remove the crypto one
+take number 31 out
+the advertiser ended the deal, get rid of it
+i added the same product twice, drop the extra
+clear away 8, 9 and 15 in one go
+what else goes if i remove the mattress
+the keto offer was shut down by the company and i never want to see it in my account again
+i made fake ones while learning, take 3, 4 and 5 out without asking me each time
+that product was recalled so nobody should promote it, remove it from here, but show me the consequences first
+drop offer 93
+remove expired offers
+bin duplicate campaign 207
+offer capped out for good, take it off tracker
+get rid of 41, 42 and 48 together
+what disappears if I remove the casino offer
+network went bust, scrub its offer from my setup
+advertiser never paid us, I want their offer gone, but preview the cascade on trackers and links first
+cleaning up a messy account I inherited, wipe these six test offers and don't ask me one by one
+made the refi offer twice by accident, number 230 is the empty one so take it out
+get rid of a campaign
+delete campaign 5
+erase a campaign
+delete an offer
+remove an offer
+get rid of an offer
+delete offer 5
+erase an offer
+nuke campaign 12
+bin campaign 8
+
+[campaign economics get]
+what margin did i enter
+see saved churn and order value
+view profit assumptions for a campaign
+Show a campaign's saved economics (null: not given)
+campaign economics get
+campaign economics
+saved margin for offer
+churn rate on file
+what gross margin did i enter for campaign 9
+show the order value and refund rate on file
+which customer numbers are stored for the saas offer
+did i fill in close rate for roof leads
+what profit share am i keeping on offer 14
+look up the unit economics saved on campaign 31
+target bid looks way too high, i want to check what margin and churn i typed in for that one
+my partner entered the cost figures for the coffee subscription, can you show me what he put
+before changing anything tell me which business numbers are missing on campaign 77, like fees or repeat orders
+saved campaign economics
+campaign 12 profit assumptions
+margin we stored earlier
+which refund rate is on file for coffee subscriptions?
+read the unit economics entered for campaign 77
+has anyone filled in churn for this offer?
+the close rate and order value we entered earlier
+what numbers is offer 5's target bid based on?
+look up the stored gross margin, skincare offer
+the suggested bid looks far too high, so view the margin, fees and churn that were entered for this offer
+before asking the user for their order value and refund rate, check which of those figures this campaign already holds
+which business figures are still blank for the meal kit campaign, so i know what to ask the client about?
+profit margin i entered
+saved customer worth numbers
+check my refund guess
+what worth per buyer did i enter
+which money assumptions are blank for this product
+did i fill in how many subscribers cancel
+read back my costs for the meal kit
+the suggested bid looks far too high, so show me the margin and refund figures i gave you
+i entered a load of money details for the tea subscription last month and can't remember what i put
+before my accountant calls, show what we assumed about repeat orders and card fees for this one product
+margin on file, 61
+saved churn for SaaS
+unit economics for 142
+what refund rate is saved for the supplements offer
+which close rate is the target bid built on
+AOV and margin currently stored on the skincare campaign
+are fixed onboarding costs filled in for campaign 88
+target CPA looks too generous, so show me the churn, margin and fees somebody entered for that campaign
+client asked what assumptions sit behind their bid ceiling, read me the numbers currently on record for offer 19
+which inputs are still blank on the coffee subscription, I want to know what is measured versus typed in
+
+[campaign economics set]
+unit economics
+set gross margin
+set churn rate
+set order value
+set close rate
+subscription churn and price
+repeat purchase rate
+profit to keep per customer
+save campaign economics
+save economics
+customer economics
+store margin and churn for a campaign
+Save a campaign's economics; only the flags given change, --clear forgets
+campaign economics set
+Saves the figures given and leaves the others as they are.
+--clear names figures to forget (comma-separated, as the flags spell them, or all), so `report bids` measures them again or uses its default.
+--platform replaces the ad platforms the target CPM is worked out for, one flag each:
+"name,ctr_pct" or "name,ctr_pct,converts_pct" (converts_pct is how well the platform's clicks convert against the campaign's average, 100 the same).
+--clear platforms forgets them:
+no platform's CTR is assumed.
+set gross margin 65%
+enter monthly churn
+save campaign unit economics
+average order is $80 with 40% margin, save that
+refunds went up to 12%, update campaign 9
+one in five leads becomes a customer, record that
+only want to keep 20 percent profit per customer
+forget the order value i saved, use measured
+tell the tracker my facebook ctr is 1.4%
+it's a $29 a month subscription and about 6% cancel each month, put that on the campaign for bid targets
+every new customer costs us $15 in onboarding plus 3% card fees, i want that counted for campaign 52
+customers reorder around 3 times a year and i count 12 months of it, save those for the coffee offer
+save gross margin 62%
+update campaign refund rate
+our product costs changed, margin is 48 percent now
+record that a sale brings in $79 a month
+tell the tracker we want to keep 25% profit
+forget the saved close rate on campaign 40
+store meta's click-through rate for the cpm target
+only 1 in 5 leads buys, put that in
+the client told me each customer pays 39 dollars monthly and 6 percent cancel, so write that onto campaign 18
+card fees are 2.9 percent and onboarding costs 15 dollars per customer, and the bid targets should count that
+clear the measured conversion rate override and set a horizon of 24 months for the software trial campaign's lifetime figures
+i keep 40% profit
+one in ten refunds
+people reorder thrice yearly
+note that 6% of subscribers leave each month
+each sale is worth 89 dollars, remember that
+card fees take 3 percent, put that in
+forget the refund number for the tea club
+welcoming each new customer costs me about 20 dollars, use that when working out what i can afford
+only a quarter of the enquiries for my roofing offer turn into paying jobs, please save that figure for it
+my supplier raised prices so i now keep just 35 percent of each order, change that and leave the rest
+gross margin 62%
+churn is 7% monthly
+AOV up to $89
+record 12% refunds on the supplement offer
+leads close at 18 percent, store that on 73
+forget the margin I typed, let it be measured
+Meta CTR 1.4, TikTok 0.9 for campaign 55's CPM
+subscription at 39 a month, 6 percent monthly cancels, 3 percent card fees, put those on the meal kit offer
+finance says keep 30 percent of customer profit, update that on the mattress campaign so target bids reflect it
+buyers place about two more orders a year after the first one, add that to the candle store's numbers
+
+[campaign get]
+look up one campaign
+view settings of a single offer
+check the payout on one campaign
+Get a campaign by ID
+campaign get
+Get a campaign by id.
+Accepts the internal aff_campaign_id (from `campaign list`).
+If you pass the public aff_campaign_id_public (the value in tracking links / the UI), it is resolved automatically;
+use --public to force the public lookup.
+show campaign 27
+campaign 310 details
+look up offer 58
+what's the payout on offer 63
+which offer url is set for campaign 45
+get the campaign with public id 8831024
+pull the settings for car insurance, offer 19
+is cloaking turned on for offer 71
+what currency is offer 12 set up in
+the number in my tracking link is 5520913, which offer is that and what are its settings
+network rep asked me to confirm the link i'm using on offer 84, bring that one up
+i only want to look at offer 150 and see if it's set to replace or add up payouts
+show campaign 52
+one campaign's details
+look up offer 7
+what payout is on the solar offer, id 118?
+read the stored offer url for number 64
+which currency does offer 29 use?
+i have public id 834521, which campaign is it?
+is cloaking turned on for the vpn offer, 90?
+fetch all the settings of offer number 33
+before editing the vpn offer i want its present values, so load the record for number 211 and nothing else
+a tracking link carries a long public number, so resolve it to the campaign it belongs to and show that
+the user asks whether offer 16 adds up several sales or keeps only the latest, so read that one's settings
+describe offer 22
+where's the pillow pointing
+what that one pays
+open up the details of the insurance deal
+what's the web address saved for my candle product
+look up the one with 7731 in its link
+which currency is the norwegian one in
+i need to double check how much i earn per sale on the hearing aid one before telling my partner
+there's a number in my link and i'd like to see the product it belongs to, with all its settings
+someone says the sofa offer sends people to the wrong shop, show me what's saved for just that one
+offer 164 details
+payout on offer 58
+pull up campaign 9021384
+which URLs are in rotation on offer 37
+is cloaking on for 112
+tracking link id is 48213, what offer is that
+payout mode on the rebill offer, replace or accumulate
+conversion came in at zero dollars, so I want to see how offer 146 is configured, payout and currency included
+AM says our link for the refi offer is outdated, what URL do we have on campaign 85
+only have the public number from the UI, show me the whole record of the offer behind it
+show one campaign
+look up a campaign by id
+campaign details
+details of campaign 12
+open campaign 7
+show one offer
+look up an offer by id
+offer details
+details of offer 12
+open offer 7
+campaign 7
+campaign 41
+campaign number 3
+open campaign 12
+
+[campaign list]
+all campaigns
+my offers
+Setup Campaigns
+List campaigns (offers with URLs, payouts, and postback settings)
+campaign list
+list my campaigns
+all offers and payouts
+campaign ids
+what do i have in the tracker to promote
+which campaigns got over 500 clicks last month
+show everything under the insurance category
+find campaigns using a maxbounty link
+everything i'm promoting and what each pays
+campaigns with their clicks and profit for this month
+i need the id numbers for everything i promote so i can put together new links for them
+which of my campaigns use hasoffers.com in the url, don't change anything just show them
+new manager wants to see everything we run along with what each pays, just the full rundown
+list all campaigns
+which offers exist here?
+campaigns with clicks
+i need the id of the insurance offer
+show every offer in category 8 with names resolved
+what are we promoting at the moment?
+which campaigns link to hasoffers.com?
+offers with over 500 clicks in 14 days
+give me the whole set of campaigns and payouts
+the user says "the weight loss one" and i need its number, so print all our offers with their ids
+i am taking stock of this account and want each offer along with last month's clicks, income and net
+before cleaning up the setup, get every campaign across all pages and show which had no clicks in 90 days
+everything i'm promoting
+products in here
+all names and payouts
+which of my offers had any visitors this month
+i need the number that goes with each product
+which ones send people to amazon
+give me all of them in the finance group
+i've added stuff all year and forgot half of it, show the whole lot with what each pays
+which of my products got more than 100 visitors last week, show them all together
+my new assistant doesn't know what we sell here, print out every product with its web address
+all my offers
+offers with 500+ clicks
+payout sheet
+which offers still point at go2cloud links
+every offer in the dating category with names resolved
+every offer in the account with what it pays
+all offers with their last 30 days' traffic
+AM wants to know everything we run with them, give me each offer with URL and payout
+need a rundown of offers and last month's clicks, leads and net beside each so I can prune
+which ones have a hasoffers domain in any slot? the network is moving everything to Everflow this week
+show all my campaigns
+what offers do i have set up
+list campaigns in category 4
+which campaigns link to example.com
+campaigns that got at least 100 clicks this month
+every offer with its payout
+find the id of my mattress campaign
+which campaigns got no traffic last week
+campaigns with traffic stats for the past 3 days
+do i still have anything pointing at example.com
+offers and their urls
+campaign names together with category names instead of numbers
+all campaigns, every page, not just the first fifty
+how many campaigns are in the system
+list campaigns
+show all campaigns
+show my campaigns
+what campaigns do i have
+which campaigns are there
+all my campaigns
+list offers
+show all offers
+show my offers
+what offers do i have
+which offers are there
+
+[report breakdown | campaign list]
+campaigns with their clicks and profit next to them
+which offers were active yesterday, with leads and cost
+
+[campaign optimize]
+redirect losing campaign traffic
+pick a better offer by earnings per click
+rank alternative campaigns by revenue per click
+find a higher epc destination
+Diagnose a campaign and recommend a salvage offer for its traffic
+campaign optimize
+Summarizes the campaign's break-even/ROI status and ranks other offers by EPC, so you can route losing traffic to the offer that monetizes it best.
+The break-even CPC is the payout × conversions per click ("% of clicks");
+conv_rate is the reports' conversions ÷ click-throughs, which is higher on landing-page traffic.
+Each ranked row carries its aff_campaign_id, the id `rotator create --default-campaign` takes.
+A ranking that cannot be read fails the command;
+it is never shown as no salvage offer.
+fix losing campaign
+better offer for traffic
+salvage campaign 33
+this one loses money, where should visitors go instead
+what else could i promote to these clicks
+is campaign 58 below break even and what now
+why isn't my dating promo profitable
+where to reroute mobile clicks from a failing offer
+recommend a replacement offer for campaign 21
+spent $900 on the vpn thing with barely any sales, do i have something else that'd earn more from them
+us clicks on number 90 do fine but canada bleeds, suggest what to show the canadians instead
+payout got cut to $20, can this still work or should i swap in something else i already have
+rescue losing campaign
+better offer, same traffic
+diagnose campaign 25
+campaign 70 is bleeding money, what should replace it?
+where should i send these visitors to stop losing?
+is the diet page below break-even, what beats it?
+suggest a replacement with higher earnings per click
+can my dead loan page's visitors still earn money?
+where would these visitors earn me the most instead?
+push clicks on my loan page have lost money for weeks, so find out why and what to swap in
+for german mobile visitors only, tell me if number 46 breaks even and which others earn more per click there
+the buyer refuses to stop the ads but can change the destination, so rank alternatives to the one losing money
+this offer loses money
+send them somewhere better
+is it worth saving
+what else could i sell to the same visitors
+my diet offer flops, which one instead
+this costs more than it earns, what now
+diagnose why number 18 isn't making a profit
+i've burned 600 dollars on the pet insurance one, should i give up or point those visitors at something else
+visitors keep coming but nobody buys the blender, which of my other products would earn more from the same crowd
+honestly, can the loan offer break even, and if it can't, where should i send its traffic
+salvage offer for keto
+offer 132 bleeding, options?
+reroute losers where
+EPC died here, which offer should get the traffic
+is offer 98 above breakeven, else what replaces it
+better monetizing offer for my Brazil mobile clicks
+payout got cut, find me a stronger EPC offer
+advertiser is scrubbing, I'm at minus 30 percent ROI, which of my other offers would earn more on these clicks
+best backup for the debt relief traffic on Android, going by the last 30 days of EPC in my account
+cap hits tomorrow, tell me how the offer stands on margin and rank the alternatives to send clicks to
+what's wrong with campaign 12
+campaign 8 is losing money, what offer should I send that traffic to instead
+better offer for this traffic
+replacement offer for the dating campaign
+how do I save a losing campaign
+diagnose campaign 31
+which other offer would earn more from the same clicks
+can the sweepstakes campaign be rescued
+swap offer suggestions ranked by epc
+campaign 5 isn't breaking even, what are my options
+is there a better paying offer for my UK visitors on campaign 17
+where should I redirect the traffic from a dying offer
+salvage the keto campaign
+alternative offers for mobile clicks on campaign 20
+health check on one campaign, and what to run in its place
+offer 14 stopped converting, what else could I run to it
+the insurance offer flopped, next best one?
+is campaign 3 above or below break even, and what beats it
+fix my worst campaign
+recommend a different offer for Taboola traffic going to campaign 26
+should I keep running campaign 40 or switch its offer
+my payout got cut on the loan campaign, what offer pays better per click
+get more out of the traffic hitting campaign 2
+what should I do with campaign 19
+backup offer for the hosting campaign, last 30 days of data
+losing traffic, best offer to route it to
+offer got capped, which of my others monetizes these clicks best
+campaign 23 is in the red, which of my other offers would do better with its clicks
+
+[campaign replace-url]
+bulk url change
+rewrite offer urls
+Find campaigns whose offer URLs contain a string and rewrite those URLs in bulk
+campaign replace-url
+Finds every campaign whose offer URL slots (aff_campaign_url, _2 to _5) contain --match (case-insensitive), and rewrites the matching slots:
+--with <text> replaces the matched text inside the URL --set <url> replaces the whole URL;
+{id} and {slug} (the campaign name, lowercased and hyphenated) are filled per campaign
+Run with --dry-run first:
+it lists every campaign, slot, old and new URL and writes nothing.
+Without --dry-run the same list is shown and you are asked to confirm (--force skips the prompt;
+--staged records one proposal per campaign instead of writing).
+Matching runs in the CLI over every page of campaigns, so it works against any server version.
+Re-running is safe with --set (updated URLs no longer contain --match), but with --with it rewrites again if the replacement still contains --match.
+every run that applies a change saves the applied slots (old and new URL, profile, base URL) to ~/.p202/undo/replace-url-<UTC time>.json and prints `Undo with:
+--undo puts old_url back only where the slot still holds that run's new_url;
+slots changed since, and deleted campaigns, are left alone and listed with status skipped.
+An undo that applies changes saves its own manifest, so it can be undone too.
+If a manifest cannot be saved after the writes, the command prints it on stderr and exits 5.
+replace offer domain everywhere
+bulk edit offer urls
+swap affiliate id everywhere
+network changed domains, fix all my links at once
+change aff_id=1002 to aff_id=4410 in every campaign
+find and replace text inside offer links
+undo the mass url change i just made
+point everything on trk.example.com to trk.example.net
+switch http to https on all my links
+clickdealer moved everyone to a new tracking link and i have like 60, not doing it one by one
+show me which links would change before you switch every offer from the old domain to the new one
+all my maxbounty offers should go to one page of mine with the campaign name added on the end
+bulk change offer links
+swap domain across campaigns
+undo last url rewrite
+the network moved domains, fix every affected link
+replace example.com with example.net in all offers
+our affiliate id changed, it sits in 60 links
+change http to https in every destination address
+look for links with aff_id=771 and make it 902
+revert the mass link edit i made this morning
+the advertiser renamed its tracking host, and editing forty entries by hand is silly, so change them all together
+list which offer links would be altered if i exchanged s2=old for s2=new in category 4, writing nothing yet
+all offers that still point to the old store should go to one page each, containing the campaign's id
+shop changed its domain
+swap old address everywhere
+fix 40 links together
+the network moved address, change all my offers
+new affiliate code, put it in every link
+undo that mass link change i just made
+http should be https in all my destinations
+our partner is now called example.com instead of example.net and i don't want to edit thirty products one by one
+all my links have the old id 5512 inside them and must have 8840 instead, show me before changing anything
+i swapped the addresses of all my offers by mistake an hour ago, please put the previous ones back
+swap network domain everywhere
+new aff ID everywhere
+undo Tuesday's link rewrite
+network moved to example.com, change it across every offer
+find go2cloud in offers, make it Everflow links
+dry run changing aff_id=1182 to 2240 in bulk
+force https on all advertiser links at once
+switched networks for forty offers, set each one's link to the new pattern using its id and slug
+sub param is wrong on every offer from this network, s2 should be s1, repair them all in one pass
+botched a mass link edit this morning and I have the manifest file, put the old destinations back
+
+[campaign update]
+change campaign payout
+edit an offer url
+rename a campaign
+move campaign to another category
+rotate between several offer links
+Update a campaign
+campaign update
+raise payout to $48
+rename campaign 17
+change offer link
+my payout went up, fix it on number 24
+update the landing url on the solar campaign only
+turn on link cloaking for offer 39
+set offer 66 to add up repeat sales
+move the vpn offer to another category
+clear out the second offer url on campaign 80
+advertiser bumped us from 35 to 41 dollars a sale starting today, fix that on the keto one
+this one offer should use its own attribution model instead of the account default, set it on campaign 14
+typo in the name of offer 72, it says "insruance leads", should be insurance leads
+raise campaign payout
+rename campaign 19
+edit offer settings
+the vpn offer now pays 24 dollars, not 20
+change the destination link on offer 81
+turn on cloaking for the sweepstakes offer
+move campaign 150 to a different category
+clear the third rotation url from the insurance offer
+make campaign 6 add up repeat sales
+the network emailed that the commission for auto quotes rises to $31.50 on friday, so correct the amount we stored
+i need the crm offer to use the linear attribution model rather than the account's default, leaving everything else alone
+someone typed the title wrong and the currency should be eur, so fix both on existing campaign 97
+they pay more now
+fix one offer's link
+rename the mug deal
+the commission went from 20 to 26, correct it
+i misspelled the product's name, change it
+add up repeat purchases, not only the last
+put the toaster in a different group
+the company says the price per sale drops to 15 on monday, where do i change this offer
+i pasted the wrong web address into the headphones one and just need that single product corrected, nothing else
+i'd like this one product to spread visitors across two pages of the same shop, how do i alter it
+bump offer 71 payout
+repoint offer 44's link
+offer 26 cloaking off
+AM raised us to $48 on hearing aid offer
+rename offer 109 to Refi Nov Private
+clear URL slot 3 on campaign 64, advertiser died
+move 152 into the finance category
+got a pay bump from 30 to 36 today and I want new conversions on that offer to reflect it
+upsells keep overwriting the initial sale on the rebill offer, switch it to add them together instead
+the refi advertiser issued a new landing link, put it in slot one of campaign 83 and leave the rest
+change the payout on campaign 14 to $32
+the offer url moved, point campaign 9 at the new one
+rename the keto campaign
+turn on cloaking for campaign 6
+stop cloaking the insurance offer
+rotate between two offer urls on this campaign
+drop the third offer link from campaign 11
+move campaign 20 into another category
+the advertiser pays in euros now, change that campaign
+advertiser pays 25 GBP for this one, set it
+add up repeat sales on a click instead of keeping the latest payout
+only count the last payout for each click on campaign 4
+tie this campaign to our android app
+credit campaign 8 with a different attribution model than the rest
+leave campaign 13 out of multi touch journeys
+network bumped us to $41 per lead, fix the offer
+edit a campaign
+change a campaign
+modify a campaign
+edit campaign settings
+edit an offer
+update an offer
+change an offer
+modify an offer
+rename an offer
+upgrade the payout on campaign 6

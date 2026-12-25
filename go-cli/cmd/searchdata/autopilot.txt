@@ -1,0 +1,69 @@
+[autopilot suggest]
+budget suggestions
+what to scale
+where to move budget
+which traffic source to pause
+next week's budget
+autopilot
+budget allocation
+suggest budget changes
+Suggest next week's budget, targeting and landing-page moves per traffic source account, each with its chance of gain
+autopilot suggest
+Reads the last --weeks whole weeks of the reports (and the spend ledger, where it costs clicks) per traffic source account, of any ad network, and suggests next week's moves:
+raise, cut, keep, pause or restart a weekly budget;
+exclude or bid up a segment (--dims);
+pick a landing page or keep splitting two.
+Each move carries its amount (from, to), the chance it gains, the expected weekly gain, the ROI the model expects, and its evidence (clicks, sales, cost, revenue, bot share).
+`learned` is the model:
+how late sales come (from the conversion ledger's click and sale times), how a source's price per click rises with its spend, and the value of a sale.
+It changes nothing and calls no AI:
+it is the Beat the AI autopilot's model (autopilot-1.0) on your data, for you or your own Claude to review.
+The same data, window and --seed give the same answer.
+`from` is last week's spend:
+Prosper202 does not see the ad platform's budgets, bids or targeting, so segment moves assume nothing is excluded or bid up now.
+Budget and segment moves are made on the ad platform;
+suggest next week's budget
+autopilot recommendations
+next week's ad moves
+where should I put my ad budget next week
+plan 5,000 for next week across my accounts
+which countries or devices should I exclude next week
+what to raise, cut or pause, with odds
+budget moves with the chance each one pays off
+what would a smart media buyer do next week
+no idea what to tweak on my ads, take the past 8 weeks and make next week's to-do list
+come Monday I need to split 12k between Google, Meta and Bing, what amounts per account give the best shot
+give me next week's moves for the Taboola accounts, including which landing page to pick, and why
+suggest next week's budgets
+what to change next
+weekly optimization plan
+where should money move next week, and how surely
+recommend budget raises and cuts for each ad account
+countries or devices to exclude, with odds of gain
+share a 5000 weekly budget across my ad accounts
+plan next week from the last 8 weeks' results
+what would an expert buyer do with my accounts
+my user has little time for the ads, so give a short list of moves with each one's expected gain
+i want advice only, nothing altered: which accounts to raise, pause or restart and which lander to pick next week
+for the tiktok accounts, tell me what to do in the coming week assuming each sale is worth 35 dollars
+my next ad moves?
+plan next week's budget
+advise on my ads
+$500 for next week's ads, how to split it
+should i put more in facebook or pull back
+which moves would probably make me more money
+which countries should i drop ads in next week
+i'm new and have no idea whether to raise or lower what i spend, give me ideas with the odds
+look at the past eight weeks and tell me, account by account, what you'd do differently in the coming week
+don't touch anything, just list sensible next steps for my ads and how likely each is to pay off
+next week's budget moves
+cut or scale, suggest
+plan my weekly spend
+10k to split across accounts next week, how
+which segments to exclude or bid up next week
+model says scale taboola or not, with odds
+weekly moves for the meta accounts only
+managing nine accounts and can't eyeball them all, tell me per account raise, hold or pause and expected gain
+got two landers splitting on native, should I pick one for next week or keep testing, plus any budget shifts
+learn from the last 8 weeks, value a sale at 65 dollars, and propose where the money goes monday
+

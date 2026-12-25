@@ -1,0 +1,203 @@
+[learning hold]
+keep the expert default
+stop learning a setting
+turn off a learned setting
+Keep a setting's expert default
+learning hold
+Readers get the expert default for this setting and subject, and the cron leaves it, until `release`.
+keep the default setting
+freeze a tuned setting
+dont auto tune this
+dont like what it learned, use expert value
+stop changing the test length for campaign 40
+lock this setting at the factory default for facebook
+quit adjusting that number by itself on my account
+pin the recommended value on landing page 12
+no more automatic learning on this one key
+it keeps adapting to a weird month we had, force the built in value for ppc_network 3 for now
+im fine with it learning everything else but this one setting should stay at what the experts suggest
+the tuned value for traffic account 9 looks crazy, go back to the standard one and leave it there
+freeze a learned setting
+pin setting to default
+stop the system from adjusting this value itself
+do not let campaign 33 use the learned number
+lock that threshold at the recommended value
+i prefer the built-in number over what it learned
+for landing page 12, ignore whatever the data suggests
+prevent the hourly job from changing this key
+the self-tuned value looks wrong for our facebook account, so use the stock one until further notice
+during the holiday rush the user wants this setting to stay as shipped and not adapt
+force the standard starting value for traffic source 5 and leave it that way until i say otherwise
+don't change this automatically
+stick with standard advice
+stop adapting that setting
+use the experts' number, not what it learned
+don't let our weird december shape this setting
+keep the factory value for the facebook account
+freeze that one at what the professionals recommend
+the software keeps moving a number based on our few sales, i'd rather it stayed at the recommended one
+for campaign 14 use the usual expert figure and don't replace it with something worked out from our data
+my consultant insists on the textbook value for this one, so pin it there until i tell you otherwise
+freeze that default
+stop auto-tuning, campaign 88
+pin expert value
+don't let it learn my kill threshold
+stick with the house number for this traffic source
+lander 12 keeps getting tuned, use standard value
+lock the recommended setting on ppc account 6
+black friday data will skew whatever it picks up, keep the stock value account wide until i say
+i don't trust what it figured out from two weeks of junk pop traffic, go back to expert and stay
+client signed off on fixed rules, so that parameter mustn't drift from the built-in figure on campaign 31
+
+[learning list]
+what prosper202 learned
+learned settings
+learned from my data
+expert defaults
+settings tuned to my account
+why is this setting used
+Learned values and expert defaults in use
+learning list
+what has it learned
+defaults vs learned values
+which settings did it tune from my own data
+is it using my numbers or the standard ones
+what values is prosper using for my account now
+show every setting that adapted to us
+any settings im holding at the default
+see what the system figured out about my campaigns
+it says it gets better the more i use it, so what did it actually pick up from me
+i need the key name for the setting that changed on my google account, show them all
+curious which built in assumptions are still generic and which ones come from our own history
+what did it learn
+defaults in use
+which values has prosper202 tuned from our data
+is anything still running on the expert defaults
+show the setting keys and their current values
+which settings are frozen at the moment
+where do these thresholds come from, us or factory
+has the software adapted anything to this account
+the user asks what the system figured out about their traffic on its own, show it all
+i need the exact key and subject of a self-tuned setting before i can do anything with it
+compare the numbers taken from our own history with the stock ones that ship with it
+which numbers are ours
+learned or standard advice
+is it using my results or general rules
+which settings have been tuned to our own shop
+what did you figure out from our past sales
+where are we still running on the experts' guesses
+i heard this program gets smarter with use, show me which of its numbers come from our own history
+someone asked me where the figures behind the suggestions come from, are they ours or somebody's standard recommendation
+an overview of everything it has worked out on its own, plus anything we told it to leave alone
+what's been auto-tuned
+learned vs default values
+which settings are pinned
+has it picked up anything from our spend yet
+what thresholds is the tracker using for my account
+show the self-tuned numbers for each traffic source
+any setting keys i can freeze
+recommendations changed since last month, which values now come from our data instead of the stock ones
+client asks how the tool picks its cutoffs, print everything it's using and where each came from
+taking over the account, i want to know what it has adapted by itself so far
+
+[learning refresh]
+learn from my data now
+relearn settings
+check learned settings now
+Learn now from your data
+learning refresh
+Learns every setting that is not held (or only --key and --subject) from the account's own data, for up to 25 seconds;
+what that time did not reach is answered as left_for_later and the hourly cron takes it.
+Each result's outcome is learned, default (not reliably better than the expert default on past data), thin (too little data), failed, held, left_for_later or error.
+learn now
+update learned settings
+retrain on my data
+dont wait for the hourly job, learn now
+imported 6 months of clicks, recalculate the tuned settings
+relearn only for campaign 27 please
+make it look at my latest results and adjust
+enough data to tune my settings yet, try it
+run the self tuning thing right this minute
+we uploaded a lot of old conversions today and i want the settings to catch up with them now
+force a learning pass on just the one key for traffic source 5, skip the rest
+new month of sales is in, have it work out better settings from our history and tell me what changed
+retrain from our data
+update learned values
+do not wait for the hourly job, retune now
+recalculate the tuned settings for campaign 71
+we imported a year of clicks, adapt to it
+rerun the learning for one setting key only
+retune and see if our numbers beat the stock
+make the system study our latest results immediately
+a big batch of conversions came in this morning, so let the settings adjust to them straight away
+the values it worked out are weeks old, compute fresh ones from the account's own history
+run the self-tuning for traffic source account 9 now and tell me whether it had enough data
+study our sales now
+learn without waiting
+learn our latest results
+we loaded a year of sales, learn from it
+work out our own numbers right away
+have another go at tuning everything to my shop
+try learning now, is there enough history yet
+i don't want to wait for the next automatic round, go through what we've sold and learn from it today
+we had a huge month but the software still uses old results, make it study our results now
+only look again at our tiktok account and see if you can now beat the general rule of thumb
+retune now
+learn from last week
+recompute thresholds today
+don't wait for the hourly cron, retrain
+imported a year of data, tune settings now
+relearn only campaign 88's values, right now
+update the learned numbers for taboola's network id
+we finally have three months of real conversions, make it work out its settings from them now
+force a learning pass so tomorrow's recommendations use the cleaned up click data, all settings
+backfilled missing costs this morning, so whatever it calculated is stale, have it redo the math
+
+[learning release]
+use the learned value again
+learn a held setting again
+learning release
+Undoes `hold` and learns that setting and subject again now;
+false when another run held the lock (the cron then takes it).
+undo the hold
+let it learn again
+unfreeze learned setting
+stop forcing the default on campaign 40
+i locked that setting before, unlock it now
+go back to tuning this one automatically
+take my hold off landing page 12
+resume learning for the facebook network setting
+it can adapt that number from my data again
+i pinned the standard value during the holidays, thats over so let it use our own numbers again
+we held one setting for ppc_account 9 when the data was bad, data is fine now so free it
+remove the freeze on that key for my whole account and have it work out a fresh value
+unfreeze a setting
+stop forcing the expert default on campaign 33
+the rush is over, allow this value to adapt
+unpin the setting i locked last week
+hand landing page 12 back to automatic tuning
+lift the lock on that key, whole account
+resume adapting a value we had kept fixed
+we pinned the stock number for the holidays and now the system may tune it from data again
+traffic source 5 was kept on the shipped value, take that restriction off and relearn it
+someone fixed this setting by hand months ago, remove the block so it follows our results
+let it adapt again
+unfreeze that setting
+stop forcing standard number
+i pinned the expert value in december, undo that
+it may learn from sales there again
+unpin the facebook account from the textbook figure
+we have enough customers now, so unpin it
+i told the program to leave one number alone while business was strange, now it can go back to learning
+campaign 14 was locked to the professionals' advice and i want it to follow our own results once more
+my consultant has left and i'd like the software to work that setting out by itself again, starting now
+let campaign 88 self-tune
+unpin the default
+q4 is over, it can go back to adapting
+stop forcing the expert value on ppc account 6
+hand lander 12's threshold back to the machine
+lift the lock i put on the kill rule
+i pinned that number during black friday, take the pin off and let our own data drive it
+client changed their mind on fixed rules, resume learning for that one parameter on campaign 31
+bot junk is cleaned out, so the value we froze for that source can adapt again
+

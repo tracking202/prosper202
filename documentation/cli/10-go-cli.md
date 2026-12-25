@@ -94,42 +94,52 @@ it does with each page's command line), then the pages no command does and where
 they are done instead. It is about 6,000 tokens (`commands --json` is about
 120,000), prints as text even for an agent that gets JSON by default, and gives
 `{commands[{command, summary, ui[{page, run}]}], not_in_cli[{page, instead,
-hint}]}` with `--json`. On 30 task phrasings written before search was tuned, a
-model given only this catalog chose the right command first for all 30; search put
-it first for 16. On 36 tasks another agent phrased: 34 against 27.
+hint}]}` with `--json`. On two sets of
+task phrasings, a model given only this catalog chose the right command first for
+all 30 and for 34 of 36.
 
-`p202 search <what you want to do>` ranks commands offline by your words, matched
-against each command's name, aliases, description, examples, flags, the values its
-flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
-"Update CPC", "Analyze › IPs") and the words people use for it ("realtime traffic",
-"live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
-`real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
-dead/broken, undo/revert, link/url and create/add/new/set up match, and "per"/"by"
-ask for a breakdown. A
-page or phrase counts in full only when the query names all of it. Each result says
-why it matched and, when a flag value or a task matched, gives the command line to
-try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
-`{query, terms, unknown_terms, good_match, hint, results[]}` (`hint`, naming the
-catalog, only when `good_match` is false), each result with `coverage`, the share of
-the query's words it matched. An inflected word matches its
-base when the commands use the base (`imported` = `import`). There is no typo
-correction: the askers are mostly agents, and on their asks edit-distance matching
-only turned correct words into wrong ones (`came` into `name`, `tmp` into `tcp`). A
-word no command's text has is listed in `unknown_terms` (and above a table as "No
-command mentions"): the commands lack it or call it something else (`approve` where
-they say `apply`), so rephrase or check the catalog before concluding. Two rankings
-are fused (reciprocal rank fusion):
-one scored the way Cloudflare's `cf cli search` scores (MiniSearch's BM25+, each
-field on its own, summed), and one that combines a word's evidence across a
-command's fields before saturating it (BM25F). Search lists candidates, best
-first (`--limit`, default 5); `good_match` is true when the first matched at least
-three quarters of the query's words, and a table says "No confident match" above
-the list when it did not. `--quiet` prints the first path alone, for a script to
-run, and asks more than `good_match` before it does: no word in `unknown_terms`,
-and a first result scoring at least 1.25 times the next command in one of the two
-rankings, unless the words are a page's or a task's own name. Otherwise it exits 1
-with the reason and, in its hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
-on stdout) only when nothing matches, or when the query names, in full, a UI page
+`p202 search <what you want to do>` ranks commands offline by your words, with a
+small table built into the program: for each word people use, how strongly it
+speaks for or against each command. The table was learned from about 26,000 lines, most of
+them ways of asking and the rest from the commands' own help, so "who are my best customers" finds `p202 ltv customers`. The name of a web
+UI page ("Spy", "Update CPC") or one of a task's listed phrases ("realtime traffic")
+finds the command that does it. Search calls no AI model and no server, and keeps
+nothing you type.
+
+Each result says why it matched and, when a flag value or a task matched, gives the
+command line to try (`p202 search spy` offers `p202 click list --follow`); `--json`
+returns `{query, terms, unknown_terms, good_match, hint, results[]}` (`hint`, naming
+the catalog, only when `good_match` is false), each result with `coverage`, the
+share of the query's words it matched. An inflected word the table does not have
+matches its base (`confirming` = `confirm`), and every number is one word
+(`campaign 7` is `p202 campaign get`). There is no typo correction. A word neither
+the table nor any command has is listed in `unknown_terms` (and above a table as "No command
+mentions") and makes the match weaker.
+
+The action asked for is checked after the ranking. For a request that adds or turns
+on a thing ("add", "connect", "turn on"), whatever it is for ("to remove bots"), the
+commands that take something away move down; so does a command the request says not to
+use ("don't", "shouldn't", "nobody can", "before I apply it"). Before a command that
+takes something away, or replaces something for good (a token rotation, a customer
+merge, `change apply`), is a confident answer, search looks for one plain order
+("delete tracker 9", "how do I revoke an API key"). A question ("should I delete
+it"), a part of a thing ("remove tracker cost", "remove the payout from campaign 4")
+or two tasks at once ("add an API key and revoke the old one") get candidates and no
+confident answer: ask for each on its own. The name of a thing alone ("campaign")
+finds its list. All this reads words, not meaning, and can misread a request, so check
+a command with `--help` before a script runs it.
+
+Search lists candidates, best first (`--limit`, default 5). `good_match` is true
+when the first scores high enough to be a confident answer, and a table says "No
+confident match" above the list when it does not. On 143 tasks two writers phrased
+without seeing how search works, the first result was right for 104 and the first
+three held the right command for 123; 76 first results were confident, 68 of them
+right. Of 77 tasks no command does, 3 got a confident answer. `--quiet` prints the
+first path alone, for a script to run, and asks more than `good_match` before it
+does: no word in `unknown_terms`, and no other command as likely, unless the words
+are a page's or a task's own name. Otherwise it exits 1 with the reason and, in its
+hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
+on stdout) only when nothing matches, or when the query is the name of a UI page
 no command does (Watch TV202, Hot Deals & Discounts, VIP Perks Profile, Help,
 Home, the 1-click upgrade); it then says where that is done instead.
 
@@ -141,6 +151,29 @@ use, aliases, short and long description, examples, whether it runs, and its fla
 phrases}`: the command line for each web UI page it does). The pages no command does
 are listed once under `not_in_cli` with `instead` and `hint`. Global flags are
 listed once and hidden flags are left out. `p202 --help` points at all three.
+
+### Teaching search a new command
+
+The table is `go-cli/cmd/search.idx`, built from the readable requests in
+`go-cli/cmd/searchdata/`, one file per command group. A command without at least 12
+requests there fails `TestEveryCommandHasSearchExamples`.
+
+1. In `searchdata/<group>.txt`, add `[<command path>]` and under it one request a
+   line: 20 or more ways a person or an agent would ask, short and long, with and
+   without the command's own words. A command that takes something away or replaces it
+   also needs its verb known to `search_action.go`
+   (`TestEveryCommandThatTakesAwayIsKnownAsOne` says when it is not). `[a | b]` is for requests two commands answer
+   equally well. Requests no command does go under `[NONE]` in `_none.txt`; when a
+   new command does one of them, move it.
+2. Never copy a request from a test or from `tests/fixtures/agent-eval/cases/`. An IP
+   address in one is from `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` or
+   `2001:db8::/32`, which belong to nobody.
+3. Rebuild from `go-cli/` (a few seconds) and commit both:
+   `go test ./cmd -run TestSearchIndexIsCurrent -update-search-index`.
+
+The build gives the same file on every machine, and the same test without the flag
+fails when `search.idx` is not what `searchdata/` builds. When a merge conflicts in
+`search.idx`, resolve the text files and rebuild it.
 
 ## Commands
 

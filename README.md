@@ -464,7 +464,7 @@ recover from a failure without a person in the loop. So:
 - **Find a command by describing the task.** `p202 commands --brief` lists
   every command on one line with the web UI page it does, about 6,000 tokens:
   the catalog an agent reads to choose. `p202 search find dead destination links`
-  ranks commands, flags and flag values by your words, offline; the name of a
+  ranks commands by your words, offline; the name of a
   web UI page (`p202 search spy`) or the words for it (`p202 search realtime
   traffic`) give the exact command line, and a weak first match is flagged as
   one (`good_match: false`) rather than passed off as the answer;
