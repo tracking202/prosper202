@@ -29,6 +29,8 @@ android {
     lint {
         abortOnError = true
         warningsAsErrors = true
+        // Reported, not failed on, as in :integrity.
+        informational += "GradleDependency"
     }
 
     testOptions {
