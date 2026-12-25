@@ -113,6 +113,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Multi-touch Attribution Engine](features/advanced-attribution-engine.md)
 - [The Prosper202 UI Standard](features/ui-standard.md)
 - [Extensions](features/extensions.md) — other publishers' services with a narrow API key, signed events and pages in fixed places; how to install one, and how to write one
+- [Two-factor sign-in](features/two-factor-sign-in.md) — a code from an authenticator app after the password, recovery codes, requiring it of everyone, and what to do about a lost phone
 - [Integration secrets](features/integration-secrets.md) — the sealed store, the key kept outside the database (`P202_SECRETS_KEY`), rotation with an overlap, and which secrets are in it
 - [Database backups](features/backups.md) — daily encrypted backups to S3-compatible storage or a directory, the backup key and where to keep it, restoring, and the backup the 1-click upgrade makes first
 - [The redirect path](features/redirect-path.md) — what may run while a visitor waits for a redirect: no third-party code, no call to another server, no unbounded read; how extensions work without it

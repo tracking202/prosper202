@@ -315,7 +315,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	$links[] = ['id' => 'ResourcesPage', 'href' => '202-resources/', 'icon' => 'star', 'label' => 'Hot Deals<span class="p202c-nav__label--long"> &amp; Discounts</span>', 'raw' => true, 'active' => $nav1 === '202-resources'];
 
 	$menu = [
-		['id' => 'PersonalSettingsPage', 'href' => '202-account/account.php', 'label' => 'Personal Settings', 'active' => $nav2 === 'account.php'],
+		['id' => 'PersonalSettingsPage', 'href' => '202-account/account.php', 'label' => 'Personal Settings', 'active' => in_array($nav2, ['account.php', 'two-factor.php'], true)],
 	];
 	if ($can('access_to_vip_perks')) {
 		$menu[] = ['id' => 'VIPPerksPage', 'href' => '202-account/vip-perks.php', 'label' => 'VIP Perks Profile', 'active' => $nav2 === 'vip-perks.php', 'badge' => $hasPerksBadge ? 'notification-perks' : null];

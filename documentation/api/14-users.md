@@ -214,6 +214,13 @@ curl -s "$P202/api/v3/users/1/click-filter/test?ip=198.51.100.7" -H "Authorizati
 | `user_timezone` | string | No | A PHP time zone name such as `America/New_York`, as Personal settings offers them (default: UTC); anything else is `422` |
 | `user_active` | integer | No | `1` can sign in and use its API keys (default), `0` cannot: its keys answer `401`, and a browser it is signed in on is signed out at its next request, also one that makes no request until the user is `1` again. Every remember-me key the user holds is deleted in the same write, so no browser kept signed in signs back in when the user is `1` again; a key that cannot be deleted leaves the user as they were and answers `500`. Any other value is `422` rather than read as `0` |
 
+A user also answers `two_factor` (read-only, from 1.9.84): 1 when the user
+signs in with a code from an authenticator app as well as the password, 0
+otherwise. The user turns it on under Account › Personal settings, and an
+admin can turn it off for them under Account › User management; no endpoint
+changes it
+([Two-factor sign-in](../features/two-factor-sign-in.md)).
+
 A user also answers `user_public_publisher_id` (read-only): the id a publisher
 link carries as `t202pubid`. Add `&t202pubid=<id>` to a tracking link to make
 it that user's publisher link; its clicks are credited to the user when they

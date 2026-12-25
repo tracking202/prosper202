@@ -6,6 +6,7 @@ require_once __DIR__ . '/../202-config/functions-account-ui.php';
 require_once __DIR__ . '/../202-config/functions-click-filter-ui.php';
 require_once dirname(__DIR__) . '/202-config/Messaging/ConsentPolicy.class.php';
 require_once __DIR__ . '/../202-config/functions-alerts-ui.php';
+require_once __DIR__ . '/../202-config/functions-two-factor-ui.php';
 
 AUTH::require_user();
 
@@ -379,41 +380,6 @@ $p202RecordConsentChoices = static function () use ($db): bool {
 	return $saved;
 };
 
-// The current-password check a change of the password or the email makes:
-// 'ok', 'missing', 'wrong', or 'unread' when the stored hash could not be
-// read (not a wrong password, and not counted as one). Wrong answers count
-// toward one limit for both forms, and the session ends at it: someone
-// holding a session they shouldn't (shared machine, ridden cookie) must not
-// guess the password toward a takeover, nor point the lost-password mail at
-// an address of their own. The token is checked before this is called, so a
-// forged cross-site POST cannot force anyone out.
-$p202CurrentPasswordCheck = static function (int $userId, mixed $posted) use ($db): string {
-    if (!is_string($posted) || $posted === '') {
-        return 'missing';
-    }
-    try {
-        $passConn = new \Prosper202\Database\Connection($db);
-        $verify_stmt = $passConn->prepareWrite('SELECT user_pass FROM 202_users WHERE user_id = ? LIMIT 1');
-        $passConn->bind($verify_stmt, 'i', [$userId]);
-        $stored = $passConn->fetchOne($verify_stmt);
-    } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception) {
-        return 'unread';
-    }
-    if (!$stored || !verify_user_pass($posted, (string) ($stored['user_pass'] ?? ''))['valid']) {
-        $_SESSION['pw_change_fails'] = (int) ($_SESSION['pw_change_fails'] ?? 0) + 1;
-        if ($_SESSION['pw_change_fails'] >= AUTH::MAX_PASSWORD_REAUTH_FAILS) {
-            // As the sign-out: this browser's remember-me key goes too.
-            AUTH::signOut();
-            header('location: ' . get_absolute_url() . '202-login.php');
-            exit;
-        }
-        return 'wrong';
-    }
-    // The legitimate owner: clear the failure counter.
-    unset($_SESSION['pw_change_fails']);
-    return 'ok';
-};
-
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 	$submittedEmail = isset($_POST['user_email']) ? trim((string)$_POST['user_email']) : $currentUserEmail;
@@ -450,7 +416,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         // checked is the one whose email the save below writes.
         if (!isset($error['user_email']) && $submittedEmail !== $currentUserEmail) {
             $emailOwnerId = (int) ($canPersonal ? $_SESSION['user_id'] : $_SESSION['user_own_id']);
-            $emailPasswordCheck = $p202CurrentPasswordCheck($emailOwnerId, $_POST['email_current_password'] ?? null);
+            $emailPasswordCheck = p202_account_check_password($db, $emailOwnerId, $_POST['email_current_password'] ?? null);
             if ($emailPasswordCheck === 'missing') {
                 $error['email_current_password'] = 'Enter your current password to change your email.';
             } elseif ($emailPasswordCheck === 'unread') {
@@ -1107,7 +1073,7 @@ if (!empty($_POST['change_user_pass']) && $_POST['change_user_pass'] == '1') {
 	}
 
 	//check to to see if old user_pass is correct
-    $passwordCheck = $p202CurrentPasswordCheck((int) ($_SESSION['user_own_id'] ?? 0), $_POST['user_pass'] ?? null);
+    $passwordCheck = p202_account_check_password($db, (int) ($_SESSION['user_own_id'] ?? 0), $_POST['user_pass'] ?? null);
     if ($passwordCheck === 'missing') {
 		$passErrors['user_pass'] = 'You must enter your current password.';
     } elseif ($passwordCheck === 'unread') {
@@ -1318,6 +1284,14 @@ if (!\Prosper202\Report\AccountZone::isZone($currentTimezone)) {
 
 $profileAdvancedErrors = array_intersect_key($profileErrors, array_flip(['user_keyword_searched_or_bidded', 'user_bid', 'user_referer', 'user_pref_privacy', ...array_keys($privacySwitches), 'user_pref_same_ip_fallback', 'user_pref_click_id_params', 'user_pref_fast_postbacks', 'cloak_referer', 'user_pref_ad_settings', 'user_tracking_domain']));
 $privacyStored = \Prosper202\Http\PrivacySwitches::fromRow($user_row)->columns();
+
+try {
+    $twoFactorOn = (new \Prosper202\User\TwoFactor\TwoFactorStore(new \Prosper202\Database\Connection($db)))
+        ->status((int) $_SESSION['user_own_id'], time()) !== null;
+} catch (\Throwable $failed) {
+    error_log('account.php: two-factor sign-in could not be read: ' . $failed->getMessage());
+    $twoFactorOn = null;
+}
 
 template_top('Personal Settings');
 ?>
@@ -2030,6 +2004,17 @@ echo p202_account_render_flashes($extraFlashes);
 						<button class="btn btn-secondary" type="submit">Change password</button>
 					</div>
 				</form>
+			</div>
+		</section>
+
+		<section class="p202-panel mt-4" id="two-factor">
+			<div class="p202-panel__head">
+				<h2 class="p202-panel__title">Two-factor sign-in</h2>
+				<?php echo p202_two_factor_pill($twoFactorOn); ?>
+			</div>
+			<div class="p202-panel__body">
+				<p>Sign in with your password and a code from an app on your phone, so a stolen password is not enough.</p>
+				<a class="btn btn-secondary" href="<?php echo $e(get_absolute_url() . '202-account/two-factor.php'); ?>"><?php echo $twoFactorOn === false ? 'Set up' : 'Manage'; ?></a>
 			</div>
 		</section>
 

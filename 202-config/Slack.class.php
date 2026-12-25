@@ -191,6 +191,11 @@ class Slack {
       'user_pref_cloak_referer_changed' => '#[user] changed the Cloaked Referer setting from: [old_pref] to: [new_pref]',
       'user_email_changed' => '#[user] changed the main account email from: [old_email] to: [new_email]',
       'user_added_app_api_key' => '#[user] created a Prosper202 App API Key',
+      'two_factor_on' => '#[user] turned on two-factor sign-in',
+      'two_factor_moved' => '#[user] moved two-factor sign-in to another phone',
+      'two_factor_off' => '#[user] turned off two-factor sign-in',
+      'two_factor_off_for' => '#[user] turned off two-factor sign-in for: #[username]',
+      'two_factor_required' => '#[user] made two-factor sign-in [status] for every user',
       'user_removed_app_api_key' => '#[user] removed a Prosper202 App API Key',
 
       //User Management

@@ -351,9 +351,11 @@ Each row is `login_id`, `user_name` (as typed), `ip_address`, `login_time`
 `status` is how the attempt ended: `passed`, `failed` (the user name or
 password was wrong or left out, or the database failed before the password
 was checked), or
-`not_completed` — the password was right, but a database failure stopped the
-sign-in (recording it, starting the session, or storing a re-hashed legacy
-password) and the user was asked to try again. The sign-in throttle (10
+`not_completed` — the password was right, and the sign-in did not finish:
+no two-factor code followed the password, or a database failure stopped it
+(recording it, starting the session, or storing a re-hashed legacy password)
+and the user was asked to try again. A wrong two-factor code is a `failed`
+attempt of its own. The sign-in throttle (10
 failures per user name, 50 per address, in 15 minutes) counts `failed` alone,
 so a database hiccup never locks anyone out. `login_success` is true for
 `passed` alone. A row holding a value no version of Prosper202 writes answers

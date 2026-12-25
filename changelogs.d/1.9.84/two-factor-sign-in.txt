@@ -1,0 +1,7 @@
+-- New: Two-factor sign-in (Account › Personal settings): a 6-digit code from an authenticator app after the password, with 10 single-use recovery codes. Turning it on signs the user's other browsers out. An admin can require it of everyone (Account › Settings) and turn it off for a user who lost their phone (Account › User management). API keys are not asked for a code.
+app: New: Two-factor sign-in with an authenticator app and recovery codes, which an admin can require of everyone.
+-- New: `GET /users` and `GET /users/{id}` answer `two_factor`, 1 for a user who signs in with it and 0 otherwise.
+-- Changed: A sign-in whose password was right and that stopped at the two-factor code is logged as `not_completed`, and a wrong code as `failed`, which the sign-in throttle counts.
+-- Changed: The license key page no longer takes the password of a user who has two-factor sign-in on; they sign in first.
+-- Fixed: "Keep me signed in" stores nothing when the password was changed in another browser while the sign-in was finishing. The browser stayed remembered after the change that was to sign it out.
+-- Fixed: Accounts that stored their first integration secret (a Shopify webhook secret, a saved postback's token) at the same moment could deadlock, and one of them was refused.

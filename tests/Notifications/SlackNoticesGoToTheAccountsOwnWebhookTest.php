@@ -29,6 +29,7 @@ final class SlackNoticesGoToTheAccountsOwnWebhookTest extends TestCase
      */
     private const OTHER_ACCOUNT = [
         '202-login.php' => "(int) \$user_row['user_id']",
+        '202-two-factor.php' => '$userId',
         '202-cronjobs/index.php' => '1',
         'tracking202/static/cb202.php' => '$outcome->accountId',
     ];
@@ -36,7 +37,7 @@ final class SlackNoticesGoToTheAccountsOwnWebhookTest extends TestCase
     /** The pages that announce an account's changes, each through Slack::forAccount(). */
     private const PAGES = [
         '202-account/account.php', '202-account/administration.php', '202-account/api-integrations.php',
-        '202-account/user-management.php', 'tracking202/ajax/delete_tracker.php',
+        '202-account/two-factor.php', '202-account/user-management.php', 'tracking202/ajax/delete_tracker.php',
         'tracking202/ajax/generate_tracking_link.php', 'tracking202/ajax/get_adv_landing_code.php',
         'tracking202/ajax/get_landing_code.php', 'tracking202/ajax/rotator.php',
         'tracking202/setup/_base/SetupController.php', 'tracking202/setup/aff_campaigns.php',
@@ -137,7 +138,7 @@ final class SlackNoticesGoToTheAccountsOwnWebhookTest extends TestCase
                     $otherSeen[$path] = true;
                     continue;
                 }
-                self::assertStringContainsString("\$_SESSION['user_id']", $call, "$path: the account is the session's");
+                self::assertMatchesRegularExpression('/\$_SESSION\[\'user_(own_)?id\'\]/', $call, "$path: the account is the session's");
                 $calls++;
             }
         }

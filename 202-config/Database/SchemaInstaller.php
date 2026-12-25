@@ -27,6 +27,7 @@ use Prosper202\Database\Tables\GoalTables;
 use Prosper202\Database\Tables\ReferralTables;
 use Prosper202\Database\Tables\SecretTables;
 use Prosper202\Database\Tables\SyncTables;
+use Prosper202\Database\Tables\TwoFactorTables;
 use Prosper202\Database\Exceptions\SchemaInstallException;
 
 /**
@@ -79,6 +80,7 @@ final class SchemaInstaller
             $this->createBenchmarkTables();
             $this->createExtensionTables();
             $this->createReferralTables();
+            $this->createTwoFactorTables();
             $this->createEdgeTables();
             $this->setCollations();
         } catch (SchemaInstallException $e) {
@@ -274,6 +276,12 @@ final class SchemaInstaller
     public function createAuditLogTables(): void
     {
         $this->createTablesFromDefinitions(AuditLogTables::getDefinitions());
+    }
+
+    /** Create the two-factor sign-in's tables (TwoFactorTables). */
+    public function createTwoFactorTables(): void
+    {
+        $this->createTablesFromDefinitions(TwoFactorTables::getDefinitions());
     }
 
     /** Create the referral keys' and event ledger's tables (ReferralTables). */

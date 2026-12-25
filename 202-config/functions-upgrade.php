@@ -6522,11 +6522,21 @@ class UPGRADE
         }
 
         if ($prosper202_version == '1.9.83') {
-            // Reconcile all 1.9.84 tables here before recording the new version.
-            if (_upgrade_query("UPDATE 202_version SET version='1.9.84'") !== false) {
-                $prosper202_version = '1.9.84';
+            // Reconcile all 1.9.84 tables before advancing the stored version.
+            // Everything here is safe to repeat, as in the 1.9.81 step.
+            $step_ok = _upgrade_measurement_tables([
+                // Two-factor sign-in (Prosper202\User\TwoFactor): off for every user until they set it up.
+                ...\Prosper202\Database\Tables\TwoFactorTables::getDefinitions(),
+            ]);
+            if ($step_ok) {
+                if (_upgrade_query("UPDATE 202_version SET version='1.9.84'") !== false) {
+                    $prosper202_version = '1.9.84';
+                } else {
+                    _upgrade_note('failed to persist version 1.9.84; leaving version at 1.9.83 so the next run retries.');
+                }
             } else {
-                _upgrade_note('failed to persist version 1.9.84; leaving version at 1.9.83 so the next run retries.');
+                _upgrade_note('a change of the 1.9.84 step could not be made (the list above);'
+                    . ' leaving version at 1.9.83 so the next run retries.');
             }
         }
 

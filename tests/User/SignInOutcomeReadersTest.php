@@ -100,6 +100,10 @@ final class SignInOutcomeReadersTest extends TestCase
     public static function comparisonShapes(): iterable
     {
         yield 'SQL equality' => ["\$sql = 'SELECT COUNT(*) FROM t WHERE login_success = 0';", ['login_success = 0']];
+        yield 'SQL equality after an assignment' => [
+            "\$sql = 'UPDATE t SET login_success = ? WHERE login_success = ?';",
+            ['login_success = ?'],
+        ];
         yield 'SQL inequality' => ['$q = "... WHERE login_success != 1 AND x";', ['login_success != 1']];
         yield 'SQL <>' => ['$q = "WHERE `login_success` <> 1";', ['login_success` <> 1']];
         yield 'SQL IN' => ["\$q = 'WHERE login_success IN (0, 2)';", ['login_success IN (0']];
@@ -136,6 +140,7 @@ final class SignInOutcomeReadersTest extends TestCase
             "<?php \$t = 'KEY `throttle_user` (`user_name`(64), `login_success`, `login_time`)';",
             "<?php \$t = '`login_success` tinyint(1) NOT NULL,';",
             "<?php // WHERE login_success = 0\n",
+            "<?php \$sql = 'UPDATE 202_users_log SET login_success = ?, login_error = ? WHERE login_id = ?';",
         ];
         foreach ($reads as $source) {
             self::assertSame([], self::comparisons(self::codeOf($source)), $source);
@@ -159,6 +164,8 @@ final class SignInOutcomeReadersTest extends TestCase
     /** @return list<string> each comparison of the column the code makes */
     private static function comparisons(string $code): array
     {
+        // An UPDATE's first assignment is not a comparison.
+        $code = (string) preg_replace('/\bSET login_success = \?/', 'SET', $code);
         // The name with its closing quote, backtick or bracket, then an operator.
         $name = 'login_success[\'"`\]]*\s*';
         $element = '\$\w+\[[\'"]login_success[\'"]\]';

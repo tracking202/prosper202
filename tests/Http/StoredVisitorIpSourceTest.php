@@ -144,15 +144,24 @@ final class StoredVisitorIpSourceTest extends TestCase
                 $callers[] = $path;
             }
         }
-        self::assertSame(['202-login.php'], $callers, 'SignInRecord has one caller');
+        self::assertSame(['202-config/functions-auth.php'], $callers, 'SignInRecord has one caller');
 
-        $source = (string) file_get_contents(SourceScan::repoRoot() . '/202-login.php');
+        $source = (string) file_get_contents(SourceScan::repoRoot() . '/202-config/functions-auth.php');
         $records = array_values(array_filter(
             CallArgs::calls($source, ['record']),
             static fn (array $call): bool => $call['operator'] === '->'
         ));
         self::assertCount(1, $records, 'one ->record() call');
         self::assertSame('$login_ip', CallArgs::text($records[0]['args'][1] ?? []), 'the second argument');
+
+        $pages = 0;
+        foreach (SourceScan::phpFiles() as $path => $page) {
+            foreach (CallArgs::calls($page, ['completeSignIn']) as $call) {
+                $pages++;
+                self::assertSame('$login_ip', CallArgs::text($call['args'][2] ?? []), "$path:{$call['line']}: the address");
+            }
+        }
+        self::assertSame(2, $pages, 'the password page and the two-factor page');
     }
 
     public function testTheClickFilterIsCalledWithTheArgumentsItTakes(): void

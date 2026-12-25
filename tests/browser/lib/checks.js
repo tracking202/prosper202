@@ -367,6 +367,7 @@ const ACCOUNT_PAGES = [
   { name: 'Proposed changes', path: '/202-account/proposed-changes.php' },
   { name: 'Referral tokens', path: '/202-account/referral.php' },
   { name: 'Key activity', path: '/202-account/key-activity.php' },
+  { name: 'Two-factor sign-in', path: '/202-account/two-factor.php' },
 ];
 
 /** What every Account page was built on before U6: the classic grid and panels. */
@@ -561,6 +562,8 @@ module.exports.updatePageBaseline = updatePageBaseline;
  */
 const STANDALONE_PAGES = [
   { path: '/202-login.php', heading: 'Sign in' },
+  // With no password typed first, the code page goes back to the sign-in.
+  { path: '/202-two-factor.php', heading: 'Sign in' },
   { path: '/202-lost-pass.php', heading: 'Reset your password' },
   { path: '/202-pass-reset.php?key=unknown', heading: 'This reset link does not work' },
   { path: '/202-404.php', heading: 'Page not found' },

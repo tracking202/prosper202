@@ -39,6 +39,7 @@ return [
         '202-js',
         '202-license.php',
         '202-login.php',
+        '202-two-factor.php',
         '202-lost-pass.php',
         '202-pass-reset.php',
         '202-resources',

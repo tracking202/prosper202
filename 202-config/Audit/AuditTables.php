@@ -60,6 +60,9 @@ final class AuditTables
 
         '202_users' => ['users', 'user_id', self::SETUP],
         '202_users_pref' => ['user-preferences', 'user_id', self::SETUP],
+        '202_user_two_factor' => ['two-factor', 'user_id', self::SETUP],
+        '202_user_recovery_codes' => ['two-factor-recovery-codes', 'user_id', self::SETUP],
+        '202_two_factor_policy' => ['two-factor-policy', null, self::SETUP],
         '202_user_role' => ['user-roles', 'user_id', self::SETUP],
         '202_roles' => ['roles', 'role_id', self::SETUP],
         '202_role_permission' => ['roles', 'role_id', self::SETUP],
@@ -343,6 +346,7 @@ final class AuditTables
     public const QUIET_COLUMNS = [
         '202_api_keys' => ['last_used_at', 'last_used_api', 'last_used_client'],
         '202_edge_keys' => ['last_used_at'],
+        '202_user_two_factor' => ['last_step', 'failed_codes', 'locked_until'],
         '202_users' => [
             'user_last_login_ip_id', 'user_hash', 'modal_status', 'vip_perks_status', 'user_session_generation',
         ],

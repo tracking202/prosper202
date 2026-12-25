@@ -79,8 +79,9 @@ final class SessionSignInPathsTest extends TestCase
 
     /** Where a sign-in begins a session, each after a read that asks UserStanding's rule. */
     private const SIGN_INS = [
-        '202-login.php' => 'the password sign-in, after AUTH::authenticate() (LOGIN_SELECT)',
-        '202-config/functions-auth.php' => 'the remember-me cookie, after its read of 202_auth_keys and 202_users',
+        '202-config/functions-auth.php' => 'completeSignIn(), for 202-login.php after AUTH::authenticate() (LOGIN_SELECT)'
+            . ' and 202-two-factor.php after AUTH::heldSignIn() (PENDING_SELECT); and the remember-me cookie, after its'
+            . ' read of 202_auth_keys and 202_users',
     ];
 
     public function testConnectEndsADeadSessionBeforeAnyPageReadsIt(): void
@@ -275,14 +276,16 @@ final class SessionSignInPathsTest extends TestCase
             . ' `user_active = 1 AND user_deleted = 0` first (UserStanding), and goes in SIGN_INS.');
     }
 
-    /** The two sign-in reads ask the rule; SessionEndsWithUserIntegrationTest executes the agreement. */
-    public function testBothSignInReadsAskTheRule(): void
+    /** The three sign-in reads ask the rule; SessionEndsWithUserIntegrationTest executes the agreement. */
+    public function testEverySignInReadAsksTheRule(): void
     {
         $auth = SourceScan::phpFiles()['202-config/functions-auth.php'];
-        self::assertMatchesRegularExpression(
-            '/LOGIN_SELECT = \'[^\']*\bu\.user_deleted = 0 AND u\.user_active = 1\b[^\']*\';/',
-            $auth
-        );
+        foreach (['LOGIN_SELECT', 'PENDING_SELECT'] as $read) {
+            self::assertMatchesRegularExpression(
+                '/' . $read . ' = \'[^\']*\bu\.user_deleted = 0 AND u\.user_active = 1\b[^\']*\';/',
+                $auth
+            );
+        }
         self::assertMatchesRegularExpression('/2u\.user_deleted = 0\s+AND\s+2u\.user_active = 1/', $auth);
     }
 

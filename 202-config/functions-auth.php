@@ -76,6 +76,14 @@ class AUTH
     public const MAX_PASSWORD_REAUTH_FAILS = 5;
 
     private const string LOGIN_SELECT = 'SELECT u.user_id, u.user_name, u.user_pass, u.user_api_key, u.user_stats202_app_key, u.user_timezone, u.user_mods_lb, u.install_hash, u.p202_customer_api_key, u.user_session_generation, up.user_id AS pref_user_id, up.user_slack_incoming_webhook FROM 202_users u LEFT JOIN 202_users_pref up ON up.user_id = u.user_id WHERE u.user_name = ? AND u.user_deleted = 0 AND u.user_active = 1 LIMIT 1';
+    /** LOGIN_SELECT for a sign-in whose password was right a moment ago, asked again before its session begins. */
+    private const string PENDING_SELECT = 'SELECT u.user_id, u.user_name, u.user_api_key, u.user_stats202_app_key, u.user_timezone, u.user_mods_lb, u.install_hash, u.p202_customer_api_key, u.user_session_generation, up.user_id AS pref_user_id, up.user_slack_incoming_webhook FROM 202_users u LEFT JOIN 202_users_pref up ON up.user_id = u.user_id WHERE u.user_id = ? AND u.user_deleted = 0 AND u.user_active = 1 LIMIT 1';
+
+    /** How long a right password waits for its code. */
+    public const int PENDING_CODE_SECONDS = 600;
+    /** How long it waits for two-factor to be set up, which may mean installing an app first. */
+    public const int PENDING_SETUP_SECONDS = 1800;
+
     private static bool $passwordColumnChecked = false;
     private static bool $sessionHeartbeatRefreshed = false;
 
@@ -545,8 +553,18 @@ class AUTH
         return trim((string) ($user_row['p202_customer_api_key'] ?? ''));
     }
 
-    public static function begin_user_session(array $user_row): void
+    /**
+     * Sign this browser in as the user, when $proof covers what the user's
+     * sign-in needs after the password; every way in ends here, so none can
+     * skip the second step.
+     *
+     * @throws \Prosper202\User\SignInNotCompleted when it does not
+     */
+    public static function begin_user_session(array $user_row, \Prosper202\User\TwoFactor\SignInProof $proof): void
     {
+        if (!$proof->covers(static::secondStep((int) ($user_row['user_id'] ?? 0)))) {
+            throw new \Prosper202\User\SignInNotCompleted('Two-factor sign-in was not passed');
+        }
         // Read before the session is written: a lookup that throws leaves
         // the request signed out, rather than signed in without an owner.
         $accountOwnerId = self::determineAccountOwnerId($user_row);
@@ -555,6 +573,7 @@ class AUTH
                 session_regenerate_id(true);
             }
 
+            unset($_SESSION['pending_sign_in']);
             $_SESSION['session_fingerprint'] = self::session_fingerprint();
             $_SESSION['session_time'] = time();
             $_SESSION['user_name'] = $user_row['user_name'];
@@ -588,6 +607,133 @@ class AUTH
         } catch (\Throwable $e) {
             error_log('[Analytics] login event failed: ' . $e->getMessage());
         }
+    }
+
+    /** What the user's sign-in needs after the password, read now. A failed read throws. */
+    public static function secondStep(int $userId): \Prosper202\User\TwoFactor\SecondStep
+    {
+        return \Prosper202\User\TwoFactor\TwoFactorStore::secondStep(
+            new \Prosper202\Database\Connection(DB::getInstance()->getConnection()),
+            $userId
+        );
+    }
+
+    /**
+     * Finish a sign-in the person has proved: what it records on the user,
+     * then the session. Whatever fails, the browser is not signed in.
+     *
+     * @param array<string, mixed> $user_row LOGIN_SELECT's or PENDING_SELECT's
+     * @throws \Throwable when a step fails
+     */
+    public static function completeSignIn(
+        \mysqli $db,
+        array $user_row,
+        string $login_ip,
+        \Prosper202\User\TwoFactor\SignInProof $proof
+    ): void {
+        self::delete_old_auth_hash();
+        [$modal_status, $vip_perks_status] = \Prosper202\User\SignInRecord::surveyFlags(
+            getSurveyData($user_row['install_hash'])
+        );
+        \Prosper202\User\SignInRecord::on($db)
+            ->record((int) $user_row['user_id'], $login_ip, $modal_status, $vip_perks_status);
+
+        $mod_row = memcache_mysql_fetch_assoc("SHOW COLUMNS FROM 202_landing_pages LIKE 'leave_behind_page_url'");
+        $user_row['user_mods_lb'] = ($mod_row && (int) ($user_row['user_mods_lb'] ?? 0) === 1) ? 1 : 0;
+
+        static::begin_user_session($user_row, $proof);
+    }
+
+    /**
+     * Hold a sign-in whose password was right until its second step is done.
+     * It signs nobody in: logged_in() reads none of it, and the user is read
+     * again when it is finished. A new session id, as at a sign-in.
+     *
+     * @param array<string, mixed> $user_row LOGIN_SELECT's
+     */
+    public static function holdSignIn(array $user_row, ?int $loginId, bool $remember): void
+    {
+        $writer = static function () use ($user_row, $loginId, $remember): void {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_regenerate_id(true);
+            }
+            $_SESSION['pending_sign_in'] = [
+                'user_id' => (int) $user_row['user_id'],
+                'generation' => (int) ($user_row['user_session_generation'] ?? 0),
+                'since' => time(),
+                'agent' => self::agentHash(),
+                'login_id' => $loginId,
+                'remember' => $remember,
+            ];
+        };
+        if (function_exists('withWritableSession')) {
+            withWritableSession($writer);
+        } else {
+            $writer();
+        }
+    }
+
+    public static function dropHeldSignIn(): void
+    {
+        $writer = static function (): void {
+            unset($_SESSION['pending_sign_in']);
+        };
+        if (function_exists('withWritableSession')) {
+            withWritableSession($writer);
+        } else {
+            $writer();
+        }
+    }
+
+    private static function agentHash(): string
+    {
+        return hash('sha256', (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''));
+    }
+
+    /**
+     * The sign-in this browser is part way through, with its user as they
+     * are now, and what it still needs; null for none, or one that waited too
+     * long, came from another browser, or whose user may no longer sign in
+     * or changed their password since. A failed read throws.
+     *
+     * @return array{user: array<string, mixed>, step: \Prosper202\User\TwoFactor\SecondStep, login_id: ?int, remember: bool}|null
+     */
+    public static function heldSignIn(\mysqli $db): ?array
+    {
+        $held = $_SESSION['pending_sign_in'] ?? null;
+        if (!is_array($held) || !isset($held['user_id'], $held['since'], $held['agent'], $held['generation'])) {
+            return null;
+        }
+        $waited = time() - (int) $held['since'];
+        if (
+            $waited < 0 || $waited > self::PENDING_SETUP_SECONDS
+            || !hash_equals((string) $held['agent'], self::agentHash())
+        ) {
+            return null;
+        }
+        $failed = 'Unable to read the user of a sign-in in progress';
+        $stmt = $db->prepare(self::PENDING_SELECT);
+        if (!$stmt) {
+            throw new \RuntimeException($failed . ': ' . $db->error);
+        }
+        self::bind($stmt, 'i', (int) $held['user_id']);
+        self::execute($stmt, $failed);
+        $user_row = self::resultOf($stmt, $failed)->fetch_assoc();
+        $stmt->close();
+        if (!$user_row || (int) $user_row['user_session_generation'] !== (int) $held['generation']) {
+            return null;
+        }
+        $step = static::secondStep((int) $user_row['user_id']);
+        if ($step === \Prosper202\User\TwoFactor\SecondStep::Code && $waited > self::PENDING_CODE_SECONDS) {
+            return null;
+        }
+
+        return [
+            'user' => $user_row,
+            'step' => $step,
+            'login_id' => isset($held['login_id']) ? (int) $held['login_id'] : null,
+            'remember' => ($held['remember'] ?? false) === true,
+        ];
     }
 
     /**
@@ -943,7 +1089,18 @@ class AUTH
         if ($user_row === null) {
             return self::refuseRememberMeCookie();
         }
-        self::begin_user_session($user_row);
+        $proof = \Prosper202\User\TwoFactor\SignInProof::RememberedBrowser;
+        try {
+            $covered = $proof->covers(static::secondStep((int) $user_row['user_id']));
+        } catch (\Throwable $e) {
+            error_log('remember-me: the two-factor sign-in of user ' . (int) $user_id . ' could not be read: ' . $e->getMessage());
+            return false;
+        }
+        // The install requires two-factor and this user has yet to set it up.
+        if (!$covered) {
+            return self::refuseRememberMeCookie();
+        }
+        self::begin_user_session($user_row, $proof);
 
         return true;
     }
@@ -1055,16 +1212,17 @@ class AUTH
             'user_id' => $db->real_escape_string((string)$_SESSION['user_own_id']),
             'auth_key' => $db->real_escape_string($auth_key)
         ];
-        $sql = 'INSERT INTO
-					202_auth_keys
-				SET
-					auth_key = "' . $mysql['auth_key'] . '",
-					user_id = "' . $mysql['user_id'] . '",
-					expires = "' . (time() + (self::LOGOUT_DAYS * 24 * 60 * 60)) . '"
-				';
+        // Only while the user is at the generation this session began at: a
+        // change that ended the session's sign-in (a new password, two-factor
+        // turned on) revoked the keys there were, and one stored after it
+        // would outlive the change.
+        $sql = 'INSERT INTO 202_auth_keys (auth_key, user_id, expires)
+				SELECT "' . $mysql['auth_key'] . '", user_id, ' . (time() + (self::LOGOUT_DAYS * 24 * 60 * 60)) . '
+				FROM 202_users
+				WHERE user_id = "' . $mysql['user_id'] . '" AND user_session_generation = ' . self::sessionGeneration();
         // The sign-in stands without it; a cookie whose key was not stored
         // (or cannot be signed) would be refused on every later visit.
-        if (_mysqli_query($sql) === false) {
+        if (_mysqli_query($sql) === false || \Prosper202\Audit\AuditedMysqli::affectedRowsOf($db) !== 1) {
             return;
         }
         try {

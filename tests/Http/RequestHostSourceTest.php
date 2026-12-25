@@ -84,6 +84,8 @@ final class RequestHostSourceTest extends TestCase
                 . "p202CronBeaconStatement(): the cron beacon template.php has a signed-in user's own browser send",
         ],
         '202-account/account.php' => [2, 'the address of the visitors\' privacy page, shown and linked for the signed-in user'],
+        '202-account/two-factor.php' => [1, 'the name the signed-in user\'s authenticator app shows for this install, in the QR code they scan'],
+        '202-two-factor.php' => [1, 'the same name, shown to the user setting it up while they sign in'],
         '202-account/administration.php' => [1, 'the GeoIP directory shown to the signed-in administrator'],
         '202-account/api-integrations.php' => [
             1,

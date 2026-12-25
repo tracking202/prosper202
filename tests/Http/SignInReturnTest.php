@@ -62,7 +62,10 @@ final class SignInReturnTest extends TestCase
     public function testTheSignInPageAsksIt(): void
     {
         $source = (string) file_get_contents(dirname(__DIR__, 2) . '/202-login.php');
-        self::assertStringContainsString('SignInReturn::path((string) $_GET[\'redirect\'])', $source);
+        self::assertStringContainsString('p202_signed_in_redirect()', $source);
+        $rule = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/functions-standalone-ui.php');
+        self::assertMatchesRegularExpression('/function p202_signed_in_redirect\(\)[^{]*\{\s*[^}]*p202_sign_in_return\(\)/', $rule);
+        self::assertMatchesRegularExpression('/function p202_sign_in_return\(\)[^{]*\{[^}]*SignInReturn::path\(/', $rule);
         self::assertStringNotContainsString('urldecode', $source);
         self::assertStringNotContainsString("\$target[0] === '/'", $source);
     }

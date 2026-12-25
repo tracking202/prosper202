@@ -157,6 +157,9 @@ final class AccountScopedWriteTest extends TestCase
      * @var array<string, array<string, array{calls: list<string>, reads: string}>>
      */
     private const GUARDED = [
+        '202-config/User/SignInLog.php' => [
+            'owned through its parent | 202_users_log | login_id = ? AND user_name = ? AND {SignInOutcome::NotCompleted->sqlCondition()}' => ['calls' => ['requireNameOf'], 'reads' => '202_users'],
+        ],
         '202-config/Click/MysqlClickRepository.php' => [
             'owned through its parent | 202_google | click_id = ? AND gclid > ( SELECT first FROM ( SELECT MIN ( gclid ) AS first FROM 202_google WHERE click_id = ? ) AS f )' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
             'owned through its parent | 202_google | click_id = ?' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],

@@ -87,6 +87,9 @@ $adminShown = static function (string $form) use ($db, $adminShownRows, $egressS
     if ($form === 'sign_in_ad') {
         return ['hide_ad' => (new \Prosper202\User\SignInPageAd(new \Prosper202\Database\Connection($db)))->hidden()];
     }
+    if ($form === 'two_factor') {
+        return ['required' => (new \Prosper202\User\TwoFactor\TwoFactorPolicy(new \Prosper202\Database\Connection($db)))->required()];
+    }
     if ($form === 'host_survey') {
         $survey = (new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db)))->read();
 
@@ -272,6 +275,43 @@ if (isset($_POST['maxmind'])) {
     }
 
     p202_account_redirect('202-account/administration.php#maxmind');
+}
+
+// Whether everyone signs in with two-factor (Prosper202\User\TwoFactor\TwoFactorPolicy).
+if (isset($_POST['two_factor'])) {
+    $requireTwoFactor = \Prosper202\Http\PostedSwitch::read($_POST['two_factor'], 'required', 'optional');
+    if ($requireTwoFactor === null) {
+        p202_account_flash('bad', 'Two-factor sign-in is set Required or Optional, and the form sent neither, so nothing was changed.');
+        p202_account_redirect('202-account/administration.php#two-factor');
+    }
+    $adminRequireShown('two_factor', 'two-factor');
+    try {
+        $policy = new \Prosper202\User\TwoFactor\TwoFactorPolicy(new \Prosper202\Database\Connection($db));
+        if ($requireTwoFactor !== $policy->required()) {
+            if ($requireTwoFactor) {
+                $signedOut = $policy->require((int) $_SESSION['user_own_id'], time());
+                p202_account_flash('ok', 'Everyone signs in with two-factor now. ' . match ($signedOut) {
+                    0 => 'Every user already has it on.',
+                    1 => '1 user without it was signed out, and sets it up at their next sign-in.',
+                    default => $signedOut . ' users without it were signed out, and set it up at their next sign-in.',
+                });
+            } else {
+                $policy->makeOptional((int) $_SESSION['user_own_id'], time());
+                p202_account_flash('ok', 'Each user chooses whether to use two-factor sign-in. Whoever has it on keeps it on.');
+            }
+            if ($slack) {
+                $slack->push('two_factor_required', ['user' => $username, 'status' => $requireTwoFactor ? 'required' : 'optional']);
+            }
+        } else {
+            p202_account_flash('ok', 'Two-factor sign-in was already ' . ($requireTwoFactor ? 'required' : 'optional') . '.');
+        }
+    } catch (\Prosper202\User\TwoFactor\TwoFactorRefused $refused) {
+        p202_account_flash('bad', $refused->getMessage(), ['href' => get_absolute_url() . '202-account/two-factor.php', 'text' => 'Set it up']);
+    } catch (\Throwable $failed) {
+        error_log('administration.php: the two-factor setting could not be saved: ' . $failed->getMessage());
+        p202_account_flash('bad', 'The two-factor setting could not be saved just now; nothing changed. Try again.');
+    }
+    p202_account_redirect('202-account/administration.php#two-factor');
 }
 
 // The sign-in page's ad, for the whole install (Prosper202\User\SignInPageAd):
@@ -840,6 +880,15 @@ try {
     $signInAdHidden = null;
 }
 $signInAdPaid = \Prosper202\License\PaidLicence::ofThisInstall($db);
+try {
+    $twoFactorPolicy = new \Prosper202\User\TwoFactor\TwoFactorPolicy(new \Prosper202\Database\Connection($db));
+    $twoFactorRequired = $twoFactorPolicy->required();
+    $twoFactorWithout = $twoFactorPolicy->usersWithout();
+} catch (\Throwable $failed) {
+    error_log('administration.php: the two-factor setting could not be read: ' . $failed->getMessage());
+    $twoFactorRequired = null;
+    $twoFactorWithout = 0;
+}
 $hostSurvey = null;
 try {
     $hostSurvey = (new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db)))->read();
@@ -1211,6 +1260,33 @@ if ($proxyWarning !== null) {
 					<div class="form-text mb-2">Needs the <a href="http://click202.com/tracking202/redirect/dl.php?t202id=9159015&amp;t202kw=p202setup" target="_blank" rel="noopener">MaxMind ISP database</a> (GeoIP2-ISP.mmdb, or legacy GeoIPISP.dat) in <code><?php echo $e($geoDirShown); ?></code>. Live traffic picks up a change within five minutes.</div>
 					<button class="btn btn-secondary btn-sm" type="submit">Save</button>
 				</form>
+			</div>
+		</section>
+
+		<section class="p202-panel mt-4" id="two-factor">
+			<div class="p202-panel__head">
+				<h2 class="p202-panel__title">Two-factor sign-in</h2>
+				<?php echo $yesNo($twoFactorRequired === true, 'Required', 'Optional'); ?>
+			</div>
+			<div class="p202-panel__body">
+				<?php if ($twoFactorRequired === null) { ?>
+				<div class="form-text">The setting could not be read just now. Reload to try again.</div>
+				<?php } else { ?>
+				<form method="post" action="<?php echo $e($self . '#two-factor'); ?>">
+					<?php echo p202_account_token_field(); ?>
+					<?php echo p202_account_shown_field('two_factor', $adminShown('two_factor')); ?>
+					<div class="d-flex gap-3 mb-2" role="radiogroup" aria-label="Two-factor sign-in">
+						<div class="form-check"><input class="form-check-input" type="radio" name="two_factor" id="two_factor_optional" value="optional"<?php echo $twoFactorRequired ? '' : ' checked'; ?>><label class="form-check-label" for="two_factor_optional">Optional</label></div>
+						<div class="form-check"><input class="form-check-input" type="radio" name="two_factor" id="two_factor_required" value="required"<?php echo $twoFactorRequired ? ' checked' : ''; ?>><label class="form-check-label" for="two_factor_required">Required for everyone</label></div>
+					</div>
+					<div class="form-text mb-2" id="two-factor-note"><?php echo $e(match (true) {
+						$twoFactorWithout === 0 => 'Every user has it on.',
+						$twoFactorRequired => ($twoFactorWithout === 1 ? '1 user has' : $twoFactorWithout . ' users have') . ' yet to set it up, and will be asked to at their next sign-in.',
+						default => ($twoFactorWithout === 1 ? '1 user does' : $twoFactorWithout . ' users do') . ' not have it on. Requiring it signs them out, and they set it up when they sign in again.',
+					}); ?> API keys are not asked for a code.</div>
+					<button class="btn btn-secondary btn-sm" type="submit">Save</button>
+				</form>
+				<?php } ?>
 			</div>
 		</section>
 

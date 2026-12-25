@@ -5,7 +5,8 @@ declare(strict_types=1);
 use Prosper202\User\SignInLog;
 use Prosper202\User\SignInNotCompleted;
 use Prosper202\User\SignInOutcome;
-use Prosper202\User\SignInRecord;
+use Prosper202\User\TwoFactor\SecondStep;
+use Prosper202\User\TwoFactor\SignInProof;
 
 include_once(__DIR__ . '/202-config/connect.php');
 include_once(__DIR__ . '/vendor/autoload.php');
@@ -27,29 +28,8 @@ if (!is_installed()) {
     exit;
 }
 
-function logged_in_redirect($safe_context = false)
-{
-	prosper_log('login', 'User already authenticated, preparing redirect.');
-
-	// A page on this install only; PHP decoded it once, as each link encodes it once.
-	if (isset($_GET['redirect'])) {
-		$target = \Prosper202\Http\SignInReturn::path((string) $_GET['redirect']);
-		if ($target !== null) {
-			prosper_log('login', 'Redirecting authenticated user to ' . $target);
-			header('location: ' . $target);
-			exit;
-		}
-	}
-
-	// Default: redirect to account dashboard
-	prosper_log('login', 'Redirecting to account dashboard.');
-	header('location: ' . get_absolute_url() . '202-account');
-	exit;
-}
-
 if (AUTH::logged_in() || AUTH::remember_me_on_logged_out()) {
-	//die('already logged in, redirecting...');
-	logged_in_redirect();
+	p202_signed_in_redirect();
 }
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
@@ -126,22 +106,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	}
 
 	// Before the attempt is logged, so a sign-in that stops here logs as not
-	// completed rather than as passed.
+	// completed rather than as passed. One that still needs its two-factor
+	// step does too, until 202-two-factor.php finishes it.
+	$second_step = SecondStep::None;
 	if (empty($error) && $user_row) {
-		AUTH::delete_old_auth_hash();
-
-		[$modal_status, $vip_perks_status] = SignInRecord::surveyFlags(getSurveyData($user_row['install_hash']));
-
 		try {
-			SignInRecord::on($db)->record((int) $user_row['user_id'], $login_ip, $modal_status, $vip_perks_status);
-
-			$mod_sql = "SHOW COLUMNS FROM 202_landing_pages LIKE 'leave_behind_page_url'";
-			$mod_row = memcache_mysql_fetch_assoc($mod_sql);
-			$user_row['user_mods_lb'] = ($mod_row && (int) ($user_row['user_mods_lb'] ?? 0) === 1) ? 1 : 0;
-
-			// Its owner lookup throws before the session is written.
-			AUTH::begin_user_session($user_row);
-			$_SESSION['user_mods_lb'] = $user_row['user_mods_lb'];
+			$second_step = AUTH::secondStep((int) $user_row['user_id']);
+			if ($second_step === SecondStep::None) {
+				AUTH::completeSignIn($db, $user_row, $login_ip, SignInProof::Password);
+			}
 		} catch (\Throwable $exception) {
 			$error['user'] = $not_completed_message;
 			$sign_in_not_completed = true;
@@ -152,16 +125,23 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	// Don't record throttled/CSRF-rejected attempts: no credentials were checked,
 	// and logging them would extend the rolling window and keep a legitimate user
 	// locked out indefinitely.
+	$login_id = null;
 	if (!$rate_limited && $csrf_ok) {
-		$login_outcome = $sign_in_not_completed
+		$login_outcome = $sign_in_not_completed || (empty($error) && $second_step !== SecondStep::None)
 			? SignInOutcome::NotCompleted
 			: (empty($error) ? SignInOutcome::Passed : SignInOutcome::Failed);
 		try {
 			// $login_ip: the address the throttle keys on, so its counts line up.
-			SignInLog::on($db)->append($username, $login_ip, $login_outcome, $error, AUTH::login_audit_snapshot());
+			$login_id = SignInLog::on($db)->append($username, $login_ip, $login_outcome, $error, AUTH::login_audit_snapshot());
 		} catch (\Throwable $exception) {
 			prosper_log('login', 'Unable to write login log row: ' . $exception->getMessage());
 		}
+	}
+
+	if (empty($error) && $user_row && $second_step !== SecondStep::None) {
+		prosper_log('login', 'Password accepted for user_id ' . (int) $user_row['user_id'] . '; two-factor step next');
+		AUTH::holdSignIn($user_row, $login_id, isset($_POST['remember_me']));
+		p202_sign_in_goto('202-two-factor.php');
 	}
 
 	if (empty($error) && $user_row) {
@@ -171,10 +151,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			AUTH::remember_me_on_auth();
 		}
 
-		logged_in_redirect(true);
+		p202_signed_in_redirect();
 	}
 
 	$html['user_name'] = htmlentities($username, ENT_QUOTES, 'UTF-8');
+} elseif (isset($_GET['again'])) {
+	// 202-two-factor.php, whose sign-in in progress was gone.
+	$error['user'] = 'That sign-in was not finished in time. Please sign in again.';
 }
 
 // The ad shows unless an admin of a paid install hid it (Account › Settings).

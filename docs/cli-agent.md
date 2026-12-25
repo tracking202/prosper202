@@ -1682,7 +1682,7 @@ p202 system partitions [--sql] [--json]   # state partitioned|unpartitioned|unsu
 p202 system release-notes [--since 1.9.76] [--json]   # installed version's notes, or every version's after that one; installed_version_has_notes false = none shipped for it
 p202 system info       [--json]     # versions (database_upgrade_needed), PHP limits, memcache, clicks, DB size, cron, DataEngine, geoip_database (state current|stale|missing|unreadable, built_on, age_days), geoip_refresh (last_outcome, last_error; never the MaxMind credentials)
 p202 system login-log  [--limit 1-500] [--status passed|failed|not_completed] [--json]   # newest first: user_name, login_time, ip_address, status, login_success
-                       # not_completed: the password was right but a database failure stopped the sign-in; the throttle counts failed alone
+                       # not_completed: the password was right, but no two-factor code followed or a database failure stopped the sign-in; a wrong code is failed; the throttle counts failed alone
 p202 system retention show [--json]               # auto_delete_days, request_headers_days, scheduled_deletion
 p202 system retention set [--days 0-36500] [--request-headers-days 1-36500] [--force]   # asks when it keeps less than now
 p202 system retention delete-before --date YYYY-MM-DD [--dry-run] [--force]   # irreversible; always previews

@@ -182,6 +182,11 @@ final class TableRegistry
     public const string INTEGRATION_SECRETS = '202_integration_secrets';
     public const string INTEGRATION_SECRET_EVENTS = '202_integration_secret_events';
 
+    // Two-factor sign-in (TwoFactorTables)
+    public const string USER_TWO_FACTOR = '202_user_two_factor';
+    public const string USER_RECOVERY_CODES = '202_user_recovery_codes';
+    public const string TWO_FACTOR_POLICY = '202_two_factor_policy';
+
     // Extensions (ExtensionTables)
     public const string EXTENSIONS = '202_extensions';
     public const string EXTENSION_VERSIONS = '202_extension_versions';

@@ -32,7 +32,7 @@ final class StandalonePostsRequireTokenTest extends TestCase
 {
     /** The family, by path; a new standalone page is a line here. */
     private const FILES = [
-        '202-login.php', '202-lost-pass.php', '202-pass-reset.php', '202-404.php', 'api-key-required.php', 'index.php',
+        '202-login.php', '202-two-factor.php', '202-lost-pass.php', '202-pass-reset.php', '202-404.php', 'api-key-required.php', 'index.php',
         '202-config/install.php', '202-config/upgrade.php', '202-config/setup-config.php', '202-config/requirements.php',
         '202-config/get_apikey.php', '202-config/setup.php', '202-config/claim.php',
         '202-tv/index.php', '202-resources/index.php', '202-appstore/index.php',

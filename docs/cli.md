@@ -2287,8 +2287,8 @@ p202 system info                    # versions (and database_upgrade_needed), PH
                                     # geoip_database (state, built_on, age_days) and geoip_refresh
                                     # (credentials stored or not, last_outcome, last_error)
 p202 system login-log --limit 100   # sign-in attempts: user name, time, IP, status (default 50)
-p202 system login-log --status not_completed  # right password, but a database failure stopped the
-                                    # sign-in (the throttle counts failed attempts alone)
+p202 system login-log --status not_completed  # right password, but no two-factor code followed or
+                                    # a database failure stopped it (the throttle counts failed alone)
 p202 system integrations --wide     # the notification URLs to paste into each provider;
                                     # secret_stored, never the secret
 p202 system integrations --json     # also held_notifications: sales held because they state

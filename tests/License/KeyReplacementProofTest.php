@@ -27,7 +27,7 @@ final class KeyReplacementProofTest extends TestCase
     private array $calls = [];
 
     /**
-     * @param array{session?: bool, limited?: bool, user?: ?int, may?: bool, throws?: string} $world
+     * @param array{session?: bool, limited?: bool, user?: ?int, may?: bool, throws?: string, alone?: bool} $world
      */
     private function proof(array $world): KeyReplacementProof
     {
@@ -56,6 +56,13 @@ final class KeyReplacementProofTest extends TestCase
             function (int $userId) use ($world): bool {
                 $this->calls[] = "may:$userId";
                 return $world['may'] ?? false;
+            },
+            function (int $userId) use ($world): bool {
+                $this->calls[] = "alone:$userId";
+                if (($world['throws'] ?? '') === 'alone') {
+                    throw new \RuntimeException('two-factor read failed');
+                }
+                return $world['alone'] ?? true;
             },
         );
     }
@@ -88,7 +95,15 @@ final class KeyReplacementProofTest extends TestCase
         self::assertNull(
             $this->proof(['user' => 7, 'may' => true])->refusal(true, ' owner ', 'pw', '203.0.113.9')
         );
-        self::assertSame(['limited:owner@203.0.113.9', 'authenticate:owner:pw', 'may:7'], $this->calls);
+        self::assertSame(['limited:owner@203.0.113.9', 'authenticate:owner:pw', 'alone:7', 'may:7'], $this->calls);
+    }
+
+    public function testTheRightPasswordOfAUserWithTwoFactorIsNotEnough(): void
+    {
+        self::assertSame(
+            KeyReplacementProof::NEEDS_SIGN_IN,
+            $this->proof(['user' => 7, 'may' => true, 'alone' => false])->refusal(true, 'owner', 'pw', '203.0.113.9')
+        );
     }
 
     public function testAWrongPasswordIsRefusedAndCountedByTheThrottle(): void
@@ -124,11 +139,11 @@ final class KeyReplacementProofTest extends TestCase
     /** A check that cannot be made refuses; it never reads as proof. */
     public function testACheckThatFailsRefuses(): void
     {
-        foreach (['limited', 'authenticate', 'failure'] as $failing) {
+        foreach (['limited', 'authenticate', 'failure', 'alone'] as $failing) {
             $this->calls = [];
             $previous = ini_set('error_log', '/dev/null');
             try {
-                $answer = $this->proof(['throws' => $failing, 'user' => null])
+                $answer = $this->proof(['throws' => $failing, 'user' => $failing === 'alone' ? 7 : null, 'may' => true])
                     ->refusal(true, 'owner', 'pw', '203.0.113.9');
             } finally {
                 ini_set('error_log', (string) $previous);

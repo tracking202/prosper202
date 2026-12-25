@@ -353,6 +353,11 @@ final class IntegrationSecretStore
     /** @return array<string, mixed>|null the row as stored, locked for this transaction when $forUpdate */
     private function row(int $userId, string $name, bool $forUpdate): ?array
     {
+        // A lock asked of a row that is not there holds the gap it would go
+        // in, and two accounts storing their first secrets then deadlock.
+        if ($forUpdate && $this->row($userId, $name, false) === null) {
+            return null;
+        }
         $stmt = $this->conn->prepareWrite(
             'SELECT ' . self::COLUMNS . ' FROM `' . self::TABLE . '` WHERE user_id = ? AND secret_name = ? '
             . ($forUpdate ? 'FOR UPDATE' : 'LIMIT 1')

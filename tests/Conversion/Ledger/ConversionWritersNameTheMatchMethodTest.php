@@ -62,7 +62,7 @@ final class ConversionWritersNameTheMatchMethodTest extends TestCase
     /** file => how many of its record() calls reach another class's record(), and whose. */
     private const OTHER_RECORDS = [
         'api/v3/Apps/Android/InstallIntake.php' => [1, 'InstallIntake::record(), the intake\'s own write of the install'],
-        '202-login.php' => [1, 'SignInRecord::record(), the sign-in log'],
+        '202-config/functions-auth.php' => [1, 'SignInRecord::record(), the sign-in log'],
         '202-config/Consent/ConsentIntake.php' => [1, 'ConsentRecords::record(), a visitor\'s consent choice'],
         '202-config/PaymentNotification/Processor.php' => [2, 'Processor::record(), the receiver\'s wrapper of the writer: a notification names its click by id'],
     ];

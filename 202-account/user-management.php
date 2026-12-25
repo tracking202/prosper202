@@ -3,6 +3,7 @@
 declare(strict_types=1);
 include_once(str_repeat("../", 1) . '202-config/connect.php');
 require_once __DIR__ . '/../202-config/functions-account-ui.php';
+require_once __DIR__ . '/../202-config/functions-two-factor-ui.php';
 
 AUTH::require_user();
 
@@ -96,7 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['delete_user_id'])) {
 
     try {
         $targetConn = new \Prosper202\Database\Connection($db);
-        $target_stmt = $targetConn->prepareWrite('SELECT user_name, role_id FROM 202_users LEFT JOIN 202_user_role USING (user_id) WHERE user_id = ? AND user_deleted != 1 LIMIT 1');
+        $target_stmt = $targetConn->prepareWrite('SELECT user_name, role_id FROM 202_users LEFT JOIN 202_user_role USING (user_id) WHERE user_id = ? AND user_deleted != 1 ORDER BY role_id LIMIT 1');
         $targetConn->bind($target_stmt, 'i', [$deleteUserId]);
         $target = $targetConn->fetchOne($target_stmt);
     } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception) {
@@ -128,6 +129,61 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['delete_user_id'])) {
 	p202_account_redirect('202-account/user-management.php');
 }
 
+// ─── Turn two-factor off for a user who lost their phone ─────────────
+
+if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['two_factor_off_user_id'])) {
+	$resetUserId = $editing && $_POST['two_factor_off_user_id'] === (string) $editUserId ? $editUserId : 0;
+	$resetBack = '202-account/user-management.php' . ($resetUserId > 0 ? '?edit_user_id=' . $resetUserId : '');
+	if (!AUTH::check_csrf_token()) {
+		p202_account_flash('bad', P202_ACCOUNT_TOKEN_REFUSED);
+		p202_account_redirect($resetBack);
+	}
+	// The super user and yourself are refused as in the forms below; your own
+	// is turned off with a code, on your own page.
+	if ($resetUserId <= 1 || $resetUserId === (int) ($_SESSION['user_own_id'] ?? 0)) {
+		p202_account_flash('bad', 'Two-factor sign-in cannot be turned off for that user here.');
+		p202_account_redirect('202-account/user-management.php');
+	}
+	try {
+		$resetConn = new \Prosper202\Database\Connection($db);
+		// Of several roles the lowest: Super user is 1 and Admin 2.
+		$reset_stmt = $resetConn->prepareWrite('SELECT user_name, role_id FROM 202_users LEFT JOIN 202_user_role USING (user_id) WHERE user_id = ? AND user_deleted != 1 ORDER BY role_id LIMIT 1');
+		$resetConn->bind($reset_stmt, 'i', [$resetUserId]);
+		$resetUser = $resetConn->fetchOne($reset_stmt);
+	} catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception) {
+		p202_account_flash('bad', 'That user could not be read just now, so nothing was changed. Try again.');
+		p202_account_redirect($resetBack);
+	}
+	if (!$resetUser || (!$canManageAdmins && in_array((string) $resetUser['role_id'], ['1', '2'], true))) {
+		p202_account_flash('bad', 'You are not authorized to modify this account.');
+		p202_account_redirect('202-account/user-management.php');
+	}
+	$resetPassword = p202_account_check_password($db, (int) $_SESSION['user_own_id'], $_POST['admin_password'] ?? null);
+	if ($resetPassword !== 'ok') {
+		p202_account_flash('bad', match ($resetPassword) {
+			'missing' => 'Enter your own password to turn two-factor sign-in off for ' . $resetUser['user_name'] . '.',
+			'unread' => 'Your password could not be checked just now, so nothing was changed. Try again.',
+			default => 'That is not your password, so nothing was changed.',
+		});
+		p202_account_redirect($resetBack);
+	}
+	try {
+		$wasOn = (new \Prosper202\User\TwoFactor\TwoFactorStore($resetConn))
+			->turnOffFor($resetUserId, (int) $_SESSION['user_own_id'], time());
+	} catch (\Throwable $failed) {
+		error_log('user-management.php: two-factor of user ' . $resetUserId . ' was not turned off: ' . $failed->getMessage());
+		p202_account_flash('bad', 'Two-factor sign-in could not be turned off just now; nothing changed. Try again.');
+		p202_account_redirect($resetBack);
+	}
+	if ($slack && $wasOn) {
+		$slack->push('two_factor_off_for', ['user' => $username, 'username' => $resetUser['user_name']]);
+	}
+	p202_account_flash('ok', $wasOn
+		? 'Two-factor sign-in is off for ' . $resetUser['user_name'] . ', who is signed out everywhere and signs in with their password.'
+		: $resetUser['user_name'] . ' did not have two-factor sign-in on; they are signed out everywhere.');
+	p202_account_redirect($resetBack);
+}
+
 // ─── Add or edit ─────────────────────────────────────────────────────
 
 $user_sql = "SELECT user_id,user_email,user_time_register,user_timezone,install_hash,user_hash,modal_status,vip_perks_status FROM 202_users WHERE user_id=1";
@@ -144,7 +200,7 @@ $editedUserRow = static function (int $userId) use ($db): ?array {
     $conn = new \Prosper202\Database\Connection($db);
     $stmt = $conn->prepareWrite(
         'SELECT user_fname,user_lname,user_name,user_id,user_email,user_time_register,user_active,role_id'
-        . ' FROM 202_users LEFT JOIN 202_user_role USING (user_id) WHERE user_id = ? AND user_deleted != 1 LIMIT 1'
+        . ' FROM 202_users LEFT JOIN 202_user_role USING (user_id) WHERE user_id = ? AND user_deleted != 1 ORDER BY role_id LIMIT 1'
     );
     $conn->bind($stmt, 'i', [$userId]);
     return $conn->fetchOne($stmt);
@@ -269,7 +325,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $error['user_role'] = 'You are not authorized to assign the Admin role.';
         }
         if ($editing === true) {
-            $target_role_sql = "SELECT role_id FROM 202_user_role WHERE user_id = '" . $mysql['form_user_id'] . "'";
+            $target_role_sql = "SELECT role_id FROM 202_user_role WHERE user_id = '" . $mysql['form_user_id'] . "' ORDER BY role_id LIMIT 1";
             $target_role_result = _mysqli_query($target_role_sql);
             if ($target_role_result === false) {
                 $error['user_role'] = 'This account\'s role could not be read just now, so nothing was changed. Try again.';
@@ -402,6 +458,13 @@ if ($usersReadable) {
 	}
 }
 
+try {
+	$twoFactorUsers = \Prosper202\User\TwoFactor\TwoFactorStore::usersWithIt(new \Prosper202\Database\Connection($db));
+} catch (\Throwable $failed) {
+	error_log('user-management.php: who has two-factor on could not be read: ' . $failed->getMessage());
+	$twoFactorUsers = null;
+}
+
 $formValue = static fn (string $field): string => (string)($form[$field] ?? '');
 $active = $editing ? ($formValue('user_active') === '1') : (!$form || $formValue('user_active') === '1');
 $currentRole = $formValue('role_id');
@@ -527,6 +590,31 @@ echo p202_account_render_flashes($extra);
 				</form>
 			</div>
 		</section>
+		<?php if ($editing && isset($twoFactorUsers[$editUserId]) && $editUserId !== (int) $_SESSION['user_own_id']) { ?>
+		<section class="p202-panel mt-4" id="two-factor">
+			<div class="p202-panel__head">
+				<h2 class="p202-panel__title">Two-factor sign-in</h2>
+				<?php echo p202_two_factor_pill(true); ?>
+			</div>
+			<div class="p202-panel__body">
+				<details class="p202-disclosure">
+					<summary>Turn it off <span class="p202-disclosure__hint">they lost their phone and their recovery codes</span></summary>
+					<div class="p202-disclosure__body">
+						<form method="post" action="<?php echo $e($self . '?edit_user_id=' . $editUserId); ?>" id="two-factor-off">
+							<?php echo p202_account_token_field(); ?>
+							<input type="hidden" name="two_factor_off_user_id" value="<?php echo $e($editUserId); ?>">
+							<p>Make sure it is really them who asked: anyone with their password could then sign in. It signs them out everywhere.</p>
+							<div class="mb-3">
+								<label class="form-label" for="admin_password">Your own password</label>
+								<input type="password" class="form-control" id="admin_password" name="admin_password" required autocomplete="current-password">
+							</div>
+							<div class="p202-form-actions"><button class="btn btn-outline-danger" type="submit">Turn off</button></div>
+						</form>
+					</div>
+				</details>
+			</div>
+		</section>
+		<?php } ?>
 	</div>
 
 	<div class="col-12 col-lg-5">
@@ -558,6 +646,9 @@ echo p202_account_render_flashes($extra);
 								<span class="p202-pill<?php echo $isAdmin ? ' p202-pill--accent' : ''; ?>"><?php echo $e($listed['role_name'] ?? 'no role'); ?></span>
 								<?php if ((string)$listed['user_active'] !== '1') { ?>
 									<span class="p202-pill p202-pill--warn">inactive</span>
+								<?php } ?>
+								<?php if (isset($twoFactorUsers[(int) $listed['user_id']])) { ?>
+									<span class="p202-pill p202-pill--good">two-factor</span>
 								<?php } ?>
 								<?php if ($mayChange) { ?>
 									<span class="p202-list__actions">

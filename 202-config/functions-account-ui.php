@@ -300,6 +300,43 @@ function p202_account_invalid(array $errors, string $field): string
 }
 
 /**
+ * The current-password check a change to how a user signs in makes: 'ok',
+ * 'missing', 'wrong', or 'unread' when the stored hash could not be read (not
+ * a wrong password, and not counted as one). Wrong answers count toward one
+ * limit for every form that asks, and the session ends at it: someone holding
+ * a session they shouldn't (shared machine, ridden cookie) must not guess the
+ * password toward a takeover. The caller has checked the token, so a forged
+ * cross-site POST cannot force anyone out.
+ */
+function p202_account_check_password(\mysqli $db, int $userId, mixed $posted): string
+{
+    if (!is_string($posted) || $posted === '') {
+        return 'missing';
+    }
+    try {
+        $conn = new \Prosper202\Database\Connection($db);
+        $stmt = $conn->prepareWrite('SELECT user_pass FROM 202_users WHERE user_id = ? LIMIT 1');
+        $conn->bind($stmt, 'i', [$userId]);
+        $stored = $conn->fetchOne($stmt);
+    } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception) {
+        return 'unread';
+    }
+    if (!$stored || !verify_user_pass($posted, (string) ($stored['user_pass'] ?? ''))['valid']) {
+        $_SESSION['pw_change_fails'] = (int) ($_SESSION['pw_change_fails'] ?? 0) + 1;
+        if ($_SESSION['pw_change_fails'] >= AUTH::MAX_PASSWORD_REAUTH_FAILS) {
+            // As the sign-out: this browser's remember-me key goes too.
+            AUTH::signOut();
+            header('location: ' . get_absolute_url() . '202-login.php');
+            exit;
+        }
+        return 'wrong';
+    }
+    // The legitimate owner: clear the failure counter.
+    unset($_SESSION['pw_change_fails']);
+    return 'ok';
+}
+
+/**
  * Account › Settings' pill for a sign-in attempt, from its stored
  * login_success: a right password the sign-in could not complete is neither
  * passed nor failed (the throttle does not count it), and a value no version
@@ -314,7 +351,7 @@ function p202_account_sign_in_attempt_pill(mixed $stored): string
         \Prosper202\User\SignInOutcome::Passed => '<span class="p202-pill p202-pill--good">Passed</span>',
         \Prosper202\User\SignInOutcome::Failed => '<span class="p202-pill p202-pill--bad">Failed</span>',
         \Prosper202\User\SignInOutcome::NotCompleted => '<span class="p202-pill p202-pill--warn"'
-            . ' title="The password was right; a database failure stopped the sign-in">Not completed</span>',
+            . ' title="The password was right, and the sign-in did not finish: no two-factor code followed, or a database failure stopped it">Not completed</span>',
         null => '<span class="p202-pill">Unknown (' . htmlspecialchars($shown, ENT_QUOTES, 'UTF-8') . ')</span>',
     };
 }

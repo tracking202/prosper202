@@ -160,8 +160,8 @@ var systemLoginLogCmd = &cobra.Command{
 	Short: "Sign-in attempts, newest first: who, when, from which IP, and how each ended",
 	Long: "The attempts Account › Settings lists (its last 50 by default; --limit up to 500). Each row\n" +
 		"is the user name typed, the time (login_time, unix seconds), the IP address and how it ended\n" +
-		"(status): passed, failed, or not_completed — the password was right but a database failure\n" +
-		"stopped the sign-in, which the sign-in throttle does not count. login_success is true for\n" +
+		"(status): passed, failed, or not_completed — the password was right, but no two-factor\n" +
+		"code followed or a database failure stopped it, which the sign-in throttle does not count. login_success is true for\n" +
 		"passed alone. --status lists one of them. Throttled and token-refused attempts are not recorded.\n\n" +
 		systemSettingsNeeds + ", and system:read.",
 	Example: "  p202 system login-log\n  p202 system login-log --status failed --limit 200 --json\n  p202 system login-log --status not_completed",
@@ -691,7 +691,7 @@ func init() {
 	systemLoginLogCmd.Flags().String("limit", "", "How many attempts to list, 1-500 (default 50, as on the page)")
 	systemLoginLogCmd.Flags().String("status", "", "Only the attempts that ended so")
 	enumFlag(systemLoginLogCmd, "status", newEnum(systemLoginStatuses, enumHint(
-		"For example --status not_completed lists the sign-ins whose password was right but that a database failure stopped; without --status every attempt is listed.")))
+		"For example --status not_completed lists the sign-ins whose password was right but that did not finish (no two-factor code, or a database failure); without --status every attempt is listed.")))
 
 	systemRetentionSetCmd.Flags().String("days", "", "Days of click data to keep, 0-36500 (0 keeps every click)")
 	systemRetentionSetCmd.Flags().String("request-headers-days", "", "Days to keep each click's request headers, 1-36500 (60 unless changed)")

@@ -67,6 +67,7 @@ final class AccountOwnerLookupIntegrationTest extends TestCase
         $db->query("SET SESSION sql_mode=''");
         (new SchemaInstaller($db))->install();
         require_once __DIR__ . '/../../202-config/functions-auth.php';
+        require_once __DIR__ . '/fixtures/AuthWithoutTwoFactor.php';
         if (!class_exists('DB', false)) {
             eval('class DB { public static $conn; public static function getInstance() { return new self(); }'
                 . ' public function getConnection() { return self::$conn; } }');
@@ -131,7 +132,7 @@ final class AccountOwnerLookupIntegrationTest extends TestCase
 
     public function testASubUsersSessionIsHeldToTheInstallOwnersKey(): void
     {
-        AUTH::begin_user_session(self::subUserRow());
+        AuthWithoutTwoFactor::begin_user_session(self::subUserRow(), \Prosper202\User\TwoFactor\SignInProof::Password);
 
         self::assertSame(self::OWNER, $_SESSION['account_owner_id']);
         $key = new \ReflectionMethod(AUTH::class, 'lookupApiKeyForUser');
@@ -155,7 +156,7 @@ final class AccountOwnerLookupIntegrationTest extends TestCase
         mysqli_report($reporting);
         $thrown = null;
         try {
-            AUTH::begin_user_session(self::subUserRow());
+            AuthWithoutTwoFactor::begin_user_session(self::subUserRow(), \Prosper202\User\TwoFactor\SignInProof::Password);
         } catch (\RuntimeException $e) {
             $thrown = $e;
         } finally {

@@ -91,6 +91,28 @@ function info_bottom(): void
 <?php
 }
 
+/** The page on this install the sign-in was started for (?redirect=), or null. */
+function p202_sign_in_return(): ?string
+{
+	return is_string($_GET['redirect'] ?? null) ? \Prosper202\Http\SignInReturn::path($_GET['redirect']) : null;
+}
+
+/** Go to another page of this install, which keeps where the sign-in was started for. */
+function p202_sign_in_goto(string $page, string $query = ''): never
+{
+	$target = p202_sign_in_return();
+	$query .= $target === null ? '' : ($query === '' ? '' : '&') . 'redirect=' . rawurlencode($target);
+	header('Location: ' . get_absolute_url() . $page . ($query === '' ? '' : '?' . $query), true, 303);
+	exit;
+}
+
+/** Where a person who is signed in goes: the page they were sent to sign in from, or the account dashboard. */
+function p202_signed_in_redirect(): never
+{
+	header('location: ' . (p202_sign_in_return() ?? get_absolute_url() . '202-account'));
+	exit;
+}
+
 /**
  * The sign-in page's banner, from getWallpaper()'s answer: '' when it carries
  * none, so there is no empty box.

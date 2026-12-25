@@ -121,6 +121,14 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         ],
         '202-account/user-management.php' => [
             'name="delete_user_id"' => 'deletes the user it names',
+            'name="two_factor_off_user_id"' => 'turns two-factor off for the user it names; posts no shown value',
+        ],
+        '202-account/two-factor.php' => [
+            'id="two-factor-saved"' => 'takes the shown recovery codes off the page; writes no setting',
+            'id="two-factor-confirm"' => 'the app\'s code, checked against the key this session set up',
+            'id="two-factor-cancel"' => 'drops the setup this session began; writes no setting',
+            'id="two-factor-setup"' => 'begins a setup; writes no setting',
+            'id="two-factor-<?php echo $form; ?>"' => 'asks for the password and a code; posts no shown value',
         ],
         '202-account/vip-perks.php' => [
             'id="survey-form"' => 'sends survey answers; stores no setting',

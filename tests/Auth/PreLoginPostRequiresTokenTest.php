@@ -115,6 +115,22 @@ final class PreLoginPostRequiresTokenTest extends TestCase
                 'gate' => '$error',
                 'seed' => 'if (!$csrf_ok) {',
             ]],
+            'two-factor code' => [[
+                'file' => '202-two-factor.php',
+                'work' => '$store->check(',
+                'result' => '$csrf_ok',
+                'negated' => false,
+                'gate' => '$csrf_ok',
+                'seed' => null,
+            ]],
+            'two-factor setup' => [[
+                'file' => '202-two-factor.php',
+                'work' => '$store->enable(',
+                'result' => '$csrf_ok',
+                'negated' => false,
+                'gate' => '$csrf_ok',
+                'seed' => null,
+            ]],
             // U7: the license-key page answers with nobody signed in and
             // writes the install's license key; it asked for no token before.
             'license key' => [[
@@ -913,7 +929,8 @@ final class PreLoginPostRequiresTokenTest extends TestCase
 
     /**
      * The `(` of the call at $first when the tokens there spell $marker as
-     * a call site does — `function(`, `Class::method(` or `new Class(` —
+     * a call site does — `function(`, `Class::method(`, `$object->method(` or
+     * `new Class(` —
      * each name its own exact token, the function or class unqualified,
      * fully qualified or `namespace\`-relative, and nothing before it that
      * makes it something else (`->`, `?->`, `::`, `new`, `function`); or
@@ -925,6 +942,17 @@ final class PreLoginPostRequiresTokenTest extends TestCase
      */
     private function callSiteOf(array $tokens, int $first, string $marker): ?int
     {
+        if (preg_match('/^(\$\w+)->(\w+)\($/', $marker, $m) === 1) {
+            $arrow = $this->nextSignificant($tokens, $first + 1);
+            $method = $arrow === null ? null : $this->nextSignificant($tokens, $arrow + 1);
+            $open = $method === null ? null : $this->nextSignificant($tokens, $method + 1);
+
+            return $open !== null
+                && $tokens[$first]['id'] === T_VARIABLE && $tokens[$first]['text'] === $m[1]
+                && $tokens[$arrow]['id'] === T_OBJECT_OPERATOR
+                && $tokens[$method]['id'] === T_STRING && $tokens[$method]['text'] === $m[2]
+                && $tokens[$open]['text'] === '(' ? $open : null;
+        }
         $isNew = str_starts_with($marker, 'new ');
         $path = explode('::', rtrim($isNew ? substr($marker, 4) : $marker, '('));
         $at = $first;

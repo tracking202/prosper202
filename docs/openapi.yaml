@@ -952,9 +952,11 @@ paths:
 
         `status` is `passed`, `failed` (the user name or password was wrong
         or left out, or the database failed before the password was checked)
-        or `not_completed`: the password was right, but a database failure
-        stopped the sign-in (recording it, starting the session, or storing a
-        re-hashed legacy password) and the user was asked to try again. The
+        or `not_completed`: the password was right, and the sign-in did not
+        finish. Either no two-factor code followed the password, or a
+        database failure stopped it (recording it, starting the session, or
+        storing a re-hashed legacy password) and the user was asked to try
+        again. A wrong two-factor code is a `failed` attempt of its own. The
         sign-in throttle counts `failed` alone, so a database hiccup never
         locks anyone out. `login_success` is true for `passed` alone. A row
         holding a value no version writes answers `unknown`, which no
@@ -38603,6 +38605,13 @@ components:
           description: >-
             The id a publisher link carries as `t202pubid` to credit its clicks to this user. It counts only
             for a user holding the Publisher role, on a link of an account that may manage users.
+        two_factor:
+          type: integer
+          enum: [0, 1]
+          readOnly: true
+          description: >-
+            1 when the user signs in with a code from an authenticator app as well as their password. They turn
+            it on under Account › Personal settings; an API key is not asked for a code.
 
     UserCreate:
       type: object

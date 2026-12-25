@@ -47,4 +47,39 @@ final readonly class SignInLog
 
         return $this->conn->executeInsert($stmt);
     }
+
+    /**
+     * The attempt logged as NotCompleted while it waited for a two-factor
+     * code has passed. One that was not logged, or whose row is gone, is
+     * logged now. The row must be one of $userId's own user name.
+     *
+     * @throws \RuntimeException when neither is written
+     */
+    public function passed(?int $loginId, int $userId, string $address, string $requestSnapshot): void
+    {
+        $userName = $this->requireNameOf($userId);
+        if ($loginId !== null) {
+            $stmt = $this->conn->prepareWrite(
+                'UPDATE 202_users_log SET login_success = ?, login_error = ? WHERE login_id = ? AND user_name = ? AND '
+                    . SignInOutcome::NotCompleted->sqlCondition()
+            );
+            $this->conn->bind($stmt, 'isis', [SignInOutcome::Passed->value, serialize([]), $loginId, $userName]);
+            if ($this->conn->executeUpdate($stmt) === 1) {
+                return;
+            }
+        }
+        $this->append($userName, $address, SignInOutcome::Passed, [], $requestSnapshot);
+    }
+
+    private function requireNameOf(int $userId): string
+    {
+        $stmt = $this->conn->prepareWrite('SELECT user_name FROM 202_users WHERE user_id = ?');
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $row = $this->conn->fetchOne($stmt);
+        if ($row === null) {
+            throw new \RuntimeException('User ' . $userId . ', who signed in, has no row');
+        }
+
+        return (string) $row['user_name'];
+    }
 }

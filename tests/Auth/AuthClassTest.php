@@ -5,6 +5,9 @@ namespace Tests\Auth;
 
 use PHPUnit\Framework\TestCase;
 use AUTH;
+use Prosper202\User\SignInNotCompleted;
+use Prosper202\User\TwoFactor\SecondStep;
+use Prosper202\User\TwoFactor\SignInProof;
 use Prosper202\User\UserStanding;
 
 /**
@@ -34,6 +37,7 @@ final class AuthClassTest extends TestCase
 
         // Include the auth functions
         require_once __DIR__ . '/../../202-config/functions-auth.php';
+        require_once __DIR__ . '/fixtures/AuthWithoutTwoFactor.php';
 
         // Reset the per-request session heartbeat guard so each test behaves
         // like a fresh request. logged_in() refreshes session_time at most once
@@ -267,7 +271,7 @@ final class AuthClassTest extends TestCase
             'p202_customer_api_key' => 'customer_key',
         ];
 
-        AUTH::begin_user_session($userRow);
+        AuthWithoutTwoFactor::begin_user_session($userRow, SignInProof::Password);
 
         $this->assertSame('testuser', $_SESSION['user_name']);
         $this->assertSame(42, $_SESSION['user_id']);
@@ -281,6 +285,33 @@ final class AuthClassTest extends TestCase
         $this->assertArrayHasKey('account_owner_id', $_SESSION);
     }
 
+    /** @dataProvider proofs */
+    public function testNoSessionBeginsOnAProofThatLeavesAStepOut(SignInProof $proof, SecondStep $step, bool $begins): void
+    {
+        AuthWithoutTwoFactor::$step = $step;
+        $_SESSION = [];
+        try {
+            AuthWithoutTwoFactor::begin_user_session(['user_id' => 42, 'user_name' => 'testuser'], $proof);
+            self::assertTrue($begins, 'a session began');
+            self::assertSame(42, $_SESSION['user_id']);
+        } catch (SignInNotCompleted) {
+            self::assertFalse($begins, 'refused');
+            self::assertSame([], $_SESSION);
+        } finally {
+            AuthWithoutTwoFactor::$step = SecondStep::None;
+        }
+    }
+
+    /** @return iterable<string, array{SignInProof, SecondStep, bool}> */
+    public static function proofs(): iterable
+    {
+        foreach (SignInProof::cases() as $proof) {
+            yield "$proof->name, not set up" => [$proof, SecondStep::None, true];
+            yield "$proof->name, a code asked" => [$proof, SecondStep::Code, $proof !== SignInProof::Password];
+            yield "$proof->name, setup asked" => [$proof, SecondStep::SetUp, false];
+        }
+    }
+
     public function testBeginUserSessionHandlesMissingOptionalFields(): void
     {
         $userRow = [
@@ -288,7 +319,7 @@ final class AuthClassTest extends TestCase
             'user_name' => 'testuser',
         ];
 
-        AUTH::begin_user_session($userRow);
+        AuthWithoutTwoFactor::begin_user_session($userRow, SignInProof::Password);
 
         $this->assertSame('testuser', $_SESSION['user_name']);
         $this->assertSame(1, $_SESSION['user_id']);
@@ -310,7 +341,7 @@ final class AuthClassTest extends TestCase
         $GLOBALS['db'] = $db;
         $_SESSION = [];
         try {
-            AUTH::begin_user_session(['user_id' => 42, 'user_name' => 'testuser']);
+            AuthWithoutTwoFactor::begin_user_session(['user_id' => 42, 'user_name' => 'testuser'], SignInProof::Password);
 
             self::assertSame(42, $_SESSION['user_id']);
             self::assertSame([], preg_grep('/^\s*(UPDATE|INSERT IGNORE INTO) `202_users_pref`/', $prepared));

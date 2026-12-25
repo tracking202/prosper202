@@ -27,6 +27,7 @@ use Prosper202\Database\Tables\RotatorTables;
 use Prosper202\Database\Tables\SecretTables;
 use Prosper202\Database\Tables\SyncTables;
 use Prosper202\Database\Tables\TrackingTables;
+use Prosper202\Database\Tables\TwoFactorTables;
 use Prosper202\Database\Tables\UserTables;
 
 /**
@@ -191,6 +192,7 @@ final class PrereleaseRepair
             ...ExtensionTables::getDefinitions(),
             ...AuditLogTables::getDefinitions(),
             ...ReferralTables::getDefinitions(),
+            ...TwoFactorTables::getDefinitions(),
             ...EdgeTables::getDefinitions(),
         ]);
     }

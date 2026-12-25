@@ -11,6 +11,7 @@ require_once __DIR__ . '/../../202-config/Messaging/ConsentPolicy.class.php';
 require_once __DIR__ . '/../../202-config/Messaging/MessagingService.class.php';
 require_once __DIR__ . '/../../202-config/Messaging/Analytics.class.php';
 require_once __DIR__ . '/../../202-config/functions-auth.php';
+require_once __DIR__ . '/../Auth/fixtures/AuthWithoutTwoFactor.php';
 require_once __DIR__ . '/../../202-config/functions-tracking202.php';
 
 /**
@@ -252,11 +253,11 @@ final class ConsentSyncIntegrationTest extends TestCase
     {
         $db = self::$db;
         $GLOBALS['db'] = $db;
-        AUTH::begin_user_session(['user_id' => self::USER_ID, 'user_name' => 'opt-in', 'p202_customer_api_key' => 'k']);
+        \Tests\Auth\AuthWithoutTwoFactor::begin_user_session(['user_id' => self::USER_ID, 'user_name' => 'opt-in', 'p202_customer_api_key' => 'k'], \Prosper202\User\TwoFactor\SignInProof::Password);
         $this->assertSame([], $this->eventRows());
 
         $this->grant();
-        AUTH::begin_user_session(['user_id' => self::USER_ID, 'user_name' => 'opt-in', 'p202_customer_api_key' => 'k']);
+        \Tests\Auth\AuthWithoutTwoFactor::begin_user_session(['user_id' => self::USER_ID, 'user_name' => 'opt-in', 'p202_customer_api_key' => 'k'], \Prosper202\User\TwoFactor\SignInProof::Password);
         $this->assertSame([['login', 'essential', 'pending']], array_map('array_values', $this->eventRows()));
         $this->assertNull($db->query('SELECT analytics_geo_is_eu FROM 202_users_pref WHERE user_id = ' . self::USER_ID)->fetch_row()[0]);
     }

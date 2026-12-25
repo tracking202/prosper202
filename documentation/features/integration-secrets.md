@@ -34,6 +34,9 @@ Each [saved postback](../api/27-setup.md#saved-postbacks)'s token and signing
 secret are kept here too, as `postback_<id>_token` and
 `postback_<id>_signing_secret`, and erased when it is deleted.
 
+The key of a user's [two-factor sign-in](two-factor-sign-in.md) is kept here as
+`two_factor_secret` and erased when it is turned off.
+
 ## The secrets key
 
 The key that seals the data keys is read, in this order, from:

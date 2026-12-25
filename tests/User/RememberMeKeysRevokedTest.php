@@ -97,7 +97,7 @@ final class RememberMeKeysRevokedTest extends TestCase
     ];
 
     /** The pages that sign a browser out. */
-    private const SIGN_OUTS = ['202-account/signout.php', '202-account/account.php'];
+    private const SIGN_OUTS = ['202-account/signout.php', '202-config/functions-account-ui.php'];
 
     public function testEveryWriterOfAPasswordRevokesTheKeysUnlessItIsARehash(): void
     {

@@ -46,6 +46,7 @@ final class ConfigChangesReachTheEdgeTest extends TestCase
         '202-config/class-dataengine.php | $query' => 'report reads, and 202_dataengine rows (ClickRollupSql)',
         '202-config/connect2.php | $user_sql' => 'p202ClickSqlMode(): SET SESSION sql_mode',
         '202-config/functions-auth.php | self::LOGIN_SELECT' => 'a SELECT',
+        '202-config/functions-auth.php | self::PENDING_SELECT' => 'a SELECT',
         '202-config/install.php | $sql' => 'the first user\'s rows, on an install that has no edge yet',
         '202-config/migrations/run_forecast_events_migration.php | $statement' => 'the forecast events tables\' statements',
         '202-config/migrations/run_ltv_migration.php | $sql' => 'the customer tables\' statements',

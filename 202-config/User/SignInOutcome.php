@@ -6,14 +6,15 @@ namespace Prosper202\User;
 
 /**
  * What became of a sign-in attempt, as 202_users_log.login_success holds it.
- * 202-login.php writes it (SignInLog); the throttle (AUTH::is_rate_limited()),
+ * 202-login.php and 202-two-factor.php write it (SignInLog); the throttle (AUTH::is_rate_limited()),
  * Account › Settings (p202_account_sign_in_attempt_pill()) and GET
  * /system/login-log read it, each through this enum.
  *
- * NotCompleted is a right password whose sign-in a database failure stopped
- * (the sign-in record, the session's owner lookup, a legacy hash's rehash):
- * the throttle counts only Failed, so a hiccup does not lock the user out as
- * a password guesser would be.
+ * NotCompleted is a right password whose sign-in did not finish: no
+ * two-factor code followed it, or a database failure stopped it (the sign-in
+ * record, the session's owner lookup, a legacy hash's rehash). The throttle
+ * counts only Failed, so neither locks the user out as a password guesser
+ * would be. A wrong two-factor code is a Failed row of its own.
  */
 enum SignInOutcome: int
 {

@@ -27,6 +27,7 @@ on:
       - '202-account/**'
       - '202-Mobile/**'
       - '202-login.php'
+      - '202-two-factor.php'
       - '202-lost-pass.php'
       - '202-pass-reset.php'
       - 'api-key-required.php'

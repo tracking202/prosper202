@@ -14,9 +14,10 @@ namespace Prosper202\License;
  * license service accepts. Once one is saved, replacing it hands the install
  * to whoever holds the new key, so the request has to show it is the
  * owner's: a signed-in session whose user may change Settings, or the
- * username and password of such a user typed on the form. The sign-in page
- * asks for no license, so an owner whose key has expired can still do
- * either.
+ * username and password of such a user typed on the form. A user whose
+ * sign-in takes a second step (two-factor) signs in instead: the password
+ * alone does not show who they are. The sign-in page asks for no license,
+ * so an owner whose key has expired can still do either.
  *
  * A typed password is held to the sign-in page's throttle and its wrong
  * guesses are logged where the throttle counts them, so this form is no way
@@ -32,6 +33,8 @@ final class KeyReplacementProof
         . ' change Settings, or enter that account\'s username and password below.';
     public const WRONG_PASSWORD = 'Your username or password is incorrect.';
     public const NOT_PERMITTED = 'That account cannot change Settings, so it cannot replace the license key.';
+    public const NEEDS_SIGN_IN = 'That account signs in with two-factor, so its password is not enough here.'
+        . ' Sign in first, then open this page again to replace the license key.';
     public const THROTTLED = 'Too many failed login attempts. Please wait a few minutes and try again.';
     public const UNCHECKED = 'Your username and password could not be checked. Please try again in a moment.';
 
@@ -40,6 +43,7 @@ final class KeyReplacementProof
      * @param \Closure(string, string): ?int $authenticate the active user the password is right for, or null
      * @param \Closure(string, string): void $recordFailure logs a wrong password where the throttle counts it
      * @param \Closure(int): bool $mayChangeSettings whether that user's role has PERMISSION
+     * @param \Closure(int): bool $passwordIsEnough whether that user signs in with the password alone
      */
     public function __construct(
         private readonly bool $sessionMayChangeSettings,
@@ -47,6 +51,7 @@ final class KeyReplacementProof
         private readonly \Closure $authenticate,
         private readonly \Closure $recordFailure,
         private readonly \Closure $mayChangeSettings,
+        private readonly \Closure $passwordIsEnough,
     ) {
     }
 
@@ -72,6 +77,10 @@ final class KeyReplacementProof
             if ($userId === null) {
                 ($this->recordFailure)($userName, $address);
                 return self::WRONG_PASSWORD;
+            }
+
+            if (!($this->passwordIsEnough)($userId)) {
+                return self::NEEDS_SIGN_IN;
             }
 
             return ($this->mayChangeSettings)($userId) ? null : self::NOT_PERMITTED;
@@ -108,6 +117,7 @@ final class KeyReplacementProof
                 );
             },
             static fn (int $userId): bool => (new \User($userId))->hasPermission(self::PERMISSION),
+            static fn (int $userId): bool => \AUTH::secondStep($userId) === \Prosper202\User\TwoFactor\SecondStep::None,
         );
     }
 }

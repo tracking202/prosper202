@@ -154,7 +154,8 @@ class UsersController
 
         $stmt = $this->prepare(
             'SELECT user_id, user_fname, user_lname, user_name, user_email, user_timezone, user_active, user_deleted, user_time_register,
-                user_public_publisher_id
+                user_public_publisher_id,
+                (SELECT COUNT(*) FROM 202_user_two_factor t WHERE t.user_id = 202_users.user_id) AS two_factor
             FROM 202_users WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . $orderBy
         );
         if ($types !== '') {
@@ -174,7 +175,8 @@ class UsersController
     {
         $stmt = $this->prepare(
             'SELECT user_id, user_fname, user_lname, user_name, user_email, user_timezone, user_active, user_deleted, user_time_register,
-                user_public_publisher_id
+                user_public_publisher_id,
+                (SELECT COUNT(*) FROM 202_user_two_factor t WHERE t.user_id = 202_users.user_id) AS two_factor
             FROM 202_users WHERE user_id = ? AND user_deleted = 0 LIMIT 1'
         );
         $this->bind($stmt, 'i', $id);
@@ -204,7 +206,7 @@ class UsersController
     private const PROFILE_FIELDS = ['user_name', 'user_email', 'user_fname', 'user_lname', 'user_timezone', 'user_active'];
 
     /** What GET /users/{id} answers that no write here sets. */
-    private const READ_ONLY = ['user_id', 'user_deleted', 'user_time_register', 'user_public_publisher_id', 'roles'];
+    private const READ_ONLY = ['user_id', 'user_deleted', 'user_time_register', 'user_public_publisher_id', 'two_factor', 'roles'];
 
     public function create(array $payload): array
     {
