@@ -170,7 +170,7 @@ func TestSearchQuietPrintsOnlyAConfidentAnswer(t *testing.T) {
 func TestSearchQuietWantsKnownWordsAndAClearLead(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, why := range map[string]string{
-		"delete the campain campaign": "no command mentions campain",
+		"create a campain campaign": "no command mentions campain",
 	} {
 		words := strings.Fields(query)
 		if a := searchJSON(t, words...); !a.GoodMatch || len(a.Results) < 2 {
@@ -516,5 +516,20 @@ func TestSearchHeldOutTasks(t *testing.T) {
 	t.Logf("%d of 20 first, %d in the top three", first, topThree)
 	if first < floor {
 		t.Errorf("%d of 20 held-out asks find their command first, under the floor of %d", first, floor)
+	}
+}
+
+// A word only a command's own text has finds that command, as no sure answer:
+// "no command matches" would be false.
+func TestSearchFindsAWordNobodyAskedWith(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for query, want := range map[string]string{"cooldown": "p202 agent-guard set", "concurrency": "p202 exec", "cooldown xyzzy": "p202 agent-guard set"} {
+		a := searchJSON(t, strings.Fields(query)...)
+		if len(a.Results) == 0 || a.Results[0].Command != want || a.GoodMatch {
+			t.Errorf("%q: sure %v, %+v; want %s", query, a.GoodMatch, a.Results, want)
+		}
+	}
+	if _, _, err := executeCommand("search", "xyzzy"); err == nil {
+		t.Error("a word no command has finds one")
 	}
 }

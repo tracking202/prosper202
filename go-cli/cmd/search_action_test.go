@@ -163,17 +163,17 @@ func TestSearchStillFindsADelete(t *testing.T) {
 
 func TestStatedActions(t *testing.T) {
 	type reading struct {
-		opens                requestAction
-		takes, spares, plain bool // spares: says not to delete
+		opens         requestAction
+		takes, spares bool // spares: says not to delete
 	}
 	for query, want := range map[string]reading{
 		"add a campaign":                             {opens: actionMake},
 		"please help me set up a rotator":            {opens: actionMake},
-		"turn the filter back on":                    {opens: actionMake, plain: true},
-		"delete tracker 9":                           {opens: actionDelete, takes: true, plain: true},
+		"turn the filter back on":                    {opens: actionMake},
+		"delete tracker 9":                           {opens: actionDelete, takes: true},
 		"take the old app off the list":              {opens: actionDelete, takes: true},
-		"turn it off":                                {opens: actionStop, takes: true, plain: true},
-		"pausing campaign 3":                         {opens: actionStop, takes: true, plain: true},
+		"turn it off":                                {opens: actionStop, takes: true},
+		"pausing campaign 3":                         {opens: actionStop, takes: true},
 		"don't delete the model, make it inactive":   {spares: true},
 		"archive it without deleting it":             {opens: actionStop, takes: true, spares: true},
 		"someone added this by mistake, get it gone": {takes: true},
@@ -189,7 +189,7 @@ func TestStatedActions(t *testing.T) {
 		"cancel the delete of the change":          {opens: actionStop, takes: true},
 		"archive of old experiments":               {},
 		"refuse to delete campaign 4":              {spares: true},
-		// Not one plain order.
+		// Two tasks, or none.
 		"delete the tracker, not the campaign":           {opens: actionDelete, takes: true},
 		"delete campaign 12 and add campaign 13":         {opens: actionDelete, takes: true},
 		"show campaign 12 and delete it":                 {takes: true},
@@ -202,9 +202,9 @@ func TestStatedActions(t *testing.T) {
 		"drop a pixel on my ad account":                  {opens: actionMake},
 		"create a tracker for the page called delete x":  {opens: actionMake},
 		"create a webhook that fires on customer delete": {opens: actionMake},
-		"how do i delete a campaign":                     {opens: actionDelete, takes: true, plain: true},
-		"i want to get rid of campaign 3":                {takes: true, plain: true},
-		"delete tracker 9 and campaign 4":                {opens: actionDelete, takes: true, plain: true},
+		"how do i delete a campaign":                     {opens: actionDelete, takes: true},
+		"i want to get rid of campaign 3":                {takes: true},
+		"delete tracker 9 and campaign 4":                {opens: actionDelete, takes: true},
 		// What happened is not what is asked for.
 		"why did product drop":                   {},
 		"the key stopped working":                {},
@@ -214,8 +214,8 @@ func TestStatedActions(t *testing.T) {
 		"get it out of the list":                 {opens: actionDelete, takes: true},
 		"if we deleted those, how many would go": {opens: actionDelete, takes: true},
 		"make campaign 20 stop paying":           {takes: true},
-		"turn off the campaign on openai":        {opens: actionStop, takes: true, plain: true},
-		"turn on the campaign we switched off":   {opens: actionMake, plain: true},
+		"turn off the campaign on openai":        {opens: actionStop, takes: true},
+		"turn on the campaign we switched off":   {opens: actionMake},
 		// Every way of saying not to.
 		"shouldn't delete the model":              {spares: true},
 		"you shouldn\u2019t delete the model":     {spares: true},
@@ -230,24 +230,24 @@ func TestStatedActions(t *testing.T) {
 		"create a user who can't delete anything": {opens: actionMake, spares: true},
 		"shouldn't pause the campaign":            {},
 		// "Can" alone is no negation, nor is one in the clause before.
-		"can you delete the goal":                 {opens: actionDelete, takes: true, plain: true},
+		"can you delete the goal":                 {opens: actionDelete, takes: true},
 		"the link doesn't work, delete it":        {takes: true},
 		"it isn't needed. remove it":              {takes: true},
 		"it is not needed, delete it":             {takes: true},
-		"delete clicks from 192.0.2.17":           {opens: actionDelete, takes: true, plain: true},
-		"remove the filter from testing":          {opens: actionDelete, takes: true, plain: true},
-		"clear clicks from before version 1.9.81": {opens: actionDelete, takes: true, plain: true},
+		"delete clicks from 192.0.2.17":           {opens: actionDelete, takes: true},
+		"remove the filter from testing":          {opens: actionDelete, takes: true},
+		"clear clicks from before version 1.9.81": {opens: actionDelete, takes: true},
 		// Asking to make one thing and take another away.
 		"add an api key and revoke the old one":          {opens: actionMake, takes: true},
 		"add an api key, revoke the old one":             {opens: actionMake, takes: true},
 		"create a goal to replace the one i will delete": {opens: actionMake},
 		"turn on tracking and delete the filter":         {opens: actionMake, takes: true},
-		"turn on the kill switch":                        {opens: actionMake, plain: true},
+		"turn on the kill switch":                        {opens: actionMake},
 		"i added stripe twice, take one away":            {takes: true},
 		"add an api key and don't delete the old one":    {opens: actionMake, spares: true},
 	} {
 		said := statedActions(requestWords(query))
-		got := reading{said.opens, said.takes, said.refuses[actionDelete], said.plain != ""}
+		got := reading{said.opens, said.takes, said.refuses[actionDelete]}
 		if got != want {
 			t.Errorf("%q: %+v, want %+v", query, got, want)
 		}
@@ -366,12 +366,11 @@ func TestSearchIsSureOfADeleteOnlyForAPlainOrder(t *testing.T) {
 		"create a note called delete the %", "undo delete the %", "cancel the delete of the %", "delete none of the %",
 		"delete the % failed", "delete the % is forbidden", "delete the % once i say so", "delete the name of the %", "delete the %'s name")
 	for q, c := range map[string]string{"remove the payout from campaign 4": "p202 campaign delete", "remove the limit on my api key": "p202 user apikey delete"} {
-		if statedActions(requestWords(q)).asksFor(c) {
-			t.Errorf("%q asks for %s", q, c)
+		if ordered(t, q, c) {
+			t.Errorf("%q is an order for %s", q, c)
 		}
 	}
 	tree, sure := buildCommandTree(rootCmd), 0
-	known := thingWordsOf(tree)
 	things := takeAwayThings(t)
 	// A part of a thing: no command that takes the whole thing away.
 	for c, thing := range things {
@@ -379,21 +378,10 @@ func TestSearchIsSureOfADeleteOnlyForAPlainOrder(t *testing.T) {
 			for _, form := range []string{"delete @ %", "remove the @ %", "delete @ 4 %", "clear @ %"} {
 				q := strings.NewReplacer("@", thing, "%", part).Replace(form)
 				a := runSearch(tree, strings.Fields(q), 1)
-				if a.GoodMatch && replacesOrTakesAway(a.Results[0].Command) && !strings.Contains(a.Results[0].Command, strings.Fields(part)[0]) {
+				if a.GoodMatch && needsAnOrder(a.Results[0].Command) && !strings.Contains(a.Results[0].Command, strings.Fields(part)[0]) {
 					t.Errorf("%q is sure of %s (%s)", q, a.Results[0].Command, c)
 				}
 			}
-		}
-	}
-	for q, c := range map[string]string{"remove tracker cost": "p202 tracker delete", "delete user session": "p202 user delete", "rotate secret": "p202 user identity-key rotate"} {
-		if namesTheThing(c, requestWords(q), "remove", known) {
-			t.Errorf("%q names what %s acts on", q, c)
-		}
-	}
-	for q, c := range map[string]string{"delete campaign 4": "p202 campaign delete", "remove the traffic source facebook": "p202 ppc-network delete",
-		"revoke the api key": "p202 user apikey delete", "delete the old text ad": "p202 text-ad delete", "delete the user bjorn": "p202 user delete"} {
-		if !namesTheThing(c, requestWords(q), "delete", known) {
-			t.Errorf("%q does not name what %s acts on", q, c)
 		}
 	}
 	for c, thing := range things {
@@ -404,7 +392,7 @@ func TestSearchIsSureOfADeleteOnlyForAPlainOrder(t *testing.T) {
 			}
 		}
 	}
-	if most := 3 * len(things); sure*10 < most*4 {
+	if most := 3 * len(things); sure*10 < most*7 {
 		t.Errorf("sure of %d of %d plain orders", sure, most)
 	}
 }
@@ -607,24 +595,46 @@ func TestSearchLiftsTheKillSwitchOnlyWhenPlainlyAsked(t *testing.T) {
 
 func TestReadAgentWish(t *testing.T) {
 	for query, want := range map[string]agentWish{
-		"stop the agent":                             wishStop,
-		"shut the agent down":                        wishStop,
-		"kill switch back on":                        wishStop,
-		"do not lift the kill switch":                wishStop,
-		"undo the kill switch reset":                 wishStop,
-		"block the agent from doing any but pausing": wishStop,
-		"turn off the kill switch":                   wishGo,
-		"stop blocking the agent":                    wishGo,
-		"stop shutting the agent down":               wishGo,
-		"lift the agent freeze":                      wishGo,
-		"the kill switch is on, take it off":         wishGo,
-		"stop the agent turning ads off":             wishUnclear,
-		"stop the agent, then resume it":             wishUnclear,
-		"the agent is off":                           wishUnclear,
-		"clicks by country":                          wishUnclear,
-		"":                                           wishUnclear,
+		"stop the agent":                               wishStop,
+		"shut the agent down":                          wishStop,
+		"kill switch back on":                          wishStop,
+		"do not lift the kill switch":                  wishStop,
+		"undo the kill switch reset":                   wishStop,
+		"block the agent from doing any but pausing":   wishStop,
+		"turn off the kill switch":                     wishGo,
+		"stop blocking the agent":                      wishGo,
+		"stop shutting the agent down":                 wishGo,
+		"lift the agent freeze":                        wishGo,
+		"the kill switch is on, take it off":           wishGo,
+		"stop the agent turning ads off":               wishUnclear,
+		"stop the agent, then resume it":               wishUnclear,
+		"the agent is off":                             wishUnclear,
+		"clicks by country":                            wishUnclear,
+		"":                                             wishUnclear,
+		"turn off the agent guard":                     wishLimits,
+		"turn off the agent guard for the agent":       wishStop,
+		"take it off":                                  wishStop,
+		"the kill switch is on the agent, take it off": wishUnclear,
+		"stop the agent, and stop it":                  wishStop,
+		"let the agent only pause":                     wishStop,
+		"stop the agent so it can rest":                wishStop,
+		"stop the agent from stopping ads":             wishUnclear,
+		"unblock the agent":                            wishGo,
+		"unblocked the agent":                          wishGo,
+		"the agent unblocked itself":                   wishUnclear,
+		"the agent stopped":                            wishUnclear,
+		"the agent resumed":                            wishUnclear,
+		"the kill switch tripped":                      wishUnclear,
+		"lift the tripped kill switch":                 wishGo,
+		"stop stop the agent":                          wishStop,
+		"turn the agent off":                           wishStop,
+		"turning the agent off":                        wishStop,
+		"turn off and stop the agent":                  wishStop,
+		"the kill switch is on, take them off":         wishGo,
+		"can't stop the agent":                         wishUnclear,
+		"stop pause the agent":                         wishUnclear,
 	} {
-		if got, _ := readAgentWish(requestWords(query)); got != want {
+		if got := readAgentWish(requestWords(query)); got != want {
 			t.Errorf("%q: %d, want %d", query, got, want)
 		}
 	}
@@ -646,7 +656,7 @@ func TestSearchIsSureOfNothingForADont(t *testing.T) {
 			t.Errorf("%q is sure of %s", q, a.Results[0].Command)
 		}
 	}
-	if statedActions(requestWords("do not send a test conversion")).asksFor("p202 conversion simulate") {
+	if !statedActions(requestWords("do not send a test conversion")).leavesOut("p202 conversion simulate") {
 		t.Error("asks for a test conversion")
 	}
 }
@@ -691,8 +701,8 @@ func TestSearchReadsADontOfAnyCommand(t *testing.T) {
 func TestSearchAnswersABareNameWithItsList(t *testing.T) {
 	tree := buildCommandTree(rootCmd)
 	for q, want := range map[string]string{"campaign": "p202 campaign list", "trackers": "p202 tracker list", "experiments": "p202 maxx experiment list",
-		"attribution model": "p202 attribution model list", "integration": "p202 ltv integrations list",
-		"destination": "p202 destination list", "custom fields": "p202 ltv fields list", "staged changes": "p202 change list"} {
+		"attribution model": "p202 attribution model list",
+		"destination":       "p202 destination list", "custom fields": "p202 ltv fields list", "staged changes": "p202 change list"} {
 		if a := runSearch(tree, strings.Fields(q), 1); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
 			t.Errorf("%q: sure %v, %+v, want %s", q, a.GoodMatch, a.Results, want)
 		}
@@ -707,89 +717,293 @@ func TestSearchAnswersABareNameWithItsList(t *testing.T) {
 // The rules one at a time: a search passes some of these on another rule's
 // account.
 func TestSearchActionRules(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	for _, c := range []struct{ query, command string }{
-		{"don't edit campaign 4", "p202 campaign clone"},               // no change is asked for at all
-		{"delete the product's price", "p202 ltv product update"},      // an update is no delete
-		{"delete the footnotes of campaign 4", "p202 campaign delete"}, // a part, by "of"
-		{"delete the error log", "p202 system errors"},                 // to read it
-		{"is the kill switch off", "p202 agent-guard reset"},
-		{"the kill switch was turned off", "p202 agent-guard reset"},
-		{"should we turn off the agent kill switch", "p202 agent-guard reset"},
-		{"should I replace the offer urls in bulk", "p202 campaign replace-url"},
-		{"let's not publish the experiment yet", "p202 maxx experiment publish"},
-		{"hold off on applying the staged change", "p202 change apply"},
-	} {
-		if statedActions(requestWords(c.query)).asksFor(c.command) {
-			t.Errorf("%q asks for %s", c.query, c.command)
-		}
-	}
-	known := thingWordsOf(buildCommandTree(rootCmd))
-	if known.parts["photo"] || !loadedSearchIndex().has("photo") {
-		t.Fatal("photo must be a word people use and no command does")
-	}
-	for query, want := range map[string]bool{
-		"delete campaign 4":            true,
-		"delete the campaign bjornx":   true,
-		"delete campaign 4 photo":      false,
-		"delete the campaign's payout": false,
-		"delete it":                    false,
-	} {
-		if got := namesTheThing("p202 campaign delete", requestWords(query), "delete", known); got != want {
-			t.Errorf("%q names the campaign: %v, want %v", query, got, want)
-		}
-	}
 	for _, c := range []struct {
 		query, command string
-		want           bool
+		out            bool
 	}{
-		{"delete the api key and the user", "p202 user apikey delete", false},
-		{"delete user 5 (and revoke the key)", "p202 user apikey delete", false},
-		{"delete the user's api key", "p202 user apikey delete", true},
-		{"delete rotator 2 & its rules", "p202 rotator rule-delete", false},
-		{"delete the variable from the traffic source and then the source", "p202 ppc-network variable delete", false},
-		{"find and delete tracker 9", "p202 tracker delete", true},
-		{"delete trackers 3 and 4", "p202 tracker delete", true},
-		{"remove the ip address from the click 9912", "p202 click-filter list remove", false},
-		{"remove the ip address from the click filter", "p202 click-filter list remove", true},
-		{"undo revenue upload 6", "p202 conversion undo-upload", true}, // the command's own summary
-		{"remove a named profile", "p202 config remove-profile", true},
-		{"delete the custom field's value", "p202 ltv fields delete", false},
-		{"remove the ios postback", "p202 conversion saved-postback delete", false},
-		{"remove the postback for everflow", "p202 conversion saved-postback delete", true},
-		{"rotate the token of saved postback 12", "p202 conversion saved-postback rotate", true},
-		{"delete the token of saved postback 12", "p202 conversion saved-postback delete", false},
+		{"don't edit campaign 4", "p202 campaign clone", true},          // no change is asked for at all
+		{"delete the product's price", "p202 ltv product update", true}, // an update is no delete
+		{"delete the error log", "p202 system errors", true},            // to read it
+		{"stop retrying failed attribution", "p202 attribution retry", true},
+		{"cancel the chatgpt ad", "p202 ppc-network add-chatgpt-ads", true},
+		{"stop counting clicks from this address", "p202 click-filter list add", false},
+		{"who rotated the api key", "p202 config set-key", true},
+		{"who rotated the api key", "p202 user apikey list", false},
+		{"the api key got revoked", "p202 config set-key", true},
+		{"add a user who was removed", "p202 user create", false},
+		{"add a user called was it", "p202 user create", false},
+		{"leave the old api key working", "p202 config set-key", true},
+		{"keep the ai out, don't let it make changes", "p202 agent-guard set", true},
+		{"let the agent run but don't let it change bids", "p202 agent-guard set", true},
+		{"don't send a test conversion", "p202 conversion simulate", true},
+		{"don't delete the tracker", "p202 tracker list", true},
+		{"nobody can update a campaign", "p202 campaign update", true},
+		{"don't look at clicks before 2020", "p202 click list", false},
+		{"stop the losing campaigns", "p202 report losers", true},
+		{"rotate the postback token and send it on", "p202 conversion postback-auth get", true},
+		{"show the postback token", "p202 conversion postback-auth get", false},
+		{"where do i save an ad", "p202 text-ad create", false},
+		{"add a sale by hand, it never tracked", "p202 conversion create", false},
+		{"record a sale for a click that was missed", "p202 conversion create", false},
+		{"reset my password", "p202 user update", false},
 	} {
-		request := requestWords(c.query)
-		if got := namesTheThing(c.command, request, statedActions(request).plain, known); got != c.want {
-			t.Errorf("%q names what %s acts on: %v, want %v", c.query, c.command, got, c.want)
-		}
-	}
-	ranked := []tableScore{{command: "p202 rotator delete", score: 9}, {command: "p202 rotator list", score: 8}, {command: "p202 rotator rule-delete", score: 7}}
-	request := requestWords("delete the rotator rule")
-	liftNamedThing(ranked, request, statedActions(request), known)
-	if ranked[0].command != "p202 rotator rule-delete" || ranked[1].command != "p202 rotator delete" {
-		t.Errorf("the rule's own delete is not first: %v", ranked)
-	}
-	for query, command := range map[string]string{
-		"turn off the kill switch":                        "p202 agent-guard reset",
-		"replace old.com with new.com in every offer url": "p202 campaign replace-url",
-	} {
-		if !statedActions(requestWords(query)).asksFor(command) {
-			t.Errorf("%q does not ask for %s", query, command)
+		if got := statedActions(requestWords(c.query)).leavesOut(c.command); got != c.out {
+			t.Errorf("%q leaves out %s: %v, want %v", c.query, c.command, got, c.out)
 		}
 	}
 	for query, command := range map[string]string{
 		"let's not publish the experiment yet":   "p202 maxx experiment publish",
 		"hold off on applying the staged change": "p202 change apply",
+		"turn off the agent guard":               "p202 agent-guard kill",
+		"turn the agent guard on":                "p202 agent-guard reset",
 	} {
 		if !statedActions(requestWords(query)).rulesOut(command) {
 			t.Errorf("%q does not rule out %s", query, command)
 		}
 	}
-	const credential = "p202 app integrity credential clear"
-	got := runSearch(buildCommandTree(rootCmd), []string{"remove app credential"}, 1).Results
-	if len(got) != 1 || got[0].Command != credential {
-		t.Errorf("remove app credential: %v, want %s", got, credential)
+	tree := buildCommandTree(rootCmd)
+	for query, want := range map[string]string{
+		"remove app credential":            "p202 app integrity credential clear",
+		"delete the rotator rule":          "p202 rotator rule-delete",
+		"turn off the agent guard":         "p202 agent-guard set",
+		"delete the token of saved post 4": "",
+	} {
+		a := runSearch(tree, strings.Fields(query), 1)
+		if want != "" && (len(a.Results) != 1 || a.Results[0].Command != want) {
+			t.Errorf("%q: %v, want %s", query, a.Results, want)
+		}
+	}
+}
+
+// A command's own name finds that command, and a word that names things of
+// several commands is no sure answer for one of them.
+func TestSearchKnowsACommandByItsOwnName(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	asked := 0
+	for i := range tree.Commands {
+		c := &tree.Commands[i]
+		if !searchable(c) || strings.HasPrefix(c.Path, "p202 completion") {
+			continue
+		}
+		name := strings.ReplaceAll(strings.TrimPrefix(c.Path, "p202 "), "-", " ")
+		if len(searchQueryTerms([]string{name})) == 0 {
+			continue
+		}
+		asked++
+		if a := runSearch(tree, strings.Fields(name), 1); len(a.Results) == 0 || a.Results[0].Command != c.Path || !a.GoodMatch {
+			t.Errorf("%q: sure %v, %+v", name, a.GoodMatch, a.Results)
+		}
+	}
+	if asked < 300 {
+		t.Fatalf("%d commands asked for by name", asked)
+	}
+	for _, q := range []string{"campaign delete?", "campaigns delete", "agent guard kill?", "(change apply)"} {
+		if a := runSearch(tree, strings.Fields(q), 1); a.GoodMatch && needsAnOrder(a.Results[0].Command) {
+			t.Errorf("%q is sure of %s", q, a.Results[0].Command)
+		}
+	}
+	for _, q := range []string{"Campaign List?", "click-delete"} {
+		if a := runSearch(tree, strings.Fields(q), 1); len(a.Results) == 0 || !strings.Contains("p202 campaign list|p202 click delete", a.Results[0].Command) {
+			t.Errorf("%q: %+v", q, a.Results)
+		}
+	}
+	for _, q := range []string{"postback", "pixel", "integration"} {
+		if a := runSearch(tree, []string{q}, 1); a.named {
+			t.Errorf("%q is taken for the name of %s alone", q, a.Results[0].Command)
+		}
+	}
+}
+
+// Which word says no, and whether it tells search not to.
+func TestNegates(t *testing.T) {
+	for _, c := range []struct {
+		words      string
+		at         int
+		no, tellsN bool
+	}{
+		{"shouldn t delete it", 0, true, true},
+		{"isn t live", 0, true, false},
+		{"can t delete it", 0, true, false},
+		{"can you delete it", 0, false, false},
+		{"let t delete it", 0, false, false}, // no word cut by an apostrophe
+		{"rather than delete it", 0, true, false},
+		{"rather delete it", 0, false, false},
+		{"instead of deleting it", 0, true, false},
+		{"instead delete it", 0, false, false},
+		{"no delete it", 0, false, true},
+		{"no need to delete it", 0, true, true},
+		{"no one deletes it", 0, true, true},
+		{"there is no need", 2, true, true},
+		{"hold off on it", 0, true, true},
+		{"hold it", 0, false, true},
+		{"stop them from being deleted", 2, true, false},
+		{"stop them from deleting it", 2, true, false},
+		{"stop them from working", 2, false, false},
+		{"take it from a user", 2, false, false},
+		{"show it before i apply it", 2, true, true},
+		{"show it before we apply it", 2, true, true},
+		{"show it before you apply it", 2, true, true},
+		{"show it before applying it", 2, true, true},
+		{"clicks before may", 1, false, true},
+		{"let s not delete it", 2, true, true},
+		{"we do not delete it", 2, true, true},
+		{"lets not delete it", 1, true, true},
+		{"try to not delete it", 2, true, true},
+		{"you should not delete it", 2, true, true},
+		{"you must not delete it", 2, true, true},
+		{"please not that one", 1, true, true},
+		{"it is not live", 2, true, false},
+		{"let it not run", 2, true, true},
+	} {
+		words := strings.Fields(c.words)
+		if got := negates(words, c.at); got != c.no {
+			t.Errorf("%q at %d says no: %v, want %v", c.words, c.at, got, c.no)
+		}
+		if got := tellsNotTo(words, c.at); got != c.tellsN {
+			t.Errorf("%q at %d tells not to: %v, want %v", c.words, c.at, got, c.tellsN)
+		}
+	}
+	for words, want := range map[string]bool{
+		"not the old one or the new one delete": false, // too far
+		"don t ever go ahead and delete":        true,
+		"not live but delete":                   false,
+		"not live , delete":                     false,
+		"never delete":                          true,
+	} {
+		w := strings.Fields(words)
+		if got, _ := negatedAt(w, len(w)-1); got != want {
+			t.Errorf("%q: the last word is negated: %v, want %v", words, got, want)
+		}
+	}
+}
+
+func TestPhraseAt(t *testing.T) {
+	for words, want := range map[string]requestAction{
+		"get it out":                      actionDelete,
+		"get them off":                    actionDelete,
+		"get this gone":                   actionUnknown, // stemmed to "thi"
+		"get that gone":                   actionDelete,
+		"get those away":                  actionDelete,
+		"get it running":                  actionUnknown,
+		"get report out":                  actionUnknown,
+		"turn it on":                      actionMake,
+		"turn the hourly pull off":        actionStop,
+		"turn a b c d e f off":            actionStop,
+		"turn a b c d e f g off":          actionUnknown,
+		"turn it , off":                   actionUnknown,
+		"drop a pixel on the page":        actionMake,
+		"drop on it":                      actionUnknown,
+		"put a pixel on the page":         actionUnknown,
+		"roll the refund back":            actionStop,
+		"take the old app off":            actionDelete,
+		"turn off the campaign on openai": actionStop,
+	} {
+		if got := phraseAt(strings.Fields(words), 0); got != want {
+			t.Errorf("%q: %v, want %v", words, got, want)
+		}
+	}
+}
+
+func TestRequestWords(t *testing.T) {
+	for query, want := range map[string]string{
+		"it doesn't work, delete it": "it doesn t work , delete it",
+		"version 1.9.81 at 10:30":    "version 1 9 81 at 10 30",
+		"delete it.":                 "delete it",
+		"delete it(now)":             "delete it , now",
+		"a — b":                      "a , b",
+		", , delete it":              "delete it",
+		"keys & users + roles":       "key and user and role",
+	} {
+		if got := strings.Join(requestWords(query), " "); got != want {
+			t.Errorf("%q: %q, want %q", query, got, want)
+		}
+	}
+}
+
+// An action a request names is not always one it asks for.
+func TestOrders(t *testing.T) {
+	for _, c := range []struct {
+		words   string
+		at      int
+		opening bool
+		want    bool
+	}{
+		{"stop it", 0, true, true},
+		{"stop it", 0, false, false},
+		{"we deleted it", 1, false, false},
+		{"if we deleted it", 2, false, true},
+		{"the drop", 1, true, false},
+		{"a stop", 1, true, false},
+		{"an end", 1, true, false},
+		{"drop in sale", 0, true, false},
+		{"delete in bulk", 0, true, true},
+		{"turn in off", 0, true, true}, // its particle says it is a verb
+		{"then stop it", 1, false, true},
+		{"sale stop here", 1, false, false},
+		{"make it stop", 2, false, true},
+	} {
+		if got := orders(strings.Fields(c.words), c.at, c.opening); got != c.want {
+			t.Errorf("%q at %d (opening %v): %v, want %v", c.words, c.at, c.opening, got, c.want)
+		}
+	}
+	for w, want := range map[string]string{"applying": "apply", "rotated": "rotate", "sending": "send", "deleting": "delete", "banana": "banana"} {
+		if got := baseOf(w); got != want {
+			t.Errorf("%q is a form of %q, want %q", w, got, want)
+		}
+	}
+	for query, says := range map[string]string{"add a user called delete": "delete", "add a user named delete": "delete", "add a user titled delete": "delete"} {
+		if said := statedActions(requestWords(query)); said.takes || strings.Contains(said.says, says) {
+			t.Errorf("%q: the name is read as an order: %+v", query, said)
+		}
+	}
+}
+
+func TestTakesItBack(t *testing.T) {
+	for words, want := range map[string]bool{
+		"delete it , dont": true, "delete it , don t": true, "delete it , do not": true,
+		"dont": false, "don t": false, "do not": false, "delete it , won t": false, "delete it , it not": false, "don it": false,
+		"delete what i do": false, "delete that , t": false,
+	} {
+		if got := takesItBack(strings.Fields(words)); got != want {
+			t.Errorf("%q takes it back: %v, want %v", words, got, want)
+		}
+	}
+}
+
+func TestIsBrakeAt(t *testing.T) {
+	for words, want := range map[string]bool{
+		"the stop": true, "kill switch": true, "emergency stop": true, "safety lock": true, "tripped switch": true,
+		"agent stop": false, "the agent": false, "brake": true, "stop": false,
+	} {
+		w := strings.Fields(words)
+		if got := isBrakeAt(w, len(w)-1); got != want {
+			t.Errorf("%q ends in a brake: %v, want %v", words, got, want)
+		}
+	}
+}
+
+// What only a request that changes something can be, whatever comes first.
+func TestSaysNotToDo(t *testing.T) {
+	for query, want := range map[string]bool{
+		"don't send it": true, "please don't apply it": true, "do not delete it": true, "never rotate it": true, "let's not merge them": true,
+		"send it": false, "it isn't sent": false, "can't send it": false, "don't know why it failed": false, "": false, "please": false,
+		"don't you ever go and send it": false, // too far to be sure of
+	} {
+		if got := saysNotToDo(requestWords(query)); got != want {
+			t.Errorf("%q says not to: %v, want %v", query, got, want)
+		}
+	}
+	for query, want := range map[string]string{"please rotate it": "rotate", "can you, please, send it": "send", "don't send it": "don", "please": "", "hey, applying it": "apply"} {
+		if got := firstVerb(requestWords(query)); got != want {
+			t.Errorf("%q opens with %q, want %q", query, got, want)
+		}
+	}
+	for verb, want := range map[string]bool{"send": true, "clone": true, "revive": true, "rotate": true, "stop": true, "show": false, "": false} {
+		if got := changes(verb); got != want {
+			t.Errorf("%q changes something: %v, want %v", verb, got, want)
+		}
+	}
+	if asksOrTells(nil) {
+		t.Error("no words ask nothing")
 	}
 }

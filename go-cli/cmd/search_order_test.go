@@ -1,0 +1,292 @@
+package cmd
+
+import (
+	"strings"
+	"sync"
+	"testing"
+)
+
+var commandsByPath = sync.OnceValue(func() map[string]*commandInfo {
+	tree, out := buildCommandTree(rootCmd), map[string]*commandInfo{}
+	for i := range tree.Commands {
+		out[tree.Commands[i].Path] = &tree.Commands[i]
+	}
+	return out
+})
+
+func ordered(t *testing.T, query, path string) bool {
+	t.Helper()
+	c := commandsByPath()[path]
+	if c == nil {
+		t.Fatalf("%s is not a command", path)
+	}
+	return ordersIt(query, c)
+}
+
+// A command that takes something away or replaces it is no confident answer to
+// anything until orderForms says how it is asked for.
+func TestEveryCommandThatNeedsAnOrderHasItsForms(t *testing.T) {
+	commands := commandsByPath()
+	for path := range commands {
+		if short := strings.TrimPrefix(path, "p202 "); searchable(commands[path]) && needsAnOrder(path) != (len(orderForms[short]) > 0) {
+			t.Errorf("%s needs an order: %v; orderForms has %d ways to give it", path, needsAnOrder(path), len(orderForms[short]))
+		}
+	}
+	for short := range orderForms {
+		if commands["p202 "+short] == nil {
+			t.Errorf("orderForms: %q is not a command", short)
+		}
+	}
+}
+
+// eachOrder calls f with an order for each verb and thing of each command.
+func eachOrder(t *testing.T, f func(c *commandInfo, verb, thing string)) {
+	t.Helper()
+	commands, n := commandsByPath(), 0
+	for short, forms := range orderForms {
+		for _, form := range forms {
+			for _, verb := range strings.Split(form.verbs, "|") {
+				for _, thing := range strings.Split(form.things, "|") {
+					n++
+					thing = strings.ReplaceAll(strings.ReplaceAll(thing, "#", "4"), "+", "s")
+					if strings.HasSuffix(thing, " from") {
+						thing += " " + map[bool]string{true: "claude", false: "192.0.2.17"}[short == "mcp uninstall"]
+					}
+					f(commands["p202 "+short], verb, thing)
+				}
+			}
+		}
+	}
+	if n < 1500 {
+		t.Fatalf("%d orders: the forms are no longer read", n)
+	}
+}
+
+func TestAnOrderIsReadHoweverItIsFramed(t *testing.T) {
+	eachOrder(t, func(c *commandInfo, verb, thing string) {
+		for _, form := range []string{"V T", "please V the T", "how do i V a T", "can you V my T?", "Hey, V T now", "i want to V this T, thanks"} {
+			q := strings.NewReplacer("V", verb, "T", thing).Replace(form)
+			if !ordersIt(q, c) {
+				t.Errorf("%q is no order for %s", q, c.Path)
+			}
+		}
+		if v := strings.Fields(verb); len(v) > 1 && particles[v[1]] {
+			if q := v[0] + " the " + thing + " " + strings.Join(v[1:], " "); !ordersIt(q, c) {
+				t.Errorf("%q is no order for %s", q, c.Path)
+			}
+		}
+	})
+}
+
+// One word too many, whatever it is, and there is no order.
+func TestAnOrderHasNoWordThatIsNotUnderstood(t *testing.T) {
+	spoiled := []string{"V all but the T", "V everything except the T", "V everything but the T", "V every T but one", "V all T", "V the losing T", "V the other T",
+		"V the T name", "V the name of the T", "V the T report", "V the T's cost", "V half of the T", "V nothing on the T",
+		"V the T on monday", "V the T tomorrow", "V the T every week", "V the T at 5pm", "V the T in hubspot", "V the T unless it sells", "V the T if it fails",
+		"V the T once i say so", "V the T is wrong", "V the T was a mistake", "V the T failed", "V the T and add a new one", "V the T, not the page",
+		"V the T instead of pausing it", "V the T? no", "V the T? don't", "V the T?", "can i V the T", "can i V the T?", "should i V the T", "did someone V the T", "who can V the T",
+		"do we V the T", "is it safe to V the T", "don't V the T", "never V the T", "stop, V the T", "undo V the T", "stop V the T", "cancel V the T", "the owner says V the T",
+		"V the T called blue but not red", "V the T named", "V the T called one two three four five six", "V", "the T", "V it"}
+	// These act on every one there is.
+	onAll := map[string]bool{"p202 conversion reset-subids": true, "p202 rotator set-rules": true, "p202 agent-guard kill": true, "p202 agent-guard reset": true,
+		"p202 system retention delete-before": true}
+	eachOrder(t, func(c *commandInfo, verb, thing string) {
+		for _, form := range spoiled {
+			if form == "V all T" && onAll[c.Path] {
+				continue
+			}
+			q := strings.NewReplacer("V", verb, "T", thing).Replace(form)
+			if ordersIt(q, c) {
+				t.Errorf("%q is an order for %s", q, c.Path)
+			}
+		}
+	})
+}
+
+// Words that order one command order no other.
+func TestAnOrderIsForOneCommand(t *testing.T) {
+	commands := commandsByPath()
+	// Which clicks go is said by an id for the one, by a day for the other.
+	both := map[string]bool{"p202 click delete": true, "p202 system retention delete-before": true}
+	eachOrder(t, func(c *commandInfo, verb, thing string) {
+		q := verb + " the " + thing
+		for short := range orderForms {
+			other := commands["p202 "+short]
+			if other.Path != c.Path && ordersIt(q, other) && (!both[c.Path] || !both[other.Path]) {
+				t.Errorf("%q orders both %s and %s", q, c.Path, other.Path)
+			}
+		}
+	})
+}
+
+func TestOrdersIt(t *testing.T) {
+	for _, c := range []struct {
+		query, command string
+		want           bool
+	}{
+		{"delete campaign 4", "campaign delete", true},
+		{"delete campaigns 4, 5 and 6", "campaign delete", true},
+		{"delete campaign id 4", "campaign delete", true},
+		{"delete campaign 4 and", "campaign delete", false},
+		{"delete campaign 4 and the user", "campaign delete", false},
+		{"delete the campaign called Summer Sale", "campaign delete", true},
+		{"delete the campaign called summer until friday", "campaign delete", false},
+		{"delete the campaign named blue", "campaign delete", true},
+		{"delete the campaign called blue, red", "campaign delete", false},
+		{"delete the campaign called blue for red", "campaign delete", false},
+		{"delete the campaign called blue but red", "campaign delete", false},
+		{"delete the campaign called blue not red", "campaign delete", false},
+		{"delete the campaign called alpha bravo charlie delta echo", "campaign delete", true},
+		{"delete the campaign called alpha bravo charlie delta echo foxtrot", "campaign delete", false},
+		{"stop the agent called bob", "agent-guard kill", false},
+		{"get rid of the old test campaign please", "campaign delete", true},
+		{"delete the campaigns", "campaign delete", true},
+		{"delete the campaign's payout", "campaign delete", false},
+		{"delete my account", "ppc-account delete", false},
+		{"delete the server", "config remove-profile", false},
+		{"delete the chatgpt ad 9", "ad-connection delete", false},
+		{"delete the refused postbacks", "conversion saved-postback delete", false},
+		{"remove the ios postback", "conversion saved-postback delete", false},
+		{"rotate the token of saved postback 12", "conversion saved-postback rotate", true},
+		{"replace saved postback 2's secret", "conversion saved-postback rotate", true},
+		{"delete the token of saved postback 12", "conversion saved-postback delete", false},
+		{"rotate the stripe api key", "user apikey rotate", false},
+		{"delete the user's api key", "user apikey delete", true},
+		{"revoke the api key of user 5", "user apikey delete", true},
+		{"delete the text ad in google ads", "text-ad delete", false},
+		{"remove goal 3 from campaign 5", "goal campaign remove", true},
+		{"remove goal 3 from my campaign", "goal campaign remove", true},
+		{"merge company 4 into company 9", "ltv company merge", true},
+		{"remove 10.2.3.4 from the click filter list", "click-filter list remove", true},
+		{"remove from the click filter list", "click-filter list remove", false},
+		{"replace old.com with new.com in every offer url", "campaign replace-url", true},
+		{"replace the offer url of campaign 3", "campaign replace-url", false},
+		{"clear every conversion of campaign 6", "conversion reset-subids", true},
+		{"delete clicks before may 2026", "system retention delete-before", true},
+		{"delete all clicks before may 2026", "system retention delete-before", true},
+		{"delete click data older than 90 days", "system retention delete-before", true},
+		{"delete all click data", "system retention delete-before", false},
+		{"delete clicks from 192.0.2.17", "click delete", true},
+		// One of them is not all of them.
+		{"delete the old clicks", "system retention delete-before", true},
+		{"delete an old click", "system retention delete-before", false},
+		{"delete old click 77", "system retention delete-before", false},
+		{"delete click 77 before june", "system retention delete-before", false},
+		{"delete click data 77", "system retention delete-before", false},
+		{"delete my test click data", "system retention delete-before", false},
+		{"delete click 77's data", "system retention delete-before", false},
+		{"reset the subids of campaign 5", "conversion reset-subids", true},
+		{"reset subid 123", "conversion reset-subids", false},
+		{"clear conversion 88 of campaign 5", "conversion reset-subids", false},
+		{"clear conversions 88 and 89 of campaign 5", "conversion reset-subids", false},
+		{"clear the old conversions of campaign 5", "conversion reset-subids", false},
+		{"reset the sub ids of campaign 5", "conversion reset-subids", true},
+		{"replace the rules of rotator 3", "rotator set-rules", true},
+		{"replace rotator 3's rules", "rotator set-rules", true},
+		{"replace rotator 3 rules", "rotator set-rules", false},
+		{"replace the rotator rules 3 and 4", "rotator set-rules", false},
+		{"replace rule 4 of rotator 3", "rotator set-rules", false},
+		{"change the rotator's rules", "rotator set-rules", false},
+		{"replace a section of experiment 6", "maxx experiment set-sections", false},
+		{"replace the sections of experiment 6", "maxx experiment set-sections", true},
+		{"stop ai agent 5", "agent-guard kill", false},
+		{"stop the old agent", "agent-guard kill", false},
+		{"stop the agent changes", "agent-guard kill", true},
+		{"stop agent change 4", "agent-guard kill", false},
+		{"unblock the ai agent change", "agent-guard reset", false},
+		// Whose it is may be another thing's.
+		{"delete duplicate customers", "ltv customer erase", false},
+		{"delete the old customer", "ltv customer erase", true},
+		{"delete a duplicate conversion", "conversion delete", true},
+		{"delete the customer's company", "ltv company delete", false},
+		{"delete customer 12's custom field", "ltv fields delete", false},
+		{"delete campaign 5's category", "aff-network delete", false},
+		{"delete conversion 88's destination", "destination delete", false},
+		{"rotate app 5's token", "app rotate-token", true},
+		{"delete the user called bob's role", "user delete", false},
+		{"delete the campaign called \"summer\" clicks", "campaign delete", false},
+		{"delete the campaign called \"summer\"", "campaign delete", true},
+		{"delete the campaign with id 12", "campaign delete", true},
+		{"delete the campaign with 12", "campaign delete", false},
+		{"rotate the google ads key", "app integrity credential set", false},
+		{"rotate the play integrity service account", "app integrity credential set", true},
+		{"would you delete campaign 5?", "campaign delete", false},
+		{"would you please delete campaign 5?", "campaign delete", true},
+		{"what's the command to delete a campaign?", "campaign delete", true},
+		{"delete the campaign for good", "campaign delete", true},
+		{"stop experiment 6 for good", "maxx experiment pause", false},
+		{"delete the campaign i made by mistake", "campaign delete", true},
+		{"delete campaign 5 by mistake", "campaign delete", false},
+		{"delete campaign 5!", "campaign delete", true},
+		{"!delete campaign 5", "campaign delete", false},
+		{"delete campaign 5？", "campaign delete", false},
+		{"delete campaigns != 5", "campaign delete", false},
+		{"delete campaigns > 5", "campaign delete", false},
+		{"~~delete campaign 5~~", "campaign delete", false},
+		{"// delete campaign 5", "campaign delete", false},
+		{"take prosper202 out of claude desktop", "mcp uninstall", false},
+		{"uninstall prosper202 from claude desktop", "mcp uninstall", true},
+		{"turn the kill switch on", "agent-guard kill", true},
+		{"turn the kill switch", "agent-guard kill", false},
+		{"turn the kill switch off", "agent-guard kill", false},
+		{"turn the kill switch off off", "agent-guard reset", false},
+		{"let the agent work again", "agent-guard reset", true},
+		{"let the agent only pause", "agent-guard reset", false},
+		{"turn off the agent guard", "agent-guard kill", false},
+		{"stop bots", "agent-guard kill", false},
+		{"allow the bots", "agent-guard reset", false},
+		{"resumed the agent", "agent-guard reset", false},
+		{"can the agent resume?", "agent-guard reset", false},
+		// A task's own words are an order when they open with one.
+		{"please end a leaked key at once", "user apikey delete", true},
+		{"should i end a leaked key at once", "user apikey delete", false},
+		{"end a leaked key at once if it leaked", "user apikey delete", false},
+		{"rotator rules", "rotator set-rules", false},
+		{"traffic source shared by two users", "system traffic-source-owners split", false},
+		// An id is one word, however it is written; two run together are not.
+		{"delete app com.example.shop", "app delete", true},
+		{"delete the custom field shoe_size", "ltv fields delete", true},
+		{"delete campaign 9.don't", "campaign delete", false},
+		{"delete campaign 9.until", "campaign delete", false},
+		{"delete campaign 9.if", "campaign delete", false},
+		{"delete campaign 9.but", "campaign delete", false},
+		{"delete campaign 9.never", "campaign delete", false},
+		{"get the campaign rid of", "campaign delete", false},
+		{"delete the campaign banana id 4", "campaign delete", false},
+		{"delete the campaign with", "campaign delete", false},
+		{"delete campaigns 4, 5, and 6", "campaign delete", true},
+		{"delete campaigns 4 5", "campaign delete", true},
+		{"rewrite offer urls", "campaign replace-url", true},
+		{"turn on automatic click deletion", "system retention set", true},
+		{"delete campaign hero-test", "campaign delete", false},
+		{"how do i delete a campaign?", "campaign delete", true},
+		{"how do i delete a campaign? never mind", "campaign delete", false},
+		{"how do i? delete a campaign?", "campaign delete", false},
+	} {
+		if got := ordered(t, c.query, "p202 "+c.command); got != c.want {
+			t.Errorf("%q is an order for %s: %v, want %v", c.query, c.command, got, c.want)
+		}
+	}
+}
+
+// What a search is asked in full: none of these gets a take-away command, a
+// replace or the kill switch as a sure answer.
+func TestSearchIsNeverSureOfWhatItOnlyHalfUnderstands(t *testing.T) {
+	neverSureOfTakingAway(t, "delete all but the %", "delete everything except the %", "revoke everything but the %", "delete all %", "delete the %?",
+		"can i delete the %", "can we remove the %?", "delete the % every monday", "delete the % on friday", "delete the % is wrong", "deleting the % was a mistake",
+		"delete the % in hubspot", "stop deleting the %", "undo deleting the %", "stop disabling the %", "turn off the % pause", "stop pausing the %",
+		"delete the losing %", "the % got deleted", "who deleted the %")
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{"stop bots", "block ai bots", "allow the bots", "turn off the agent guard", "pause the agent guard", "can the agent resume?",
+		"resumed the agent", "released the kill switch", "stop everything but the ai agent", "stop the ai agent on weekends", "stop half of the ai agent",
+		"does the agent resume", "do we resume the agent", "resume the agent's report", "resume the agent so it can work", "turn the kill switch back off",
+		"take the kill switch down", "take it off the kill switch", "turn off the switch", "stop pause the agent", "stop disabling isp lookup",
+		"stop retrying failed attribution", "delete the chatgpt ad 9", "delete the postback for conversion 5", "rotate the stripe api key", "is the profile untagged",
+		"who rotated the api key", "cancel the chatgpt ad",
+		"reverse the shopify refund", "roll back the refund", "rotate the google ads key"} {
+		a := runSearch(tree, strings.Fields(q), 1)
+		if a.GoodMatch && (needsAnOrder(a.Results[0].Command) || writes(a.Results[0].Command)) {
+			t.Errorf("%q is sure of %s", q, a.Results[0].Command)
+		}
+	}
+}

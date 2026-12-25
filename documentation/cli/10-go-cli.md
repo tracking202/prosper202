@@ -119,15 +119,26 @@ mentions") and makes the match weaker.
 The action asked for is checked after the ranking. For a request that adds or turns
 on a thing ("add", "connect", "turn on"), whatever it is for ("to remove bots"), the
 commands that take something away move down; so does a command the request says not to
-use ("don't", "shouldn't", "nobody can", "before I apply it"). Before a command that
-takes something away, or replaces something for good (a token rotation, a customer
-merge, `change apply`), is a confident answer, search looks for one plain order
-("delete tracker 9", "how do I revoke an API key"). A question ("should I delete
-it"), a part of a thing ("remove tracker cost", "remove the payout from campaign 4")
-or two tasks at once ("add an API key and revoke the old one") get candidates and no
-confident answer: ask for each on its own. The name of a thing alone ("campaign")
-finds its list. All this reads words, not meaning, and can misread a request, so check
-a command with `--help` before a script runs it.
+use ("don't", "shouldn't", "nobody can", "before I apply it"). A request that adds one
+thing and takes another away may still list the taking away first.
+
+A command that takes something away, or replaces something for good (a token
+rotation, a customer merge, `change apply`), or lets the AI agent work again, is a
+confident answer only for one order that search understands to the last word: an
+opening ("please", "how do I"), a verb for it, the thing's own name, which one (ids,
+"the old", `called X`) and a closing ("now", "thanks"). Any other word, and the
+answer is candidates with `good_match` false: "delete all but tracker 9", "can I
+delete tracker 9", "remove tracker cost", "delete tracker 9 on Monday", "stop
+disabling the ISP lookup". That holds back some plain orders too, mostly those with a
+name before the thing ("delete the summer campaign"): give the id, or say "delete the
+campaign called summer". A command that changes something in another way is no
+confident answer to a request to stop something, nor to a question about it ("who
+rotated the key").
+
+A command's own name finds that command, and the name of a thing alone ("campaign")
+finds its list; a name several things share ("postback") is ranked as any other
+request is. All this reads words, not meaning, and can misread a request, so check a command with
+`--help` before a script runs it.
 
 Search lists candidates, best first (`--limit`, default 5). `good_match` is true
 when the first scores high enough to be a confident answer, and a table says "No
@@ -162,8 +173,10 @@ requests there fails `TestEveryCommandHasSearchExamples`.
    line: 20 or more ways a person or an agent would ask, short and long, with and
    without the command's own words. A command that takes something away or replaces it
    also needs its verb known to `search_action.go`
-   (`TestEveryCommandThatTakesAwayIsKnownAsOne` says when it is not). `[a | b]` is for requests two commands answer
-   equally well. Requests no command does go under `[NONE]` in `_none.txt`; when a
+   (`TestEveryCommandThatTakesAwayIsKnownAsOne` says when it is not) and the orders it
+   answers in `search_order.go` (`TestEveryCommandThatNeedsAnOrderHasItsForms`): its
+   verbs and the names of its thing, none of which may order another command.
+   `[a | b]` is for requests two commands answer equally well. Requests no command does go under `[NONE]` in `_none.txt`; when a
    new command does one of them, move it.
 2. Never copy a request from a test or from `tests/fixtures/agent-eval/cases/`. An IP
    address in one is from `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` or

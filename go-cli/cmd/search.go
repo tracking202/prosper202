@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -128,12 +129,17 @@ func stemWord(w string) string {
 	return w
 }
 
+// rawWords are the words of text in lower case, as they are written.
+func rawWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
 // searchTokens splits text into lower-case, stemmed words, with compounds
 // joined.
 func searchTokens(text string) []string {
-	fields := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
+	fields := rawWords(text)
 	stems := make([]string, len(fields))
 	for i, f := range fields {
 		stems[i] = stemWord(f)
@@ -359,11 +365,10 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	request := requestWords(query)
 	said := statedActions(request)
 	keepActionInCharge(ranked, said)
-	known := thingWordsOf(tree)
-	liftNamedThing(ranked, request, said, known)
+	ordered := putCommandNamedFirst(tree, &ranked, query) || putOrderedFirst(ranked, query, commands)
 	// "Campaign 7" is one campaign, not the Campaigns page.
-	if !containsString(asked, numberWord) {
-		answer.named = putNamedTaskFirst(tree, &ranked, terms, said) || putListFirst(ranked, terms)
+	if !ordered && !containsString(asked, numberWord) {
+		answer.named = putNamedTaskFirst(tree, &ranked, terms, said) || putListFirst(tree, ranked, terms)
 	}
 	if answer.named {
 		answer.UnknownTerms = []string{}
@@ -371,12 +376,20 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	if len(answer.UnknownTerms) > 0 {
 		answer.UnknownTerms = saidByNoCommand(tree, shorts, answer.UnknownTerms)
 	}
+	if len(ranked) == 0 && len(answer.UnknownTerms) < len(terms) {
+		ranked = saidInTheirText(tree, shorts, terms)
+	}
 	if len(ranked) > 0 {
 		answer.share = likelihoodShare(ranked)
 		first := ranked[0].command
-		answer.GoodMatch = said.asksFor(first) && (answer.named || ranked[0].score >= goodScore &&
-			(!replacesOrTakesAway(first) || namesTheThing(first, request, said.plain, known)) &&
-			!onlyNamesAThing(first, terms))
+		switch {
+		case ordered:
+			answer.GoodMatch, answer.named = true, true
+		case needsAnOrder(first):
+			answer.GoodMatch = false
+		default:
+			answer.GoodMatch = !said.leavesOut(first) && (answer.named || ranked[0].score >= goodScore && !onlyNamesAThing(first, terms))
+		}
 	}
 	// "No command does this" is a refusal, so it answers only a query that
 	// names the page or phrase in full and has no confident answer.
@@ -462,6 +475,31 @@ func putNamedTaskFirst(tree commandTree, ranked *[]tableScore, terms []string, s
 	return true
 }
 
+// saidInTheirText are the commands whose own text has the words, for a query
+// nobody has asked anything with before ("cooldown"), those with the most of
+// them first.
+func saidInTheirText(tree commandTree, shorts map[string]string, words []string) []tableScore {
+	var out []tableScore
+	said := map[string]int{}
+	for i := range tree.Commands {
+		c := &tree.Commands[i]
+		if !searchable(c) {
+			continue
+		}
+		text := textOf(c, shorts)
+		for _, w := range words {
+			if text.reason(w) != "" {
+				said[c.Path]++
+			}
+		}
+		if said[c.Path] > 0 {
+			out = append(out, tableScore{command: c.Path})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return said[out[i].command] > said[out[j].command] })
+	return out
+}
+
 // saidByNoCommand are the words that stand in no command's own text: a
 // currency code a flag takes is not one, though nobody asked with it before.
 func saidByNoCommand(tree commandTree, shorts map[string]string, words []string) []string {
@@ -489,26 +527,88 @@ func saidByNoCommand(tree commandTree, shorts map[string]string, words []string)
 	return out
 }
 
+// putCommandNamedFirst moves first the command whose own name the query is
+// ("click conversions"), and reports whether there is one.
+func putCommandNamedFirst(tree commandTree, ranked *[]tableScore, query string) bool {
+	raw := strings.Join(strings.Fields(strings.ToLower(query)), " ")
+	name, found := strings.Join(searchTokens(query), " "), -1
+	for i := range tree.Commands {
+		c := &tree.Commands[i]
+		path := strings.TrimPrefix(c.Path, "p202 ")
+		if !searchable(c) || strings.Join(searchTokens(path), " ") != name {
+			continue
+		}
+		// "Attribution journey" and "attribution journeys" are two commands, and
+		// "campaign delete?" is no order.
+		exact := raw == path || raw == strings.ReplaceAll(path, "-", " ")
+		if exact || found < 0 && !needsAnOrder(c.Path) {
+			found = i
+		}
+	}
+	if found < 0 {
+		return false
+	}
+	path := tree.Commands[found].Path
+	for n, s := range *ranked {
+		if s.command == path {
+			moveFirst(*ranked, n)
+			return true
+		}
+	}
+	*ranked = append([]tableScore{{command: path}}, *ranked...)
+	return true
+}
+
 // putListFirst moves the list of the thing first when the query is only its
-// name ("campaign", "experiments"), and reports whether it did.
-func putListFirst(ranked []tableScore, terms []string) bool {
+// name ("campaign", "experiments"), and reports whether it did. A name several
+// things share ("postback") names none of them.
+func putListFirst(tree commandTree, ranked []tableScore, terms []string) bool {
 	set := termSetOf(terms)
+	found := -1
 	for i, s := range ranked {
 		group, isList := strings.CutSuffix(strings.TrimPrefix(s.command, "p202 "), " list")
 		if !isList {
 			continue
 		}
 		words := strings.Fields(group)
-		own, last := termSetOf(searchTokens(group+" "+thingNames[group])), searchTokens(words[len(words)-1])
-		whole := true
-		for _, w := range last {
-			whole = whole && set[w]
+		own := termSetOf(searchTokens(group + " " + thingNames[group]))
+		if !holdsAll(set, searchTokens(words[len(words)-1])) || !holdsAll(own, terms) {
+			continue
 		}
-		for w := range set {
-			whole = whole && own[w]
+		if len(words) == 1 {
+			found = i
+			break
 		}
-		if whole {
-			moveFirst(ranked, i)
+		if found < 0 && !sharedName(tree, group, terms) {
+			found = i
+		}
+	}
+	if found < 0 {
+		return false
+	}
+	moveFirst(ranked, found)
+	return true
+}
+
+func holdsAll(set map[string]bool, words []string) bool {
+	for _, w := range words {
+		if !set[w] {
+			return false
+		}
+	}
+	return true
+}
+
+// sharedName reports whether a command outside the group has all the words in
+// its last name.
+func sharedName(tree commandTree, group string, terms []string) bool {
+	for i := range tree.Commands {
+		path := strings.TrimPrefix(tree.Commands[i].Path, "p202 ")
+		if path == group || strings.HasPrefix(path, group+" ") {
+			continue
+		}
+		last := path[strings.LastIndexByte(path, ' ')+1:]
+		if holdsAll(termSetOf(searchTokens(last)), terms) {
 			return true
 		}
 	}
@@ -601,10 +701,11 @@ var searchCmd = &cobra.Command{
 		"\"who are my best customers\" finds ltv customers. No server is contacted and\n" +
 		"nothing you type is kept.\n\n" +
 		"The action you ask for counts: a request that adds a thing, or says not to do\n" +
-		"something, moves the commands that do the opposite down, and before a command\n" +
-		"that deletes, stops or replaces something is a confident answer, search looks for\n" +
-		"one plain order for that (\"delete tracker 9\", not \"should I delete it\" or\n" +
-		"\"delete the tracker's cost\"). It reads words, not meaning, and can misread one.\n\n" +
+		"something, moves the commands that do the opposite down. A command that deletes,\n" +
+		"stops or replaces something is a confident answer only for an order whose every\n" +
+		"word search understands: \"delete tracker 9\", not \"should I delete it\", \"delete\n" +
+		"the tracker's cost\" or \"delete all but tracker 9\". It reads words, not meaning,\n" +
+		"and can misread one.\n\n" +
 		"good_match says whether the first is a confident answer; a table says so above the\n" +
 		"list when it is not. Words no command knows are listed above the results\n" +
 		"(unknown_terms in JSON), and misspellings are not corrected. --quiet prints that\n" +
@@ -668,7 +769,9 @@ func writeSearchAnswer(w io.Writer, a searchAnswer) error {
 	}
 	for _, r := range a.Results {
 		fmt.Fprintf(w, "%s — %s\n", r.Command, r.Short)
-		fmt.Fprintf(w, "    matched: %s\n", strings.Join(r.Matched, "; "))
+		if len(r.Matched) > 0 {
+			fmt.Fprintf(w, "    matched: %s\n", strings.Join(r.Matched, "; "))
+		}
 		if r.Try != "" {
 			fmt.Fprintf(w, "    try: %s\n", r.Try)
 		}

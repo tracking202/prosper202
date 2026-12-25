@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -23,12 +22,9 @@ import (
 //   - it does not ask to take a thing away: a command that does comes first
 //     only with a clear lead.
 //
-// Words can say no in more ways than a list holds, so the confident answer is
-// held to more: a command that takes something away, or replaces something
-// for good (askedInOwnWords), is one only to a plain order ("please delete
-// tracker 9", "how do i revoke a key"): the verb first but for the words in
-// beforeAPlainOrder, no negation anywhere, nothing else asked for, and the
-// thing it acts on named, with no part of it (namesTheThing).
+// This only orders the candidates. Words can say no in more ways than a list
+// holds, so whether a command that takes something away or replaces it is a
+// confident answer is asked of the whole request: see search_order.go.
 
 type requestAction int
 
@@ -46,7 +42,7 @@ var actionWords = func() map[string]requestAction {
 			"reactivate reconnect install link hook begin",
 		actionDelete: "delete remove erase wipe purge trash discard revoke disconnect unlink unhook detach scrap drop rid ditch " +
 			"unset unregister forget clear uninstall untag nuke",
-		actionStop: "stop pause halt disable deactivate kill cancel undo reset freeze suspend block archive end quit shut",
+		actionStop: "stop pause halt disable deactivate kill cancel undo revert reverse reset freeze suspend block archive end quit shut",
 	} {
 		for _, w := range strings.Fields(words) {
 			out[w] = a
@@ -78,6 +74,7 @@ var actionPhrases = []struct {
 	{"turn switch power", "on", actionMake},
 	{"hook", "up", actionMake},
 	{"turn switch shut power", "off down", actionStop},
+	{"roll", "back", actionStop},
 	{"take throw", "out off away down gone back", actionDelete},
 	{"pull peel strip", "out off", actionDelete},
 }
@@ -187,7 +184,7 @@ func actionAt(tokens []string, i int) requestAction {
 // verb. A past form ("removed", "stopped") tells what happened.
 func orders(tokens []string, i int, opening bool) bool {
 	w := tokens[i]
-	if strings.HasSuffix(w, "ed") && baseVerb(w) != w {
+	if strings.HasSuffix(w, "ed") {
 		// "If we deleted everything before May" asks what it would do.
 		return i > 1 && tokens[i-2] == "if"
 	}
@@ -279,29 +276,19 @@ type statedRequest struct {
 	takes   bool          // it asks somewhere to delete or stop something
 	refuses [actionStop + 1]bool
 	// verbs it says, and verbs it says not to do, each between spaces.
-	says, not string
-	// plain is the verb of a request that is one plain order, "" for any
-	// other: "off" for "turn it off", "turnon" for "turn it on".
-	plain   string
-	notToDo bool // it opens by saying not to do something
-	// partOf: it names a part of a thing ("the name of campaign 4"). takenFrom:
-	// it names what a thing is taken from ("remove the payout from campaign
-	// 4"). Neither is to delete the thing.
-	partOf, takenFrom bool
-	agent             agentWish
-	plainlyFreesAgent bool
+	says, not   string
+	notToDo     bool // it opens by saying not to do something
+	asksOrTells bool
+	verb        string // the one it opens with
+	agent       agentWish
 }
 
-// beforeAPlainOrder are the words that may stand before the verb of one.
-var beforeAPlainOrder = wordSet("please pls can could would you i we me us want need like to help let go ahead and just now ok okay yes hey hi so " +
-	"how do id ill bulk lets d ll the a also then")
+// beforeAVerb are the words that may stand before the verb of a request.
+var beforeAVerb = wordSet("please pls can could would you i we me us want need like to help let go ahead and just now ok okay yes hey hi so " +
+	"how do id ill bulk lets s d ll the a also then")
 
 // doingVerbs change something, beside those that add or take away.
 var doingVerbs = wordSet("send import update publish close clone copy upload edit change modify rename run refund approve apply test simulate set save move sync push make give put replace")
-
-// sureVerbs leave no doubt that a thing is to go.
-var sureVerbs = wordSet("delete remove erase wipe purge trash discard revoke disconnect unlink unhook rid nuke unset unregister clear uninstall untag " +
-	"stop pause halt disable deactivate cancel undo reset archive")
 
 // baseOf is the word a command would use for w: "applying" is apply.
 func baseOf(w string) string {
@@ -360,9 +347,9 @@ func statedActions(tokens []string) statedRequest {
 		out.opens, out.takes, out.notToDo = actionUnknown, false, true
 		return out
 	}
-	out.plain, out.notToDo = readsPlainly(tokens)
-	out.partOf, out.takenFrom = namesAPart(tokens, out.plain)
-	out.agent, out.plainlyFreesAgent = readAgentWish(tokens)
+	out.notToDo = saysNotToDo(tokens)
+	out.asksOrTells, out.verb = asksOrTells(tokens), firstVerb(tokens)
+	out.agent = readAgentWish(tokens)
 	return out
 }
 
@@ -384,12 +371,13 @@ const (
 	wishUnclear agentWish = iota
 	wishStop
 	wishGo
+	wishLimits // it is about the limits: "turn off the agent guard"
 )
 
 var agentOpposite = map[string]string{"p202 agent-guard kill": "p202 agent-guard reset", "p202 agent-guard reset": "p202 agent-guard kill"}
 
 var (
-	agentWords = wordSet("agent ai bot robot assistant claude automation")
+	agentWords = wordSet("agent ai assistant claude automation")
 	// brakeWords are nouns for what holds the agent, after "the" or "kill".
 	brakeWords = wordSet("switch killswitch brake freeze block lock hold stop pause halt suspension restriction ban")
 	haltWords  = wordSet("stop pause halt disable deactivate kill freeze suspend block end shut quit cancel undo reverse remove clear cut lock hold ban")
@@ -401,12 +389,7 @@ var (
 	// asides start what is no longer the order: "so it can work", "from spending".
 	asides     = wordSet("so from except until while because since when if after")
 	statements = wordSet("is are was were been")
-	// plainWords are the others a sure request to let the agent go may have.
-	plainWords = wordSet("the my our a an all any this these those every again back up work run continue spend make change")
-	// endWords, before the kill switch, can only mean to lift it. "Hold the kill
-	// switch" and "stop kill switch" can be the opposite.
-	endWords = wordSet("off disable deactivate cancel undo remove clear")
-	alarms   = wordSet("emergency safety tripped")
+	alarms     = wordSet("emergency safety tripped")
 )
 
 func anyForm(set map[string]bool, w string) bool {
@@ -434,11 +417,9 @@ func isBrakeAt(tokens []string, i int) bool {
 	return determiners[before] || before == "kill" || before == "emergency" || before == "safety" || before == "tripped"
 }
 
-// readAgentWish is what a request wants of the agent, and whether it is a
-// plain request to let it go: one order, in words that are all known.
-func readAgentWish(tokens []string) (wish agentWish, plainGo bool) {
-	sawAgent, sawBrake, unclear := false, false, false
-	plainGo = len(tokens) > 0 && tokens[0] != "do"
+// readAgentWish is what a request wants of the agent.
+func readAgentWish(tokens []string) (wish agentWish) {
+	sawAgent, sawBrake, sawLimits, unclear := false, false, false, false
 	for start := 0; start < len(tokens); {
 		end := start
 		for end < len(tokens) && (end == start || !isClauseStart(tokens[end])) {
@@ -449,8 +430,7 @@ func readAgentWish(tokens []string) (wish agentWish, plainGo bool) {
 			c.flips++
 			unclear = unclear || sawAgent
 		}
-		sawAgent, sawBrake = sawAgent || c.agent, sawBrake || c.brake
-		plainGo = plainGo && c.plainGo && start == 0 && end == len(tokens)
+		sawAgent, sawBrake, sawLimits = sawAgent || c.agent, sawBrake || c.brake, sawLimits || c.limits
 		start = end
 		if c.flips == 0 && !c.goes || c.states {
 			continue
@@ -462,10 +442,13 @@ func readAgentWish(tokens []string) (wish agentWish, plainGo bool) {
 		unclear = unclear || c.unclear || wish != wishUnclear && wish != said
 		wish = said
 	}
-	if unclear {
-		return wishUnclear, false
+	switch {
+	case sawLimits && !sawAgent && !sawBrake:
+		return wishLimits
+	case unclear:
+		return wishUnclear
 	}
-	return wish, plainGo && wish == wishGo
+	return wish
 }
 
 type agentClause struct {
@@ -475,12 +458,12 @@ type agentClause struct {
 	unclear      bool
 	agent, brake bool // it names them
 	saysIt       bool
-	plainGo      bool
+	limits       bool
 }
 
 func readAgentClause(tokens []string, start, end int) agentClause {
-	c := agentClause{plainGo: true}
-	halts, brakes, freed, hasParticle, maybe, alarm := 0, 0, false, false, false, false
+	c := agentClause{}
+	halts, brakes, freed, hasParticle := 0, 0, false, false
 	for i := start; i < end; i++ {
 		t := tokens[i]
 		ing := strings.HasSuffix(t, "ing")
@@ -488,21 +471,20 @@ func readAgentClause(tokens []string, start, end int) agentClause {
 		switch {
 		case i+1 < end && t == "kill" && isBrakeAt(tokens, i+1), t == "t", isClauseStart(t):
 		case negates(tokens, i):
-			c.plainGo = false
 			c.unclear = c.unclear || !tellsNotTo(tokens, i)
 			c.flips++
 		case asides[t]:
-			c.plainGo = false
 			end = i
 		case t == "only": // "let it only pause"
-			c.flips, brakes, c.plainGo = 1, 0, false
+			c.flips, brakes = 1, 0
 			end = i
+		case t == "agent" && i+1 < end && tokens[i+1] == "guard":
+			c.limits = true // not what they hold
+			i++
 		case agentWords[t]:
 			c.agent = true
 		case isBrakeAt(tokens, i):
 			c.brake = true
-			// "Kill the switch" may be meant either way.
-			c.plainGo = c.plainGo && (t != "switch" || !determiners[tokens[i-1]])
 			brakes++
 		case statements[t], happened && i > start && !determiners[tokens[i-1]]:
 			c.states = true
@@ -516,121 +498,42 @@ func readAgentClause(tokens []string, start, end int) agentClause {
 			c.flips++
 			halts++
 			hasParticle = true // "shut down", "cut off" are one
-			maybe = maybe || !endWords[t]
 		case offWords[t]:
 			if !hasParticle {
 				c.flips++
 			}
-			maybe = maybe || !endWords[t]
 			hasParticle = false
 		case particleVerbs[baseOf(t)] || anyForm(particleVerbs, t):
 			c.unclear = c.unclear || halts > 0 && c.agent // "stop the agent turning ads off"
 			hasParticle = false
 		case anyForm(goWords, t):
 			c.goes = true
-			maybe = true
-		case alarms[t]:
-			alarm = true
 		case t == "it" || t == "them":
-			c.saysIt, c.plainGo = true, false
-		default:
-			c.plainGo = c.plainGo && (plainWords[t] || beforeAPlainOrder[t])
-			maybe = maybe || t == "back" || t == "again"
+			c.saysIt = true
 		}
 	}
-	switch {
-	case freed: // a lifted kill switch is no longer one
-		c.plainGo = c.plainGo && c.flips == 0 && (c.brake && !maybe || !c.brake && c.agent && !alarm)
-	case c.brake: // "kill switch back on" and "disable the agent kill switch" may be to stop it
-		c.plainGo = c.plainGo && c.flips == 1 && !maybe && !c.agent
-	default:
-		c.plainGo = c.plainGo && c.agent && c.goes && c.flips == 0 && !alarm
-	}
-	if !freed {
+	if !freed { // a lifted kill switch is no longer one
 		c.flips += brakes
 	}
 	return c
 }
 
-// readsPlainly is the verb of one plain order to take something away or
-// replace it, "" for any other request, and whether the request opens by
-// saying not to do something.
-func readsPlainly(tokens []string) (plain string, notToDo bool) {
+// saysNotToDo reports whether the request opens by saying not to do
+// something.
+func saysNotToDo(tokens []string) bool {
 	i := 0
-	for i < len(tokens) && (beforeAPlainOrder[tokens[i]] || tokens[i] == "get" && i+1 < len(tokens) && tokens[i+1] == "rid") && !negates(tokens, i) {
+	for i < len(tokens) && beforeAVerb[tokens[i]] && !negates(tokens, i) {
 		i++
 	}
-	if i == len(tokens) {
-		return "", false
+	if i == len(tokens) || !negates(tokens, i) || !tellsNotTo(tokens, i) {
+		return false
 	}
-	if negates(tokens, i) && tellsNotTo(tokens, i) {
-		for _, t := range tokens[i+1 : min(len(tokens), i+5)] {
-			if base := baseOf(t); doingVerbs[base] || ownWordList[base] || actionWords[base] != actionUnknown {
-				return "", true
-			}
+	for _, t := range tokens[i+1 : min(len(tokens), i+5)] {
+		if base := baseOf(t); doingVerbs[base] || ownWordList[base] || actionWords[base] != actionUnknown {
+			return true
 		}
 	}
-	if i > 0 && tokens[0] == "do" { // "do we publish it"
-		return "", false
-	}
-	verb := baseOf(tokens[i])
-	if verb != "rid" && i+1 < len(tokens) && tokens[i+1] == "of" { // "archive of old experiments"
-		return "", false
-	}
-	switch a := phraseAt(tokens, i); {
-	case tokens[i] != verb && strings.HasSuffix(tokens[i], "ed"):
-		return "", false
-	case a == actionStop:
-		verb = "off"
-	case a == actionMake && (verb == "turn" || verb == "switch"):
-		verb = "turnon"
-	case !sureVerbs[verb] && !ownWordList[verb]:
-		return "", false
-	}
-	for j := range tokens {
-		if negates(tokens, j) || doubts[tokens[j]] {
-			return "", false
-		}
-		if a := actionWords[tokens[j]]; j > i && tokens[j-1] == "the" && (a == actionDelete || a == actionStop) &&
-			(j+1 == len(tokens) || tokens[j+1] == "of") { // "cancel the delete of the change"
-			return "", false
-		}
-		if j > i && isClauseStart(tokens[j-1]) {
-			a, base := actionAt(tokens, j), baseOf(tokens[j])
-			together := takesAwayWord(verb) && (a == actionDelete || a == actionStop)
-			if !together && (a != actionUnknown || doingVerbs[base] || ownWordList[base]) {
-				return "", false
-			}
-		}
-	}
-	return verb, false
-}
-
-// doubts are words that make an order something else: "delete tracker 9
-// failed", "delete it once i say so".
-var doubts = wordSet("failed fails error denied returned maybe once after until unless if when while whether forbidden later soon tomorrow nah jk")
-
-func namesAPart(tokens []string, verb string) (partOf, takenFrom bool) {
-	for i, t := range tokens {
-		switch t {
-		case "of":
-			partOf = true
-		case "s": // "the api key's name"
-			partOf = partOf || i+1 < len(tokens)
-		case "on":
-			takenFrom = true
-		case "from": // "delete clicks from monday" is to delete them
-			takenFrom = takenFrom || verb == "remove" || verb == "clear" || verb == "erase" || verb == "wipe"
-		}
-	}
-	return partOf, takenFrom
-}
-
-// onlyStops are the verbs that ask for less than a delete.
-var onlyStops = wordSet("off stop pause halt disable deactivate cancel undo reset archive")
-
-func takesAwayWord(verb string) bool {
-	return verb == "off" || sureVerbs[verb]
+	return false
 }
 
 // commandVerbs are the words of a command's own last name: rule-delete is
@@ -641,7 +544,7 @@ func commandVerbs(path string) []string {
 }
 
 var (
-	deleteVerbs = map[string]bool{"delete": true, "remove": true, "erase": true, "clear": true, "revoke": true, "discard": true, "uninstall": true}
+	deleteVerbs = map[string]bool{"delete": true, "remove": true, "erase": true, "clear": true, "revoke": true, "discard": true, "uninstall": true, "untag": true}
 	stopVerbs   = map[string]bool{"kill": true, "disable": true, "pause": true, "unset": true, "undo": true, "archive": true, "reset": true}
 	makeVerbs   = map[string]bool{"create": true, "add": true, "enable": true, "connect": true, "activate": true, "apply": true, "install": true}
 )
@@ -684,6 +587,7 @@ var askedInOwnWords = func() map[string]string {
 		"close settle":                                         "conversion shopify-refunds close",
 		"discard reject cancel undo delete remove trash":       "change discard",
 		"kill turnon stop pause halt freeze suspend disable deactivate off block shut quit cancel": "agent-guard kill",
+		"set add upload save rotate replace update":                                                "app integrity credential set",
 		"replace rewrite swap change update edit switch undo revert":                               "campaign replace-url",
 		"set change keep delete purge limit extend shorten schedule":                               "system retention set",
 		"resume activate reactivate start restart unpause enable launch turnon run":                "ad-campaign activate",
@@ -731,6 +635,8 @@ func (r statedRequest) rulesOut(path string) bool {
 	refused := func(a requestAction) bool { return r.refuses[a] && r.opens != a }
 	verbs := commandVerbs(path)
 	switch {
+	case r.agent == wishLimits && agentOpposite[path] != "":
+		return true
 	case r.agent == wishStop && path == "p202 agent-guard reset", r.agent == wishGo && path == "p202 agent-guard kill":
 		return true
 	case refused(actionDelete) && deletes(path),
@@ -754,30 +660,72 @@ func (r statedRequest) mentions(path string) bool {
 	return !takesAway(path) || r.takes
 }
 
-// asksFor reports whether the command can be a confident answer: a request
-// that opens by saying not to do something has none, and one that takes
-// something away or replaces it needs a plain order for that.
-func (r statedRequest) asksFor(path string) bool {
-	if r.notToDo || r.rulesOut(path) {
-		return false
+// stopsBySetting are the commands that change a setting and still answer a
+// request to stop something: "stop counting clicks from this address".
+var stopsBySetting = map[string]bool{"p202 click-filter list add": true, "p202 click-filter set": true, "p202 agent-guard set": true,
+	"p202 conversion postback-auth set": true, "p202 learning hold": true}
+
+// leavesOut reports whether a command that takes nothing away is no confident
+// answer: to a request to delete or stop something, to one that says not to do
+// something, or, when it changes something, to a question or a report.
+func (r statedRequest) leavesOut(path string) bool {
+	switch {
+	case r.notToDo, r.opens == actionDelete: // "delete the error log" is not to read it
+		return true
+	case r.opens == actionStop && r.verb != "reset": // "reset my password"
+		return !stopsBySetting[path]
+	case !writes(path): // "rotate the token and send it" is not to read it
+		return replaceVerbs[r.verb]
 	}
-	if path == "p202 agent-guard reset" {
-		return r.plainlyFreesAgent
+	for _, w := range strings.Fields(r.not) { // "keep the ai out, don't let it change bids"
+		if changes(w) {
+			return true
+		}
 	}
-	if path == "p202 agent-guard kill" && r.agent != wishStop {
-		return false
-	}
-	if words, ok := askedInOwnWords[path]; ok {
-		return r.mentions(path) && r.plain != "" && sharesWord(words, " "+r.plain+" ")
-	}
-	if !takesAway(path) {
-		return r.opens != actionDelete // "delete the error log" is not to read it
-	}
-	if !deletes(path) {
-		return takesAwayWord(r.plain)
-	}
-	return takesAwayWord(r.plain) && !onlyStops[r.plain] && !r.partOf && (!r.takenFrom || commandVerbs(path)[0] == "remove")
+	return r.asksOrTells
 }
+
+// asksOrTells reports whether a request asks about something, or says how it
+// is, and so asks for no change: "who rotated the key", "the key got revoked".
+func asksOrTells(tokens []string) bool {
+	if len(tokens) == 0 || changes(firstVerb(tokens)) {
+		return false
+	}
+	if asksFirst[tokens[0]] { // "where do i add one" asks how
+		return tokens[0] != "where" || len(tokens) <= 2 || tokens[2] != "i"
+	}
+	for _, t := range tokens {
+		if tellsHowItIs[t] {
+			return true
+		}
+	}
+	return false
+}
+
+// changes reports whether a verb, as a command would say it, changes
+// something.
+func changes(verb string) bool {
+	return doingVerbs[verb] || writeVerbs[verb] || ownWordList[verb] || actionWords[verb] != actionUnknown
+}
+
+// firstVerb is the word a request opens with, after those that may stand
+// before a verb, as a command would say it.
+func firstVerb(tokens []string) string {
+	for i, t := range tokens {
+		if !beforeAVerb[t] && t != clauseBreak || negates(tokens, i) {
+			return baseOf(t)
+		}
+	}
+	return ""
+}
+
+var replaceVerbs = wordSet("rotate regenerate renew replace swap merge combine")
+
+var (
+	asksFirst = wordSet("who whose when why what which where did does do is are was were has have had should must show list see view display " +
+		"check leave")
+	tellsHowItIs = wordSet("was were been got must")
+)
 
 // thingNames are other words for the things commands act on, by the path of
 // the group.
@@ -792,147 +740,22 @@ var thingNames = map[string]string{
 	"config": "server default", "forecast-event": "event",
 }
 
-// aside are words that say which one, not another thing.
-var aside = wordSet("old new test duplicate unused wrong bad extra whole entire entry first last latest other same good now again time date day today yesterday " +
-	"week month year older record entry entries from before after google facebook meta tiktok microsoft bing chatgpt openai staged pending")
-
-var appWords = wordSet("app ios android apple skan install")
-
-// otherParts are nouns for what a command's thing has, beside the words of
-// the commands and flags.
-var otherParts = wordSet("session log report history price phone note token secret key copy stat headline subscription delivery upload limit cost order service link expiry expiration restriction permission icon scope label name title description url value amount statu setting")
-
-// thingWords tell the thing a request names from a part of it.
-type thingWords struct {
-	// parts are the words commands and flags use: in "remove tracker cost",
-	// cost is one, and tracker delete is no answer.
-	parts map[string]bool
-	// summary is what each command that takes away or replaces says of
-	// itself, up to its first aside.
-	summary map[string]map[string]bool
+// needsAnOrder reports whether a command is a confident answer only to a
+// whole order for it.
+func needsAnOrder(path string) bool {
+	return takesAway(path) || askedInOwnWords[path] != "" || path == "p202 agent-guard reset"
 }
 
-var summaryEnds = regexp.MustCompile(`[(:;,]| and | with `)
-
-func thingWordsOf(tree commandTree) thingWords {
-	out, summary := map[string]bool{}, map[string]map[string]bool{}
-	add := func(text string) {
-		for _, w := range searchTokens(text) {
-			out[w] = true
-		}
-	}
-	for i := range tree.Commands {
-		c := &tree.Commands[i]
-		add(strings.TrimPrefix(c.Path, "p202 "))
-		if replacesOrTakesAway(c.Path) {
-			summary[c.Path] = termSetOf(searchTokens(summaryEnds.Split(c.Short, 2)[0]))
-		}
-		for _, f := range c.Flags {
-			add(f.Name)
-		}
-	}
-	for w := range otherParts {
-		out[w] = true
-	}
-	return thingWords{parts: out, summary: summary}
-}
-
-// joinsTwoThings reports whether "and" stands between two different things
-// the command's name speaks of: "delete the api key and the user".
-func joinsTwoThings(tokens []string, own, summary map[string]bool) bool {
-	before, side := map[string]bool{}, map[string]bool{}
-	differ := func() bool {
-		if len(before) == 0 || len(side) == 0 {
-			return false
-		}
-		for w := range side {
-			if !before[w] {
-				return true
-			}
-		}
-		return len(side) < len(before)
-	}
-	for _, t := range tokens {
-		switch {
-		case t == "and" || t == "then" || t == clauseBreak:
-			if differ() {
-				return true
-			}
-			if len(side) > 0 {
-				before, side = side, map[string]bool{}
-			}
-		case (own[t] || summary[t]) && actionWords[baseOf(t)] == actionUnknown:
-			side[t] = true
-		}
-	}
-	return differ()
-}
-
-// namesTheThing reports whether the request names what the command acts on,
-// and no part of it or other thing: "remove tracker cost" does not ask for
-// tracker delete. A plain noun right after the thing is a part of it, known
-// or not ("api key expiry"); a word search has never met may be its name.
-func namesTheThing(path string, tokens []string, verb string, known thingWords) bool {
-	words := strings.Fields(path)[1:]
-	group := strings.Join(words[:len(words)-1], " ")
-	if group == "" {
-		return true
-	}
-	own := map[string]bool{}
-	for _, w := range searchTokens(strings.Join(words, " ") + " " + thingNames[group]) {
-		own[w] = true
-	}
-	thing := wordSet(strings.ReplaceAll(words[len(words)-2], "-", " ") + " " + thingNames[group])
-	for _, w := range commandVerbs(path)[1:] { // rule-delete, reset-subids
-		thing[stemWord(w)] = true
-	}
-	if joinsTwoThings(tokens, own, known.summary[path]) {
-		return false
-	}
-	if group == "click-filter list" && strings.Contains(strings.Join(tokens, " "), "from the click") && !containsString(tokens, "filter") {
-		return false // off the click, not off the filter
-	}
-	named, after := false, false // after: right behind the thing
-	for _, t := range tokens {
-		if group == "conversion saved-postback" && appWords[t] {
-			return false // app postbacks are another thing
-		}
-		if named && (t == "called" || t == "named" || t == "titled") {
-			break
-		}
-		behind := after
-		after = thing[t] || behind && isNumber(t)
-		named = named || thing[t]
-		switch base := baseOf(t); {
-		case own[t], searchStopwordSet[t], courtesies[t], beforeAPlainOrder[t], aside[t], isNumber(t), t == clauseBreak, len(t) < 2:
-		case sureVerbs[base], base == verb, sharesWord(askedInOwnWords[path], " "+base+" "), actionWords[base] == actionDelete, actionWords[base] == actionStop:
-		case known.summary[path][t] && (!otherParts[t] || !deletes(path)): // rotate replaces a token
-		case known.parts[t], behind && loadedSearchIndex().has(t):
-			return false
-		}
-	}
-	return named
-}
-
-// replacesOrTakesAway reports whether a command needs to be asked for
-// plainly.
-func replacesOrTakesAway(path string) bool {
-	return takesAway(path) || askedInOwnWords[path] != ""
-}
-
-// liftNamedThing moves first the command that takes away or replaces exactly
-// what the request names, when the first one does so to another thing.
-func liftNamedThing(ranked []tableScore, tokens []string, said statedRequest, known thingWords) {
-	if len(ranked) == 0 || !replacesOrTakesAway(ranked[0].command) || namesTheThing(ranked[0].command, tokens, said.plain, known) {
-		return
-	}
-	for i := 1; i < min(actionDepth, len(ranked)); i++ {
-		p := ranked[i].command
-		if replacesOrTakesAway(p) && said.mentions(p) && !said.rulesOut(p) && namesTheThing(p, tokens, said.plain, known) {
+// putOrderedFirst moves first the command the request is a whole order for,
+// and reports whether there is one.
+func putOrderedFirst(ranked []tableScore, query string, commands map[string]*commandInfo) bool {
+	for i := range ranked[:min(actionDepth, len(ranked))] {
+		if c := commands[ranked[i].command]; needsAnOrder(c.Path) && ordersIt(query, c) {
 			moveFirst(ranked, i)
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func moveFirst(ranked []tableScore, i int) {
@@ -943,7 +766,7 @@ func moveFirst(ranked []tableScore, i int) {
 
 // writeVerbs are the verbs of commands that change something.
 var writeVerbs = wordSet("create add update upsert send install clone import upload record set rename publish close run simulate activate enable " +
-	"retry resend assign connect event edit apply repair mark")
+	"retry resend assign connect event edit apply repair mark refit revive attach tag backfill pick refresh release hold not setup")
 
 func writes(path string) bool {
 	for _, v := range commandVerbs(path) {
@@ -1019,8 +842,8 @@ func keepActionInCharge(ranked []tableScore, said statedRequest) {
 	switch {
 	case first == "p202 agent-guard kill" && said.agent == wishStop && (said.opens != actionMake || said.namesABrake()):
 		return // "enable the kill switch" makes nothing
-	case said.opens == actionMake && !said.takes && takesAway(first) && !said.asksFor(first):
-		fits = func(p string) bool { return !replacesOrTakesAway(p) && !said.rulesOut(p) }
+	case said.opens == actionMake && !said.takes && takesAway(first):
+		fits = func(p string) bool { return !needsAnOrder(p) && !said.rulesOut(p) }
 	case said.rulesOut(first) && agentOpposite[first] != "" && !said.rulesOut(agentOpposite[first]):
 		fits = func(p string) bool { return p == agentOpposite[first] }
 	case said.rulesOut(first):
