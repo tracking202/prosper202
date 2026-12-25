@@ -32,11 +32,13 @@ final class ConfigChangesReachTheEdgeTest extends TestCase
 
     /** Raw calls whose statement is made elsewhere, "file | what is handed over", and what that is. */
     private const UNREAD = [
+        '202-config/Audit/AuditedMysqli.php | $query' => 'the audited connection itself: what a caller, read here at its own call, hands to query()',
         '202-config/Backup/DatabaseDump.php | $sql' => 'a backup\'s reads',
         '202-config/Backup/DatabaseRestore.php | $sql' => 'a backup restored into an empty database, the edge\'s version and its notes included',
         '202-config/Database/InstallId.php | self::mintStatement()' => 'the install\'s id, in 202_deployment_secrets',
         '202-config/Database/PartitionInstaller.php | $sql' => 'ALTER TABLE statements PartitionStrategy makes',
         '202-config/Edge/ConfigChanges.php | sprintf(self::NOTE, time())' => 'the note itself',
+        '202-config/Install/DatabaseLogin.php | $sql' => 'the database and its login, before there is a table',
         '202-config/ReportSummaryForm.class.php | $sql' => 'a report read',
         '202-config/class-dataengine-slim.php | $dsql' => 'the 202_dataengine rows of a click (ClickRollupSql)',
         '202-config/class-dataengine.php | $dsql' => 'the 202_dataengine rows of a click (ClickRollupSql)',

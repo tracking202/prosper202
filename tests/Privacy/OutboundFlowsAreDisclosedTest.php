@@ -60,6 +60,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/Alerts/AlertRun.php' => ['slack'],
         '202-config/Attribution/ExportRunner.php' => ['webhooks'],
         '202-config/Attribution/WebhookGuard.php' => ['name_lookups'],
+        '202-config/Backup/S3Client.php' => ['backups'],
         '202-config/Benchmarks/BenchmarkDeletes.php' => ['benchmarks'],
         '202-config/Benchmarks/BenchmarkReader.php' => ['benchmarks'],
         '202-config/Benchmarks/BenchmarksClient.php' => ['benchmarks'],

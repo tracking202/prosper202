@@ -60,7 +60,7 @@ final readonly class EdgeClick
         public string $payout,
         public string $destination,
         public string $publicId,
-        public ?string $visitorId,
+        #[\SensitiveParameter] public ?string $visitorId,
         public int $ruleId,
         public int $redirectId,
         public bool $reclick,

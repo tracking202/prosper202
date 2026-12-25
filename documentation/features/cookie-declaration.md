@@ -47,7 +47,7 @@ Laws on cookies usually cover a page's local and session storage too:
 | Name | Kept on | Purpose | Duration | Category |
 |---|---|---|---|---|
 | `p202lpid` | [landing page's site] | A random number that recognises a visitor who comes back to your site | Until the visitor clears it | Marketing |
-| `p202_consent`, `p202_consent_at` | [landing page's site] | The visitor's answer to the consent question | A yes for 395 days, a refusal until they change it | Necessary |
+| `p202_consent`, `p202_consent_at`, `p202_consent_ads` | [landing page's site] | The visitor's answer to the consent question, and whether a yes from a Google Consent Mode tool also covers Google's use for ads | A yes for 395 days, a refusal until they change it | Necessary |
 | `p202variant_[page id]` | [landing page's site] | Which version of a page the visitor saw. Only with a split test | Until the visitor clears it | Functional |
 | `p202aistep_[page id]` | [landing page's site] | That the visitor answered or closed the question for visitors from an AI ad. Only with [that question](ai-ad-visitors.md) on | Until the tab closes | Functional |
 | `t202subid` | [your Shopify store] | The number of the visit, put on the order so the sale is credited. Only with the snippet for your store, which does not ask for consent | 30 days | Marketing |

@@ -190,8 +190,8 @@ final class EventLedger
         if ($time >= $now - self::OVERLAP) {
             return;
         }
-        $stmt = $conn->prepareWrite('UPDATE 202_ledger_state SET late_from = ? WHERE state_id = ? AND (late_from = 0 OR late_from > ?)');
-        $conn->bind($stmt, 'iii', [$time, self::STATE, $time]);
+        $stmt = $conn->prepareWrite('UPDATE 202_ledger_state SET late_from = ? WHERE state_id = 1 AND (late_from = 0 OR late_from > ?)');
+        $conn->bind($stmt, 'ii', [$time, $time]);
         $conn->executeUpdate($stmt);
     }
 
@@ -199,9 +199,8 @@ final class EventLedger
     private function takeLate(): void
     {
         $stmt = $this->conn->prepareWrite(
-            'UPDATE 202_ledger_state SET clicks_through = LEAST(clicks_through, late_from), late_from = 0 WHERE state_id = ? AND late_from > 0'
+            'UPDATE 202_ledger_state SET clicks_through = LEAST(clicks_through, late_from), late_from = 0 WHERE state_id = 1 AND late_from > 0'
         );
-        $this->conn->bind($stmt, 'i', [self::STATE]);
         $this->conn->executeUpdate($stmt);
     }
 

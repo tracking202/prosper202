@@ -35,7 +35,7 @@ final class CookieDeclarationTest extends TestCase
     /** The page's own script, landing.php's createCookie() and p202Store(). */
     private const SCRIPT = [
         'tracking202subid', 'tracking202pci', 'tracking202outbound', ClickContext::COOKIE, 'tracking202p13n', 'tracking202p13nh',
-        '_t202SubidOrig', '_t202SubidOrig_[offer id]', '_t202SubidOrig_p[page id]', 'p202lpid', 'p202_consent', 'p202_consent_at', 'p202variant_[page id]', 'p202aistep_[page id]',
+        '_t202SubidOrig', '_t202SubidOrig_[offer id]', '_t202SubidOrig_p[page id]', 'p202lpid', 'p202_consent', 'p202_consent_at', 'p202_consent_ads', 'p202variant_[page id]', 'p202aistep_[page id]',
     ];
 
     /** Kept by the store's snippet (Shopify\ThemeSnippet). */

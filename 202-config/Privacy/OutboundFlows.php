@@ -134,6 +134,15 @@ final class OutboundFlows
             'switch' => ['Extensions', '202-account/extensions.php'],
             'visitor' => 'It gets what a webhook gets, so a conversion still goes when its visitor refused consent, marked consent_withheld.',
         ],
+        'backups' => [
+            'title' => 'Database backups',
+            'to' => 'The S3-compatible storage you enter',
+            'sends' => 'The whole database, encrypted on this server with a key that is never sent, and your storage access key\'s signature.',
+            'when' => 'Daily, before a 1-click upgrade, and when you press the button.',
+            'group' => self::WHEN_ON,
+            'switch' => ['Settings › Backups', '202-account/administration.php#backups'],
+            'visitor' => 'It holds every visitor\'s records, readable only with your backup key.',
+        ],
         'slack' => [
             'title' => 'Slack notices',
             'to' => 'Your Slack webhook',

@@ -563,7 +563,7 @@ final class EdgeVisitReader
         return $seen;
     }
 
-    private function once(string $question, \Closure $answer): mixed
+    private function once(#[\SensitiveParameter] string $question, \Closure $answer): mixed
     {
         if (!array_key_exists($question, $this->known)) {
             $this->known[$question] = $answer();

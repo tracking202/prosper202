@@ -96,7 +96,7 @@ final class AccountScopedWriteTest extends TestCase
      * their whole primary key (testEachOneRowTableIsKeyedByItsColumn()). A
      * write ties the row with `<column> = 1`; a `?` there is still a finding.
      */
-    private const ONE_ROW = ['202_licence_entitlement' => 'only_row'];
+    private const ONE_ROW = ['202_licence_entitlement' => 'only_row', '202_ledger_state' => 'state_id'];
 
     private const ROTATOR_REMOVAL = 'the rules, criteria and redirects of the redirector removed in the same'
         . ' transaction, which first locks it `WHERE id = ? AND user_id = ?` and removes nothing when that finds'
@@ -492,7 +492,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 145;
+    private const REVIEWED_CEILING = 146;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

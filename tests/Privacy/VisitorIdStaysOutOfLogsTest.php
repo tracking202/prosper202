@@ -21,6 +21,7 @@ final class VisitorIdStaysOutOfLogsTest extends TestCase
 {
     /** Who reads the cookie, and why. */
     private const READERS = [
+        '202-config/Edge/EdgeVisitReader.php' => 'the id an edge was sent, given to ClickIdentity in the cookie\'s place',
         '202-config/Identity/ClickIdentity.php' => 'the click\'s signal',
         '202-config/connect2.php' => 'whether its visitor withdrew',
         '202-config/static-endpoint-helpers.php' => 'which click a pixel that names none credits (LastClickOfVisitor hashes it)',
@@ -30,7 +31,7 @@ final class VisitorIdStaysOutOfLogsTest extends TestCase
     /** The names the raw value has where it is held; elsewhere they may mean another thing. */
     private const NAMES = ['$visitorId', '$vid', '$held', 'cookieValue', 'lostCookie'];
     private const HELD_IN = [
-        '202-config/Identity/', '202-config/Privacy/', '202-config/connect2.php',
+        '202-config/Edge/', '202-config/Identity/', '202-config/Privacy/', '202-config/connect2.php',
         '202-config/static-endpoint-helpers.php', '202-config/Click/LastClickOfVisitor.php', 'tracking202/static/', 'tracking202/redirect/',
     ];
 
@@ -79,7 +80,7 @@ final class VisitorIdStaysOutOfLogsTest extends TestCase
             }
             $source = self::withoutComments($source, true);
             $all = preg_match_all('/\??string \$(?:visitorId|vid|held)\b/', $source);
-            $safe = preg_match_all('/#\[\\\\SensitiveParameter\] \??string \$(?:visitorId|vid|held)\b/', $source);
+            $safe = preg_match_all('/#\[\\\\SensitiveParameter\] (?:public )?\??string \$(?:visitorId|vid|held)\b/', $source);
             self::assertSame($all, $safe, "$file takes the raw id as a parameter without #[\\SensitiveParameter]");
             $marked += $safe;
         }
