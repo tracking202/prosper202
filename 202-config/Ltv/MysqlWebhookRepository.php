@@ -465,8 +465,9 @@ final class MysqlWebhookRepository
     {
         $about = 'event_name = ? AND created_at >= ?' . ($held ? '' : " AND status <> 'failed'") . ' AND LOCATE(?, payload) > 0 LIMIT 1';
         foreach ([
-            "SELECT 1 AS found FROM 202_outbox WHERE channel = 'webhook' AND endpoint_id = ? AND $about",
+            // First: a row leaves the old queue for the new one (OldWebhookQueue), never back.
             "SELECT 1 AS found FROM 202_ltv_webhook_deliveries WHERE webhook_id = ? AND $about",
+            "SELECT 1 AS found FROM 202_outbox WHERE channel = 'webhook' AND endpoint_id = ? AND $about",
         ] as $sql) {
             try {
                 $stmt = $this->conn->prepareRead($sql);

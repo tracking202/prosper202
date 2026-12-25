@@ -12,6 +12,7 @@ use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
+use Prosper202\Conversion\PostbackAuth\SavedPostbackStore;
 use Prosper202\Database\Connection;
 use Prosper202\Integrations\AccountSecret;
 use Prosper202\Integrations\Registry;
@@ -41,7 +42,7 @@ final class ConnectionsIntegrationTest extends TestCase
     ];
     private const TABLES = ['202_ltv_webhooks', '202_outbox', '202_notification_pending', '202_destination_deliveries', '202_destinations',
         '202_inbound_log', '202_slack_notices', '202_ipqs_progress', '202_app_registrations', '202_app_postbacks', '202_app_installs',
-        '202_ad_connections', '202_dni_networks', '202_integration_secrets', '202_integration_secret_events', '202_postback_auth',
+        '202_ad_connections', '202_dni_networks', '202_integration_secrets', '202_integration_secret_events', '202_postback_auth', '202_saved_postbacks',
         '202_clicks', '202_ppc_accounts', '202_users_pref', '202_users'];
 
     /** @var list<array<int, mixed>> */
@@ -150,6 +151,18 @@ final class ConnectionsIntegrationTest extends TestCase
             self::assertStringNotContainsString($token, json_encode($answer, JSON_THROW_ON_ERROR));
         }
         self::assertSame(array_diff_key($before, ['202_postback_auth' => 0]), array_diff_key(self::everyRow(), ['202_postback_auth' => 0]));
+    }
+
+    public function testASavedPostbackIsSaidToHaveItsOwnSetting(): void
+    {
+        $conn = new Connection(self::requireScratch());
+        (new PostbackAuthStore($conn))->ensureCredentials(self::USER, time());
+        (new SavedPostbackStore($conn))->create(self::OTHER, 'Another account\'s', null, null, 'page', time());
+        self::assertStringNotContainsString('saved postback', $this->seen()['postbacks']['secret']['does']);
+
+        (new SavedPostbackStore($conn))->create(self::USER, 'MaxBounty', PostbackAuthMode::SIGNED, null, 'page', time());
+        self::assertStringEndsWith('. A saved postback goes by its own setting', $this->seen()['postbacks']['secret']['does']);
+        self::assertTrue($this->api()->test('postbacks')['data']['passed'], 'the account\'s own token is what is tested');
     }
 
     public function testHealthIsWhatTheInboundLogHoldsOfTheAccount(): void

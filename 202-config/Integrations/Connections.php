@@ -10,6 +10,7 @@ use Prosper202\AdPlatforms\AdConnectionStore;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthSettings;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
+use Prosper202\Conversion\PostbackAuth\SavedPostbackStore;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 use Prosper202\Delivery\DeliveryLog;
@@ -272,7 +273,7 @@ final class Connections
             PostbackAuthMode::OFF => 'not required: every postback and pixel is accepted without it',
             PostbackAuthMode::TOKEN => 'refuses a postback or pixel that carries neither it nor a signature',
             PostbackAuthMode::SIGNED => 'is not enough: only a signed postback is accepted',
-        }];
+        } . ((new SavedPostbackStore($this->conn))->all($this->userId, $this->now()) === [] ? '' : '. A saved postback goes by its own setting')];
         try {
             $settings = $store->settings($this->userId, null, $this->now());
             $secret = ['stored' => $settings->token !== null] + $secret + self::tokenDates($settings, $this->now());

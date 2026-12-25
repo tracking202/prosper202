@@ -48,6 +48,12 @@ A click a redirector link re-clicked counts once, at its latest visit, as in
 every report ([Reports](11-reports.md#a-click-a-redirector-link-re-clicked));
 it counted at each visit before 1.9.79.
 
+In `landing_pages`, the `[direct link]` row holds the clicks with no landing
+page and those on a page that is not one of the account's, whose record is
+gone or belongs to another account, as in "Direct Link / Landing Pages" on
+the Account Overview. A page
+you deleted in Setup keeps its own row.
+
 A row's `payout` is its income divided by its leads, as in the report pages.
 A row with no leads, where those show 0, answers the average payout of its
 clicks that went to a campaign: what a lead would have paid. `totals` answers

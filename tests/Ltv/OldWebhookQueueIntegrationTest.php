@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Ltv;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Alerts\AlertKind;
 use Prosper202\Database\Connection;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\OldWebhookQueue;
@@ -243,6 +244,50 @@ final class OldWebhookQueueIntegrationTest extends TestCase
         self::assertSame([(string) $held, (string) $waiting], array_column($this->sent, 'delivery'));
         self::assertSame(['delivered', 'delivered', 'delivered'], array_column(self::outbox(), 'status'));
         self::assertSame([$held, $waiting, $delivered], array_map('intval', array_column(self::outbox(), 'delivery_id')));
+    }
+
+    /** The alerts run asks for an incident while the dispatcher moves its delivery to the new queue. */
+    public function testAnIncidentMovedWhileItIsLookedForIsNotQueuedAgain(): void
+    {
+        $told = self::oldRow(self::hook(), ['event_name' => AlertKind::ConversionsStopped->value,
+            'payload' => '{"data":{"incident":"alert.conversions_stopped:7:1"}}']);
+        $between = new class (fn (): array => $this->dispatch()) extends \mysqli {
+            private int $asked = 0;
+
+            public function __construct(private readonly \Closure $move)
+            {
+                parent::__construct(
+                    (string) getenv('P202_TEST_DB_HOST'),
+                    (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                    (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                    (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                    (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+                );
+            }
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                if (preg_match('/202_outbox|202_ltv_webhook_deliveries/', $query) === 1 && ++$this->asked === 2) {
+                    ($this->move)();
+                }
+
+                return parent::prepare($query);
+            }
+        };
+        try {
+            self::assertSame(['active' => 1, 'held' => 0], (new MysqlWebhookRepository(new Connection($between)))->enqueueFor(
+                self::USER,
+                AlertKind::ConversionsStopped->value,
+                [AlertKind::ConversionsStopped->value],
+                ['n' => 1],
+                null,
+                'alert.conversions_stopped:7:1'
+            ));
+        } finally {
+            $between->close();
+        }
+        $this->dispatch();
+        self::assertSame([(string) $told], array_column($this->sent, 'delivery'), 'told once');
     }
 
     /** The code is deployed before the upgrade is run. */

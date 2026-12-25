@@ -185,9 +185,9 @@ function runReports($db, $vars, $user, $timezone, string $version): array
  * The table a report groups by, joined as `2l` on the click's id for it.
  * Each is written out: the name used to be built from the report type
  * (`202_{$type}`), so no reader could tell which tables a report reads. A
- * text ad is an account's own record, joined only within the click's account
- * (CLAUDE.md #27): a click naming another account's ad reads as naming none,
- * and is counted in the "[no text ad]" row.
+ * text ad or landing page is an account's own record, joined only within the
+ * click's account (CLAUDE.md #27): a click naming another account's reads as
+ * naming none, and is counted in the "[no text ad]" or "[direct link]" row.
  */
 function reportDimensionJoin(string $type): string
 {
@@ -195,6 +195,8 @@ function reportDimensionJoin(string $type): string
         'keywords', 'wtkeywords' => " LEFT OUTER JOIN 202_keywords AS 2l ON (2l.keyword_id = 2ca.keyword_id)",
         'text_ads' => " LEFT OUTER JOIN 202_text_ads AS 2l"
             . " ON (2l.text_ad_id = 2ca.text_ad_id AND 2l.user_id = 2c.user_id)",
+        'landing_pages' => " LEFT OUTER JOIN 202_landing_pages AS 2l"
+            . " ON (2l.landing_page_id = 2c.landing_page_id AND 2l.user_id = 2c.user_id)",
         'ips' => " LEFT OUTER JOIN 202_ips AS 2l ON (2l.ip_id = 2ca.ip_id)",
         'locations_country' => " LEFT OUTER JOIN 202_locations_country AS 2l ON (2l.country_id = 2ca.country_id)",
         'locations_city' => " LEFT OUTER JOIN 202_locations_city AS 2l ON (2l.city_id = 2ca.city_id)",
@@ -327,11 +329,6 @@ function reportQuery(
 						LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2cs.click_id = 2c.click_id)
 						LEFT OUTER JOIN 202_site_urls AS 2su ON (2cs.click_referer_site_url_id = 2su.site_url_id)
 						LEFT OUTER JOIN 202_site_domains AS 2l ON (2l.site_domain_id = 2su.site_domain_id)";
-        //If landing pages report type
-    } elseif ($type == "landing_pages") {
-        $report_sql .= " LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2cs.click_id = 2c.click_id)"
-            . " LEFT OUTER JOIN 202_landing_pages AS 2l"
-            . " ON (2l.landing_page_id = 2c.landing_page_id AND 2l.user_id = 2c.user_id)";
     } else {
         //If any other report type
         $report_sql .= reportDimensionJoin($type);
@@ -394,12 +391,7 @@ function reportQuery(
         $report_sql .= " AND 2l.keyword LIKE 'WT%'";
     }
 
-    //If landing pages report type
-    if ($type == "landing_pages") {
-        $report_sql .= " GROUP BY 2c.landing_page_id";
-    } else {
-        $report_sql .= " GROUP BY 2l.$select_id";
-    }
+    $report_sql .= " GROUP BY 2l.$select_id";
 
     $report_result = $db->query($report_sql);
     if ($report_result === false) {
@@ -459,9 +451,7 @@ function reportQuery(
 					   		LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2cs.click_id = 2c.click_id)
 							LEFT OUTER JOIN 202_site_urls AS 2su ON (2cs.click_referer_site_url_id=2su.site_url_id)
 							LEFT OUTER JOIN 202_site_domains AS 2l ON (2l.site_domain_id = 2su.site_domain_id)";
-            } elseif ($type != "landing_pages") {
-                // A landing page row is counted by the click's own id
-                // (below), with no join.
+            } else {
                 $click_sql .= reportDimensionJoin($type);
             }
 
@@ -512,19 +502,16 @@ function reportQuery(
                 $click_sql .= " AND 2c.aff_campaign_id='" . $mysql['aff_campaign_id'] . "'";
             }
 
-            //If landing pages report type
-            if ($type == "landing_pages") {
-                $click_sql .= "AND 2c." . $select_id . "='" . $report_row[$select_id] . "'
-					   				  GROUP BY 2c." . $select_id;
-            } elseif ($report_row[$select_id] === null) {
-                // The "[no referer]", "[no keyword]" or "[no text ad]" row:
-                // every click the report grouped there, whether it names
-                // nothing, a record that is gone or another account's ad.
+            if ($report_row[$select_id] === null) {
+                // The "[no referer]", "[no keyword]", "[no text ad]" or
+                // "[direct link]" row: every click the report grouped there,
+                // whether it names nothing, a record that is gone or another
+                // account's.
                 $click_sql .= " AND 2l." . $select_id . " IS NULL";
                 if ($type == "locations_isp") {
                     $click_sql .= " AND 2ca." . $select_id . " >= 1";
                 }
-            } elseif ($type == "referers") {
+            } elseif ($type == "referers" || $type == "landing_pages") {
                 $click_sql .= "AND 2l." . $select_id . "='" . $report_row[$select_id] . "'";
             } else {
                 $click_sql .= "AND 2ca." . $select_id . "='" . $report_row[$select_id] . "'";

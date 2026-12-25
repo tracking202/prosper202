@@ -240,6 +240,70 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
         self::assertContains('My Page', array_column($report['landing_pages'] ?? [], 'landing_page'));
     }
 
+    /** What each click of the landing page report cost, so a row's cost says which clicks it holds. */
+    private const array PAGE_CLICKS = [
+        'My Page' => ['0.10', '0.20'], 'direct' => ['1', '2'], 'gone' => ['4', '8', '16'], 'other' => ['32'],
+    ];
+
+    /** @return iterable<string, array{string, list<string>, array<string, array{int, string}>, int, string}> */
+    public static function pageClicks(): iterable
+    {
+        foreach (['v1', 'v2'] as $version) {
+            yield "$version, every kind" => [$version, ['My Page', 'direct', 'gone', 'other'],
+                ['My Page' => [2, '$0.30'], '[direct link]' => [6, '$63.00']], 8, '$63.30'];
+            yield "$version, no direct link" => [$version, ['My Page', 'gone', 'other'],
+                ['My Page' => [2, '$0.30'], '[direct link]' => [4, '$60.00']], 6, '$60.30'];
+            yield "$version, a page that is gone alone" => [$version, ['gone'], ['[direct link]' => [3, '$28.00']], 3, '$28.00'];
+            yield "$version, direct links alone" => [$version, ['direct'], ['[direct link]' => [2, '$3.00']], 2, '$3.00'];
+        }
+    }
+
+    /**
+     * A click naming a page with no record, or another account's, is counted
+     * in the one "[direct link]" row, as on the Account Overview.
+     * It had a row of its own holding the direct links' figures, and with no
+     * direct link in the window the report was a database error.
+     *
+     * @dataProvider pageClicks
+     * @param list<string> $kinds
+     * @param array<string, array{int, string}> $expected each row's clicks and cost
+     */
+    public function testALandingPageRowCountsItsOwnClicks(
+        string $version,
+        array $kinds,
+        array $expected,
+        int $clicks,
+        string $cost
+    ): void {
+        self::requireScratch();
+        $gone = self::USER + 40;
+        $day = (int) gmmktime(0, 0, 0, 3, 15, 2026);
+        $click = $first = self::BARE_CLICK + 300;
+        try {
+            foreach ($kinds as $kind) {
+                $page = ['My Page' => self::USER, 'direct' => 0, 'gone' => $gone, 'other' => self::OTHER][$kind];
+                foreach (self::PAGE_CLICKS[$kind] as $cpc) {
+                    self::row('202_clicks', ['click_id' => $click, 'user_id' => self::USER, 'aff_campaign_id' => self::USER, 'ppc_account_id' => 0,
+                        'landing_page_id' => $page, 'click_cpc' => $cpc, 'click_payout' => 0, 'click_time' => $day + 60]);
+                    $click++;
+                }
+            }
+            $report = self::read("api-$version:landing_pages", false, [$day, $day + 86399]);
+        } finally {
+            self::q("DELETE FROM 202_clicks WHERE click_id BETWEEN $first AND $click");
+        }
+        $rows = array_map(
+            static fn (array $row): array => [$row['landing_page'], (int) $row['clicks'], $row['cost']],
+            $report['landing_pages'] ?? []
+        );
+        $wanted = array_map(static fn (string $name, array $of): array => [$name, ...$of], array_keys($expected), $expected);
+        sort($rows);
+        sort($wanted);
+        self::assertSame($wanted, $rows, json_encode($report));
+        self::assertEquals($clicks, $report['totals']['clicks'] ?? null, json_encode($report));
+        self::assertSame($cost, $report['totals']['cost'] ?? null, json_encode($report));
+    }
+
     /** @dataProvider versions */
     public function testTheReferersReportCountsVisitsWithNoReferer(string $version): void
     {
