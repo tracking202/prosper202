@@ -108,7 +108,8 @@ final class ClickRollupSql
      * names read as none (NULL), as one that no longer exists always did
      * (CLAUDE.md #27).
      * landing_page_id and ppc_account_id are the click's own ids, which the
-     * readers join within the account themselves.
+     * readers join within the account themselves. A table is joined only to
+     * read a column of it.
      */
     private const JOINS = <<<'SQL'
 FROM 202_clicks AS 2c
@@ -122,17 +123,14 @@ LEFT OUTER JOIN 202_ppc_accounts AS 2pa ON (2c.ppc_account_id = 2pa.ppc_account_
 LEFT OUTER JOIN 202_ppc_networks AS 2pn ON (2pa.ppc_network_id = 2pn.ppc_network_id AND 2pn.user_id = 2c.user_id)
 LEFT OUTER JOIN 202_keywords AS 2k ON (2ca.keyword_id = 2k.keyword_id)
 LEFT OUTER JOIN 202_google AS 2gg ON (2c.click_id = 2gg.click_id)
-LEFT OUTER JOIN 202_landing_pages AS 2lp ON (2c.landing_page_id = 2lp.landing_page_id AND 2lp.user_id = 2c.user_id)
 LEFT OUTER JOIN 202_text_ads AS 2ta ON (2ca.text_ad_id = 2ta.text_ad_id AND 2ta.user_id = 2c.user_id)
 LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2c.click_id = 2cs.click_id)
 LEFT OUTER JOIN 202_clicks_tracking AS 2ct ON (2c.click_id = 2ct.click_id)
-LEFT OUTER JOIN 202_site_urls AS 2suf ON (2cs.click_referer_site_url_id = 2suf.site_url_id)
 LEFT OUTER JOIN 202_locations_country AS 2cy ON (2ca.country_id = 2cy.country_id)
 LEFT OUTER JOIN 202_locations_region AS 2rg ON (2ca.region_id = 2rg.region_id)
 LEFT OUTER JOIN 202_locations_city AS 2ci ON (2ca.city_id = 2ci.city_id)
 LEFT OUTER JOIN 202_locations_isp AS 2is ON (2ca.isp_id = 2is.isp_id)
 LEFT OUTER JOIN 202_device_models AS 2dm ON (2ca.device_id = 2dm.device_id)
-LEFT OUTER JOIN 202_ips AS 2i ON (2ca.ip_id = 2i.ip_id)
 LEFT OUTER JOIN 202_tracking_c1 AS 2tc1 ON (2ct.c1_id = 2tc1.c1_id)
 LEFT OUTER JOIN 202_tracking_c2 AS 2tc2 ON (2ct.c2_id = 2tc2.c2_id)
 LEFT OUTER JOIN 202_tracking_c3 AS 2tc3 ON (2ct.c3_id = 2tc3.c3_id)
@@ -158,6 +156,9 @@ SQL;
      */
     private const CLICKS = 'FROM 202_clicks AS 2c';
     private const CLICKS_BY_KEY = 'FROM 202_clicks AS 2c FORCE INDEX (`click_id`)';
+
+    /** How many clicks slices() puts in a slice. */
+    public const SLICE = 2000;
 
     /**
      * Build the full INSERT ... SELECT ... ON DUPLICATE KEY UPDATE statement.
@@ -244,6 +245,53 @@ SQL;
             . " AND de.click_time < lv.click_time)\n"
             . self::CAMPAIGN_JOIN . "\n"
             . 'WHERE (' . $whereClause . ') AND ' . LatestVisit::isLatest('2c');
+    }
+
+    /**
+     * The range $from to $to in slices to roll up one after the other, first
+     * and last second, with nothing between them: whole UTC hours holding up
+     * to $clicks of the clicks $params names (DataEngine::getSummary()'s
+     * condition) together, or one hour that holds more.
+     *
+     * A range rollup locks the 202_clicks rows it reads, and the gap after
+     * the last of a campaign's, until its statement ends. A campaign with no
+     * click this week has that gap where its neighbour's new clicks go, and
+     * they waited for the campaign's whole history: 5 s for 20,000 clicks.
+     * In slices they wait for the last one.
+     *
+     * @return non-empty-list<array{int, int}>
+     */
+    public static function slices(
+        Connection $conn,
+        int $from,
+        int $to,
+        string $params,
+        int $clicks = self::SLICE
+    ): array {
+        if ($to - $from < 3600) {
+            return [[$from, $to]];
+        }
+        $hours = $conn->prepareWrite(
+            "SELECT 2c.click_time DIV 3600 AS click_hour, COUNT(*) AS clicks FROM 202_clicks AS 2c\n"
+            . self::CAMPAIGN_JOIN . "\n"
+            . 'WHERE (2c.click_time >= ? AND 2c.click_time <= ? ' . $params . ') AND ' . LatestVisit::isLatest('2c')
+            . ' GROUP BY click_hour ORDER BY click_hour'
+        );
+        $conn->bind($hours, 'ii', [$from, $to]);
+        $slices = [];
+        $held = 0;
+        foreach ($conn->fetchAll($hours) as $hour) {
+            $start = (int) $hour['click_hour'] * 3600;
+            if ($held > 0 && $held + (int) $hour['clicks'] > $clicks) {
+                $slices[] = [$from, $start - 1];
+                $from = $start;
+                $held = 0;
+            }
+            $held += (int) $hour['clicks'];
+        }
+        $slices[] = [$from, $to];
+
+        return $slices;
     }
 
     /**

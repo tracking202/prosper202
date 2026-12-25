@@ -74,6 +74,9 @@ final class ClickRetention
     /** The most days automatic deletion accepts (the page's and the API's limit). */
     public const MAX_DAYS = 36500;
 
+    /** How many click ids the preview reads at once. */
+    public const COUNT_SPAN = 10000;
+
     /**
      * Every table that holds a click's rows, deleted with it. 202_clicks
      * goes last only for readability; the batch is one transaction.
@@ -105,6 +108,14 @@ final class ClickRetention
         '202_click_consent_refusals',
         '202_click_latest_visits',
         '202_clicks',
+    ];
+
+    /** The index deleteSql() finds a click's rows by, where it is not the primary key. */
+    public const CLICK_INDEX = [
+        '202_clicks' => 'click_id',
+        '202_clicks_spy' => 'click_id',
+        '202_clicks_variable' => 'click_id',
+        '202_purlink_pixel_fires' => 'click_id',
     ];
 
     /**
@@ -254,11 +265,10 @@ final class ClickRetention
     }
 
     /**
-     * What deleteOlderThan($cutoff) would delete now, counted by the same
-     * selection (EXPIRED, account by account): the clicks, and their rows in
-     * each of TABLES. The API's preview of a scheduled deletion. A click
-     * re-clicked at or after the cutoff is in neither, and neither is a row
-     * whose 202_clicks row is already gone — deleteOlderThan() reaches a
+     * What deleteOlderThan($cutoff) would delete now: the clicks, and their
+     * rows in each of TABLES. The API's preview of a scheduled deletion. A
+     * click re-clicked at or after the cutoff is in neither, and neither is a
+     * row whose 202_clicks row is already gone — deleteOlderThan() reaches a
      * click through its 202_clicks rows.
      *
      * @return array{clicks: int, rows: array<string, int>}
@@ -266,15 +276,11 @@ final class ClickRetention
     public function countOlderThan(int $cutoff): array
     {
         $counts = ['clicks' => 0, 'rows' => array_fill_keys(self::TABLES, 0)];
-        foreach ($this->accountsOlderThan($cutoff) as $userId) {
-            $counts['clicks'] += $this->countExpired(self::COUNT_EXPIRED, $userId, $cutoff);
+        foreach ($this->expiredByIds($cutoff) as [$first, $last, $visits]) {
+            $counts['clicks'] += count($visits);
             foreach (self::TABLES as $table) {
-                $counts['rows'][$table] += $this->countExpired(
-                    'SELECT COUNT(*) AS n FROM `' . $table . '` AS x INNER JOIN (SELECT DISTINCT c.click_id '
-                    . self::EXPIRED . ') AS e ON (e.click_id = x.click_id)',
-                    $userId,
-                    $cutoff
-                );
+                $rows = $table === '202_clicks' ? $visits : $this->rowsByClick($table, $first, $last);
+                $counts['rows'][$table] += array_sum(array_intersect_key($rows, $visits));
             }
         }
 
@@ -285,11 +291,66 @@ final class ClickRetention
     public function clicksOlderThan(int $cutoff): int
     {
         $clicks = 0;
-        foreach ($this->accountsOlderThan($cutoff) as $userId) {
-            $clicks += $this->countExpired(self::COUNT_EXPIRED, $userId, $cutoff);
+        foreach ($this->expiredByIds($cutoff) as [, , $visits]) {
+            $clicks += count($visits);
         }
 
         return $clicks;
+    }
+
+    /**
+     * The clicks EXPIRED selects, over every account: those whose latest
+     * visit is before the cutoff. Read by spans of COUNT_SPAN ids, only those
+     * that hold a visit from before it, each as its first id, its last and
+     * its clicks (id => rows in 202_clicks). A span is one read a partition;
+     * EXPIRED looks each click up in every later partition.
+     *
+     * @return \Generator<int, array{int, int, non-empty-array<int, int>}>
+     */
+    private function expiredByIds(int $cutoff): \Generator
+    {
+        $spans = [];
+        foreach ($this->accountsOlderThan($cutoff) as $userId) {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT DISTINCT click_id DIV ? AS span FROM 202_clicks WHERE user_id = ? AND click_time < ?'
+            );
+            $this->conn->bind($stmt, 'iii', [self::COUNT_SPAN, $userId, $cutoff]);
+            foreach ($this->conn->fetchAll($stmt) as $row) {
+                $spans[(int) $row['span']] = true;
+            }
+        }
+        foreach (array_keys($spans) as $span) {
+            $first = $span * self::COUNT_SPAN;
+            $last = $first + self::COUNT_SPAN - 1;
+            $visits = $this->rowsByClick('202_clicks', $first, $last, $cutoff);
+            if ($visits !== []) {
+                yield [$first, $last, $visits];
+            }
+        }
+    }
+
+    /**
+     * How many rows a table holds of each click from $first to $last. With
+     * $before (202_clicks), only of the clicks with no visit at or after it.
+     *
+     * @return array<int, int> click_id => rows
+     */
+    private function rowsByClick(string $table, int $first, int $last, ?int $before = null): array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT click_id, COUNT(*) AS n FROM `' . $table . '`'
+            . ' FORCE INDEX (' . (self::CLICK_INDEX[$table] ?? 'PRIMARY') . ') WHERE click_id BETWEEN ? AND ?'
+            . ' GROUP BY click_id' . ($before === null ? '' : ' HAVING MAX(click_time) < ?'));
+        if ($before === null) {
+            $this->conn->bind($stmt, 'ii', [$first, $last]);
+        } else {
+            $this->conn->bind($stmt, 'iii', [$first, $last, $before]);
+        }
+        $rows = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $rows[(int) $row['click_id']] = (int) $row['n'];
+        }
+
+        return $rows;
     }
 
     /** Whether deleteOlderThan($cutoff) would delete any click now. */
@@ -350,16 +411,15 @@ final class ClickRetention
         if ($ids === []) {
             return [];
         }
-        $in = implode(',', array_fill(0, count($ids), '?'));
-        $types = str_repeat('i', count($ids));
+        $list = json_encode($ids, JSON_THROW_ON_ERROR);
 
-        return $this->conn->transaction(function () use ($ids, $in, $types): array {
+        return $this->conn->transaction(function () use ($ids, $list): array {
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
             foreach (self::TABLES as $table) {
-                $stmt = $this->conn->prepareWrite('DELETE FROM `' . $table . '` WHERE click_id IN (' . $in . ')');
-                $this->conn->bind($stmt, $types, $ids);
+                $stmt = $this->conn->prepareWrite(self::deleteSql($table));
+                $this->conn->bind($stmt, 's', [$list]);
                 $rows[$table] = $this->conn->executeUpdate($stmt);
             }
 
@@ -368,20 +428,33 @@ final class ClickRetention
     }
 
     /**
+     * The delete of a batch's rows from one table; binds the ids as a JSON
+     * list. Joined from the list, in that order: given `click_id IN (…)`, the
+     * server read the whole of 202_clicks for a batch, and of any table
+     * smaller than one, whatever index was named. A DELETE locks every row it
+     * reads and the gap after the last, where a new click's row goes, so no
+     * click was recorded until the batch committed.
+     */
+    public static function deleteSql(string $table): string
+    {
+        return 'DELETE FROM `' . $table
+            . "` USING JSON_TABLE(?, '$[*]' COLUMNS (click_id BIGINT UNSIGNED PATH '$')) AS ids"
+            . ' STRAIGHT_JOIN `' . $table . '` FORCE INDEX (' . (self::CLICK_INDEX[$table] ?? 'PRIMARY') . ')'
+            . ' ON (`' . $table . '`.click_id = ids.click_id)';
+    }
+
+    /**
      * An account's expired clicks' 202_clicks rows: a range of (user_id,
      * click_time), skipping a click that has a row at or after the cutoff.
      * The skip is a LEFT JOIN probing the click_id index row by row: written
      * as NOT EXISTS, MariaDB turned it into IN and materialized it with a
      * scan of the whole table, every batch. Binds, in order: the cutoff, the
-     * account, the cutoff. The deletion and its preview both select through
-     * it, so the preview cannot count by another rule.
+     * account, the cutoff. The preview reads the same clicks by their ids
+     * (expiredByIds()).
      */
     private const EXPIRED = 'FROM 202_clicks c
              LEFT JOIN 202_clicks n ON n.click_id = c.click_id AND n.click_time >= ?
              WHERE c.user_id = ? AND c.click_time < ? AND n.click_id IS NULL';
-
-    /** How many clicks EXPIRED selects. */
-    private const COUNT_EXPIRED = 'SELECT COUNT(DISTINCT c.click_id) AS n ' . self::EXPIRED;
 
     /**
      * The accounts with a row before the cutoff: a loose scan of (user_id,
@@ -408,19 +481,6 @@ final class ClickRetention
         $this->conn->bind($stmt, 'iiii', [$cutoff, $userId, $cutoff, $limit]);
 
         return array_values(array_unique(array_map(static fn (array $r): int => (int) $r['click_id'], $this->conn->fetchAll($stmt))));
-    }
-
-    /** One count over an account's expired clicks; $sql selects `n` and ends in EXPIRED's binds. */
-    private function countExpired(string $sql, int $userId, int $cutoff): int
-    {
-        $stmt = $this->conn->prepareWrite($sql);
-        $this->conn->bind($stmt, 'iii', [$cutoff, $userId, $cutoff]);
-        $row = $this->conn->fetchOne($stmt);
-        if ($row === null || !array_key_exists('n', $row)) {
-            throw new \UnexpectedValueException('a count of the clicks older than ' . $cutoff . ' answered no row');
-        }
-
-        return (int) $row['n'];
     }
 
     /** @return array<string, mixed> user 1's retention settings; [] when it has no preferences row */

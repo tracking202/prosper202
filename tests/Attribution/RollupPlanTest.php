@@ -25,6 +25,23 @@ final class RollupPlanTest extends TestCase
         self::assertNotContains(0, $codes, '0 is the totals part\'s dimension');
     }
 
+    /** The rollup's insert carries its sums as text, so it takes a plain number and nothing else. */
+    public function testOnlyAPlainNumberIsWrittenIntoTheInsert(): void
+    {
+        $number = new \ReflectionMethod(AttributionRollup::class, 'number');
+        foreach (['0', '18446744073709551615', '0.00000001', '-12.50000', '999999.99999'] as $sum) {
+            self::assertSame($sum, $number->invoke(null, $sum));
+        }
+        foreach (['', ' 1', "1\n", '1e5', '.5', '1.', '+1', '--1', '0x1', '1,2', "1'", '1) , (2', 'NULL'] as $other) {
+            try {
+                $number->invoke(null, $other);
+                self::fail(var_export($other, true) . ' was taken as a number');
+            } catch (\UnexpectedValueException $e) {
+                self::assertStringContainsString('not a number', $e->getMessage());
+            }
+        }
+    }
+
     public function testNamesAreLookedUpInTheTableTheirJoinNames(): void
     {
         foreach (AttributionReports::dimensions() as $dim) {

@@ -52,11 +52,6 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
             . ' interpolated after AND.'],
         '202-config/Attribution/AttributionRollup.php::buildHours' => [4, 'Each of the four holds isLatest(\'c\') in'
             . ' $latest, interpolated after AND.'],
-        '202-config/Click/ClickRetention.php::{main}' => [1, 'COUNT_EXPIRED: COUNT(DISTINCT c.click_id) of the clicks'
-            . ' every visit of which is before the cutoff, each once.'],
-        '202-config/Click/ClickRetention.php::countOlderThan' => [2, 'COUNT_EXPIRED, each click once; and the rows of'
-            . ' each click table the expired clicks own, which the deletion removes, every visit\'s on purpose.'],
-        '202-config/Click/ClickRetention.php::clicksOlderThan' => [1, 'COUNT_EXPIRED, each click once.'],
         '202-config/Click/ReClickBackfill.php::reClickedClicks' => [1, 'Finds the re-clicked clicks by counting each'
             . ' click\'s visits (HAVING COUNT(*) > 1): it counts visits on purpose.'],
         '202-config/Ltv/MysqlLtvRepository.php::breakdown' => [1, 'The spend sum\'s isLatest(\'sc\') is held in'
@@ -76,7 +71,7 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
     ];
 
     /** The list only shrinks: raise this only with a reason a reviewer accepts. */
-    private const CEILING = 14;
+    private const CEILING = 11;
 
     private const COUNTS = '/(?<![\w\x00`.])(?:SUM|COUNT|AVG)\s*\(/i';
 

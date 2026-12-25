@@ -83,6 +83,8 @@ final class AccountScopedJoinTest extends TestCase
     private const MODEL_OVERRIDE = 'read only for attribution_model_id, which picks a model only through `om.user_id = cl.user_id` (or `om.user_id = %d`): a campaign names only its own account\'s models (CampaignsController::attributionModelLink(), aff_campaigns.php), so another account\'s campaign selects none; kept the same in AttributionReports::creditSource(), AttributionRollup::effectiveSource() and CURRENT_OVERRIDES_SQL, which RollupMatchesFullComputationTest holds equal';
     private const ROLLUP_GUARD = 'a rollup guard subquery over the rollup\'s own tables, scoped `x.user_id = $u` (the plan\'s account); the runtime parts are integers and integer lists';
     private const RETENTION_SKIP = 'keeps a click id that has any row at or after the retention cutoff, whoever\'s row it is, on purpose: the delete that follows removes the id from every click table without a user_id (ClickRetention::deleteClicks()), so a tie here would let one account\'s expired row take another\'s recent one with it';
+    private const RETENTION_DELETE = 'the delete RETENTION_SKIP describes: `ids` is not a table but the bound list'
+        . ' of expired click ids, and each goes from every click table whole';
     private const DIRTY_MARKS = 'marks the hours a changed click or conversion sits in, for whichever account owns them: the account read is the row\'s own (its journey meta row by conv_id, the credit\'s model by model_id), and it is the one marked';
     private const RUNTIME_CHECKED = 'built per dimension at runtime; testRuntimeBuiltSqlIsTied() runs the builder for every dimension and scans what it returns';
     private const JOIN_REWRITE = 'str_replace() arguments that turn dimensionJoin()\'s INNER JOIN into a LEFT JOIN for the group report; the join itself is testRuntimeBuiltSqlIsTied()\'s';
@@ -225,6 +227,8 @@ final class AccountScopedJoinTest extends TestCase
         ],
         '202-config/Click/ClickRetention.php' => [
             'no user_id tie | 202_clicks | n.click_id = c.click_id AND n.click_time >= ?' => self::RETENTION_SKIP,
+            'table built at runtime | {$table} | AS ids STRAIGHT_JOIN {{$table}} FORCE INDEX ('
+                . ' {(self::CLICK_INDEX[$table] ?? \'PRIMARY\')} ) ON ( {{$table}}.click_id' => self::RETENTION_DELETE,
         ],
         '202-config/Click/FirstVisit.php' => [
             'no user_id tie | 202_clicks | fv.click_id = {{$clickId}}' => self::FIRST_VISIT,

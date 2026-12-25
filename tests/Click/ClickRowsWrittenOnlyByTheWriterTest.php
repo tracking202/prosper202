@@ -92,8 +92,8 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
             '202_clicks_spy' => 'as for 202_clicks',
         ],
         '202-config/Click/ClickRetention.php' => [
-            'DELETE FROM `…` WHERE click_id IN (…)' => "click-data retention: every click table, for an account's"
-                . ' expired clicks',
+            'DELETE FROM `…` USING JSON_TABLE(?, \'$[*]\' COLUMNS (click_id' => 'click-data retention: every click'
+                . " table, for an account's expired clicks",
         ],
         '202-config/DataEngine/ClickRollupSql.php' => [
             'DELETE de FROM 202_clicks AS 2c STRAIGHT_JOIN' => 'deleteEarlierVisits(): deletes `de` alone, the'

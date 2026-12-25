@@ -164,7 +164,10 @@ final class RollupDirty
         $types = str_repeat('i', count($ids));
 
         $hours = [];
-        $stmt = $conn->prepareWrite("SELECT DISTINCT user_id, click_time DIV 3600 AS h FROM 202_clicks WHERE click_id IN ($in)");
+        // The index is named: for a batch of ids the server read the whole table instead.
+        $stmt = $conn->prepareWrite(
+            "SELECT DISTINCT user_id, click_time DIV 3600 AS h FROM 202_clicks FORCE INDEX (click_id) WHERE click_id IN ($in)"
+        );
         $conn->bind($stmt, $types, $ids);
         foreach ($conn->fetchAll($stmt) as $r) {
             $hours[(int) $r['user_id']][] = (int) $r['h'];
