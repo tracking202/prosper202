@@ -46,6 +46,7 @@ turned on, and holds the rule for keeping an edit to the help.
 | `single-tasks.json` | 7 | the first pilot's tasks |
 | `search-queries.json` | 20 | the search benchmark's queries (`searchHeldOutTasks`), as tasks |
 | `eval-asks.json` | 40 | asks from `../cases/` that name a command; the wording is held equal |
+| `course.json` | 9 | prompts a lesson has its reader give their own agent (below) |
 | `reserve/` | 24 | kept out of the sets above, not sealed; read its README before touching it |
 | `pilots/` | | the prompts and wrapper of the hand-run pilots |
 
