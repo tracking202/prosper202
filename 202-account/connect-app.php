@@ -15,8 +15,9 @@ use Prosper202\Click\TrackingBaseUrl;
  *
  * An app on the person's computer opens this page in their browser. Signed
  * in, they choose what it may do, and on Allow the browser takes a one-time
- * code to the app at the loopback address the link names, the only kind of
- * address it can name. Every refusal is shown here, never sent anywhere.
+ * code to the app at the loopback address the link names, or to the one web
+ * address it can name, the app Tracking202 hosts (AppSignIn::HOSTED_CALLBACK).
+ * Every refusal is shown here, never sent anywhere.
  * Making a key needs access_to_personal_settings, as on Account › API keys.
  */
 
@@ -79,7 +80,7 @@ if (is_string($request)) {
         }
     }
     if ($error === '') {
-        // readRequest() accepted this address: a loopback one, on this computer.
+        // readRequest() accepted this address: a loopback one, on this computer, or HOSTED_CALLBACK.
         header('Location: ' . $request['redirect_uri'] . '?' . http_build_query($answer), true, 303);
         exit;
     }
@@ -109,11 +110,24 @@ echo p202_standalone_card('Sign in an app');
         <strong><bdi><?php echo $e($userName); ?></bdi></strong>. The names are the link's; this page cannot
         check them.
     </p>
+    <?php if (AppSignIn::isHostedCallback($request['redirect_uri'])) { ?>
+    <p>
+        Allowing it gives access to the Prosper202 app that Tracking202 hosts at
+        <strong><?php echo $e(AppSignIn::HOSTED_HOST); ?></strong>, not to an app on this computer. Tracking202's
+        servers will hold the API key it gets, with the access you choose.
+    </p>
+    <p class="small text-secondary">
+        Allow it only if you started signing in at <?php echo $e(AppSignIn::HOSTED_HOST); ?> yourself, just now.
+        Whoever started it gets the access you choose: a link someone sent you signs them in as you. Never send anyone
+        the address of the page you land on, whatever they say it is for.
+    </p>
+    <?php } else { ?>
     <p class="small text-secondary">
         Allow it only if you started signing in from that app on this computer, just now. The browser then goes to
         the app at <?php echo $e((string) parse_url($request['redirect_uri'], PHP_URL_HOST)); ?>. Never send anyone the
         address of the page you land on, whatever they say it is for: it signs their app in as you.
     </p>
+    <?php } ?>
 <?php if ($error !== '') { ?>
     <div class="alert alert-danger p202-flash" role="alert">
         <i class="bi bi-x-circle"></i><div class="p202-flash__body"><?php echo $e($error); ?></div>
