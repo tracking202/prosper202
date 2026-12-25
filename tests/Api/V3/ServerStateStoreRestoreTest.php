@@ -141,6 +141,28 @@ final class ServerStateStoreRestoreTest extends TestCase
         self::assertSame([3], array_column($items, 'seq'), 'the next entry after the restore is 3, not 1 again');
     }
 
+    public function testChangesOfBothFeedFilesAreSetAside(): void
+    {
+        $epoch = new FakeStateEpoch(3);
+        $store = $this->store($epoch);
+        $change = static fn (int $id): array => ['create', ['id' => $id]];
+        $store->recordChanges('campaigns', array_map($change, range(1, 150)), 1);
+        $dump = $epoch->value;
+        $store->recordChanges('campaigns', array_map($change, range(151, 400)), 1);
+        self::assertFileExists($this->dir . '/changes/campaigns.older.json', 'the first of them are in the older file');
+
+        $epoch->value = $dump;
+        $after = $this->store($epoch);
+
+        self::assertSame(range(1, 150), array_column($after->listChanges('campaigns', null, 1000, 60)['data'], 'seq'));
+        self::assertSame(['changes' => 250], $after->restoreNotices()[0]['counts']);
+        $after->recordChange('campaigns', 'update', ['id' => 1], 1);
+        self::assertSame(
+            [...range(1, 150), 401],
+            array_column($after->listChanges('campaigns', null, 1000, 60)['data'], 'seq')
+        );
+    }
+
     public function testConcurrentWriteDuringRestoreCheckIsNotSetAside(): void
     {
         $epoch = new FakeStateEpoch(10);

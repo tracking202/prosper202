@@ -13,6 +13,13 @@ class ServerStateStore implements QuotaStore
     private const int DEFAULT_RETENTION = 5000;
 
     /**
+     * A change is recorded by rewriting the file it goes in, so an entity's
+     * change file holds only its newest: past twice this many, all but this
+     * many move to its older file (olderChangesPath()).
+     */
+    private const int RECENT_CHANGES = 100;
+
+    /**
      * How long a recorded Idempotency-Key stays replayable, and how many may
      * share one shard. Retries happen within seconds or minutes, so a day is
      * generous; the age bound is what keeps a busy caller's shard small,
@@ -774,9 +781,8 @@ class ServerStateStore implements QuotaStore
     }
 
     /**
-     * Changes of one entity, in their order, in one write of its file: every
-     * write decodes and stores the whole feed, up to DEFAULT_RETENTION
-     * records. All of them are written, or on a throw none.
+     * Changes of one entity, in their order, in one write of its file. All of
+     * them are written, or on a throw none.
      *
      * @param list<array{string, array<string, mixed>}> $changes each an operation and its record
      */
@@ -787,8 +793,13 @@ class ServerStateStore implements QuotaStore
         }
         $epoch = $this->noteRestoreSensitiveWrite();
         $path = $this->changesPath($entity);
-        $this->mutateJsonFile($path, ['next_seq' => 1, 'items' => []], static function (array $state) use ($entity, $changes, $actorUserId, $epoch): array {
+        $this->mutateJsonFile($path, ['next_seq' => 1, 'items' => []], function (array $state) use ($entity, $changes, $actorUserId, $epoch): array {
             foreach ($changes as [$operation, $record]) {
+                $json = json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                if ($json === false) {
+                    // Before anything is written: the older file is first.
+                    throw new DatabaseException('Failed to encode state payload');
+                }
                 $seq = (int)($state['next_seq'] ?? 1);
                 $state['next_seq'] = $seq + 1;
 
@@ -799,17 +810,51 @@ class ServerStateStore implements QuotaStore
                     'changed_at' => gmdate('c'),
                     'changed_at_epoch' => time(),
                     'actor_user_id' => $actorUserId,
-                    'natural_key_digest' => sha1(json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: ''),
+                    'natural_key_digest' => sha1($json),
                     'record' => $record,
                 ], $epoch);
             }
 
-            if (count($state['items']) > self::DEFAULT_RETENTION) {
-                $state['items'] = array_slice($state['items'], -self::DEFAULT_RETENTION);
+            if (count($state['items']) > 2 * self::RECENT_CHANGES) {
+                $older = [...$this->olderChanges($entity, $state), ...array_slice($state['items'], 0, -self::RECENT_CHANGES)];
+                $this->writeJsonFileAtomic($this->olderChangesPath($entity), [
+                    'items' => array_slice($older, self::RECENT_CHANGES - self::DEFAULT_RETENTION),
+                ]);
+                $state['items'] = array_slice($state['items'], -self::RECENT_CHANGES);
             }
 
             return $state;
         });
+    }
+
+    /**
+     * The seq an entity's older records are all below: its change file's
+     * first record's, or its next.
+     *
+     * @param array<string, mixed> $state
+     */
+    private static function firstRecentSeq(array $state): int
+    {
+        return (int)($state['items'][0]['seq'] ?? $state['next_seq'] ?? 1);
+    }
+
+    /**
+     * The records moved out of an entity's change file. They are written here
+     * before they leave it, so a write that stopped in between left some in
+     * both: those are the change file's.
+     *
+     * @param array<string, mixed> $state the change file, read first
+     * @return list<array<string, mixed>>
+     */
+    private function olderChanges(string $entity, array $state): array
+    {
+        $before = self::firstRecentSeq($state);
+        $items = $this->readJsonFile($this->olderChangesPath($entity), ['items' => []])['items'] ?? [];
+
+        return array_values(array_filter(
+            is_array($items) ? $items : [],
+            static fn ($item): bool => is_array($item) && (int)($item['seq'] ?? 0) < $before
+        ));
     }
 
     public function listChanges(string $entity, ?string $cursor, int $limit, int $cursorTtl, ?int $updatedSince = null, ?int $deletedSince = null): array
@@ -826,6 +871,9 @@ class ServerStateStore implements QuotaStore
                 throw new DatabaseException('Cursor expired');
             }
             $startSeq = max(1, (int)($decoded['next_seq'] ?? 1));
+        }
+        if ($startSeq < self::firstRecentSeq($state)) {
+            $items = array_slice([...$this->olderChanges($entity, $state), ...$items], -self::DEFAULT_RETENTION);
         }
 
         $filtered = [];
@@ -2333,6 +2381,11 @@ class ServerStateStore implements QuotaStore
     private function changesPath(string $entity): string
     {
         return $this->dir('changes') . '/' . $this->slug($entity) . '.json';
+    }
+
+    private function olderChangesPath(string $entity): string
+    {
+        return $this->dir('changes') . '/' . $this->slug($entity) . '.older.json';
     }
 
     private function jobPath(string $jobId): string
