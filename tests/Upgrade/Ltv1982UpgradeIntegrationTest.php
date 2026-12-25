@@ -47,7 +47,8 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
         $db = self::requireScratch();
         self::version('1.9.81');
         self::q('DROP TABLE 202_revenue_receipts');
-        self::q('ALTER TABLE 202_revenue_events DROP INDEX user_transaction, DROP INDEX user_customer_event');
+        self::q('ALTER TABLE 202_revenue_events DROP INDEX user_transaction, DROP INDEX user_customer_event, DROP INDEX user_currency');
+        self::q('ALTER TABLE 202_subscriptions DROP INDEX user_currency');
         self::q("INSERT INTO 202_revenue_events SET user_id=97082, customer_id=982, event_type='purchase',
             amount=24.50, occurred_at=1, source='api', transaction_id='order-982', created_at=1");
         $id = (int) $db->insert_id;
@@ -59,6 +60,8 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
             $keys = $db->query('SHOW INDEX FROM 202_revenue_events')->fetch_all(MYSQLI_ASSOC);
             self::assertContains('user_transaction', array_column($keys, 'Key_name'));
             self::assertContains('user_customer_event', array_column($keys, 'Key_name'));
+            self::assertContains('user_currency', array_column($keys, 'Key_name'));
+            self::assertSame(2, $db->query("SHOW INDEX FROM 202_subscriptions WHERE Key_name = 'user_currency'")->num_rows);
             self::q("INSERT INTO 202_revenue_receipts SET user_id=97082, batch_hash=REPEAT('b', 64),
                 export_hash=REPEAT('e', 64), receipt='{}', updated_at=1");
 

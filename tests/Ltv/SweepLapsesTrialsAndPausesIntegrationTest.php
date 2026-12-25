@@ -34,7 +34,7 @@ final class SweepLapsesTrialsAndPausesIntegrationTest extends TestCase
     private const GRACE = 3 * self::DAY;
 
     private const TABLES = [
-        '202_customers', '202_subscriptions', '202_revenue_events', '202_ltv_webhooks', '202_ltv_webhook_deliveries',
+        '202_customers', '202_subscriptions', '202_revenue_events', '202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries',
     ];
 
     private static ?\mysqli $db = null;
@@ -385,7 +385,7 @@ final class SweepLapsesTrialsAndPausesIntegrationTest extends TestCase
      */
     private function queued(): array
     {
-        $rows = self::q('SELECT event_name, payload FROM 202_ltv_webhook_deliveries WHERE webhook_id = '
+        $rows = self::q('SELECT event_name, payload FROM 202_outbox WHERE endpoint_id = '
             . $this->hook . ' ORDER BY delivery_id');
         self::assertInstanceOf(\mysqli_result::class, $rows);
         $actions = [];

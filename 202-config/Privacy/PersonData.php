@@ -12,6 +12,7 @@ use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\IpAddressSql;
+use Prosper202\Delivery\Outbox;
 use Prosper202\Http\StoredVisitorIp;
 use Prosper202\Identity\CustomerId;
 use Prosper202\Identity\IdentityGraph;
@@ -538,9 +539,19 @@ final class PersonData
     {
         $in = "('" . implode("','", array_map('intval', $ids)) . "')";
         $at = static fn (string $path): string => "IF(JSON_VALID(payload), JSON_UNQUOTE(JSON_EXTRACT(payload, '$" . $path . '.' . $field . "')), '') IN $in";
-        $stmt = $this->conn->prepareWrite('DELETE FROM 202_ltv_webhook_deliveries WHERE user_id = ? AND (' . $at('.data') . ' OR ' . $at('.data.payload') . ')');
-        $this->conn->bind($stmt, 'i', [$userId]);
-        $this->conn->executeUpdate($stmt);
+        $named = '(' . $at('.data') . ' OR ' . $at('.data.payload') . ')';
+        // The queue of before 1.9.82 first: what the dispatcher moves from it meanwhile is then in the new one.
+        foreach ([
+            'SELECT delivery_id FROM 202_ltv_webhook_deliveries WHERE user_id = ? AND ' . $named
+                => 'DELETE FROM 202_ltv_webhook_deliveries WHERE delivery_id = ? AND user_id = ?',
+            "SELECT delivery_id FROM 202_outbox WHERE user_id = ? AND channel = 'webhook' AND " . $named
+                => 'DELETE FROM 202_outbox WHERE delivery_id = ? AND user_id = ?',
+        ] as $select => $delete) {
+            $stmt = $this->conn->prepareWrite($select);
+            $this->conn->bind($stmt, 'i', [$userId]);
+            $deliveries = array_map('intval', array_column($this->conn->fetchAll($stmt), 'delivery_id'));
+            (new Outbox($this->conn))->eachByKey($delete, $userId, $deliveries);
+        }
     }
 
     /**

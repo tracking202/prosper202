@@ -6,6 +6,7 @@ namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\DataEngine\ShowRows;
 
 /**
  * The revenue of a period that is not in the account's currency, by the
@@ -105,7 +106,9 @@ final class RevenueCurrencies
      * the window among the terms), so a report filtered to some campaigns,
      * sources or anything else it filters by is told of their revenue
      * alone, never of the rest of the account's. The period is the report
-     * rows' click time, as the report's totals count it.
+     * rows' click time, as the report's totals count it. The rows are every
+     * click's own: a report that counts a repeat visit's outcomes on another
+     * click (ShowRows) asks ClickCurrencies::totals().
      *
      * @param list<string> $where
      * @param list<int|string> $binds
@@ -168,7 +171,7 @@ final class RevenueCurrencies
     {
         $stmt = $conn->prepareRead(
             'SELECT cv.carried AS currency, SUM(de.leads) AS conversions, SUM(de.income) AS amount'
-            . ' FROM ' . ClickCurrencies::rowsOf($carried->sql, 'cv')
+            . ' FROM ' . ClickCurrencies::rowsOf($carried->sql, 'cv', ShowRows::plain())
             . ' WHERE de.user_id = ? AND de.leads > 0 AND ' . implode(' AND ', $where) . ' GROUP BY cv.carried'
         );
         $conn->bind($stmt, $carried->types . 'i' . $types, [...$carried->binds, $userId, ...$binds]);

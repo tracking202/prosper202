@@ -52,11 +52,14 @@ final class ExtensionApi
      * was only allowed to propose), are the record of who did what (audit), or
      * export and delete people (privacy), or sign in the install's name (referral),
      * or are what the person's own pages tell them: how far their setup is, a
-     * tracking check, what needs their attention (setup, dashboard).
+     * tracking check, what needs their attention, how each connection is
+     * doing and what went out over all of them (setup, dashboard,
+     * integrations, deliveries).
      * An area in neither list is refused too (ManifestTest).
      */
     public const array REFUSED_AREAS = [
         'users', 'system', 'sync', 'agent-guard', 'staged-changes', 'extensions', 'audit', 'privacy', 'referral', 'setup', 'dashboard',
+        'integrations', 'deliveries',
     ];
 
     /**

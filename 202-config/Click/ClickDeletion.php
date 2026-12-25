@@ -366,6 +366,7 @@ final class ClickDeletion
                 continue;
             }
             $done['clicks_deleted']++;
+            ClickRetention::refreshLeftBehind($this->conn, $one['left']);
             foreach (['conversions', 'goal_outcomes', 'goal_events', 'goal_progress', 'goal_subjects', 'purlink_goal_subjects'] as $k) {
                 $done[$k] += $one[$k];
             }
@@ -381,7 +382,7 @@ final class ClickDeletion
      * One click, under its lock (taken first in the transaction).
      *
      * @param array<string, mixed> $click the lock's row
-     * @return array{conversions: int, goal_outcomes: int, goal_events: int, goal_progress: int, goal_subjects: int, purlink_goal_subjects: int, rows: array<string, int>}
+     * @return array{conversions: int, goal_outcomes: int, goal_events: int, goal_progress: int, goal_subjects: int, purlink_goal_subjects: int, rows: array<string, int>, left: list<int>}
      */
     private function deleteLocked(int $userId, int $clickId, array $click): array
     {
@@ -399,9 +400,7 @@ final class ClickDeletion
         $out = ['conversions' => count($this->conversions->clearClickInTransaction($userId, $clickId, $click, deletingClick: true))]
             + $this->deleteSubjects($userId, $clickId, $subjects);
 
-        $out['rows'] = $this->retention->deleteClicksInTransaction([$clickId], keepingReceipts: true);
-
-        return $out;
+        return $out + $this->retention->deleteClicksInTransaction([$clickId], keepingReceipts: true);
     }
 
     /**

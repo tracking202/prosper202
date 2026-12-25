@@ -65,7 +65,8 @@ the install address plus `approval_path`, with:
 
 No other callback is accepted: not `localhost`, which a hosts file can point
 elsewhere, not a private scheme such as `p202://`, which any app on the
-computer can register, and no web address. A link that gets one of these wrong
+computer can register, and no web address except
+[Tracking202's own](#the-one-web-address). A link that gets one of these wrong
 shows the person what is wrong and sends the browser nowhere.
 
 The names are shown as what the link says, in quotation marks, and the page
@@ -164,6 +165,28 @@ it ends no other API key.
   the key and offer to sign in.
 - `403` naming a scope: the person chose read only. To do more, sign in again;
   a key's access cannot be changed.
+
+## The one web address
+
+In preparation for a Prosper202 app that Tracking202 hosts, an install also
+accepts sign-ins that go to exactly `https://app.tracking202.com/callback`. No
+setting changes that address or adds another; an app of your own listens on a
+loopback address, as above.
+
+Everything on this page holds for it, with these differences:
+
+- The approval page says that access goes to `app.tracking202.com`, and that
+  Tracking202's servers will hold the key.
+- `install` has to be an `https` address. A link with an `http` one is refused:
+  the key would cross the internet in the clear. A sign-in on a loopback
+  address takes either.
+- `device_name` is up to 40 characters. The key is listed as
+  `<app> on <device> via app.tracking202.com`.
+- One server takes the answers of many people, so `state` has to belong to the
+  browser that brings it: compare it with what that browser's own session
+  holds, before the code is used.
+
+A code approved for one address is refused with any other, this one included.
 
 ## Signing out
 

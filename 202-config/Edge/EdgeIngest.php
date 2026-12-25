@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Edge;
 
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Click\RepeatVisitOutcomes;
 use Prosper202\Database\Connection;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\DataEngine\ClickRollupSql;
@@ -31,8 +32,9 @@ use Prosper202\Repository\Mysql\MysqlLookupBatch;
  *
  * A click reaches the install after the moment it was made, so each thing
  * that took a stretch of time to be complete is told: the attribution
- * rollup's built hours, fraud scoring's cursor, the journeys of
- * conversions its visitor made since, and the event ledger.
+ * rollup's built hours, fraud scoring's cursor, the journeys of conversions
+ * its visitor made since, the real click of repeat visits since, and the
+ * event ledger.
  *
  * One batch is stored at a time in a database (a named lock), so the receipts
  * read before a chunk are still what is held when it is written.
@@ -308,6 +310,11 @@ final class EdgeIngest
                 $this->clicks->finishClicks(array_map(static fn (EdgeVisit $v) => $v->record, $visits));
             }
             $this->rollUp($clicks);
+            RepeatVisitOutcomes::storedLate(
+                $this->conn,
+                array_map(static fn (EdgeClick $c): int => $c->id, $clicks),
+                min(array_map(static fn (EdgeClick $c): int => $c->at, $clicks))
+            );
             $this->rebuildJourneys($clicks);
             EventLedger::lookAgainFrom($this->conn, min(array_map(static fn (EdgeClick $c): int => $c->at, $clicks)), time());
             $this->ledger->finish($clicks);
@@ -663,6 +670,7 @@ final class EdgeIngest
                 ClickRollupSql::queueHour($this->conn, $click->id);
                 error_log('Prosper202 edge clicks: the hour of click ' . $click->id . ' is queued for the cron job to roll up');
             }
+            RepeatVisitOutcomes::rolledUp($this->conn, $click->id);
             // The visit may be what names the click's visitor.
             $this->rebuildJourneys([$click]);
             $this->ledger->finish([$click]);

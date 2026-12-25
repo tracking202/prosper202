@@ -516,7 +516,9 @@ A denormalized copy needs both halves: every re-derivation writes every
 column it derives (`ClickRollupSql::refreshedColumns()`,
 `ClickRollupSqlTest`), and every writer of the source queues the copies
 (`RollupRefresh`). When adding a column to a derived table or a writer to
-its source, find the other half. Stale rows heal only when re-rolled.
+its source, find the other half. Stale rows heal only when re-rolled. A
+report narrowed by `show` reads `ShowRows::table()`, where a repeat visit's
+outcomes are on the real click (`ReportRowsAreReadThroughShowRowsTest`).
 
 ### 32. A shortcut that returns early skips the work the old path did after
 When a change makes a function skip code it used to run (an early return, a
@@ -595,6 +597,9 @@ unconfirmed commit is `unconfirmed`, never `retryable` (#13).
   so a sale still committing read as none and its refund took the click
   below 0 (R4CE). The writer applies the cap under the lock (`cap_at_sale`;
   `ClickBankInsIntegrationTest` holds the lock while the refund waits).
+- A mark on derived rows names them from the source rows it holds locked,
+  not from a read of the derived rows, which their worker may be writing
+  (`RollupDirty::conversionCurrencies()`, `AttributionCurrenciesIntegrationTest`).
 - Not seen: statements on the raw handle (`writeConnection()`), reads
   `isPlainRead()` does not recognise, and locks other than a click's.
 

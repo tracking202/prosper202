@@ -77,6 +77,7 @@ final class PrivacyPolicyGuideTest extends TestCase
         '202_attribution_backfill' => null,
         '202_postback_queue' => 'Postbacks answered before they are recorded',
         '202_reclick_backfill' => null,
+        '202_repeat_visit_backfill' => null,
         '202_ipqs_progress' => null,
         '202_identity_merges' => 'links between visits',
         '202_app_installs' => 'App installs',

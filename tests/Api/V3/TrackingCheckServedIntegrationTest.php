@@ -48,7 +48,7 @@ final class TrackingCheckServedIntegrationTest extends TestCase
 
     /** Tables something is sent from. A check adds a row to none. */
     private const OUTGOING = [
-        '202_notification_pending', '202_destination_deliveries', '202_ltv_webhook_deliveries',
+        '202_notification_pending', '202_destination_deliveries', '202_ltv_webhook_deliveries', '202_outbox',
     ];
 
     /** @var resource|null */
@@ -219,6 +219,8 @@ final class TrackingCheckServedIntegrationTest extends TestCase
     {
         self::requireScratch();
         self::q('INSERT INTO 202_postback_auth SET user_id = ' . self::USER . ', auth_mode = ' . self::str($mode) . ', updated_at = ' . time());
+        // Its first read makes the account's token, which /integrations then tells of.
+        self::assertSame(200, self::request('GET', '/conversions/postback-auth', self::$keys['plain'])[0]);
         $reads = $this->reads();
         $outgoing = array_map(self::rowsIn(...), self::OUTGOING);
         $clicks = self::rowsIn('202_clicks', 'user_id = ' . self::USER);

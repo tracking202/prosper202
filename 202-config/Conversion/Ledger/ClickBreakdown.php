@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\Click\LatestVisit;
+use Prosper202\Click\RepeatVisitOutcomes;
 use Prosper202\Database\Connection;
 
 /**
@@ -22,6 +23,9 @@ use Prosper202\Database\Connection;
  * and the click's cached value is compared with it, so a breakdown that
  * does not add up to the figure the reports show says so instead of
  * looking right.
+ *
+ * It also says where the outcomes of a repeat visit count in a real-only
+ * report (RepeatVisitOutcomes), which the click's own value leaves as it is.
  *
  * Read-only: it takes no lock and writes nothing.
  */
@@ -81,6 +85,7 @@ final class ClickBreakdown
         }
         $explained = LedgerExplainer::explain($ledgerRows, $terms['mode']);
         $refs = $this->resolveRefs($stored, $userId);
+        $real = RepeatVisitOutcomes::explain($this->conn, $clickId);
 
         $rows = [];
         $counted = 0;
@@ -131,6 +136,10 @@ final class ClickBreakdown
                 'transaction_id' => $r['transaction_id'] !== null && $r['transaction_id'] !== '' ? (string) $r['transaction_id'] : null,
                 'reverses_conv_id' => $r['reverses_conv_id'] !== null ? (int) $r['reverses_conv_id'] : null,
                 'conv_time' => (int) $r['conv_time'],
+                // In a show=real report: the visitor's real click this row
+                // counts on, and the conversion that replaces it there.
+                'moved_to_click_id' => (int) $r['deleted'] === 1 ? null : $real['moved_to'],
+                'replaced_in_real_by' => $real['replaced'][$convId] ?? null,
             ];
         }
 
@@ -167,6 +176,8 @@ final class ClickBreakdown
                 'matches_click' => $matches,
                 'rows' => count($rows),
                 'counted_rows' => $counted,
+                'outcomes_moved_to' => $real['moved_to'],
+                'outcomes_moved_from' => $real['moved_from'],
             ],
             'rows' => $rows,
         ];

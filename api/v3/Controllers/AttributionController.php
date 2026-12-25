@@ -26,6 +26,7 @@ use Prosper202\Attribution\TouchSource;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookRefused;
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\DeliveryLog;
 use Prosper202\Webhooks\StandardWebhook;
 
 /**
@@ -311,6 +312,11 @@ class AttributionController
      */
     public function breakdown(array $params): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->breakdownNow($params));
+    }
+
+    private function breakdownNow(array $params): array
+    {
         self::rejectUnknown($params, ['group_by', 'model_id', 'compare_model_id', 'time_from', 'time_to', 'period', 'limit', 'offset', 'cohort', 'keys', 'ppc_network_id', 'ppc_account_id']);
         $groupBy = (string) ($params['group_by'] ?? 'campaign');
         if (!in_array($groupBy, AttributionReports::dimensions(), true)) {
@@ -416,6 +422,11 @@ class AttributionController
      */
     public function journeyMetrics(array $params): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->journeyMetricsNow($params));
+    }
+
+    private function journeyMetricsNow(array $params): array
+    {
         self::rejectUnknown($params, ['time_from', 'time_to', 'period']);
         [$from, $to] = $this->range($params);
 
@@ -494,6 +505,21 @@ class AttributionController
     }
 
     /**
+     * The report page's two answers, breakdown() and journeyMetrics() over
+     * the same time, read at one moment.
+     *
+     * @param array<string, string> $params breakdown()'s
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>}
+     */
+    public function reportWithJourneys(array $params): array
+    {
+        return $this->conn->atOneMoment(fn (): array => [
+            $this->breakdownNow($params),
+            $this->journeyMetricsNow(array_intersect_key($params, ['time_from' => 1, 'time_to' => 1, 'period' => 1])),
+        ]);
+    }
+
+    /**
      * GET /attribution/conversions/{id}/journey
      */
     public function journey(int $convId): array
@@ -531,6 +557,10 @@ class AttributionController
 
     // --- Exports ---
 
+    /** The fields of a file's delivery an export carries, of the delivery log's. */
+    private const DELIVERY_FIELDS = ['delivery_id', 'status', 'attempts', 'max_attempts', 'next_attempt_at', 'last_status_code', 'reason',
+        'first_failed_at', 'settled_at', 'can_replay', 'replay_note'];
+
     /** How far ahead an export may be scheduled. */
     public const MAX_SCHEDULE_AHEAD = 366 * 86400;
 
@@ -549,7 +579,7 @@ class AttributionController
             throw new ValidationException('limit too large', ['limit' => 'At most 200']);
         }
 
-        return ['data' => array_map([self::class, 'presentExport'], (new ExportStore($this->conn))->rows($this->userId, $status, $limit))];
+        return ['data' => $this->presentExports((new ExportStore($this->conn))->rows($this->userId, $status, $limit))];
     }
 
     /**
@@ -557,7 +587,7 @@ class AttributionController
      */
     public function getExport(int $id): array
     {
-        return ['data' => self::presentExport($this->requireExportRow($id))];
+        return ['data' => $this->presentExports([$this->requireExportRow($id)])[0]];
     }
 
     /**
@@ -666,7 +696,7 @@ class AttributionController
         }
         if ($body === null) {
             throw new ConflictException(
-                'The file for export ' . $id . ' is no longer on disk; retry the export to write it again.',
+                'The file for export ' . $id . ' is no longer on disk; make the export again.',
                 ['export_id' => $id]
             );
         }
@@ -679,16 +709,27 @@ class AttributionController
     }
 
     /**
-     * POST /attribution/exports/{id}/retry — a failed export, queued again.
+     * POST /attribution/exports/{id}/retry — a failed export, queued again; or
+     * the file of one whose webhook did not take it, sent again as it is.
      */
     public function retryExport(int $id): array
     {
         $row = $this->requireExportRow($id);
-        if (!(new ExportStore($this->conn))->retry($this->userId, $id)) {
+        if ((new ExportStore($this->conn))->retry($this->userId, $id)) {
+            return $this->getExport($id);
+        }
+        $log = new DeliveryLog($this->db);
+        $delivery = $log->ofExports($this->userId, [$id])[$id] ?? null;
+        if (($delivery['status'] ?? null) !== 'failed') {
             throw new ConflictException(
-                'Only a failed export can be retried; export ' . $id . ' is ' . $row['status'] . '.',
+                'Only a failed export, or one whose webhook did not take its file, can be retried; export ' . $id . ' is ' . $row['status']
+                    . ($delivery === null ? '' : ' and its delivery ' . $delivery['status']) . '.',
                 ['export_id' => $id, 'status' => $row['status']]
             );
+        }
+        $why = $log->replay($this->userId, $delivery, time());
+        if ($why !== null) {
+            throw new ConflictException('Export ' . $id . ' was not sent again: ' . $why . '.', ['export_id' => $id, 'status' => $row['status']]);
         }
 
         return $this->getExport($id);
@@ -703,7 +744,7 @@ class AttributionController
             'action' => 'delete',
             'resource' => 'attribution-exports',
             'mode' => 'hard',
-            'record' => self::presentExport($row),
+            'record' => $this->presentExports([$row])[0],
             'refused' => $row['status'] === 'running' ? 'The export is running; delete it once it has finished.' : null,
             'cascade' => [
                 ['resource' => 'export-files', 'count' => $row['file_path'] !== null ? 1 : 0],
@@ -738,12 +779,28 @@ class AttributionController
     }
 
     /**
+     * Exports as the API answers them, each with what became of its file's
+     * delivery (null: no webhook, no file yet, or delivered before 1.9.82).
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private function presentExports(array $rows): array
+    {
+        $deliveries = (new DeliveryLog($this->db))->ofExports($this->userId, array_map(static fn (array $row): int => (int) $row['export_id'], $rows));
+
+        return array_map(static fn (array $row): array => self::presentExport($row, $deliveries[(int) $row['export_id']] ?? null), $rows);
+    }
+
+    /**
      * @param array<string, mixed> $row
+     * @param array<string, mixed>|null $delivery DeliveryLog's row
      * @return array<string, mixed>
      */
-    public static function presentExport(array $row): array
+    public static function presentExport(array $row, ?array $delivery = null): array
     {
         $hasFile = $row['file_path'] !== null && $row['file_path'] !== '';
+        $answered = $delivery === null ? $row['webhook_status_code'] : $delivery['last_status_code'];
 
         return [
             'export_id' => (int) $row['export_id'],
@@ -758,7 +815,8 @@ class AttributionController
             'download_path' => $hasFile ? '/attribution/exports/' . (int) $row['export_id'] . '/download' : null,
             'webhook_url' => $row['webhook_url'],
             'webhook_signed' => $row['webhook_url'] !== null && (string) $row['webhook_secret'] !== '',
-            'webhook_status_code' => $row['webhook_status_code'] !== null ? (int) $row['webhook_status_code'] : null,
+            'webhook_status_code' => $answered !== null ? (int) $answered : null,
+            'webhook_delivery' => $delivery === null ? null : array_intersect_key($delivery, array_flip(self::DELIVERY_FIELDS)),
             'attempts' => (int) $row['attempts'],
             'last_error' => $row['last_error'],
             'run_at' => (int) $row['queued_at'],

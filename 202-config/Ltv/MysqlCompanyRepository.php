@@ -361,6 +361,13 @@ final class MysqlCompanyRepository
      */
     public function listWithRollups(int $userId, int $limit = 50, int $offset = 0): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->listWithRollupsNow($userId, $limit, $offset));
+    }
+
+    /** @return array{rows: list<array<string, mixed>>, total: int} listWithRollups()'s answer */
+    private function listWithRollupsNow(int $userId, int $limit, int $offset): array
+    {
+        $cur = LtvCurrencies::of($this->conn, $userId);
         $stmt = $this->conn->prepareRead(
             'SELECT co.company_id, co.name, co.domain, co.created_at,
                     COUNT(cu.customer_id) AS contacts,
@@ -369,7 +376,7 @@ final class MysqlCompanyRepository
                     COALESCE(SUM(cu.mrr), 0) AS mrr,
                     COALESCE(MAX(cu.last_activity_time), 0) AS last_activity_time
              FROM 202_companies co
-             LEFT JOIN 202_customers cu ON cu.company_id = co.company_id
+             LEFT JOIN ' . $cur->customers('cu') . ' ON cu.company_id = co.company_id
                 AND cu.user_id = co.user_id AND cu.merged_into_customer_id IS NULL
              WHERE co.user_id = ?
              GROUP BY co.company_id, co.name, co.domain, co.created_at
@@ -377,10 +384,17 @@ final class MysqlCompanyRepository
              LIMIT ? OFFSET ?'
         );
         $this->conn->bind($stmt, 'iii', [$userId, max(1, $limit), max(0, $offset)]);
-        $rows = array_map(static fn (array $row): array => LtvNumbers::integers(
+        $others = $cur->byKey(
+            'c.company_id',
+            '202_customers c',
+            'WHERE c.user_id = ? AND c.company_id IS NOT NULL AND c.merged_into_customer_id IS NULL',
+            'i',
+            [$userId]
+        );
+        $rows = array_map(static fn (array $row): array => $cur->stated(LtvNumbers::integers(
             LtvNumbers::decimals($row, ['total_revenue', 'mrr']),
             ['contacts', 'order_count', 'last_activity_time']
-        ), $this->conn->fetchAll($stmt));
+        ), $others[(string) $row['company_id']] ?? []), $this->conn->fetchAll($stmt));
 
         $countStmt = $this->conn->prepareRead(
             'SELECT COUNT(*) AS total FROM 202_companies WHERE user_id = ?'

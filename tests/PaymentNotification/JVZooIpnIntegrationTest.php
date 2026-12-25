@@ -9,6 +9,7 @@ use Prosper202\Click\ClickRecord;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Database\PrereleaseRepair;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\JVZoo\JVZooAdapter;
 use Prosper202\PaymentNotification\JVZoo\JVZooKey;
@@ -936,12 +937,27 @@ final class JVZooIpnIntegrationTest extends TestCase
             $outcome->message
         );
         self::assertSame([], self::conversions());
+        // Stamped by an earlier build of this version, then finished by this one.
         self::q('ALTER TABLE 202_users_pref CHANGE jvzoo_ipn_secret_key jvzoo_key_gone varchar(250) DEFAULT NULL');
+        self::q('DELETE FROM 202_schema_repairs');
+        self::q('DELETE FROM 202_version');
+        self::q('INSERT INTO 202_version SET version = ' . self::str(PROSPER202_VERSION));
+        try {
+            $unfinished = $this->post(self::fields(), self::KEY);
+        } finally {
+            PrereleaseRepair::record(self::requireScratch());
+        }
         try {
             $outcome = $this->post(self::fields(), self::KEY);
         } finally {
             self::q('ALTER TABLE 202_users_pref CHANGE jvzoo_key_gone jvzoo_ipn_secret_key varchar(250) DEFAULT NULL');
+            self::q('DELETE FROM 202_version');
+            foreach ($versions as $version) {
+                self::q('INSERT INTO 202_version SET version = ' . self::str((string) $version));
+            }
         }
+        self::assertOutcome(OutcomeKind::UPGRADE_PENDING, 503, $unfinished);
+        self::assertStringStartsWith('Nothing was recorded: the database needs an upgrade: an earlier build of version ', $unfinished->message);
         self::assertOutcome(OutcomeKind::FAILED, 500, $outcome);
     }
 }

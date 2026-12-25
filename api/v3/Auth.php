@@ -278,6 +278,8 @@ final readonly class Auth
         'goals',
         'events',
         'destinations',
+        'deliveries',
+        'integrations',
         'ad-connections',
         'maxx',
         'learning',

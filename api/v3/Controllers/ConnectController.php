@@ -16,7 +16,7 @@ use Api\V3\Support\ServerStateStore;
  * connection approval for the connection's key (Api\V3\Support\AiConnect).
  * Answered before authentication: the code and its verifier are the
  * credential. POST /connect/app/token, the same for an app a person signed in
- * on their own computer (Api\V3\Support\AppSignIn). And POST
+ * (Api\V3\Support\AppSignIn). And POST
  * /connect/licence-proof, which a connection's own key authenticates
  * (Api\V3\Support\LicenceProof).
  */

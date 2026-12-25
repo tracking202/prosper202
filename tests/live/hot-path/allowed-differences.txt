@@ -51,3 +51,22 @@ pb.php 202_inbound_log.reason -- as gpb.php's
 (at the end) 202_edge_config -- a new table: the version of the configuration an edge redirects from
 (at the end) 202_edge_config_changes -- a new table: that something an edge redirects from was changed since
 (at the end) 202_schema_repairs -- 202_edge_config and 202_edge_config_changes are table definitions of this version, so they change its revision
+* 202_repeat_visit_outcomes row -- a sale on a repeat visit: the click its outcomes count on in the real-only reports
+* 202_repeat_visit_outcomes (removed) row -- the same row before another sale on the visit
+* 202_repeat_visit_superseded row -- a ledger row the repeat visit's order replaces there
+* 202_repeat_visit_superseded (removed) row -- as above, once it no longer does
+lp.php 202_dirty_hours row -- an exit from a repeat visit with a sale: the hour the cron job works its outcomes out again for
+lpc.php 202_dirty_hours row -- as lp.php's
+off.php 202_dirty_hours row -- as lp.php's
+offrtr.php 202_dirty_hours row -- as lp.php's
+pci.php 202_dirty_hours row -- as lp.php's
+(at the end) 202_dirty_hours -- as lp.php's
+(at the end) 202_repeat_visit_outcomes -- a new table: the click a repeat visit's outcomes count on in the real-only reports
+(at the end) 202_repeat_visit_superseded -- a new table: the ledger rows a repeat visit's order replaces there
+(at the end) 202_repeat_visit_backfill -- a new table: the cron job's walk over the repeat visits already recorded
+(at the end) 202_schema_repairs -- the revision changes again with the three repeat visit tables
+(at the end) 202_schema_repairs -- the attribution rollup's currency columns are in this version's table definitions, and the step that puts the currency in its key is one the revision names
+(at the end) 202_schema_repairs -- 202_revenue_events and 202_subscriptions gained an index by currency, which is part of the revision
+(at the end) 202_outbox -- a new table: the deliveries owed to webhooks, and what became of them
+(at the end) 202_delivery_receivers -- a new table: how the receivers of queued deliveries have answered lately
+(at the end) 202_schema_repairs -- 202_outbox, 202_delivery_receivers and the indexes the older queues are read by are table definitions of this version, and numbering the first is a step the revision names

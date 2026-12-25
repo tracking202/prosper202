@@ -50,6 +50,7 @@ record links only to the caller's own records
 | Inbound Log | `GET /conversions/inbound-log` (`search`), `POST /conversions/inbound-log/{id}/record` | `p202 conversion inbound-log --search`, `p202 conversion inbound-log record <inbound_id>` | ✅ |
 | Inbound Log: postbacks waiting or failed | `GET /conversions/postback-queue`, `POST /conversions/postback-queue/retry` | `p202 conversion postback-queue`, `p202 conversion postback-queue retry` | ✅ |
 | Inbound Log: accepted by your edge, not recorded here | `GET /conversions/undelivered` | `p202 conversion inbound-log --undelivered` | ✅ |
+| Outbound Log | `GET /deliveries` (`channel`, `status`, `endpoint_id`), `POST /deliveries/{channel}/{id}/replay` | `p202 delivery list`, `p202 delivery replay <channel> <delivery_id>` | ✅ |
 | Inbound Log: Shopify refunds not recorded | `GET /conversions/shopify-refunds`, `POST /conversions/shopify-refunds/{id}/record`, `POST /conversions/shopify-refunds/{id}/close` | `p202 conversion shopify-refunds list`, `record`, `close` | ✅ |
 | Offline Conversions: the download | `GET /conversions/offline-export`, `GET /conversions/offline-export/summary` | `p202 conversion offline-export` (`--summary`) | ◐ the conversion names and the fetch URLs are set on the page only: a URL's key is shown once, there |
 
@@ -134,6 +135,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Settings: AutoCron | `/system/autocron` | `p202 system autocron show/enable/disable` | ✅ |
 | Settings: "update available" | — | — | — hosted service |
 | 3rd Party API Integrations: JVZoo's affiliate server-to-server postback URL | `GET /conversions/postback-code?amount={affiliate_amount}&subid={tid}` | `p202 conversion postback-url --amount '{affiliate_amount}' --subid '{tid}'` | ◐ add `&txid={transaction_id}&status={transaction_type}` to it by hand; the page's URL has them |
+| 3rd Party API Integrations: Your connections, and each connection's own page (Integration Status for a role without this page) | `GET /integrations`, `GET /integrations/{key}`, `POST /integrations/{key}/test` | `p202 integration list`, `get <key>`, `test <key>` | ✅ |
 | 3rd Party API Integrations: each integration's secret | `/users/{id}/preferences` | `p202 user prefs update` | ✅ |
 | 3rd Party API Integrations: the URLs to paste into each network | `/system/integrations` | `p202 system integrations` | ✅ |
 | 3rd Party API Integrations: record the notifications held for their currency | `/system/integrations/record-held` | `p202 system integrations record-held <integration>` | ✅ |

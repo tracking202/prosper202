@@ -418,6 +418,7 @@ type starterCheck struct {
 	partial    bool    // only the first rows could be read (a server without offset paging)
 	payout     float64 // --payout: values each attributed conversion at this instead of its recorded revenue
 	salesModel string  // the Last touch model whose credits (compare_attributed_conversions) count each row's sales
+	unread     int     // rows whose first-touch ROI is not known, their credited revenue being in two currencies
 }
 
 // salesNote is printed when --payout could only value each converted click as one sale.
@@ -451,7 +452,7 @@ func activeModelOfType(c *api.Client, modelType string) (id, name, pending strin
 
 // firstTouchROI is a row's ROI under the first-touch model, in percent: the server's (recorded revenue against cost),
 // or with --payout, attributed conversions × payout against cost, so it values a sale as the classic rows do. ok is
-// false when the row had no cost in the range (the server sends roi null).
+// false when the server sends roi null: the row had no cost in the range, or its revenue is in two currencies.
 func (c *starterCheck) firstTouchROI(a map[string]interface{}) (roi float64, ok bool) {
 	if c.payout > 0 {
 		cost := toFloat(a["cost"])
@@ -464,6 +465,52 @@ func (c *starterCheck) firstTouchROI(a map[string]interface{}) (roi float64, ok 
 		return 0, false
 	}
 	return toFloat(a["roi"]), true
+}
+
+// roiInTwoCurrencies says whether the row's first-touch ROI is null because part of the revenue credited to it is in
+// another currency, which is no answer to whether it pays; null without cost is not that. --payout needs no revenue.
+func (c *starterCheck) roiInTwoCurrencies(a map[string]interface{}) bool {
+	if c.model == "" || c.payout > 0 || a["roi"] != nil {
+		return false
+	}
+	others, _ := a["other_currencies"].([]interface{})
+	for _, o := range others {
+		if other, ok := o.(map[string]interface{}); ok && toFloat(other["attributed_revenue"]) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ownCurrencyROI is the ROI, in percent, of a row's first-touch revenue in the account's own currency alone, for a row
+// whose ROI is null because other revenue credited to it is in another currency (roiInTwoCurrencies). None of that is
+// lost money, so the true ROI is at least this: a row that covers its cost here covers it whatever the rest is worth.
+// ok is false when it does not cover it, or when an amount in another currency is negative, and then nothing is known.
+func (c *starterCheck) ownCurrencyROI(a map[string]interface{}) (roi float64, ok bool) {
+	cost, revenue := toFloat(a["cost"]), toFloat(a["attributed_revenue"])
+	if !c.roiInTwoCurrencies(a) || cost <= 0 || revenue < cost {
+		return 0, false
+	}
+	others, _ := a["other_currencies"].([]interface{})
+	for _, o := range others {
+		if other, isRow := o.(map[string]interface{}); !isRow || toFloat(other["attributed_revenue"]) < 0 {
+			return 0, false
+		}
+	}
+	return round((revenue-cost)/cost*100, 2), true
+}
+
+// inOwnCurrency is how a row names ownCurrencyROI.
+func (c *starterCheck) inOwnCurrency(a map[string]interface{}, roi float64) string {
+	return fmt.Sprintf("%s ROI at least %+.1f%%, from its revenue in %v alone; it was credited more in another currency", c.model, roi, a["currency"])
+}
+
+// markUnchecked is what a row says when its ROI could not be read from revenue in two currencies.
+func (c *starterCheck) markUnchecked(row map[string]interface{}) {
+	c.unread++
+	row["attribution_checked"] = false
+	row["reason"] = fmt.Sprintf("%s (attribution not checked: part of the revenue %s credits it with is in another currency, so its ROI is not known)",
+		row["reason"], c.model)
 }
 
 // filterDimension is the breakdown each report filter (reportFilterFlags) narrows to, "" for none. The attribution report
@@ -787,6 +834,11 @@ func applyStarterCheck(row map[string]interface{}, check *starterCheck) {
 			why = append(why, fmt.Sprintf("%s ROI %+.1f%%", check.model, roi))
 		}
 	}
+	atLeast, paysInOwn := check.ownCurrencyROI(a)
+	if paysInOwn {
+		row["first_touch_roi_at_least"] = atLeast
+		why = append(why, check.inOwnCurrency(a, atLeast))
+	}
 	if check.minAssists > 0 && assists >= check.minAssists {
 		why = append(why, fmt.Sprintf("%d assists", assists))
 	}
@@ -794,6 +846,9 @@ func applyStarterCheck(row map[string]interface{}, check *starterCheck) {
 		row["bucket"] = "TEST"
 		row["reason"] = fmt.Sprintf("%s, but starts sales (%s). Test a cut on part of the traffic before making it",
 			row["reason"], strings.Join(why, ", "))
+	}
+	if !paysInOwn && check.roiInTwoCurrencies(a) {
+		check.markUnchecked(row)
 	}
 }
 
@@ -848,6 +903,12 @@ func applyCloserCheck(row map[string]interface{}, check *starterCheck) {
 	row["assisted_conversions"] = int64(toFloat(a["assisted_conversions"]))
 	roi, ok := check.firstTouchROI(a)
 	if !ok {
+		if atLeast, paysInOwn := check.ownCurrencyROI(a); paysInOwn {
+			row["first_touch_roi_at_least"] = atLeast
+			row["reason"] = fmt.Sprintf("%s (%s)", row["reason"], check.inOwnCurrency(a, atLeast))
+		} else if check.roiInTwoCurrencies(a) {
+			check.markUnchecked(row)
+		}
 		return
 	}
 	row["first_touch_roi"] = roi
@@ -1023,6 +1084,10 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 					} else {
 						applyStarterCheck(t.row, check)
 					}
+				}
+				if check != nil && check.unread > 0 {
+					notes = append(notes, fmt.Sprintf("%d row(s) could not be checked on first-touch ROI: part of the revenue credited to them is in "+
+						"another currency and nothing converts it (`p202 attribution breakdown --model <id>` lists it; --payout values each conversion instead)", check.unread))
 				}
 				if payoutFlag > 0 && (check == nil || check.salesModel == "") && !hasPrefix(notes, salesNote) {
 					notes = append(notes, salesNote)
@@ -1226,7 +1291,9 @@ func init() {
 		"A filter other than the breakdown itself (an entity id, --keyword, --show, --ip, ...) turns the check off: the\n" +
 		"attribution report is account-wide.\n" +
 		"On a server that can't page the attribution report, rows past the first page are marked attribution_checked:\n" +
-		"false. --no-attribution-check turns it off.\n\n" +
+		"false. So are rows whose credited revenue is not all in one money (dollars and euros, say): nothing converts it,\n" +
+		"so the first-touch ROI is not known (--payout judges them) unless the revenue in the account's own money\n" +
+		"covers the cost by itself, which the row then says (first_touch_roi_at_least). --no-attribution-check turns it off.\n\n" +
 		"total_clicks, total_leads, total_cost, total_net and avg_cpc are the breakdown's, as `report breakdown` shows them;\n" +
 		"payout_net (sales × payout − total_cost, with --payout) is the command's own.\n\n" +
 		"Each row also says how sure the waste model is that it loses money (sure_over_target, a whole percent to 99, and\n" +

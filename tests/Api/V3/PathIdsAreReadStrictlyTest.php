@@ -35,6 +35,8 @@ final class PathIdsAreReadStrictlyTest extends TestCase
         ['#^/ltv/subscriptions/\{ref\}/events$#', 'ref', "the caller's own external subscription id"],
         ['#^/apps/\{id\}/installs/\{uuid\}$#', 'uuid', "an Android install's uuid"],
         ['#^/users/\{id\}/api-keys/\{keyId\}$#', 'keyId', 'an API key is a string'],
+        ['#^/deliveries/\{channel\}/\{id\}/replay$#', 'channel', 'a delivery channel, checked by DeliveriesController::replay() against DeliveryLog::CHANNELS'],
+        ['#^/integrations/\{key\}(/|$)#', 'key', "a connection's key (webhook-3), read by Connections::parse(); anything else is a 404"],
         ['#^/ad-connections/\{id\}/(campaigns|ad-groups|ads)/\{objectId\}(/|$)#', 'objectId', "an ad platform's own id (cmpn_…), checked by OpenAiAdsCampaigns::objectId() before it reaches a request"],
         ['#^/maxx/sites/\{siteKey\}(/|$)#', 'siteKey', "a Maxx site's own key (p202_…), checked against MaxxController::SITE_KEY before it reaches a request"],
         ['#^/reports/skills/\{id\}$#', 'id', "a skill's name (ad-account-audit), looked up in SkillBundle's own list; anything else is a 404"],

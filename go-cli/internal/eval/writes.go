@@ -16,13 +16,13 @@ var readVerbs = strings.Fields(`
 	fatigue forecast geo get get-default get-url groups hash-match health history hour-by-day inbound-log
 	info insights integrations journey journeys key late-sales ledger link list list-profiles live log
 	login-log losers match-methods metrics missing mrr notifications offline-export optimize outcomes overview pacing
-	payback pixel postback-queue postback-url predict preview price-test products progress queue readiness receipt receipts refused-sales release-notes report requests
+	partitions payback pixel postback-queue postback-url predict preview price-test products progress queue readiness receipt receipts refusals refused-sales release-notes report requests
 	resolve results runs schema search seen settings show sources spend split-test stats status subscriptions suggest summary templates
 	test test-plan timeseries token tools trace uploads validate verify version versions waste weekpart
 	whoami winners`)
 
 // writesAll are the commands that change something under a reading word.
-var writesAll = []string{"ad-connection check", "destination test", "extension settings", "setup check", "user identity-key get"}
+var writesAll = []string{"ad-connection check", "destination test", "extension settings", "integration test", "setup check", "user identity-key get"}
 
 // writing are the flags with which a command that only reads changes something.
 var writing = []string{"apply", "save", "learn", "will-run"}

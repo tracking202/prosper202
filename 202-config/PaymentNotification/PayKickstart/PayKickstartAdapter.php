@@ -242,6 +242,21 @@ final class PayKickstartAdapter implements ProviderAdapter, FingerprintsNotifica
         ];
     }
 
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest
+    {
+        $fields = [
+            'event' => 'sales',
+            'mode' => 'live',
+            'transaction_id' => 'P202TEST' . $now,
+            'amount' => '1.00',
+            'custom_subid' => (string) $clickId,
+            'transaction_time' => (string) $now,
+        ];
+        $fields['hash'] = PayKickstartSignature::sign(PayKickstartSignature::message($fields), $secret);
+
+        return new InboundRequest('POST', 'application/x-www-form-urlencoded', $fields);
+    }
+
     /**
      * What one refund is: the sale it names and when it happened. The IPN
      * documents no field that changes from one delivery to the next (no

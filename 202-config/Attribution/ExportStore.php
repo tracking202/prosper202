@@ -5,20 +5,24 @@ declare(strict_types=1);
 namespace Prosper202\Attribution;
 
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\Outbox;
 
 /**
  * Rows of 202_attribution_exports: one export job each.
  *
  * Lifecycle: `pending` (queued_at says from when it may run: now for an
  * on-demand export, later for a scheduled one) → `running` (claimed by one
- * runner, attempts counted) → `completed`, or back to `pending` with a
- * later queued_at for a retryable webhook failure, or `failed` with the
- * reason in last_error. Claiming is a conditional UPDATE, so two runners
- * cannot both take a job.
+ * runner, attempts counted) → `completed` once its file is written, or
+ * `failed` with the reason in last_error. Claiming is a conditional UPDATE,
+ * so two runners cannot both take a job. What became of the file's delivery
+ * to its webhook is the delivery queue's (ExportDeliveries), not the job's.
  */
 final class ExportStore
 {
     public const STATUSES = ['pending', 'running', 'completed', 'failed'];
+
+    /** last_error of a job whose every run stopped without ending it. */
+    public const STOPPED = 'The run that took this export stopped before finishing, too many times.';
 
     private const COLUMNS = 'export_id, user_id, model_id, compare_model_id, group_by, range_start, range_end, status,
         file_path, rows_exported, webhook_url, webhook_secret, webhook_status_code, attempts, last_error,
@@ -80,11 +84,17 @@ final class ExportStore
         return $this->conn->fetchAll($stmt);
     }
 
-    /** @return list<int> jobs whose time has come, oldest first */
-    public function due(int $now, int $limit): array
+    /**
+     * Jobs whose time has come, oldest first.
+     *
+     * @param bool $withWebhook false leaves out those whose file is to be delivered
+     * @return list<int>
+     */
+    public function due(int $now, int $limit, bool $withWebhook = true): array
     {
         $stmt = $this->conn->prepareWrite(
-            "SELECT export_id FROM 202_attribution_exports WHERE status = 'pending' AND queued_at <= ? ORDER BY queued_at, export_id LIMIT ?"
+            "SELECT export_id FROM 202_attribution_exports WHERE status = 'pending' AND queued_at <= ?"
+            . ($withWebhook ? '' : " AND (webhook_url IS NULL OR webhook_url = '')") . ' ORDER BY queued_at, export_id LIMIT ?'
         );
         $this->conn->bind($stmt, 'ii', [$now, $limit]);
 
@@ -105,7 +115,9 @@ final class ExportStore
 
     /**
      * Jobs left `running` by a runner that died: back to pending while they
-     * have attempts left, failed after that. Returns how many were touched.
+     * have attempts left, failed after that; one whose file is written is
+     * then sent (ExportDeliveries::takeFailedJobs()). Returns how many were
+     * touched.
      */
     public function reclaimStale(int $now, int $staleAfter, int $maxAttempts): int
     {
@@ -113,11 +125,11 @@ final class ExportStore
         $stmt = $this->conn->prepareWrite(
             "UPDATE 202_attribution_exports
              SET status = IF(attempts >= ?, 'failed', 'pending'),
-                 last_error = IF(attempts >= ?, 'The run that took this export stopped before finishing, too many times.', 'The run that took this export stopped before finishing; it will be tried again.'),
+                 last_error = IF(attempts >= ?, ?, 'The run that took this export stopped before finishing; it will be tried again.'),
                  queued_at = ?, updated_at = ?
              WHERE status = 'running' AND started_at < ?"
         );
-        $this->conn->bind($stmt, 'iiiii', [$maxAttempts, $maxAttempts, $now, $now, $cutoff]);
+        $this->conn->bind($stmt, 'iisiii', [$maxAttempts, $maxAttempts, self::STOPPED, $now, $now, $cutoff]);
 
         return $this->conn->executeUpdate($stmt);
     }
@@ -140,41 +152,60 @@ final class ExportStore
      * model, matches no row. Each says whether it landed, so the runner can
      * tell "done" from "no longer mine" instead of reporting both as done.
      */
-    public function complete(int $exportId, ?int $webhookStatus, int $now): bool
+    public function complete(int $exportId, int $now): bool
     {
         $stmt = $this->conn->prepareWrite(
-            "UPDATE 202_attribution_exports SET status = 'completed', webhook_status_code = ?, last_error = NULL, completed_at = ?, updated_at = ?
+            "UPDATE 202_attribution_exports SET status = 'completed', webhook_status_code = NULL, last_error = NULL, completed_at = ?, updated_at = ?
              WHERE export_id = ? AND status = 'running'"
         );
-        $this->conn->bind($stmt, 'iiii', [$webhookStatus, $now, $now, $exportId]);
+        $this->conn->bind($stmt, 'iii', [$now, $now, $exportId]);
 
         return $this->conn->executeUpdate($stmt) === 1;
     }
 
-    /** Back to pending, to be tried again from $retryAt. */
-    public function deferRetry(int $exportId, string $error, ?int $webhookStatus, int $retryAt, int $now): bool
+    public function fail(int $exportId, string $error, int $now): bool
     {
         $stmt = $this->conn->prepareWrite(
-            "UPDATE 202_attribution_exports SET status = 'pending', last_error = ?, webhook_status_code = ?, queued_at = ?, updated_at = ?
+            "UPDATE 202_attribution_exports SET status = 'failed', last_error = ?, completed_at = ?, updated_at = ?
              WHERE export_id = ? AND status = 'running'"
         );
-        $this->conn->bind($stmt, 'siiii', [mb_substr($error, 0, 2000), $webhookStatus, $retryAt, $now, $exportId]);
+        $this->conn->bind($stmt, 'siii', [mb_substr($error, 0, 2000), $now, $now, $exportId]);
 
         return $this->conn->executeUpdate($stmt) === 1;
     }
 
-    public function fail(int $exportId, string $error, ?int $webhookStatus, int $now): bool
+    /**
+     * Failed jobs whose file is written and whose webhook did not take it:
+     * how a delivery failed before 1.9.82.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function failedWithFile(int $limit): array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT ' . self::COLUMNS . " FROM 202_attribution_exports
+            WHERE status = 'failed' AND file_path IS NOT NULL AND webhook_url <> '' AND webhook_secret <> '' ORDER BY export_id LIMIT ?");
+        $this->conn->bind($stmt, 'i', [$limit]);
+
+        return $this->conn->fetchAll($stmt);
+    }
+
+    /** Complete one of failedWithFile(), whose delivery is kept apart from now on; false when it changed since. */
+    public function completeUndelivered(int $exportId, int $userId): bool
     {
         $stmt = $this->conn->prepareWrite(
-            "UPDATE 202_attribution_exports SET status = 'failed', last_error = ?, webhook_status_code = ?, completed_at = ?, updated_at = ?
-             WHERE export_id = ? AND status = 'running'"
+            "UPDATE 202_attribution_exports SET status = 'completed', last_error = NULL
+             WHERE export_id = ? AND user_id = ? AND status = 'failed' AND file_path IS NOT NULL"
         );
-        $this->conn->bind($stmt, 'siiii', [mb_substr($error, 0, 2000), $webhookStatus, $now, $now, $exportId]);
+        $this->conn->bind($stmt, 'ii', [$exportId, $userId]);
 
         return $this->conn->executeUpdate($stmt) === 1;
     }
 
-    /** A failed job, queued again from now with its attempts reset. False when it is not failed. */
+    /**
+     * A failed job, queued again from now with its attempts reset. False when
+     * it is not failed: a file its webhook did not take is sent again by
+     * DeliveryLog::replay(), which runs no export.
+     */
     public function retry(int $userId, int $exportId): bool
     {
         $now = time();
@@ -188,13 +219,47 @@ final class ExportStore
         return $this->conn->executeUpdate($stmt) === 1;
     }
 
-    /** Delete a job that is not running; false when it is running or gone. */
+    /** Delete a job that is not running, with its file's delivery; false when it is running or gone. */
     public function delete(int $userId, int $exportId): bool
     {
-        $stmt = $this->conn->prepareWrite("DELETE FROM 202_attribution_exports WHERE user_id = ? AND export_id = ? AND status <> 'running'");
-        $this->conn->bind($stmt, 'ii', [$userId, $exportId]);
+        return $this->conn->transaction(function () use ($userId, $exportId): bool {
+            $stmt = $this->conn->prepareWrite("DELETE FROM 202_attribution_exports WHERE user_id = ? AND export_id = ? AND status <> 'running'");
+            $this->conn->bind($stmt, 'ii', [$userId, $exportId]);
+            if ($this->conn->executeUpdate($stmt) !== 1) {
+                return false;
+            }
+            $this->deleteDeliveries($userId, $exportId);
 
-        return $this->conn->executeUpdate($stmt) === 1;
+            return true;
+        });
+    }
+
+    /** Delete a model's exports (as the model or the comparison) with their deliveries, in the caller's transaction. */
+    public function deleteOfModel(int $userId, int $modelId): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT export_id FROM 202_attribution_exports WHERE user_id = ? AND (model_id = ? OR compare_model_id = ?) FOR UPDATE'
+        );
+        $this->conn->bind($stmt, 'iii', [$userId, $modelId, $modelId]);
+        $ids = array_map('intval', array_column($this->conn->fetchAll($stmt), 'export_id'));
+        $stmt = $this->conn->prepareWrite('DELETE FROM 202_attribution_exports WHERE (model_id = ? OR compare_model_id = ?) AND user_id = ?');
+        $this->conn->bind($stmt, 'iii', [$modelId, $modelId, $userId]);
+        $this->conn->executeUpdate($stmt);
+        foreach ($ids as $id) {
+            $this->deleteDeliveries($userId, $id);
+        }
+    }
+
+    private function deleteDeliveries(int $userId, int $exportId): void
+    {
+        try {
+            (new Outbox($this->conn))->deleteOf($userId, Outbox::EXPORT, $exportId);
+        } catch (\Throwable $e) {
+            // Before the upgrade made the queue an export has none.
+            if (!Outbox::isMissing($e)) {
+                throw $e;
+            }
+        }
     }
 
     /**

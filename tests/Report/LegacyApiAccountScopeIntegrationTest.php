@@ -304,6 +304,80 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
         self::assertEquals(4, $both['totals']['clicks'] ?? null, 'two days add up to their days: ' . json_encode($both));
     }
 
+    /** Each text ad's clicks on the first day, as [campaign, payout, lead]. */
+    private const array PAID_ADS = [
+        'One offer, paid' => [[1, '12.50', 1], [1, '12.50', 0]],
+        'One offer, no lead' => [[1, '12.50', 0], [1, '12.50', 0]],
+        'Two offers, paid' => [[1, '12.50', 1], [2, '20', 1], [1, '12.50', 0]],
+        'Two offers, no lead' => [[1, '12.50', 0], [2, '20', 0], [1, '12.50', 0]],
+        'Sales of other amounts' => [[1, '12.50', 0], [1, '50', 1], [1, '30', 1]],
+        'Page visits, one sent on' => [[0, '0', 0], [1, '12.50', 0], [0, '0', 0]],
+        'Page visits' => [[0, '0', 0]],
+    ];
+
+    /** The next day's, with no lead at all. */
+    private const array UNPAID_ADS = [
+        'One offer, no lead' => [[1, '12.50', 0], [1, '12.50', 0], [1, '12.50', 0]],
+        'Two offers, no lead' => [[2, '20', 0], [2, '20', 0], [0, '0', 0]],
+    ];
+
+    /**
+     * A row's payout is its clicks' income a lead, and with no lead the
+     * average payout of those that went to a campaign; the totals' is the
+     * same of every click, not an average of the rows'.
+     *
+     * @dataProvider versions
+     */
+    public function testAPayoutIsOfAllTheRowsClicks(string $version): void
+    {
+        $day = (int) gmmktime(0, 0, 0, 3, 12, 2026);
+        $second = self::USER + 20;
+        $names = array_keys(self::PAID_ADS);
+        $ads = array_combine($names, array_map(static fn (int $i): int => self::USER + 30 + $i, array_keys($names)));
+        $click = self::BARE_CLICK + 100;
+        $clicks = "click_id BETWEEN $click AND " . ($click + 99);
+        $payouts = static fn (array $report): array => array_column($report['text_ads'] ?? [], 'payout', 'text_ad_name');
+        try {
+            self::row('202_aff_campaigns', ['aff_campaign_id' => $second, 'aff_campaign_id_public' => $second, 'user_id' => self::USER, 'aff_network_id' => 0,
+                'aff_campaign_name' => 'Second', 'aff_campaign_url' => 'https://offer.example/2', 'aff_campaign_payout' => 20, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => $day]);
+            foreach ($ads as $name => $ad) {
+                self::row('202_text_ads', ['text_ad_id' => $ad, 'user_id' => self::USER, 'aff_campaign_id' => self::USER, 'landing_page_id' => 0, 'text_ad_name' => $name,
+                    'text_ad_headline' => 'h', 'text_ad_description' => 'd', 'text_ad_display_url' => 'u', 'text_ad_time' => $day]);
+            }
+            foreach ([$day => self::PAID_ADS, $day + 86400 => self::UNPAID_ADS] as $at => $groups) {
+                foreach ($groups as $name => $of) {
+                    foreach ($of as [$campaign, $payout, $lead]) {
+                        self::row('202_clicks', ['click_id' => ++$click, 'user_id' => self::USER, 'aff_campaign_id' => [0, self::USER, $second][$campaign], 'ppc_account_id' => 0,
+                            'landing_page_id' => 0, 'click_cpc' => 0.1, 'click_payout' => $payout, 'click_lead' => $lead, 'click_time' => $at + 60]);
+                        self::row('202_clicks_advance', ['click_id' => $click, 'text_ad_id' => $ads[$name], 'ip_id' => 0, 'country_id' => 0, 'region_id' => 0,
+                            'city_id' => 0, 'platform_id' => 0, 'browser_id' => 0, 'device_id' => 0, 'isp_id' => 0]);
+                    }
+                }
+            }
+            $paid = self::read("api-$version:report?", false, [$day, $day]);
+            $campaign = self::read("api-$version:report?cid=" . self::USER, false, [$day, $day]);
+            $unpaid = self::read("api-$version:report?", false, [$day + 86400, $day + 86400]);
+        } finally {
+            self::q("DELETE FROM 202_clicks WHERE $clicks");
+            self::q("DELETE FROM 202_clicks_advance WHERE $clicks");
+            self::q('DELETE FROM 202_text_ads WHERE text_ad_id IN (' . implode(', ', $ads) . ')');
+            self::q("DELETE FROM 202_aff_campaigns WHERE aff_campaign_id = $second");
+        }
+        self::assertEquals([
+            'One offer, paid' => '$12.50', 'One offer, no lead' => '$12.50', 'Two offers, paid' => '$16.25', 'Two offers, no lead' => '$15.00',
+            'Sales of other amounts' => '$40.00', 'Page visits, one sent on' => '$12.50', 'Page visits' => '$0.00',
+        ], $payouts($paid), json_encode($paid));
+        self::assertSame('$25.00', $paid['totals']['payout'], '$125.00 of income from 5 leads');
+
+        self::assertEquals([
+            'One offer, paid' => '$12.50', 'One offer, no lead' => '$12.50', 'Two offers, paid' => '$12.50', 'Two offers, no lead' => '$12.50',
+            'Sales of other amounts' => '$40.00', 'Page visits, one sent on' => '$12.50',
+        ], $payouts($campaign), 'one campaign: ' . json_encode($campaign));
+
+        self::assertEquals(['One offer, no lead' => '$12.50', 'Two offers, no lead' => '$20.00'], $payouts($unpaid), json_encode($unpaid));
+        self::assertSame('$15.50', $unpaid['totals']['payout'], 'no lead: the average of the five clicks to a campaign');
+    }
+
     /**
      * A statement the server refuses is answered as the API's error, on both
      * versions: v2's copy of reportQuery() went through _mysqli_query(), which

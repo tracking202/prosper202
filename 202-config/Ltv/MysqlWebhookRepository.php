@@ -7,23 +7,26 @@ namespace Prosper202\Ltv;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookRefused;
 use Prosper202\Database\Connection;
-use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Delivery\Outbox;
+use Prosper202\Delivery\ReceiverTurns;
+use Prosper202\Delivery\RetryPolicy;
 use Prosper202\Webhooks\StandardWebhook;
 use RuntimeException;
 
 /**
- * Outbound LTV webhooks: endpoint CRUD, SSRF validation, the delivery queue,
- * and the dispatch-side helpers WebhookDispatcher uses.
+ * Outbound LTV webhooks: endpoint CRUD, SSRF validation, and their side of
+ * the delivery queue (Delivery\Outbox, channel `webhook`), which
+ * WebhookDispatcher sends.
  *
- * Enqueueing is a plain DB insert (safe inside request handling); actual HTTP
- * delivery happens ONLY in WebhookDispatcher, which the cron runs — never
- * inline in ingest or API writes.
+ * Enqueueing is a plain DB insert, made in the transaction of the write the
+ * event is about; actual HTTP delivery happens ONLY in WebhookDispatcher,
+ * which the cron runs — never inline in ingest or API writes.
  */
 final class MysqlWebhookRepository
 {
     /**
      * The events this install sends: every name an emitter passes
-     * (LtvController::enqueueEvent(), EventBridge::emit()/emitIfEnabled(),
+     * (LtvController, EventBridge::emit()/emitIfEnabled(),
      * and the money-loss alerts, one per Alerts\AlertKind),
      * which WebhookEventsAreKnownTest holds it to, and the names a webhook may
      * subscribe to (create() refuses any other). It was a listing only, with
@@ -46,11 +49,11 @@ final class MysqlWebhookRepository
         'alert.test',
     ];
 
-    /** Deliveries enqueueEach() inserts per statement. */
-    public const ENQUEUE_ROWS = 500;
+    /** The event sendTest() sends; none is queued, so no webhook subscribes to it. */
+    public const TEST_EVENT = 'webhook.test';
 
     /** Max delivery attempts before a delivery is failed and the hook may die. */
-    public const MAX_ATTEMPTS = 6;
+    public const MAX_ATTEMPTS = RetryPolicy::MAX_ATTEMPTS;
 
     /** The ports a webhook URL may name, held at saving and at sending. */
     public const PORTS = [443, 8443];
@@ -59,8 +62,33 @@ final class MysqlWebhookRepository
     public const HELD_REASON = 'held: its webhook is dead, so it was not sent; reviving the webhook within 7 days'
         . ' of when this was queued sends it';
 
+    /** The last response of a delivery held for a webhook its receiver said is gone (410). */
+    public const OFF_REASON = 'held: its webhook is switched off, so it was not sent; reviving the webhook within 7 days'
+        . ' of when this was queued sends it';
+
+    /** The last response of a delivery held for an extension that is quarantined. */
+    public const QUARANTINED_REASON = 'held: its extension is stopped, so it was not sent';
+
     /** The last response of a delivery a revival without requeue set aside (revive()). */
     public const REVIVED_HELD_REASON = 'held: its webhook was revived for new events only, so it was not sent';
+
+    /** Why a webhook that is not active is off, and what to do, by its status. */
+    private const OFF_BECAUSE = [
+        'dead' => 'Stopped: its receiver kept failing for about three days or more. Fix the receiver, then revive the webhook.',
+        'disabled' => 'Stopped: its receiver answered that the address is gone (410). If that was a mistake, revive the'
+            . ' webhook once the address works.',
+    ];
+
+    /** The same of an extension's: `disabled` is its quarantine, `dead` its service failing or gone. */
+    private const EXTENSION_OFF_BECAUSE = [
+        'dead' => 'Stopped: the extension\'s service kept failing, or answered that the address is gone (410). Once it works,'
+            . ' revive the webhook. Its events are held for 7 days, and reviving it sends them.',
+        'disabled' => 'Stopped with its extension, which does not work with this Prosper202. Update it or turn it off in'
+            . ' My Account › Extensions.',
+    ];
+
+    /** What list() and get() answer of a row; extension_id is null until 1.9.83's upgrade adds it. */
+    private const SHOWN = ['webhook_id', 'webhook_url', 'subscribed_events', 'status', 'extension_id', 'created_at', 'updated_at'];
 
     /** How long rotateSecret() signs with the replaced secret too, unless told otherwise. */
     public const ROTATION_OVERLAP_DEFAULT_SECONDS = 86400;
@@ -71,11 +99,11 @@ final class MysqlWebhookRepository
     /** How long revive() waits for a dispatcher run in flight to end. */
     public const REVIVE_LOCK_WAIT_SECONDS = 20;
 
-    /** Tries of a dispatch-side statement that deadlocks (dispatchWrite()). */
-    public const DEADLOCK_TRIES = 3;
+    private readonly Outbox $outbox;
 
     public function __construct(private Connection $conn)
     {
+        $this->outbox = new Outbox($conn);
     }
 
     /**
@@ -122,17 +150,55 @@ final class MysqlWebhookRepository
     }
 
     /**
+     * Each with `status_reason`: why it is off, null while it is active;
+     * and `extension_id`: the extension it was made for, null for one the
+     * account made.
+     *
      * @return list<array<string, mixed>>
      */
     public function list(int $userId): array
     {
         $stmt = $this->conn->prepareRead(
-            'SELECT webhook_id, webhook_url, subscribed_events, status, created_at, updated_at
-             FROM 202_ltv_webhooks WHERE user_id = ? ORDER BY webhook_id ASC'
+            'SELECT * FROM 202_ltv_webhooks WHERE user_id = ? ORDER BY webhook_id ASC'
         );
         $this->conn->bind($stmt, 'i', [$userId]);
 
-        return $this->conn->fetchAll($stmt);
+        return array_map(self::shown(...), $this->conn->fetchAll($stmt));
+    }
+
+    /**
+     * @param array<string, mixed> $row a 202_ltv_webhooks row read whole
+     * @return array<string, mixed>
+     */
+    private static function shown(array $row): array
+    {
+        $shown = [];
+        foreach (self::SHOWN as $column) {
+            $shown[$column] = $row[$column] ?? null;
+        }
+
+        return $shown + ['status_reason' => self::offBecause((string) $row['status'], self::isExtensions($row))];
+    }
+
+    /**
+     * Whether a webhook is an extension's own.
+     *
+     * @param array<string, mixed> $row a 202_ltv_webhooks row read whole; extension_id arrives with 1.9.83's upgrade
+     */
+    public static function isExtensions(array $row): bool
+    {
+        return ($row['extension_id'] ?? null) !== null;
+    }
+
+    /** Why a webhook of this status is sent nothing, and what to do; null for an active one. */
+    public static function offBecause(string $status, bool $extensions = false): ?string
+    {
+        if ($extensions) {
+            return self::EXTENSION_OFF_BECAUSE[$status] ?? null;
+        }
+        $because = self::OFF_BECAUSE[$status] ?? null;
+
+        return $because === null ? null : $because . ' Its events are held for 7 days, and reviving it sends them.';
     }
 
     /**
@@ -144,12 +210,12 @@ final class MysqlWebhookRepository
     public function get(int $userId, int $webhookId): ?array
     {
         $stmt = $this->conn->prepareRead(
-            'SELECT webhook_id, webhook_url, subscribed_events, status, created_at, updated_at
-             FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ? LIMIT 1'
+            'SELECT * FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ? LIMIT 1'
         );
         $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
+        $row = $this->conn->fetchOne($stmt);
 
-        return $this->conn->fetchOne($stmt);
+        return $row === null ? null : self::shown($row);
     }
 
     /**
@@ -160,15 +226,21 @@ final class MysqlWebhookRepository
      */
     public function deliveryCounts(int $userId, int $webhookId): array
     {
-        $stmt = $this->conn->prepareRead(
-            'SELECT status, COUNT(*) AS c FROM 202_ltv_webhook_deliveries
-             WHERE webhook_id = ? AND user_id = ? GROUP BY status ORDER BY status'
-        );
-        $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
         $counts = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
-            $counts[(string) $row['status']] = (int) $row['c'];
+        foreach ([
+            "SELECT status, COUNT(*) AS c FROM 202_outbox
+             WHERE channel = 'webhook' AND endpoint_id = ? AND user_id = ? GROUP BY status ORDER BY status",
+            'SELECT status, COUNT(*) AS c FROM 202_ltv_webhook_deliveries
+             WHERE webhook_id = ? AND user_id = ? GROUP BY status ORDER BY status',
+        ] as $sql) {
+            $stmt = $this->conn->prepareRead($sql);
+            $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
+            foreach ($this->conn->fetchAll($stmt) as $row) {
+                $counts[(string) $row['status']] = ($counts[(string) $row['status']] ?? 0) + (int) $row['c'];
+            }
         }
+
+        ksort($counts);
 
         return $counts;
     }
@@ -269,16 +341,23 @@ final class MysqlWebhookRepository
      * a quarantined extension would be sent events again, and deleted here
      * it would lose the secret its hooks and pages are signed with.
      *
-     * @param array<string, mixed>|null $row a 202_ltv_webhooks row read whole; extension_id arrives with 1.9.83's upgrade
+     * @param array<string, mixed>|null $row a 202_ltv_webhooks row read whole
      */
     private static function refuseExtensionWebhook(?array $row): void
     {
-        if (($row['extension_id'] ?? null) !== null) {
+        if ($row !== null && self::isExtensions($row)) {
             throw new LtvInputException('webhook_id', 'This webhook belongs to an extension. Turn the extension off, replace its'
                 . ' credentials or uninstall it in My Account › Extensions or with p202 extension');
         }
     }
 
+    /**
+     * The webhook first, so no event is queued for it from here on, then its
+     * deliveries, a few at a time by key: one statement over all of them would
+     * hold the gaps other accounts' sales queue their events in until it
+     * ended. What a failure in between leaves is never sent (duePending()
+     * joins the webhook), so the delete is answered as done.
+     */
     public function delete(int $userId, int $webhookId): void
     {
         $owner = $this->conn->prepareWrite('SELECT * FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ? LIMIT 1');
@@ -286,25 +365,26 @@ final class MysqlWebhookRepository
         self::refuseExtensionWebhook($this->conn->fetchOne($owner));
 
         $stmt = $this->conn->prepareWrite(
-            'DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id = ? AND user_id = ?'
-        );
-        $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
-        $this->conn->executeUpdate($stmt);
-
-        $stmt = $this->conn->prepareWrite(
             'DELETE FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ?'
         );
         $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
         if ($this->conn->executeUpdate($stmt) === 0) {
-            // Typed so callers map exactly this to 404; DB failures above
-            // throw plain RuntimeException and must not read as "gone".
+            // Typed so callers map exactly this to 404; DB failures throw
+            // plain RuntimeException and must not read as "gone".
             throw new RecordNotFoundException('Webhook not found');
+        }
+        try {
+            ReceiverTurns::forget($this->conn, Outbox::WEBHOOK, $userId, $webhookId);
+            $this->outbox->deleteOf($userId, Outbox::WEBHOOK, $webhookId);
+            (new OldWebhookQueue($this->conn))->deleteOf($userId, $webhookId);
+        } catch (\Throwable $e) {
+            error_log('webhook ' . $webhookId . ' was deleted, but not all of its deliveries: ' . $e->getMessage());
         }
     }
 
     /**
-     * Queue one event for every active or dead webhook subscribed to it.
-     * Plain DB inserts — the cron does the HTTP. A dead webhook's delivery
+     * Queue one event for every webhook subscribed to it. Plain DB inserts —
+     * the cron does the HTTP. The delivery of one that is dead or disabled
      * is held by the dispatcher rather than sent (holdDelivery()), so
      * reviving the webhook sends what it missed (revive()); queued as
      * pending like any other, it is sent after all when the webhook is
@@ -322,9 +402,10 @@ final class MysqlWebhookRepository
     /**
      * Queues $eventName for the account's webhooks subscribed to any of
      * $subscribedToAny (or to every event): a test of the alerts reaches the
-     * webhooks the alerts themselves would. Answers how many active and how
-     * many dead webhooks have it: a dead one's delivery is held, not sent
-     * (enqueue()), so an event only dead webhooks have has reached no one.
+     * webhooks the alerts themselves would. Answers how many active webhooks
+     * have it and how many dead or disabled ones: the delivery of one of
+     * those is held, not sent (enqueue()), so an event only they have has
+     * reached no one.
      *
      * With $incident, the event is one try at telling an incident, whose
      * payload names it in `incident`: a webhook that has a delivery naming it
@@ -333,7 +414,7 @@ final class MysqlWebhookRepository
      *
      * @param non-empty-list<string> $subscribedToAny
      * @param array<string, mixed> $payload
-     * @return array{active: int, dead: int}
+     * @return array{active: int, held: int}
      */
     public function enqueueFor(
         int $userId,
@@ -353,7 +434,7 @@ final class MysqlWebhookRepository
         if ($excludeWebhookId !== null) {
             $webhooks = array_filter($webhooks, static fn (array $hook): bool => (int) $hook['webhook_id'] !== $excludeWebhookId);
         }
-        $have = ['active' => 0, 'dead' => 0];
+        $have = ['active' => 0, 'held' => 0];
         if ($webhooks === []) {
             return $have;
         }
@@ -362,61 +443,51 @@ final class MysqlWebhookRepository
         }
 
         $now = time();
-        $envelope = self::envelope($eventName, $payload, $now, StandardWebhook::newMessageId());
-        $body = json_encode($envelope);
-        // The install hash is this install's name to the hosted services, which an extension is not one of.
-        unset($envelope['data']['install']['install_hash']);
-        $extensionBody = json_encode($envelope);
-        if ($body === false || $extensionBody === false) {
-            throw new RuntimeException('Failed to encode webhook payload for ' . $eventName);
-        }
-
+        $queueFor = [];
         foreach ($webhooks as $webhook) {
-            $dead = $webhook['status'] === 'dead';
-            $have[$dead ? 'dead' : 'active']++;
-            if ($incident !== null && $this->hasIncident((int) $webhook['webhook_id'], $dead, $eventName, $incident, $now)) {
-                continue;
+            $held = $webhook['status'] !== 'active';
+            $have[$held ? 'held' : 'active']++;
+            if ($incident === null || !$this->hasIncident((int) $webhook['webhook_id'], $held, $eventName, $incident, $now)) {
+                $queueFor[] = $webhook;
             }
-            $ins = $this->conn->prepareWrite(
-                "INSERT INTO 202_ltv_webhook_deliveries
-                    (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)"
-            );
-            $this->conn->bind($ins, 'iissiii', [
-                (int) $webhook['webhook_id'],
-                $userId,
-                $eventName,
-                ($webhook['extension_id'] ?? null) === null ? $body : $extensionBody,
-                $now,
-                $now,
-                $now,
-            ]);
-            $this->conn->execute($ins);
-            $ins->close();
         }
+        $this->queue($userId, $eventName, $queueFor, [$payload], $now);
 
         return $have;
     }
 
     /**
-     * Whether a webhook has a delivery of the event about $incident: any,
-     * for a dead one; for an active one, one sent or still to be sent.
+     * Whether a webhook has a delivery of the event about $incident: any, for
+     * one that is not active; for an active one, one sent or still to be sent.
+     * The old queue holds those the dispatcher has not taken from it yet.
      */
-    private function hasIncident(int $webhookId, bool $dead, string $eventName, string $incident, int $now): bool
+    private function hasIncident(int $webhookId, bool $held, string $eventName, string $incident, int $now): bool
     {
-        $named = json_encode($incident, JSON_THROW_ON_ERROR);
-        $stmt = $this->conn->prepareRead(
-            'SELECT 1 AS found FROM 202_ltv_webhook_deliveries WHERE webhook_id = ? AND event_name = ? AND created_at >= ?'
-            . ($dead ? '' : " AND status <> 'failed'") . ' AND LOCATE(?, payload) > 0 LIMIT 1'
-        );
-        $this->conn->bind($stmt, 'isis', [
-            $webhookId,
-            $eventName,
-            $now - WebhookDispatcher::MAX_AGE_SECONDS,
-            '"incident":' . $named,
-        ]);
+        $about = 'event_name = ? AND created_at >= ?' . ($held ? '' : " AND status <> 'failed'") . ' AND LOCATE(?, payload) > 0 LIMIT 1';
+        foreach ([
+            "SELECT 1 AS found FROM 202_outbox WHERE channel = 'webhook' AND endpoint_id = ? AND $about",
+            "SELECT 1 AS found FROM 202_ltv_webhook_deliveries WHERE webhook_id = ? AND $about",
+        ] as $sql) {
+            try {
+                $stmt = $this->conn->prepareRead($sql);
+            } catch (\Throwable $e) {
+                if (Outbox::isMissing($e)) {
+                    continue;
+                }
+                throw $e;
+            }
+            $this->conn->bind($stmt, 'isis', [
+                $webhookId,
+                $eventName,
+                $now - WebhookDispatcher::MAX_AGE_SECONDS,
+                '"incident":' . json_encode($incident, JSON_THROW_ON_ERROR),
+            ]);
+            if ($this->conn->fetchOne($stmt) !== null) {
+                return true;
+            }
+        }
 
-        return $this->conn->fetchOne($stmt) !== null;
+        return false;
     }
 
     /**
@@ -424,17 +495,77 @@ final class MysqlWebhookRepository
      *
      * @param array<string, mixed> $payload
      */
-    public function enqueueTo(int $userId, int $webhookId, string $eventName, array $payload): void
+    public function enqueueTo(int $userId, int $webhookId, string $eventName, array $payload, ?int $now = null): void
     {
         self::assertEventName($eventName);
-        $now = time();
-        $body = json_encode(self::envelope($eventName, $payload, $now, StandardWebhook::newMessageId()), JSON_THROW_ON_ERROR);
-        $stmt = $this->conn->prepareWrite("INSERT INTO 202_ltv_webhook_deliveries
-            (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)");
-        $this->conn->bind($stmt, 'iissiii', [$webhookId, $userId, $eventName, $body, $now, $now, $now]);
-        if ($this->conn->executeUpdate($stmt) !== 1) {
-            throw new QueryException("Could not queue $eventName to its paired endpoint.");
+        $this->queue($userId, $eventName, [['webhook_id' => $webhookId]], [$payload], $now ?? time());
+    }
+
+    /**
+     * enqueue() for a write the event is about, in its transaction: the event
+     * is queued if and only if the write commits. One that cannot be queued
+     * is logged and undone alone, since a broken webhook must not fail the
+     * write; an error that took the transaction with it, a deadlock's above
+     * all, is passed on (CLAUDE.md #34).
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function enqueueBeside(int $userId, string $eventName, array $payload, ?int $excludeWebhookId = null): void
+    {
+        $this->beside($eventName, fn (): int => $this->enqueue($userId, $eventName, $payload, $excludeWebhookId));
+    }
+
+    /**
+     * enqueueBeside()'s rule for an event whose payload is read as it is queued.
+     * Outside a transaction there is no write to queue it with.
+     *
+     * @param callable(): mixed $queue
+     */
+    public function beside(string $eventName, callable $queue): void
+    {
+        $joined = $this->conn->inTransaction();
+        try {
+            $joined ? $this->conn->withSavepoint($queue) : $queue();
+        } catch (\Throwable $e) {
+            // A lock wait timeout undoes its own statement, and the savepoint rolled back to proves the rest
+            // stands: the sale is kept. A server that ends the transaction with it leaves none to roll back to.
+            if ($joined && (Connection::isMysqlError($e, 1213, 'Deadlock found') || $this->conn->isRollbackOnly())) {
+                throw $e;
+            }
+            error_log('webhook event ' . $eventName . ' was not queued: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * One delivery per payload and webhook, each payload under one message
+     * id for all of them.
+     *
+     * @param array<int, array<string, mixed>> $webhooks 202_ltv_webhooks rows, an extension's with its extension_id
+     * @param list<array<string, mixed>> $payloads
+     */
+    private function queue(int $userId, string $eventName, array $webhooks, array $payloads, int $now): void
+    {
+        $rows = [];
+        foreach ($payloads as $payload) {
+            $messageId = StandardWebhook::newMessageId();
+            $envelope = self::envelope($eventName, $payload, $now, $messageId);
+            $body = json_encode($envelope, JSON_THROW_ON_ERROR);
+            // The install hash is this install's name to the hosted services, which an extension is not one of.
+            unset($envelope['data']['install']['install_hash']);
+            $extensionBody = json_encode($envelope, JSON_THROW_ON_ERROR);
+            foreach ($webhooks as $webhook) {
+                $rows[] = ['endpoint_id' => (int) $webhook['webhook_id'], 'user_id' => $userId, 'event_name' => $eventName,
+                    'message_id' => $messageId, 'payload' => self::isExtensions($webhook) ? $extensionBody : $body];
+            }
+        }
+        try {
+            $this->outbox->add(Outbox::WEBHOOK, $rows, $now);
+        } catch (\Throwable $e) {
+            if (!Outbox::isMissing($e)) {
+                throw $e;
+            }
+            // Before the upgrade made the table: the dispatcher takes them from the old one after it.
+            (new OldWebhookQueue($this->conn))->add($rows, $now);
         }
     }
 
@@ -462,8 +593,37 @@ final class MysqlWebhookRepository
     }
 
     /**
-     * The webhook-id of a delivery: the `id` its body was queued with, the
-     * same on every attempt and for every webhook the event went to. A
+     * One webhook.test event sent to a webhook now, whatever its status,
+     * signed as its deliveries are. It is not queued, so no log, retry or
+     * status changes. Null when the account has no such webhook; else
+     * whether it was answered 2xx, the status, and the answer redacted.
+     *
+     * @return array{0: bool, 1: ?int, 2: string}|null
+     */
+    public function sendTest(int $userId, int $webhookId, DeliverySender $sender, int $now): ?array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT webhook_url, webhook_secret, previous_secret, previous_secret_expires_at
+             FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
+        $webhook = $this->conn->fetchOne($stmt);
+        if ($webhook === null) {
+            return null;
+        }
+        $messageId = StandardWebhook::newMessageId();
+        [$ok, $status, $answer] = $sender->post($webhook + [
+            'delivery_id' => 0,
+            'event_name' => self::TEST_EVENT,
+            'message_id' => $messageId,
+            'payload' => json_encode(self::envelope(self::TEST_EVENT, ['test' => true], $now, $messageId), JSON_THROW_ON_ERROR),
+        ]);
+
+        return [$ok, $status, DeliveryReason::redactSafely($answer, (string) $webhook['webhook_secret'])];
+    }
+
+    /**
+     * The webhook-id of a delivery: its message_id, the `id` its body was
+     * queued with, the same on every attempt and for every webhook the event
+     * went to. In the old queue (OldWebhookQueue) it is read from the body: a
      * delivery queued before 1.9.81 has none, and is named by its delivery
      * id (msg_ltv_<id>), which is as stable; so is one whose body cannot be
      * read, which is sent as it was queued.
@@ -472,6 +632,9 @@ final class MysqlWebhookRepository
      */
     public static function messageId(array $delivery): string
     {
+        if (isset($delivery['message_id'])) {
+            return (string) $delivery['message_id'];
+        }
         $decoded = json_decode((string) ($delivery['payload'] ?? ''), true);
         if (is_array($decoded) && isset($decoded['id']) && is_string($decoded['id'])
             && preg_match('/^msg_[0-9a-f]{32}$/D', $decoded['id']) === 1) {
@@ -504,7 +667,7 @@ final class MysqlWebhookRepository
      * enqueue() of one event per payload, for a write that changes many
      * records at once (a company rename rewrites every customer attached):
      * the subscribers are read once and the deliveries inserted
-     * ENQUEUE_ROWS to a statement, where enqueue() per record made one lookup
+     * Outbox::INSERT_ROWS to a statement, where enqueue() per record made one lookup
      * and one insert per webhook for each. Answers how many deliveries it
      * queued, 0 when no webhook subscribes or there is no payload.
      *
@@ -521,39 +684,17 @@ final class MysqlWebhookRepository
             return 0;
         }
 
-        $now = time();
-        $rows = [];
-        foreach ($payloads as $payload) {
-            $body = json_encode(self::envelope($eventName, $payload, $now, StandardWebhook::newMessageId()));
-            if ($body === false) {
-                throw new RuntimeException('Failed to encode webhook payload for ' . $eventName);
-            }
-            foreach ($webhooks as $webhook) {
-                $rows[] = [(int) $webhook['webhook_id'], $userId, $eventName, $body, $now, $now, $now];
-            }
-        }
-        foreach (array_chunk($rows, self::ENQUEUE_ROWS) as $chunk) {
-            $ins = $this->conn->prepareWrite(
-                'INSERT INTO 202_ltv_webhook_deliveries
-                    (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at,
-                     created_at, updated_at)
-                 VALUES ' . implode(', ', array_fill(0, count($chunk), "(?, ?, ?, ?, 'pending', 0, ?, ?, ?)"))
-            );
-            $this->conn->bind($ins, str_repeat('iissiii', count($chunk)), array_merge(...$chunk));
-            $written = $this->conn->executeUpdate($ins);
-            if ($written !== count($chunk)) {
-                throw new QueryException('Queued ' . $written . ' of ' . count($chunk) . ' ' . $eventName
-                    . ' deliveries');
-            }
-        }
+        $this->queue($userId, $eventName, $webhooks, $payloads, time());
 
-        return count($rows);
+        return count($webhooks) * count($payloads);
     }
 
     /**
-     * The account's active or dead webhooks subscribed to any of the names,
-     * or to every event. Read on the write connection, where the caller's
-     * transaction and the deliveries' inserts are: a replica lags both.
+     * The account's webhooks subscribed to any of the names, or to every
+     * event: a dead or disabled one's are held for its revival, except that
+     * an extension's that is disabled is quarantined and is queued nothing.
+     * Read on the write connection, where the caller's transaction and the
+     * deliveries' inserts are: a replica lags both.
      *
      * @param non-empty-list<string> $subscribedToAny
      * @return list<array<string, mixed>>
@@ -563,14 +704,15 @@ final class MysqlWebhookRepository
         $stmt = $this->conn->prepareWrite(
             // Read whole: extension_id arrives with 1.9.83's upgrade.
             "SELECT * FROM 202_ltv_webhooks
-             WHERE user_id = ? AND status IN ('active', 'dead')"
-            . ($extensionsOnly ? ' AND extension_id IS NOT NULL' : '') . "
-               AND (subscribed_events = ''"
+             WHERE user_id = ?" . ($extensionsOnly ? ' AND extension_id IS NOT NULL' : '') . " AND (subscribed_events = ''"
             . str_repeat(' OR FIND_IN_SET(?, subscribed_events) > 0', count($subscribedToAny)) . ')'
         );
         $this->conn->bind($stmt, 'i' . str_repeat('s', count($subscribedToAny)), [$userId, ...$subscribedToAny]);
 
-        return $this->conn->fetchAll($stmt);
+        return array_values(array_filter(
+            $this->conn->fetchAll($stmt),
+            static fn (array $hook): bool => !self::isExtensions($hook) || $hook['status'] !== 'disabled'
+        ));
     }
 
     /**
@@ -586,8 +728,8 @@ final class MysqlWebhookRepository
         $stmt = $this->conn->prepareRead(
             'SELECT delivery_id, event_name, status, attempts, last_status_code, last_response_body,
                     next_attempt_at, created_at, updated_at
-             FROM 202_ltv_webhook_deliveries
-             WHERE webhook_id = ? AND user_id = ?
+             FROM 202_outbox
+             WHERE channel = \'webhook\' AND endpoint_id = ? AND user_id = ?
              ORDER BY delivery_id DESC
              LIMIT ?'
         );
@@ -614,7 +756,7 @@ final class MysqlWebhookRepository
         return $rows;
     }
 
-    /** The states a delivery is in (the column's enum). */
+    /** The states a delivery is in. */
     public const DELIVERY_STATUSES = ['pending', 'delivered', 'failed'];
 
     /**
@@ -636,8 +778,8 @@ final class MysqlWebhookRepository
         }
         $sql = 'SELECT delivery_id, event_name, status, attempts, last_status_code, last_response_body,
                        next_attempt_at, created_at, updated_at
-                FROM 202_ltv_webhook_deliveries
-                WHERE webhook_id = ? AND user_id = ?' . ($status !== null ? ' AND status = ?' : '') . '
+                FROM 202_outbox
+                WHERE channel = \'webhook\' AND endpoint_id = ? AND user_id = ?' . ($status !== null ? ' AND status = ?' : '') . '
                 ORDER BY delivery_id DESC
                 LIMIT ?';
         $stmt = $this->conn->prepareRead($sql);
@@ -651,204 +793,167 @@ final class MysqlWebhookRepository
     }
 
     /**
-     * Dispatch-side: atomically claim ONE due delivery before posting it.
-     * The single-row conditional UPDATE (bump next_attempt_at past now) is
-     * the arbiter under overlapping cron runs: exactly one worker's UPDATE
-     * matches, so a delivery can never be POSTed twice. A worker that
-     * crashes mid-delivery leaves the row pending and it retries after the
-     * claim window lapses.
+     * Dispatch-side: each webhook with a delivery that is due at $now and not
+     * too old to be sent, and since when its oldest was. One index lookup per
+     * webhook, however many wait: none is due before it was queued, and the
+     * order names the whole index, or MySQL reads every one of them.
+     *
+     * @return array<int, array{user_id: int, due: int}> by webhook id
      */
-    public function claimDelivery(int $deliveryId, int $now, int $claimSeconds = 300): bool
+    public function waitingSince(int $now): array
     {
-        return $this->dispatchWrite(
-            "UPDATE 202_ltv_webhook_deliveries
-             SET next_attempt_at = ?
-             WHERE delivery_id = ? AND status = 'pending' AND next_attempt_at <= ?",
-            'iii',
-            [$now + $claimSeconds, $deliveryId, $now]
-        ) === 1;
+        $stmt = $this->conn->prepareWrite(
+            "SELECT w.webhook_id, w.user_id, (SELECT d.next_attempt_at FROM 202_outbox d FORCE INDEX (endpoint_due)
+                 WHERE d.channel = 'webhook' AND d.endpoint_id = w.webhook_id AND d.user_id = w.user_id AND d.status = 'pending'
+                   AND d.next_attempt_at >= ? ORDER BY d.channel, d.endpoint_id, d.status, d.next_attempt_at LIMIT 1) AS due
+             FROM 202_ltv_webhooks w"
+        );
+        $this->conn->bind($stmt, 'i', [$now - WebhookDispatcher::MAX_AGE_SECONDS]);
+
+        return ReceiverTurns::due($this->conn->fetchAll($stmt), 'webhook_id', $now);
     }
 
     /**
-     * Dispatch-side: the pending deliveries due at $now (joined to their
-     * endpoint), oldest due first, after the cursor (next_attempt_at,
-     * delivery_id) of the last row a run read. A plain read: claimDelivery()
-     * decides who sends each one. The cursor lets a run step past rows it
-     * leaves due (WebhookDispatcher defers a slow webhook's) without reading
-     * them again.
+     * Dispatch-side: one webhook's waiting deliveries due at $now that no
+     * worker holds (joined to it), oldest due first, after the pair
+     * (next_attempt_at, delivery_id) of the last one read. One too old to be
+     * sent is left to Outbox::expire(). A plain read: Outbox::claim() decides
+     * who sends each one.
      *
+     * @param array{int, int} $after
      * @return list<array<string, mixed>>
      */
-    public function duePending(int $now, int $limit, int $afterDueAt = 0, int $afterId = 0): array
+    public function duePending(int $webhookId, int $now, array $after, int $limit): array
     {
-        $stmt = $this->conn->prepareRead(
-            "SELECT d.delivery_id, d.webhook_id, d.user_id, d.event_name, d.payload, d.attempts, d.next_attempt_at,
+        $oldest = $now - WebhookDispatcher::MAX_AGE_SECONDS;
+        $stmt = $this->conn->prepareWrite(
+            "SELECT d.delivery_id, d.delivery_id AS turn_id, d.endpoint_id AS webhook_id, d.user_id, d.event_name, d.message_id,
+                    d.payload, d.attempts, d.next_attempt_at,
                     w.webhook_url, w.webhook_secret, w.previous_secret, w.previous_secret_expires_at,
                     w.status AS webhook_status
-             FROM 202_ltv_webhook_deliveries d
-             JOIN 202_ltv_webhooks w ON w.webhook_id = d.webhook_id AND w.user_id = d.user_id
-             WHERE d.status = 'pending' AND d.next_attempt_at <= ?
-               AND (d.next_attempt_at > ? OR (d.next_attempt_at = ? AND d.delivery_id > ?))
-             ORDER BY d.next_attempt_at ASC, d.delivery_id ASC
-             LIMIT ?"
+             FROM 202_outbox d FORCE INDEX (endpoint_due)
+             JOIN 202_ltv_webhooks w ON w.webhook_id = d.endpoint_id AND w.user_id = d.user_id
+             WHERE d.channel = 'webhook' AND d.endpoint_id = ? AND d.status = 'pending'
+               AND d.next_attempt_at >= ? AND d.next_attempt_at <= ? AND (d.next_attempt_at > ? OR d.delivery_id > ?)
+               AND d.lease_until <= ? AND (d.created_at >= ? OR d.replayed_at >= ?)
+             ORDER BY d.next_attempt_at ASC, d.delivery_id ASC LIMIT ?"
         );
-        $this->conn->bind($stmt, 'iiiii', [$now, $afterDueAt, $afterDueAt, $afterId, $limit]);
+        $this->conn->bind($stmt, 'iiiiiiiii', [$webhookId, max($after[0], $oldest), $now, $after[0], $after[1], $now, $oldest, $oldest, $limit]);
 
         return $this->conn->fetchAll($stmt);
     }
 
     /**
-     * Dispatch-side: mark up to $limit deliveries queued before $queuedBefore
-     * and still waiting as failed, with $reason as their last response, and
-     * never send them. A delivery claimed by a run in flight (next_attempt_at
-     * past $now) is left to that run. The endpoint is not marked dead: it
-     * did nothing wrong. Answers how many were marked.
+     * Dispatch-side: how many of these webhooks' deliveries are due at $now,
+     * counted in the index alone.
+     *
+     * @param non-empty-list<int> $webhookIds
      */
-    public function expireUnsent(int $now, int $queuedBefore, string $reason, int $limit): int
+    public function dueOf(array $webhookIds, int $now): int
     {
-        return $this->dispatchWrite(
-            "UPDATE 202_ltv_webhook_deliveries
-             SET status = 'failed', last_status_code = NULL, last_response_body = ?, updated_at = ?
-             WHERE status = 'pending' AND next_attempt_at <= ? AND created_at < ?
-             LIMIT ?",
-            'siiii',
-            [substr($reason, 0, 1000), $now, $now, $queuedBefore, $limit]
+        $stmt = $this->conn->prepareWrite(
+            "SELECT COUNT(*) AS c FROM 202_outbox
+             WHERE channel = 'webhook' AND status = 'pending' AND next_attempt_at <= ?
+               AND endpoint_id IN (" . implode(',', array_fill(0, count($webhookIds), '?')) . ')'
         );
+        $this->conn->bind($stmt, 'i' . str_repeat('i', count($webhookIds)), [$now, ...$webhookIds]);
+
+        return (int) ($this->conn->fetchOne($stmt)['c'] ?? 0);
     }
 
     /**
-     * Dispatch-side: record one attempt's outcome. On success the delivery is
-     * delivered; on failure it backs off exponentially (2^attempts minutes)
-     * until MAX_ATTEMPTS, then is marked failed and the endpoint is marked
-     * dead (visible state, no silent infinite retry).
+     * Dispatch-side: record one attempt's outcome under its claim. A failure
+     * waits by RetryPolicy; the last one marks the webhook dead, as does
+     * $gaveUp (it has failed without a break for long enough), and a 410 (the
+     * receiver is gone) ends the delivery and switches the webhook off, so
+     * the operator sees either. Reviving it (revive()) undoes both. An
+     * extension's is dead on a 410 too: disabled is its quarantine, which
+     * only its extension ends.
+     *
+     * @param array<string, mixed> $delivery a duePending() row
      */
-    public function recordAttempt(int $deliveryId, int $webhookId, bool $success, ?int $statusCode, string $responseBody): void
-    {
-        $now = time();
-        // A receiver's body is any bytes. Cut mid-character, or not UTF-8 at
-        // all, it is refused under a strict sql_mode: the outcome would go
-        // unrecorded and the delivery be sent again once its claim lapsed.
-        $truncated = mb_strcut(mb_scrub($responseBody, 'UTF-8'), 0, 1000, 'UTF-8');
-
+    public function recordAttempt(
+        array $delivery,
+        int $lease,
+        bool $success,
+        ?int $statusCode,
+        string $responseBody,
+        ?int $retryAfter,
+        bool $gaveUp,
+        int $now
+    ): void {
+        $userId = (int) $delivery['user_id'];
+        $deliveryId = (int) $delivery['delivery_id'];
         if ($success) {
-            $this->dispatchWrite(
-                "UPDATE 202_ltv_webhook_deliveries
-                 SET status = 'delivered', attempts = attempts + 1,
-                     last_status_code = ?, last_response_body = ?, updated_at = ?
-                 WHERE delivery_id = ?",
-                'isii',
-                [$statusCode, $truncated, $now, $deliveryId]
-            );
+            $this->outbox->delivered($userId, $deliveryId, $statusCode, $responseBody, $now);
+
             return;
         }
-
-        $this->dispatchWrite(
-            // `attempts = attempts + 1` MUST come last: MySQL evaluates
-            // single-table UPDATE assignments left to right and later
-            // expressions see already-updated columns. With the increment
-            // first, `attempts + 1` below read old+1, so the status test was
-            // really old+2 — abandoning delivery one attempt early (5 of the
-            // 6 MAX_ATTEMPTS) and marking the endpoint dead prematurely.
-            "UPDATE 202_ltv_webhook_deliveries
-             SET status = IF(attempts + 1 >= ?, 'failed', 'pending'),
-                 next_attempt_at = ? + (POW(2, LEAST(attempts + 1, 10)) * 60),
-                 last_status_code = ?, last_response_body = ?, updated_at = ?,
-                 attempts = attempts + 1
-             WHERE delivery_id = ?",
-            'iiisii',
-            [self::MAX_ATTEMPTS, $now, $statusCode, $truncated, $now, $deliveryId]
-        );
-
-        // If this delivery just exhausted its attempts, kill the endpoint so
-        // the operator sees it (they can re-activate after fixing).
-        $check = $this->conn->prepareRead(
-            "SELECT status FROM 202_ltv_webhook_deliveries WHERE delivery_id = ? LIMIT 1"
-        );
-        $this->conn->bind($check, 'i', [$deliveryId]);
-        $row = $this->conn->fetchOne($check);
-        if ($row !== null && (string) $row['status'] === 'failed') {
-            $this->dispatchWrite(
-                "UPDATE 202_ltv_webhooks SET status = 'dead', updated_at = ?
-                 WHERE webhook_id = ? AND status = 'active'",
-                'ii',
-                [$now, $webhookId]
+        $status = $this->outbox->tried($userId, $deliveryId, $lease, (int) $delivery['attempts'] + 1, $statusCode,
+            $responseBody, $retryAfter, $now);
+        if ($status === Outbox::FAILED || ($status !== null && $gaveUp)) {
+            $webhookId = (int) $delivery['webhook_id'];
+            $gone = $statusCode === RetryPolicy::GONE && $this->extensionOf($userId, $webhookId) === null;
+            $this->outbox->write(
+                "UPDATE 202_ltv_webhooks SET status = ?, updated_at = ?
+                 WHERE webhook_id = ? AND user_id = ? AND status = 'active'",
+                'siii',
+                [$gone ? 'disabled' : 'dead', $now, $webhookId, $userId]
             );
         }
     }
 
-    public function suppressDelivery(int $deliveryId, int $userId, int $now, string $reason): void
+    /** What a delivery held for a webhook that is disabled says. */
+    public function offReason(int $userId, int $webhookId): string
     {
-        $this->dispatchWrite(
-            "UPDATE 202_ltv_webhook_deliveries
-             SET status = 'failed', last_status_code = NULL, last_response_body = ?, updated_at = ?
-             WHERE delivery_id = ? AND user_id = ? AND status = 'pending'",
-            'siii',
-            [$reason, $now, $deliveryId, $userId]
-        );
+        return $this->extensionOf($userId, $webhookId) === null ? self::OFF_REASON : self::QUARANTINED_REASON;
+    }
+
+    /** The extension a webhook was made for, or null. */
+    private function extensionOf(int $userId, int $webhookId): ?int
+    {
+        $stmt = $this->conn->prepareWrite('SELECT * FROM 202_ltv_webhooks WHERE webhook_id = ? AND user_id = ? LIMIT 1');
+        $this->conn->bind($stmt, 'ii', [$webhookId, $userId]);
+        $extension = $this->conn->fetchOne($stmt)['extension_id'] ?? null;
+
+        return $extension === null ? null : (int) $extension;
     }
 
     /**
-     * Dispatch-side: hold a pending delivery whose webhook is dead: failed,
-     * its attempts as they were, HELD_REASON as its last response, never
-     * tried. The webhook is asked again in the same statement, so one
-     * revived since the dispatcher read the delivery is left pending
-     * (false), and the dispatcher sends it.
+     * Dispatch-side: hold a claimed delivery whose webhook is not active:
+     * failed, its attempts as they were, HELD_REASON or $off (offReason())
+     * as its last response, never tried. The webhook is asked again in the same
+     * statement, so one revived since the dispatcher read the delivery is
+     * left waiting (false), and the dispatcher sends it.
      */
-    public function holdDelivery(int $deliveryId, int $now): bool
+    public function holdDelivery(int $userId, int $deliveryId, int $lease, int $now, string $off = self::OFF_REASON): bool
     {
-        return $this->dispatchWrite(
-            "UPDATE 202_ltv_webhook_deliveries d
-             JOIN 202_ltv_webhooks w ON w.webhook_id = d.webhook_id AND w.user_id = d.user_id
-             SET d.status = 'failed', d.last_status_code = NULL, d.last_response_body = ?, d.updated_at = ?
-             WHERE d.delivery_id = ? AND d.status = 'pending' AND w.status = 'dead'",
-            'sii',
-            [self::HELD_REASON, $now, $deliveryId]
+        return $this->outbox->write(
+            "UPDATE 202_outbox d
+             JOIN 202_ltv_webhooks w ON w.webhook_id = d.endpoint_id AND w.user_id = d.user_id
+             SET d.last_response_body = IF(w.status = 'dead', ?, ?), d.status = 'failed', d.lease_until = 0,
+                 d.last_status_code = NULL, d.updated_at = ?
+             WHERE d.delivery_id = ? AND d.user_id = ? AND d.channel = 'webhook' AND d.status = 'pending'
+               AND d.lease_until = ? AND w.status <> 'active'",
+            'ssiiii',
+            [self::HELD_REASON, $off, $now, $deliveryId, $userId, $lease]
         ) === 1;
     }
 
     /**
-     * One dispatch-side UPDATE (autocommit), run again up to DEADLOCK_TRIES
-     * when it is a deadlock's victim (CLAUDE.md #34); answers the rows changed.
-     *
-     * @param array<int, mixed> $values
-     */
-    private function dispatchWrite(string $sql, string $types, array $values): int
-    {
-        $try = 0;
-        while (true) {
-            $try++;
-            $stmt = $this->conn->prepareWrite($sql);
-            $this->conn->bind($stmt, $types, $values);
-            try {
-                return $this->conn->executeUpdate($stmt);
-            } catch (QueryException | \mysqli_sql_exception $e) {
-                // STRICT|ERROR reporting throws mysqli's own exception (isMysqlError() reads both).
-                if (
-                    $try >= self::DEADLOCK_TRIES || $this->conn->inTransaction()
-                    || !Connection::isMysqlError($e, 1213, 'Deadlock found')
-                ) {
-                    throw $e;
-                }
-            }
-        }
-    }
-
-    /**
      * Make one of the account's webhooks that is not active (dead: a
-     * delivery failed MAX_ATTEMPTS times) active again, keeping its id, URL
-     * and secret, so whatever was set up with them (the Landing Page
-     * Optimizer's pairing) goes on as it was.
+     * delivery failed MAX_ATTEMPTS times; disabled: its receiver answered
+     * 410) active again, keeping its id, URL and secret, so whatever was set
+     * up with them (the Landing Page Optimizer's pairing) goes on as it was.
      *
      * With $requeue, every delivery of it that was not delivered and was
      * queued within WebhookDispatcher::MAX_AGE_SECONDS is sent: the failed
      * ones (the one that exhausted its attempts, the ones held while it was
      * dead) are pending again, attempts 0, due at their queueing, so the
-     * dispatcher sends them oldest first with the pending ones no run held
-     * yet, each under its own delivery id (X-P202-Delivery). The pending
-     * ones' attempts start again from 0, so the next failure does not mark
-     * it dead again at once, and each keeps its due time: a retry's backoff
-     * (at most 32 minutes) reads the same as a claim, and a claim is not
-     * shortened. A delivered one is never sent again; older ones stay
+     * dispatcher sends them oldest first with the pending ones, each under
+     * its own delivery id (X-P202-Delivery). A pending one waiting out a
+     * retry's backoff is due too, its attempts from 0, so the next failure
+     * does not mark it dead again at once. A delivered one is never sent again; older ones stay
      * failed, as the dispatcher's expiry leaves them.
      *
      * Without $requeue it is sent new events only: every delivery of it
@@ -877,9 +982,13 @@ final class MysqlWebhookRepository
         return WebhookDispatcher::betweenRuns(
             $this->conn,
             $lockWaitSeconds,
-            fn (): array => $this->conn->transaction(
-                fn (): array => $this->reviveLocked($userId, $webhookId, $requeue, $now)
-            )
+            function () use ($userId, $webhookId, $requeue, $now): array {
+                (new OldWebhookQueue($this->conn))->takeAllOf($userId, $webhookId, $now);
+
+                return $this->conn->transaction(
+                    fn (): array => $this->reviveLocked($userId, $webhookId, $requeue, $now)
+                );
+            }
         );
     }
 
@@ -907,40 +1016,70 @@ final class MysqlWebhookRepository
         );
         $this->conn->bind($stmt, 'iii', [$now, $webhookId, $userId]);
         $this->conn->executeUpdate($stmt);
+        ReceiverTurns::forget($this->conn, Outbox::WEBHOOK, $userId, $webhookId);
 
         if (!$requeue) {
-            $stmt = $this->conn->prepareWrite(
-                "UPDATE 202_ltv_webhook_deliveries
-                 SET status = 'failed', last_status_code = NULL, last_response_body = ?, updated_at = ?
-                 WHERE webhook_id = ? AND user_id = ? AND status = 'pending'"
-            );
-            $this->conn->bind($stmt, 'siii', [self::REVIVED_HELD_REASON, $now, $webhookId, $userId]);
-            $held = $this->conn->executeUpdate($stmt);
+            $held = 0;
+            foreach ($this->unsentOf($userId, $webhookId, 'pending', 0) as $ids) {
+                $stmt = $this->conn->prepareWrite(
+                    "UPDATE 202_outbox
+                     SET status = 'failed', lease_until = 0, last_status_code = NULL, last_response_body = ?, updated_at = ?
+                     WHERE user_id = ? AND status = 'pending' AND delivery_id IN (" . self::marks($ids) . ')'
+                );
+                $this->conn->bind($stmt, 'sii' . str_repeat('i', count($ids)), [self::REVIVED_HELD_REASON, $now, $userId, ...$ids]);
+                $held += $this->conn->executeUpdate($stmt);
+            }
 
             return ['revived' => true, 'requeued' => 0, 'attempts_reset' => 0, 'held' => $held];
         }
 
-        $stmt = $this->conn->prepareWrite(
-            "UPDATE 202_ltv_webhook_deliveries SET attempts = 0, updated_at = ?
-             WHERE webhook_id = ? AND user_id = ? AND status = 'pending' AND attempts > 0"
-        );
-        $this->conn->bind($stmt, 'iii', [$now, $webhookId, $userId]);
-        $reset = $this->conn->executeUpdate($stmt);
+        $reset = 0;
+        foreach ($this->unsentOf($userId, $webhookId, 'pending', 0) as $ids) {
+            $stmt = $this->conn->prepareWrite(
+                "UPDATE 202_outbox SET attempts = 0, next_attempt_at = GREATEST(created_at, replayed_at), updated_at = ?
+                 WHERE user_id = ? AND status = 'pending' AND attempts > 0 AND delivery_id IN (" . self::marks($ids) . ')'
+            );
+            $this->conn->bind($stmt, 'ii' . str_repeat('i', count($ids)), [$now, $userId, ...$ids]);
+            $reset += $this->conn->executeUpdate($stmt);
+        }
 
-        $stmt = $this->conn->prepareWrite(
-            "UPDATE 202_ltv_webhook_deliveries
-             SET status = 'pending', attempts = 0, next_attempt_at = created_at, updated_at = ?
-             WHERE webhook_id = ? AND user_id = ? AND status = 'failed' AND created_at >= ?"
-        );
-        $this->conn->bind($stmt, 'iiii', [
-            $now,
-            $webhookId,
-            $userId,
-            $now - WebhookDispatcher::MAX_AGE_SECONDS,
-        ]);
-        $requeued = $this->conn->executeUpdate($stmt);
+        $requeued = 0;
+        foreach ($this->unsentOf($userId, $webhookId, 'failed', $now - WebhookDispatcher::MAX_AGE_SECONDS) as $ids) {
+            $stmt = $this->conn->prepareWrite(
+                "UPDATE 202_outbox
+                 SET status = 'pending', attempts = 0, next_attempt_at = GREATEST(created_at, replayed_at), lease_until = 0, updated_at = ?
+                 WHERE user_id = ? AND status = 'failed' AND delivery_id IN (" . self::marks($ids) . ')'
+            );
+            $this->conn->bind($stmt, 'ii' . str_repeat('i', count($ids)), [$now, $userId, ...$ids]);
+            $requeued += $this->conn->executeUpdate($stmt);
+        }
 
         return ['revived' => true, 'requeued' => $requeued, 'attempts_reset' => $reset, 'held' => 0];
+    }
+
+    /**
+     * One webhook's deliveries in a status, queued or sent again since $since, read without
+     * a lock and written by key, 500 at a time: a range written here would
+     * hold the gap a conversion's own insert waits for.
+     *
+     * @return list<non-empty-list<int>>
+     */
+    private function unsentOf(int $userId, int $webhookId, string $status, int $since): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT delivery_id FROM 202_outbox
+             WHERE channel = 'webhook' AND endpoint_id = ? AND user_id = ? AND status = ? AND GREATEST(created_at, replayed_at) >= ?
+             ORDER BY delivery_id"
+        );
+        $this->conn->bind($stmt, 'iisi', [$webhookId, $userId, $status, $since]);
+
+        return array_chunk(array_map('intval', array_column($this->conn->fetchAll($stmt), 'delivery_id')), 500);
+    }
+
+    /** @param non-empty-list<mixed> $values */
+    private static function marks(array $values): string
+    {
+        return implode(',', array_fill(0, count($values), '?'));
     }
 
     /**
@@ -1053,21 +1192,27 @@ final class MysqlWebhookRepository
      * For each of the account's webhooks, how many deliveries revive() with
      * requeue would send: the failed ones it requeues and the pending ones it
      * leaves to be sent (queued since the webhook died, or waiting out a
-     * retry), each queued within WebhookDispatcher::MAX_AGE_SECONDS.
+     * retry), each queued or sent again within WebhookDispatcher::MAX_AGE_SECONDS.
      *
      * @return array<int, int> webhook id => count, only webhooks that have some
      */
     public function missedCounts(int $userId, int $now): array
     {
-        $stmt = $this->conn->prepareRead(
+        $counts = [];
+        foreach ([
+            "SELECT endpoint_id AS webhook_id, COUNT(*) AS c FROM 202_outbox
+             WHERE channel = 'webhook' AND user_id = ? AND status IN ('failed', 'pending') AND GREATEST(created_at, replayed_at) >= ?
+             GROUP BY endpoint_id",
             "SELECT webhook_id, COUNT(*) AS c FROM 202_ltv_webhook_deliveries
              WHERE user_id = ? AND status IN ('failed', 'pending') AND created_at >= ?
-             GROUP BY webhook_id"
-        );
-        $this->conn->bind($stmt, 'ii', [$userId, $now - WebhookDispatcher::MAX_AGE_SECONDS]);
-        $counts = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
-            $counts[(int) $row['webhook_id']] = (int) $row['c'];
+             GROUP BY webhook_id",
+        ] as $sql) {
+            $stmt = $this->conn->prepareRead($sql);
+            $this->conn->bind($stmt, 'ii', [$userId, $now - WebhookDispatcher::MAX_AGE_SECONDS]);
+            foreach ($this->conn->fetchAll($stmt) as $row) {
+                $id = (int) $row['webhook_id'];
+                $counts[$id] = ($counts[$id] ?? 0) + (int) $row['c'];
+            }
         }
 
         return $counts;

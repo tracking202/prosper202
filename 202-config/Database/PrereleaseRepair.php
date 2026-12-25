@@ -65,9 +65,11 @@ final class PrereleaseRepair
         '_upgrade_drop_revcontent_credentials' => 1,
         '_upgrade_privacy_switches' => 1,
         '_upgrade_edge_partitions' => 1,
+        'OutboxSchema::repair' => 1,
         'SettlementSchema::repair' => 1,
         'NotificationSchema::repair' => 1,
         'IngestionTime::repair' => 1,
+        'RollupCurrencySchema::repair' => 1,
         'ProviderReceiptSchema::repair' => 1,
         'SavedPostbackSchema::repair' => 1,
     ];

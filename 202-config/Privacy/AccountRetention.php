@@ -10,6 +10,7 @@ use Prosper202\Click\ClickRetention;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\DataEngine\IpAddressSql;
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\Outbox;
 use Prosper202\Http\StoredVisitorIp;
 use Prosper202\Identity\IdentityGraph;
 use Prosper202\InboundLog\InboundReplay;
@@ -295,10 +296,20 @@ final class AccountRetention
     /** @return array{int, bool} */
     private function webhooks(int $user, int $cutoff): array
     {
-        $stmt = $this->conn->prepareWrite("DELETE FROM 202_ltv_webhook_deliveries WHERE user_id = ? AND status <> 'pending'"
-            . ' AND updated_at < ? LIMIT ' . $this->batch);
-        $this->conn->bind($stmt, 'ii', [$user, $cutoff]);
-        $n = $this->conn->executeUpdate($stmt);
+        $n = 0;
+        // 202_ltv_webhook_deliveries is the queue of before 1.9.82, emptied a little each minute.
+        foreach ([
+            "SELECT delivery_id FROM 202_ltv_webhook_deliveries WHERE user_id = ? AND status <> 'pending' AND updated_at < ?"
+                => 'DELETE FROM 202_ltv_webhook_deliveries WHERE delivery_id = ? AND user_id = ?',
+            "SELECT delivery_id FROM 202_outbox WHERE user_id = ? AND channel = 'webhook' AND status IN ('delivered', 'failed') AND updated_at < ?"
+                => "DELETE FROM 202_outbox WHERE delivery_id = ? AND user_id = ? AND status <> 'pending'",
+        ] as $select => $delete) {
+            $stmt = $this->conn->prepareWrite($select . ' LIMIT ' . $this->batch);
+            $this->conn->bind($stmt, 'ii', [$user, $cutoff]);
+            $ids = array_map('intval', array_column($this->conn->fetchAll($stmt), 'delivery_id'));
+            (new Outbox($this->conn))->eachByKey($delete, $user, $ids);
+            $n += count($ids);
+        }
 
         return [$n, $n > 0];
     }

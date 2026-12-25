@@ -320,6 +320,24 @@ final class RollupDirty
     }
 
     /**
+     * The currency these conversions' amounts are in is about to change, and
+     * nothing else about them: the hours their credits sit in sum it.
+     *
+     * The hours are the conversions' own (a credit is stored at its
+     * conversion's conv_time, which nothing rewrites), not read from the
+     * credits: the worker may write one, and sum it in the old currency,
+     * between such a read and this transaction's commit. A sum still open
+     * when this commits is no matter: its transaction consumes only the
+     * marks it read before it began, so this one outlives it.
+     *
+     * @param array<int, int> $convTimes their conv_time, read by the caller
+     */
+    public static function conversionCurrencies(Connection $conn, int $userId, array $convTimes): void
+    {
+        self::hourRuns($conn, [$userId => array_map(static fn (int $t): int => intdiv($t, 3600), array_values($convTimes))]);
+    }
+
+    /**
      * The cost of one existing click changed, and nothing else about it:
      * only the hours its own rows sit in sum it (credits and assists never
      * read click_cpc), so those are marked directly, from the rows as the

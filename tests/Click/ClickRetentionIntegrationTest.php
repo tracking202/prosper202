@@ -51,6 +51,8 @@ final class ClickRetentionIntegrationTest extends TestCase
         '202_identity_observations' => "signal_type = 'cookie', signal_hash = SHA2('{id}', 256), observed_at = {t}",
         '202_clicks_visitor' => 'user_id = {u}, visitor_key = {id}, click_time = {t}',
         '202_clicks_filter_reason' => "filter_reason = 'repeat_visit'",
+        '202_repeat_visit_outcomes' => 'user_id = {u}, click_time = {t}, counted_click_id = {id}, is_repeat = 1',
+        '202_repeat_visit_superseded' => 'conv_id = {id}, user_id = {u}',
         '202_purlink_exit_order' => 'user_id = {u}, landing_page_id = 1, sequence = 1, campaign_id = 1, expires_at = {t}',
         '202_purlink_pixel_fires' => 'conv_id = {id}, user_id = {u}, expires_at = {t}',
         '202_clicks_publisher' => 'publisher_user_id = {u}',

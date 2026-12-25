@@ -264,8 +264,6 @@ final class AccountScopedWriteTest extends TestCase
             'table built at runtime | {$table} | DELETE FROM {$table} WHERE conv_id = ?' => 'the worker\'s journey and credit tables of a conversion it claimed from its queue (AttributionWorker); the table is one of the class\'s own list',
         ],
         '202-config/Attribution/AttributionWorker.php' => [
-            'no user_id tie | 202_identity_merges | merge_id = ? AND requeued_at IS NULL' => self::R_WORKER,
-            'no user_id tie | 202_identity_merges | merge_id = ? AND requeued_at IS NULL #2' => self::R_WORKER,
             'no user_id tie | 202_attribution_models | model_id = ? AND recompute_requested_at = ?' => self::R_WORKER,
             'no user_id tie | 202_attribution_models | model_id = ? AND recompute_requested_at = ? #2' => self::R_WORKER,
             'no user_id tie | 202_attribution_models | model_id = ? AND recompute_requested_at = ? #3' => self::R_WORKER,
@@ -281,7 +279,6 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\'' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
             'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\' #2' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
             'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\' #3' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
-            'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\' #4' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
         ],
         '202-config/Click/ClickRetention.php' => [
             'table built at runtime | {{$table}} | DELETE FROM {{$table}} WHERE click_id IN ( {$in} )' => self::R_RETENTION,
@@ -316,6 +313,9 @@ final class AccountScopedWriteTest extends TestCase
             'owned through its parent | 202_reclick_backfill | backfill_id = 1 AND next_click_id = ?' => 'the install\'s one backfill cursor row (backfill_id = 1), moved by the cron run',
             'owned through its parent | 202_reclick_backfill | backfill_id = 1' => 'the install\'s one backfill cursor row (backfill_id = 1), moved by the cron run',
         ],
+        '202-config/Click/RepeatVisitBackfill.php' => [
+            'owned through its parent | 202_repeat_visit_backfill | backfill_id = 1 AND next_click_id = ? AND finished_at IS NULL' => 'the install\'s one backfill cursor row (backfill_id = 1), moved by the cron run',
+        ],
         '202-config/Click/UnrecordedSourceVariables.php' => [
             'owned through its parent | 202_change_log | entity = ? AND changed_at < ?' => self::R_RETENTION,
         ],
@@ -326,9 +326,6 @@ final class AccountScopedWriteTest extends TestCase
             'table built at runtime | {$table} | UPDATE {$table} SET click_lead = 1 , click_payout = ? WHERE click_id' => self::R_CLICK_LOCK,
             'table built at runtime | {$table} | UPDATE {$table} SET click_lead = 0 WHERE click_id = ?' => self::R_CLICK_LOCK,
             'no user_id tie | 202_conversion_logs | conv_id = ? #3' => self::R_CLICK_LOCK,
-        ],
-        '202-config/Conversion/Ledger/RowCurrency.php' => [
-            'no WHERE read | 202_conversion_logs | UPDATE 202_conversion_logs SET currency = ? , currency_basis = IF ( currency_basis = 3 , 3 , 2 ) {$where} LIMIT {self::BATCH}' => 'tied: $where, built a few lines above, starts `WHERE user_id = ?` (bound to the account first); a variable the scan does not follow',
         ],
         '202-config/Conversion/MysqlConversionRepository.php' => [
             'no user_id tie | 202_conversion_logs | conv_id = ?' => 'the row recordLocked() just inserted, by its insert id, under the click lock',
@@ -386,14 +383,6 @@ final class AccountScopedWriteTest extends TestCase
         '202-config/Ltv/MysqlSubscriptionRepository.php' => [
             'no user_id tie | 202_subscriptions | subscription_id = ?' => 'the subscription read just before `WHERE user_id = ? AND external_sub_id = ? … FOR UPDATE`, by its id',
             'no user_id tie | 202_subscriptions | subscription_id = ? #2' => 'the subscription read just before `WHERE user_id = ? AND external_sub_id = ? … FOR UPDATE`, by its id',
-        ],
-        '202-config/Ltv/MysqlWebhookRepository.php' => [
-            'no user_id tie | 202_ltv_webhook_deliveries | delivery_id = ? AND status = \'pending\' AND next_attempt_at <= ?' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhook_deliveries | status = \'pending\' AND next_attempt_at <= ? AND created_at < ?' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhook_deliveries | delivery_id = ?' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhook_deliveries | delivery_id = ? #2' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhooks | webhook_id = ? AND status = \'active\'' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhook_deliveries | d.delivery_id = ? AND d.status = \'pending\' AND w.status = \'dead\'' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
         ],
         '202-config/Messaging/MessagingService.class.php' => [
             'no user_id tie | 202_messaging_events | id = ?' => 'the messaging sync\'s outcome of an event it read for this service\'s account to send',
@@ -492,7 +481,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 146;
+    private const REVIEWED_CEILING = 137;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 
@@ -683,10 +672,12 @@ final class AccountScopedWriteTest extends TestCase
         if (self::isWord($t[$j] ?? null, ['AS']) && in_array($t[$j + 1]['k'] ?? '', ['word', 'name'], true)) {
             $alias = $t[$j + 1]['v'];
             $j += 2;
-        } elseif (in_array($t[$j]['k'] ?? '', ['word', 'name'], true) && !in_array($t[$j]['u'], $clause, true)) {
+        } elseif (in_array($t[$j]['k'] ?? '', ['word', 'name'], true) && !in_array($t[$j]['u'], $clause, true)
+            && self::pastIndexHints($t, $j) === $j) {
             $alias = $t[$j]['v'];
             $j++;
         }
+        $j = self::pastIndexHints($t, $j);
         $next = $t[$j] ?? null;
         $joins = $next !== null && (self::isPunct($next, ',') || self::isWord($next, self::JOIN_WORDS));
         if ($joins && $known) {
@@ -715,6 +706,24 @@ final class AccountScopedWriteTest extends TestCase
     private static function isWord(?array $tok, array $words): bool
     {
         return $tok !== null && $tok['k'] === 'word' && in_array($tok['u'], $words, true);
+    }
+
+    /**
+     * $i, or where the index hints that start there end (`FORCE INDEX (PRIMARY)`).
+     *
+     * @param list<array{k: string, v: string, u: string}> $t
+     */
+    private static function pastIndexHints(array $t, int $i): int
+    {
+        while (self::isWord($t[$i] ?? null, ['FORCE', 'USE', 'IGNORE']) && self::isWord($t[$i + 1] ?? null, ['INDEX', 'KEY'])) {
+            $i += 2;
+            while (isset($t[$i]) && !self::isPunct($t[$i], '(')) {
+                $i++;
+            }
+            $i = self::closeParen($t, $i) + 1;
+        }
+
+        return $i;
     }
 
     /** @param array{k: string, v: string, u: string} $tok */
@@ -963,13 +972,7 @@ final class AccountScopedWriteTest extends TestCase
                 $alias = $t[$i]['v'];
                 $i++;
             }
-            while (self::isWord($t[$i] ?? null, ['FORCE', 'USE', 'IGNORE']) && self::isWord($t[$i + 1] ?? null, ['INDEX', 'KEY'])) {
-                $i += 2;
-                while ($i < $n && !self::isPunct($t[$i], '(')) {
-                    $i++;
-                }
-                $i = self::closeParen($t, $i) + 1;
-            }
+            $i = self::pastIndexHints($t, $i);
             $on = [];
             if (self::isWord($t[$i] ?? null, ['USING'])) {
                 return null;
@@ -1740,6 +1743,15 @@ final class AccountScopedWriteTest extends TestCase
                 PHP, $or],
             'parenthesized conjuncts' => [<<<'PHP'
                 $c->prepareWrite('UPDATE 202_trackers SET click_cpc = ? WHERE (tracker_id = ?) AND (user_id = ?)');
+                PHP, []],
+            'an index hint, untied' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_trackers FORCE INDEX (PRIMARY) SET click_cpc = ? WHERE tracker_id = ?');
+                PHP, $untied],
+            'an index hint after an alias, untied' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_trackers t USE KEY FOR ORDER BY (PRIMARY) IGNORE INDEX (user_id) SET click_cpc = ? WHERE t.tracker_id = ?');
+                PHP, $untied],
+            'an index hint, tied' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_trackers FORCE INDEX (PRIMARY) SET click_cpc = ? WHERE tracker_id = ? AND user_id = ?');
                 PHP, []],
             'a commented-out tie' => [<<<'PHP'
                 $c->prepareWrite('UPDATE 202_trackers SET click_cpc = ? WHERE tracker_id = ? /* AND user_id = ? */');

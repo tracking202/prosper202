@@ -6,6 +6,7 @@ namespace Api\V3\Support;
 
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\Database\Connection;
 
 /**
@@ -118,26 +119,30 @@ final class GoalFunnel
      * that reached any step, with a 0/1 flag per step (g0, g1, ...). Grouped
      * by the click, so it never repeats a `de` row; a click that reached no
      * step has no row, and its flags read NULL. A PurLink outcome whose
-     * subject row is gone names no click (its click_id is NULL).
+     * subject row is gone names no click (its click_id is NULL). A repeat
+     * visit's outcome is on the click $shown counts it on, or on none.
      */
-    public function join(): string
+    public function join(ShowRows $shown): string
     {
         $flags = [];
         foreach (array_keys($this->steps) as $i) {
             $flags[] = "MAX(o.goal_id = ?) AS g$i";
         }
         $ids = implode(',', array_fill(0, count($this->steps), '?'));
+        $own = "CASE WHEN o.subject_type = 'click' THEN o.subject_id ELSE pls.click_id END";
+        $click = $shown->outcomeClick($own);
 
         return "LEFT JOIN (
                 SELECT o.user_id,
-                    CASE WHEN o.subject_type = 'click' THEN o.subject_id ELSE pls.click_id END AS click_id,
+                    $click AS click_id,
                     " . implode(",\n                    ", $flags) . "
                 FROM 202_goal_outcomes o
                 LEFT JOIN 202_purlink_goal_subjects pls ON o.subject_type = 'purlink'
                     AND pls.subject_id = o.subject_id AND pls.user_id = o.user_id
+                {$shown->outcomeJoin("($own)", 'o.user_id')}
                 WHERE o.user_id = ? AND o.superseded_at IS NULL
                     AND o.subject_type IN ('click', 'purlink') AND o.goal_id IN ($ids)
-                GROUP BY o.user_id, CASE WHEN o.subject_type = 'click' THEN o.subject_id ELSE pls.click_id END
+                GROUP BY o.user_id, $click
             ) gf ON gf.user_id = de.user_id AND gf.click_id = de.click_id";
     }
 

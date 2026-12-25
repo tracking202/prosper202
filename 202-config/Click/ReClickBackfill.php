@@ -164,6 +164,7 @@ final class ReClickBackfill
                     $repair = $repo->repairVisits($clickId);
                     if ($repair['outcome'] === 'repaired') {
                         ClickRollupSql::rollUpClick($this->conn, $clickId);
+                        RepeatVisitOutcomes::rolledUp($this->conn, $clickId);
                         $done['reclicked_clicks']++;
                         $done['same_second_ties'] += $repair['tie'] ? 1 : 0;
                     } elseif ($repair['outcome'] === 'accounts') {

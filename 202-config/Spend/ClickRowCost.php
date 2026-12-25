@@ -6,6 +6,7 @@ namespace Prosper202\Spend;
 
 use Api\V3\Controllers\UsersController;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ShowRows;
 
 /**
  * The cost of 202_clicks rows as the reports cost them (LedgerCost), for a
@@ -71,14 +72,22 @@ final class ClickRowCost
         return $this->readsLedger() ? $this->ledger->types : '';
     }
 
-    /** One row's cost, for the read to sum. */
-    public function costSql(): string
+    /**
+     * One row's cost, for the read to sum. With $shown (joined by its
+     * columnJoin()), as the reports cost that row: a repeat visit that counts
+     * no click takes no share of its ad's spend.
+     */
+    public function costSql(?ShowRows $shown = null): string
     {
-        $cpc = $this->clicks . '.click_cpc';
+        $shown ??= ShowRows::plain();
+        $cpc = $shown->column('cost', $this->clicks . '.click_cpc', $this->clicks);
+        if (!$this->readsLedger()) {
+            return $cpc;
+        }
+        $share = $this->ledger->costSql()
+            . ($shown->isPlain() ? '' : ' * ' . $shown->column('clicks', '1', $this->clicks));
 
-        return $this->readsLedger()
-            ? 'CASE WHEN ' . $this->ledger->fromLedgerSql() . ' THEN ' . $this->ledger->costSql() . " ELSE $cpc END"
-            : $cpc;
+        return 'CASE WHEN ' . $this->ledger->fromLedgerSql() . ' THEN ' . $share . " ELSE $cpc END";
     }
 
     /**

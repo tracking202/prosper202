@@ -95,6 +95,34 @@ final class TouchSourceIntegrationTest extends TestCase
         self::assertSame([1, null], [$meta['ppc_network_id'], $meta['ppc_account_id']]);
     }
 
+    /** Two sales of source 2 in euros beside its dollars: each its own figure, narrowed the same in every reading. */
+    public function testANarrowedReportKeepsEachCurrencyApart(): void
+    {
+        $this->scenario();
+        foreach ([[8, 21, '20.00'], [9, 11, '40.00']] as [$id, $account, $payout]) {
+            $this->click($id, 1, $this->now - 800, '0.20', $account);
+            self::fixture("INSERT INTO 202_clicks_tracking SET click_id=$id, c1_id=5, c2_id=0, c3_id=0, c4_id=0");
+            $this->visit($id, $this->now - 800, self::cookie("euro$id"));
+            $this->ledger->record(1, ['click_id' => $id, 'source' => 'postback', 'transaction_id' => "E$id", 'payout' => $payout,
+                'currency' => 'EUR', 'conv_time' => $this->now - 500], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+        }
+        $this->work();
+
+        $euros = [['currency' => 'EUR', 'attributed_conversions' => '1.00000000', 'attributed_revenue' => '20.00000']];
+        foreach (['conversion', 'click'] as $cohort) {
+            $row = $this->c1(['ppc_network_id' => '2', 'cohort' => $cohort]);
+            self::assertSame(['12.00000', 'USD', $euros], [$row['attributed_revenue'], $row['currency'], $row['other_currencies']], $cohort);
+            self::assertNull($row['roi'], 'part of what it earned is in another currency');
+            self::assertSame(['12.00000', $euros, 2], [$row['totals']['attributed_revenue'], $row['totals']['other_currencies'], $row['totals']['conversions']], $cohort);
+        }
+        $account = $this->c1(['ppc_account_id' => '12']);
+        self::assertSame('3.00000', $account['attributed_revenue']);
+        self::assertArrayNotHasKey('other_currencies', $account, 'the euros are another account\'s');
+
+        $sales = array_column($this->api->listJourneys(['ppc_network_id' => '2'])['data'], 'currency', 'amount');
+        self::assertSame(['20.00000' => 'EUR', '12.00000' => 'USD'], $sales);
+    }
+
     public function testTheClickCohortIsNarrowedToo(): void
     {
         $this->scenario();

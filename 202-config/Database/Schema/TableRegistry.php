@@ -85,6 +85,9 @@ final class TableRegistry
     public const string PURLINK_PIXEL_FIRES = '202_purlink_pixel_fires';
     public const string RECLICK_BACKFILL = '202_reclick_backfill';
     public const string CLICKS_FILTER_REASON = '202_clicks_filter_reason';
+    public const string REPEAT_VISIT_OUTCOMES = '202_repeat_visit_outcomes';
+    public const string REPEAT_VISIT_SUPERSEDED = '202_repeat_visit_superseded';
+    public const string REPEAT_VISIT_BACKFILL = '202_repeat_visit_backfill';
     public const string CLICKS_PUBLISHER = '202_clicks_publisher';
     public const string CLICKS_AD_IDS = '202_clicks_ad_ids';
 
@@ -146,6 +149,8 @@ final class TableRegistry
     public const string NOTIFICATION_PENDING = '202_notification_pending';
     public const string NOTIFICATION_ACK_COUNTERS = '202_notification_ack_counters';
     public const string NOTIFICATION_CORRECTION_URLS = '202_notification_correction_urls';
+    public const string OUTBOX = '202_outbox';
+    public const string DELIVERY_RECEIVERS = '202_delivery_receivers';
     public const string SLACK_NOTICES = '202_slack_notices';
     public const string OFFLINE_CONVERSION_FEEDS = '202_offline_conversion_feeds';
     public const string OFFLINE_CONVERSION_NAMES = '202_offline_conversion_names';

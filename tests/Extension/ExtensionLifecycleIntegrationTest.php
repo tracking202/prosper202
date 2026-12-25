@@ -16,13 +16,16 @@ use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Bridge\EventBridge;
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\DeliveryLog;
 use Prosper202\Extension\CompatibilitySweep;
 use Prosper202\Extension\ExtensionCaller;
 use Prosper202\Extension\ExtensionLifecycle;
 use Prosper202\Extension\HealthSweep;
 use Prosper202\Extension\UiSlots;
+use Prosper202\Integrations\Connections;
 use Prosper202\Ltv\LtvInputException;
 use Prosper202\Ltv\MysqlWebhookRepository;
+use Prosper202\Ltv\WebhookDispatcher;
 use Prosper202\User\ApiKeyStore;
 use Prosper202\User\UserDataPurge;
 use Prosper202\Webhooks\StandardWebhook;
@@ -212,12 +215,13 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         EventBridge::emit($conn, self::OWNER, 'conversion.recorded', ['click_id' => 5]);
 
         $data = [];
-        $rows = self::$db->query('SELECT w.extension_id, d.payload FROM 202_ltv_webhook_deliveries d
-            JOIN 202_ltv_webhooks w ON w.webhook_id = d.webhook_id AND w.user_id = d.user_id WHERE d.user_id = ' . self::OWNER);
+        $rows = self::$db->query('SELECT w.extension_id, d.payload FROM 202_outbox d
+            JOIN 202_ltv_webhooks w ON w.webhook_id = d.endpoint_id AND w.user_id = d.user_id WHERE d.channel = \'webhook\' AND d.user_id = ' . self::OWNER);
         self::assertInstanceOf(\mysqli_result::class, $rows);
         foreach ($rows->fetch_all(MYSQLI_ASSOC) as $row) {
             $data[$row['extension_id'] === null ? 'account' : 'extension'] = json_decode((string) $row['payload'], true)['data'];
         }
+        self::assertSame(['account', 'extension'], array_values(array_intersect(['account', 'extension'], array_keys($data))));
         self::assertSame('hosted-identity', $data['account']['install']['install_hash']);
         self::assertArrayNotHasKey('install_hash', $data['extension']['install']);
         self::assertSame(self::OWNER, $data['extension']['install']['user_id']);
@@ -270,6 +274,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         self::assertSame([], $this->queued());
         $hooks = new MysqlWebhookRepository($conn);
         $this->refused(LtvInputException::class, null, fn () => $hooks->revive(self::OWNER, (int) $view['webhook_id'], false, time()));
+        self::assertStringContainsString('My Account › Extensions', $hooks->get(self::OWNER, (int) $view['webhook_id'])['status_reason']);
 
         $this->api()->upgrade(ManifestFixture::ID, $this->unsigned([
             'version' => '1.0.1', 'requires' => ['core_api' => 'v3', 'features' => []],
@@ -405,10 +410,74 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         self::assertArrayNotHasKey('status', $this->api()->planned('upgrade', ManifestFixture::ID, $this->unsigned(['version' => '1.2.0'])));
     }
 
+    /** What was waiting for it is held, and every place that says how to send it names the extension. */
+    public function testAQuarantinedExtensionIsSentNothingFromTheLogOrTheConnections(): void
+    {
+        $this->activate();
+        $conn = new Connection(self::$db);
+        EventBridge::emit($conn, self::OWNER, 'conversion.recorded', ['click_id' => 5]);
+        $webhook = (int) $this->api()->get(ManifestFixture::ID)['data']['webhook_id'];
+        $connections = new Connections(self::$db, self::OWNER, static fn (string $permission): bool => true);
+        $shown = $connections->get('webhook-' . $webhook);
+        self::assertStringStartsWith('Extension at https://', $shown['name']);
+        self::assertSame('202-account/extensions.php', $shown['settings']);
+        self::assertNotNull($shown['test']);
+
+        self::q("UPDATE 202_extensions SET checked_for = '1.9.82/1.0'");
+        (new CompatibilitySweep($conn, ['learning' => false]))->run(time());
+        $sent = 0;
+        $report = (new WebhookDispatcher($conn, static function () use (&$sent): array {
+            $sent++;
+
+            return [true, 200, 'ok'];
+        }))->run(time() + 20);
+        self::assertSame([1, 0], [$report['held'], $sent]);
+        $delivery = $this->one('SELECT delivery_id, status, last_response_body FROM 202_outbox WHERE user_id = ' . self::OWNER);
+        self::assertSame(['failed', MysqlWebhookRepository::QUARANTINED_REASON], [$delivery['status'], $delivery['last_response_body']]);
+
+        $log = new DeliveryLog(self::$db);
+        $row = $log->find(self::OWNER, DeliveryLog::WEBHOOK, (int) $delivery['delivery_id']);
+        self::assertFalse($row['can_replay']);
+        self::assertStringContainsString('update the extension', $row['replay_note']);
+        self::assertStringContainsString('update the extension', (string) $log->replay(self::OWNER, $row, time()));
+        $shown = $connections->get('webhook-' . $webhook);
+        self::assertSame('failing', $shown['status']);
+        self::assertStringContainsString('Stopped with its extension', $shown['detail']);
+        self::assertNull($shown['test'], 'a test would reach it');
+
+        // A version that fits: it can be sent again, by hand.
+        $this->api()->upgrade(ManifestFixture::ID, $this->unsigned([
+            'version' => '1.0.1', 'requires' => ['core_api' => 'v3', 'features' => []],
+        ]));
+        $row = $log->find(self::OWNER, DeliveryLog::WEBHOOK, (int) $delivery['delivery_id']);
+        self::assertTrue($row['can_replay']);
+        self::assertNull($log->replay(self::OWNER, $row, time()));
+    }
+
+    /** disabled is a quarantine, which only an update ends; a service that said its address is gone can come back. */
+    public function testAServiceThatAnswersGoneCanBeRevived(): void
+    {
+        $this->activate();
+        $conn = new Connection(self::$db);
+        EventBridge::emit($conn, self::OWNER, 'conversion.recorded', ['click_id' => 5]);
+        $webhook = (int) $this->api()->get(ManifestFixture::ID)['data']['webhook_id'];
+        (new WebhookDispatcher($conn, static fn (): array => [false, 410, 'gone']))->run(time() + 20);
+
+        $hooks = new MysqlWebhookRepository($conn);
+        self::assertSame('dead', $hooks->get(self::OWNER, $webhook)['status']);
+        self::assertStringContainsString('revive the webhook', $hooks->get(self::OWNER, $webhook)['status_reason']);
+        EventBridge::emit($conn, self::OWNER, 'conversion.recorded', ['click_id' => 6]);
+        self::assertSame(['revived' => true, 'requeued' => 1, 'attempts_reset' => 0, 'held' => 0], $hooks->revive(self::OWNER, $webhook, true, time()));
+        self::assertSame(2, (new WebhookDispatcher($conn, static fn (): array => [true, 200, 'ok']))->run(time() + 20)['delivered']);
+    }
+
     public function testAnUninstallTellsTheServiceAndKeepsOnlyTheLog(): void
     {
         $this->activate();
         EventBridge::emit(new Connection(self::$db), self::OWNER, 'conversion.recorded', ['click_id' => 5]);
+        self::q('INSERT INTO 202_ltv_webhook_deliveries (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)
+            SELECT endpoint_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at FROM 202_outbox WHERE user_id = ' . self::OWNER);
+        self::assertSame([1, 1], [$this->rowsIn('202_outbox'), $this->rowsIn('202_ltv_webhook_deliveries')]);
         $preview = $this->api()->uninstallPreview(ManifestFixture::ID)['data'];
         self::assertSame(['token'], $preview['removed_here']['secrets']);
         self::assertSame('delete', $preview['service_records']['on_uninstall']);
@@ -421,7 +490,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         $done = $this->api()->uninstall(ManifestFixture::ID, ['force' => true])['data'];
         self::assertFalse($done['service_records']['confirmed']);
         self::assertStringContainsString('"on_uninstall":"delete"', $this->sent[0]['body']);
-        foreach (['202_extensions', '202_extension_versions', '202_api_keys', '202_ltv_webhooks', '202_ltv_webhook_deliveries', '202_integration_secrets'] as $table) {
+        foreach (['202_extensions', '202_extension_versions', '202_api_keys', '202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries', '202_delivery_receivers', '202_integration_secrets'] as $table) {
             self::assertSame(0, $this->rowsIn($table), $table);
         }
         $log = self::$db->query('SELECT action FROM 202_extension_events WHERE user_id = ' . self::OWNER . ' ORDER BY event_id DESC');
@@ -599,7 +668,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
     /** @return list<string> */
     private function queued(): array
     {
-        $rows = self::$db->query('SELECT event_name FROM 202_ltv_webhook_deliveries WHERE user_id IN (' . self::OWNER . ',' . self::OTHER . ') ORDER BY delivery_id');
+        $rows = self::$db->query('SELECT event_name FROM 202_outbox WHERE channel = \'webhook\' AND user_id IN (' . self::OWNER . ',' . self::OTHER . ') ORDER BY delivery_id');
         self::assertInstanceOf(\mysqli_result::class, $rows);
 
         return array_column($rows->fetch_all(MYSQLI_ASSOC), 'event_name');
@@ -626,7 +695,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         $users = self::OWNER . ',' . self::OTHER;
         foreach (
             [
-            '202_extensions', '202_extension_versions', '202_extension_events', '202_api_keys', '202_ltv_webhook_deliveries',
+            '202_extensions', '202_extension_versions', '202_extension_events', '202_api_keys', '202_outbox', '202_delivery_receivers', '202_ltv_webhook_deliveries',
             '202_ltv_webhooks', '202_integration_secrets', '202_integration_secret_events', '202_user_role', '202_users',
             ] as $table
         ) {

@@ -198,9 +198,10 @@ seen so far.
 When the result is certain (the verdict is `winner` or `control` at 95%),
 **Setup › Landing Pages** and **Setup › Redirector** show a button, **Send
 everyone to** the winner, with the weights it changes. It sets the winner's
-weight to 100 and the others' to 0, for the very next visitor. Nothing is
-removed. The message afterwards lists the weights as they were; set them
-again to go back. That brings back the weights, not the results so far: the
+weight to 100 and the others' to 0, for the very next visitor. With an
+[edge](../api/34-edge.md) connected, its visitors follow about 15 seconds later.
+Nothing is removed. The message afterwards lists the weights as they were; set
+them again to go back. That brings back the weights, not the results so far: the
 count starts again at each change of the weights, so a test you resume starts
 from its first visitor.
 

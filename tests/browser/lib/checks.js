@@ -306,6 +306,7 @@ const SETUP_PAGES = [
   { path: '/tracking202/setup/get_postback.php', menu: 'Postback/Pixel' },
   { path: '/tracking202/setup/offline_conversions.php', menu: 'Offline Conversions' },
   { path: '/tracking202/setup/inbound_log.php', menu: 'Inbound Log' },
+  { path: '/tracking202/setup/outbound_log.php', menu: 'Outbound Log' },
 ];
 
 /**
@@ -352,6 +353,8 @@ const ACCOUNT_PAGES = [
   { name: 'Personal settings', path: '/202-account/account.php' },
   { name: 'Users', path: '/202-account/user-management.php' },
   { name: 'API integrations', path: '/202-account/api-integrations.php', banned: ['label-primary', 'label-important', 'glyphicon'] },
+  { name: 'Connections', path: '/202-account/integration.php' },
+  { name: 'One connection', path: '/202-account/integration.php?connection=postbacks' },
   { name: 'Settings', path: '/202-account/administration.php', banned: ['label-important', 'radio-inline', 'pull-right'] },
   { name: 'Licence', path: '/202-account/licence.php' },
   { name: 'Help', path: '/202-account/help.php' },

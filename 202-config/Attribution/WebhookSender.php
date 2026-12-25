@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Attribution;
 
 use Prosper202\Http\EgressProxy;
+use Prosper202\Http\RetryAfter;
 use Prosper202\Webhooks\StandardWebhook;
 
 /**
@@ -50,11 +51,10 @@ final class WebhookSender
     public const MAX_BODY_BYTES = 5 * 1024 * 1024;
     /** Response bytes read before the transfer is cut off. */
     public const MAX_RESPONSE_BYTES = 65536;
-    /** Response bytes kept: an LTV delivery's log stores them; an export's error quotes the first 300 characters. */
+    /** Response bytes kept: an LTV delivery's log stores them. */
     private const KEEP_RESPONSE_BYTES = 1000;
     /** Largest answer read() keeps whole: a page of an API's list. */
     public const MAX_READ_BYTES = 2 * 1024 * 1024;
-    private const MESSAGE_RESPONSE_CHARS = 300;
 
     private ?WebhookGuard $guard;
     private bool $ownTransport;
@@ -90,11 +90,21 @@ final class WebhookSender
             . substr(hash_hmac('sha256', 'p202-export-message:' . $exportId, $secret), 0, 24);
     }
 
+    /** What is said of an answer that is not 2xx: never its body or its Location, which can repeat the URL's path or the file. */
+    public static function answered(int $status): string
+    {
+        return 'The receiver answered ' . $status . ($status >= 300 && $status < 400
+            ? ' (a redirect). Redirects are not followed; point the webhook at the final URL.' : '.');
+    }
+
     /**
      * Deliver the body. Never throws for a delivery failure: the result says
-     * what happened, and whether trying again could change it.
+     * what happened, in this server's words, and whether trying again could
+     * change it.
+     *
+     * @param int $timeout seconds the request may take in all, at most TIMEOUT
      */
-    public function send(string $url, string $secret, string $body, int $exportId, int $attempt, ?int $timestamp = null): WebhookResult
+    public function send(string $url, string $secret, string $body, int $exportId, int $attempt, ?int $timestamp = null, int $timeout = self::TIMEOUT): WebhookResult
     {
         if (strlen($body) > self::MAX_BODY_BYTES) {
             return WebhookResult::failed(null, 'The export is ' . strlen($body) . ' bytes, more than the '
@@ -124,7 +134,7 @@ final class WebhookSender
             'Expect:',
         ];
 
-        $response = $this->post($url, $body, $headers);
+        $response = $this->post($url, $body, $headers, timeout: $timeout);
         if ($response['refused'] !== null) {
             // A host that did not resolve this time, or an allowlist or egress
             // proxy that does not parse, may be fine on a later run; a refused
@@ -137,28 +147,18 @@ final class WebhookSender
             return WebhookResult::failed($status ?: null, 'The connection went to ' . $response['strayed']
                 . ' instead of the checked address ' . $response['pinned'] . '; treated as not delivered.', false);
         }
-        if ($response['error'] !== null && $status === 0) {
-            return WebhookResult::failed(null, 'Not delivered: ' . $response['error'], true);
-        }
-        if ($status >= 300 && $status < 400) {
-            return WebhookResult::failed($status, 'The receiver answered ' . $status . ' (a redirect'
-                . ($response['location'] !== null ? ' to ' . mb_substr($response['location'], 0, 200) : '')
-                . '). Redirects are not followed; point the webhook at the final URL.', false);
+        if ($status === 0) {
+            return WebhookResult::failed(null, 'Not delivered: ' . ($response['error'] ?? 'no answer'), true);
         }
         if ($status >= 200 && $status < 300) {
             return WebhookResult::delivered($status);
         }
 
-        $snippet = trim(mb_substr(
-            (string) preg_replace('/\s+/', ' ', $response['body']),
-            0,
-            self::MESSAGE_RESPONSE_CHARS
-        ));
-
         return WebhookResult::failed(
-            $status ?: null,
-            'The receiver answered ' . $status . ($snippet !== '' ? ': ' . $snippet : '') . '.',
-            $status >= 500 || $status === 408 || $status === 429
+            $status,
+            self::answered($status),
+            $status >= 500 || $status === 408 || $status === 429,
+            RetryAfter::seconds($response['retry_after'], time())
         );
     }
 

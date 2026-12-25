@@ -36,31 +36,37 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' 202_payback_learning, 202_provider_payment_aliases, 202_provider_receipt_claims, 202_publisher_grants,'
             . ' 202_review_plan_checks, 202_review_plan_runs, 202_review_plans, 202_sign_in_page, 202_slack_notices,'
             . ' 202_offer_decisions, 202_offer_tests, 202_revenue_receipts, 202_click_agents, 202_host_survey,'
-            . ' 202_proposal_notices, 202_revenue_reference_repairs, 202_setup_checks, 202_edge_keys, 202_edge_clicks,'
-            . ' 202_edge_state, 202_edge_refusals, 202_edge_deliveries, 202_edge_config, 202_edge_config_changes',
+            . ' 202_proposal_notices, 202_repeat_visit_backfill, 202_repeat_visit_outcomes, 202_repeat_visit_superseded,'
+            . ' 202_revenue_reference_repairs, 202_setup_checks, 202_edge_keys, 202_edge_clicks,'
+            . ' 202_edge_state, 202_edge_refusals, 202_edge_deliveries, 202_edge_config, 202_edge_config_changes,'
+            . ' 202_outbox, 202_delivery_receivers',
         'ALTER TABLE 202_api_keys DROP COLUMN device_name',
         'ALTER TABLE 202_campaign_goals DROP COLUMN payable',
+        'ALTER TABLE 202_attribution_rollup DROP PRIMARY KEY, DROP COLUMN currency,'
+            . ' ADD PRIMARY KEY (user_id, part, dim, model_id, grain, bucket, key_null, dim_key)',
+        'ALTER TABLE 202_attribution_rollup_state DROP COLUMN unlabelled_currency',
         'ALTER TABLE 202_conversion_logs DROP KEY provider_receipt, DROP COLUMN explicit_zero_payout, DROP COLUMN reversal_cap,'
             . ' DROP COLUMN reversal_requested, DROP COLUMN ingested_at, DROP COLUMN maxx_paid_confirmed, DROP COLUMN confirmed_by',
         'ALTER TABLE 202_conversion_uploads DROP COLUMN undone_at, DROP COLUMN undone_rows',
         'ALTER TABLE 202_customers DROP KEY user_company_string',
+        'ALTER TABLE 202_destination_deliveries DROP KEY receiver_due, DROP KEY user_log, DROP KEY user_status',
         'ALTER TABLE 202_goal_events DROP COLUMN confirmed_by',
         'ALTER TABLE 202_goals DROP COLUMN every_campaign_since',
         'ALTER TABLE 202_held_payment_notifications DROP COLUMN uniquely_verified',
         'ALTER TABLE 202_ipqs_progress DROP COLUMN late_from',
         'ALTER TABLE 202_ltv_webhooks DROP COLUMN previous_secret, DROP COLUMN previous_secret_expires_at',
-        'ALTER TABLE 202_notification_pending DROP KEY user_receipt, DROP COLUMN acknowledgement_sequence,'
+        'ALTER TABLE 202_notification_pending DROP KEY user_receipt, DROP KEY receiver_due, DROP KEY user_status, DROP COLUMN acknowledgement_sequence,'
             . ' DROP COLUMN transport_lease_until, DROP COLUMN attempt_evidence',
         'ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at,'
             . ' DROP COLUMN switch_checked_at, DROP COLUMN switch_evidence_from',
         'ALTER TABLE 202_ppc_network_variables MODIFY ppc_network_id mediumint(8) NOT NULL',
         'ALTER TABLE 202_reclick_backfill DROP COLUMN stopped_at',
-        'ALTER TABLE 202_revenue_events DROP KEY user_transaction, DROP KEY user_customer_event',
+        'ALTER TABLE 202_revenue_events DROP KEY user_transaction, DROP KEY user_customer_event, DROP KEY user_currency',
         'ALTER TABLE 202_rotators DROP KEY user_id',
         'ALTER TABLE 202_rotator_rules DROP KEY rotator_id, DROP COLUMN split_set_at',
         'ALTER TABLE 202_rotator_rules_criteria DROP KEY rule_id',
         'ALTER TABLE 202_rotator_rules_redirects DROP KEY rule_id',
-        'ALTER TABLE 202_subscriptions DROP COLUMN status_before_cancel',
+        'ALTER TABLE 202_subscriptions DROP KEY user_currency, DROP COLUMN status_before_cancel',
         'ALTER TABLE 202_users_pref ADD COLUMN shopify_webhook_secret varchar(250) DEFAULT NULL,'
             . ' ADD COLUMN revcontent_user_id varchar(250) DEFAULT NULL, ADD COLUMN revcontent_user_secret varchar(250) DEFAULT NULL,'
             . ' DROP COLUMN user_pref_consent_banner, DROP COLUMN user_pref_consent_tools, DROP COLUMN user_consent_title,'
