@@ -309,6 +309,16 @@ final class ClickRollupSqlTest extends TestCase
         ], $steps);
     }
 
+    /** A click its caller has just recorded: the same statement, reading the one visit it names, and no removal. */
+    public function testRollingUpANewClickReadsItsOneVisit(): void
+    {
+        $byId = ClickRollupSql::forClick('202_dataengine_new', 42)['rollup'];
+        $new = str_replace('(2c.click_id=42)', '(2c.click_id=42 AND 2c.click_time=1700000000)', $byId);
+
+        self::assertNotSame($byId, $new, 'the by-id statement names its click as read here');
+        self::assertSame(['rollup' => $new], ClickRollupSql::forClick('202_dataengine_new', 42, 1700000000));
+    }
+
     /**
      * The per-click removal is the window form's predicate for one click
      * (its condition and isLatest()), begun from the record: the record and

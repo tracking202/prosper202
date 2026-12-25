@@ -631,7 +631,7 @@ try {
 	$rtrIdentity->sendCookie($_SERVER);
 
 	//set dirty hour
-	p202RollUpAfterAnswer((string) $mysql['click_id']);
+	p202RollUpAfterAnswer((string) $mysql['click_id'], $reClick === null ? $rtrClick->clickTime : null);
 
 	$urlvars = getPrePopVars($_GET, $rtrToOwnLandingPage);
 

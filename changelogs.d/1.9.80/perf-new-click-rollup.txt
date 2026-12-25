@@ -1,0 +1,2 @@
+-- Changed: Recording a click takes less of the database: its report row is written by reading the click where it was just stored, in one week of the clicks table rather than in each. Where the answer waits for that row (mod_php, as in the Docker image), a direct link, a redirector link or a landing page answers about 1.7 ms sooner on an install with a million clicks in 158 weekly partitions. The report rows are the same.
+app: Changed: New clicks are added to the reports with less database work.

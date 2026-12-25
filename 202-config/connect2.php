@@ -1791,13 +1791,14 @@ function p202ReleaseVisitor(): void
 /**
  * Roll a click up when the script ends, the visitor already answered: its
  * rows are stored by then, and nothing the visitor is sent depends on it.
+ * $recordedAt is the visit's time, when this request recorded the click.
  */
-function p202RollUpAfterAnswer(string $clickId): void
+function p202RollUpAfterAnswer(string $clickId, ?int $recordedAt = null): void
 {
-    register_shutdown_function(static function () use ($clickId): void {
+    register_shutdown_function(static function () use ($clickId, $recordedAt): void {
         p202ReleaseVisitor();
         try {
-            (new DataEngine())->setDirtyHour($clickId);
+            (new DataEngine())->setDirtyHour($clickId, $recordedAt);
         } catch (\Throwable $e) {
             // Uncaught here it is a fatal error, past set_exception_handler().
             error_log(p202UncaughtLogLine('Rolling up click ' . $clickId, $e));

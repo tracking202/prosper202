@@ -241,6 +241,27 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
         );
     }
 
+    /** A re-click's rollup removes the row its first visit left; a new click's has none to remove. */
+    public function testAReClickKeepsOneReportRowAtItsLatestVisit(): void
+    {
+        $link = '/tracking202/redirect/rtr.php?t202id=' . (self::REDIRECTOR + 100000);
+        $this->visit($link, []);
+        foreach (['202_clicks', '202_dataengine'] as $table) {
+            self::q("UPDATE $table SET click_time = click_time - 3600 WHERE user_id = " . self::OWNER);
+        }
+        $answer = $this->visit($link . '&lpr=1', []);
+
+        $visits = self::$db->query('SELECT click_id, click_time FROM 202_clicks WHERE user_id = ' . self::OWNER
+            . ' ORDER BY click_time DESC')->fetch_all(MYSQLI_ASSOC);
+        self::assertCount(2, $visits, $answer['log']);
+        self::assertSame($visits[0]['click_id'], $visits[1]['click_id'], 'the second visit took the first click');
+        self::assertSame(
+            [$visits[0]],
+            self::$db->query('SELECT click_id, click_time FROM 202_dataengine WHERE user_id = ' . self::OWNER)
+                ->fetch_all(MYSQLI_ASSOC)
+        );
+    }
+
     private function direct(int $tracker): string
     {
         return '/tracking202/redirect/dl.php?t202id=' . ($tracker + 100000);

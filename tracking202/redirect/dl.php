@@ -340,7 +340,7 @@ $clickIdentity = p202ClickIdentity(
 );
 
 // Helper: compute remaining click data and record
-$computeAndRecordClick = function () use ($db, &$mysql, $keyword, $clickCustom, $clickUtm, $trackingRepo, $locationRepo, $tracker_row, $referer_query, $redirect_site_url, $click_id, $clickRepo, $cloaking_on, $cloaking_site_url, $ip, $user_id, $clickIdentity, $earlyGeoData): void {
+$computeAndRecordClick = function () use ($db, &$mysql, $keyword, $clickCustom, $clickUtm, $trackingRepo, $locationRepo, $tracker_row, $referer_query, $redirect_site_url, $click_id, $clickRepo, $cloaking_on, $cloaking_site_url, $ip, $user_id, $clickIdentity, $earlyGeoData): int {
     $mysql['keyword_id'] = (string) $trackingRepo->findOrCreateKeyword($keyword);
     foreach ($clickCustom as $custom => $custom_val) {
         $mysql[$custom . '_id'] = (string) $trackingRepo->findOrCreateCustomVar($custom, $custom_val);
@@ -469,6 +469,8 @@ $computeAndRecordClick = function () use ($db, &$mysql, $keyword, $clickCustom, 
     } catch (\Throwable $dlWriteError) {
         record_mysql_error($db, 'recording click ' . $click_id, $dlWriteError->getMessage());
     }
+
+    return $dlClick->clickTime;
 };
 
 $urlvars = getPrePopVars($_GET);
@@ -476,7 +478,7 @@ setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
 $clickIdentity->sendCookie($_SERVER);
 if ($cloaking_on === true) {
 	// Cloaked: cl.php needs click rows to exist, so record BEFORE redirect
-	$computeAndRecordClick();
+	$recordedAt = $computeAndRecordClick();
 	$redirectLocation = setPrePopVars($urlvars, $cloaking_site_url, true);
 } else {
 	$redirectLocation = setPrePopVars($urlvars, $redirect_site_url, false);
@@ -502,7 +504,7 @@ p202ReleaseVisitor();
 
 // Non-cloaked: record click after redirect for lower latency
 if ($cloaking_on !== true) {
-	$computeAndRecordClick();
+	$recordedAt = $computeAndRecordClick();
 }
 
 
@@ -521,7 +523,7 @@ $mysql['click_time'] = $db->real_escape_string((string)$click_time);
 
 //set dirty hour
 $de = new DataEngine();
-$data = ($de->setDirtyHour($mysql['click_id']));
+$data = ($de->setDirtyHour($mysql['click_id'], $recordedAt));
 
 // After the rollup, which does not read 202_cpa_trackers: a failure here is
 // the error page, recorded, with the redirect already queued kept and the

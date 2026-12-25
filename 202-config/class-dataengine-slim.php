@@ -52,8 +52,10 @@ if (!class_exists('DataEngine')) {
          * the same address, and the $ip_address global where the click path's
          * own address lookups read the address as stored (StoredVisitorIp,
          * LastClickFromAddress).
+         *
+         * $recordedAt: the visit's time, when this request recorded the click.
          */
-        public function setDirtyHour($click_id)
+        public function setDirtyHour($click_id, ?int $recordedAt = null)
         {
             global $db, $inet6_ntoa, $inet6_aton;
 
@@ -77,7 +79,7 @@ if (!class_exists('DataEngine')) {
             // concurrent rollup is tried once more, and any other failure is
             // logged, the click's hour queued for the cron job to roll up
             // again (ClickRollupSql::queueRetry()), and answered false.
-            foreach (ClickRollupSql::forClick('202_dataengine', $clickId) as $step => $dsql) {
+            foreach (ClickRollupSql::forClick('202_dataengine', $clickId, $recordedAt) as $step => $dsql) {
                 for ($attempt = 1;; $attempt++) {
                     if ($db->query($dsql)) {
                         continue 2;
