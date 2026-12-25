@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Sourced by the fixtures that write to the database: refuses any install but
-# the disposable eval one on loopback, and sets base and user_id.
+# the disposable eval one on loopback, and sets base and user_id. The script
+# sources tests/live/guard.sh first.
 
 p202_require_disposable_eval_install() {
     local db=${P202_EVAL_TRIAGE_DB_NAME:?Name the throwaway database the fixture writes to}
-    # shellcheck source=tests/live/guard.sh
-    source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../../live/guard.sh"
     if [[ ${GITHUB_ACTIONS:-} != true || "$db" != prosper202 ]]; then
         P202_DB_ALLOW_DESTRUCTIVE='' p202_require_scratch_db "$db"
     fi

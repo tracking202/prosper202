@@ -9,8 +9,11 @@
 # The config waits beside itself, with its own permissions.
 set -euo pipefail
 
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=tests/live/guard.sh
+source "$here/../../live/guard.sh"
 # shellcheck source=tests/fixtures/agent-eval/disposable.sh
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/disposable.sh"
+source "$here/disposable.sh"
 
 config=$(p202 config show --json | jq -er '.config_path')
 aside="$config.eval-aside"
