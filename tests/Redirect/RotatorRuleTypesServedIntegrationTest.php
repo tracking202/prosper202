@@ -25,6 +25,8 @@ final class RotatorRuleTypesServedIntegrationTest extends TestCase
 
     private const OWNER = 7301;
     private const ROTATOR = 7311;
+    /** No rules, a URL default that takes the click id. */
+    private const URL_DEFAULT = 7312;
     private const TRACKER = 7331;
     private const PUBLIC = 100000;
 
@@ -86,10 +88,10 @@ final class RotatorRuleTypesServedIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         self::q('DELETE FROM 202_rotator_rules_redirects WHERE rule_id BETWEEN 7340 AND 7399');
-        self::q('DELETE FROM 202_rotator_rules_criteria WHERE rotator_id = ' . self::ROTATOR);
-        self::q('DELETE FROM 202_rotator_rules WHERE rotator_id = ' . self::ROTATOR);
-        self::q('DELETE FROM 202_rotators WHERE id = ' . self::ROTATOR);
-        self::q('DELETE FROM 202_trackers WHERE tracker_id = ' . self::TRACKER);
+        self::q('DELETE FROM 202_rotator_rules_criteria WHERE rotator_id BETWEEN 7311 AND 7319');
+        self::q('DELETE FROM 202_rotator_rules WHERE rotator_id BETWEEN 7311 AND 7319');
+        self::q('DELETE FROM 202_rotators WHERE id BETWEEN 7311 AND 7319');
+        self::q('DELETE FROM 202_trackers WHERE tracker_id BETWEEN 7331 AND 7339');
         self::q('DELETE FROM 202_last_ips WHERE user_id = ' . self::OWNER);
         self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::OWNER);
         self::q('DELETE FROM 202_users WHERE user_id = ' . self::OWNER);
@@ -103,16 +105,23 @@ final class RotatorRuleTypesServedIntegrationTest extends TestCase
         self::user(self::OWNER);
         self::q('INSERT INTO 202_users_pref SET user_id = ' . self::OWNER
             . ", user_pref_privacy = 'disabled', user_keyword_searched_or_bidded = 'bidded'");
-        self::row('202_rotators', [
-            'id' => self::ROTATOR, 'public_id' => self::ROTATOR + self::PUBLIC, 'user_id' => self::OWNER,
-            'name' => 'rule types', 'default_url' => 'https://default.example/', 'default_campaign' => null,
-            'default_lp' => null,
-        ]);
-        self::row('202_trackers', [
-            'tracker_id' => self::TRACKER, 'user_id' => self::OWNER, 'tracker_id_public' => self::TRACKER + self::PUBLIC,
-            'aff_campaign_id' => 0, 'text_ad_id' => 0, 'ppc_account_id' => 0, 'landing_page_id' => 0,
-            'rotator_id' => self::ROTATOR, 'click_cloaking' => 0, 'tracker_time' => time(),
-        ]);
+        $rotators = [
+            self::ROTATOR => ['rule types', 'https://default.example/'],
+            self::URL_DEFAULT => ['url default', 'https://default.example/?s=[[subid]]'],
+        ];
+        foreach ($rotators as $id => [$name, $url]) {
+            self::row('202_rotators', [
+                'id' => $id, 'public_id' => $id + self::PUBLIC, 'user_id' => self::OWNER,
+                'name' => $name, 'default_url' => $url, 'default_campaign' => null,
+                'default_lp' => null,
+            ]);
+            self::row('202_trackers', [
+                'tracker_id' => self::trackerOf($id), 'user_id' => self::OWNER,
+                'tracker_id_public' => self::trackerOf($id) + self::PUBLIC,
+                'aff_campaign_id' => 0, 'text_ad_id' => 0, 'ppc_account_id' => 0, 'landing_page_id' => 0,
+                'rotator_id' => $id, 'click_cloaking' => 0, 'tracker_time' => time(),
+            ]);
+        }
         // Another account's click stored these first, in other casing: the lookup is shared and case-insensitive.
         self::q("INSERT INTO 202_utm_source SET utm_source = 'R7FX-Cased'");
         self::q("INSERT INTO 202_keywords SET keyword = 'R7FX Cased KW'");
@@ -121,7 +130,7 @@ final class RotatorRuleTypesServedIntegrationTest extends TestCase
             // The account has no IPQualityScore key: the score is unknown, so this matches nobody.
             7340 => ['fraud', 'is_not', 'true', 'https://not-fraud.example/'],
             7341 => ['utm_source', 'is', 'newsletter', 'https://utm.example/'],
-            7342 => ['c1', 'is', 'spring', 'https://c1.example/'],
+            7342 => ['c1', 'is', 'spring', 'https://c1.example/?s=[[subid]]'],
             7343 => ['t202kw', 'is', 'crm trial', 'https://keyword.example/'],
             7344 => ['referer', 'is', 'partner\.example', 'https://referer.example/'],
             7348 => ['utm_source', 'is', 'r7fx-cased', 'https://utm-cased.example/'],
@@ -142,6 +151,12 @@ final class RotatorRuleTypesServedIntegrationTest extends TestCase
             ]);
             self::row('202_rotator_rules_redirects', ['rule_id' => $id, 'redirect_url' => $url, 'weight' => '0', 'name' => '']);
         }
+    }
+
+    /** The tracker of one of the redirectors above. */
+    private static function trackerOf(int $rotator): int
+    {
+        return self::TRACKER + $rotator - self::ROTATOR;
     }
 
     protected function setUp(): void
@@ -244,12 +259,45 @@ final class RotatorRuleTypesServedIntegrationTest extends TestCase
     public function testTheOfferLinkMatchesTheRecordedClick(string $link, string $referer, string $ip, string $offerExtra, string $expected): void
     {
         self::get('/tracking202/redirect/rtr.php?t202id=' . (self::TRACKER + self::PUBLIC) . $link, $ip, $referer);
-        $click = (int) (self::requireScratch()->query('SELECT MAX(click_id) FROM 202_clicks WHERE user_id = ' . self::OWNER)
-            ->fetch_row()[0] ?? 0);
-        self::assertGreaterThan(0, $click, 'the redirector link recorded a click' . $this->serverLog());
+        $click = $this->lastClick();
         $offer = '/tracking202/redirect/offrtr.php?rpi=' . (self::ROTATOR + self::PUBLIC) . $offerExtra;
         [$status, $headers] = self::get($offer, $ip, 'https://lp.example/landing', 'tracking202subid=' . $click);
         self::assertSame(302, $status, $headers . $this->serverLog());
         self::assertStringStartsWith($expected, self::location($headers), $headers);
+    }
+
+    /**
+     * A redirector that sends to a URL fills its [[subid]] with the click,
+     * from a rule and from the default, so the sale comes back to the click:
+     * on the redirector's own link and on a landing page's offer link alike.
+     *
+     * @return iterable<string, array{int, string, string, string}> redirector, link query, address, host
+     */
+    public static function urlDestinations(): iterable
+    {
+        yield 'a rule' => [self::ROTATOR, '&c1=spring', '198.51.100.31', 'https://c1.example/'];
+        yield 'the default' => [self::URL_DEFAULT, '', '198.51.100.32', 'https://default.example/'];
+    }
+
+    /** @dataProvider urlDestinations */
+    public function testAUrlDestinationCarriesTheClickId(int $rotator, string $query, string $ip, string $host): void
+    {
+        [, $direct] = self::get('/tracking202/redirect/rtr.php?t202id=' . (self::trackerOf($rotator) + self::PUBLIC) . $query, $ip);
+        $click = $this->lastClick();
+        self::assertStringStartsWith($host . '?s=' . $click, self::location($direct), 'the redirector\'s own link');
+
+        $offer = '/tracking202/redirect/offrtr.php?rpi=' . ($rotator + self::PUBLIC);
+        [$status, $headers] = self::get($offer, $ip, 'https://lp.example/landing', 'tracking202subid=' . $click);
+        self::assertSame(302, $status, $headers . $this->serverLog());
+        self::assertSame($host . '?s=' . $click, self::location($headers), 'the landing page\'s offer link');
+    }
+
+    private function lastClick(): int
+    {
+        $click = (int) (self::requireScratch()->query('SELECT MAX(click_id) FROM 202_clicks WHERE user_id = ' . self::OWNER)
+            ->fetch_row()[0] ?? 0);
+        self::assertGreaterThan(0, $click, 'the redirector link recorded a click' . $this->serverLog());
+
+        return $click;
     }
 }
