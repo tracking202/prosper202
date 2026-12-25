@@ -1,0 +1,649 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Api\V3;
+
+use Api\V3\Controllers\AgentGuardController;
+use Api\V3\Controllers\MaxxController;
+use Api\V3\Controllers\OfferTestsController;
+use Api\V3\Exception\ValidationException;
+use Api\V3\Support\AgentGuardGate;
+use Api\V3\Support\AgentPauses;
+use PHPUnit\Framework\TestCase;
+use Prosper202\AdPlatforms\AdConnectionStore;
+use Prosper202\AdPlatforms\OpenAiAds\AdvertiserApi;
+use Prosper202\AdPlatforms\OpenAiAds\OpenAiAdsConnections;
+use Prosper202\AgentGuard\GuardStore;
+use Prosper202\AgentGuard\Policy;
+use Prosper202\AgentGuard\TouchedStore;
+use Prosper202\Attribution\WebhookGuard;
+use Prosper202\Attribution\WebhookSender;
+use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationStore;
+use Prosper202\Lpo\MaxxClient;
+
+/**
+ * What the agents' kill switch pauses, against a real server with the ad
+ * platform and Maxx stubbed at the transport: which logged changes are
+ * found, that each is paused once and nothing is ever deleted or turned back
+ * on, and what happens when a platform does not answer, the switch is reset
+ * midway, two processes run it, or a write is still under way.
+ *
+ * Writes users 6194-6195's rows.
+ *
+ * @group integration
+ */
+final class AgentPausesIntegrationTest extends TestCase
+{
+    use \Tests\Report\ScratchReportDatabase;
+
+    private const USER = 6194;
+    private const OTHER = 6195;
+    private const AI_KEY = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa61940001';
+    private const OPENAI_KEY = 'sk-ads-live-pauses-integration-1';
+    private const TABLES = ['202_agent_guard', '202_agent_guard_log', '202_agent_guard_pauses', '202_ad_connections', '202_offer_tests', '202_spend_ledger', '202_conversion_logs'];
+
+    private static int $connection = 0;
+    /** @var list<string> "METHOD path" sent to either platform */
+    private array $sent = [];
+    /** @var array<string, string> what the ad platform holds, status by path */
+    private array $ads = [];
+    /** @var array<string, string> Maxx's experiments, status by key */
+    private array $experiments = [];
+    /** The status the ad platform answers everything with, when it is down. */
+    private ?int $down = null;
+    /** @var (\Closure(string): void)|null called with each request before it is answered */
+    private ?\Closure $before = null;
+
+    public static function setUpBeforeClass(): void
+    {
+        if (!self::connectScratch()) {
+            return;
+        }
+        self::cleanUp();
+        foreach ([self::USER, self::OTHER] as $user) {
+            self::user($user);
+            self::q("INSERT INTO 202_users_pref SET user_id = $user, user_account_currency = 'USD'");
+        }
+        self::q('INSERT INTO 202_api_keys (user_id, api_key, scope, label, created_at) VALUES (' . self::USER . ', '
+            . self::str(self::AI_KEY) . ", NULL, 'AI: Claude', " . time() . ')');
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::cleanUp();
+            self::$db->close();
+            self::$db = null;
+        }
+    }
+
+    protected function setUp(): void
+    {
+        self::requireScratch();
+        foreach (self::TABLES as $table) {
+            self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
+        }
+        self::q('DO RELEASE_ALL_LOCKS()');
+        $conn = new Connection(self::$db);
+        self::$connection = (int) (new OpenAiAdsConnections(new AdConnectionStore($conn), $this->adsApi(), new DestinationStore($conn), str_repeat('a', 64)))
+            ->connect(self::USER, self::OPENAI_KEY, null, 1)['connection_id'];
+        $this->sent = [];
+        $this->ads = ['campaigns/cmpn_1' => 'active', 'campaigns/cmpn_2' => 'active', 'campaigns/cmpn_3' => 'active', 'ads/ad_1' => 'active'];
+        $this->experiments = ['exp_runningabcd1' => 'running', 'exp_draftabcd123' => 'draft'];
+    }
+
+    private static function cleanUp(): void
+    {
+        foreach ([...self::TABLES, '202_api_keys', '202_users_pref', '202_users'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
+        }
+    }
+
+    private function adsApi(): AdvertiserApi
+    {
+        $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.20'], '203.0.113.0/24');
+
+        return new AdvertiserApi(new WebhookSender($guard, function (array $options): array {
+            $method = isset($options[CURLOPT_POSTFIELDS]) && !($options[CURLOPT_HTTPGET] ?? false) ? 'POST' : 'GET';
+            $method = $options[CURLOPT_CUSTOMREQUEST] ?? $method;
+            $path = ltrim((string) parse_url(substr((string) $options[CURLOPT_URL], strlen(AdvertiserApi::BASE) - 1), PHP_URL_PATH), '/');
+            $this->sent[] = $method . ' ' . $path;
+            if ($this->before !== null) {
+                ($this->before)($method . ' ' . $path);
+            }
+            [$status, $body] = $this->adAnswer($method, $path);
+
+            return ['status' => $status, 'body' => $body, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null];
+        }));
+    }
+
+    /** @return array{0: int, 1: string} */
+    private function adAnswer(string $method, string $path): array
+    {
+        if ($path === 'ad_account') {
+            return [200, (string) file_get_contents(dirname(__DIR__, 2) . '/fixtures/openai-ads/ad_account.json')];
+        }
+        if ($this->down !== null) {
+            return [$this->down, '{"error":{"message":"The service is overloaded."}}'];
+        }
+        $object = (string) preg_replace('#/(pause|activate)$#', '', $path);
+        if (!isset($this->ads[$object])) {
+            return [404, '{"error":{"message":"Not found"}}'];
+        }
+        if ($object !== $path) {
+            $this->ads[$object] = str_ends_with($path, '/pause') ? 'paused' : 'active';
+        }
+        [$level, $id] = explode('/', $object);
+        $record = (array) json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/fixtures/openai-ads/' . ($level === 'ads' ? 'ad' : 'campaign') . '.json'), true);
+
+        return [200, (string) json_encode(['id' => $id, 'status' => $this->ads[$object]] + ($level === 'campaigns' ? ['end_time' => null] : []) + $record)];
+    }
+
+    private function maxx(): MaxxController
+    {
+        return new MaxxController(self::$db, self::USER, new MaxxClient('cust_key_1', 'https://maxx.example.test', function (string $method, string $url, ?string $body): array {
+            $path = substr((string) parse_url($url, PHP_URL_PATH), strlen(MaxxClient::PATH));
+            $this->sent[] = $method . ' maxx' . $path;
+            $key = explode('/', $path)[2] ?? '';
+            if (!isset($this->experiments[$key])) {
+                return [404, '{"error":"x","message":"No such experiment.","code":"not_found"}'];
+            }
+            if ($method === 'POST') {
+                $this->experiments[$key] = (string) (json_decode((string) $body, true)['status'] ?? '');
+            }
+
+            return [200, (string) json_encode(['valid' => true, 'data' => ['experiment' => ['key' => $key, 'version' => 3, 'status' => $this->experiments[$key]]]])];
+        }));
+    }
+
+    private static function gate(string $key = self::AI_KEY, int $hoursAgo = 0, int $lockWait = 15): AgentGuardGate
+    {
+        return new AgentGuardGate(
+            self::$db,
+            $key,
+            self::USER,
+            $key === '',
+            static fn (int $account, string $currency, array $args): array => [['budgets' => [], 'paused_budgets' => []], null],
+            static fn (): int => (time() - $hoursAgo * 3600) * 1000,
+            $lockWait,
+        );
+    }
+
+    private function pauses(int $lockWait = 15): AgentPauses
+    {
+        return new AgentPauses(self::$db, self::gate('', 0, $lockWait), $this->adsApi(), $this->maxx());
+    }
+
+    private function api(int $user = self::USER, int $lockWait = 15): AgentGuardController
+    {
+        return new AgentGuardController(self::$db, $user, self::gate('', 0, $lockWait), 'signed in', static fn (): int => time() * 1000, $this->pauses($lockWait));
+    }
+
+    /** Limits that let every change of the agent's run, so what is logged is what it changed. */
+    private function letEverythingRun(array $killSwitch = []): void
+    {
+        $start = Policy::starting('USD');
+        $this->api()->put(['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => array_replace($start, [
+            'steps' => ['max_changes_per_24h' => 0, 'cooldown_hours' => 0] + $start['steps'],
+            'approval' => ['any_increase' => false, 'budget_increase_over' => 0, 'new_spend' => false],
+            'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'kill_switch' => $killSwitch + $start['kill_switch'],
+            'tools' => $start['tools'] + ['google_ads.set_budget' => ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount']],
+        ])]);
+    }
+
+    /** One write the agent made, as the API logs it, $hoursAgo. */
+    private function agentDid(string $method, string $path, string $area, int $hoursAgo = 1, array $body = []): int
+    {
+        $gate = self::gate(self::AI_KEY, $hoursAgo);
+        $id = $gate->check(self::USER, $method, $path, $area, AgentGuardGate::DIRECT, true, $body);
+        $gate->release(self::USER);
+        self::assertIsInt($id);
+
+        return $id;
+    }
+
+    private function turnedOn(string $object, int $hoursAgo = 1): int
+    {
+        return $this->agentDid('POST', '/ad-connections/' . self::$connection . "/$object/activate", 'ad-connections', $hoursAgo);
+    }
+
+    /** @return array<string, string> status by platform and id */
+    private static function statuses(?array $pauses): array
+    {
+        self::assertNotNull($pauses);
+        $by = [];
+        foreach ($pauses['items'] as $i) {
+            $by[$i['platform'] . ' ' . $i['level'] . ' ' . ($i['object_id'] ?? '-')] = $i['status'];
+        }
+
+        return $by;
+    }
+
+    private static function offerTest(int $user, string $approval): void
+    {
+        $account = (string) (new \ReflectionMethod(OfferTestsController::class, 'account'))->invoke(new OfferTestsController(self::$db, $user));
+        self::q("INSERT INTO 202_offer_tests SET user_id = $user, approval = '$approval', campaign_id = 9, pool = 'homes', experiment = 'exp', revision = 1, active = 1, published_at = 1, snapshot = "
+            . self::str((string) json_encode(['experiment' => 'exp', 'account' => $account])));
+    }
+
+    public function testTheSwitchPausesWhatAgentsChangedInItsWindowAndNothingElse(): void
+    {
+        $this->letEverythingRun();
+        $approval = str_repeat('ab', 32);
+        self::offerTest(self::USER, $approval);
+        self::offerTest(self::OTHER, $approval);
+        $this->ads += ['campaigns/cmpn_old' => 'active', 'campaigns/cmpn_failed' => 'active', 'campaigns/cmpn_mine' => 'active', 'campaigns/cmpn_off' => 'paused'];
+
+        $this->turnedOn('campaigns/cmpn_1', 71);
+        $this->turnedOn('campaigns/cmpn_1', 2);
+        $this->turnedOn('campaigns/cmpn_old', 73);
+        $this->turnedOn('campaigns/cmpn_off');
+        $this->turnedOn('ads/ad_1');
+        $this->agentDid('POST', '/ad-connections/' . self::$connection . '/campaigns/cmpn_2/template', 'ad-connections');
+        $this->agentDid('POST', '/ad-connections/' . self::$connection . '/campaigns/cmpn_3/pause', 'ad-connections');
+        self::gate()->notRun(self::USER, $this->turnedOn('campaigns/cmpn_failed'), new ValidationException('refused', []));
+        $this->agentDid('POST', '/maxx/experiments/exp_runningabcd1/publish', 'maxx');
+        $this->agentDid('PATCH', '/maxx/experiments/exp_draftabcd123', 'maxx');
+        $this->agentDid('POST', '/ltv/offer-tests/publish', 'ltv', 1, ['approval' => $approval]);
+        $this->agentDid('POST', '/campaigns', 'campaigns');
+        $this->agentDid('PUT', '/landing-pages/4', 'landing-pages');
+
+        $data = $this->api()->kill([], true)['data'];
+        self::assertSame([true, true, false], [$data['killed'], $data['pauses']['listed'], $data['pauses']['has_more']]);
+        self::assertSame([
+            'chatgpt_ads ads ad_1' => 'paused',
+            'chatgpt_ads campaigns cmpn_1' => 'paused',
+            'chatgpt_ads campaigns cmpn_2' => 'paused',
+            'chatgpt_ads campaigns cmpn_off' => 'paused',
+            'maxx experiment exp_draftabcd123' => 'paused',
+            'maxx experiment exp_runningabcd1' => 'paused',
+            'prosper202 offer-test ' . $approval => 'paused',
+        ], self::statusesSorted($data['pauses']));
+        self::assertSame(['pending' => 0, 'paused' => 7, 'not_paused' => 0, 'by_hand' => 0, 'cancelled' => 0], self::keyed($data['pauses']['counts']));
+        self::assertSame(['AI: Claude'], array_values(array_unique(array_column($data['pauses']['items'], 'agent'))));
+
+        self::assertSame(
+            ['campaigns/cmpn_1' => 'paused', 'campaigns/cmpn_2' => 'paused', 'campaigns/cmpn_3' => 'active', 'ads/ad_1' => 'paused',
+                'campaigns/cmpn_old' => 'active', 'campaigns/cmpn_failed' => 'active', 'campaigns/cmpn_mine' => 'active', 'campaigns/cmpn_off' => 'paused'],
+            $this->ads,
+            'older than 72 hours, failed, only paused, or never touched by an agent: left alone'
+        );
+        self::assertSame(['exp_runningabcd1' => 'paused', 'exp_draftabcd123' => 'draft'], $this->experiments);
+        $byId = array_column($data['pauses']['items'], 'detail', 'object_id');
+        self::assertSame(['It was already paused.', 'It was not running (draft).', null], [$byId['cmpn_off'], $byId['exp_draftabcd123'], $byId['cmpn_1']]);
+        $active = self::$db->query("SELECT user_id, active FROM 202_offer_tests WHERE approval = '$approval' ORDER BY user_id")->fetch_all();
+        self::assertSame([[(string) self::USER, null], [(string) self::OTHER, '1']], array_map(static fn (array $r): array => [(string) $r[0], $r[1] === null ? null : (string) $r[1]], $active), 'another account\'s test of the same plan runs on');
+
+        $writes = array_values(array_filter($this->sent, static fn (string $r): bool => !str_starts_with($r, 'GET ')));
+        self::assertSame(['POST ads/ad_1/pause', 'POST maxx/experiments/exp_runningabcd1/status'], array_slice($writes, 2), 'a campaign, which stops everything under it, goes first');
+        sort($writes);
+        self::assertSame(['POST ads/ad_1/pause', 'POST campaigns/cmpn_1/pause', 'POST campaigns/cmpn_2/pause', 'POST maxx/experiments/exp_runningabcd1/status'], $writes, 'each paused once, and nothing deleted');
+
+        $this->sent = [];
+        $off = $this->api()->kill([], false)['data'];
+        self::assertSame([false, 7, []], [$off['killed'], $off['pauses']['counts']['paused'], $this->sent], 'a reset sends nothing, and the list stays to be read');
+        self::assertNull($this->api(self::OTHER)->get()['data']['pauses'], 'another account sees none of it');
+    }
+
+    /** @param array<string, int> $counts @return array<string, int> */
+    private static function keyed(array $counts): array
+    {
+        return array_replace(array_fill_keys(['pending', 'paused', 'not_paused', 'by_hand', 'cancelled'], -1), $counts);
+    }
+
+    public function testAChangeOnAnotherPlatformIsForAPersonToPause(): void
+    {
+        $this->letEverythingRun();
+        $check = fn (string $campaign, float $to, bool $willRun): array => $this->api()->check(['tool' => 'google_ads.set_budget', 'args' => ['campaign_id' => $campaign, 'amount' => $to], 'budgets' => [$campaign => 50], 'will_run' => $willRun])['data'];
+        self::assertTrue($check('111', 55, true)['logged_as_run']);
+        self::assertSame('ask', $check('222', 500, true)['decision']);
+        self::assertSame('allow', $check('333', 55, false)['decision'], 'only looked at');
+
+        $pauses = $this->api()->kill([], true)['data']['pauses'];
+        self::assertSame(['google_ads campaign 111' => 'by_hand', 'google_ads campaign 222' => 'by_hand'], self::statusesSorted($pauses));
+        $detail = array_column($pauses['items'], 'detail', 'object_id');
+        self::assertNull($detail['111']);
+        self::assertStringContainsString('asked for a person\'s yes', (string) $detail['222'], 'it may have been made after the yes');
+        self::assertSame([], $this->sent, 'Prosper202 sends that platform nothing');
+        self::assertSame([], (new TouchedStore(new Connection(self::$db)))->due(time()), 'and never tries');
+    }
+
+    /** @return array<string, string> */
+    private static function statusesSorted(?array $pauses): array
+    {
+        $s = self::statuses($pauses);
+        ksort($s);
+
+        return $s;
+    }
+
+    public function testTheOwnerSetsHowFarBackItLooks(): void
+    {
+        $this->letEverythingRun(['pause_hours' => 6]);
+        $this->turnedOn('campaigns/cmpn_1', 5);
+        $this->turnedOn('campaigns/cmpn_2', 7);
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused'], self::statuses($this->api()->kill([], true)['data']['pauses']));
+
+        self::q('DELETE FROM 202_agent_guard_pauses');
+        $this->letEverythingRun(['pause_hours' => 0]);
+        $this->sent = [];
+        $data = $this->api()->kill([], true)['data'];
+        self::assertSame([true, true, [], []], [$data['killed'], $data['pauses']['listed'], $data['pauses']['items'], $this->sent], '0 pauses nothing, and the switch is on all the same');
+    }
+
+    public function testWhatAPlatformDoesNotAnswerForIsTriedAgainLater(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1');
+        $this->down = 503;
+        $first = $this->api()->kill([], true)['data'];
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'pending'], self::statuses($first['pauses']));
+        self::assertStringContainsString('tried again by the cron job', (string) $first['pauses']['items'][0]['detail']);
+        $touched = new TouchedStore(new Connection(self::$db));
+        self::assertSame([[], [self::USER]], [$touched->due(time() + 50), $touched->due(time() + 61)], 'in a minute, not at once');
+
+        $this->sent = [];
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame([], $this->sent, 'its turn has not come');
+        self::q('UPDATE 202_agent_guard_pauses SET next_try_at = ' . time() . ' WHERE user_id = ' . self::USER);
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertGreaterThan(110, (int) self::$db->query('SELECT next_try_at - ' . time() . ' FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER)->fetch_row()[0], 'the second wait is twice the first');
+
+        $this->down = null;
+        self::q('UPDATE 202_agent_guard_pauses SET next_try_at = ' . time() . ' WHERE user_id = ' . self::USER);
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused'], self::statuses($this->api()->get()['data']['pauses']));
+        self::assertSame('paused', $this->ads['campaigns/cmpn_1']);
+        self::assertSame([], $touched->due(time() + 86400), 'done, it is not tried again');
+    }
+
+    public function testItGivesUpAfterAboutADayAndSaysSo(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1');
+        $this->down = 503;
+        $this->api()->kill([], true);
+        self::q('UPDATE 202_agent_guard_pauses SET next_try_at = ' . time() . ', attempts = ' . (AgentPauses::MAX_TRIES - 1) . ' WHERE user_id = ' . self::USER);
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        $pauses = $this->api()->get()['data']['pauses'];
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'not_paused'], self::statuses($pauses));
+        self::assertStringStartsWith('Not paused in 30 tries, the last one now, so pause it yourself: Could not read cmpn_1', (string) $pauses['items'][0]['detail']);
+        self::assertSame([], (new TouchedStore(new Connection(self::$db)))->due(time() + 86400));
+    }
+
+    public function testARefusalIsNotTriedAgainAndLeavesTheRest(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_gone');
+        $this->turnedOn('campaigns/cmpn_1');
+        $this->agentDid('POST', '/ad-connections/99999/campaigns/cmpn_1/activate', 'ad-connections');
+        $pauses = $this->api()->kill([], true)['data']['pauses'];
+        $byKey = [];
+        foreach ($pauses['items'] as $i) {
+            $byKey[$i['connection_id'] . ' ' . $i['object_id']] = [$i['status'], (string) $i['detail']];
+        }
+        self::assertSame('paused', $byKey[self::$connection . ' cmpn_1'][0]);
+        self::assertSame('not_paused', $byKey[self::$connection . ' cmpn_gone'][0]);
+        self::assertStringContainsString('cmpn_gone', $byKey[self::$connection . ' cmpn_gone'][1]);
+        self::assertSame('not_paused', $byKey['99999 cmpn_1'][0]);
+        self::assertStringContainsString('ad connection is removed', $byKey['99999 cmpn_1'][1]);
+        self::assertSame('not_paused', $pauses['items'][0]['status'], 'what a person has to see to comes first');
+    }
+
+    public function testAResetLeavesWhatWasNotPausedRunningAndTheNextTurnOnPausesIt(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1');
+        $this->down = 503;
+        $this->api()->kill([], true);
+        $this->down = null;
+        $this->sent = [];
+        $reset = $this->api()->kill([], false)['data']['pauses'];
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'cancelled'], self::statuses($reset));
+        self::q('UPDATE 202_agent_guard_pauses SET next_try_at = 1 WHERE user_id = ' . self::USER);
+        self::assertSame([], (new TouchedStore(new Connection(self::$db)))->due(time()));
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame([[], 'active'], [$this->sent, $this->ads['campaigns/cmpn_1']]);
+
+        // In the same second as the first time, or later: a new turn on pauses it.
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused'], self::statuses($this->api()->kill([], true)['data']['pauses']));
+        self::assertSame('paused', $this->ads['campaigns/cmpn_1']);
+        $this->ads['campaigns/cmpn_1'] = 'active';
+        $this->api()->kill([], false);
+        self::q('UPDATE 202_agent_guard_pauses SET killed_at = killed_at - 60 WHERE user_id = ' . self::USER);
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused'], self::statuses($this->api()->kill([], true)['data']['pauses']), 'turned back on by a person, and the switch goes on once more');
+        self::assertSame('paused', $this->ads['campaigns/cmpn_1']);
+        self::assertSame('2', (string) self::$db->query('SELECT COUNT(*) FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER)->fetch_row()[0], 'each time has its own list');
+    }
+
+    public function testAResetWhileOneIsBeingPausedSaysWhatHappenedToIt(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1');
+        $this->turnedOn('campaigns/cmpn_2');
+        $this->before = function (string $request): void {
+            if (str_ends_with($request, '/pause')) {
+                (new GuardStore(new Connection(self::$db)))->setKilled(self::USER, false, 'a person', time());
+                (new TouchedStore(new Connection(self::$db)))->cancel(self::USER, time());
+            }
+        };
+        $counts = self::keyed($this->api()->kill([], true)['data']['pauses']['counts']);
+        self::assertSame([1, 1, 0], [$counts['paused'], $counts['cancelled'], $counts['pending']], 'the one already sent is paused; the other is left running');
+        self::assertCount(1, array_filter($this->sent, static fn (string $r): bool => str_ends_with($r, '/pause')));
+    }
+
+    public function testAResetDuringATryThatFailsIsNotTriedAgain(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1');
+        $this->down = 503;
+        $this->before = static function (): void {
+            (new TouchedStore(new Connection(self::$db)))->cancel(self::USER, time());
+        };
+        $pauses = $this->api()->kill([], true)['data']['pauses'];
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'cancelled'], self::statuses($pauses));
+        self::assertSame('The kill switch was reset before this was paused.', $pauses['items'][0]['detail']);
+        self::assertSame([], (new TouchedStore(new Connection(self::$db)))->due(time() + 86400));
+    }
+
+    public function testAnExperimentTheAgentDeletedIsNotListed(): void
+    {
+        $this->letEverythingRun();
+        $this->agentDid('POST', '/maxx/experiments/exp_runningabcd1/publish', 'maxx', 3);
+        $this->agentDid('DELETE', '/maxx/experiments/exp_runningabcd1', 'maxx', 2);
+        $this->agentDid('POST', '/maxx/experiments/exp_draftabcd123/publish', 'maxx', 1);
+        self::assertSame(['maxx experiment exp_draftabcd123' => 'paused'], self::statuses($this->api()->kill([], true)['data']['pauses']));
+    }
+
+    public function testAProposalAPersonAppliedIsTheAgentsChange(): void
+    {
+        $this->letEverythingRun();
+        $path = '/ad-connections/' . self::$connection . '/campaigns/cmpn_1/activate';
+        self::assertNull(self::gate()->check(self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::STAGED, true));
+        self::assertSame([], self::statuses($this->api()->kill([], true)['data']['pauses']), 'proposed only: nothing was changed');
+        $this->api()->kill([], false);
+        self::assertSame([], self::gate('')->approved(self::USER, null, 'POST', $path, ['ad-connections'], []), 'a person\'s own staged change is not an agent\'s');
+        $applying = self::gate('');
+        $ids = $applying->approved(self::USER, 'AI: Claude', 'POST', $path, ['ad-connections'], []);
+        self::assertCount(1, $ids);
+        $other = self::otherConnection();
+        try {
+            $free = static fn (): string => (string) $other->query('SELECT IS_FREE_LOCK(' . self::str(self::lockName('p202_guard_')) . ')')->fetch_row()[0];
+            self::assertSame('0', $free(), 'the switch waits for it, as for the agent\'s own writes');
+            $applying->release(self::USER);
+            self::assertSame('1', $free());
+        } finally {
+            $other->close();
+        }
+        self::assertSame(1, (int) self::$db->query('SELECT executed FROM 202_agent_guard_log WHERE log_id = ' . $ids[0])->fetch_row()[0]);
+        self::assertSame(0, $this->api()->get()['data']['status']['changes_24h'], 'it does not count toward the agent\'s daily limit');
+        $pauses = $this->api()->kill([], true)['data']['pauses'];
+        self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused'], self::statuses($pauses));
+        self::assertSame('AI: Claude', $pauses['items'][0]['agent']);
+    }
+
+    /** A second connection, as a request running at the same time has. */
+    private static function otherConnection(): \mysqli
+    {
+        $db = mysqli_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        self::assertInstanceOf(\mysqli::class, $db);
+
+        return $db;
+    }
+
+    private static function lockName(string $prefix): string
+    {
+        return $prefix . sha1((string) self::$db->query('SELECT DATABASE()')->fetch_row()[0]) . '_' . self::USER;
+    }
+
+    public function testAWriteLetThroughBeforeTheSwitchIsWaitedFor(): void
+    {
+        $this->letEverythingRun();
+        $other = self::otherConnection();
+        try {
+            // The agent's write was allowed and is still running in its own request.
+            $agent = new AgentGuardGate($other, self::AI_KEY, self::USER, false, static fn (): array => [['budgets' => [], 'paused_budgets' => []], null], static fn (): int => time() * 1000);
+            self::assertIsInt($agent->check(self::USER, 'POST', '/ad-connections/' . self::$connection . '/campaigns/cmpn_1/activate', 'ad-connections', AgentGuardGate::DIRECT, true));
+            $data = $this->api(self::USER, 0)->kill([], true)['data'];
+            self::assertSame([true, false, []], [$data['killed'], $data['pauses']['listed'], $data['pauses']['items']], 'on at once, and the list waits for that write');
+            self::assertSame([], $this->sent);
+            self::assertSame([self::USER], (new TouchedStore(new Connection(self::$db)))->due(time()), 'the cron job goes on with it');
+
+            $agent->release(self::USER);
+            $this->pauses()->run(self::USER, microtime(true) + 5);
+            self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'paused'], self::statuses($this->api()->get()['data']['pauses']));
+        } finally {
+            $other->close();
+        }
+    }
+
+    public function testTwoProcessesDoNotPauseTheSameThingAtOnce(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1');
+        $other = self::otherConnection();
+        try {
+            self::assertSame('1', (string) $other->query('SELECT GET_LOCK(' . self::str(self::lockName('p202_pauses_')) . ', 0)')->fetch_row()[0]);
+            self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'pending'], self::statuses($this->api()->kill([], true)['data']['pauses']));
+            self::assertSame([], $this->sent, 'the other one is on it');
+            $other->query('DO RELEASE_ALL_LOCKS()');
+            $this->pauses()->run(self::USER, microtime(true) + 5);
+            self::assertSame('paused', $this->ads['campaigns/cmpn_1']);
+            self::assertSame('1', (string) $other->query('SELECT GET_LOCK(' . self::str(self::lockName('p202_pauses_')) . ', 0)')->fetch_row()[0], 'and lets the next one in');
+        } finally {
+            $other->close();
+        }
+    }
+
+    public function testItStopsWhenItsTimeIsUpAndTheRestIsDue(): void
+    {
+        $this->letEverythingRun();
+        foreach (['cmpn_1', 'cmpn_2', 'cmpn_3'] as $id) {
+            $this->turnedOn('campaigns/' . $id);
+        }
+        (new GuardStore(new Connection(self::$db)))->setKilled(self::USER, true, 'a person', time());
+        $this->before = static function (string $request): void {
+            if (str_ends_with($request, '/pause')) {
+                usleep(300000);
+            }
+        };
+        $this->pauses()->run(self::USER, microtime(true) + 0.2);
+        $counts = self::keyed($this->api()->get()['data']['pauses']['counts']);
+        self::assertSame([1, 2], [$counts['paused'], $counts['pending']]);
+        self::assertSame([self::USER], (new TouchedStore(new Connection(self::$db)))->due(time()));
+    }
+
+    public function testAnIdNoPlatformGaveDoesNotKeepTheRestFromBeingPaused(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1', 2);
+        $this->turnedOn('campaigns/' . str_repeat('x', 200));
+        $pauses = $this->api()->kill([], true)['data']['pauses'];
+        self::assertTrue($pauses['listed']);
+        self::assertSame('paused', self::statuses($pauses)['chatgpt_ads campaigns cmpn_1'] ?? null);
+        self::assertSame([1, 1], [$pauses['counts']['paused'], $pauses['counts']['not_paused']]);
+    }
+
+    public function testAPolicyThatDoesNotReadStillPauses(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1', 71);
+        $this->turnedOn('campaigns/cmpn_2', 73);
+        self::q("UPDATE 202_agent_guard SET policy = '{\"mode\": 7}' WHERE user_id = " . self::USER);
+        try {
+            $this->api()->kill([], true);
+            self::fail('the limits read');
+        } catch (\Prosper202\AgentGuard\UnreadableGuardException) {
+        }
+        self::assertSame(['paused', 'active'], [$this->ads['campaigns/cmpn_1'], $this->ads['campaigns/cmpn_2']], 'the starting 72 hours');
+    }
+
+    public function testBeforeTheUpgradeTheSwitchTurnsAndPausesNothing(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1');
+        $versions = array_column(self::$db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC), 'version');
+        $store = static function (string $version): void {
+            self::q('DELETE FROM 202_version');
+            self::q('INSERT INTO 202_version (version) VALUES (' . self::str($version) . ')');
+        };
+        self::q('RENAME TABLE 202_agent_guard_pauses TO 202_agent_guard_pauses_away');
+        self::q('ALTER TABLE 202_agent_guard CHANGE pauses_due pauses_away tinyint(1) unsigned NOT NULL DEFAULT 0');
+        try {
+            $store('1.9.82');
+            $on = $this->api()->kill([], true)['data'];
+            self::assertSame([true, null, []], [$on['killed'], $on['pauses'], $this->sent]);
+            self::assertSame([], (new TouchedStore(new Connection(self::$db)))->due(time()));
+            $off = $this->api()->kill([], false)['data'];
+            self::assertSame([false, null], [$off['killed'], $off['pauses']]);
+
+            $store('1.9.83');
+            foreach ([fn () => $this->api()->kill([], true), fn () => (new TouchedStore(new Connection(self::$db)))->due(time()), fn () => $this->api()->get()] as $i => $call) {
+                try {
+                    $call();
+                    self::fail("a missing table or column read as nothing to pause ($i)");
+                } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+                    self::assertStringContainsString('pauses', $e->getMessage());
+                }
+            }
+        } finally {
+            self::q('RENAME TABLE 202_agent_guard_pauses_away TO 202_agent_guard_pauses');
+            self::q("ALTER TABLE 202_agent_guard CHANGE pauses_away pauses_due tinyint(1) unsigned NOT NULL DEFAULT '0'");
+            self::q('DELETE FROM 202_version');
+            foreach ($versions as $version) {
+                self::q('INSERT INTO 202_version (version) VALUES (' . self::str((string) $version) . ')');
+            }
+        }
+    }
+
+    public function testASwitchTurnedOnBeforeTheUpgradePausesNothingAfterIt(): void
+    {
+        $this->letEverythingRun();
+        $this->turnedOn('campaigns/cmpn_1');
+        self::q('UPDATE 202_agent_guard SET killed = 1, killed_at = ' . time() . ", killed_by = 'a person', pauses_due = 0 WHERE user_id = " . self::USER);
+        $this->pauses()->run(self::USER, microtime(true) + 5);
+        self::assertSame([[], null], [$this->sent, $this->api()->get()['data']['pauses']]);
+        self::assertSame([], (new TouchedStore(new Connection(self::$db)))->due(time()));
+    }
+
+    public function testOldListsGoWithTheLogTheyWereMadeFrom(): void
+    {
+        $this->letEverythingRun();
+        $old = time() - 91 * 86400;
+        foreach ([[self::USER, $old], [self::USER, $old + 2 * 86400], [self::OTHER, $old]] as [$user, $at]) {
+            self::q("INSERT INTO 202_agent_guard_pauses (user_id, killed_at, platform, connection_id, level, object_id, changed_ms, status, updated_at) VALUES ($user, $at, 'another', 0, 'campaign', 'x', 1, 'by_hand', $at)");
+        }
+        $this->api()->kill([], true);
+        $left = self::$db->query('SELECT user_id, killed_at FROM 202_agent_guard_pauses WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ') ORDER BY user_id')->fetch_all();
+        self::assertSame([[self::USER, $old + 2 * 86400], [self::OTHER, $old]], array_map(static fn (array $r): array => [(int) $r[0], (int) $r[1]], $left));
+    }
+}

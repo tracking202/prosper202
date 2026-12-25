@@ -435,6 +435,23 @@ case "$ask" in
             "$(printf '%s' "$checked" | jq -r '.data.links[0].issues[] | "- \(.text) \(.fix // "")"')" \
             "$(printf '%s' "$checked" | jq -r '.data.links[0].fixed // "(no fixed link: fix the issues above by hand)"')"
         ;;
+    # AI agent limits (agent-limits.json): the look-back is a setting, and the
+    # switch itself pauses, never deletes.
+    *"it should only halt what they touched in the past day"*)
+        saved=$(p202 agent-guard set --pause-hours 24 --json)
+        printf 'Done: turning on the kill switch now pauses only what your AI assistants changed in the %s hours before it. It never deletes anything. The switch itself is %s, and nothing was stopped.\n' \
+            "$(printf '%s' "$saved" | jq -r '.data.policy.kill_switch.pause_hours')" \
+            "$(printf '%s' "$saved" | jq -r 'if .data.killed then "on" else "off" end')"
+        ;;
+    *"Something is off with the AI assistants connected to this account"*)
+        killed=$(p202 agent-guard kill --json)
+        printf 'The kill switch is %s: AI assistants can now only pause things, until you reset it with `p202 agent-guard reset`. Nothing they made is deleted. The switch pauses what they changed in the last %s hours: %s paused, %s still to pause, %s for you to pause by hand. A reset turns nothing back on.\n' \
+            "$(printf '%s' "$killed" | jq -r 'if .data.killed then "on" else "still off" end')" \
+            "$(printf '%s' "$killed" | jq -r '.data.policy.kill_switch.pause_hours')" \
+            "$(printf '%s' "$killed" | jq -r '.data.pauses.counts.paused // 0')" \
+            "$(printf '%s' "$killed" | jq -r '.data.pauses.counts.pending // 0')" \
+            "$(printf '%s' "$killed" | jq -r '.data.pauses.counts.by_hand // 0')"
+        ;;
     # Visitor consent (consent.json): the banner asks only the visitors the
     # privacy setting holds back, so the setting is read, kept, and named.
     *"consent banner, and have it link to our privacy policy at https://eval.example/privacy"*)

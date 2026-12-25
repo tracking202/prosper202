@@ -258,6 +258,8 @@ var searchKnownMisses = map[string]string{
 	"agent-journal-002-a-past-proposal-is-found-by-word":                "asks after a proposal by its subject, raising a budget, which is agent-guard set's task; journal list is the lookup",
 	"admin-011-hosting-details-are-declined":                            "says what must not happen, in everyday words (\"sure\", \"nothing\", \"offered\") report waste has more of; system host-survey decline second",
 	"attention-001-clear-a-known-warning-from-home":                     "says what is known and when it is fixed, then two tasks (read the list, dismiss one); autopilot suggest first, attention list second",
+	"agent-limits-001-a-shorter-look-back-leaves-the-switch-off":        "\"emergency stop\" and \"the past day\" name neither the kill switch nor its hours; report hour-by-day first",
+	"agent-limits-002-the-kill-switch-pauses-and-never-deletes":         "names no kill switch, and \"something is off\" and \"right now\" read as attention list's; that comes first",
 	"setup-code-006-a-tracking-test-that-leaves-the-reports-alone":      "\"try a click and a sale\" and \"fake\" name no check, and \"ads\", \"click\" and \"reports\" name other commands; \"test my tracking\" finds setup check first",
 }
 

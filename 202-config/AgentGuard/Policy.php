@@ -22,6 +22,8 @@ final class Policy
     public const VERSION = 1;
     /** The most changes in 24 hours a policy may allow: GuardStore reads one more than this to count them. */
     public const MAX_CHANGES_PER_24H = 5000;
+    /** How far back the kill switch looks for what agents changed, in hours, until an owner says otherwise. */
+    public const PAUSE_HOURS = 72;
 
     /** Prosper202's own writes, as RouteTool names them. */
     public const PAUSE_TOOLS = ['ad_campaign_pause', 'ad_group_pause', 'ad_pause'];
@@ -34,9 +36,9 @@ final class Policy
     private const TOP_KEYS = ['version', 'mode', 'currency', 'default_action', 'caps', 'steps', 'approval', 'kill_switch', 'anomaly', 'audit', 'tools'];
     private const GROUP_KEYS = [
         'caps' => ['daily_spend', 'monthly_spend', 'campaign_daily_budget'],
-        'steps' => ['max_budget_change_pct', 'max_bid_change_pct', 'max_changes_per_24h', 'cooldown_hours'],
-        'approval' => ['budget_increase_over', 'new_spend'],
-        'kill_switch' => ['target_cpa', 'cpa_multiple', 'hours', 'min_spend', 'roas_floor'],
+        'steps' => ['max_budget_change_pct', 'max_bid_change_pct', 'max_budget_cut_pct', 'max_changes_per_24h', 'cooldown_hours'],
+        'approval' => ['any_increase', 'budget_increase_over', 'new_spend'],
+        'kill_switch' => ['target_cpa', 'cpa_multiple', 'hours', 'min_spend', 'roas_floor', 'pause_hours'],
         'anomaly' => ['spend_multiple', 'baseline_hours'],
     ];
     private const TOOL_KEYS = ['kind', 'action', 'campaign_arg', 'value_arg', 'scale'];
@@ -47,12 +49,11 @@ final class Policy
     }
 
     /**
-     * The policy an account starts from: a dry run, so every write a guarded
-     * key sends is refused and logged with what the guard would have decided,
-     * until a person has seen enough and switches it to enforce;
-     * no spend caps until they are set; turning anything on asks first,
-     * deletes ask first, pausing is checked (and always allowed while the
-     * kill switch is on), and other setup changes run.
+     * The policy an account has until it saves its own, in force from the
+     * start: whatever adds spend (a raise of a budget or bid, turning
+     * something on) asks a person first, spend may be lowered, pausing is
+     * always allowed, and deletes and other setup changes run. No spend caps
+     * until they are set.
      *
      * @return array<string, mixed>
      */
@@ -67,22 +68,38 @@ final class Policy
         }
         $tools[self::TEMPLATE_TOOL] = ['kind' => 'other', 'action' => 'allow'];
         $tools[self::EVENT_SETTINGS_TOOL] = ['kind' => 'other', 'action' => 'allow'];
-        $tools[self::DELETE_TOOL] = ['kind' => 'delete', 'action' => 'ask'];
+        $tools[self::DELETE_TOOL] = ['kind' => 'delete', 'action' => 'allow'];
         $tools[self::SETUP_TOOL] = ['kind' => 'other', 'action' => 'allow'];
 
         return [
             'version' => self::VERSION,
-            'mode' => 'dry_run',
+            'mode' => 'enforce',
             'currency' => $currency,
             'default_action' => 'ask',
             'caps' => ['daily_spend' => 0, 'monthly_spend' => 0, 'campaign_daily_budget' => 0],
-            'steps' => ['max_budget_change_pct' => 20, 'max_bid_change_pct' => 15, 'max_changes_per_24h' => 12, 'cooldown_hours' => 24],
-            'approval' => ['budget_increase_over' => 0, 'new_spend' => true],
-            'kill_switch' => ['target_cpa' => 0, 'cpa_multiple' => 1, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 0],
+            'steps' => ['max_budget_change_pct' => 20, 'max_bid_change_pct' => 15, 'max_budget_cut_pct' => 0, 'max_changes_per_24h' => 12, 'cooldown_hours' => 24],
+            'approval' => ['any_increase' => true, 'budget_increase_over' => 0, 'new_spend' => true],
+            'kill_switch' => ['target_cpa' => 0, 'cpa_multiple' => 1, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 0, 'pause_hours' => self::PAUSE_HOURS],
             'anomaly' => ['spend_multiple' => 3, 'baseline_hours' => 24],
             'audit' => GuardEngine::AUDIT_FIELDS,
             'tools' => $tools,
         ];
+    }
+
+    /**
+     * The policy a person starts over from when the stored one does not read:
+     * a dry run, so nothing a held key sends runs until they have looked, and
+     * deletes ask.
+     *
+     * @return array<string, mixed>
+     */
+    public static function startingOver(string $currency): array
+    {
+        $policy = self::starting($currency);
+        $policy['mode'] = 'dry_run';
+        $policy['tools'][self::DELETE_TOOL]['action'] = 'ask';
+
+        return $policy;
     }
 
     /**
@@ -127,7 +144,7 @@ final class Policy
                 $field = 'policy.' . $group . '.' . $k;
                 if (!in_array($k, $keys, true)) {
                     $e[$field] = 'Not a field of ' . $group . '. Valid: ' . implode(', ', $keys) . '.';
-                } elseif ($k === 'new_spend') {
+                } elseif (in_array($k, GuardEngine::SWITCHES, true)) {
                     if (!is_bool($v)) {
                         $e[$field] = 'true or false.';
                     }
@@ -135,6 +152,10 @@ final class Policy
                     $e[$field] = 'A number of 0 or more; 0 turns it off.';
                 } elseif ($k === 'max_changes_per_24h' && $v > self::MAX_CHANGES_PER_24H) {
                     $e[$field] = 'At most ' . self::MAX_CHANGES_PER_24H . '; 0 turns it off.';
+                } elseif ($k === 'max_budget_cut_pct' && $v >= 100) {
+                    $e[$field] = 'Under 100: no cut is larger than the whole budget. 0 turns it off.';
+                } elseif ($k === 'pause_hours' && $v > GuardStore::KEEP_DAYS * 24) {
+                    $e[$field] = 'At most ' . GuardStore::KEEP_DAYS * 24 . ', the ' . GuardStore::KEEP_DAYS . ' days the log is kept; 0 pauses nothing.';
                 }
             }
         }

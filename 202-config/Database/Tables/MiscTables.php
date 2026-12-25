@@ -82,6 +82,7 @@ final class MiscTables
             // What each account's tracking checks found
             self::setupChecks(),
             self::agentJournal(),
+            self::agentGuardPauses(),
         ];
     }
 
@@ -988,7 +989,7 @@ final class MiscTables
      * Each account's spend guard on AI agents (Prosper202\AgentGuard\GuardStore),
      * from 1.9.81 on: whether it is on, which keys it holds (`ai_connections`
      * or every `api_keys`), the policy as JSON, and the kill switch, which
-     * only a person resets. No row is off.
+     * only a person resets. No row is the starting policy, on.
      */
     public static function agentGuard(): SchemaDefinition
     {
@@ -1002,6 +1003,7 @@ final class MiscTables
                 `killed` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `killed_at` int(10) unsigned DEFAULT NULL,
                 `killed_by` varchar(64) DEFAULT NULL,
+                `pauses_due` tinyint(1) unsigned NOT NULL DEFAULT '0' COMMENT 'what agents changed: 0 not asked for, 1 still to list, 2 listed to pause',
                 `updated_at` int(10) unsigned NOT NULL,
                 `updated_by` varchar(64) NOT NULL DEFAULT '',
                 PRIMARY KEY (`user_id`)
@@ -1066,6 +1068,40 @@ final class MiscTables
                 KEY `user_executed` (`user_id`,`executed`,`created_ms`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='The spend guard''s decisions on what AI agents asked to do'"
+        );
+    }
+
+    /**
+     * What the agent limits' kill switch pauses (Prosper202\AgentGuard\TouchedStore),
+     * from 1.9.83 on: a row for each thing an agent changed within the
+     * look-back when it went on (`killed_at`), and what came of pausing it.
+     * Kept as long as the log it is read from.
+     */
+    public static function agentGuardPauses(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::AGENT_GUARD_PAUSES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::AGENT_GUARD_PAUSES . "` (
+                `pause_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `killed_at` int(10) unsigned NOT NULL,
+                `platform` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `connection_id` int(10) unsigned NOT NULL DEFAULT '0',
+                `level` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `object_id` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `agent` varchar(64) NOT NULL DEFAULT '',
+                `tool` varchar(64) NOT NULL DEFAULT '',
+                `changed_ms` bigint(20) unsigned NOT NULL,
+                `status` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `attempts` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `next_try_at` int(10) unsigned DEFAULT NULL,
+                `detail` varchar(255) DEFAULT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`pause_id`),
+                UNIQUE KEY `round_object` (`user_id`,`killed_at`,`platform`,`connection_id`,`level`,`object_id`),
+                KEY `due` (`status`,`next_try_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='What the agents'' kill switch pauses, and what came of it'"
         );
     }
 

@@ -20,6 +20,7 @@ final class RouteTool
     public const GOOGLE_ADS_GEO_BIDS_REASON = ['code' => 'geo_bids_require_approval',
         'text' => 'A person must apply the Google Ads location changes from the Geo Confidence report.'];
     private const GOOGLE_ADS_GEO_BIDS_ROUTE = '#^/destinations/[^/]+/google-ads/geo-bids$#D';
+    public const OFFER_TEST_PUBLISH = '/ltv/offer-tests/publish';
     private const AD_OBJECT = '#^/ad-connections/([1-9][0-9]*)/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings)$#D';
     /**
      * Writes not sent as DELETE that remove what they name, or set what is
@@ -74,16 +75,32 @@ final class RouteTool
         if ($method === 'POST' && preg_match(self::GOOGLE_ADS_GEO_BIDS_ROUTE, $path) === 1) {
             return ['tool' => self::GOOGLE_ADS_GEO_BIDS, 'args' => ['method' => $method, 'path' => $path]];
         }
+        $args = ['method' => $method, 'path' => $path];
+        if ($method === 'POST' && $path === self::OFFER_TEST_PUBLISH && is_string($body['approval'] ?? null)) {
+            // The path does not say which test: the kill switch needs to know.
+            $args['approval'] = mb_substr($body['approval'], 0, GuardStore::CAMPAIGN_WIDTH);
+        }
         $candidates = $method === 'DELETE' || self::removes($method, $path, $body)
             ? [$area . '.delete', Policy::DELETE_TOOL]
             : [$area . '.write', Policy::SETUP_TOOL];
         foreach ($candidates as $name) {
             if (array_key_exists($name, $tools)) {
-                return ['tool' => $name, 'args' => ['method' => $method, 'path' => $path]];
+                return ['tool' => $name, 'args' => $args];
             }
         }
 
-        return ['tool' => $candidates[0], 'args' => ['method' => $method, 'path' => $path]];
+        return ['tool' => $candidates[0], 'args' => $args];
+    }
+
+    /**
+     * What a write changed, for the log's campaign column, where the path
+     * does not say and the policy names no argument that does.
+     *
+     * @param array{tool: string, args: array<string, mixed>} $call
+     */
+    public static function objectOf(array $call): ?string
+    {
+        return ($call['args']['path'] ?? null) === self::OFFER_TEST_PUBLISH && is_string($call['args']['approval'] ?? null) ? $call['args']['approval'] : null;
     }
 
     /**

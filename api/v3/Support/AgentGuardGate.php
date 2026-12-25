@@ -22,8 +22,9 @@ use Prosper202\User\ApiKeyStore;
  * Holds the writes an agent sends with an API key to the account's spend
  * guard. A request signed in through the app is a person and is never held;
  * a key is held when the guard is on and covers it: every API key, or only
- * the keys made by connecting an AI assistant. A key whose kind cannot be
- * read counts as an AI connection's (CLAUDE.md #11).
+ * the keys made by connecting an AI assistant, which the starting limits do
+ * until the account saves its own. A key whose kind cannot be read counts as
+ * an AI connection's (CLAUDE.md #11).
  *
  * A direct write runs only when the guard allows it in enforce mode. In the
  * dry run every write is refused and logged with what the guard would have
@@ -49,6 +50,8 @@ final class AgentGuardGate
     private array $guards = [];
     /** @var array<int, int> account id => how many holds of its lock this request has taken */
     private array $locks = [];
+    /** @var array<int, true> the accounts whose kill switch the figures tripped in this request, with the pausing still to do */
+    private array $tripped = [];
 
     /**
      * @param \Closure(int, string, array<string, string|int>): array{0: ?array, 1: ?string} $budgets reads the
@@ -178,14 +181,19 @@ final class AgentGuardGate
             }
             $guard = $this->guard($accountId);
             $call = RouteTool::of($method, $path, $area, $guard['policy'], $body);
-
-            return $this->decideAndRecord($accountId, $guard, $call, $method, $path, $source, $stageable);
+            $logId = $this->decideAndRecord($accountId, $guard, $call, $method, $path, $source, $stageable);
         } catch (\Throwable $e) {
             if ($source !== self::STAGED) {
                 $this->release($accountId);
             }
             throw $e;
+        } finally {
+            if ($source === self::STAGED) {
+                $this->pauseWhatTripped($accountId);
+            }
         }
+
+        return $logId;
     }
 
     /**
@@ -234,6 +242,52 @@ final class AgentGuardGate
             // The server lets the lock go when this connection closes, at the end of the request.
             error_log('p202: spend guard: the lock for account ' . $accountId . ' could not be released: ' . $e->getMessage());
         }
+        $this->pauseWhatTripped($accountId);
+    }
+
+    /** After the figures tripped the switch: pauses what agents changed, once no lock is held. */
+    private function pauseWhatTripped(int $accountId): void
+    {
+        if (isset($this->tripped[$accountId])) {
+            unset($this->tripped[$accountId]);
+            (new AgentPauses($this->db, $this))->tryRun($accountId);
+        }
+    }
+
+    /**
+     * Notes the writes of a proposal a held key made, before the person who
+     * applies it runs them, so the kill switch finds what they changed.
+     * Answers their log ids, for notRun() when they then fail; with any, the
+     * account's lock is held until release(), as for a held write, so the
+     * switch waits for these too. Null $agent is a proposal no held key made.
+     *
+     * @param list<string> $areas
+     * @param array<string, mixed> $body
+     * @return list<int>
+     */
+    public function approved(int $accountId, ?string $agent, string $method, string $path, array $areas, array $body): array
+    {
+        $guard = $agent === null ? null : $this->guard($accountId);
+        if ($guard === null || $areas === []) {
+            return [];
+        }
+        $this->lock($accountId);
+        try {
+            $store = new GuardStore(new Connection($this->db));
+
+            return array_map(fn (string $area): int => $store->recordApproved(
+                $accountId,
+                ($this->clock)(),
+                (string) $agent,
+                $method,
+                $path,
+                RouteTool::of($method, $path, $area, $guard['policy'], $body),
+                $guard['policy']
+            ), $areas);
+        } catch (\Throwable $e) {
+            $this->release($accountId);
+            throw $e;
+        }
     }
 
     /**
@@ -266,6 +320,7 @@ final class AgentGuardGate
             $res['decision'] = 'ask';
             $res['reasons'] = [RouteTool::GOOGLE_ADS_GEO_BIDS_REASON];
         }
+        $res['campaign'] ??= RouteTool::objectOf($call);
         $store = new GuardStore(new Connection($this->db));
         $agent = $this->caller()['label'];
         $enforce = $res['mode'] === 'enforce';
@@ -393,6 +448,7 @@ final class AgentGuardGate
                 intdiv($nowMs, 1000),
                 automatic: true,
             );
+            $this->tripped[$accountId] = true;
         }
 
         return $res;
@@ -408,7 +464,7 @@ final class AgentGuardGate
     private function guard(int $accountId): ?array
     {
         if (!array_key_exists($accountId, $this->guards)) {
-            $this->guards[$accountId] = (new GuardStore(new Connection($this->db)))->load($accountId);
+            $this->guards[$accountId] = (new GuardStore(new Connection($this->db)))->inForce($accountId);
         }
 
         return $this->guards[$accountId];

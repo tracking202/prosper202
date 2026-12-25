@@ -1002,6 +1002,16 @@ function SyncAdSpend(): void
     }
 }
 
+/** What the agents' kill switch has left to pause (Api\V3\Support\AgentPauses), under its own time budget. */
+function FinishAgentPauses(): void
+{
+    try {
+        \Api\V3\Support\AgentPauses::runDue(getDatabaseConnection());
+    } catch (\Throwable $error) {
+        error_log('The agents\' kill switch could not be finished: ' . $error->getMessage());
+    }
+}
+
 /** The hourly health checks of extensions, under their own time budget. */
 function CheckExtensionHealth(): void
 {
@@ -1232,6 +1242,8 @@ function RunSecondsCronjob()
                     . p202FailedQueryMessage($db->errno, $db->error) . ' | ' . p202RedactedStatement($update_sql));
             }
         }
+
+        FinishAgentPauses();
 
         SealAuditLog();
 

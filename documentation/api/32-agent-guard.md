@@ -10,10 +10,20 @@ connector's tools are `agent_guard_show` and `agent_guard_check` (listed by
 | ------ | ---- | ---- | ----------- |
 | `GET` | `/agent-guard` | Bearer | The limits, the policy and how the account stands against them |
 | `PUT` | `/agent-guard` | Bearer | Save the limits whole |
-| `POST` | `/agent-guard/kill` | Bearer | Turn the kill switch on |
-| `POST` | `/agent-guard/reset` | Bearer | Reset the kill switch |
+| `POST` | `/agent-guard/kill` | Bearer | Turn the kill switch on, and pause what agents changed |
+| `POST` | `/agent-guard/reset` | Bearer | Reset the kill switch; nothing is turned back on |
 | `GET` | `/agent-guard/log` | Bearer | The decisions, newest first (`limit` 1-500, `before`) |
 | `POST` | `/agent-guard/check` | Bearer | Ask the limits before a change made outside Prosper202 |
+
+## Before you save your own
+
+An account that never saved limits is held to the starting ones: they are on,
+enforcing, and hold AI assistant connections. Every raise of a budget or a
+bid asks a person, and so does turning on anything that spends. Pausing,
+lowering, setup changes and deletes run and are logged (deletes wait only when
+you say so). There are no caps and no kill switch line until you set them, but
+the kill switch itself works. `GET` answers `saved: false` until the first
+save.
 
 ## Who is held
 
@@ -50,9 +60,9 @@ re-sync that prunes. A method's case does not matter: `delete` is `DELETE`.
 Only the v3 API is held; the v1, v2 and legacy APIs, which an AI
 connection's key cannot use, are not.
 
-- **Dry run** (`mode: dry_run`, where an account starts): every write is
+- **Dry run** (`mode: dry_run`): every write is
   refused with `guard_dry_run` and logged with what the limits would decide.
-- **Enforce**: a write the limits allow runs. One they would ask about is
+- **Enforce** (`mode: enforce`, where an account starts): a write the limits allow runs. One they would ask about is
   refused with `guard_ask`; sent again with `staged=1` it waits in Staged
   changes for a person to apply. One they refuse is `guard_denied`, staged or
   not.
@@ -68,8 +78,8 @@ connection's key cannot use, are not.
   nothing to the caps.
 - Limits whose stored policy does not read refuse every key's writes, held or
   not, since who they hold is not known. A person signed in starts over on
-  Account › AI agent limits, which saves the starting limits in a dry run
-  holding every API key and keeps the kill switch as it is; the kill switch
+  Account › AI agent limits, which saves a dry run holding every API key and
+  keeps the kill switch as it is; the kill switch
   can be turned on there too. Before the 1.9.81 upgrade has run there are no
   limits to read; after it, a missing table refuses as well.
 - A held key's writes to one account are checked and run one at a time: the
@@ -91,9 +101,9 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
     "currency": "USD",
     "default_action": "ask",
     "caps": { "daily_spend": 500, "monthly_spend": 12000, "campaign_daily_budget": 150 },
-    "steps": { "max_budget_change_pct": 20, "max_bid_change_pct": 15, "max_changes_per_24h": 12, "cooldown_hours": 24 },
-    "approval": { "budget_increase_over": 100, "new_spend": true },
-    "kill_switch": { "target_cpa": 40, "cpa_multiple": 1, "hours": 6, "min_spend": 50, "roas_floor": 0 },
+    "steps": { "max_budget_change_pct": 20, "max_bid_change_pct": 15, "max_budget_cut_pct": 0, "max_changes_per_24h": 12, "cooldown_hours": 24 },
+    "approval": { "any_increase": true, "budget_increase_over": 100, "new_spend": true },
+    "kill_switch": { "target_cpa": 40, "cpa_multiple": 1, "hours": 6, "min_spend": 50, "roas_floor": 0, "pause_hours": 72 },
     "anomaly": { "spend_multiple": 3, "baseline_hours": 24 },
     "tools": {
       "ad_campaign_pause": { "kind": "pause", "action": "check", "campaign_arg": "object_id" },
@@ -121,8 +131,14 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
 - `steps`: how far one change may move a budget or bid (a larger step asks a
   person first), how many changes a day (at most 5000), and the hours between
   two changes to one campaign (a raise sooner asks a person first).
-- `approval`: a budget raise over `budget_increase_over`, and with `new_spend`
-  turning anything on, asks a person first.
+  `max_budget_cut_pct` is how far a campaign's budget may fall in 24 hours
+  before a cut asks a person first, measured from the most the campaign had in
+  that time, so many small cuts add up to one; it is under 100, and 0, where it starts,
+  puts no limit on cuts. Pausing is never held to it.
+- `approval`: with `any_increase` (on unless it is `false`) every raise of a
+  budget or a bid asks a person first, whatever its size; without it, a raise
+  over `max_budget_change_pct`, `max_bid_change_pct` or `budget_increase_over`
+  does. With `new_spend`, turning anything on asks a person first.
 - `kill_switch`: reads `hours` hours of clicks, each with its spend and the
   sales its clicks brought (by the hour of the click, not of the sale). The
   newest hours, too young for half their sales to be in, are left out, and
@@ -141,7 +157,8 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
   come by chance as rarely, allowing for how much one sale's value varies.
   It needs positive spend in the window: a refund with no spend cannot trip
   it.
-  While it is on, a held key may only pause, until a person resets it. The
+  While it is on, a held key may only pause, until a person resets it, and
+  what agents changed in the `pause_hours` hours before is paused (below). The
   delay is measured on sales of clicks 30 to 120 days old; until 20 of them
   are there neither rule is judged. A rule whose figures are not known is not
   applied: with conversions in another currency (or none recorded) in those
@@ -161,7 +178,55 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
 A limit the policy leaves out is saved at its starting value (the values a
 `GET` answers before the first save), never as 0, which turns a limit off.
 `GET` on an account that never saved them answers `saved: false` with the
-policy it would start from.
+starting policy, which is in force. Limits saved before 1.9.83 have no
+`any_increase`, `max_budget_cut_pct` or `pause_hours`; they read as `true`, 0
+and 72.
+
+## What the kill switch pauses
+
+Turning the kill switch on, by hand or because it tripped, pauses what agents
+changed in the last `pause_hours` hours (72 to start with, at most 2160; 0
+pauses nothing). It never deletes anything, and resetting it turns nothing
+back on: you decide what runs again.
+
+What was changed is read from the log below:
+
+- ChatGPT ads (campaigns, ad groups, ads), Maxx experiments and offer tests
+  that a held key changed are paused by Prosper202. One the agent deleted last
+  is left out, since there is nothing to pause.
+- A budget, a bid or anything else an agent said it changed on another ad
+  platform (`POST /agent-guard/check` with `will_run`), or asked about and was
+  told to ask a person, is listed for you to pause there: Prosper202 has no
+  connection that could.
+- A change you applied from Staged changes counts as the agent's, since the
+  agent proposed it.
+- Campaigns, trackers, rotators, links and landing pages in Prosper202 itself
+  spend nothing and have no paused state, so they are left as they are.
+
+A platform that does not answer is tried again by the cron job, at growing
+intervals of up to an hour and 30 times in all. `GET /agent-guard` says how it
+stands in `pauses`:
+
+```json
+{
+  "killed_at": "2026-12-25T09:30:00+00:00",
+  "listed": true,
+  "counts": { "pending": 0, "paused": 2, "not_paused": 0, "by_hand": 1, "cancelled": 0 },
+  "items": [
+    { "platform": "google_ads", "connection_id": null, "level": "campaign", "object_id": "123",
+      "agent": "Claude", "tool": "google_ads.set_budget", "changed_at": "2026-12-25T08:12:00+00:00",
+      "status": "by_hand", "detail": null, "updated_at": "2026-12-25T09:30:01+00:00" }
+  ],
+  "has_more": false
+}
+```
+
+`listed` is false for the moment before the cron job has made the list.
+`pending` is still to be paused, `not_paused` was refused by the platform with
+its reason in `detail`, `by_hand` is yours to pause, and `cancelled` was still
+waiting when the switch was reset. The items that need you come first, 200 at
+most. After a reset `pauses` keeps the last list; it is null when there never
+was one, or while a switch turned on before 1.9.83 is still on.
 
 ## Checking a change made elsewhere
 

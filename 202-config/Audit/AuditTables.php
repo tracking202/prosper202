@@ -167,6 +167,7 @@ final class AuditTables
         '202_attribution_audit' => self::RECORDS_OF_IT,
         '202_integration_secret_events' => self::RECORDS_OF_IT,
         '202_agent_guard_log' => self::RECORDS_OF_IT,
+        '202_agent_guard_pauses' => self::QUEUE,
         '202_alert_log' => self::RECORDS_OF_IT,
         '202_currency_changes' => self::RECORDS_OF_IT,
         '202_inbound_log' => self::RECORDS_OF_IT,
@@ -361,6 +362,7 @@ final class AuditTables
         '202_rotator_rules' => ['split_set_at'],
         '202_backup_settings' => ['run_requested_at', 'updated_at', 'updated_by'],
         '202_host_survey' => ['tries', 'tried_at', 'sent_at'],
+        '202_agent_guard' => ['pauses_due'],
         '202_proposal_notices' => ['waiting', 'waiting_since', 'first_change_id', 'first_expires_at', 'sent_at', 'retry_at'],
         '202_extensions' => ['checked_for', 'health_status', 'health_message', 'health_checked_at', 'webhook_id'],
     ];

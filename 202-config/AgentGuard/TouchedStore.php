@@ -1,0 +1,264 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\AgentGuard;
+
+use Prosper202\Database\Connection;
+use Prosper202\Database\Schema\TableRegistry;
+
+/**
+ * What the kill switch pauses: the ads, experiments and offer tests an agent
+ * changed within the look-back before the switch went on, as the log has them
+ * (202_agent_guard_pauses), and the changes to other ad platforms it asked
+ * about, which a person pauses there. The list is written once for each time
+ * the switch goes on (`pauses_due`), so the cron job makes the one a stopped
+ * request did not.
+ */
+final class TouchedStore
+{
+    /** object_id's width in the table, in characters. */
+    public const OBJECT_WIDTH = 128;
+
+    /** The platforms Prosper202 can pause on; anything else is paused by hand. */
+    public const CHATGPT_ADS = 'chatgpt_ads';
+    public const MAXX = 'maxx';
+    public const PROSPER202 = 'prosper202';
+    private const PAUSABLE = [self::CHATGPT_ADS, self::MAXX, self::PROSPER202];
+
+    public const PENDING = 'pending';
+    public const PAUSED = 'paused';
+    /** Tried, and it cannot be paused from here: `detail` says why. */
+    public const NOT_PAUSED = 'not_paused';
+    /** Changed on a platform Prosper202 does not write to. */
+    public const BY_HAND = 'by_hand';
+    /** The switch was reset before its turn came. */
+    public const CANCELLED = 'cancelled';
+    /** In the order a person acts on them. */
+    public const STATUSES = [self::NOT_PAUSED, self::BY_HAND, self::PENDING, self::PAUSED, self::CANCELLED];
+
+    private const AD = '#^/ad-connections/([1-9][0-9]{0,9})/(campaigns|ad-groups|ads)/([^/]+)/(?:activate|template|event-settings)$#D';
+    private const EXPERIMENT = '#^/maxx/experiments/([^/]+)(?:/(?:sections|goal|publish))?$#D';
+    private const SPENDS = ['budget', 'bid', 'enable', 'create'];
+    /** A campaign stops everything under it, so it goes first. */
+    private const LEVEL_ORDER = "FIELD(level, 'campaigns', 'ad-groups', 'ads', 'experiment', 'offer-test')";
+
+    private readonly GuardStore $store;
+
+    public function __construct(private readonly Connection $conn)
+    {
+        $this->store = new GuardStore($conn);
+    }
+
+    /**
+     * The thing one logged change was made to, or null when there is nothing
+     * about it to pause: a change to the setup, or a pause.
+     *
+     * @return array{platform: string, connection_id: int, level: string, object_id: string}|null
+     */
+    public static function objectOf(string $source, string $path, string $tool, string $kind, ?string $campaign): ?array
+    {
+        if ($source === 'check') {
+            // Asked before a call to another platform's own tool, whose name may say which (google_ads.set_budget).
+            $parts = explode('.', $tool, 2);
+
+            return in_array($kind, self::SPENDS, true)
+                ? ['platform' => count($parts) === 2 && !in_array($parts[0], self::PAUSABLE, true) ? $parts[0] : 'another', 'connection_id' => 0, 'level' => 'campaign', 'object_id' => (string) $campaign]
+                : null;
+        }
+        if (preg_match(self::AD, $path, $m) === 1) {
+            return ['platform' => self::CHATGPT_ADS, 'connection_id' => (int) $m[1], 'level' => $m[2], 'object_id' => rawurldecode($m[3])];
+        }
+        if (preg_match(self::EXPERIMENT, $path, $m) === 1) {
+            return ['platform' => self::MAXX, 'connection_id' => 0, 'level' => 'experiment', 'object_id' => rawurldecode($m[1])];
+        }
+        if ($path === RouteTool::OFFER_TEST_PUBLISH && $campaign !== null) {
+            return ['platform' => self::PROSPER202, 'connection_id' => 0, 'level' => 'offer-test', 'object_id' => $campaign];
+        }
+
+        return null;
+    }
+
+    /**
+     * Lists what agents changed in the $hours hours before the switch went on
+     * at $killedAt. The caller has waited for the writes let through before
+     * it to finish.
+     */
+    public function begin(int $userId, int $killedAt, float $hours, int $now): void
+    {
+        $found = $hours > 0 ? $this->changed($userId, $killedAt * 1000 + 999, $hours) : [];
+        $this->conn->transaction(function () use ($userId, $killedAt, $now, $found): void {
+            foreach ($found as $o) {
+                $here = in_array($o['platform'], self::PAUSABLE, true);
+                $stmt = $this->conn->prepareWrite('INSERT INTO ' . TableRegistry::AGENT_GUARD_PAUSES
+                    . ' (user_id, killed_at, platform, connection_id, level, object_id, agent, tool, changed_ms, status, detail, next_try_at, updated_at)'
+                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE'
+                    // Reset and turned on again in one second: what the reset left running is due again. Status last, since the others read it.
+                    . " next_try_at = IF(status = '" . self::CANCELLED . "', VALUES(next_try_at), next_try_at),"
+                    . " detail = IF(status = '" . self::CANCELLED . "', VALUES(detail), detail),"
+                    . " status = IF(status = '" . self::CANCELLED . "', VALUES(status), status)");
+                // An id no platform gave must not keep the rest from being listed.
+                $id = mb_substr(mb_scrub($o['object_id'], 'UTF-8'), 0, self::OBJECT_WIDTH, 'UTF-8');
+                $this->conn->bind($stmt, 'iisissssissii', [$userId, $killedAt, $o['platform'], $o['connection_id'], $o['level'], $id, $o['agent'], $o['tool'],
+                    $o['changed_ms'], $here ? self::PENDING : self::BY_HAND, $o['detail'], $here ? $now : null, $now]);
+                $this->conn->executeUpdate($stmt);
+            }
+            // Unless the switch went on again meanwhile, which asks for a list of its own.
+            $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD . ' SET pauses_due = ' . GuardStore::PAUSES_LISTED . ' WHERE user_id = ? AND killed_at = ? AND pauses_due = ' . GuardStore::PAUSES_ASKED);
+            $this->conn->bind($stmt, 'ii', [$userId, $killedAt]);
+            $this->conn->executeUpdate($stmt);
+            $stmt = $this->conn->prepareWrite('DELETE FROM ' . TableRegistry::AGENT_GUARD_PAUSES . ' WHERE user_id = ? AND killed_at < ? ORDER BY killed_at, pause_id LIMIT 500');
+            $this->conn->bind($stmt, 'ii', [$userId, $now - GuardStore::KEEP_DAYS * 86400]);
+            $this->conn->executeUpdate($stmt);
+        });
+    }
+
+    /** @return array<string, array{platform: string, connection_id: int, level: string, object_id: string, agent: string, tool: string, changed_ms: int, detail: ?string}> */
+    private function changed(int $userId, int $until, float $hours): array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT created_ms, agent, source, method, path, tool, kind, campaign, executed FROM ' . TableRegistry::AGENT_GUARD_LOG
+            . " WHERE user_id = ? AND created_ms >= ? AND created_ms <= ? AND (executed = 1 OR (source = 'check' AND decision = 'ask'))"
+            . " AND (source = 'check' OR path LIKE '/ad-connections/%' OR path LIKE '/maxx/experiments/%' OR path = ?)"
+            . ' ORDER BY created_ms DESC, log_id DESC');
+        $this->conn->bind($stmt, 'iiis', [$userId, (int) ($until - $hours * 3600000), $until, RouteTool::OFFER_TEST_PUBLISH]);
+        $found = [];
+        $gone = [];
+        $this->conn->eachRow($stmt, static function (array $r) use (&$found, &$gone): void {
+            $object = self::objectOf((string) $r['source'], (string) $r['path'], (string) $r['tool'], (string) $r['kind'], $r['campaign'] === null ? null : (string) $r['campaign']);
+            if ($object === null) {
+                return;
+            }
+            $key = (string) json_encode(array_values($object));
+            $made = (int) $r['executed'] === 1;
+            // Newest first: what an agent deleted last is not there to pause.
+            if ((string) $r['method'] === 'DELETE') {
+                $gone[$key] = true;
+            }
+            if (isset($gone[$key]) || (isset($found[$key]) && ($found[$key]['detail'] === null || !$made))) {
+                return;
+            }
+            $found[$key] = $object + ['agent' => (string) $r['agent'], 'tool' => (string) $r['tool'], 'changed_ms' => (int) $r['created_ms'],
+                'detail' => $made ? null : 'The limits asked for a person\'s yes to this change; whether it was then made shows on the platform.'];
+        });
+
+        return $found;
+    }
+
+    /**
+     * The next thing to pause whose turn has come.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function nextDue(int $userId, int $now): ?array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT pause_id, platform, connection_id, level, object_id, attempts FROM ' . TableRegistry::AGENT_GUARD_PAUSES
+            . ' WHERE user_id = ? AND status = ? AND next_try_at <= ? ORDER BY ' . self::LEVEL_ORDER . ', changed_ms DESC, pause_id LIMIT 1');
+        $this->conn->bind($stmt, 'isi', [$userId, self::PENDING, $now]);
+
+        return $this->conn->fetchOne($stmt);
+    }
+
+    /** What came of one try. A thing whose switch was reset meanwhile stays cancelled unless it was in fact paused. */
+    public function settle(int $userId, int $pauseId, string $status, ?int $nextTryAt, ?string $detail, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES
+            . ' SET status = ?, next_try_at = ?, detail = ?, attempts = attempts + 1, updated_at = ?'
+            . ' WHERE pause_id = ? AND user_id = ? AND (status = ? OR ? = ?)');
+        $this->conn->bind($stmt, 'sisiiisss', [$status, $nextTryAt, $detail === null ? null : mb_substr($detail, 0, 255), $now, $pauseId, $userId, self::PENDING, $status, self::PAUSED]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** The switch was reset: what is not paused yet is left alone. */
+    public function cancel(int $userId, int $now): void
+    {
+        try {
+            $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_PAUSES
+                . ' SET status = ?, next_try_at = NULL, detail = ?, updated_at = ? WHERE user_id = ? AND status = ?');
+            $this->conn->bind($stmt, 'ssiis', [self::CANCELLED, 'The kill switch was reset before this was paused.', $now, $userId, self::PENDING]);
+            $this->conn->executeUpdate($stmt);
+        } catch (\Throwable $e) {
+            if (!$this->store->beforePauses($e)) {
+                throw $e;
+            }
+        }
+    }
+
+    /**
+     * What came of the switch: the time it is on for ($switch,
+     * GuardStore::killSwitch()), else the last time it went on, the things a
+     * person has to see to first. Null when it never listed anything and is off.
+     *
+     * @param array{killed_at: int, listed: bool}|null $switch
+     * @return array{killed_at: string, listed: bool, counts: array<string, int>, items: list<array<string, mixed>>, has_more: bool}|null
+     */
+    public function latest(int $userId, ?array $switch, int $limit = 200): ?array
+    {
+        $at = $switch['killed_at'] ?? null;
+        if ($at === null) {
+            try {
+                $stmt = $this->conn->prepareWrite('SELECT MAX(killed_at) AS killed_at FROM ' . TableRegistry::AGENT_GUARD_PAUSES . ' WHERE user_id = ?');
+                $this->conn->bind($stmt, 'i', [$userId]);
+                $at = $this->conn->fetchOne($stmt)['killed_at'] ?? null;
+            } catch (\Throwable $e) {
+                if (!$this->store->beforePauses($e)) {
+                    throw $e;
+                }
+            }
+            if ($at === null) {
+                return null;
+            }
+        }
+        $counts = array_fill_keys(self::STATUSES, 0);
+        $stmt = $this->conn->prepareWrite('SELECT status, COUNT(*) AS n FROM ' . TableRegistry::AGENT_GUARD_PAUSES . ' WHERE user_id = ? AND killed_at = ? GROUP BY status');
+        $this->conn->bind($stmt, 'ii', [$userId, (int) $at]);
+        foreach ($this->conn->fetchAll($stmt) as $r) {
+            $counts[(string) $r['status']] = (int) $r['n'];
+        }
+        $stmt = $this->conn->prepareWrite('SELECT platform, connection_id, level, object_id, agent, tool, changed_ms, status, detail, updated_at FROM '
+            . TableRegistry::AGENT_GUARD_PAUSES . " WHERE user_id = ? AND killed_at = ? ORDER BY FIELD(status, '" . implode("', '", self::STATUSES) . "'), "
+            . self::LEVEL_ORDER . ', changed_ms DESC, pause_id LIMIT ?');
+        $this->conn->bind($stmt, 'iii', [$userId, (int) $at, $limit]);
+
+        return [
+            'killed_at' => gmdate('c', (int) $at),
+            'listed' => $switch['listed'] ?? true,
+            'counts' => $counts,
+            'items' => array_map(static fn (array $r): array => [
+                'platform' => (string) $r['platform'],
+                'connection_id' => (int) $r['connection_id'] === 0 ? null : (int) $r['connection_id'],
+                'level' => (string) $r['level'],
+                'object_id' => (string) $r['object_id'] === '' ? null : (string) $r['object_id'],
+                'agent' => (string) $r['agent'],
+                'tool' => (string) $r['tool'],
+                'changed_at' => gmdate('c', intdiv((int) $r['changed_ms'], 1000)),
+                'status' => (string) $r['status'],
+                'detail' => $r['detail'] === null ? null : (string) $r['detail'],
+                'updated_at' => gmdate('c', (int) $r['updated_at']),
+            ], $this->conn->fetchAll($stmt)),
+            'has_more' => array_sum($counts) > $limit,
+        ];
+    }
+
+    /**
+     * The accounts with something to do now: a list to write, or a pause
+     * whose turn has come.
+     *
+     * @return list<int>
+     */
+    public function due(int $now): array
+    {
+        try {
+            $stmt = $this->conn->prepareWrite('SELECT user_id FROM ' . TableRegistry::AGENT_GUARD . ' WHERE killed = 1 AND pauses_due = ' . GuardStore::PAUSES_ASKED
+                . ' UNION SELECT user_id FROM ' . TableRegistry::AGENT_GUARD_PAUSES . ' WHERE status = ? AND next_try_at <= ? ORDER BY user_id');
+            $this->conn->bind($stmt, 'si', [self::PENDING, $now]);
+
+            return array_map(static fn (array $r): int => (int) $r['user_id'], $this->conn->fetchAll($stmt));
+        } catch (\Throwable $e) {
+            if (!$this->store->beforePauses($e)) {
+                throw $e;
+            }
+
+            return [];
+        }
+    }
+}

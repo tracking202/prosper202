@@ -358,6 +358,7 @@ final class TableRegistry
 
     // What an AI agent proposed, changed and tried on an account (Prosper202\Agent\Journal)
     public const string AGENT_JOURNAL = '202_agent_journal';
+    public const string AGENT_GUARD_PAUSES = '202_agent_guard_pauses';
 
     // An edge in front of the install (Prosper202\Edge)
     public const string EDGE_KEYS = '202_edge_keys';

@@ -255,6 +255,7 @@ final class UserDataPurge
         'DELETE FROM 202_referral_documents WHERE user_id = ?',
         // What agents proposed, changed and tried on the account.
         'DELETE FROM 202_agent_journal WHERE user_id = ?',
+        'DELETE FROM 202_agent_guard_pauses WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose
         // links credit the user lose their grants by removeGrantsOfUser()).
         'DELETE FROM 202_publisher_grants WHERE user_id = ?',
