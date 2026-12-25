@@ -331,12 +331,15 @@ function reportQuery(
     }
     $rows = $report_result->num_rows;
     if ($rows > 0) {
-        // A fetch that fails is false, which a bare loop reads as the last row.
-        while (($report_row = $report_result->fetch_assoc()) !== null) {
-            if ($report_row === false) {
-                return legacy_api_database_error($db);
-            }
-            $click_sql = "SELECT 
+        // Every row's figures in one statement, by the id the row finds them
+        // by below: a statement for each row read the whole window again.
+        $figures_by = match ($type) {
+            'landing_pages' => '2c.',
+            'referers', 'text_ads' => '2l.',
+            default => '2ca.',
+        } . $select_id;
+        $click_sql = "SELECT 
+							$figures_by AS row_id,
 							COUNT(*) AS clicks,
 							AVG(2c.click_cpc) AS avg_cpc,
 							SUM(2cr.click_out) AS click_throughs,
@@ -346,88 +349,102 @@ function reportQuery(
 							202_clicks AS 2c
 					   LEFT OUTER JOIN 202_clicks_advance AS 2ca ON (2ca.click_id = 2c.click_id)";
 
-            //If referers report type
-            if ($type == "referers") {
-                $click_sql .= "
+        //If referers report type
+        if ($type == "referers") {
+            $click_sql .= "
 					   		LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2cs.click_id = 2c.click_id)
 							LEFT OUTER JOIN 202_site_urls AS 2su ON (2cs.click_referer_site_url_id=2su.site_url_id)
 							LEFT OUTER JOIN 202_site_domains AS 2l ON (2l.site_domain_id = 2su.site_domain_id)";
-            } elseif ($type != "landing_pages") {
-                // A landing page row is counted by the click's own id
-                // (below), with no join.
-                $click_sql .= reportDimensionJoin($type);
-            }
+        } elseif ($type != "landing_pages") {
+            // A landing page row is counted by the click's own id
+            // (above), with no join.
+            $click_sql .= reportDimensionJoin($type);
+        }
 
-            //If any of C1-C4 variables are set
-            // A value is a filter even when it is "0"; only an empty one is none.
-            if ($mysql['c1'] !== '' || $mysql['c2'] !== '' || $mysql['c3'] !== '' || $mysql['c4'] !== '') {
-                $click_sql .= "LEFT OUTER JOIN 202_clicks_tracking AS 2cv ON (2cv.click_id = 2c.click_id)";
+        //If any of C1-C4 variables are set
+        // A value is a filter even when it is "0"; only an empty one is none.
+        if ($mysql['c1'] !== '' || $mysql['c2'] !== '' || $mysql['c3'] !== '' || $mysql['c4'] !== '') {
+            $click_sql .= "LEFT OUTER JOIN 202_clicks_tracking AS 2cv ON (2cv.click_id = 2c.click_id)";
 
-                if ($mysql['c1'] !== '') {
-                    $click_sql .= "LEFT OUTER JOIN 202_tracking_c1 AS 2c1 ON (2c1.c1_id = 2cv.c1_id)";
-                }
-
-                if ($mysql['c2'] !== '') {
-                    $click_sql .= "LEFT OUTER JOIN 202_tracking_c2 AS 2c2 ON (2c2.c2_id = 2cv.c2_id)";
-                }
-
-                if ($mysql['c3'] !== '') {
-                    $click_sql .= "LEFT OUTER JOIN 202_tracking_c3 AS 2c3 ON (2c3.c3_id = 2cv.c3_id)";
-                }
-
-                if ($mysql['c4'] !== '') {
-                    $click_sql .= "LEFT OUTER JOIN 202_tracking_c4 AS 2c4 ON (2c4.c4_id = 2cv.c4_id)";
-                }
-            }
-
-            //If any other
-            $click_sql .= " LEFT OUTER JOIN 202_clicks_record AS 2cr ON (2cr.click_id = 2c.click_id)"
-                . " WHERE 2c.user_id='" . $mysql['user_id'] . "'"
-                . " AND click_time > '" . $mysql['date_from'] . "' AND click_time < '" . $mysql['date_to'] . "'"
-                . $latest;
-
-            //If C variables are set
             if ($mysql['c1'] !== '') {
-                $click_sql .= " AND 2c1.c1='" . $mysql['c1'] . "'";
+                $click_sql .= "LEFT OUTER JOIN 202_tracking_c1 AS 2c1 ON (2c1.c1_id = 2cv.c1_id)";
             }
+
             if ($mysql['c2'] !== '') {
-                $click_sql .= " AND 2c2.c2='" . $mysql['c2'] . "'";
+                $click_sql .= "LEFT OUTER JOIN 202_tracking_c2 AS 2c2 ON (2c2.c2_id = 2cv.c2_id)";
             }
+
             if ($mysql['c3'] !== '') {
-                $click_sql .= " AND 2c3.c3='" . $mysql['c3'] . "'";
+                $click_sql .= "LEFT OUTER JOIN 202_tracking_c3 AS 2c3 ON (2c3.c3_id = 2cv.c3_id)";
             }
+
             if ($mysql['c4'] !== '') {
-                $click_sql .= " AND 2c4.c4='" . $mysql['c4'] . "'";
+                $click_sql .= "LEFT OUTER JOIN 202_tracking_c4 AS 2c4 ON (2c4.c4_id = 2cv.c4_id)";
             }
+        }
 
-            //If CID variable is set
-            if ($mysql['aff_campaign_id'] !== '') {
-                $click_sql .= " AND 2c.aff_campaign_id='" . $mysql['aff_campaign_id'] . "'";
-            }
+        //If any other
+        $click_sql .= " LEFT OUTER JOIN 202_clicks_record AS 2cr ON (2cr.click_id = 2c.click_id)"
+            . " WHERE 2c.user_id='" . $mysql['user_id'] . "'"
+            . " AND click_time > '" . $mysql['date_from'] . "' AND click_time < '" . $mysql['date_to'] . "'"
+            . $latest;
 
-            //If referers report type
-            if ($type == "referers") {
-                $click_sql .= "AND 2l." . $select_id . "='" . $report_row[$select_id] . "'";
-                //If landing pages report type
-            } elseif ($type == "landing_pages") {
-                $click_sql .= "AND 2c." . $select_id . "='" . $report_row[$select_id] . "'
-					   				  GROUP BY 2c." . $select_id;
-            } elseif ($type == "text_ads" && $report_row[$select_id] === null) {
-                // The "[no text ad]" row: no ad, or one that is not this
-                // account's (the join reads it as none) -- every click
-                // the report grouped there, not only those with id 0.
-                $click_sql .= "AND 2l.text_ad_id IS NULL";
-            } else {
-                $click_sql .= "AND 2ca." . $select_id . "='" . $report_row[$select_id] . "'";
-            }
+        //If C variables are set
+        if ($mysql['c1'] !== '') {
+            $click_sql .= " AND 2c1.c1='" . $mysql['c1'] . "'";
+        }
+        if ($mysql['c2'] !== '') {
+            $click_sql .= " AND 2c2.c2='" . $mysql['c2'] . "'";
+        }
+        if ($mysql['c3'] !== '') {
+            $click_sql .= " AND 2c3.c3='" . $mysql['c3'] . "'";
+        }
+        if ($mysql['c4'] !== '') {
+            $click_sql .= " AND 2c4.c4='" . $mysql['c4'] . "'";
+        }
 
-            $click_result = $db->query($click_sql);
-            if ($click_result === false) {
+        //If CID variable is set
+        if ($mysql['aff_campaign_id'] !== '') {
+            $click_sql .= " AND 2c.aff_campaign_id='" . $mysql['aff_campaign_id'] . "'";
+        }
+
+        //WT hack for keyword report type
+        if ($type == "wtkeywords") {
+            $click_sql .= " AND 2l.keyword LIKE 'WT%'";
+        }
+
+        $click_result = $db->query($click_sql . " GROUP BY $figures_by");
+        if ($click_result === false) {
+            return legacy_api_database_error($db);
+        }
+        // Their places in the result, not the figures: a long report's take
+        // as much memory again.
+        $figures_at = [];
+        // A fetch that fails is false, which a bare loop reads as the last row.
+        while (($click_row = $click_result->fetch_row()) !== null) {
+            if ($click_row === false) {
                 return legacy_api_database_error($db);
             }
-            $click_row = $click_result->fetch_assoc();
+            $figures_at[$click_row[0] ?? 'none'] = count($figures_at);
+        }
+
+        while (($report_row = $report_result->fetch_assoc()) !== null) {
+            if ($report_row === false) {
+                return legacy_api_database_error($db);
+            }
+            // The "[no text ad]" row: no ad, or one that is not this
+            // account's (the join reads it as none) -- every click the
+            // report grouped there, not only those with id 0. Any other
+            // row that names nothing counts the clicks with id 0.
+            $row_id = $report_row[$select_id] ?? ($type == "text_ads" ? 'none' : '0');
+            if (isset($figures_at[$row_id])) {
+                $click_row = $click_result->data_seek($figures_at[$row_id]) ? $click_result->fetch_assoc() : false;
+            } else {
+                $click_row = $type == "landing_pages" ? null : [
+                    'clicks' => '0', 'avg_cpc' => null, 'click_throughs' => null, 'leads' => null, 'income' => null,
+                ];
+            }
             if (!is_array($click_row)) {
-                // COUNT(*) always answers a row: none is a fetch that failed.
                 return legacy_api_database_error($db);
             }
             $country_code = '';
