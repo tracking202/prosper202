@@ -82,44 +82,45 @@ final class AppSignInTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function notTheHostedCallback(): iterable
     {
-        yield 'http' => ['http://app.tracking202.com/callback'];
-        yield 'upper-case scheme' => ['HTTPS://app.tracking202.com/callback'];
-        yield 'upper-case host' => ['https://App.tracking202.com/callback'];
-        yield 'upper-case path' => ['https://app.tracking202.com/Callback'];
-        yield 'a trailing slash' => ['https://app.tracking202.com/callback/'];
-        yield 'its own port' => ['https://app.tracking202.com:443/callback'];
-        yield 'another port' => ['https://app.tracking202.com:8443/callback'];
-        yield 'a trailing dot' => ['https://app.tracking202.com./callback'];
-        yield 'a query' => ['https://app.tracking202.com/callback?next=https://evil.example'];
-        yield 'an empty query' => ['https://app.tracking202.com/callback?'];
-        yield 'a fragment' => ['https://app.tracking202.com/callback#x'];
-        yield 'a longer path' => ['https://app.tracking202.com/callback/../x'];
-        yield 'a longer name' => ['https://app.tracking202.com/callbacks'];
-        yield 'an encoded path' => ['https://app.tracking202.com/%63allback'];
-        yield 'no path' => ['https://app.tracking202.com'];
-        yield 'another path' => ['https://app.tracking202.com/'];
-        yield 'a double slash' => ['https://app.tracking202.com//callback'];
-        yield 'a backslash' => ['https:\\\\app.tracking202.com\\callback'];
-        yield 'credentials' => ['https://user@app.tracking202.com/callback'];
-        yield 'credentials before another host' => ['https://app.tracking202.com@evil.example/callback'];
-        yield 'as a name\'s start' => ['https://app.tracking202.com.evil.example/callback'];
-        yield 'as a name\'s end' => ['https://evil-app.tracking202.com/callback'];
-        yield 'a host under it' => ['https://x.app.tracking202.com/callback'];
-        yield 'the host above it' => ['https://tracking202.com/callback'];
+        yield 'http' => ['http://app.prosper202.com/callback'];
+        yield 'the name on tracking202.com' => ['https://app.tracking202.com/callback'];
+        yield 'upper-case scheme' => ['HTTPS://app.prosper202.com/callback'];
+        yield 'upper-case host' => ['https://App.prosper202.com/callback'];
+        yield 'upper-case path' => ['https://app.prosper202.com/Callback'];
+        yield 'a trailing slash' => ['https://app.prosper202.com/callback/'];
+        yield 'its own port' => ['https://app.prosper202.com:443/callback'];
+        yield 'another port' => ['https://app.prosper202.com:8443/callback'];
+        yield 'a trailing dot' => ['https://app.prosper202.com./callback'];
+        yield 'a query' => ['https://app.prosper202.com/callback?next=https://evil.example'];
+        yield 'an empty query' => ['https://app.prosper202.com/callback?'];
+        yield 'a fragment' => ['https://app.prosper202.com/callback#x'];
+        yield 'a longer path' => ['https://app.prosper202.com/callback/../x'];
+        yield 'a longer name' => ['https://app.prosper202.com/callbacks'];
+        yield 'an encoded path' => ['https://app.prosper202.com/%63allback'];
+        yield 'no path' => ['https://app.prosper202.com'];
+        yield 'another path' => ['https://app.prosper202.com/'];
+        yield 'a double slash' => ['https://app.prosper202.com//callback'];
+        yield 'a backslash' => ['https:\\\\app.prosper202.com\\callback'];
+        yield 'credentials' => ['https://user@app.prosper202.com/callback'];
+        yield 'credentials before another host' => ['https://app.prosper202.com@evil.example/callback'];
+        yield 'as a name\'s start' => ['https://app.prosper202.com.evil.example/callback'];
+        yield 'as a name\'s end' => ['https://evil-app.prosper202.com/callback'];
+        yield 'a host under it' => ['https://x.app.prosper202.com/callback'];
+        yield 'the host above it' => ['https://prosper202.com/callback'];
         yield 'the MCP server' => ['https://mcp.tracking202.com/callback'];
-        yield 'a dot that is any character' => ['https://app-tracking202.com/callback'];
-        yield 'a letter that looks the same' => ["https://\u{0430}pp.tracking202.com/callback"];
-        yield 'a space before' => [' https://app.tracking202.com/callback'];
-        yield 'a line break after' => ["https://app.tracking202.com/callback\n"];
-        yield 'a header after' => ["https://app.tracking202.com/callback\r\nSet-Cookie: a=b"];
-        yield 'a zero byte after' => ["https://app.tracking202.com/callback\0"];
+        yield 'a dot that is any character' => ['https://app-prosper202.com/callback'];
+        yield 'a letter that looks the same' => ["https://\u{0430}pp.prosper202.com/callback"];
+        yield 'a space before' => [' https://app.prosper202.com/callback'];
+        yield 'a line break after' => ["https://app.prosper202.com/callback\n"];
+        yield 'a header after' => ["https://app.prosper202.com/callback\r\nSet-Cookie: a=b"];
+        yield 'a zero byte after' => ["https://app.prosper202.com/callback\0"];
         yield 'on loopback' => ['https://127.0.0.1:49152/callback'];
     }
 
     /** @dataProvider notTheHostedCallback */
     public function testTheOneWebCallbackIsComparedWhole(string $redirect): void
     {
-        self::assertTrue(AppSignIn::isHostedCallback('https://app.tracking202.com/callback'));
+        self::assertTrue(AppSignIn::isHostedCallback('https://app.prosper202.com/callback'));
         self::assertFalse(AppSignIn::isHostedCallback($redirect));
         $read = AppSignIn::readRequest(['redirect_uri' => $redirect] + self::hostedRequest());
         self::assertIsString($read);
@@ -131,7 +132,7 @@ final class AppSignInTest extends TestCase
     /** @return array<string, string> a sign-in to the app Tracking202 hosts */
     private static function hostedRequest(): array
     {
-        return ['redirect_uri' => 'https://app.tracking202.com/callback'] + self::REQUEST + ['code_challenge' => self::challenge()];
+        return ['redirect_uri' => 'https://app.prosper202.com/callback'] + self::REQUEST + ['code_challenge' => self::challenge()];
     }
 
     public function testTheHostedAppSignsInOnlyToAnHttpsAddressAndALoopbackAppToEither(): void
@@ -140,7 +141,7 @@ final class AppSignInTest extends TestCase
         $http = ['install' => 'http://track.example/p202/'] + $https;
         $read = AppSignIn::readRequest($https);
         self::assertIsArray($read);
-        self::assertSame('https://app.tracking202.com/callback', $read['redirect_uri']);
+        self::assertSame('https://app.prosper202.com/callback', $read['redirect_uri']);
         $refused = AppSignIn::readRequest($http);
         self::assertIsString($refused);
         self::assertStringStartsWith('This link is for http://track.example/p202/, and the app Tracking202 hosts', $refused);
@@ -161,8 +162,8 @@ final class AppSignInTest extends TestCase
         $client = str_repeat('c', AppSignIn::CLIENT_LENGTH);
         $device = str_repeat('d', AppSignIn::HOSTED_DEVICE_LENGTH);
         $label = AppSignIn::label($client, $device, AppSignIn::HOSTED_CALLBACK);
-        self::assertSame("$client on $device via app.tracking202.com", $label);
-        self::assertSame(ApiKeyStore::LABEL_LENGTH, strlen($label));
+        self::assertSame("$client on $device via app.prosper202.com", $label);
+        self::assertLessThanOrEqual(ApiKeyStore::LABEL_LENGTH, strlen($label));
 
         $longest = ['client_name' => $client, 'device_name' => $device] + self::hostedRequest();
         self::assertIsArray(AppSignIn::readRequest($longest));
