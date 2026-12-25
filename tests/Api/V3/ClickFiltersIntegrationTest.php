@@ -28,6 +28,7 @@ final class ClickFiltersIntegrationTest extends TestCase
 {
     private const USER = 5901;
     private const CLICKS = [970001, 970002, 970003, 970004, 970005, 970006];
+    private const VISIT = 'click_id, user_id, aff_campaign_id, ppc_account_id, landing_page_id, click_cpc, click_time';
 
     private static ?\mysqli $db = null;
 
@@ -78,6 +79,7 @@ final class ClickFiltersIntegrationTest extends TestCase
         foreach (['202_clicks', '202_clicks_advance', '202_clicks_record', '202_clicks_site'] as $table) {
             self::$db->query("DELETE FROM $table WHERE click_id IN ($list)");
         }
+        self::$db->query('DELETE FROM 202_clicks WHERE user_id = ' . self::USER);
         foreach (['202_aff_campaigns', '202_aff_networks', '202_ppc_accounts', '202_ppc_networks'] as $table) {
             self::$db->query("DELETE FROM $table WHERE user_id = " . self::USER);
         }
@@ -96,6 +98,7 @@ final class ClickFiltersIntegrationTest extends TestCase
             self::markTestSkipped('No test database configured (P202_TEST_DB_HOST).');
         }
         self::cleanUp();
+        self::onMariaDb('SET SESSION join_cache_level = DEFAULT, optimizer_switch = DEFAULT');
         $u = self::USER;
         $netA = self::q("INSERT INTO 202_aff_networks SET user_id = $u, aff_network_name = 'cat a', aff_network_time = 0");
         $netB = self::q("INSERT INTO 202_aff_networks SET user_id = $u, aff_network_name = 'cat b', aff_network_time = 0");
@@ -146,10 +149,12 @@ final class ClickFiltersIntegrationTest extends TestCase
         return $ids;
     }
 
-    public function testEachVisitorsFilterNarrowsToItsClicks(): void
+    /** @return array<string, array{array<string, string>, list<int>}> */
+    private static function cases(): array
     {
         $i = self::$ids;
-        $cases = [
+
+        return [
             'keyword contains, % literal' => [['keyword' => 'shoes 50%'], [970001, 970003]],
             'keyword with no match'       => [['keyword' => 'shoes 5_%'], []],
             'one ip'                      => [['ip' => '198.51.100.7'], [970001, 970004]],
@@ -170,9 +175,75 @@ final class ClickFiltersIntegrationTest extends TestCase
             'two filters'                 => [['keyword' => 'hats', 'show' => 'real', 'period' => 'last7'], [970002, 970005]],
             'the old switches'            => [['click_bot' => '1'], [970004]],
         ];
-        foreach ($cases as $name => [$params, $want]) {
+    }
+
+    public function testEachVisitorsFilterNarrowsToItsClicks(): void
+    {
+        foreach (self::cases() as $name => [$params, $want]) {
             self::assertSame($want, $this->clicks($params), $name);
         }
+    }
+
+    private static function onMariaDb(string $setting): void
+    {
+        if (str_contains((string) self::$db->query('SELECT VERSION()')->fetch_row()[0], 'MariaDB')) {
+            self::q($setting);
+        }
+    }
+
+    /**
+     * The list cuts its page before it reads the names: a page is still its
+     * slice of the whole list, each row what GET /clicks/{id} answers, and a
+     * click with two visits is a row for each.
+     */
+    public function testAPageIsItsSliceOfTheWholeList(): void
+    {
+        // Lookups made in batches, which answer in the looked-up table's order.
+        self::onMariaDb("SET SESSION join_cache_level = 8, optimizer_switch = 'mrr=on,mrr_sort_keys=on'");
+        self::q('INSERT INTO 202_clicks (' . self::VISIT . ')'
+            . ' SELECT click_id, user_id, 0, 0, 0, 0.75, click_time - 7200 FROM 202_clicks WHERE click_id = 970002');
+        $clicks = new ClicksController(self::$db, self::USER);
+        foreach (['no filter' => [[], []]] + self::cases() as $name => [$params]) {
+            $all = $clicks->list($params + ['limit' => '500'])['data'];
+            foreach ($all as $row) {
+                if ($row['click_cpc'] !== 0.75) {
+                    $click = $clicks->get((int) $row['click_id'])['data'];
+                    self::assertSame(array_intersect_key($click, $row), $row, "$name: a row is its click");
+                }
+            }
+            for ($limit = 1; $limit <= 3; $limit++) {
+                for ($offset = 0; $offset <= count($all); $offset++) {
+                    self::assertSame(
+                        array_slice($all, $offset, $limit),
+                        $clicks->list($params + ['limit' => (string) $limit, 'offset' => (string) $offset])['data'],
+                        "$name: limit $limit, offset $offset"
+                    );
+                }
+            }
+        }
+        self::assertCount(7, $clicks->list(['limit' => '500'])['data'], 'each visit is a row');
+    }
+
+    /** Every click was looked up in twenty tables to be sorted, and all but the page dropped. */
+    public function testAPageCostsTheSameLookupsHoweverManyClicksThereAre(): void
+    {
+        // MySQL has no such switch, and never drops a join a count does not read.
+        self::onMariaDb("SET SESSION optimizer_switch = 'table_elimination=off'");
+        $lookups = static function (): int {
+            $status = "SHOW SESSION STATUS LIKE 'Handler_read_key'";
+            $read = static fn (): int => (int) self::$db->query($status)->fetch_row()[1];
+            $before = $read();
+            self::assertCount(2, (new ClicksController(self::$db, self::USER))->list(['limit' => '2'])['data']);
+
+            return $read() - $before;
+        };
+        $few = $lookups();
+        $rows = [];
+        for ($n = 1; $n <= 60; $n++) {
+            $rows[] = '(' . (970100 + $n) . ', ' . self::USER . ', 0, 0, 0, 0, ' . (1700000000 + $n) . ')';
+        }
+        self::q('INSERT INTO 202_clicks (' . self::VISIT . ') VALUES ' . implode(', ', $rows));
+        self::assertLessThan(60, $lookups() - $few, 'sixty older clicks cost less than one lookup each');
     }
 
     public function testAMisspeltOrMalformedParameterIsRefusedByName(): void
