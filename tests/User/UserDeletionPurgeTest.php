@@ -195,6 +195,8 @@ final class UserDeletionPurgeTest extends TestCase
      * of these columns fails here until it is purged or named below.
      */
     private const KEPT = [
+        '202_audit_log' => 'who changed what, by ids and field names: an audit log that loses a removed user\'s lines is none; AuditRetention removes them by age',
+        '202_audit_chain' => 'the audit log\'s hash chain, which no longer checks once an entry is removed',
         // The account's setup and traffic record: a user delete is a soft
         // delete of the login, and these were always kept with it.
         '202_ad_network_feeds' => 'account setup, kept with the soft-deleted user',
@@ -205,6 +207,7 @@ final class UserDeletionPurgeTest extends TestCase
         '202_landing_page_checks' => 'account setup: what the last code check of a kept landing page found',
         '202_landing_page_last_seen' => 'the traffic record: when a kept landing page last had one of the kept clicks',
         '202_landing_page_split_tests' => 'account setup: the split test of a kept landing page',
+        '202_landing_page_ai_steps' => 'account setup: what a kept landing page asks visitors from an AI ad',
         '202_text_ads' => 'account setup, kept with the soft-deleted user',
         '202_campaign_economics' => 'account setup: the unit economics of a kept campaign',
         '202_trackers' => 'account setup, kept with the soft-deleted user',
@@ -214,6 +217,7 @@ final class UserDeletionPurgeTest extends TestCase
         '202_clicks' => 'the traffic record: clicks are kept',
         '202_spend_ledger' => 'the traffic record: what the ad platforms billed for the kept clicks',
         '202_ad_platform_conversions' => 'the traffic record: the conversions an ad platform reported for the kept clicks\' ads',
+        '202_refused_sales' => 'the traffic record: how many sales refused visitors made per day and campaign, with nothing of a person in it',
         '202_ad_spend_sync' => 'account setup: whether a kept ad connection\'s spend is pulled, and its last run',
         '202_clicks_advance' => 'the traffic record: clicks are kept',
         '202_clicks_counter' => 'the traffic record: clicks are kept',
@@ -224,8 +228,12 @@ final class UserDeletionPurgeTest extends TestCase
         '202_clicks_variable' => 'the traffic record: clicks are kept',
         '202_clicks_rotator' => 'the traffic record: clicks are kept',
         '202_click_latest_visits' => 'the traffic record: clicks are kept',
+        '202_edge_clicks' => 'the traffic record: clicks are kept, and the receipt that keeps an edge\'s click from being stored twice',
+        '202_edge_refusals' => 'the install\'s record of the edge clicks it refused, the latest 10,000: no account, address or URL',
         '202_click_consent_refusals' => 'the traffic record: clicks are kept, and with each the consent'
             . ' its visitor withheld, which holds for as long as the click is there',
+        '202_click_consent_states' => 'the traffic record: clicks are kept, and with each what its visitor had'
+            . ' answered about consent',
         '202_consent_records' => 'the traffic record: clicks are kept, and with each the consent choices'
             . ' its visitor made, the account\'s record that consent was given',
         '202_consent_notices' => 'the wording the kept consent records were given under',
@@ -233,6 +241,7 @@ final class UserDeletionPurgeTest extends TestCase
         '202_clicks_publisher' => 'the traffic record: clicks are kept, and the publisher a publisher link credited each to (a removed publisher keeps its soft-deleted row, so the credit still names it)',
         '202_clicks_ad_ids' => 'the traffic record: clicks are kept, and which of them carry each ad click id',
         '202_click_request_flags' => 'the traffic record: clicks are kept, and the request headers bot checks read for each (codes and bits, no raw header)',
+        '202_click_agents' => 'the traffic record: clicks are kept, and which AI agent each came from (its number in AgentCatalog, nothing about a person)',
         '202_cpa_trackers' => 'the traffic record: clicks are kept',
         '202_google' => 'the traffic record: clicks are kept',
         '202_bing' => 'the traffic record: clicks are kept',
@@ -247,6 +256,8 @@ final class UserDeletionPurgeTest extends TestCase
         '202_users_pref' => 'kept with the soft-deleted user row',
         '202_user_role' => 'kept with the soft-deleted user row',
         '202_mysql_errors' => 'the operator\'s database error log, not the user\'s data',
+        '202_backup_settings' => 'the install\'s own (user_id 0, which no user has), not any user\'s',
+        '202_backup_runs' => 'the install\'s own (user_id 0, which no user has), not any user\'s',
         'user_data_feedback' => 'the vendor feedback cache, not tracking data',
         '202_messaging_sync' => 'the vendor messaging cache, not tracking data',
         '202_messaging_events' => 'the vendor messaging cache, not tracking data',

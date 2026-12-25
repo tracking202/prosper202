@@ -1,12 +1,12 @@
 #!/bin/bash
 # Live pass: the Go CLI is free but needs an active free ClickServer licence
 # (1.9.80). api/v3/index.php serves the Go CLI's User-Agent when the
-# install's ClickServer key is one my.tracking202.com confirms: valid, with a
+# install's ClickServer key is one my.prosper202.com confirms: valid, with a
 # boolean paid (true or false). It refuses it with 402 (category licence)
 # otherwise, as CapabilitiesController::cliAccess decides it; a "Key valid"
 # that does not say paid is no answer, as an outage is.
 #
-# Needs P202_LICENCE_STUB=1: my.tracking202.com is CI's stub
+# Needs P202_LICENCE_STUB=1: my.prosper202.com is CI's stub
 # (tests/fixtures/agent-eval/ci/licence-stub.sh), which answers by the key's
 # suffix. For a fresh random key with each suffix:
 #   -unpaid   "valid, not paid"            served; /capabilities cli and shell true

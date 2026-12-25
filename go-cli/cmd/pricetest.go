@@ -129,7 +129,7 @@ func newLandingPagePriceTestCmd(entity crudEntity) *cobra.Command {
 			}
 			data, err := c.Get("landing-pages/"+id+"/price-test", params)
 			if err != nil {
-				return landingPageTestNotFound(err, c, entity, id, "price-test")
+				return landingPageTestNotFound(err, c, entity, id, "price-test", "GET /landing-pages/{id}/price-test")
 			}
 			return render(data)
 		},
@@ -166,7 +166,7 @@ var rotatorPriceTestCmd = &cobra.Command{
 		}
 		data, err := c.Get("rotators/"+id+"/rules/"+rule+"/price-test", params)
 		if err != nil {
-			return rotatorTestNotFound(err, id, rule, "price-test")
+			return rotatorTestNotFound(err, id, rule, "GET /rotators/{id}/rules/{ruleId}/price-test")
 		}
 		return render(data)
 	},

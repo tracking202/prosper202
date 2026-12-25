@@ -11,8 +11,16 @@ $rpi = $_GET['rpi'];
 // The click cookie, or its -legacy twin (ClickCookie; the autoloader is not loaded yet).
 require_once __DIR__ . '/../../202-config/Http/ClickCookie.php';
 $cookieClickId = \Prosper202\Http\ClickCookie::value($_COOKIE, 'tracking202subid');
+// A visitor who refused has no click cookie: the page's click is the one its pci cookie names.
+$cookiePublicId = $cookieClickId === null ? \Prosper202\Http\ClickCookie::value($_COOKIE, 'tracking202pci') : null;
+// A request that refuses leaves on no click but a refused one its cookies name.
+// Any other is read only for the rules, which pick the offer: it is not
+// recorded as leaving, and the offer is not told its id. With none, the rules
+// about a click match nobody.
+require_once __DIR__ . '/../../202-config/Identity/RequestSignals.php';
+$offrtrRefused = \Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET);
 
-if($cookieClickId === null || !is_numeric($cookieClickId) || !isset($rpi) || !is_numeric($rpi)) { 
+if((!$offrtrRefused && !is_numeric($cookieClickId ?? $cookiePublicId)) || !isset($rpi) || !is_numeric($rpi)) {
     die();
 } 
 
@@ -32,7 +40,19 @@ if (p202IsSpeculativeRequest()) {
 // The cookie's click id, exactly: is_numeric() let '1e3' through, which the
 // SQL read as click 1000.
 $offrtrClickId = \Prosper202\Click\ClickId::parse($cookieClickId);
-if ($offrtrClickId === null) {
+$offrtrPublicId = \Prosper202\Click\PublicId::parse($cookiePublicId);
+if ($offrtrPublicId !== null) {
+    try {
+        $offrtrConn = \Prosper202\Repository\LookupRepositoryFactory::connection($db);
+        // On the write handle: the page's click may be seconds old.
+        $offrtrStmt = $offrtrConn->prepareWrite('SELECT click_id FROM 202_clicks_record WHERE click_id_public = ? LIMIT 1');
+        $offrtrConn->bind($offrtrStmt, 'i', [$offrtrPublicId]);
+        $offrtrClickId = \Prosper202\Click\ClickId::parse((string) ($offrtrConn->fetchOne($offrtrStmt)['click_id'] ?? ''));
+    } catch (\Throwable $offrtrReadError) {
+        record_mysql_error($db, 'reading the click of public id ' . $offrtrPublicId, $offrtrReadError->getMessage());
+    }
+}
+if ($offrtrClickId === null && !$offrtrRefused) {
     die();
 }
 $mysql['click_id'] = (string) $offrtrClickId;
@@ -69,9 +89,24 @@ $rotator_sql = "SELECT
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rt.default_lp
                     AND lp.user_id = rt.user_id
 				LEFT JOIN 202_users_pref AS up ON up.user_id = rt.user_id
-				WHERE   rt.public_id=" . $offrtrRotatorId;
-$rotator_row = memcache_mysql_fetch_assoc($db, $rotator_sql);
+				WHERE   rt.public_id = ?";
+$rotator_row = p202PreparedRow($db, $rotator_sql, [$offrtrRotatorId]);
 if (!$rotator_row) die();
+
+$offrtrUntold = $offrtrRefused;
+if ($offrtrRefused) {
+    $offrtrRefusedClick = \Prosper202\Click\RefusedVisitClick::find(
+        \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+        $_COOKIE,
+        (int) $rotator_row['user_id']
+    );
+    if ($offrtrRefusedClick !== null) {
+        $offrtrUntold = false;
+        $offrtrClickId = $offrtrRefusedClick['click_id'];
+        $mysql['click_id'] = (string) $offrtrClickId;
+    }
+}
+$offrtrToldClickId = $offrtrUntold ? '' : $mysql['click_id'];
 
 // recordExit() below refuses a click that is not the rotator's account's;
 // asked here first, such a click turns no campaign's rotation, looks up no
@@ -80,16 +115,21 @@ try {
     $offrtrClicks = new \Prosper202\Click\MysqlClickRepository(
         \Prosper202\Repository\LookupRepositoryFactory::connection($db)
     );
-    $offrtrIsAccountsClick = $offrtrClicks->isAccountsClick((int) $rotator_row['user_id'], $offrtrClickId);
+    $offrtrIsAccountsClick = $offrtrClickId !== null
+        && $offrtrClicks->isAccountsClick((int) $rotator_row['user_id'], $offrtrClickId);
 } catch (\Throwable $offrtrReadError) {
     record_mysql_error($db, 'reading click ' . $mysql['click_id'] . "'s account", $offrtrReadError->getMessage());
 }
 if (!$offrtrIsAccountsClick) {
-    die();
+    if (!$offrtrRefused) {
+        die();
+    }
+    $offrtrClickId = null;
+    $mysql['click_id'] = '0';
 }
 
 
-$mysql['rotator_id'] = $db->real_escape_string((string)$rotator_row['id']);
+$mysql['rotator_id'] = (string)$rotator_row['id'];
 // The active rules, in the order they are tried (RuleOrder).
 $rule_row = \Prosper202\Rotator\RuleOrder::activeRules($db, (int) $rotator_row['id']);
 
@@ -153,7 +193,7 @@ $offrtrVisitor = p202RotatorVisitor(
 	}
 );
 try {
-	$offrtrLink = \Prosper202\Rotator\RecordedLink::read(
+	$offrtrLink = $offrtrClickId === null ? null : \Prosper202\Rotator\RecordedLink::read(
 		\Prosper202\Repository\LookupRepositoryFactory::connection($db),
 		(int) $offrtrClickId,
 		(int) $rotator_row['user_id']
@@ -168,21 +208,15 @@ $offrtrVisitor = $offrtrLink === null
 	: $offrtrVisitor->withLink($offrtrLink['query'], $offrtrLink['keyword'], $offrtrLink['referer']);
 
 foreach ($rule_row as $rule) {
-	$mysql['rule_id'] = $db->real_escape_string((string)$rule['rule_id']);
+	$mysql['rule_id'] = (string)$rule['rule_id'];
 	$criteria_sql = "SELECT type, statement, value
 				 FROM 202_rotator_rules_criteria
-				 WHERE rule_id='".$mysql['rule_id']."'"; 
-	$criteria_row = foreach_memcache_mysql_fetch_assoc($db, $criteria_sql);
+				 WHERE rule_id = ?";
+	// Uncached, as in rtr.php: a changed rule takes the next visitor.
+	$criteria_row = p202PreparedRows($db, $criteria_sql, [(int) $rule['rule_id']], 0);
 
 	if (\Prosper202\Rotator\CriterionMatcher::rule($criteria_row, $offrtrVisitor)) {
 		$rule_redirects_sql = "SELECT
-					   2c.click_id, 
-					   2c.user_id,
-					   2c.click_filtered,
-					   2c.landing_page_id,
-					   2cr.click_cloaking,
-					   2cs.click_cloaking_site_url_id,
-					   2cs.click_redirect_site_url_id,
 					   rur.id as rule_redirect_id,
 					   rur.redirect_url,
 					   rur.redirect_campaign,
@@ -200,20 +234,22 @@ foreach ($rule_row as $rule) {
 					   ca.aff_campaign_payout,
 					   ca.aff_campaign_cloaking,
 					   lp.landing_page_url, lp.landing_page_id
-				FROM " . \Prosper202\Click\LatestVisit::of($mysql['click_id']) . " AS 2c
-				LEFT JOIN 202_clicks_record AS 2cr ON 2cr.click_id = 2c.click_id
-				LEFT JOIN 202_clicks_site AS 2cs ON 2cs.click_id = 2c.click_id	   
-				LEFT JOIN 202_rotator_rules_redirects AS rur ON rur.rule_id = '".$mysql['rule_id']."'
+				FROM 202_rotator_rules_redirects AS rur
 				LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = rur.redirect_campaign
-                    AND ca.user_id = 2c.user_id
+                    AND ca.user_id = ?
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rur.redirect_lp
-                    AND lp.user_id = 2c.user_id
-				WHERE 2c.click_id='".$mysql['click_id']."'
+                    AND lp.user_id = ?
+				WHERE rur.rule_id = ?
 				ORDER BY rur.id";
         // A rule left with no usable redirect passes the click on, as
         // rtr.php does: to a later rule, or to the default.
         // Not cached: read with one click's row.
-        $redirectRows = foreach_memcache_mysql_fetch_assoc($db, $rule_redirects_sql, 0);
+        $redirectRows = p202PreparedRows(
+            $db,
+            $rule_redirects_sql,
+            [(int) $rotator_row['user_id'], (int) $rotator_row['user_id'], (int) $rule['rule_id']],
+            0
+        );
         $rule_redirect_rows = [];
         foreach ($redirectRows as $redirectRow) {
             if (p202RuleRedirectIsUsable($redirectRow)) {
@@ -236,6 +272,15 @@ if ($default) {
 	$mysql['rule_id'] = '0';
 }
 
+// The cloaking setting the click keeps; none without a click. Not cached: one click's row.
+$offrtrClickCloaking = null;
+if ($offrtrClickId !== null) {
+	$click_row = p202PreparedRow($db, "SELECT 2cr.click_cloaking
+				FROM " . \Prosper202\Click\LatestVisit::of('?') . " AS 2c
+				LEFT JOIN 202_clicks_record AS 2cr ON 2cr.click_id = 2c.click_id", [$offrtrClickId], 0);
+	$offrtrClickCloaking = $click_row['click_cloaking'] ?? null;
+}
+
 // Every way out records the click's route through the rotator, and the
 // offer it leaves for, in one write that refuses a click, a rotator or an
 // offer that is not the rotator's account's: the click is the visitor's
@@ -255,8 +300,17 @@ $offrtrRecordExit = function (
     $mysql,
     $rotator_row,
     $offrtrClickId,
-    $offrtrClicks
+    $offrtrClicks,
+    $offrtrUntold
 ): void {
+    if ($offrtrUntold) {
+        if ($resolveRedirect !== null) {
+            $resolveRedirect();
+        }
+        p202ForgetClickCookies((int) ($offer['aff_campaign_id'] ?? 0));
+
+        return;
+    }
     $recorded = false;
     try {
         $exit = new \Prosper202\Click\ClickExit(
@@ -290,6 +344,7 @@ $offrtrRecordExit = function (
     if (!$recorded) {
         die();
     }
+    p202ForgetClickCookiesIfRefused($offrtrClickId, (int) ($offer['aff_campaign_id'] ?? 0), $_GET);
     // The reports read a click's rotator and rule from its rollup row,
     // whichever kind of redirect it leaves by.
     (new DataEngine())->setDirtyHour($mysql['click_id']);
@@ -320,11 +375,11 @@ if ($default == false) {
 			if (!empty($rule_redirect_row['redirect_campaign'])) {
 				// The setting the click keeps, or the redirect campaign's when it
 				// leaves the decision to the campaign (ClickCloaking).
-				$cloaking_on = \Prosper202\Click\ClickCloaking::isOn($rule_redirect_row);
+				$cloaking_on = \Prosper202\Click\ClickCloaking::isOn(['click_cloaking' => $offrtrClickCloaking] + $rule_redirect_row);
 
                 $locationRepo = \Prosper202\Repository\LookupRepositoryFactory::location($db);
 				$outbound_site_url = \Prosper202\Click\TrackingBaseUrl::requestUrl($_SERVER);
-				$click_outbound_site_url_id = $locationRepo->findOrCreateClickSiteUrl($outbound_site_url);
+				$click_outbound_site_url_id = $offrtrUntold ? 0 : $locationRepo->findOrCreateClickSiteUrl($outbound_site_url);
 
 				$redirect_site_url = rotateTrackerUrl($db, $rule_redirect_row);
 				// Read back inside the write: the payout token is the offer's.
@@ -333,14 +388,14 @@ if ($default == false) {
 					$rule_redirect_row,
 					$cloaking_on,
 					(int) $click_outbound_site_url_id,
-					function () use ($db, &$redirect_site_url, $mysql, $rotator_row, $locationRepo): int {
+					function () use ($db, &$redirect_site_url, $offrtrToldClickId, $rotator_row, $locationRepo): int {
 						$redirect_site_url = replaceTrackerPlaceholders(
 							$db,
 							$redirect_site_url,
-							$mysql['click_id'],
+							$offrtrToldClickId,
 							(int) $rotator_row['user_id']
 						);
-						return $locationRepo->findOrCreateClickSiteUrl((string) $redirect_site_url);
+						return $offrtrToldClickId === '' ? 0 : $locationRepo->findOrCreateClickSiteUrl((string) $redirect_site_url);
 					}
 				);
 
@@ -378,11 +433,12 @@ if ($default == false) {
 			} else if (!empty($rule_redirect_row['redirect_lp'])) {
 				// The chosen redirect's landing page (lp joins on rur.redirect_lp),
 				// not the rotator default's, which $rotator_row carries.
-				$redirect_site_url = replaceTrackerPlaceholders($db, $rule_redirect_row['landing_page_url'], $mysql['click_id'], (int) $rotator_row['user_id']);
+				$redirect_site_url = replaceTrackerPlaceholders($db, $rule_redirect_row['landing_page_url'], $offrtrToldClickId, (int) $rotator_row['user_id']);
 				header('location: ' . $redirect_site_url);
 				die();
 			} else if(!empty($rule_redirect_row['redirect_url'])) {
-				header('location: ' . $rule_redirect_row['redirect_url']);
+				$redirect_site_url = replaceTrackerPlaceholders($db, $rule_redirect_row['redirect_url'], $offrtrToldClickId, (int) $rotator_row['user_id']);
+				header('location: ' . $redirect_site_url);
 				die();
 			} else if ($rule_redirect_row['auto_monetizer'] != null) {
 				header('location: http://prosper202.com');
@@ -395,30 +451,16 @@ if ($default == false) {
 		}
 
 		if (!empty($rotator_row['aff_campaign_id'])) {
-				$click_sql = "SELECT
-					   2c.click_id, 
-					   2c.user_id,
-					   2c.click_filtered,
-					   2c.landing_page_id,
-					   2cr.click_cloaking,
-					   2cs.click_cloaking_site_url_id,
-					   2cs.click_redirect_site_url_id
-				FROM " . \Prosper202\Click\LatestVisit::of($mysql['click_id']) . " AS 2c
-				LEFT JOIN 202_clicks_record AS 2cr ON 2cr.click_id = 2c.click_id
-				LEFT JOIN 202_clicks_site AS 2cs ON 2cs.click_id = 2c.click_id
-				WHERE 2c.click_id='".$mysql['click_id']."'"; 
-			$click_row = memcache_mysql_fetch_assoc($db, $click_sql, 0); // uncached: one click's row
-
 				// The setting the click keeps, or the default campaign's when it
 				// leaves the decision to the campaign (ClickCloaking).
 				$cloaking_on = \Prosper202\Click\ClickCloaking::isOn([
-					'click_cloaking' => $click_row['click_cloaking'] ?? null,
+					'click_cloaking' => $offrtrClickCloaking,
 					'aff_campaign_cloaking' => $rotator_row['aff_campaign_cloaking'] ?? null,
 				]);
 
                 $locationRepo = \Prosper202\Repository\LookupRepositoryFactory::location($db);
 				$outbound_site_url = \Prosper202\Click\TrackingBaseUrl::requestUrl($_SERVER);
-				$click_outbound_site_url_id = $locationRepo->findOrCreateClickSiteUrl($outbound_site_url);
+				$click_outbound_site_url_id = $offrtrUntold ? 0 : $locationRepo->findOrCreateClickSiteUrl($outbound_site_url);
 
 				$redirect_site_url = rotateTrackerUrl($db, $rotator_row);
 				// Read back inside the write: the payout token is the offer's.
@@ -427,14 +469,14 @@ if ($default == false) {
 					$rotator_row,
 					$cloaking_on,
 					(int) $click_outbound_site_url_id,
-					function () use ($db, &$redirect_site_url, $mysql, $rotator_row, $locationRepo): int {
+					function () use ($db, &$redirect_site_url, $offrtrToldClickId, $rotator_row, $locationRepo): int {
 						$redirect_site_url = replaceTrackerPlaceholders(
 							$db,
 							$redirect_site_url,
-							$mysql['click_id'],
+							$offrtrToldClickId,
 							(int) $rotator_row['user_id']
 						);
-						return $locationRepo->findOrCreateClickSiteUrl((string) $redirect_site_url);
+						return $offrtrToldClickId === '' ? 0 : $locationRepo->findOrCreateClickSiteUrl((string) $redirect_site_url);
 					}
 				);
 
@@ -470,11 +512,12 @@ if ($default == false) {
 				}
 
 		} else if (!empty($rotator_row['landing_page_url'])) {
-			$redirect_site_url = replaceTrackerPlaceholders($db, $rotator_row['landing_page_url'], $mysql['click_id'], (int) $rotator_row['user_id']);	
+			$redirect_site_url = replaceTrackerPlaceholders($db, $rotator_row['landing_page_url'], $offrtrToldClickId, (int) $rotator_row['user_id']);	
 			header('location: ' . $redirect_site_url);
 			die();
 		} else if(!empty($rotator_row['default_url'])) {
-			header('location: ' . $rotator_row['default_url']);
+			$redirect_site_url = replaceTrackerPlaceholders($db, $rotator_row['default_url'], $offrtrToldClickId, (int) $rotator_row['user_id']);
+			header('location: ' . $redirect_site_url);
 			die();
 		} else if ($rotator_row['auto_monetizer'] != null) {
 			header('location: http://prosper202.com');

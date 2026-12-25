@@ -23,9 +23,10 @@
 
 const fs = require('fs');
 const path = require('path');
+const { chromiumArgs } = require('./offline');
 
 /** Hosts the shell legitimately reaches, and how to answer them offline. */
-const ADVERT_HOST = 'ads.tracking202.com';
+const ADVERT_HOST = 'ads.prosper202.com';
 
 async function launch(config) {
   const { chromium } = config.browser.playwright;
@@ -33,7 +34,7 @@ async function launch(config) {
     executablePath: config.browser.chromium,
     headless: !config.browser.headed,
     slowMo: config.browser.slowMo || undefined,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    args: ['--no-sandbox', '--disable-dev-shm-usage', ...chromiumArgs(config.base)],
   });
 }
 

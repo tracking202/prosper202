@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"p202/internal/api"
+	configpkg "p202/internal/config"
 )
 
 // errNoPrincipal marks an answer from a server that authenticated the key
@@ -91,6 +92,10 @@ var whoamiCmd = &cobra.Command{
 			out["ltv"] = p.LTV
 		}
 		out["profile"], out["url"] = c.ProfileAddress()
+		if len(configpkg.EnvOverrides()) > 0 {
+			out["url_source"], out["key_source"] = c.ConnectionSources()
+			noteForPeople(cmd, envOverrideNote())
+		}
 		// The username is the account's own record, which a key may read
 		// (GET /users/{self}); a narrowed key without users:read cannot, and
 		// the rest of the answer stands without it.

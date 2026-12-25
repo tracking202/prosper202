@@ -46,8 +46,6 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
      * anyway or counts its visits on purpose]. The count is held exactly.
      */
     private const COUNTS_EVERY_VISIT = [
-        '202-config/Attribution/AttributionReports.php::creditsBy' => [1, 'isLatest(\'c\') is held in $latest and'
-            . ' interpolated after AND.'],
         '202-config/Attribution/AttributionReports.php::assistsBy' => [1, 'isLatest(\'c\') is held in $latest and'
             . ' interpolated after AND.'],
         '202-config/Attribution/AttributionRollup.php::buildHours' => [4, 'Each of the four holds isLatest(\'c\') in'
@@ -62,16 +60,10 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
         '202-config/Ltv/Cohort/CohortMeasures.php::unstagedSourcePage' => [1, 'The visits CTE uses the latest visit'
             . ' index when present and ranks candidates by descending click time per click and account.'
             . ' The members CTE joins only rank 1 before counting customers or summing their revenue.'],
-        '202-config/Ltv/MysqlLtvRepository.php::breakdown' => [1, 'The spend sum\'s isLatest(\'sc\') is held in'
+        '202-config/Ltv/MysqlLtvRepository.php::breakdownNow' => [1, 'The spend sum\'s isLatest(\'sc\') is held in'
             . ' $spendWhere.'],
         'api/legacy/functions.php::reportQuery' => [1, 'Each group\'s figures append isLatest(\'2c\'), held in'
             . ' $latest, in a later statement.'],
-        'api/v3/Apps/Android/InstallReport.php::installGroups' => [2, 'The WHERE is buildFilters()\' list, whose'
-            . ' second condition is isLatest(\'c\'), joined with AND.'],
-        'api/v3/Apps/Android/InstallReport.php::goalGroups' => [1, 'The WHERE is buildFilters()\' list, whose'
-            . ' second condition is isLatest(\'c\'), joined with AND.'],
-        'api/v3/Apps/Android/InstallReport.php::totals' => [2, 'The WHERE is buildFilters()\' list, whose second'
-            . ' condition is isLatest(\'c\'), joined with AND.'],
         'api/v3/Controllers/AdministrationController.php::retentionState' => [1, 'COUNT(DISTINCT click_id): each'
             . ' click once.'],
         'api/v3/Controllers/ClicksController.php::{main}' => [1, 'list() (a keyword, so read as {main}): GET /clicks'
@@ -79,7 +71,7 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
     ];
 
     /** The list only shrinks: raise this only with a reason a reviewer accepts. */
-    private const CEILING = 15;
+    private const CEILING = 12;
 
     private const COUNTS = '/(?<![\w\x00`.])(?:SUM|COUNT|AVG)\s*\(/i';
 

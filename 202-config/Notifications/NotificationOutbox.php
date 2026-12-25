@@ -8,6 +8,8 @@ use Prosper202\Conversion\AdPlatformConsent;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\ReceiverTurns;
+use Prosper202\Delivery\RetryPolicy;
 
 /**
  * The traffic-source notification outbox (plan §5.2 step 6, §5.5, §5.10):
@@ -78,8 +80,9 @@ use Prosper202\Database\Connection;
  * Sending (sendDue()) is the worker's: never on the request path, which
  * makes no external calls (plan §7.3). Each row is claimed with a
  * compare-and-set on its attempt count before the send, so two workers
- * never send one row concurrently; a row whose attempts run out is `failed`
- * with its last error. The transport lease records an outstanding request
+ * never send one row concurrently; one that fails is tried again by
+ * RetryPolicy's rules, and a row whose attempts run out, or whose receiver
+ * answers 410, is `failed` with its last error. The transport lease records an outstanding request
  * separately from retry backoff. Retractions wait for that lease to end.
  * A late success on a cancelled row may require another retraction.
  * A row whose URL the sender refuses (PostbackSender:
@@ -97,7 +100,13 @@ final class NotificationOutbox implements OutcomeNotificationSink
 {
     private const ATTEMPT_RESULT_SQL = ', attempt_evidence = JSON_SET(attempt_evidence, ?, JSON_ARRAY(?, ?))';
 
-    public const MAX_ATTEMPTS = 8;
+    public const MAX_ATTEMPTS = RetryPolicy::MAX_ATTEMPTS;
+    /** A row is not replayed past this many attempts: each keeps its evidence in the row. */
+    private const REPLAY_CEILING = 500;
+    /** The receivers' name among those of the other queues (202_delivery_receivers). */
+    private const RECEIVERS = 'postback';
+    /** A receiver is a pixel's URL at one position: pixel_id times this, plus destination (a smallint). */
+    private const URLS_PER_PIXEL = 65536;
     private const TRANSPORT_LEASE_SECONDS = PostbackSender::TIMEOUT + 5;
     public const KIND_REACHED = 'reached';
     public const KIND_CORRECTION = 'correction';
@@ -196,12 +205,11 @@ final class NotificationOutbox implements OutcomeNotificationSink
         // predecessor had already announced the outcome at that destination:
         // the destination has heard it although this row's reached never
         // went out.
-        $stmt = $this->conn->prepareWrite(
-            "SELECT notification_id, pixel_id, destination, kind, status, attempts FROM 202_notification_pending
-             WHERE user_id = ? AND conv_id = ? AND kind IN ('reached', 'correction') ORDER BY notification_id FOR UPDATE"
-        );
-        $this->conn->bind($stmt, 'ii', [$userId, $oldConvId]);
-        $old = $this->conn->fetchAll($stmt);
+        $old = array_values(array_filter(
+            $this->lockConversionNotifications($oldConvId),
+            static fn (array $row): bool => (int) $row['user_id'] === $userId
+                && in_array($row['kind'], [self::KIND_REACHED, self::KIND_CORRECTION], true)
+        ));
         if ($old === []) {
             return;
         }
@@ -230,17 +238,12 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 // replacement's own "reached" there would count it twice
                 // upstream. Only there — a destination the replaced row never
                 // reached still gets the replacement's.
-                $cancel = $this->conn->prepareWrite(
-                    "UPDATE 202_notification_pending SET status = 'cancelled', last_error = ?
-                     WHERE conv_id = ? AND pixel_id = ? AND destination = ? AND kind = 'reached' AND status = 'pending' AND attempts = 0"
-                );
-                $this->conn->bind($cancel, 'siii', [
-                    'conversion ' . $oldConvId . ' already announced this outcome here; a correction is recorded instead',
+                $this->cancelUnsentReached(
                     $newConvId,
                     $pixelId,
                     $destination,
-                ]);
-                $this->conn->executeUpdate($cancel);
+                    'conversion ' . $oldConvId . ' already announced this outcome here; a correction is recorded instead'
+                );
             }
             $this->amend(
                 $userId,
@@ -732,13 +735,52 @@ final class NotificationOutbox implements OutcomeNotificationSink
      */
     private function openRetractions(int $convId): array
     {
-        $stmt = $this->conn->prepareWrite(
-            "SELECT pixel_id, destination, kind, status FROM 202_notification_pending
-             WHERE conv_id = ? AND kind IN ('retraction', 'correction') ORDER BY notification_id FOR UPDATE"
-        );
-        $this->conn->bind($stmt, 'i', [$convId]);
+        return self::standingRetractions(array_values(array_filter(
+            $this->lockConversionNotifications($convId),
+            static fn (array $row): bool => in_array($row['kind'], [self::KIND_RETRACTION, self::KIND_CORRECTION], true)
+        )));
+    }
 
-        return self::standingRetractions($this->conn->fetchAll($stmt));
+    /** Cancel the conversion's own announcement at one destination, when it has not been tried yet. */
+    private function cancelUnsentReached(int $convId, int $pixelId, int $destination, string $note): void
+    {
+        foreach ($this->lockConversionNotifications($convId) as $row) {
+            if (
+                (int) $row['pixel_id'] === $pixelId && (int) $row['destination'] === $destination
+                && $row['kind'] === self::KIND_REACHED && $row['status'] === 'pending' && (int) $row['attempts'] === 0
+            ) {
+                $this->setStatus((int) $row['notification_id'], 'cancelled', $note);
+            }
+        }
+    }
+
+    /**
+     * A conversion's notifications, in id order and locked by their ids. A
+     * locking read by conversion also locks the gaps beside its rows, where
+     * other conversions' notifications go (CLAUDE.md #36). The look for the
+     * ids misses none: they are added only under the lock on the
+     * conversion's click or install, which the caller holds.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function lockConversionNotifications(int $convId): array
+    {
+        $find = $this->conn->prepareWrite('SELECT notification_id FROM 202_notification_pending WHERE conv_id = ? ORDER BY notification_id');
+        $this->conn->bind($find, 'i', [$convId]);
+        $rows = [];
+        foreach ($this->conn->fetchAll($find) as $found) {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT notification_id, user_id, pixel_id, destination, kind, status, attempts FROM 202_notification_pending
+                 WHERE notification_id = ? AND conv_id = ? FOR UPDATE'
+            );
+            $this->conn->bind($stmt, 'ii', [(int) $found['notification_id'], $convId]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row !== null) {
+                $rows[] = $row;
+            }
+        }
+
+        return $rows;
     }
 
     /**
@@ -783,14 +825,9 @@ final class NotificationOutbox implements OutcomeNotificationSink
      */
     public function onRevived(int $userId, int $convId): void
     {
-        $stmt = $this->conn->prepareWrite(
-            'SELECT notification_id, pixel_id, destination, kind, status, attempts FROM 202_notification_pending
-             WHERE conv_id = ? ORDER BY notification_id FOR UPDATE'
-        );
-        $this->conn->bind($stmt, 'i', [$convId]);
         /** @var array<string, array{pixel: int, destination: int, reached: array<string, mixed>|null, retraction: array<string, mixed>|null, corrected: bool}> $at */
         $at = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
+        foreach ($this->lockConversionNotifications($convId) as $row) {
             $key = (int) $row['pixel_id'] . ':' . (int) $row['destination'];
             $at[$key] ??= ['pixel' => (int) $row['pixel_id'], 'destination' => (int) $row['destination'], 'reached' => null, 'retraction' => null, 'corrected' => false];
             $kind = (string) $row['kind'];
@@ -911,12 +948,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
             if ((int) ($this->conn->fetchOne($has)['n'] ?? 0) > 0) {
                 continue;
             }
-            $cancel = $this->conn->prepareWrite(
-                "UPDATE 202_notification_pending SET status = 'cancelled', last_error = ?
-                 WHERE conv_id = ? AND pixel_id = ? AND destination = ? AND kind = 'reached' AND status = 'pending' AND attempts = 0"
-            );
-            $this->conn->bind($cancel, 'siii', [$note, $newConvId, $d['pixel'], $d['destination']]);
-            $this->conn->executeUpdate($cancel);
+            $this->cancelUnsentReached($newConvId, $d['pixel'], $d['destination'], $note);
             // A retraction-only history (its reached cancelled, a correction
             // suppressed) still names the row the network heard of.
             [$lastConv, $retracted] = $d['last'] ?? [$priorConvIds[0], false];
@@ -939,10 +971,62 @@ final class NotificationOutbox implements OutcomeNotificationSink
     }
 
     /**
-     * Send what is due: pending rows whose next attempt has come, oldest
-     * first, at most $limit. Optionally only rows of the given conversions.
-     * No row is claimed after $seconds, and a host whose send failed is not
-     * asked again in the same run, so one slow traffic source cannot hold up the rest.
+     * Each receiver with a pending row, and when its oldest is due: one
+     * step through the index a receiver, however many rows wait.
+     *
+     * @return list<array{receiver: int, user_id: int, due: int}>
+     */
+    private function oldestOfEach(): array
+    {
+        $oldest = [];
+        $pixel = $destination = -1;
+        while (true) {
+            $row = null;
+            foreach (['n.pixel_id = ? AND n.destination > ?' => [$pixel, $destination], 'n.pixel_id > ?' => [$pixel]] as $where => $values) {
+                $stmt = ReceiverTurns::prepare($this->conn, "SELECT n.pixel_id, n.destination, n.user_id, n.next_attempt_at FROM 202_notification_pending n FORCE INDEX (receiver_due)
+                    WHERE n.status = 'pending' AND $where ORDER BY n.status, n.pixel_id, n.destination, n.next_attempt_at LIMIT 1");
+                $this->conn->bind($stmt, str_repeat('i', count($values)), $values);
+                if (($row = $this->conn->fetchOne($stmt)) !== null) {
+                    break;
+                }
+            }
+            if ($row === null) {
+                return $oldest;
+            }
+            [$pixel, $destination] = [(int) $row['pixel_id'], (int) $row['destination']];
+            $oldest[] = ['receiver' => $pixel * self::URLS_PER_PIXEL + $destination, 'user_id' => (int) $row['user_id'], 'due' => (int) $row['next_attempt_at']];
+        }
+    }
+
+    /**
+     * oldestOfEach() of these conversions.
+     *
+     * @param non-empty-list<int> $convIds
+     * @return list<array{receiver: int, user_id: int, due: int}>
+     */
+    private function oldestOfEachFor(array $convIds): array
+    {
+        $stmt = $this->conn->prepareWrite("SELECT n.pixel_id, n.destination, MIN(n.user_id) AS user_id, MIN(n.next_attempt_at) AS due FROM 202_notification_pending n
+            WHERE n.status = 'pending' AND n.conv_id IN (" . implode(',', array_fill(0, count($convIds), '?')) . ')
+            GROUP BY n.pixel_id, n.destination');
+        $this->conn->bind($stmt, str_repeat('i', count($convIds)), $convIds);
+        $oldest = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $oldest[] = ['receiver' => (int) $row['pixel_id'] * self::URLS_PER_PIXEL + (int) $row['destination'],
+                'user_id' => (int) $row['user_id'], 'due' => (int) $row['due']];
+        }
+
+        return $oldest;
+    }
+
+    /**
+     * Send what is due: pending rows whose next attempt has come, at most
+     * $limit. Optionally only rows of the given conversions. The traffic
+     * sources take turns (ReceiverTurns, one receiver per pixel URL), those
+     * that failed or were slow last, and a host that gave no answer is not
+     * asked again in the same run, so one that is down cannot hold up the
+     * rest. No row is claimed after $seconds, but for one of a source in
+     * trouble when the run came to none.
      *
      * A `reached` or `correction` whose visitor has refused consent by now
      * (AdPlatformConsent) is not sent: it is `withheld`, with the reason.
@@ -952,19 +1036,19 @@ final class NotificationOutbox implements OutcomeNotificationSink
      */
     public function sendDue(int $limit, ?array $convIds = null, int $seconds = 50): array
     {
-        $stopAt = microtime(true) + max(1, $seconds);
         $unanswered = [];
         $now = $this->now();
+        $tracksTransport = $this->hasNotificationColumn('transport_lease_until');
+        $tracksEvidence = $tracksTransport && $this->hasNotificationColumn('attempt_evidence');
         // The refusal is read beside each row; the ledger row is the account's own.
-        $select = static fn (string $parts): string => 'SELECT n.notification_id, n.user_id, n.conv_id, cl.click_id, n.pixel_id,
-                n.created_at, n.next_attempt_at,
-                n.destination, n.url, n.attempts, n.kind, ' . $parts
-            . " FROM 202_notification_pending AS n
+        $select = static fn (string $parts): string => 'SELECT n.notification_id, n.notification_id AS turn_id, n.user_id, n.conv_id,
+                cl.click_id, n.pixel_id, n.created_at, n.next_attempt_at,
+                n.destination, n.url, n.attempts, n.kind, '
+            . ($tracksEvidence ? 'n.attempt_evidence, ' : 'NULL AS attempt_evidence, ') . $parts
+            . " FROM 202_notification_pending AS n" . ($convIds === null ? ' FORCE INDEX (receiver_due)' : '') . "
                 LEFT JOIN 202_conversion_logs AS cl ON cl.conv_id = n.conv_id AND cl.user_id = n.user_id
                 WHERE n.status = 'pending' AND n.next_attempt_at <= ?
                   AND (n.kind = 'retraction' OR cl.deleted = 0)";
-        $tracksTransport = $this->hasNotificationColumn('transport_lease_until');
-        $tracksEvidence = $tracksTransport && $this->hasNotificationColumn('attempt_evidence');
         $sql = '';
         $types = 'i';
         $binds = [$now];
@@ -972,12 +1056,14 @@ final class NotificationOutbox implements OutcomeNotificationSink
             // After deletion no new announcement can claim a deleted
             // conversion. Wait for claims already committed at this click
             // and destination, even if the planner cancelled their rows.
+            // The ids differ anyway; said, MariaDB looks each one up and does not read the whole table once a page.
             $sql = " AND (n.transport_lease_until IS NULL OR n.transport_lease_until <= ?)
                      AND (n.kind = 'retraction' OR NOT EXISTS (
                         SELECT 1 FROM 202_notification_pending zeroing
                         WHERE zeroing.conv_id = n.conv_id AND zeroing.user_id = n.user_id
                           AND zeroing.pixel_id = n.pixel_id AND zeroing.destination = n.destination
                           AND zeroing.kind = 'retraction' AND zeroing.transport_lease_until > ?
+                          AND zeroing.notification_id <> n.notification_id
                      ))
                      AND (n.kind <> 'retraction' OR NOT EXISTS (
                         SELECT 1 FROM 202_conversion_logs sibling
@@ -986,6 +1072,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                         WHERE sibling.user_id = n.user_id AND sibling.click_id = cl.click_id AND sibling.deleted = 1
                           AND flight.pixel_id = n.pixel_id AND flight.destination = n.destination
                           AND flight.kind IN ('reached', 'correction') AND flight.transport_lease_until > ?
+                          AND flight.notification_id <> n.notification_id
                      ))";
             $types .= 'iii';
             array_push($binds, $now, $now, $now);
@@ -998,166 +1085,239 @@ final class NotificationOutbox implements OutcomeNotificationSink
             $types .= str_repeat('i', count($convIds));
             array_push($binds, ...$convIds);
         }
-        // Paged by id: rows of a host that failed this run are passed over, not
-        // left at the front of the window for the next page (CLAUDE.md #37).
-        $sql .= ' AND n.notification_id > ? ORDER BY n.notification_id LIMIT ?';
-        $types .= 'ii';
-        $limit = max(1, $limit);
-        $after = 0;
-        $tried = 0;
+        $sql .= ' AND n.pixel_id = ? AND n.destination = ? AND n.next_attempt_at >= ?
+                  AND (n.next_attempt_at > ? OR n.notification_id > ?) ORDER BY n.next_attempt_at, n.notification_id LIMIT ?';
+        $types .= 'iiiiii';
         $parts = ConsentWithheld::partsSql();
-
-        $out = ['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0];
-        while ($tried < $limit && microtime(true) < $stopAt) {
+        $page = function (int $receiver, array $after, int $rows) use ($select, $sql, $types, $binds, &$parts): array {
             try {
-                $stmt = $this->conn->prepareWrite($select($parts) . $sql);
+                $stmt = ReceiverTurns::prepare($this->conn, $select($parts) . $sql);
             } catch (\Throwable $e) {
                 // Before the 1.9.80 upgrade no refusal is kept to read; queueReached() held back the writer's own.
                 if (!ConsentWithheld::storageMissing($e)) {
                     throw $e;
                 }
                 $parts = "'0' AS refused_request, '0' AS refused_replaced, '0' AS refused_visit";
-                $stmt = $this->conn->prepareWrite($select($parts) . $sql);
+                $stmt = ReceiverTurns::prepare($this->conn, $select($parts) . $sql);
             }
-            $this->conn->bind($stmt, $types, [...$binds, $after, $limit]);
-            $rows = $this->conn->fetchAll($stmt);
-            if ($rows === []) {
-                break;
-            }
-            foreach ($rows as $row) {
-                $after = (int) $row['notification_id'];
-                $origin = PostbackSender::origin((string) $row['url']);
-                if ($tried >= $limit || microtime(true) >= $stopAt || isset($unanswered[$origin])) {
-                    continue;
-                }
-                $id = (int) $row['notification_id'];
-                $userId = (int) $row['user_id'];
-                $consent = AdPlatformConsent::fromParts($row);
-                if ((string) $row['kind'] !== self::KIND_RETRACTION && !$consent->allows()) {
-                    $hold = $this->conn->prepareWrite(
-                        "UPDATE 202_notification_pending SET status = 'withheld', last_error = ?
-                         WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
-                        . ($tracksTransport ? ' AND (transport_lease_until IS NULL OR transport_lease_until <= ?)' : '')
-                    );
-                    $holdValues = [mb_strimwidth((string) $consent->reason(), 0, 255, '…', 'UTF-8'), $id, $userId, (int) $row['attempts']];
-                    $this->conn->bind($hold, $tracksTransport ? 'siiii' : 'siii',
-                        $tracksTransport ? [...$holdValues, $now] : $holdValues);
-                    if ($this->conn->executeUpdate($hold) === 1) {
-                        $out['withheld']++;
-                    }
-                    continue;
-                }
-                $attempts = (int) $row['attempts'] + 1;
-                $recordsAttempt = $tracksEvidence && $row['kind'] !== self::KIND_RETRACTION && $attempts <= self::MAX_ATTEMPTS;
-                // Claim: only the worker that moves the attempt count sends.
-                $claimedAt = $this->now();
-                $leaseSet = $tracksTransport ? ', n.transport_lease_until = ?' : '';
-                $evidenceSet = $recordsAttempt ? ", n.attempt_evidence = JSON_SET(
-                    IF(JSON_VALID(n.attempt_evidence), n.attempt_evidence, JSON_OBJECT('legacy_through', ?, 'legacy_at', ?)),
-                    ?, JSON_ARRAY('open', ?))" : '';
-                $available = $tracksTransport ? ' AND (n.transport_lease_until IS NULL OR n.transport_lease_until <= ?)' : '';
-                // A revival can cancel a zero already in transport. Recheck its
-                // lease in the claim itself, including on a stale worker page.
-                $waitForZero = $tracksTransport && $row['kind'] !== self::KIND_RETRACTION;
-                $join = '';
-                if ($waitForZero) {
-                    $join = " LEFT JOIN 202_notification_pending zeroing
-                        ON zeroing.conv_id = n.conv_id AND zeroing.user_id = n.user_id
-                        AND zeroing.pixel_id = n.pixel_id AND zeroing.destination = n.destination
-                        AND zeroing.kind = 'retraction' AND zeroing.transport_lease_until > ?";
-                    $available .= ' AND zeroing.notification_id IS NULL';
-                }
-                $claim = $this->conn->prepareWrite(
-                    "UPDATE 202_notification_pending n$join SET n.attempts = ?, n.next_attempt_at = ?$leaseSet$evidenceSet
-                     WHERE n.notification_id = ? AND n.user_id = ? AND n.status = 'pending' AND n.attempts = ?$available
-                       AND (n.kind = 'retraction' OR EXISTS (
-                           SELECT 1 FROM 202_conversion_logs cl WHERE cl.conv_id = n.conv_id
-                             AND cl.user_id = n.user_id AND cl.deleted = 0
-                       ))"
-                );
-                $next = $claimedAt + self::backoff($attempts);
-                $claimValues = $waitForZero ? [$claimedAt, $attempts, $next] : [$attempts, $next];
-                if ($tracksTransport) {
-                    $claimValues[] = $claimedAt + self::TRANSPORT_LEASE_SECONDS;
-                }
-                if ($recordsAttempt) {
-                    array_push($claimValues, $attempts - 1, NotificationAttemptEvidence::legacyClaimTime($row),
-                        NotificationAttemptEvidence::path($attempts), $claimedAt);
-                }
-                array_push($claimValues, $id, $userId, $attempts - 1);
-                if ($tracksTransport) {
-                    $claimValues[] = $claimedAt;
-                }
-                $this->conn->bind($claim, ($waitForZero ? 'i' : '') . ($tracksTransport ? 'iii' : 'ii') . ($recordsAttempt ? 'iisi' : '')
-                    . ($tracksTransport ? 'iiii' : 'iii'), $claimValues);
-                if ($this->conn->executeUpdate($claim) !== 1) {
-                    continue;
-                }
-                $tried++;
+            $this->conn->bind($stmt, $types, [...$binds, intdiv($receiver, self::URLS_PER_PIXEL), $receiver % self::URLS_PER_PIXEL,
+                $after[0], $after[0], $after[1], $rows]);
+            $found = $this->conn->fetchAll($stmt);
+            // What was said of a conversion first goes first, where both are due.
+            usort($found, static fn (array $a, array $b): int => (int) $a['notification_id'] <=> (int) $b['notification_id']);
 
-                // One row, one URL (queueReached()): a retry resends only the
-                // destination that did not accept it.
-                $url = (string) $row['url'];
-                $result = PostbackResult::of(($this->fetch)($url));
-                if ($result->isDelivered()) {
-                    $sent = $this->recordAcknowledgement($id, $userId, $attempts, $tracksTransport, $recordsAttempt);
-                    if ($sent === 0 && $tracksTransport) {
-                        $this->recordLateAcknowledgement($row, $attempts, $recordsAttempt);
-                    }
-                    $out['sent'] += $sent;
-                    continue;
+            return $found;
+        };
+        $due = ReceiverTurns::due($convIds === null ? $this->oldestOfEach() : $this->oldestOfEachFor($convIds), 'receiver', $now);
+        $limit = max(1, $limit);
+        $seconds = max(1, $seconds);
+        $clock = $this->clock === null ? static fn (): float => microtime(true) : \Closure::fromCallable($this->clock);
+        // No longer run for a source that begins to hang: this one fits several such tries.
+        $turns = new ReceiverTurns($this->conn, self::RECEIVERS, $clock, $clock() + $seconds, $limit, $seconds / $limit, 0);
+
+        $out = ['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0];
+        foreach ($turns->rows($due, $page) as $row) {
+            $origin = PostbackSender::origin((string) $row['url']);
+            if (isset($unanswered[$origin])) {
+                $turns->rest(true);
+                continue;
+            }
+            $id = (int) $row['notification_id'];
+            $userId = (int) $row['user_id'];
+            $consent = AdPlatformConsent::fromParts($row);
+            if ((string) $row['kind'] !== self::KIND_RETRACTION && !$consent->allows()) {
+                $hold = $this->conn->prepareWrite(
+                    "UPDATE 202_notification_pending SET status = 'withheld', last_error = ?
+                     WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
+                    . ($tracksTransport ? ' AND (transport_lease_until IS NULL OR transport_lease_until <= ?)' : '')
+                );
+                $holdValues = [mb_strimwidth((string) $consent->reason(), 0, 255, '…', 'UTF-8'), $id, $userId, (int) $row['attempts']];
+                $this->conn->bind($hold, $tracksTransport ? 'siiii' : 'siii',
+                    $tracksTransport ? [...$holdValues, $now] : $holdValues);
+                if ($this->conn->executeUpdate($hold) === 1) {
+                    $out['withheld']++;
                 }
-                // Only a host that gave no answer (a timeout, no connection) waits
-                // for the next run; one that answered, even with an error, is not slow.
-                if (!$result->isRefused() && $result->status === null) {
-                    $unanswered[$origin] = true;
+                continue;
+            }
+            $attempts = (int) $row['attempts'] + 1;
+            $lastTry = NotificationAttemptEvidence::lastTry($row['attempt_evidence']);
+            $recordsAttempt = $tracksEvidence && $row['kind'] !== self::KIND_RETRACTION && $attempts <= $lastTry;
+            // Claim: only the worker that moves the attempt count sends.
+            $claimedAt = $this->now();
+            $leaseSet = $tracksTransport ? ', n.transport_lease_until = ?' : '';
+            $evidenceSet = $recordsAttempt ? ", n.attempt_evidence = JSON_SET(
+                IF(JSON_VALID(n.attempt_evidence), n.attempt_evidence, JSON_OBJECT('legacy_through', ?, 'legacy_at', ?)),
+                ?, JSON_ARRAY('open', ?))" : '';
+            $available = $tracksTransport ? ' AND (n.transport_lease_until IS NULL OR n.transport_lease_until <= ?)' : '';
+            // A revival can cancel a zero already in transport. Recheck its
+            // lease in the claim itself, including on a stale worker page.
+            $waitForZero = $tracksTransport && $row['kind'] !== self::KIND_RETRACTION;
+            $join = '';
+            if ($waitForZero) {
+                $join = " LEFT JOIN 202_notification_pending zeroing
+                    ON zeroing.conv_id = n.conv_id AND zeroing.user_id = n.user_id
+                    AND zeroing.pixel_id = n.pixel_id AND zeroing.destination = n.destination
+                    AND zeroing.kind = 'retraction' AND zeroing.transport_lease_until > ?";
+                $available .= ' AND zeroing.notification_id IS NULL';
+            }
+            $claim = $this->conn->prepareWrite(
+                "UPDATE 202_notification_pending n$join SET n.attempts = ?, n.next_attempt_at = ?$leaseSet$evidenceSet
+                 WHERE n.notification_id = ? AND n.user_id = ? AND n.status = 'pending' AND n.attempts = ?$available
+                   AND (n.kind = 'retraction' OR EXISTS (
+                       SELECT 1 FROM 202_conversion_logs cl WHERE cl.conv_id = n.conv_id
+                         AND cl.user_id = n.user_id AND cl.deleted = 0
+                   ))"
+            );
+            // A replayed row's waits start over with its tries.
+            $try = $attempts - ($lastTry - self::MAX_ATTEMPTS);
+            $next = $claimedAt + self::backoff($try);
+            $claimValues = $waitForZero ? [$claimedAt, $attempts, $next] : [$attempts, $next];
+            if ($tracksTransport) {
+                $claimValues[] = $claimedAt + self::TRANSPORT_LEASE_SECONDS;
+            }
+            if ($recordsAttempt) {
+                array_push($claimValues, $attempts - 1, NotificationAttemptEvidence::legacyClaimTime($row),
+                    NotificationAttemptEvidence::path($attempts), $claimedAt);
+            }
+            array_push($claimValues, $id, $userId, $attempts - 1);
+            if ($tracksTransport) {
+                $claimValues[] = $claimedAt;
+            }
+            $this->conn->bind($claim, ($waitForZero ? 'i' : '') . ($tracksTransport ? 'iii' : 'ii') . ($recordsAttempt ? 'iisi' : '')
+                . ($tracksTransport ? 'iiii' : 'iii'), $claimValues);
+            if ($this->conn->executeUpdate($claim) !== 1) {
+                continue;
+            }
+
+            // One row, one URL (queueReached()): a retry resends only the
+            // destination that did not accept it.
+            $url = (string) $row['url'];
+            $result = PostbackResult::of(($this->fetch)($url));
+            $turns->tried($result->isDelivered());
+            if ($result->isDelivered()) {
+                $sent = $this->recordAcknowledgement($id, $userId, $attempts, $tracksTransport, $recordsAttempt);
+                if ($sent === 0 && $tracksTransport) {
+                    $this->recordLateAcknowledgement($row, $attempts, $recordsAttempt);
                 }
-                $error = mb_strimwidth($result->reason, 0, 255, '…', 'UTF-8');
-                if ($result->isRefused()) {
-                    // The host only: the path and query can carry the network's key.
-                    error_log('traffic source postback refused for pixel ' . (int) $row['pixel_id']
-                        . ' (notification ' . $id . ', ' . PostbackSender::origin($url) . '): ' . $result->reason);
-                }
-                $status = $result->isRefused() || $attempts >= self::MAX_ATTEMPTS ? 'failed' : 'pending';
-                $release = $tracksTransport ? ', transport_lease_until = NULL' : '';
-                $outcome = $result->definitiveNonDelivery ? NotificationAttemptEvidence::REJECTED : NotificationAttemptEvidence::UNCERTAIN;
-                $finishedAt = $recordsAttempt ? $this->now() : null;
-                $evidenceSet = $recordsAttempt ? self::ATTEMPT_RESULT_SQL : '';
-                $mark = $this->conn->prepareWrite(
-                    // An older attempt's receipt can land while this one runs.
-                    "UPDATE 202_notification_pending SET status = IF(sent_at IS NULL, ?, 'sent'),
-                        last_error = IF(sent_at IS NULL, ?, NULL)$release$evidenceSet
+                $out['sent'] += $sent;
+                continue;
+            }
+            // A host that gave no answer (a timeout, no connection) or asked to be
+            // left alone waits for the next run; one that only answered an error is not slow.
+            if (!$result->isRefused() && ($result->status === null || ($result->retryAfter ?? 0) > 0)) {
+                $unanswered[$origin] = true;
+                $turns->rest();
+            }
+            $error = mb_strimwidth($result->reason, 0, 255, '…', 'UTF-8');
+            if ($result->isRefused()) {
+                // The host only: the path and query can carry the network's key.
+                error_log('traffic source postback refused for pixel ' . (int) $row['pixel_id']
+                    . ' (notification ' . $id . ', ' . PostbackSender::origin($url) . '): ' . $result->reason);
+            }
+            $status = $result->isRefused() || $result->status === RetryPolicy::GONE || $attempts >= $lastTry ? 'failed' : 'pending';
+            $release = $tracksTransport ? ', transport_lease_until = NULL' : '';
+            $outcome = $result->definitiveNonDelivery ? NotificationAttemptEvidence::REJECTED : NotificationAttemptEvidence::UNCERTAIN;
+            $finishedAt = $recordsAttempt ? $this->now() : null;
+            $evidenceSet = $recordsAttempt ? self::ATTEMPT_RESULT_SQL : '';
+            // Before the evidence column, a claim's time is read back from its unshortened wait (legacyClaimTime()).
+            $waitSet = $tracksEvidence ? ', next_attempt_at = ?' : '';
+            $wait = $tracksEvidence ? [$this->now() + RetryPolicy::delay($try, $result->retryAfter)] : [];
+            $mark = $this->conn->prepareWrite(
+                // An older attempt's receipt can land while this one runs.
+                "UPDATE 202_notification_pending SET status = IF(sent_at IS NULL, ?, 'sent'),
+                    last_error = IF(sent_at IS NULL, ?, NULL)$waitSet$release$evidenceSet
+                 WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
+            );
+            $evidenceValues = $recordsAttempt ? [NotificationAttemptEvidence::path($attempts), $outcome, $finishedAt] : [];
+            $this->conn->bind($mark, 'ss' . ($wait === [] ? '' : 'i') . ($recordsAttempt ? 'ssi' : '') . 'iii',
+                [$status, $error, ...$wait, ...$evidenceValues, $id, $userId, $attempts]);
+            $changed = $this->conn->executeUpdate($mark);
+            if ($changed === 0 && $recordsAttempt) {
+                $this->recordLateFailure($row, $attempts, $outcome, $finishedAt);
+            } elseif ($changed === 0 && $tracksTransport) {
+                $releaseCancelled = $this->conn->prepareWrite(
+                    "UPDATE 202_notification_pending SET transport_lease_until = NULL
+                     WHERE notification_id = ? AND user_id = ? AND status = 'cancelled' AND attempts = ?"
+                );
+                $this->conn->bind($releaseCancelled, 'iii', [$id, $userId, $attempts]);
+                $this->conn->executeUpdate($releaseCancelled);
+            }
+            if ($changed === 0 && $status === 'pending') {
+                // Repeating the same error can leave the row unchanged.
+                // Count the retry only while its claim still stands.
+                $current = $this->conn->prepareWrite(
+                    "SELECT notification_id FROM 202_notification_pending
                      WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
                 );
-                $evidenceValues = $recordsAttempt ? [NotificationAttemptEvidence::path($attempts), $outcome, $finishedAt] : [];
-                $this->conn->bind($mark, 'ss' . ($recordsAttempt ? 'ssi' : '') . 'iii',
-                    [$status, $error, ...$evidenceValues, $id, $userId, $attempts]);
-                $changed = $this->conn->executeUpdate($mark);
-                if ($changed === 0 && $recordsAttempt) {
-                    $this->recordLateFailure($row, $attempts, $outcome, $finishedAt);
-                } elseif ($changed === 0 && $tracksTransport) {
-                    $releaseCancelled = $this->conn->prepareWrite(
-                        "UPDATE 202_notification_pending SET transport_lease_until = NULL
-                         WHERE notification_id = ? AND user_id = ? AND status = 'cancelled' AND attempts = ?"
-                    );
-                    $this->conn->bind($releaseCancelled, 'iii', [$id, $userId, $attempts]);
-                    $this->conn->executeUpdate($releaseCancelled);
-                }
-                if ($changed === 0 && $status === 'pending') {
-                    // Repeating the same error can leave the row unchanged.
-                    // Count the retry only while its claim still stands.
-                    $current = $this->conn->prepareWrite(
-                        "SELECT notification_id FROM 202_notification_pending
-                         WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
-                    );
-                    $this->conn->bind($current, 'iii', [$id, $userId, $attempts]);
-                    $changed = $this->conn->fetchOne($current) !== null ? 1 : 0;
-                }
-                $out[$status === 'failed' ? 'failed' : 'retrying'] += $changed;
+                $this->conn->bind($current, 'iii', [$id, $userId, $attempts]);
+                $changed = $this->conn->fetchOne($current) !== null ? 1 : 0;
             }
+            $out[$status === 'failed' ? 'failed' : 'retrying'] += $changed;
         }
 
         return $out;
+    }
+
+    /**
+     * Put a failed row back in the queue with all its tries, once what it says
+     * still stands: its conversion lives (a retraction's was retired) and no
+     * later message about it went to the same destination. The attempts go on
+     * counting, since retiring the conversion reads what each may have told
+     * the traffic source (NotificationAttemptEvidence). Null when it is
+     * queued, else why it is not.
+     */
+    public function replay(int $userId, int $id): ?string
+    {
+        if (!$this->hasNotificationColumn('attempt_evidence')) {
+            return 'the database upgrade has not finished';
+        }
+        $find = $this->conn->prepareWrite(
+            'SELECT n.conv_id, n.pixel_id, n.destination, n.kind, cl.click_id FROM 202_notification_pending n
+             JOIN 202_conversion_logs cl ON cl.conv_id = n.conv_id AND cl.user_id = n.user_id
+             WHERE n.notification_id = ? AND n.user_id = ?'
+        );
+        $this->conn->bind($find, 'ii', [$id, $userId]);
+        $row = $this->conn->fetchOne($find);
+        if ($row === null) {
+            return 'its conversion is no longer on file';
+        }
+        $convId = (int) $row['conv_id'];
+        $retraction = $row['kind'] === self::KIND_RETRACTION;
+
+        return $this->conn->transaction(function () use ($userId, $id, $row, $convId, $retraction): ?string {
+            $conversions = array_column($this->lockClickConversions($userId, (int) $row['click_id']), null, 'conv_id');
+            $retired = !isset($conversions[$convId]) || (int) $conversions[$convId]['deleted'] === 1;
+            if ($retired !== $retraction) {
+                return $retraction ? 'its conversion counts again' : 'its conversion was deleted or replaced';
+            }
+            $rows = $this->lockOutcomeNotifications($userId, $retraction ? array_keys($conversions) : [$convId],
+                (int) $row['pixel_id'], (int) $row['destination'], true);
+            $failed = $rows[$id] ?? null;
+            if ($failed === null || $failed['status'] !== 'failed') {
+                return 'its status changed; read the log again';
+            }
+            foreach ($rows as $other => $later) {
+                if ($other > $id && $later['status'] !== 'cancelled') {
+                    return 'a later message about the same conversion follows it';
+                }
+            }
+            $attempts = (int) $failed['attempts'];
+            if ($attempts >= self::REPLAY_CEILING) {
+                return 'it was tried ' . $attempts . ' times already';
+            }
+            $queue = $this->conn->prepareWrite(
+                "UPDATE 202_notification_pending SET attempt_evidence = JSON_SET(IF(JSON_VALID(attempt_evidence), attempt_evidence,
+                        JSON_OBJECT('legacy_through', attempts, 'legacy_at', ?)), ?, ?), status = 'pending', next_attempt_at = ?
+                 WHERE notification_id = ? AND user_id = ? AND status = 'failed'"
+            );
+            $this->conn->bind($queue, 'isiiii', [NotificationAttemptEvidence::legacyClaimTime($failed), '$' . '.' . NotificationAttemptEvidence::LAST_TRY,
+                $attempts + self::MAX_ATTEMPTS, $this->now(), $id, $userId]);
+            if ($this->conn->executeUpdate($queue) !== 1) {
+                throw new \RuntimeException('notification ' . $id . ' could not be queued again');
+            }
+
+            return null;
+        });
     }
 
     private function hasNotificationColumn(string $column): bool
@@ -1505,10 +1665,10 @@ final class NotificationOutbox implements OutcomeNotificationSink
         return array_filter($notifications, static fn (array $row): bool => isset($chain[(int) $row['conv_id']]));
     }
 
-    /** Seconds to wait after attempt $n fails: 1 min doubling, at most 6 h. */
+    /** The longest wait after attempt $n fails, and what a claim holds the row for. */
     public static function backoff(int $attempt): int
     {
-        return min(21600, 60 * (2 ** max(0, $attempt - 1)));
+        return RetryPolicy::backoff($attempt);
     }
 
     /**
@@ -1609,12 +1769,20 @@ final class NotificationOutbox implements OutcomeNotificationSink
      */
     private function amend(int $userId, int $convId, int $pixelId, int $destination, string $kind, int $originalConvId, ?string $previousValue, string $why, int $now): void
     {
-        $gen = $this->conn->prepareWrite(
-            'SELECT COALESCE(MAX(generation) + 1, 0) AS g FROM 202_notification_pending
-             WHERE conv_id = ? AND pixel_id = ? AND destination = ? AND kind = ? FOR UPDATE'
-        );
-        $this->conn->bind($gen, 'iiis', [$convId, $pixelId, $destination, $kind]);
-        $generation = (int) ($this->conn->fetchOne($gen)['g'] ?? 0);
+        // Locked only when there is one: a locking read of none locks the gap
+        // other conversions' notifications go into (CLAUDE.md #36).
+        $generation = 0;
+        foreach (['', ' FOR UPDATE'] as $lock) {
+            $gen = $this->conn->prepareWrite(
+                'SELECT generation + 1 AS g FROM 202_notification_pending
+                 WHERE conv_id = ? AND pixel_id = ? AND destination = ? AND kind = ? ORDER BY generation DESC LIMIT 1' . $lock
+            );
+            $this->conn->bind($gen, 'iiis', [$convId, $pixelId, $destination, $kind]);
+            $generation = (int) ($this->conn->fetchOne($gen)['g'] ?? 0);
+            if ($generation === 0) {
+                break;
+            }
+        }
 
         $template = ($this->correctionUrl)($pixelId, $destination);
         if ($template === null || trim($template) === '') {

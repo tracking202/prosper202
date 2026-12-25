@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Identity;
 
+use Prosper202\Click\StoredAddressIds;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 
@@ -20,8 +21,8 @@ use Prosper202\Database\Schema\TableRegistry;
  * click starts fresh. A campaign's identity capture switched off is no
  * refusal and stores none.
  *
- * refused_at, the latest time a request refused at, is kept for the record;
- * no reader decides by it.
+ * refused_at, the latest time a request refused at, decides one thing: how
+ * long the click's address is guessed no click for (standsAtAddress()).
  *
  * The row is written with the request that withheld, in its transaction
  * where there is one, and only for such a request: a consenting click costs
@@ -39,14 +40,15 @@ final class ConsentRefusal
     }
 
     /**
-     * Click $clickId refused, by a request whose own write then failed and
-     * rolled back with the refusal (an amount out of range, an event id
-     * reused with other content): the visitor's answer stands whatever the
-     * sender got wrong, so it is stored on its own, under the click's lock
-     * and only for a click of $userId's. The caller rethrows its failure; a
-     * failure here is logged, never put in its place.
+     * Click $clickId refused, by a request that stores no conversion of it:
+     * its own write failed and rolled back with the refusal (an amount out of
+     * range, an event id reused with other content), or it is a pixel only a
+     * cookie matched to the click, whose sale is not credited there
+     * (RefusedSales). The visitor's answer stands all the same, so it is
+     * stored on its own, under the click's lock and only for a click of
+     * $userId's. A failure here is logged, never put in place of the caller's.
      */
-    public static function recordAfterFailure(Connection $conn, int $clickId, int $userId, int $at): void
+    public static function recordOnItsOwn(Connection $conn, int $clickId, int $userId, int $at): void
     {
         try {
             (new \Prosper202\Conversion\Ledger\MysqlConversionLedger($conn))->clickTransaction(
@@ -59,7 +61,7 @@ final class ConsentRefusal
                 }
             );
         } catch (\Throwable $e) {
-            error_log('p202 consent: click ' . $clickId . '\'s refusal, on a request that failed, could not be stored: '
+            error_log('p202 consent: click ' . $clickId . '\'s refusal, on a request that stored no conversion, could not be stored: '
                 . $e->getMessage());
         }
     }
@@ -145,6 +147,66 @@ final class ConsentRefusal
         // (AccountScopedJoinTest): it has no user_id, a row is keyed by the
         // account's own click, and the caller names that click.
         return "EXISTS (SELECT 1 FROM 202_click_consent_refusals AS cr WHERE cr.click_id = $click)";
+    }
+
+    /** Whether any request of click $clickId refused; none did before the upgrade that makes the table. */
+    public static function stands(Connection $conn, int $clickId): bool
+    {
+        // On the write handle: a refusal stored moments ago may not be on a replica yet.
+        try {
+            $stmt = $conn->prepareWrite('SELECT ' . self::standsSql('?') . ' AS refused');
+            $conn->bind($stmt, 'i', [$clickId]);
+            $row = $conn->fetchOne($stmt);
+        } catch (\Throwable $e) {
+            if (self::tableMissing($e)) {
+                return false;
+            }
+            throw $e;
+        }
+
+        return $row === null || (int) $row['refused'] !== 0;
+    }
+
+    /**
+     * Whether a click of $userId's from $address refused since $since, by the
+     * click's own time or the refusal's. Any of them, not the latest: a pixel
+     * or link that names no click cannot say which visitor there it is, so
+     * it may be the one who refused, and a guess would credit them or give
+     * their sale to a neighbour. A read that fails is one, logged; none
+     * refused before the upgrade that makes the table.
+     *
+     * @param string $address as the click path stores it (p202StoredVisitorIp())
+     */
+    public static function standsAtAddress(Connection $conn, string $address, int $userId, int $since): bool
+    {
+        try {
+            $ipIds = StoredAddressIds::of($conn, $address);
+            if ($ipIds === []) {
+                return false;
+            }
+            // On the write handle, as stands(). STRAIGHT_JOIN: MariaDB otherwise
+            // reads every refusal of the install for a busy address.
+            $stmt = $conn->prepareWrite(
+                'SELECT EXISTS (SELECT 1 FROM 202_clicks_advance AS a'
+                . ' STRAIGHT_JOIN 202_click_consent_refusals AS cr ON (cr.click_id = a.click_id)'
+                . ' STRAIGHT_JOIN 202_clicks AS c ON (c.click_id = a.click_id)'
+                . ' WHERE a.ip_id IN (' . implode(',', array_fill(0, count($ipIds), '?')) . ') AND c.user_id = ?'
+                . ' AND (c.click_time >= ? OR cr.refused_at >= ?)) AS refused'
+            );
+            $conn->bind($stmt, str_repeat('i', count($ipIds)) . 'iii', [...$ipIds, $userId, $since, $since]);
+
+            $row = $conn->fetchOne($stmt);
+
+            return $row === null || (int) $row['refused'] !== 0;
+        } catch (\Throwable $e) {
+            if (self::tableMissing($e)) {
+                return false;
+            }
+            error_log('p202 consent: whether a click of user ' . $userId . '\'s from the visitor\'s address refused'
+                . ' could not be read (' . $e->getMessage() . '); no click is guessed from the address');
+
+            return true;
+        }
     }
 
     /** Whether $e, or one it wraps, is the server's 1146 for the table. */

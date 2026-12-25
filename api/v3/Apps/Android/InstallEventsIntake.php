@@ -7,6 +7,7 @@ namespace Api\V3\Apps\Android;
 use Api\V3\Apps\AppRegistration;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\QuotaStore;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalEngine;
@@ -201,9 +202,9 @@ final class InstallEventsIntake
                 if (!\Prosper202\Database\Connection::isRetryableLockError($e)) {
                     throw $e;
                 }
-                // The engine retried once and lost the lock again; the batch
+                // The engine lost the lock every time it tried; the batch
                 // rolled back, so the SDK's retry is safe and is told to make it.
-                error_log('p202 android events: install ' . $installUuid . ' lost a lock twice; answered 503: ' . $e->getMessage());
+                error_log('p202 android events: install ' . $installUuid . ' kept losing its lock; answered 503: ' . $e->getMessage());
                 $stored = 0;
 
                 return InstallIntake::error(503, 'The server is busy with this install; retry shortly.', [], ['Retry-After' => '5']);
@@ -301,7 +302,8 @@ final class InstallEventsIntake
                 $raw['revenue_trusted'] = $revenueTrusted;
             }
             try {
-                $events[] = GoalEvent::fromArray($raw, $path);
+                // An app on a visitor's device: its token is in the app.
+                $events[] = GoalEvent::fromArray($raw, $path)->confirmedBy(ConfirmedBy::NOTHING);
             } catch (InvalidGoalDefinition $e) {
                 $errors += $e->errors();
             }

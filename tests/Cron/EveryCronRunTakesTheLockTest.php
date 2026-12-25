@@ -9,7 +9,8 @@ use Tests\Support\SourceScan;
 
 /**
  * Every run of 202-cronjobs/index.php takes the cron lock (CronLock) before
- * it does anything, keeps it until it ends, and does nothing without it.
+ * it does anything, keeps it until its work is done and recorded, and does
+ * nothing without it.
  *
  * Every way the cron is run -- a signed-in page's ping, a scheduler's curl or
  * `php` line, the Docker cron services, AutoCron -- requests or runs that one
@@ -20,8 +21,11 @@ use Tests\Support\SourceScan;
  *   in the try every run goes through, before any tier and before the record
  *   of a run;
  * - a run that finds it held logs that and exits there, recording nothing;
- * - the variable holding it is never touched again (PHP releases the lock
- *   when the last reference goes), and the run never removes a file;
+ * - the variable holding it is touched once more, to let the lock go (PHP
+ *   releases it when the last reference goes) after every tier and the record
+ *   of the run, for the database backup, which has a lock of its own and can
+ *   take longer than the minute until the next run; nothing follows it but
+ *   the backup; and the run never removes a file;
  * - nothing else includes index.php, so its tiers run nowhere else, and
  *   nothing else names the lock without being listed here: a second taker or
  *   anything that removes the file is a decision (removed while a run holds
@@ -43,8 +47,11 @@ final class EveryCronRunTakesTheLockTest extends TestCase
     private const INDEX = '202-cronjobs/index.php';
     private const BOOTSTRAP = "require_once__DIR__.'/../202-config/connect.php';"
         . "require_once__DIR__.'/../202-config/class-dataengine.php';";
+    /** Writes down that a crontab line ran, which the installer waits for; it touches no job's work. */
+    private const SIGHTING = "if(PHP_SAPI==='cli'){\\Prosper202\\Install\\CronSighting::record(ROOT_PATH,"
+        . 'getenv(\Prosper202\Install\CronSighting::VARIABLE),time());}';
     /**
-     * The one statement allowed between the bootstrap and the lock: a run
+     * The one other statement allowed between the bootstrap and the lock: a run
      * before the install has made its tables stops there, takes nothing and
      * runs nothing (it logged a missing-table error per job, every minute).
      * It names its own text, so nothing else can slip in beside it.
@@ -54,6 +61,13 @@ final class EveryCronRunTakesTheLockTest extends TestCase
         . 'exit("Prosper202 is not installed yet: no cron job was run.\\n");}';
     private const TAKE = '$cronLock=\Prosper202\Cron\CronLock::take(\Prosper202\Cron\CronLock::path());';
     private const BUSY = 'if($cronLock===null){';
+    private const RECORD = "'REPLACE INTO 202_cronjob_logs (id, last_execution_time) VALUES (1, '"
+        . '.$startedAt.\')\',\'the record of this run\');}';
+    private const RELEASE_FOR_THE_BACKUP = '$cronLock=null;'
+        . '$backup=\Prosper202\Backup\BackupRunner::forInstall()->runIfDue(time());'
+        . 'if($backup!==null){echo\'Database backup: \'.htmlspecialchars($backup->line(),ENT_QUOTES).\'<br>\';'
+        . 'flushOutput();}'
+        . '}catch(Exception$e){';
     private const TIERS = ['RunSecondsCronjob(', 'RunHourlyCronJob(', 'RunDailyCronjob(', 'AutoOptimizeDatabase(',
         'ClearOldClicks(', '\Prosper202\Cron\CronRun::isScheduled('];
 
@@ -108,7 +122,7 @@ final class EveryCronRunTakesTheLockTest extends TestCase
         $code = self::index();
         self::assertSame(1, substr_count($code, 'CronLock::take('), 'index.php takes the cron lock, once');
         self::assertStringContainsString(
-            'try{' . self::BOOTSTRAP . self::NOT_INSTALLED . self::TAKE . self::BUSY,
+            'try{' . self::BOOTSTRAP . self::SIGHTING . self::NOT_INSTALLED . self::TAKE . self::BUSY,
             $code,
             'the lock is the first thing the run does after its bootstrap and its check that the install exists,'
                 . ' in the try every run goes through, and the next statement asks whether it was held'
@@ -137,15 +151,22 @@ final class EveryCronRunTakesTheLockTest extends TestCase
         );
     }
 
-    public function testTheLockIsKeptForTheWholeRunAndTheFileNeverRemoved(): void
+    public function testTheLockIsKeptUntilTheRunIsRecordedAndTheFileNeverRemoved(): void
     {
         $code = self::index();
         self::assertSame(
-            2,
+            3,
             substr_count($code, '$cronLock'),
-            'the lock is assigned and tested, never released early, copied or reassigned'
+            'the lock is assigned, tested and let go, never released early, copied or reassigned'
         );
-        self::assertSame(2, substr_count($code, 'cronLock'), 'nor named another way ($GLOBALS, compact())');
+        $released = strpos($code, self::RECORD . self::RELEASE_FOR_THE_BACKUP);
+        self::assertNotFalse($released, 'it is let go only after the record of the run, and only the backup follows');
+        foreach (self::TIERS as $tier) {
+            $calls = preg_match_all('/(?<!function)' . preg_quote($tier, '/') . '/', $code, $m, PREG_OFFSET_CAPTURE);
+            self::assertGreaterThan(0, $calls, $tier);
+            self::assertLessThan($released, max(array_column($m[0], 1)), "$tier is called only while the lock is held");
+        }
+        self::assertSame(3, substr_count($code, 'cronLock'), 'nor named another way ($GLOBALS, compact())');
         foreach (['unlink(', 'extract(', '$$', '$GLOBALS', 'unset('] as $construct) {
             self::assertStringNotContainsString($construct, $code, "index.php calls no $construct");
         }

@@ -34,6 +34,11 @@ parameters:
         analyseAndScan:
             - vendor (?)
             - node_modules (?)
+        analyse:
+            # Its bind_param() takes its values by reference, as mysqli_stmt's
+            # does. PHPStan's map of mysqli_stmt says that one does not, and
+            # the error it reports cannot be ignored by identifier.
+            - 202-config/Audit/AuditedStatement.php
 
     # Inline @phpstan-ignore comments predate this config and reference rules
     # it does not register; an unmatched one is not a failure here.

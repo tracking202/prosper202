@@ -326,4 +326,33 @@ final class IdentitySignalsTest extends TestCase
     {
         return array_map(static fn (IdentitySignal $s): string => $s->type->value . ':' . $s->value, $identity->signals);
     }
+
+    /** The tracking domain's opt-out refuses as Global Privacy Control does, over a yes too. */
+    public function testAnOptedOutBrowserRefuses(): void
+    {
+        $yes = ['p202_consent' => '1'];
+        foreach (['p202optout=1', 'a=b; p202optout=1', 'p202optout=1; a=b', 'a=b;p202optout=1;c=d'] as $cookies) {
+            self::assertSame(['p202_consent' => '0'], RequestSignals::withGlobalPrivacyControl($yes, ['HTTP_COOKIE' => $cookies]), $cookies);
+            self::assertTrue(RequestSignals::refused(['HTTP_COOKIE' => $cookies], $yes), $cookies);
+            self::assertFalse(\Prosper202\Click\LandingPageVisitorClick::mayName($yes, ['HTTP_COOKIE' => $cookies], false), $cookies);
+        }
+        foreach (['', 'p202optout=', 'p202optout=10', 'xp202optout=1', 'a=p202optout=1', 'p202vid=1'] as $cookies) {
+            self::assertSame($yes, RequestSignals::withGlobalPrivacyControl($yes, ['HTTP_COOKIE' => $cookies]), $cookies);
+            self::assertFalse(RequestSignals::refused(['HTTP_COOKIE' => $cookies], $yes), $cookies);
+        }
+    }
+
+    /** A reader of one of the browser's two refusals alone lets the other through. */
+    public function testEveryReaderAsksForBothOfTheBrowsersRefusals(): void
+    {
+        $seen = 0;
+        foreach (\Tests\Support\SourceScan::phpFiles() as $file => $source) {
+            $seen += (int) str_contains($source, 'browserRefuses');
+            if ($file === '202-config/Identity/RequestSignals.php') {
+                continue;
+            }
+            self::assertSame([], \Tests\Support\CallArgs::calls($source, ['globalPrivacyControl']), $file);
+        }
+        self::assertGreaterThan(1, $seen, 'the scan saw the readers');
+    }
 }

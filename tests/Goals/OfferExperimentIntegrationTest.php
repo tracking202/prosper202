@@ -28,6 +28,8 @@ final class OfferExperimentIntegrationTest extends TestCase
     private const EXP = 'exp_abcdefgh1234';
 
     private int $liveVersion = 4;
+    /** @var (\Closure(): void)|null run once, as Maxx is read */
+    private ?\Closure $meanwhile = null;
     private ?array $pageRule = null;
 
     public static function pageConfig(): array
@@ -106,6 +108,10 @@ final class OfferExperimentIntegrationTest extends TestCase
         $client = new MaxxClient('fixture', 'https://maxx.example.test', function (string $method, string $url): array {
             self::assertSame('GET', $method);
             self::assertStringEndsWith('/experiments/' . self::EXP . '/config', $url);
+            [$meanwhile, $this->meanwhile] = [$this->meanwhile, null];
+            if ($meanwhile !== null) {
+                $meanwhile();
+            }
             $page = ['version' => $this->liveVersion] + self::pageConfig();
             if ($this->pageRule !== null) {
                 $page['url_rules'] = [$this->pageRule];
@@ -178,7 +184,17 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertSame('0', self::$db->query('SELECT COUNT(*) FROM 202_offer_exposures')->fetch_row()[0]);
         $key = ['approval' => $preview['approval']];
         $pub = $tests->publish($key + ['plan' => $plan]);
-        self::assertEquals($pub, $tests->publish($key + ['plan' => $plan]));
+        self::assertArrayNotHasKey('unchanged', $pub['data']);
+        // Published by another request while this one read Maxx.
+        self::fixture('DELETE FROM 202_offer_tests');
+        $this->meanwhile = static function () use ($tests, $key, $plan): void {
+            $tests->publish($key + ['plan' => $plan]);
+        };
+        $again = $tests->publish($key + ['plan' => $plan])['data'];
+        self::assertTrue($again['unchanged'] ?? null);
+        // The second publishing has its own time, which may be a second later.
+        self::assertEquals(['published_at' => $again['published_at']] + $pub['data'] + ['unchanged' => true], $again);
+        self::assertEquals(['data' => $again], $tests->publish($key + ['plan' => $plan]));
         $payload = $key + ['customer_id' => $id, 'receipt' => self::signed(101, 'a1'), 'consent' => true, 'rendered' => true];
         self::assertFalse($tests->shown(['consent' => false] + $payload)['data']['attributed']);
         self::assertFalse($tests->shown(['receipt' => ''] + $payload)['data']['attributed']);
@@ -305,6 +321,7 @@ final class OfferExperimentIntegrationTest extends TestCase
         [$tests, , $plan, $api, $policy] = $this->setupOffer();
         $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
         $published = $tests->publish($key + ['plan' => $plan]);
+        $published['data']['unchanged'] = true;
         $this->liveVersion++;
         self::assertEquals($published, $tests->publish($key + ['plan' => array_reverse($plan, true)]));
         $this->liveVersion--;

@@ -54,6 +54,12 @@ final class ApiKeyStore
     /** last_used_client's width, in characters. */
     public const CLIENT_LENGTH = 190;
 
+    /**
+     * device_name's width, in characters. Set only on a key an app signed in
+     * for (AppSignIn): what makes the key a device's in the key lists.
+     */
+    public const DEVICE_LENGTH = 64;
+
     private const REF_PATTERN = '/^[0-9a-f]{64}$/D';
 
     /** Starts every placeholder; no key P202 makes contains it. */
@@ -216,12 +222,23 @@ final class ApiKeyStore
     /**
      * Stores a new key of $userId's. A $scope is always written, so an
      * install without the column refuses the key rather than storing it with
-     * full access; a $label is written where the column exists.
+     * full access; a $label is written where the column exists, and so is
+     * $connectInstall, the address an AI connection was approved at. A
+     * $deviceName is always written, as a scope is: an install without the
+     * column refuses the key rather than listing a device's key as any other.
      *
      * @throws QueryException when the key could not be stored
      */
-    public static function insert(\mysqli $db, int $userId, string $key, ?string $scope, ?string $label, int $createdAt): void
-    {
+    public static function insert(
+        \mysqli $db,
+        int $userId,
+        string $key,
+        ?string $scope,
+        ?string $label,
+        int $createdAt,
+        ?string $connectInstall = null,
+        ?string $deviceName = null
+    ): void {
         if ($key === '') {
             throw new InvalidArgumentException('An API key to store is not empty');
         }
@@ -250,6 +267,12 @@ final class ApiKeyStore
         if ($label !== null && Auth::apiKeyLabelColumnExists($db)) {
             $add('label', 's', $label);
         }
+        if ($connectInstall !== null && Auth::apiKeyConnectInstallColumnExists($db)) {
+            $add('connect_install', 's', $connectInstall);
+        }
+        if ($deviceName !== null) {
+            $add('device_name', 's', $deviceName);
+        }
         $add('created_at', 'i', $createdAt);
 
         $conn = new Connection($db);
@@ -270,6 +293,12 @@ final class ApiKeyStore
         }
         $c = $alias === '' ? '' : $alias . '.';
         return ', ' . $c . 'last_used_at, ' . $c . 'last_used_api, ' . $c . 'last_used_client, ' . $c . 'ends_at';
+    }
+
+    /** The column naming a signed-in device, for a key list; '' before the 1.9.82 upgrade adds it. */
+    public static function deviceColumn(\mysqli $db): string
+    {
+        return Auth::apiKeyDeviceColumnExists($db) ? ', device_name' : '';
     }
 
     /**
@@ -439,7 +468,7 @@ final class ApiKeyStore
      * Replaces the key $ref names: stores $newKey with the old key's scope
      * and label, and sets the old key to end REPLACED_KEY_GRACE from $now, in
      * one transaction. Null when $userId has no such key; a
-     * key already ending, or an AI connection's, is refused.
+     * key already ending, an AI connection's or a signed-in device's is refused.
      *
      * @return array{ends_at: int, scope: ?string, label: ?string}|null
      * @throws \DomainException naming why the key cannot be replaced
@@ -450,21 +479,27 @@ final class ApiKeyStore
         if (!Auth::apiKeyUseColumnsExist($db)) {
             throw new \DomainException('Replacing a key needs the 1.9.80 database upgrade, which has not run yet.');
         }
-        $hasLabel = Auth::apiKeyLabelColumnExists($db);
         [$refMatch, $refTypes, $refValues] = self::matchRef($db, $ref);
         $conn = new Connection($db);
         $refBind = ['i' . $refTypes, [$userId, ...$refValues]];
-        $replace = static function () use ($conn, $db, $userId, $newKey, $now, $hasLabel, $refMatch, $refBind): ?array {
-            $read = $conn->prepareWrite('SELECT scope, ends_at' . ($hasLabel ? ', label' : '')
-                . ' FROM 202_api_keys WHERE user_id = ? AND ' . $refMatch . ' LIMIT 1 FOR UPDATE');
+        $replace = static function () use ($conn, $db, $userId, $newKey, $now, $refMatch, $refBind): ?array {
+            // extension_id arrives with 1.9.83's upgrade, so the row is read whole.
+            $read = $conn->prepareWrite('SELECT * FROM 202_api_keys WHERE user_id = ? AND ' . $refMatch . ' LIMIT 1 FOR UPDATE');
             $conn->bind($read, $refBind[0], $refBind[1]);
             $old = $conn->fetchOne($read);
             if ($old === null) {
                 return null;
             }
             $label = isset($old['label']) ? (string) $old['label'] : null;
+            if (($old['extension_id'] ?? null) !== null) {
+                // Its replacement would belong to no extension, and outlive this one.
+                throw new \DomainException('An extension\'s key is replaced with its signing secret, in My Account › Extensions.');
+            }
             if (AiConnect::isConnectionLabel($label)) {
                 throw new \DomainException('An AI app\'s key is replaced by connecting the app again.');
+            }
+            if (isset($old['device_name'])) {
+                throw new \DomainException('A signed-in device\'s key is replaced by signing in from its app again.');
             }
             if ($old['ends_at'] !== null) {
                 throw new \DomainException('That key was already replaced.');

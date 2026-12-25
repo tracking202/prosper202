@@ -70,6 +70,7 @@ return [
         'docs',
         'documentation',
         'install.sh',           // terminal installer for VPS users
+        'schemas',              // only the extension manifest's; see 'keep_only'
         // The iOS and Android SDK sources (56 tracked files; the build output
         // beside them is untracked and never exported). README.md calls the
         // Swift helper bundled and documentation/api/ links both directories,
@@ -107,6 +108,8 @@ return [
         'start.sh',             // docker compose launcher
         'build',                // docker entrypoint, staging configs, this manifest
 
+        'agent',                // the host agent (Go); nothing hosted serves it yet
+
         // Contributor and agent notes, plans and write-ups.
         'AGENTS.md',
         'CLAUDE.md',
@@ -130,7 +133,14 @@ return [
         // onboarding skill works from an unpacked release; p202-agent-evals is
         // the case format `p202 eval run` sends its user to; the autopilot
         // review is the skill `p202 autopilot suggest` is read with.
-        '.claude/skills' => ['autopilot-review-with-prosper202', 'onboard-prosper202', 'p202-agent-evals'],
+        '.claude/skills' => [
+            'autopilot-review-with-prosper202',
+            'install-prosper202',
+            'onboard-prosper202',
+            'p202-agent-evals',
+        ],
+        // The one documentation/ links; those of the API's formats are for the repository.
+        'schemas' => ['extension-manifest.v1.schema.json'],
         // Pre-built binaries only; the Go source is not needed to run them.
         'go-cli' => ['dist'],
         // The two fixtures the shipped SDKs and CLI point at; every test

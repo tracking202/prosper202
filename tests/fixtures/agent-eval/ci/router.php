@@ -14,8 +14,10 @@ declare(strict_types=1);
  * is a harness-only concern — production needs no router.
  *
  * For a dotted directory path that has an index.php, run that script with the
- * server variables a direct request carries. Every other request returns
- * false and is served exactly as php -S would on its own.
+ * server variables a direct request carries. A dotted API path that names no
+ * file (/api/v3/extensions/com.example.analytics) goes to the API's index.php,
+ * as api/v3/.htaccess sends it. Every other request returns false and is
+ * served exactly as php -S would on its own.
  */
 
 $p202RouterPath = rawurldecode((string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH));
@@ -23,11 +25,16 @@ $p202RouterRoot = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? getcwd()));
 $p202RouterTarget = ($p202RouterRoot !== false && !str_contains($p202RouterPath, "\0"))
     ? realpath($p202RouterRoot . '/' . ltrim($p202RouterPath, '/'))
     : false;
+if ($p202RouterRoot !== false && $p202RouterTarget === false && preg_match('#^/api/v3/[^\0]*\.#', $p202RouterPath) === 1) {
+    $p202RouterPath = '/api/v3/';
+    $p202RouterTarget = realpath($p202RouterRoot . '/api/v3');
+    $p202RouterApi = true;
+}
 
 if (
     $p202RouterRoot !== false
     && $p202RouterTarget !== false
-    && str_contains($p202RouterPath, '.')
+    && (str_contains($p202RouterPath, '.') || isset($p202RouterApi))
     && str_starts_with($p202RouterTarget . '/', $p202RouterRoot . '/')
     && is_dir($p202RouterTarget)
     && is_file($p202RouterTarget . '/index.php')
@@ -53,7 +60,7 @@ if (
     // The include runs at file (global) scope on purpose — 202-config.php's
     // database globals must land in the global scope — so drop the router's
     // own variables first; anything left here would leak into the script.
-    unset($p202RouterPath, $p202RouterRoot, $p202RouterTarget, $p202RouterScript);
+    unset($p202RouterPath, $p202RouterRoot, $p202RouterTarget, $p202RouterScript, $p202RouterApi);
     require $_SERVER['SCRIPT_FILENAME'];
     return;
 }

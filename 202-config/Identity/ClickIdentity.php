@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Identity;
 
 use Prosper202\Click\LatestVisit;
+use Prosper202\Consent\ConsentState;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
 
@@ -29,9 +30,11 @@ use Prosper202\Database\Connection;
  */
 final class ClickIdentity
 {
-    private const CUSTOMER_KEYS = ['cust', 'customer_ref', 'cust_type', 'customer_ref_type', 'cust_sig'];
-    /** A race or a deadlock costs one attempt; a third racer can cost a second. */
-    private const ATTEMPTS = 3;
+    public const CUSTOMER_KEYS = ['cust', 'customer_ref', 'cust_type', 'customer_ref_type', 'cust_sig'];
+    /** A race or a deadlock costs one attempt, and many new visitors at once cost several. */
+    private const ATTEMPTS = 6;
+    /** The clicks' locks also hold back new clicks beside them, so a batch is short. */
+    private const ATTACH_BATCH = 50;
 
     /**
      * @param list<IdentitySignal> $signals
@@ -40,7 +43,7 @@ final class ClickIdentity
     private function __construct(
         public readonly array $signals,
         public readonly array $customerParams,
-        public readonly ?string $cookieValue,
+        #[\SensitiveParameter] public readonly ?string $cookieValue,
         /** The request refused consent (p202_consent=0) or its campaign's capture is off. */
         public readonly bool $withheld = false,
         /**
@@ -49,6 +52,11 @@ final class ClickIdentity
          * switched off withholds the visitor's data, not the conversion.
          */
         public readonly bool $refused = false,
+        private readonly int $cookieDays = VisitorCookieLifetime::DEFAULT_DAYS,
+        /** What the request adds to its click's ConsentState: granted, pending, or null for nothing. */
+        public readonly ?string $consentState = null,
+        /** The p202vid the browser holds and is to lose: its visitor refused, now or before. */
+        #[\SensitiveParameter] private readonly ?string $lostCookie = null,
     ) {
     }
 
@@ -69,19 +77,28 @@ final class ClickIdentity
      * @param bool $askFirst The privacy setting holds this visitor back: only
      *        a yes (p202_consent=1) links anything. With no answer the
      *        request is withheld but not refused.
+     * @param string|null $held The p202vid the browser sent, whether or not
+     *        it may be read as a signal: a refusal takes it back.
      */
     public static function fromRequest(
         array $get,
         array $cookies,
         bool $campaignAllows,
         bool $mayMint = true,
-        bool $askFirst = false
+        bool $askFirst = false,
+        int $cookieDays = VisitorCookieLifetime::DEFAULT_DAYS,
+        #[\SensitiveParameter] ?string $held = null
     ): self {
-        if (!RequestSignals::consentGiven($get, $campaignAllows)) {
-            return new self([], [], null, true, !RequestSignals::consentGiven($get));
-        }
-        if ($askFirst && !RequestSignals::consentSaidYes($get)) {
-            return new self([], [], null, true, false);
+        $refused = !RequestSignals::consentGiven($get);
+        $saidYes = !$refused && RequestSignals::consentSaidYes($get);
+        $state = match (true) {
+            $refused => null, // ConsentRefusal's to keep
+            $saidYes => ConsentState::GRANTED,
+            $askFirst => ConsentState::PENDING,
+            default => null,
+        };
+        if ($refused || !$campaignAllows || ($askFirst && !$saidYes)) {
+            return new self([], [], null, true, $refused, consentState: $state, lostCookie: $refused ? $held : null);
         }
         $vid = RequestSignals::visitorCookie($cookies) ?? ($mayMint ? RequestSignals::mintVisitorId() : null);
         $signals = $vid !== null ? [new IdentitySignal(SignalType::VISITOR_COOKIE, $vid)] : [];
@@ -90,7 +107,7 @@ final class ClickIdentity
             $signals[] = new IdentitySignal(SignalType::LANDING_PAGE, $lpid);
         }
 
-        return new self($signals, self::customerParams($get), $vid);
+        return new self($signals, self::customerParams($get), $vid, cookieDays: $cookieDays, consentState: $state);
     }
 
     /**
@@ -169,6 +186,7 @@ final class ClickIdentity
             $userId,
             static fn () => IdentityGraph::withdrawBrowserSignals($conn, $clickId)
         );
+        $this->withdrawVisitor($conn, $userId, $clickId, $visitTime);
     }
 
     /** @param \Closure(): void $write A refusal or withdrawal written independently under the click lock. */
@@ -206,7 +224,48 @@ final class ClickIdentity
     public function sendCookie(array $server): void
     {
         if ($this->cookieValue !== null) {
-            RequestSignals::setVisitorCookie($this->cookieValue, RequestSignals::requestIsHttps($server));
+            RequestSignals::setVisitorCookie(
+                $this->cookieValue,
+                RequestSignals::requestIsHttps($server),
+                $this->cookieDays
+            );
+        } elseif ($this->lostCookie !== null) {
+            RequestSignals::expireVisitorCookie(RequestSignals::requestIsHttps($server));
+        }
+    }
+
+    /**
+     * This request with the browser's p202vid taken back and nothing linked:
+     * its visitor withdrew earlier (VisitorWithdrawal), and has not said yes since.
+     */
+    public function withoutWithdrawnVisitor(#[\SensitiveParameter] string $held): self
+    {
+        $signals = array_values(array_filter(
+            $this->signals,
+            static fn (IdentitySignal $signal): bool => $signal->type !== SignalType::VISITOR_COOKIE
+        ));
+
+        return new self($signals, $this->customerParams, null, $this->withheld, $this->refused, $this->cookieDays,
+            $this->consentState, $held);
+    }
+
+    /**
+     * After the click is stored: a refusal takes the click out of the
+     * account's identity graph and, when the browser sent its own p202vid,
+     * the visitor's earlier rows (VisitorWithdrawal). The refusal itself is
+     * already kept with the click, so a failure is logged; the hourly cron
+     * finishes the click, and a visitor whose cookie is marked.
+     */
+    public function withdrawVisitor(Connection $conn, int $userId, int $clickId, int $at): void
+    {
+        if (!$this->refused || $userId <= 0 || $clickId <= 0) {
+            return;
+        }
+        try {
+            (new VisitorWithdrawal($conn))->ofClick($userId, $clickId, $this->lostCookie, $at);
+        } catch (\Throwable $e) {
+            error_log('identity: click ' . $clickId . ' refused, and could not be taken out of the identity graph now; the cron tries the'
+                . ' click again: ' . $e->getMessage());
         }
     }
 
@@ -224,25 +283,16 @@ final class ClickIdentity
                 return (new MysqlConversionLedger($conn))->clickTransaction(
                     $clickId,
                     $userId,
-                    function (?array $click) use ($conn, $userId, $clickId, $clickTime): ?int {
-                        if ($click === null) {
-                            return null;
-                        }
-                        $keys = new IdentityKeys($conn);
-                        $signals = $this->signals;
-                        if (isset($this->customerParams['cust_sig'])) {
-                            $customer = RequestSignals::signedCustomer($this->customerParams, $keys->forUser($userId)['link']);
-                            if ($customer !== null) {
-                                $signals[] = $customer;
-                            }
-                        }
-
-                        return (new IdentityGraph($conn, $keys))->attachClick($userId, $clickId, $clickTime, $signals);
-                    }
+                    fn (?array $click): ?int => $click === null
+                        ? null
+                        : $this->link($conn, new IdentityKeys($conn), $userId, $clickId, $clickTime)
                 );
             } catch (\Throwable $e) {
-                if ($attempt < self::ATTEMPTS
-                    && ($e instanceof IdentityRaceException || Connection::isRetryableLockError($e))) {
+                // A lock wait timeout has already kept the visitor waiting: once more at most.
+                $again = $e instanceof IdentityRaceException || Connection::isMysqlError($e, 1213, 'Deadlock found')
+                    || ($attempt === 1 && Connection::isRetryableLockError($e));
+                if ($attempt < self::ATTEMPTS && $again) {
+                    usleep(random_int(1_000, 8_000) * $attempt);
                     continue;
                 }
                 error_log('identity: click ' . $clickId . ' was stored but not linked: ' . $e->getMessage());
@@ -250,6 +300,58 @@ final class ClickIdentity
                 return null;
             }
         }
+    }
+
+    /**
+     * attach() for many stored clicks at once: a transaction for each
+     * ATTACH_BATCH of them, and, when one fails, one a click, so a click that
+     * cannot be linked leaves the others linked. Never throws, as attach()
+     * does not.
+     *
+     * @param list<\Prosper202\Click\ClickRecord> $clicks
+     */
+    public static function attachAll(Connection $conn, array $clicks): void
+    {
+        $clicks = array_filter($clicks, static fn (\Prosper202\Click\ClickRecord $c): bool
+            => $c->identity !== null && !$c->identity->isEmpty());
+        foreach (array_chunk($clicks, self::ATTACH_BATCH) as $some) {
+            self::attachBatch($conn, $some);
+        }
+    }
+
+    /** @param non-empty-list<\Prosper202\Click\ClickRecord> $clicks each with something to link */
+    private static function attachBatch(Connection $conn, array $clicks): void
+    {
+        try {
+            $conn->transaction(static function () use ($conn, $clicks): void {
+                $stored = (new MysqlConversionLedger($conn))->lockStoredVisits($clicks);
+                $keys = new IdentityKeys($conn);
+                foreach ($clicks as $click) {
+                    if (!isset($stored[$click->clickId])) {
+                        continue;
+                    }
+                    $click->identity?->link($conn, $keys, $click->userId, $click->clickId, $click->clickTime);
+                }
+            });
+        } catch (\Throwable) {
+            foreach ($clicks as $click) {
+                $click->identity?->attach($conn, $click->userId, $click->clickId, $click->clickTime);
+            }
+        }
+    }
+
+    /** In the caller's transaction. */
+    private function link(Connection $conn, IdentityKeys $keys, int $userId, int $clickId, int $clickTime): ?int
+    {
+        $signals = $this->signals;
+        if (isset($this->customerParams['cust_sig'])) {
+            $customer = RequestSignals::signedCustomer($this->customerParams, $keys->forUser($userId)['link']);
+            if ($customer !== null) {
+                $signals[] = $customer;
+            }
+        }
+
+        return (new IdentityGraph($conn, $keys))->attachClick($userId, $clickId, $clickTime, $signals);
     }
 
     /**

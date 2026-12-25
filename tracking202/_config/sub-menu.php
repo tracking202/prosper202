@@ -30,6 +30,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
 } elseif ($p202Nav2 === 'setup') {
     $p202StripLabel = 'Setup';
     $p202StripItems = [
+        ['Start from a Template', 'tracking202/setup/campaign_template.php', ['campaign_template.php']],
         ['Traffic Sources', 'tracking202/setup/ppc_accounts.php', ['ppc_accounts.php', '']],
         ['Categories', 'tracking202/setup/aff_networks.php', ['aff_networks.php']],
         ['Campaigns', 'tracking202/setup/aff_campaigns.php', ['aff_campaigns.php']],
@@ -46,6 +47,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Offline Conversions', 'tracking202/setup/offline_conversions.php', ['offline_conversions.php']],
         ['Destinations', 'tracking202/setup/destinations.php', ['destinations.php']],
         ['Inbound Log', 'tracking202/setup/inbound_log.php', ['inbound_log.php']],
+        ['Outbound Log', 'tracking202/setup/outbound_log.php', ['outbound_log.php']],
     ];
 } elseif (($p202Nav1 === 'account' && $p202Nav2 === '') || $p202Nav2 === 'overview') {
     $p202StripLabel = 'Overview reports';
@@ -60,11 +62,12 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
     if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
         $p202StripItems[] = ['Pacing', 'tracking202/overview/pacing.php', ['pacing.php']];
     }
-    // Late Sales is counts and money throughout, and Channel Mix spend and
-    // sales throughout, so both need campaign data.
+    // Late Sales and Untracked Sales are counts and money throughout, and
+    // Channel Mix spend and sales throughout, so all need campaign data.
     if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
         $p202StripItems[] = ['Late Sales', 'tracking202/overview/late-sales.php', ['late-sales.php']];
         $p202StripItems[] = ['Channel Mix', 'tracking202/overview/channel-mix.php', ['channel-mix.php']];
+        $p202StripItems[] = ['Untracked Sales', 'tracking202/overview/refused-sales.php', ['refused-sales.php']];
     }
 } elseif ($p202Nav2 === 'analyze') {
     $p202StripLabel = 'Analyze reports';
@@ -101,6 +104,14 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         $p202StripItems[] = ['Budget Curves', 'tracking202/analyze/budget_curves.php', ['budget_curves.php']];
         $p202StripItems[] = ['Review Plans', 'tracking202/analyze/review_plans.php', ['review_plans.php']];
         $p202StripItems[] = ['Test Planner', 'tracking202/analyze/test_planner.php', ['test_planner.php']];
+    }
+    require_once dirname(__DIR__, 2) . '/202-config/functions-extensions-ui.php';
+    foreach (p202_extension_slots('reporting.tabs') as $p202Slot) {
+        $p202StripItems[] = [
+            $p202Slot['title'],
+            'tracking202/analyze/extension.php?extension=' . rawurlencode($p202Slot['extension']),
+            ($_GET['extension'] ?? null) === $p202Slot['extension'] ? ['extension.php'] : [],
+        ];
     }
     // Gated like every other attribution link (202-config/template.php) and
     // like Delete Subids below: the page itself redirects anyone without the

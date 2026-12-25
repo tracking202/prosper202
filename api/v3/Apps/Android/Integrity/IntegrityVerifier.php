@@ -313,13 +313,15 @@ final class IntegrityVerifier
         // (MysqlConversionLedger::lockClick()). A key that does not read
         // stops only a waiting install, the one that needs it.
         $keyFailure = null;
+        $edgeKey = null;
         try {
             $key = $this->key();
+            $edgeKey = InstallTokenKey::loadEdge($this->conn);
         } catch (Throwable $e) {
             $key = null;
             $keyFailure = $e;
         }
-        $work = function () use ($installRowId, $attempt, $outcome, $key, $keyFailure): array {
+        $work = function () use ($installRowId, $attempt, $outcome, $key, $edgeKey, $keyFailure): array {
             $none = ['state' => null, 'post' => ['ledger' => [], 'clicks' => []], 'user' => 0];
             $row = LockedInstall::read($this->conn, $installRowId);
             if ($row === null || (string) $row['integrity_state'] !== IntegrityState::PENDING->value || (int) $row['integrity_attempts'] !== $attempt) {
@@ -361,7 +363,7 @@ final class IntegrityVerifier
             if ($key === null) {
                 throw $keyFailure ?? new MissingInstallKey();
             }
-            $first = InstallClassifier::fromReferrer($payload, ReferrerParser::parse((string) $payload->installReferrer), $key);
+            $first = InstallClassifier::fromReferrer($payload, ReferrerParser::parse((string) $payload->installReferrer), $key, $edgeKey);
             if ($first['state'] !== null || $first['click_id'] === null) {
                 throw new \RuntimeException('install ' . $installRowId . ' is pending_integrity but its stored referrer no longer names a verified click');
             }
@@ -377,7 +379,7 @@ final class IntegrityVerifier
             ];
         };
         try {
-            $done = $this->conn->transaction($work);
+            $done = Connection::retryLockErrors(fn (): array => $this->conn->transaction($work), timeoutTries: 1);
         } catch (Throwable $e) {
             if (!Connection::isRetryableLockError($e)) {
                 throw $e;

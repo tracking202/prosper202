@@ -2718,15 +2718,15 @@ class ReportBasicForm
 						var img = $(e.target);
 						var toggleType = type || "toggle";
 						if(toggleType == "toggle") {
-							toggleType = (img.attr("src") == "/202-img/btnExpand.gif") ? "show" : "hide";
+							toggleType = (img.attr("src") == "' . get_absolute_url() . '202-img/btnExpand.gif") ? "show" : "hide";
 						}
 						var rel_attr = img.closest("a").attr("rel");
 						if(toggleType=="show") {
 							$(".rollup_sub_row_"+rel_attr).show();
-							img.attr("src","/202-img/btnCollapse.gif");
+							img.attr("src","' . get_absolute_url() . '202-img/btnCollapse.gif");
 						} else {
-							$(".rollup_sub_row_"+rel_attr+"_close:visible").hide().find("a.rollup_sub_anchor img").attr("src", "/202-img/btnExpand.gif");
-							img.attr("src","/202-img/btnExpand.gif");
+							$(".rollup_sub_row_"+rel_attr+"_close:visible").hide().find("a.rollup_sub_anchor img").attr("src", "' . get_absolute_url() . '202-img/btnExpand.gif");
+							img.attr("src","' . get_absolute_url() . '202-img/btnExpand.gif");
 						}
 					}
 

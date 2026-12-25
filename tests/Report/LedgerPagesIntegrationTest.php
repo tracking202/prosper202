@@ -48,6 +48,9 @@ final class LedgerPagesIntegrationTest extends TestCase
     /** @var list<string> every statement the logging connection was handed */
     public static array $log = [];
 
+    /** The next query() holding this text is refused by the server, once. */
+    public static ?string $refuse = null;
+
     public static function setUpBeforeClass(): void
     {
         $root = dirname(__DIR__, 2);
@@ -94,6 +97,11 @@ final class LedgerPagesIntegrationTest extends TestCase
                     public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): mysqli_result|bool
                     {
                         \Tests\Report\LedgerPagesIntegrationTest::$log[] = $query;
+                        $refuse = \Tests\Report\LedgerPagesIntegrationTest::$refuse;
+                        if ($refuse !== null && str_contains($query, $refuse)) {
+                            \Tests\Report\LedgerPagesIntegrationTest::$refuse = null;
+                            $query = 'SELECT refused_by_the_test FROM 202_users_pref';
+                        }
 
                         return parent::query($query, $result_mode);
                     }
@@ -145,6 +153,7 @@ final class LedgerPagesIntegrationTest extends TestCase
         }
         self::cleanUp();
         self::seed();
+        self::$refuse = null;
         $_POST = [];
     }
 
@@ -323,6 +332,71 @@ final class LedgerPagesIntegrationTest extends TestCase
         $last = $rows[array_key_last($rows)];
 
         return html_entity_decode((string) ($last['total_cost'] ?? ''));
+    }
+
+    /** @return iterable<string, array{string, bool}> which read fails, and whether the tables read temporary sums */
+    public static function failedReads(): iterable
+    {
+        yield 'the chart, then the prepared tables' => ['chart', true];
+        yield 'the chart, then the tables unprepared' => ['chart', false];
+        yield 'a table, then the prepared others' => ['table', true];
+        yield 'a table, then the others unprepared' => ['table', false];
+    }
+
+    /**
+     * A report's staged costs go with its transaction: the next one on the
+     * same engine stages its own, and does not read the clicks' CPC.
+     *
+     * @dataProvider failedReads
+     */
+    public function testAReportAfterAFailedOneIsStillCostedFromTheLedger(string $failed, bool $prepared): void
+    {
+        self::write(self::USER, 'ad_A', self::$hour, '3.00');
+        self::signIn();
+        [$from, $to] = self::window();
+        $range = returnRanges(new \DateTime('@' . $from), new \DateTime('@' . $to), 'hours');
+        $chart = static fn (\DataEngine $e): array => $e->getChart(
+            $from,
+            $to,
+            [['campaign_id' => '0', 'value_type' => 'cost']],
+            'hours',
+            'M d h:iA',
+            $range
+        );
+        $table = static fn (\DataEngine $e, string $type): array
+            => $e->getReportData($type, (string) $from, (string) $to, false);
+
+        $fresh = new \DataEngine();
+        $expected = $table($fresh, 'campaignOverview');
+        $note = $fresh->spendLedger();
+        // 3.00 billed to ad A's two clicks; the other five of the account's are at their CPC (2.00).
+        self::assertSame('$5.00', self::totalCost($expected));
+        self::assertNotNull($note);
+
+        $engine = new \DataEngine();
+        if ($failed === 'table' && $prepared) {
+            $engine->prepareAccountOverview($from, $to);
+        }
+        self::$refuse = $failed === 'chart' ? 'date_range' : 'ORDER BY 2ac.aff_campaign_id';
+        $refused = false;
+        try {
+            $failed === 'chart' ? $chart($engine) : $table($engine, 'campaignOverview');
+        } catch (\RuntimeException) {
+            $refused = true;
+        }
+        self::assertTrue($refused, 'The report did not fail');
+        self::assertNull(self::$refuse, 'the refused statement was sent');
+        $noteAfterFailure = $engine->spendLedger();
+        if ($failed === 'chart' && $prepared) {
+            $engine->prepareAccountOverview($from, $to);
+        }
+
+        self::assertSame($expected, $table($engine, 'campaignOverview'));
+        if (!($failed === 'table' && $prepared)) {
+            self::assertNull($noteAfterFailure, 'nothing was shown from the ledger yet');
+        }
+        self::assertSame($note, $engine->spendLedger());
+        self::assertSame($chart(new \DataEngine()), $chart($engine));
     }
 
     public function testALedgerWithNothingInTheWindowLeavesEveryPageAsItWas(): void

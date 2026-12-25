@@ -76,7 +76,7 @@ func (f *campaignFake) server(t *testing.T) *httptest.Server {
 			f.puts = append(f.puts, campaignPut{ID: id, Body: body})
 			if f.refuseFrom > 0 && len(f.puts) >= f.refuseFrom {
 				w.WriteHeader(402)
-				_, _ = w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.tracking202.com/api/customers/subscriptions/support"}`))
+				_, _ = w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.prosper202.com/api/customers/subscriptions/support"}`))
 				return
 			}
 			if f.failPut[id] {

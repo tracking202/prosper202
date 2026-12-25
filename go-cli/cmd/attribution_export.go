@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"os"
 	"strconv"
 	"strings"
@@ -21,6 +22,8 @@ var attrExportCmd = &cobra.Command{
 	Long: `An export is a job: the export runner (the minutely cron) builds the breakdown it names,
 writes every group to a CSV file, and, when the export has a webhook, POSTs the file there,
 signed with HMAC-SHA256 (X-P202-Signature: sha256=<hex> over "<X-P202-Timestamp>.<body>").
+A webhook that does not take the file is tried again for about three days, always with the same
+file under the same id; webhook_delivery says how that went (also ` + "`p202 delivery list --channel export`" + `).
 
 Webhooks go to https URLs on public addresses only: every address the host resolves to is
 checked, the connection is pinned to the checked address, and redirects are not followed.`,
@@ -63,7 +66,7 @@ var attrExportListCmd = &cobra.Command{
 
 var attrExportGetCmd = &cobra.Command{
 	Use:   "get <id>",
-	Short: "One export: its status, rows, webhook answer and last error",
+	Short: "One export: its status, rows, webhook delivery and last error",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := exportIDArg(args[0]); err != nil {
@@ -88,24 +91,6 @@ func attributionExportBody(cmd *cobra.Command) (map[string]interface{}, error) {
 	body := map[string]interface{}{}
 	groupBy, _ := cmd.Flags().GetString("group-by")
 	body["group_by"] = groupBy
-	for flag, field := range map[string]string{"model": "model_id", "compare-model": "compare_model_id"} {
-		v, _ := cmd.Flags().GetString(flag)
-		if v == "" {
-			continue
-		}
-		if !positiveIntPattern.MatchString(v) {
-			return nil, validationError("invalid --%s %q: a positive whole number", flag, v).
-				WithHint("Run `p202 attribution model list` to find model ids.")
-		}
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			return nil, validationError("invalid --%s %q: too large", flag, v)
-		}
-		body[field] = n
-	}
-	if body["model_id"] != nil && body["model_id"] == body["compare_model_id"] {
-		return nil, validationError("--compare-model must differ from --model")
-	}
 	params := map[string]string{}
 	if err := attributionRangeParams(cmd, params); err != nil {
 		return nil, err
@@ -115,9 +100,12 @@ func attributionExportBody(cmd *cobra.Command) (map[string]interface{}, error) {
 	}
 	for _, field := range []string{"time_from", "time_to"} {
 		if v, ok := params[field]; ok {
-			// The export body takes JSON numbers. The range flags are checked
-			// as unix seconds upstream; a value that still does not parse must
-			// not become 0, which the server reads as all time.
+			// Unix seconds go as the JSON number every server takes; a date or
+			// a time as the string the server reads in the account's timezone.
+			if !unixTimePattern.MatchString(v) {
+				body[field] = v
+				continue
+			}
 			n, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {
 				return nil, validationError("invalid --%s %q: unix time in seconds", strings.ReplaceAll(field, "_", "-"), v)
@@ -155,16 +143,31 @@ var attrExportCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Queue an export of a breakdown: now, or at --run-at; optionally to a signed https webhook",
 	Long: `Queue an export. Without --model it exports the account default model (stored as its id, so
-the job reads a fixed model); without a range, the last 30 days. The response carries
-webhook_secret once when the export has a webhook: keep it with the receiver.`,
+the job reads a fixed model); without a range, the last 30 days. --model and --compare-model take
+a model's id, or a type (first_touch) for the account's first active model of that type. The
+response carries webhook_secret once when the export has a webhook: keep it with the receiver.`,
+	Example: `  p202 attribution export create --group-by campaign --model last_touch --time-from 2026-10-01 --time-to 2026-10-31`,
+	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		body, err := attributionExportBody(cmd)
+		if err != nil {
+			return err
+		}
+		refs, err := attributionModelRefs(cmd)
 		if err != nil {
 			return err
 		}
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err
+		}
+		note, err := resolveAttributionModels(c, refs)
+		if err != nil {
+			return err
+		}
+		for _, ref := range refs {
+			// The API takes ids as JSON numbers.
+			body[ref.param] = json.Number(ref.id)
 		}
 		idemKey, _ := cmd.Flags().GetString("idempotency-key")
 		data, err := c.PostIdempotent("attribution/exports", body, idemKey)
@@ -173,13 +176,27 @@ webhook_secret once when the export has a webhook: keep it with the receiver.`,
 			if asAPIError(err, &apiErr) && apiErr.FieldErrors["webhook_url"] != "" {
 				return withHint(err, "Point --webhook-url at a public https address. Private, loopback, link-local and metadata addresses are refused, whatever the name resolves through; an operator whose receiver is on their own network can allow that network with P202_WEBHOOK_ALLOW_NETWORKS in 202-config.php.")
 			}
-			if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+			if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				return withHint(err, "That model is inactive or invalid, so it has no credits to export. Check it with `p202 attribution model get <id>`, or leave --model out to export the default.")
+			}
+			if asAPIError(err, &apiErr) && apiErr.Status == 422 && refusesDates(body, apiErr) {
+				return withHint(err, "This server takes an export's range as unix seconds only (dates need 1.9.83 or later). Pass the seconds, e.g. --time-from $(date -d '2026-10-01 00:00' +%%s) in the account's timezone, or use --period.")
 			}
 			return err
 		}
-		return render(data)
+		return renderNoted(cmd, data, note)
 	},
+}
+
+// refusesDates: the server refused a range bound that was sent as text, in
+// the words of a server that takes numbers only.
+func refusesDates(body map[string]interface{}, apiErr *api.APIError) bool {
+	for _, field := range []string{"time_from", "time_to"} {
+		if _, text := body[field].(string); text && strings.Contains(apiErr.FieldErrors[field], "in seconds, as a JSON number") {
+			return true
+		}
+	}
+	return false
 }
 
 var attrExportDownloadCmd = &cobra.Command{
@@ -198,7 +215,7 @@ var attrExportDownloadCmd = &cobra.Command{
 		data, err := c.Download("attribution/exports/" + args[0] + "/download")
 		if err != nil {
 			var apiErr *api.APIError
-			if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+			if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				return withHint(err, "The file is written when the export runs. Check its status with `p202 attribution export get %s`; a failed export can be queued again with `p202 attribution export retry %s`.", args[0], args[0])
 			}
 			return err
@@ -219,7 +236,7 @@ var attrExportDownloadCmd = &cobra.Command{
 
 var attrExportRetryCmd = &cobra.Command{
 	Use:   "retry <id>",
-	Short: "Queue a failed export again, with its attempts reset",
+	Short: "Run a failed export again, or resend its file",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := exportIDArg(args[0]); err != nil {
@@ -232,8 +249,8 @@ var attrExportRetryCmd = &cobra.Command{
 		data, err := c.Post("attribution/exports/"+args[0]+"/retry", map[string]interface{}{})
 		if err != nil {
 			var apiErr *api.APIError
-			if asAPIError(err, &apiErr) && apiErr.Status == 409 {
-				return withHint(err, "Only a failed export can be retried. A pending one runs within a minute; a completed one can be downloaded with `p202 attribution export download %s`.", args[0])
+			if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
+				return withHint(err, "The message says why. A pending export runs within a minute, and a waiting delivery is tried again by itself; a completed one can be downloaded with `p202 attribution export download %s`.", args[0])
 			}
 			return err
 		}
@@ -253,7 +270,7 @@ var attrExportDeleteCmd = &cobra.Command{
 		}
 		err := bulkOrSingleDelete(cmd, "attribution/exports", "attribution export")
 		var apiErr *api.APIError
-		if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+		if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "The export is running; it finishes within a minute. Delete it then.")
 		}
 		return err
@@ -265,10 +282,10 @@ func init() {
 	enumFlag(attrExportListCmd, "status", newEnum(attributionExportStatuses))
 	attrExportListCmd.Flags().Int("limit", 50, "Rows, 1-200")
 
-	attrExportCreateCmd.Flags().String("group-by", "campaign", "Dimension")
+	attrExportCreateCmd.Flags().String("group-by", "campaign", "Dimension; traffic_source is one row per traffic source account")
 	enumFlag(attrExportCreateCmd, "group-by", newEnum(attributionDimensions))
-	attrExportCreateCmd.Flags().String("model", "", "Model id (default: the account default model)")
-	attrExportCreateCmd.Flags().String("compare-model", "", "A second model id, side by side")
+	attrExportCreateCmd.Flags().String("model", "", "Model id (from `p202 attribution model list`) or type, e.g. last_touch, for its first active model (default: the account default model)")
+	attrExportCreateCmd.Flags().String("compare-model", "", "A second model, side by side: an id (from `p202 attribution model list`) or a type, e.g. first_touch")
 	registerAttributionRangeFlags(attrExportCreateCmd)
 	attrExportCreateCmd.Flags().String("run-at", "", "When to run it, unix seconds (default: the next export run, within a minute)")
 	attrExportCreateCmd.Flags().String("webhook-url", "", "Also POST the CSV here: https, public address, no redirects")

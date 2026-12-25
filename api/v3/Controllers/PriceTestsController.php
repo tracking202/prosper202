@@ -11,8 +11,10 @@ use Api\V3\Support\QueryInt;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\SplitTestVersions;
 use Api\V3\Support\StatementHelpers;
-use Prosper202\Conversion\Ledger\LedgerReportSql;
+use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\Stats\PriceTestAnalysis;
+use Prosper202\Stats\SplitTestAnalysis;
 
 /**
  * Which price wins a price test on revenue per visitor
@@ -128,7 +130,9 @@ final class PriceTestsController
         ReportFilter::rejectUnknown($params, self::params());
         $settings = self::settings($params);
 
-        return ['data' => $this->answer($this->versions()->landingPage($landingPageId), $params, $settings)];
+        return ['data' => (new Connection($this->db))->atOneMoment(
+            fn (): array => $this->answer($this->versions()->landingPage($landingPageId), $params, $settings)
+        )];
     }
 
     /**
@@ -142,7 +146,9 @@ final class PriceTestsController
         ReportFilter::rejectUnknown($params, self::params());
         $settings = self::settings($params);
 
-        return ['data' => $this->answer($this->versions()->rotatorRule($rotatorId, $ruleId), $params, $settings)];
+        return ['data' => (new Connection($this->db))->atOneMoment(
+            fn (): array => $this->answer($this->versions()->rotatorRule($rotatorId, $ruleId), $params, $settings)
+        )];
     }
 
     private function versions(): SplitTestVersions
@@ -158,7 +164,7 @@ final class PriceTestsController
      */
     private function answer(array $t, array $params, array $settings): array
     {
-        [$where, $binds, $types, $countedFrom, $in] = $this->scope($t, $params);
+        [$where, $binds, $types, $countedFrom, $in, $shown] = $this->scope($t, $params);
 
         $tested = array_values(array_filter($t['versions'], static fn (array $v): bool => $v['weight'] > 0));
         if ($settings['prices'] !== null && count($settings['prices']) !== count($tested)) {
@@ -168,7 +174,7 @@ final class PriceTestsController
         }
         $reports = new ReportsController($this->db, $this->userId);
         $currency = $reports->accountCurrency();
-        $figures = $this->figures($t, $in, null, $currency);
+        $figures = $this->figures($t, $in, $shown, null, $currency);
         $moneyNote = null;
         foreach ($tested as $v) {
             if (!empty($figures[$v['key']]['money_unverified'])) {
@@ -221,13 +227,15 @@ final class PriceTestsController
         // The pace is the tested versions' own, as the split test's is.
         $testedKeys = array_column(array_filter($versions, static fn (array $v): bool => $v['tested']), 'key');
         [$first, $end, $recent] = $this->versions()->span(
-            $testedKeys === [] ? null : $this->versions()->testedClicks($t, $where, $binds, $types, array_values($testedKeys)),
+            $testedKeys === [] ? null : $this->versions()->testedClicks($t, $shown, $where, $binds, $types, array_values($testedKeys)),
             $params,
             $countedFrom
         );
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days !== null && $days >= 7 ? $recent / 7 : null;
+        $undated = SplitTestVersions::undated($t['weights_known'], $params);
         $options = [
+            'split_time_unknown' => $undated,
             'confidence' => $settings['confidence'],
             'mde' => $settings['mde'],
             'cost_per_sale' => $settings['cost'],
@@ -242,6 +250,7 @@ final class PriceTestsController
             'versions' => array_map(static fn (array $v): array => array_diff_key($v, ['key' => 1, 'price_sd' => 1]), $versions),
             'first_click_at' => $first,
             'counted_from' => $countedFrom,
+            'split_set_at' => $t['split_set_at'],
             ...$reports->money(array_diff_key($params, array_flip(self::OWN_PARAMS)), $currency),
             'money_note' => $moneyNote,
             'refunds_tracked' => $refundsTracked,
@@ -255,7 +264,7 @@ final class PriceTestsController
             ? PriceTestAnalysis::analyze(self::prices($testedRows, $figures, $figures, $refundsTracked), $options)
             : ['problems' => $problems];
         if (isset($result['problems'])) {
-            $answer += ['analysis' => null, 'problems' => $result['problems']];
+            $answer += ['analysis' => null, 'problems' => [...$result['problems'], ...($undated ? [SplitTestAnalysis::SPLIT_TIME_UNKNOWN] : [])]];
         } else {
             $answer += ['analysis' => $result, 'problems' => []];
         }
@@ -263,13 +272,15 @@ final class PriceTestsController
             $answer['segments'] = $this->segments(
                 $t,
                 $in,
+                $shown,
                 $testedRows,
                 $figures,
                 $currency,
                 $refundsTracked,
                 $settings,
                 $days,
-                $result['verdict'] ?? null
+                $result['verdict'] ?? null,
+                $undated
             );
         }
 
@@ -335,25 +346,28 @@ final class PriceTestsController
      * @param array{confidence: float, mde: float, cost: float, prices: list<float>|null, segment: string|null, segment_limit: int} $settings
      * @param float|null $days how long the test has run, which holds a group's call as it holds the test's
      * @param array<string, mixed>|null $overall the test's verdict
+     * @param bool $undated whether nobody has said when the split was last set (SplitTestVersions::undated())
      * @return array<string, mixed>
      */
     private function segments(
         array $t,
         array $in,
+        ShowRows $shown,
         array $tested,
         array $overallFigures,
         string $currency,
         bool $refundsTracked,
         array $settings,
         ?float $days,
-        ?array $overall
+        ?array $overall,
+        bool $undated
     ): array {
         $segment = (string) $settings['segment'];
         $sql = ReportsController::breakdownSql($segment);
         if ($sql === null) {
             throw new \LogicException("No breakdown $segment");
         }
-        $figures = $this->figures($t, $in, $sql, $currency);
+        $figures = $this->figures($t, $in, $shown, $sql, $currency);
         // A group is the tested versions' clicks in it: a version sent no
         // visitors (weight 0) is in no verdict, so it sizes no group.
         $testedKeys = array_flip(array_column($tested, 'key'));
@@ -390,6 +404,7 @@ final class PriceTestsController
                 'prices' => [],
                 'differs' => false,
                 'problems' => [],
+                'warnings' => $undated ? ['split_time_unknown'] : [],
             ];
             foreach ($judged as $v) {
                 $key = $v['key'];
@@ -412,6 +427,7 @@ final class PriceTestsController
                 'cost_per_sale' => $settings['cost'],
                 'draws' => self::SEGMENT_DRAWS,
                 'days' => $days,
+                'split_time_unknown' => $undated,
             ]);
             if (isset($result['problems'])) {
                 $row['problems'] = $result['problems'];
@@ -471,7 +487,7 @@ final class PriceTestsController
             if ($standing) {
                 continue;
             }
-            $rows[$i]['verdict'] = PriceTestAnalysis::heldAmongGroups($rows[$i]['verdict']);
+            $rows[$i]['verdict'] = PriceTestAnalysis::heldAmongGroups($rows[$i]['verdict'], $rows[$i]['warnings']);
             $rows[$i]['differs'] = false;
         }
 
@@ -486,11 +502,11 @@ final class PriceTestsController
      *
      * @param array<string, mixed> $t
      * @param array<string, mixed> $params
-     * @return array{0: list<string>, 1: list<int|string>, 2: string, 3: int|null, 4: array{where: list<string>, binds: list<int|string>, types: string}}
+     * @return array{0: list<string>, 1: list<int|string>, 2: string, 3: int|null, 4: array{where: list<string>, binds: list<int|string>, types: string}, 5: ShowRows}
      */
     private function scope(array $t, array $params): array
     {
-        [$where, $binds, $types] = $this->versions()->clicks($params, self::OWN_PARAMS);
+        [$where, $binds, $types, $shown] = $this->versions()->clicks($params, self::OWN_PARAMS);
         $where = [...$where, ...$t['where']];
         $binds = [...$binds, ...$t['binds']];
         $types .= $t['types'];
@@ -506,7 +522,7 @@ final class PriceTestsController
             'types' => $types . $t['in']['types'],
         ];
 
-        return [$where, $binds, $types, $countedFrom, $in];
+        return [$where, $binds, $types, $countedFrom, $in, $shown];
     }
 
     /**
@@ -519,7 +535,7 @@ final class PriceTestsController
      * @param array{join: string, id: string, name: string}|null $segment
      * @return array<string, array<string, mixed>>
      */
-    private function figures(array $t, array $in, ?array $segment, string $currency): array
+    private function figures(array $t, array $in, ShowRows $shown, ?array $segment, string $currency): array
     {
         $group = $t['group'];
         $select = "$group AS version_key";
@@ -533,7 +549,7 @@ final class PriceTestsController
             $join = ' ' . $segment['join'];
         }
         $where = implode(' AND ', $in['where']);
-        $counted = LedgerReportSql::countedPredicate('l');
+        $counted = $shown->counted('l');
         // Keep one row per click observation. Verify its income and refund amounts
         // alongside the totals so a concurrent ledger update cannot mix snapshots.
         // gross_squares: each buyer's sale before refunds (its net income
@@ -552,8 +568,8 @@ final class PriceTestsController
                             OR MAX(IF(l.click_payout <> 0 AND COALESCE(l.currency, '') <> ?, 1, 0))) AS money_unverified,
                            MAX(IF(l.reverses_conv_id IS NOT NULL AND l.click_payout <> 0
                                   AND COALESCE(l.currency, '') <> ?, 1, 0)) AS refund_unverified
-                      FROM {$t['from']}$join
-                      LEFT JOIN 202_conversion_logs l ON l.click_id = de.click_id AND l.user_id = de.user_id AND $counted
+                      FROM {$shown->table()} de{$t['join']}$join
+                      {$shown->logs('LEFT', 'l')} AND $counted
                      WHERE $where
                      GROUP BY $groupBy, de.click_id, de.click_time, de.leads, de.income
                ) click_figures GROUP BY $rollup"

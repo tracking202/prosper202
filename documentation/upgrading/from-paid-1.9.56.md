@@ -39,7 +39,10 @@ address below on a database shaped like a paid 1.9.56 one, after the upgrade.
   `tracking202/redirect/pt.php?t202id=…` records the click with its keyword,
   cost and traffic source, then sends Google on to the landing page. Keep
   auto-tagging on in Google Ads: the page's script finds the click by its
-  `gclid`.
+  `gclid`. When the page records the click first, the template fills in what
+  the page's URL did not bring (cost, traffic source, keyword, c1-c4, the
+  source's variables, UTM values and, on an advanced landing page, the
+  campaign and payout), and changes nothing the click already has.
 - **Pixels and postbacks with an order number.** `gpb.php`, `gpx.php` and
   `upx.php` read the order number from `t202txid`, as 1.9.56 code sends it.
   Each new order number on a click is recorded as its own sale. `gpb.php`
@@ -62,7 +65,12 @@ address below on a database shaped like a paid 1.9.56 one, after the upgrade.
   store the webhook secret under Account › API integrations › Shopify. A
   webhook that does not verify against it is refused.
 - **The Bot202 Facebook Pixel Assistant.** The settings your landing pages
-  kept fire the traffic source's Meta Pixel again.
+  kept fire the traffic source's Meta Pixel again. With Dynamic EPV on, the
+  value of an outbound click is worked out by the cron job, once an hour (a
+  page or pixel you add has its value within a minute or two). Clicks go out
+  without a value until it has run, when some of the source's earnings of
+  the last 7 days are in another currency than your account's, and when the
+  cron job has not run for a day.
 - **JVZoo's JVZIPN URL.** The URL 1.9.56 showed
   (`tracking202/static/jvzoo.php`, no `?role=`) still records an affiliate's
   sales on the click in `caffitid`, verified with the stored JVZIPN secret

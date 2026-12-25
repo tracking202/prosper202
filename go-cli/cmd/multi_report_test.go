@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -773,14 +774,14 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 		}
 		return body
 	}
-	publicSummary := functionBody("public function summary(")
-	if !strings.Contains(publicSummary, "return $this->readSummary($params, includeDetails: true);") {
+	if !strings.Contains(functionBody("public function summary("), "$this->summaryNow($params)") ||
+		!strings.Contains(functionBody("private function summaryNow("), "return $this->readSummary($params, includeDetails: true);") {
 		t.Fatal("summary() does not return the shared reader with details")
 	}
 	body := functionBody("private function readSummary(")
 	// readSummary() selects metricsSelect(), whose default sums are SUM(de.<column>)
 	// (the spend ledger, when it has a part, only replaces cost's).
-	sqlStart, sqlEnd := strings.Index(body, `$sql = "SELECT`), strings.Index(body, "FROM 202_dataengine de")
+	sqlStart, sqlEnd := strings.Index(body, `$sql = "SELECT`), strings.Index(body, "FROM {$shown->table()} de")
 	if sqlStart < 0 || sqlEnd < sqlStart || !strings.Contains(body[sqlStart:sqlEnd], "self::metricsSelect(") {
 		t.Fatal("readSummary()'s SELECT is not metricsSelect() where this test reads it")
 	}
@@ -794,7 +795,12 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 	if retEnd < 0 {
 		t.Fatal("metricsSelect()'s SELECT list does not end where this test reads it")
 	}
-	sql := formula[:retEnd]
+	sql := strings.TrimSuffix(formula[:retEnd], "$others")
+	// net, epc and roi are named first: over several currencies they are null
+	// (inOneCurrency), which the TOTAL reads as no figure.
+	for _, m := range regexp.MustCompile(`\$(net|epc|roi) = "([^"]+)";`).FindAllStringSubmatch(whole[strings.Index(whole, "private static function metricsSelect("):], 3) {
+		sql = strings.ReplaceAll(sql, "$"+m[1]+" as ", m[2]+" as ")
+	}
 	columnOf := map[string]string{"clicks": "clicks", "out": "click_out", "leads": "leads", "income": "income", "cost": "cost"}
 	sql = regexp.MustCompile(`\$(clicks|out|leads|income|cost)\b`).ReplaceAllStringFunc(sql, func(v string) string {
 		return "SUM(de." + columnOf[v[1:]] + ")"
@@ -839,7 +845,7 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 			t.Errorf("the TOTAL computes %s, which the summary no longer answers", field)
 		}
 	}
-	if !strings.Contains(body, `'currency' => $this->accountCurrency()`) {
+	if !strings.Contains(body, `'currency' => $this->rowCurrency`) || !strings.Contains(functionBody("private function ledger("), "$this->rowCurrency = $this->accountCurrency();") {
 		t.Error("readSummary() no longer states its currency as the TOTAL reads it")
 	}
 
@@ -873,7 +879,7 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 func TestOtherCurrenciesNote(t *testing.T) {
 	summary := `{"data":{"total_income":40.0,"currency":"EUR"},"other_currencies":[{"currency":"USD","conversions":3,"amount":37.5},{"currency":null,"conversions":1,"amount":4}]}`
 	note := otherCurrenciesNote([]byte(summary))
-	for _, want := range []string{"not all revenue in this period is in EUR", "USD 37.5 (3 conversions)", "4 with no currency recorded (1 conversions)", "nothing converts them"} {
+	for _, want := range []string{"not all revenue in this period is in EUR", "USD 37.5 (3 conversions)", "4 with no currency recorded (1 conversions)", "Nothing converts them"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("note %q does not say %q", note, want)
 		}
@@ -882,7 +888,8 @@ func TestOtherCurrenciesNote(t *testing.T) {
 	if note := otherCurrenciesNote([]byte(breakdown)); !strings.Contains(note, "is in GBP") {
 		t.Errorf("a list answer states its currency beside data, got %q", note)
 	}
-	for _, none := range []string{`{"data":{"currency":"EUR"},"other_currencies":[]}`, `{"data":[]}`, `not json`} {
+	for _, none := range []string{`{"data":{"currency":"EUR"},"other_currencies":[]}`,
+		`{"data":[],"currency":"EUR","other_currencies":[{"currency":"USD","conversions":1,"amount":0}]}`, `{"data":[]}`, `not json`} {
 		if note := otherCurrenciesNote([]byte(none)); note != "" {
 			t.Errorf("%s: want no note, got %q", none, note)
 		}
@@ -916,9 +923,71 @@ func TestUnmatchedConversionsNote(t *testing.T) {
 	}
 }
 
-// A profile whose own revenue is in more than one currency (the server
-// lists the others beside its summary) has its money added to no other's,
-// though both state the same account currency.
+// The defect: profiles' money in two currencies was never totalled at all, or
+// a mixed account's was one figure. Each currency is added within itself;
+// a net is there only where all of a currency's income was bought in it.
+func TestSummaryTotalAddsEachCurrencyWithinItself(t *testing.T) {
+	summaryServers(t, map[string]string{
+		"eu": `{"data":{"total_clicks":8,"total_click_throughs":8,"total_leads":7,"total_income":45.0,"total_cost":8.0,"total_net":null,"epc":null,"avg_cpc":1.0,"conv_rate":87.5,"roi":null,"cpa":1.142857142,"currency":"EUR"},` +
+			`"other_currencies":[{"currency":"USD","conversions":4,"amount":36},{"currency":null,"conversions":1,"amount":4}]}`,
+		"us": `{"data":{"total_clicks":10,"total_click_throughs":10,"total_leads":1,"total_income":30.0,"total_cost":10.0,"total_net":20.0,"epc":3.0,"avg_cpc":1.0,"conv_rate":10.0,"roi":200.0,"cpa":10.0,"currency":"USD"},"other_currencies":[]}`,
+		"uk": `{"data":{"total_clicks":2,"total_click_throughs":2,"total_leads":1,"total_income":9.0,"total_cost":4.0,"total_net":5.0,"epc":4.5,"avg_cpc":2.0,"conv_rate":50.0,"roi":125.0,"cpa":4.0,"currency":"GBP"},` +
+			`"other_currencies":[{"currency":"USD","conversions":1,"amount":0}]}`,
+	})
+	read := func(args ...string) (map[string]interface{}, []map[string]interface{}) {
+		t.Helper()
+		stdout, _, err := executeCommand(args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Aggregated map[string]interface{}   `json:"aggregated"`
+			Totals     []map[string]interface{} `json:"totals_by_currency"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.Aggregated, got.Totals
+	}
+	total, by := read("report", "summary", "--profiles", "eu,us,uk", "--json")
+	if total["total_clicks"] != 20.0 || total["total_leads"] != 9.0 {
+		t.Errorf("counts are added once: %v", total)
+	}
+	for _, field := range []string{"total_income", "total_cost", "total_net", "epc", "roi", "currency"} {
+		if v, ok := total[field]; ok {
+			t.Errorf("the TOTAL has %s = %v over three currencies", field, v)
+		}
+	}
+	want := []map[string]interface{}{
+		{"currency": "EUR", "total_income": 45.0, "total_cost": 8.0},
+		{"currency": "GBP", "total_income": 9.0, "total_cost": 4.0, "total_net": 5.0},
+		{"currency": "USD", "total_income": 66.0, "total_cost": 10.0},
+		{"currency": nil, "total_income": 4.0},
+	}
+	if !reflect.DeepEqual(by, want) {
+		t.Errorf("totals_by_currency = %v, want %v", by, want)
+	}
+
+	// One profile in two currencies has no net either: null is not 0.
+	total, by = read("report", "summary", "--profiles", "eu", "--json")
+	if v, ok := total["total_net"]; ok || len(by) != 3 {
+		t.Errorf("one mixed profile: total_net %v, by currency %v", v, by)
+	}
+
+	table, _, err := executeCommand("report", "summary", "--profiles", "eu,us")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []string{"TOTAL EUR", "TOTAL USD", "TOTAL (no currency recorded)"} {
+		if !strings.Contains(table, row) {
+			t.Errorf("the table has no %q row:\n%s", row, table)
+		}
+	}
+}
+
+// A server before 1.9.82 lists a summary's other currencies and adds them
+// into its total_income (its total_net is a number): that profile's money is
+// added to nothing, though both state the same account currency.
 func TestSummaryTotalNeverAddsAProfileWhoseOwnMoneyIsMixed(t *testing.T) {
 	usd := `{"data":{"total_clicks":10,"total_click_throughs":10,"total_leads":1,"total_income":30.0,"total_cost":10.0,"total_net":20.0,"epc":3.0,"avg_cpc":1.0,"conv_rate":10.0,"roi":200.0,"cpa":10.0,"currency":"USD"}`
 	summaryServers(t, map[string]string{

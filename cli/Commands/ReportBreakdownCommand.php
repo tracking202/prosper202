@@ -21,7 +21,7 @@ class ReportBreakdownCommand extends BaseCommand
     {
         parent::configure();
         $this->setDescription('Get performance breakdown by dimension')
-            ->addOption('breakdown', 'b', InputOption::VALUE_REQUIRED, 'Dimension: ' . ServerLists::list(ServerLists::breakdownDimensions()), 'campaign')
+            ->addOption('breakdown', 'b', InputOption::VALUE_REQUIRED, 'Dimension: ' . ServerLists::list(ServerLists::breakdownDimensions()) . ', or var:<parameter> for a custom variable', 'campaign')
             ->addOption('period', 'p', InputOption::VALUE_REQUIRED, 'Period: ' . ServerLists::list(ServerLists::periods()))
             ->addOption('time-from', null, InputOption::VALUE_REQUIRED, 'Start timestamp')
             ->addOption('time-to', null, InputOption::VALUE_REQUIRED, 'End timestamp')
@@ -30,11 +30,13 @@ class ReportBreakdownCommand extends BaseCommand
             ->addOption('limit', 'l', InputOption::VALUE_REQUIRED, 'Max results', '50')
             ->addOption('offset', 'o', InputOption::VALUE_REQUIRED, 'Offset', '0')
             ->addOption('aff-campaign-id', null, InputOption::VALUE_REQUIRED, 'Filter by campaign ID')
-            ->addOption('ppc-account-id', null, InputOption::VALUE_REQUIRED, 'Filter by PPC account ID')
+            ->addOption('ppc-account-id', null, InputOption::VALUE_REQUIRED, 'Filter by traffic source account ID')
             ->addOption('aff-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by category ID')
-            ->addOption('ppc-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by PPC network ID')
+            ->addOption('ppc-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by traffic source ID')
             ->addOption('landing-page-id', null, InputOption::VALUE_REQUIRED, 'Filter by landing page ID')
             ->addOption('country-id', null, InputOption::VALUE_REQUIRED, 'Filter by country ID')
+            ->addOption('agent-id', null, InputOption::VALUE_REQUIRED, 'Filter by AI agent (the id of an agent breakdown row), or none for clicks from no AI agent')
+            ->addOption('agent-kind', null, InputOption::VALUE_REQUIRED, 'Filter by kind of AI agent: person (acting for a person), crawler, unknown; several separated by commas')
             ->addOption(
                 'goals',
                 null,

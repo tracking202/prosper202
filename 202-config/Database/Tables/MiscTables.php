@@ -66,7 +66,10 @@ final class MiscTables
             self::learnedSettingHistory(),
             // DNI tables
             self::dniNetworks(),
-            // Slack notices waiting to be sent
+            // What this install owes its receivers, and what became of it
+            self::outbox(),
+            self::deliveryReceivers(),
+            // The Slack notices' own queue, until 1.9.82
             self::slackNotices(),
             // The address lists AI assistants' operators publish
             self::assistantRanges(),
@@ -74,23 +77,98 @@ final class MiscTables
             self::bot202FacebookPixelAssistant(),
             self::bot202FacebookPixelContentType(),
             self::bot202FacebookPixelClickEvents(),
+            self::bot202FacebookPixelValues(),
             // ChatGPT Ads pixel on a landing page
             self::landingPageOpenAiPixel(),
             // The spend guard on AI agents and its decisions
             self::agentGuard(),
             self::agentGuardLog(),
+            // What each account's tracking checks found
+            self::setupChecks(),
+            self::agentJournal(),
+            self::agentGuardPauses(),
         ];
     }
 
     /**
-     * Slack notices waiting to be sent (Prosper202\Notifications\SlackNoticeQueue):
-     * a page queues one and answers, and the minute's cron job (or the same
-     * request, once PHP-FPM has released the client) posts it to the
-     * account's webhook, read from 202_users_pref when it is sent, so a
-     * webhook changed or removed meanwhile applies and the secret has one
-     * copy. A row is deleted when the webhook takes the notice, or, with the
-     * reason logged, when it refuses it, its attempts run out, the account
-     * has no webhook or it is a day old. From 1.9.81, added by its rung.
+     * The delivery queue and its log (Prosper202\Delivery\Outbox), written in
+     * the transaction of the row each delivery is about. endpoint_id is the
+     * channel's own (a webhook's id, an export's, an account's for its one
+     * Slack webhook); message_id is the idempotency key the receiver sees,
+     * the same on every try and replay; lease_until holds the row for the
+     * worker sending it; first_failed_at is when it first failed, 0 for
+     * never. From 1.9.82.
+     */
+    public static function outbox(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::OUTBOX,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::OUTBOX . "` (
+                `delivery_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `channel` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `endpoint_id` bigint(20) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `event_name` varchar(100) NOT NULL,
+                `message_id` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `payload` mediumtext NOT NULL,
+                `status` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `attempts` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `next_attempt_at` int(10) unsigned NOT NULL,
+                `lease_until` int(10) unsigned NOT NULL DEFAULT '0',
+                `replayed_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `first_failed_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `last_status_code` smallint(5) unsigned DEFAULT NULL,
+                `last_response_body` varchar(1000) DEFAULT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`delivery_id`),
+                UNIQUE KEY `message` (`channel`,`endpoint_id`,`message_id`),
+                KEY `endpoint_due` (`channel`,`endpoint_id`,`status`,`next_attempt_at`),
+                KEY `queued` (`channel`,`status`,`created_at`),
+                KEY `endpoint_log` (`channel`,`endpoint_id`,`delivery_id`),
+                KEY `user_log` (`user_id`,`channel`,`delivery_id`),
+                KEY `user_status` (`user_id`,`channel`,`status`,`delivery_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='Deliveries owed to receivers, and what became of them'"
+        );
+    }
+
+    /**
+     * How the receivers of the three delivery queues have answered lately
+     * (Prosper202\Delivery\ReceiverTurns), a row only for one that was ever
+     * in trouble. receiver_id is the channel's own: a webhook, an export's
+     * account and host (ExportDeliveries::receiver()), an account's
+     * Slack webhook, a destination, a traffic source pixel's URL
+     * (NotificationOutbox::receiver()).
+     * standing is ReceiverTurns' by the last try (0 good, 1 poor, 2 hanging),
+     * tried_at when that was, for one not in good standing; failing_since and
+     * failures count the tries that failed without a break.
+     * From 1.9.82.
+     */
+    public static function deliveryReceivers(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::DELIVERY_RECEIVERS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::DELIVERY_RECEIVERS . "` (
+                `channel` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `receiver_id` bigint(20) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `standing` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `tried_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `failing_since` int(10) unsigned NOT NULL DEFAULT '0',
+                `failures` int(10) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`channel`,`receiver_id`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='How the receivers of queued deliveries have answered lately'"
+        );
+    }
+
+    /**
+     * Slack notices waiting to be sent, 1.9.81's queue: from 1.9.82 they
+     * are in the delivery queue (outbox()), and what is still written here,
+     * by 1.9.81's code or before the upgrade made that queue, is moved there
+     * (Prosper202\Notifications\OldSlackNotices). From 1.9.81.
      */
     public static function slackNotices(): SchemaDefinition
     {
@@ -436,7 +514,7 @@ final class MiscTables
      * read again until it reads cleanly), the first hour the forward read has
      * not reached (pending_from) and the hour it has reached, kept once it
      * reaches now so a run after a pause reads the gap (read_to), the first hour whose conversions are still
-     * to read (conversions_from), and how long a rate-limited platform or a
+     * to read (conversions_from; the first run of a UTC day owes 30 days), and how long a rate-limited platform or a
      * refused key is left alone (rate_limited and key_refusals count each
      * kind's back-offs in a row).
      */
@@ -937,6 +1015,27 @@ final class MiscTables
     }
 
     /**
+     * What an outbound click from each traffic source is worth to the
+     * Facebook Pixel Assistant, from 1.9.83 on: worked out each hour by the
+     * cron job (Prosper202\Click\FacebookPixelValues), read by the landing
+     * page's request. `epv` NULL is no one amount to send.
+     */
+    public static function bot202FacebookPixelValues(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::BOT202_FACEBOOK_PIXEL_VALUES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::BOT202_FACEBOOK_PIXEL_VALUES . "` (
+                `ppc_account_id` mediumint(8) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `epv` decimal(20,2) DEFAULT NULL,
+                `currency` varchar(3) NOT NULL DEFAULT '',
+                `worked_out_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`ppc_account_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
      * A simple landing page's ChatGPT Ads pixel switch (Prosper202\Setup\
      * OpenAiPixelSettings), from 1.9.81 on: one row per page that has been
      * saved with it; no row is off. The pixel id is the click's traffic
@@ -985,7 +1084,7 @@ final class MiscTables
      * Each account's spend guard on AI agents (Prosper202\AgentGuard\GuardStore),
      * from 1.9.81 on: whether it is on, which keys it holds (`ai_connections`
      * or every `api_keys`), the policy as JSON, and the kill switch, which
-     * only a person resets. No row is off.
+     * only a person resets. No row is the starting policy, on.
      */
     public static function agentGuard(): SchemaDefinition
     {
@@ -999,11 +1098,31 @@ final class MiscTables
                 `killed` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `killed_at` int(10) unsigned DEFAULT NULL,
                 `killed_by` varchar(64) DEFAULT NULL,
+                `pauses_due` tinyint(1) unsigned NOT NULL DEFAULT '0' COMMENT 'what agents changed: 0 not asked for, 1 still to list, 2 listed to pause, 3 still to list and turned on by the figures',
                 `updated_at` int(10) unsigned NOT NULL,
                 `updated_by` varchar(64) NOT NULL DEFAULT '',
                 PRIMARY KEY (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='What an AI agent acting through the API may change or spend'"
+        );
+    }
+
+    public static function setupChecks(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::SETUP_CHECKS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::SETUP_CHECKS . "` (
+                `check_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `started_at` int(10) unsigned NOT NULL,
+                `finished_at` int(10) unsigned NOT NULL,
+                `check_status` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `failed_step` varchar(24) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `check_result` mediumtext NOT NULL,
+                PRIMARY KEY (`check_id`),
+                KEY `user_check` (`user_id`,`check_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='What each account''s tracking checks found'"
         );
     }
 
@@ -1044,6 +1163,79 @@ final class MiscTables
                 KEY `user_executed` (`user_id`,`executed`,`created_ms`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='The spend guard''s decisions on what AI agents asked to do'"
+        );
+    }
+
+    /**
+     * What the agent limits' kill switch pauses (Prosper202\AgentGuard\TouchedStore),
+     * from 1.9.83 on: a row for each thing an agent changed within the
+     * look-back when it went on (`killed_at`), and what came of pausing it.
+     * Kept as long as the log it is read from.
+     */
+    public static function agentGuardPauses(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::AGENT_GUARD_PAUSES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::AGENT_GUARD_PAUSES . "` (
+                `pause_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `killed_at` int(10) unsigned NOT NULL,
+                `platform` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `connection_id` int(10) unsigned NOT NULL DEFAULT '0',
+                `level` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `object_id` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `agent` varchar(64) NOT NULL DEFAULT '',
+                `tool` varchar(64) NOT NULL DEFAULT '',
+                `changed_ms` bigint(20) unsigned NOT NULL,
+                `status` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `attempts` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `next_try_at` int(10) unsigned DEFAULT NULL,
+                `detail` varchar(255) DEFAULT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`pause_id`),
+                UNIQUE KEY `round_object` (`user_id`,`killed_at`,`platform`,`connection_id`,`level`,`object_id`),
+                KEY `due` (`status`,`next_try_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='What the agents'' kill switch pauses, and what came of it'"
+        );
+    }
+
+    /**
+     * What agents proposed, changed and tried on an account
+     * (Prosper202\Agent\Journal), from 1.9.83 on.
+     */
+    public static function agentJournal(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::AGENT_JOURNAL,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::AGENT_JOURNAL . "` (
+                `entry_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `kind` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `status` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `title` varchar(200) NOT NULL,
+                `body` text NOT NULL,
+                `agent` varchar(64) NOT NULL DEFAULT '',
+                `subject_type` varchar(40) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `subject_ref` varchar(64) DEFAULT NULL,
+                `related_id` int(10) unsigned DEFAULT NULL,
+                `tags` text NOT NULL,
+                `hypothesis` text DEFAULT NULL,
+                `metric` varchar(64) DEFAULT NULL,
+                `expected` varchar(200) DEFAULT NULL,
+                `horizon_days` smallint(5) unsigned DEFAULT NULL,
+                `outcome` text DEFAULT NULL,
+                `revenue` decimal(17,5) DEFAULT NULL,
+                `currency` char(3) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `revenue_state` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `occurred_at` int(10) unsigned NOT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`entry_id`),
+                KEY `user_date` (`user_id`,`occurred_at`),
+                KEY `user_status` (`user_id`,`status`,`occurred_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='What AI agents proposed, changed and tried'"
         );
     }
 }

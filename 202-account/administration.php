@@ -6,8 +6,10 @@ include_once(str_repeat("../", 1) . '202-config/functions-api.php');
 include_once(str_repeat("../", 1) . '202-config/functions-utils.php');
 include_once(str_repeat("../", 1) . '202-config/functions-empty.php');
 require_once __DIR__ . '/../202-config/functions-account-ui.php';
+require_once __DIR__ . '/../202-config/functions-host-survey-ui.php';
 require_once __DIR__ . '/../202-config/functions-traffic-source-owners-ui.php';
 require_once __DIR__ . '/../202-config/functions-restore-notice-ui.php';
+require_once __DIR__ . '/../202-config/functions-backups-ui.php';
 
 AUTH::require_user();
 
@@ -85,10 +87,18 @@ $adminShown = static function (string $form) use ($db, $adminShownRows, $egressS
     if ($form === 'sign_in_ad') {
         return ['hide_ad' => (new \Prosper202\User\SignInPageAd(new \Prosper202\Database\Connection($db)))->hidden()];
     }
+    if ($form === 'host_survey') {
+        $survey = (new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db)))->read();
+
+        return ['answer' => $survey['answer'], 'values' => $survey['values']?->toArray()];
+    }
     if ($form === 'geoip') {
         $refresh = new \Prosper202\GeoIp\RefreshStore(new \Prosper202\Database\Connection($db));
 
         return ['credentials' => $refresh->read()->credentialsFingerprint()];
+    }
+    if ($form === 'backups') {
+        return p202_backups_shown(new \Prosper202\Backup\BackupStore(new \Prosper202\Database\Connection($db)));
     }
     [$column, $userId] = $adminShownRows[$form];
     $conn = new \Prosper202\Database\Connection($db);
@@ -106,6 +116,24 @@ $adminRequireShown = static function (string $form, string $anchor) use ($db, $a
         '202-account/administration.php#' . $anchor
     );
 };
+
+// The SQL that partitions the tables in one piece (Prosper202\Database\TablePartitions): the
+// operator runs it, nothing here does.
+if (($_GET['partitions'] ?? null) === 'sql') {
+    $partitionSql = \Prosper202\Database\TablePartitions::sql(
+        \Prosper202\Database\TablePartitions::read($db),
+        time()
+    );
+    if ($partitionSql === null) {
+        p202_account_flash('ok', 'There is nothing to partition here.');
+        p202_account_redirect('202-account/administration.php');
+    }
+    header('Content-Type: application/sql; charset=utf-8');
+    header('Content-Disposition: attachment; filename="prosper202-partitions.sql"');
+    header('Cache-Control: no-store');
+    echo $partitionSql;
+    exit;
+}
 
 // A traffic source moved back or split from the panel:
 // TrafficSourceOwnersController's repair or split, behind the routes' checks
@@ -272,6 +300,37 @@ if (isset($_POST['sign_in_ad'])) {
     p202_account_redirect('202-account/administration.php#sign-in-ad');
 }
 
+// The hosting survey's answer, for the whole install (Prosper202\HostSurvey\HostSurvey).
+if (isset($_POST['host_survey_save'])) {
+    $adminRequireShown('host_survey', 'host-survey');
+    try {
+        $surveyAnswer = p202_host_survey_posted($_POST, (new \Prosper202\HostSurvey\HostProbe())->values((string) $db->server_info), $surveyValues);
+    } catch (\Prosper202\HostSurvey\ValueRefused $refused) {
+        p202_account_flash('bad', 'The hosting details could not be read, so nothing was changed: ' . $refused->getMessage() . '.');
+        p202_account_redirect('202-account/administration.php#host-survey');
+    }
+    if ($surveyAnswer === null) {
+        p202_account_flash('bad', 'Choose Yes or No; nothing was changed.');
+        p202_account_redirect('202-account/administration.php#host-survey');
+    }
+    try {
+        $survey = new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db));
+        if ($surveyValues !== null) {
+            $survey->agree($surveyValues, (int) ($_SESSION['user_id'] ?? 0), time());
+            p202_account_flash('ok', $survey->read()['sent_at'] === null
+                ? 'Thank you. The daily cron job sends the values below, once.'
+                : 'Saved. This install has sent its values already, and sends them only once.');
+        } else {
+            $survey->decline((int) ($_SESSION['user_id'] ?? 0), time());
+            p202_account_flash('ok', 'Nothing about this server is sent.');
+        }
+    } catch (\Throwable $failed) {
+        error_log('administration.php: the hosting survey answer could not be saved: ' . $failed->getMessage());
+        p202_account_flash('bad', 'Your answer could not be saved just now; nothing changed. Try again.');
+    }
+    p202_account_redirect('202-account/administration.php#host-survey');
+}
+
 // The GeoIP database's refresh (Prosper202\GeoIp): the install's MaxMind
 // account ID and licence key, which are stored and never shown again (an
 // empty box keeps the stored one), their removal, and a refresh now.
@@ -335,6 +394,20 @@ if (isset($_POST['geoip_action'])) {
             . ' says why, and the panel below shows the database installed.');
         p202_account_redirect('202-account/administration.php#geoip');
     }
+}
+
+// The database backups (functions-backups-ui.php).
+$backupErrors = [];
+if (isset($_POST['backup_action'])) {
+    $backupErrors = p202_backups_posted(
+        $db,
+        (int) ($_SESSION['user_id'] ?? 0),
+        $_POST,
+        static function () use ($adminRequireShown): void {
+            $adminRequireShown('backups', 'backups');
+        }
+    );
+    $fieldErrors += $backupErrors;
 }
 
 // The egress proxy (Prosper202\Http\EgressProxy): saved here for the
@@ -616,9 +689,7 @@ $d = floor($de_minutes / 1440);
 $h = floor(($de_minutes - $d * 1440) / 60);
 $m = $de_minutes - ($d * 1440) - ($h * 60);
 
-$click_sql = "SELECT `AUTO_INCREMENT`-1 as clicks FROM  INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '202_clicks_counter';";
-$click_row = memcache_mysql_fetch_assoc($click_sql);
-$clicks = $click_row['clicks'] ?? null;
+$clicks = \Prosper202\Click\ClicksRecorded::total(new \Prosper202\Database\Connection($db));
 
 $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
 $pref_sql = "SELECT * FROM 202_users_pref WHERE user_id='" . $mysql['user_id'] . "'";
@@ -769,6 +840,12 @@ try {
     $signInAdHidden = null;
 }
 $signInAdPaid = \Prosper202\License\PaidLicence::ofThisInstall($db);
+$hostSurvey = null;
+try {
+    $hostSurvey = (new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db)))->read();
+} catch (\Throwable $surveyError) {
+    error_log('Settings: the hosting survey answer could not be read: ' . $surveyError->getMessage());
+}
 $geoDirShown = getenv('P202_GEO_DIR') ?: getTrackingDomain() . get_absolute_url() . '202-config/geo/';
 $geoipNow = time();
 $geoipDatabase = \Prosper202\GeoIp\CityDatabase::status(\Prosper202\GeoIp\CityDatabase::PATH, $geoipNow);
@@ -878,6 +955,13 @@ $tsSplitsColumn = ($tsPanel['splits'] ?? '') === '' ? '' : '<div class="col-12">
 
 // Clicks sent on unsaved while the database was out of reach (Prosper202\Click\UnsavedClickRedirects).
 $unsavedClicks = \Prosper202\Click\UnsavedClickRedirects::read(ROOT_PATH);
+// The tables a new install partitions that are in one piece here (Prosper202\Database\TablePartitions).
+$tablePartitions = null;
+try {
+    $tablePartitions = \Prosper202\Database\TablePartitions::read($db);
+} catch (\Throwable $partitionsError) {
+    error_log('Settings: the table partitions could not be read: ' . $partitionsError->getMessage());
+}
 $unsavedClicksCounted = static fn (array $read): string => number_format((int) $read['count']) . ' since '
     . gmdate('Y-m-d', (int) $read['first_at']) . ', the last ' . gmdate('Y-m-d H:i', (int) $read['last_at']) . ' UTC';
 $unsavedClicksText = match ($unsavedClicks['state']) {
@@ -894,6 +978,14 @@ $unsavedClicksAside = match ($unsavedClicks['state']) {
     default => 'Some',
 };
 
+// The installed version's notes, as GET /system/release-notes answers them.
+try {
+	$releaseNotes = (new \Api\V3\Controllers\AdministrationController($db, (int) $_SESSION['user_id']))->releaseNotes([])['data'];
+} catch (\RuntimeException $notesUnread) {
+	error_log('Settings: ' . $notesUnread->getMessage());
+	$releaseNotes = null;
+}
+
 template_top('Administration');
 ?>
 
@@ -901,7 +993,7 @@ template_top('Administration');
 	<div class="p202-page-header__icon"><i class="bi bi-gear"></i></div>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Settings</h1>
-		<p class="p202-page-header__desc">How this install is running, how long it keeps click data, and who has tried to sign in.</p>
+		<p class="p202-page-header__desc">How this install is running, how long it keeps click data, and who has tried to sign in. <a href="<?php echo $e(get_absolute_url()); ?>202-account/disclosure.php">What Prosper202 sends</a></p>
 	</div>
 </div>
 
@@ -918,11 +1010,18 @@ if ($tsOwners['error'] !== null) {
 }
 echo p202_postback_queue_notice($db, (int) ($_SESSION['user_own_id'] ?? $_SESSION['user_id'] ?? 0), get_absolute_url());
 echo p202_restore_notice(p202_restore_notices($db), $self, (string) ($_SESSION['token'] ?? ''));
+echo p202_backups_notice($db);
 echo p202_reclick_backfill_notice($db);
+echo p202_placeholder_secret_notice($db);
 $unsavedWarning = \Prosper202\Click\UnsavedClickRedirects::warning($unsavedClicks);
 if ($unsavedWarning !== null) {
     echo p202_flash('warn', $unsavedWarning);
 }
+$heldLicence = \Prosper202\License\InstallLicence::of($db)->state();
+$partitionsNotice = $tablePartitions === null ? null : \Prosper202\Database\TablePartitions::notice($tablePartitions);
+if ($partitionsNotice !== null) { ?>
+    <div class="alert alert-info p202-flash" role="status" id="table-partitions-notice"><i class="bi bi-info-circle"></i><div class="p202-flash__body"><?php echo $e($partitionsNotice); ?> <a href="<?php echo $e($self . '?partitions=sql'); ?>">Download the SQL</a>: its first lines say what it costs and how to run it.</div></div>
+<?php }
 // A proxy nobody listed in P202_TRUSTED_PROXIES (Prosper202\Http\UnlistedProxySighting).
 $proxyWarning = \Prosper202\Http\UnlistedProxySighting::warning(\Prosper202\Http\UnlistedProxySighting::read(ROOT_PATH));
 if ($proxyWarning !== null) {
@@ -947,16 +1046,42 @@ if ($proxyWarning !== null) {
 			<div class="p202-panel__body">
 				<div class="p202-strip">
 					<div class="p202-strip__row"><span class="p202-strip__label">Prosper202</span><span class="p202-strip__value"><?php echo $e($version); ?></span></div>
+					<?php if ($heldLicence->standing !== \Prosper202\License\Entitlement\Standing::Unavailable) { ?>
+					<div class="p202-strip__row"><span class="p202-strip__label">Licence</span><span class="p202-strip__value"><?php echo $e(\Prosper202\License\Entitlement\LicenceView::of($heldLicence)['headline']); ?></span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e(get_absolute_url() . '202-account/licence.php'); ?>">Open</a></span></div>
+					<?php } ?>
 					<div class="p202-strip__row"><span class="p202-strip__label">PHP</span><span class="p202-strip__value"><?php echo $e(phpversion()); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">MySQL</span><span class="p202-strip__value"><?php echo $e(getMYSQLVersion($db)); ?></span></div>
+					<div class="p202-strip__row"><span class="p202-strip__label">Table partitions</span><span class="p202-strip__value"><?php echo $e(match ($tablePartitions['state'] ?? null) {
+                        \Prosper202\Database\TablePartitions::PARTITIONED => 'the large tables are partitioned',
+                        \Prosper202\Database\TablePartitions::UNPARTITIONED => count($tablePartitions['unpartitioned']) . ' large ' . (count($tablePartitions['unpartitioned']) === 1 ? 'table is' : 'tables are') . ' in one piece',
+                        \Prosper202\Database\TablePartitions::UNSUPPORTED => 'this server cannot partition; tracking works the same',
+                        default => 'could not be read just now; the server log says why',
+                    }); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">PHP safe mode</span><span class="p202-strip__value"><?php echo @ini_get('safe_mode') ? 'On: ask your host to turn it off' : 'Off'; ?></span><span class="p202-strip__aside"><?php echo $yesNo(!@ini_get('safe_mode'), 'Off', 'On'); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Memcache installed</span><span class="p202-strip__value">speeds up redirects</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheInstalled); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Memcache running</span><span class="p202-strip__value">check 202-config.php if installed but not running</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheWorking); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Clicks redirected unsaved</span><span class="p202-strip__value"><?php echo $e($unsavedClicksText); ?></span><span class="p202-strip__aside"><?php echo $yesNo($unsavedClicks['state'] === 'none', $unsavedClicksAside, $unsavedClicksAside); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Trusted proxies</span><span class="p202-strip__value"><?php echo $e(\Prosper202\Http\TrustedProxies::summary()); ?></span></div>
+					<div class="p202-strip__row"><span class="p202-strip__label">Base path</span><span class="p202-strip__value"><?php echo $e(\Prosper202\Click\TrackingBaseUrl::pathSummary()); ?></span><?php if (\Prosper202\Click\TrackingBaseUrl::pathProblem() !== null) { ?><span class="p202-strip__aside"><?php echo $yesNo(false, 'Used', 'Not used'); ?></span><span class="p202-strip__note w-100 py-0"><?php echo $e(\Prosper202\Click\TrackingBaseUrl::pathProblem()); ?></span><?php } ?></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">BlazerCache</span><span class="p202-strip__value">redirects survive a MySQL outage; user agents parse faster</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheWorking, 'Yes', 'Needs Memcache'); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Keyword preference</span><span class="p202-strip__value">pick up the <?php echo $e(strtolower((string) ($pref_row['user_keyword_searched_or_bidded'] ?? ''))); ?> keyword</span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e(get_absolute_url() . '202-account/account.php#profile'); ?>">Change</a></span></div>
 				</div>
+				<?php if ($releaseNotes === null) { ?>
+					<p class="form-text mt-3 mb-0" id="release-notes">The release notes on this install could not be read. The server's error log says why.</p>
+				<?php } elseif ($releaseNotes['releases'] === []) { ?>
+					<p class="form-text mt-3 mb-0" id="release-notes">This install has no release notes for <?php echo $e($releaseNotes['installed_version']); ?>.</p>
+				<?php } else { ?>
+					<details class="p202-disclosure mt-3" id="release-notes">
+						<summary>What's new in <?php echo $e($releaseNotes['installed_version']); ?> <span class="p202-disclosure__hint"><?php $noteCount = count($releaseNotes['releases'][0]['notes']); echo $e($noteCount . ($noteCount === 1 ? ' change' : ' changes')); ?></span></summary>
+						<div class="p202-disclosure__body p202-disclosure__body--scroll" tabindex="0" role="region" aria-label="Release notes">
+							<ul class="small mb-0">
+								<?php foreach ($releaseNotes['releases'][0]['notes'] as $note) { ?>
+									<li><?php echo $e($note); ?></li>
+								<?php } ?>
+							</ul>
+						</div>
+					</details>
+				<?php } ?>
 			</div>
 		</section>
 	</div>
@@ -1117,6 +1242,37 @@ if ($proxyWarning !== null) {
 				<?php } ?>
 			</div>
 		</section>
+
+		<section class="p202-panel mt-4" id="host-survey">
+			<div class="p202-panel__head">
+				<h2 class="p202-panel__title">Hosting details</h2>
+				<?php echo match (true) {
+					$hostSurvey === null => '',
+					$hostSurvey['sent_at'] !== null => '<span class="p202-pill p202-pill--good">Sent</span>',
+					$hostSurvey['answer'] === 'yes' => '<span class="p202-pill p202-pill--good">To be sent</span>',
+					default => '<span class="p202-pill">Not shared</span>',
+				}; ?>
+			</div>
+			<div class="p202-panel__body">
+				<?php if ($hostSurvey === null) { ?>
+				<div class="form-text">Your answer could not be read just now. Reload to try again.</div>
+				<?php } else { ?>
+				<p class="form-text mt-0">Whether Tracking202 learns what this server runs, to decide which panels, databases and PHP versions to support first.</p>
+				<?php if ($hostSurvey['sent_at'] !== null) { ?>
+				<p class="form-text">Sent on <?php echo $e(gmdate('M j, Y', $hostSurvey['sent_at'])); ?>. An install sends its values once, so nothing more is sent whichever you choose.</p>
+				<?php } elseif ($hostSurvey['tries'] >= \Prosper202\HostSurvey\HostSurvey::TRIES) { ?>
+				<p class="form-text">Tracking202 could not be reached in <?php echo (int) $hostSurvey['tries']; ?> tries, so the values were not sent. Save Yes to try again.</p>
+				<?php } ?>
+				<form method="post" action="<?php echo $e($self . '#host-survey'); ?>">
+					<?php echo p202_account_token_field(); ?>
+					<?php echo p202_account_shown_field('host_survey', $adminShown('host_survey')); ?>
+					<input type="hidden" name="host_survey_save" value="1">
+					<?php echo p202_host_survey_fields((new \Prosper202\HostSurvey\HostProbe())->values((string) $db->server_info), $hostSurvey['answer'], $hostSurvey['values']?->toArray() ?? []); ?>
+					<button class="btn btn-secondary btn-sm mt-2" type="submit">Save</button>
+				</form>
+				<?php } ?>
+			</div>
+		</section>
 	</div>
 
     <div class="col-12">
@@ -1210,6 +1366,10 @@ if ($proxyWarning !== null) {
                 <?php } ?>
             </div>
         </section>
+    </div>
+
+    <div class="col-12">
+        <?php p202_backups_panel($db, $backupErrors, $_POST, $self); ?>
     </div>
 
     <div class="col-12">

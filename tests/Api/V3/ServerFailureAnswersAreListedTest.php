@@ -36,6 +36,10 @@ final class ServerFailureAnswersAreListedTest extends TestCase
     /** "path | callee | message | status" => [how many, why] */
     private const LISTED = [
         '.well-known/postback-prelude.php | http_response_code |  | 503' => [1, self::NO_DATABASE],
+        '.well-known/referral-keys/index.php | http_response_code |  | 503' => [1, self::NO_DATABASE],
+        'api/v3/Support/PublicReferral.php | errorresponse | $pending | 503' => [1, self::UPGRADE],
+        "api/v3/Support/PublicReferral.php | jsonresponse | \$result['body'] ?? [] | \$result['status']" => [1, self::CARRIES
+            . 'a pending upgrade was answered by the line above; the receipt endpoint\'s own 503 names the merchant whose keys could not be read'],
         'api/legacy/functions.php | http_response_code |  | $status' => [1,
             'legacy_api_database_error(): ' . self::UPGRADE . ', else 500 "Database error"'],
         'api/legacy/functions.php | http_response_code |  | 500' => [1,
@@ -53,6 +57,13 @@ final class ServerFailureAnswersAreListedTest extends TestCase
             => [1, self::NO_DATABASE],
         "api/v3/Apps/PublicIntake.php | errorresponse | 'Failed to read request body' | 500"
             => [1, 'reading the request body failed; no statement ran'],
+        'api/v3/Edge/EdgeEndpoints.php | jsonresponse | $body | $status' => [1, self::CARRIES
+            . 'EdgeEndpoints::clicks(): 503 names each click to send again, with every other click\'s answer; an'
+            . ' install still to be upgraded has no edge key table, so it is answered by the last catch before any is read'],
+        'api/v3/Edge/EdgeEndpoints.php | errorresponse | $e->getMessage() | $e->getCode()' => [1,
+            'the HttpException catch: a refusal of the request (4xx), or PublicIntake\'s own'],
+        "api/v3/Edge/EdgeEndpoints.php | errorresponse | \$pending ?? 'Internal server error' | \$pending !== null ? 503 : 500"
+            => [1, 'the last catch: ' . self::UPGRADE],
         'api/v3/Bootstrap.php | http_response_code |  | $status' => [1, 'jsonResponse() itself'],
         'api/v3/Controllers/OfflineConversionsController.php | errorresponse | $pending | 503' => [1, self::UPGRADE],
         "api/v3/Controllers/OfflineConversionsController.php | errorresponse | 'The file could not be written; try again later' | 500"
@@ -66,8 +77,8 @@ final class ServerFailureAnswersAreListedTest extends TestCase
         "api/v3/index.php | jsonresponse | \$androidResult['body'] | \$androidResult['status']" => [1, self::CARRIES
             . 'the intakes answer 503 only for a cause they name (the install-token key, a lock lost twice, an '
             . 'unreadable setting, a pending install\'s events), and throw every failure to the catch above'],
-        'api/v3/index.php | jsonresponse | $connectBody | $connectStatus' => [2,
-            self::CARRIES . 'AiConnect and ConnectController answer no 5xx; a failure throws to the last catches'],
+        'api/v3/index.php | jsonresponse | $connectBody | $connectStatus' => [4,
+            self::CARRIES . 'AiConnect, AppSignIn, LicenceProof and ConnectController answer no 5xx; a failure throws to the last catches'],
         "api/v3/index.php | jsonresponse | \$schemaResult['body'] ?? [] | \$schemaResult['status']" => [1,
             self::CARRIES . 'AppSchemaController answers 200, 304 or a 4xx; a failure throws to the last catches'],
         'api/v3/index.php | jsonresponse | $response | $status' => [1,

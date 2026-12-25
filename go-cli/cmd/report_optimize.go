@@ -376,6 +376,15 @@ var reportBreakevenCmd = &cobra.Command{
 		if resp.Offset != nil {
 			page["offset"] = *resp.Offset
 		}
+		var money map[string]interface{}
+		if err := json.Unmarshal(data, &money); err != nil {
+			return fmt.Errorf("parsing the breakdown: %w", err)
+		}
+		for _, f := range []string{summaryCurrencyField, summaryOtherCurrenciesField} {
+			if v, ok := money[f]; ok {
+				page[f] = v
+			}
+		}
 		out, err := pageJSON(rows, page)
 		if err != nil {
 			return withHint(err, "%s", breakdownFiguresHint)
@@ -409,6 +418,7 @@ type starterCheck struct {
 	partial    bool    // only the first rows could be read (a server without offset paging)
 	payout     float64 // --payout: values each attributed conversion at this instead of its recorded revenue
 	salesModel string  // the Last touch model whose credits (compare_attributed_conversions) count each row's sales
+	unread     int     // rows whose first-touch ROI is not known, their credited revenue being in two currencies
 }
 
 // salesNote is printed when --payout could only value each converted click as one sale.
@@ -442,7 +452,7 @@ func activeModelOfType(c *api.Client, modelType string) (id, name, pending strin
 
 // firstTouchROI is a row's ROI under the first-touch model, in percent: the server's (recorded revenue against cost),
 // or with --payout, attributed conversions × payout against cost, so it values a sale as the classic rows do. ok is
-// false when the row had no cost in the range (the server sends roi null).
+// false when the server sends roi null: the row had no cost in the range, or its revenue is in two currencies.
 func (c *starterCheck) firstTouchROI(a map[string]interface{}) (roi float64, ok bool) {
 	if c.payout > 0 {
 		cost := toFloat(a["cost"])
@@ -457,6 +467,52 @@ func (c *starterCheck) firstTouchROI(a map[string]interface{}) (roi float64, ok 
 	return toFloat(a["roi"]), true
 }
 
+// roiInTwoCurrencies says whether the row's first-touch ROI is null because part of the revenue credited to it is in
+// another currency, which is no answer to whether it pays; null without cost is not that. --payout needs no revenue.
+func (c *starterCheck) roiInTwoCurrencies(a map[string]interface{}) bool {
+	if c.model == "" || c.payout > 0 || a["roi"] != nil {
+		return false
+	}
+	others, _ := a["other_currencies"].([]interface{})
+	for _, o := range others {
+		if other, ok := o.(map[string]interface{}); ok && toFloat(other["attributed_revenue"]) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ownCurrencyROI is the ROI, in percent, of a row's first-touch revenue in the account's own currency alone, for a row
+// whose ROI is null because other revenue credited to it is in another currency (roiInTwoCurrencies). None of that is
+// lost money, so the true ROI is at least this: a row that covers its cost here covers it whatever the rest is worth.
+// ok is false when it does not cover it, or when an amount in another currency is negative, and then nothing is known.
+func (c *starterCheck) ownCurrencyROI(a map[string]interface{}) (roi float64, ok bool) {
+	cost, revenue := toFloat(a["cost"]), toFloat(a["attributed_revenue"])
+	if !c.roiInTwoCurrencies(a) || cost <= 0 || revenue < cost {
+		return 0, false
+	}
+	others, _ := a["other_currencies"].([]interface{})
+	for _, o := range others {
+		if other, isRow := o.(map[string]interface{}); !isRow || toFloat(other["attributed_revenue"]) < 0 {
+			return 0, false
+		}
+	}
+	return round((revenue-cost)/cost*100, 2), true
+}
+
+// inOwnCurrency is how a row names ownCurrencyROI.
+func (c *starterCheck) inOwnCurrency(a map[string]interface{}, roi float64) string {
+	return fmt.Sprintf("%s ROI at least %+.1f%%, from its revenue in %v alone; it was credited more in another currency", c.model, roi, a["currency"])
+}
+
+// markUnchecked is what a row says when its ROI could not be read from revenue in two currencies.
+func (c *starterCheck) markUnchecked(row map[string]interface{}) {
+	c.unread++
+	row["attribution_checked"] = false
+	row["reason"] = fmt.Sprintf("%s (attribution not checked: part of the revenue %s credits it with is in another currency, so its ROI is not known)",
+		row["reason"], c.model)
+}
+
 // filterDimension is the breakdown each report filter (reportFilterFlags) narrows to, "" for none. The attribution report
 // takes no filters, so its rows match the classic ones only when the filter is the breakdown itself (the same keys,
 // account-wide either way). Every report filter is listed: one missing here would leave the check comparing filtered
@@ -466,6 +522,7 @@ var filterDimension = map[string]string{
 	"country_id": "country", "aff_network_id": "", "ppc_network_id": "",
 	"text_ad_id": "", "region_id": "", "isp_id": "", "browser_id": "", "platform_id": "", "device_type": "",
 	"method_of_promotion": "", "show": "", "keyword": "", "ip": "", "referer": "", "publisher_id": "",
+	"agent_id": "", "agent_kind": "",
 }
 
 // loadAttributionCheck fetches the attribution breakdown rows for keys (the ids of the classic rows being checked) over
@@ -777,6 +834,11 @@ func applyStarterCheck(row map[string]interface{}, check *starterCheck) {
 			why = append(why, fmt.Sprintf("%s ROI %+.1f%%", check.model, roi))
 		}
 	}
+	atLeast, paysInOwn := check.ownCurrencyROI(a)
+	if paysInOwn {
+		row["first_touch_roi_at_least"] = atLeast
+		why = append(why, check.inOwnCurrency(a, atLeast))
+	}
 	if check.minAssists > 0 && assists >= check.minAssists {
 		why = append(why, fmt.Sprintf("%d assists", assists))
 	}
@@ -784,6 +846,9 @@ func applyStarterCheck(row map[string]interface{}, check *starterCheck) {
 		row["bucket"] = "TEST"
 		row["reason"] = fmt.Sprintf("%s, but starts sales (%s). Test a cut on part of the traffic before making it",
 			row["reason"], strings.Join(why, ", "))
+	}
+	if !paysInOwn && check.roiInTwoCurrencies(a) {
+		check.markUnchecked(row)
 	}
 }
 
@@ -838,6 +903,12 @@ func applyCloserCheck(row map[string]interface{}, check *starterCheck) {
 	row["assisted_conversions"] = int64(toFloat(a["assisted_conversions"]))
 	roi, ok := check.firstTouchROI(a)
 	if !ok {
+		if atLeast, paysInOwn := check.ownCurrencyROI(a); paysInOwn {
+			row["first_touch_roi_at_least"] = atLeast
+			row["reason"] = fmt.Sprintf("%s (%s)", row["reason"], check.inOwnCurrency(a, atLeast))
+		} else if check.roiInTwoCurrencies(a) {
+			check.markUnchecked(row)
+		}
 		return
 	}
 	row["first_touch_roi"] = roi
@@ -938,6 +1009,7 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 			// Each listed row, with the raw figures it was classified on. With --payout, winners also keeps the other
 			// converting rows (maybe): counted per sale, they may be profitable.
 			var picked, maybe []*triageRow
+			unknownNet := 0
 			for _, r := range rows {
 				clicks := toFloat(r["total_clicks"])
 				leads := toFloat(r["total_leads"])
@@ -950,6 +1022,10 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 				}
 				if clicks < minClicks {
 					continue
+				}
+				// Null: the row earned in two currencies, so it has no profit to be a winner on. Its cost still judges it.
+				if v, ok := r["total_net"]; ok && v == nil && r["total_income"] != nil && payoutFlag <= 0 {
+					unknownNet++
 				}
 				t := &triageRow{clicks: clicks, leads: leads, cost: cost}
 				bucket, reason := t.classify(net, payout, maxCPC)
@@ -976,6 +1052,10 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 			}
 			// The attribution check reads only the rows kept (and maybe), by id.
 			var notes []string
+			if unknownNet > 0 {
+				notes = append(notes, fmt.Sprintf("%d row(s) earned in more than one currency, so their profit is not known: "+
+					"they are judged only on spend with no conversion and on break-even CPC (--payout values each conversion instead)", unknownNet))
+			}
 			if !noCheck && len(picked)+len(maybe) > 0 {
 				var keys []string
 				for _, t := range append(append([]*triageRow{}, picked...), maybe...) {
@@ -984,7 +1064,9 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 					}
 				}
 				var check *starterCheck
-				check, notes = loadAttributionCheck(client, cmd, params["breakdown"], params, wantWinners, override, keys, payoutFlag > 0)
+				var checkNotes []string
+				check, checkNotes = loadAttributionCheck(client, cmd, params["breakdown"], params, wantWinners, override, keys, payoutFlag > 0)
+				notes = append(notes, checkNotes...)
 				if check != nil {
 					check.payout = payoutFlag
 					if check.salesModel != "" {
@@ -1002,6 +1084,10 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 					} else {
 						applyStarterCheck(t.row, check)
 					}
+				}
+				if check != nil && check.unread > 0 {
+					notes = append(notes, fmt.Sprintf("%d row(s) could not be checked on first-touch ROI: part of the revenue credited to them is in "+
+						"another currency and nothing converts it (`p202 attribution breakdown --model <id>` lists it; --payout values each conversion instead)", check.unread))
 				}
 				if payoutFlag > 0 && (check == nil || check.salesModel == "") && !hasPrefix(notes, salesNote) {
 					notes = append(notes, salesNote)
@@ -1180,14 +1266,15 @@ var triageReadNote = fmt.Sprintf("It reads up to the %d rows with the most click
 func init() {
 	addReportFilters(reportBreakevenCmd)
 	reportBreakevenCmd.Flags().StringP("breakdown", "b", "keyword", "Dimension")
-	enumFlag(reportBreakevenCmd, "breakdown", dimensionEnum(breakdownDimensions))
+	enumFlag(reportBreakevenCmd, "breakdown", rankedDimensionEnum())
 	reportBreakevenCmd.Flags().Float64("max-cpc", 0, "Override the payout-derived break-even CPC target")
 	reportBreakevenCmd.Flags().StringP("limit", "l", "", "Rows per page (default 50, max 500)")
 	reportBreakevenCmd.Flags().StringP("offset", "o", "", "Rows to skip")
 	reportCmd.AddCommand(reportBreakevenCmd)
 
-	losers := triageCmd("losers", "Rows to CUT: over-bid keywords/geos and zero-conversion spend; rows that start sales come back as TEST", false)
+	losers := triageCmd("losers", "Rows to CUT by last click: only zero-conversion spend unless --payout or --max-cpc; rows that start sales come back as TEST", false)
 	losers.Long = "Rows to CUT from the classic (last-click) report: zero conversions with spend, or CPC above break-even.\n" +
+		"To compare first with last touch, use `p202 attribution breakdown --compare-model first_touch`.\n" +
 		"Break-even is --max-cpc, or a payout × the row's own conversions per click: --payout (your revenue per conversion) or\n" +
 		"the payout of --aff-campaign-id (a payout that cannot be read fails the command). Without one, only\n" +
 		"zero-conversion spend is CUT: a row that sells at a loss is WATCH and isn't listed. --payout doesn't filter the report, so the attribution check below still runs, and it\n" +
@@ -1198,13 +1285,15 @@ func init() {
 		"starts sales comes back as TEST, with its first-touch ROI and assists: it pays for itself as a first click\n" +
 		"(first-touch ROI 0% or better), or it had a click in at least --min-assists sales (default 1) that another row\n" +
 		"closed. Cutting it on last-click numbers would likely lose those sales, so test a cut on part of its traffic first.\n\n" +
-		"The check runs for campaign, ppc_account (traffic source), landing_page, keyword and country. ROI comes from the\n" +
+		"The check runs for campaign, ppc_account (traffic source account), landing_page, keyword and country. ROI comes from the\n" +
 		"first active First touch model (or --first-touch-model); without one, rows are checked on assists only. It needs\n" +
 		"an attribution:read key; when it can't run, the command still lists the classic losers and says why on stderr.\n" +
 		"A filter other than the breakdown itself (an entity id, --keyword, --show, --ip, ...) turns the check off: the\n" +
 		"attribution report is account-wide.\n" +
 		"On a server that can't page the attribution report, rows past the first page are marked attribution_checked:\n" +
-		"false. --no-attribution-check turns it off.\n\n" +
+		"false. So are rows whose credited revenue is not all in one money (dollars and euros, say): nothing converts it,\n" +
+		"so the first-touch ROI is not known (--payout judges them) unless the revenue in the account's own money\n" +
+		"covers the cost by itself, which the row then says (first_touch_roi_at_least). --no-attribution-check turns it off.\n\n" +
 		"total_clicks, total_leads, total_cost, total_net and avg_cpc are the breakdown's, as `report breakdown` shows them;\n" +
 		"payout_net (sales × payout − total_cost, with --payout) is the command's own.\n\n" +
 		"Each row also says how sure the waste model is that it loses money (sure_over_target, a whole percent to 99, and\n" +
@@ -1229,7 +1318,7 @@ func init() {
 		"and range. A row that loses money under first touch comes back as CLOSER, with its first-touch ROI and assists:\n" +
 		"last-click credits it with sales other rows started (retargeting, brand search and email often look like this),\n" +
 		"so more budget won't bring more new buyers. Check what feeds it before scaling.\n\n" +
-		"The check runs for campaign, ppc_account (traffic source), landing_page, keyword and country, and needs a First\n" +
+		"The check runs for campaign, ppc_account (traffic source account), landing_page, keyword and country, and needs a First\n" +
 		"touch model (the first active one, or --first-touch-model) and an attribution:read key. When it can't run, the\n" +
 		"classic winners are still listed with the reason on stderr. A filter other than the breakdown itself (an entity\n" +
 		"id, --keyword, --show, ...) turns it off; --no-attribution-check does too.\n\n" +
@@ -1237,15 +1326,16 @@ func init() {
 	for _, c := range []*cobra.Command{losers, winners} {
 		addReportFilters(c)
 		c.Flags().StringP("breakdown", "b", "keyword", "Dimension to triage")
-		enumFlag(c, "breakdown", dimensionEnum(breakdownDimensions))
+		enumFlag(c, "breakdown", rankedDimensionEnum())
 		c.Flags().Float64("min-clicks", 1, "Ignore rows with fewer than N clicks (significance floor)")
 		c.Flags().Float64("max-cpc", 0, "Break-even CPC target (else payout × each row's conversions per click, from --payout or the campaign)")
 		c.Flags().Float64("payout", 0, "Revenue per conversion, e.g. your average order value: each row's break-even CPC is this × its conversions per click, and its profit at this payout (payout_net; total_net stays the breakdown's) and first-touch ROI value each sale at this. Unlike --aff-campaign-id it doesn't filter the report, so the attribution check still runs")
 		reportCmd.AddCommand(c)
 	}
-	losers.Flags().String("first-touch-model", "", "Attribution model id for the starter check (default: the first active First touch model)")
+	addOutputHelp(losers, winners)
+	losers.Flags().String("first-touch-model", "", "Attribution model id for the starter check (from `p202 attribution model list`; default: the first active First touch model)")
 	losers.Flags().Bool("no-attribution-check", false, "List classic last-click losers only, without the first-touch starter check")
-	winners.Flags().String("first-touch-model", "", "Attribution model id for the closer check (default: the first active First touch model)")
+	winners.Flags().String("first-touch-model", "", "Attribution model id for the closer check (from `p202 attribution model list`; default: the first active First touch model)")
 	winners.Flags().Bool("no-attribution-check", false, "List classic last-click winners only, without the first-touch closer check")
 	losers.Flags().Int64("min-assists", 1, "A CUT row with at least this many assisted sales comes back as TEST (0 turns the assists rule off)")
 	losers.Flags().Int64("min-sure", 90, "List only rows at least this % sure to lose money (0 to 99; 0: all)")

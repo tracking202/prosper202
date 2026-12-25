@@ -551,7 +551,10 @@ final class GeoConfidenceIntegrationTest extends TestCase
                 $rows = self::byLocation($answer);
                 self::assertFalse($answer['judged'], $change);
                 self::assertStringContainsString('could not be verified in USD', $answer['not_judged_because']);
-                self::assertSame(3000.0, $rows['Geoland']['total_income']);
+                // An amount recorded in euros is beside the dollars, not in them.
+                $euro = $change === "currency = 'EUR'";
+                self::assertSame($euro ? 1000.0 : 3000.0, $rows['Geoland']['total_income'], $change);
+                self::assertSame($euro ? [['currency' => 'EUR', 'conversions' => 1, 'amount' => 2000.0]] : null, $rows['Geoland']['other_currencies'] ?? null, $change);
                 self::assertNull($rows['Geoland']['class']);
                 self::assertNull($rows['Geoland']['bid_adjustment']);
                 self::assertNull($answer['model']);
@@ -560,7 +563,10 @@ final class GeoConfidenceIntegrationTest extends TestCase
                 $currencyLimitedCpa = $this->geo($cpaAsk, self::USER, $now);
                 self::assertTrue($currencyLimitedCpa['judged']);
                 self::assertSame($cpaWithoutRevenue, $currencyLimitedCpa['model']);
-                self::assertSame($cpa['data'], $currencyLimitedCpa['data']);
+                // A sale in euros moves the money out of the row and nothing the judgement reads.
+                $money = array_flip(['total_income', 'total_net', 'epc', 'roi', 'other_currencies']);
+                $data = static fn (array $rows): array => $euro ? array_map(static fn (array $r): array => array_diff_key($r, $money), $rows) : $rows;
+                self::assertSame($data($cpa['data']), $data($currencyLimitedCpa['data']), $change);
                 self::assertSame([null, null, null, null], array_values($currencyLimitedCpa['exports']), 'two accounts now');
                 self::assertStringContainsString('2 traffic source accounts', (string) $currencyLimitedCpa['exports_withheld_because']);
             }
@@ -573,21 +579,42 @@ final class GeoConfidenceIntegrationTest extends TestCase
     }
 
     /**
+     * How much sales vary from day to day is read from whole days. The
+     * clicks' own region is no part of a country's day, whatever names the
+     * query gives its columns.
+     */
+    public function testACountrysDayIsOneDayHoweverManyRegionsItsClicksCameFrom(): void
+    {
+        $now = time() + 60 * 86400;
+        $until = (string) (self::$seededAt + 43199);
+        $oneDay = $this->geo(['time_from' => (string) (self::$seededAt - 43200), 'time_to' => $until], self::SAME_NAME, $now);
+        self::assertTrue($oneDay['judged']);
+        self::assertSame(0, $oneDay['model']['dispersion_blocks'], 'one day has nothing to vary from');
+        self::assertSame(1.0, $oneDay['model']['dispersion']);
+
+        $twoDays = $this->geo(['time_from' => (string) (self::$seededAt - 129600), 'time_to' => $until], self::SAME_NAME, $now);
+        self::assertTrue($twoDays['judged']);
+        self::assertSame(2, $twoDays['model']['dispersion_blocks']);
+    }
+
+    /**
      * Break-even under CPA is the average sale value, so income that cannot be
      * verified in the account's currency sets no break-even target: the
      * account's own cost per sale is the target instead.
      */
     public function testUnverifiedIncomeSetsNoBreakEvenTarget(): void
     {
+        // One instant for every answer, so late_sales.as_of cannot tick between them.
+        $now = time() + 60 * 86400;
         $day = ['time_from' => (string) (self::$seededAt - 43200), 'time_to' => (string) (self::$seededAt + 43199)];
-        $verified = $this->geo($day, self::SAME_NAME);
+        $verified = $this->geo($day, self::SAME_NAME, $now);
         self::assertTrue($verified['judged']);
         self::assertSame('break_even', $verified['model']['target_basis']);
 
         $where = 'WHERE user_id = ' . self::SAME_NAME;
         try {
             self::q("UPDATE 202_conversion_logs SET currency = 'EUR' $where ORDER BY click_id LIMIT 1");
-            $answer = $this->geo($day, self::SAME_NAME);
+            $answer = $this->geo($day, self::SAME_NAME, $now);
             self::assertTrue($answer['judged']);
             self::assertSame('account', $answer['model']['target_basis']);
             self::assertSame(round(1180.0 / 58, 6), $answer['model']['target'], 'cost over sales, not income over sales');
@@ -595,7 +622,7 @@ final class GeoConfidenceIntegrationTest extends TestCase
         } finally {
             self::q("UPDATE 202_conversion_logs SET currency = 'USD' $where");
         }
-        self::assertSame($verified, $this->geo($day, self::SAME_NAME));
+        self::assertSame($verified, $this->geo($day, self::SAME_NAME, $now));
     }
 
     /**

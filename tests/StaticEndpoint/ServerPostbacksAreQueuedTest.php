@@ -220,6 +220,9 @@ final class ServerPostbacksAreQueuedTest extends TestCase
                 '202-config/static-endpoint-helpers.php',
                 // Slack notices: sent by the cron job, or at the request's end once its answer has gone (below).
                 '202-config/Notifications/SlackNoticeQueue.php',
+                // Attribution exports' files: sent by the export runner, which nothing here makes (below).
+                '202-config/Attribution/ExportDeliveries.php',
+                '202-config/Attribution/ExportRunner.php',
             ];
             if (in_array($file, $senders, true)) {
                 continue;
@@ -227,7 +230,11 @@ final class ServerPostbacksAreQueuedTest extends TestCase
             $read++;
             $t = self::tokens((string) file_get_contents(self::ROOT . $file));
             foreach ($t as $i => $token) {
-                if (strcasecmp($token[1], 'sendDue') === 0 && ($t[$i + 1][1] ?? null) === '(') {
+                if (strcasecmp($token[1], 'sendDue') === 0 && ($t[$i + 1][1] ?? null) === '(' && strcasecmp($t[$i - 1][1] ?? '', 'function') !== 0) {
+                    $sending[] = $file . ':' . $token[2];
+                }
+                $made = strrchr('\\' . $token[1], '\\');
+                if (in_array(strtolower($made), ['\\exportrunner', '\\exportdeliveries'], true) && ($t[$i - 1][0] ?? null) === T_NEW) {
                     $sending[] = $file . ':' . $token[2];
                 }
             }
@@ -236,11 +243,18 @@ final class ServerPostbacksAreQueuedTest extends TestCase
         self::assertSame([], $sending, 'a request path sends queued postbacks before it answers');
 
         $helpers = (string) file_get_contents(self::ROOT . '202-config/static-endpoint-helpers.php');
-        self::assertSame(1, substr_count($helpers, '->sendDue('), 'the helpers send in one place');
-        $body = substr($helpers, (int) strpos($helpers, 'function p202SendQueuedPostbacksAfterAnswer('));
-        $body = substr($body, 0, (int) strpos($body, '->sendDue('));
-        self::assertStringContainsString('$released = fastcgi_finish_request();', $body, 'after releasing the client');
-        self::assertStringContainsString("if (\$released !== true) {\n            return;", $body, 'and only then');
+        self::assertSame(2, substr_count($helpers, '->sendDue('), 'the helpers send in two places');
+        $body = substr($helpers, (int) strpos($helpers, 'function p202ReleaseSender('));
+        $body = substr($body, 0, (int) strpos($body, "\nif (!function_exists("));
+        self::assertStringContainsString('$released = fastcgi_finish_request();', $body, 'by releasing the client');
+        self::assertStringContainsString("if (\$released !== true) {\n            return false;", $body, 'and saying whether it did');
+        foreach (['p202SendQueuedPostbacksAfterAnswer' => 'if (!p202ReleaseSender()) {', 'p202WorkPostbacksAfterAnswer' => 'if (!$released) {'] as $name => $gate) {
+            $body = substr($helpers, (int) strpos($helpers, 'function ' . $name . '('));
+            $body = substr($body, 0, (int) strpos($body, '->sendDue('));
+            self::assertStringContainsString($gate . "\n            return;", $body, "$name() sends after releasing the client, and only then");
+            self::assertSame(1, substr_count($body, 'function '), "$name() was read alone");
+        }
+        self::assertStringContainsString("\n        \$released = p202ReleaseSender();\n", $body);
 
         // The Slack notice queue sends a request's notices in one place, after
         // the answer: FPM's finish (false there is a request already finished),
@@ -257,8 +271,9 @@ final class ServerPostbacksAreQueuedTest extends TestCase
             'after releasing the client'
         );
 
-        // pb.php and the payment notifications queue too since QZ3M, and send after their answer the same way.
+        // pb.php and the payment notifications queue too since QZ3M, px.php and gpx.php since TX4Z, and send after their answer the same way.
         $after = ['tracking202/static/gpb.php', 'tracking202/static/upx.php', 'tracking202/static/pb.php',
+            'tracking202/static/px.php', 'tracking202/static/gpx.php',
             'tracking202/static/cb202.php', 'tracking202/static/jvzoo.php', 'tracking202/static/paykickstart.php',
             'tracking202/static/shopify.php', 'tracking202/static/zpn.php'];
         foreach ($after as $file) {

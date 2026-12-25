@@ -89,6 +89,37 @@ final class PersonalizationTest extends TestCase
         self::assertCount(1, $fake->statementsContaining('last_activity_time = GREATEST'), 'activity recency must still update');
     }
 
+    /** @return iterable<string, array{array<string, string>, array<string, string>}> parameters, headers */
+    public static function refusals(): iterable
+    {
+        yield 'on the URL' => [['p202_consent' => '0'], []];
+        yield 'a value that is not a yes' => [['p202_consent' => 'false'], []];
+        yield 'Global Privacy Control' => [[], ['HTTP_SEC_GPC' => '1']];
+        yield 'Global Privacy Control over a yes' => [['p202_consent' => '1'], ['HTTP_SEC_GPC' => '1']];
+    }
+
+    /**
+     * @dataProvider refusals
+     * @param array<string, string> $consent
+     * @param array<string, string> $headers
+     */
+    public function testAVisitorWhoRefusedIsLinkedToNoCustomer(array $consent, array $headers): void
+    {
+        $server = $_SERVER;
+        $_SERVER = $headers + $server;
+        try {
+            $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+            $db->expects(self::never())->method('prepare');
+            $db->expects(self::never())->method('query');
+            self::assertSame(
+                '',
+                p202MintPersonalizationCookieJs($db, 7, $consent + ['cust' => 'x', 'cust_sig' => self::sig('x')], 999)
+            );
+        } finally {
+            $_SERVER = $server;
+        }
+    }
+
     public function testRedeemRejectsMalformedTokensWithoutTouchingTheDatabase(): void
     {
         $write = new FakeMysqliConnection();
@@ -416,7 +447,7 @@ final class PersonalizationTest extends TestCase
         ]]);
         // The recommendation resolves via the account fallback.
         $read->whenQueryContainsReturnRows('FROM 202_conversion_logs cl', [
-            ['campaign_id' => 33, 'name' => 'Top Seller', 'url' => 'https://example.com/top'],
+            ['campaign_id' => 33, 'name' => 'Top Seller', 'url' => 'https://example.com/top', 'paid_rows' => 1],
         ]);
         // The fake statement cannot report affected_rows, so the atomic seal
         // takes the concurrent-LOSER branch — exactly the path under test.

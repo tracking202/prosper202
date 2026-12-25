@@ -24,6 +24,17 @@ type Opts struct {
 	Fields       []string // explicit column selection (in order)
 	Compact      bool     // JSON on one line, HTML characters unescaped (for agents)
 	ExactNumbers bool     // preserve the digits of JSON integers such as click IDs
+	NoAll        bool     // the command has no --all that reads every page, so none is offered
+	// Kinds are the columns whose name does not say what they count: a pivot's
+	// values, a forecast's bounds. The rest are read by KindOf.
+	Kinds map[string]Kind
+}
+
+func (o Opts) kindOf(field string) Kind {
+	if k, ok := o.Kinds[field]; ok {
+		return k
+	}
+	return KindOf(field)
 }
 
 // friendlyHeaders maps raw API field names to human-readable column headers.
@@ -50,6 +61,7 @@ var friendlyHeaders = map[string]string{
 	"total_refunds":        "Refunds",
 	"total_refund_amount":  "Refunded",
 	"refund_rate":          "Refund %",
+	"other_currencies":     "Other currencies",
 }
 
 // metricOrder is the fixed business sequence for metric columns so the row
@@ -112,7 +124,7 @@ func RenderWith(data []byte, opts Opts) error {
 		if items, ok := v["data"].([]interface{}); ok {
 			renderTable(items, opts)
 			if pg, ok := v["pagination"].(map[string]interface{}); ok {
-				renderPagination(pg, v["truncated"], len(items))
+				renderPagination(pg, v["truncated"], len(items), !opts.NoAll)
 			}
 		} else if inner, ok := v["data"].(map[string]interface{}); ok {
 			renderObject(inner)
@@ -176,8 +188,7 @@ func decodeOutput(data []byte, dst *interface{}, exactNumbers bool) error {
 func renderJSON(data []byte, compact, exactNumbers bool) {
 	if compact && !exactNumbers {
 		if out, ok := canonicalCompact(data); ok {
-			// A closed stdout (piping to `head`) is not actionable here.
-			_, _ = os.Stdout.Write(out)
+			writeJSON(out)
 			return
 		}
 	}
@@ -190,15 +201,28 @@ func renderJSON(data []byte, compact, exactNumbers bool) {
 		pretty, err := json.MarshalIndent(parsed, "", "  ")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error formatting JSON:", err)
-			// A closed stdout (piping to `head`) is not actionable here.
-			_, _ = os.Stdout.Write(data)
+			writeJSON(data)
 			return
 		}
-		fmt.Println(string(pretty))
+		writeJSON(append(pretty, '\n'))
 		return
 	}
+	writeJSON(append(bytes.Clone(data), '\n'))
+}
+
+// jsonFilter changes a JSON answer on its way out (SetJSONFilter).
+var jsonFilter func([]byte) []byte
+
+// SetJSONFilter has every JSON answer pass through fn before it is printed;
+// nil prints it as it is, the default.
+func SetJSONFilter(fn func([]byte) []byte) { jsonFilter = fn }
+
+func writeJSON(data []byte) {
+	if jsonFilter != nil {
+		data = jsonFilter(data)
+	}
+	// A closed stdout (piping to `head`) is not actionable here.
 	_, _ = os.Stdout.Write(data)
-	fmt.Println()
 }
 
 // renderCompactJSON prints parsed as one line. It decodes and sorts exactly
@@ -210,11 +234,10 @@ func renderCompactJSON(data []byte, parsed interface{}) {
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(parsed); err != nil {
 		fmt.Fprintln(os.Stderr, "Error formatting JSON:", err)
-		_, _ = os.Stdout.Write(data)
+		writeJSON(data)
 		return
 	}
-	// A closed stdout (piping to `head`) is not actionable here.
-	_, _ = os.Stdout.Write(buf.Bytes())
+	writeJSON(buf.Bytes())
 }
 
 // renderQuiet prints one id per row (no header) for scripting pipelines.
@@ -448,7 +471,7 @@ func renderTable(items []interface{}, opts Opts) {
 		width := len([]rune(headers[i]))
 		for _, item := range items {
 			obj, _ := item.(map[string]interface{})
-			cell := truncate(terminalCell(formatValue(obj[k])), opts.Wide)
+			cell := truncate(terminalCell(tableCell(obj[k], opts.kindOf(k))), opts.Wide)
 			if n := len([]rune(cell)); n > width {
 				width = n
 			}
@@ -464,12 +487,40 @@ func renderTable(items []interface{}, opts Opts) {
 		}
 		vals := make([]string, len(keys))
 		for i, k := range keys {
-			vals[i] = truncate(terminalCell(trimLongDecimal(formatValue(obj[k]))), opts.Wide)
+			vals[i] = truncate(terminalCell(tableCell(obj[k], opts.kindOf(k))), opts.Wide)
 		}
 		fmt.Fprintln(w, strings.Join(vals, "\t"))
 	}
 	// Flushing a table to a closed stdout is not actionable.
 	_ = w.Flush()
+}
+
+// tableCell is a value as its column shows it, but a list of amounts by
+// currency (a row's other_currencies) as "EUR 720.00; 4.00 not recorded",
+// which the column's width cut off as JSON before either was said.
+func tableCell(v interface{}, kind Kind) string {
+	if list, ok := v.([]interface{}); ok && len(list) > 0 {
+		parts := make([]string, 0, len(list))
+		for _, item := range list {
+			o, _ := item.(map[string]interface{})
+			code, named := o["currency"]
+			amount, ok := o["amount"]
+			if !ok {
+				amount, ok = o["attributed_revenue"]
+			}
+			if !named || !ok {
+				return trimLongDecimal(formatKind(v, kind))
+			}
+			shown := trimLongDecimal(formatKind(amount, KindMoney))
+			if code == nil || code == "" {
+				parts = append(parts, shown+" not recorded")
+			} else {
+				parts = append(parts, formatValue(code)+" "+shown)
+			}
+		}
+		return strings.Join(parts, "; ")
+	}
+	return trimLongDecimal(formatKind(v, kind))
 }
 
 // trimLongDecimal shortens noisy long-decimal numeric strings (e.g. the API's
@@ -494,6 +545,9 @@ func trimLongDecimal(s string) string {
 	return out
 }
 
+// TerminalText is terminalCell for a command that prints an answer's text itself.
+func TerminalText(s string) string { return terminalCell(s) }
+
 // terminalCell makes a value safe to print into a human terminal. Report and
 // click fields carry visitor-authored text (keywords, geo/device names), and
 // a hostile value can smuggle ANSI escape sequences (clear the screen, move
@@ -516,7 +570,7 @@ func terminalCell(s string) string {
 				b.WriteRune(' ')
 				lastSpace = true
 			}
-		case isInvisibleRune(r):
+		case IsInvisible(r):
 			// dropped outright
 		case r == ' ':
 			// Ordinary spaces collapse too. lastSpace was tracked here but
@@ -535,11 +589,11 @@ func terminalCell(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// isInvisibleRune reports the zero-width, bidirectional, and format
+// IsInvisible reports the zero-width, bidirectional, and format
 // characters that hide or reorder rendered text (the same ranges the server
 // strips at serialization; this guards output from servers that predate
 // that, and any field the server does not cover).
-func isInvisibleRune(r rune) bool {
+func IsInvisible(r rune) bool {
 	switch {
 	case r == 0x00AD, // soft hyphen
 		r >= 0x200B && r <= 0x200F, // zero-width space/joiners, LRM/RLM
@@ -587,13 +641,18 @@ func RenderExactObject(doc map[string]any, opts Opts) error {
 	case opts.NDJSON:
 		return json.NewEncoder(os.Stdout).Encode(inner)
 	case opts.JSON:
-		enc := json.NewEncoder(os.Stdout)
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
 		if opts.Compact {
 			enc.SetEscapeHTML(false)
 		} else {
 			enc.SetIndent("", "  ")
 		}
-		return enc.Encode(doc)
+		if err := enc.Encode(doc); err != nil {
+			return err
+		}
+		writeJSON(buf.Bytes())
+		return nil
 	case opts.CSV:
 		renderObjectCSV(inner)
 	default:
@@ -611,7 +670,7 @@ func renderObject(obj map[string]interface{}) {
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	for _, k := range keys {
-		fmt.Fprintf(w, "%s:\t%s\n", k, terminalCell(formatValue(obj[k])))
+		fmt.Fprintf(w, "%s:\t%s\n", k, terminalCell(formatKind(obj[k], KindOf(k))))
 	}
 	// Flushing a table to a closed stdout is not actionable.
 	_ = w.Flush()
@@ -621,8 +680,9 @@ func renderObject(obj map[string]interface{}) {
 // stderr, keeping stdout strictly data.
 // renderPagination prints a list page's pagination and, when rows remain after the page, a warning naming how to
 // read them. truncated is the answer's own `truncated` (every v3 answer to a request taking offset carries it), which
-// decides when it is a boolean; from a server before it, the total and the limit do. rows is the page's row count.
-func renderPagination(pg map[string]interface{}, truncated interface{}, rows int) {
+// decides when it is a boolean; from a server before it, the total and the limit do. rows is the page's row count;
+// all is whether the command has the --all that reads every page.
+func renderPagination(pg map[string]interface{}, truncated interface{}, rows int, all bool) {
 	parts := []string{}
 	if total, ok := pg["total"]; ok {
 		parts = append(parts, fmt.Sprintf("Total: %v", total))
@@ -642,8 +702,12 @@ func renderPagination(pg map[string]interface{}, truncated interface{}, rows int
 	offset, hasOffset := numericValue(pg["offset"])
 	if more, ok := truncated.(bool); ok {
 		if more {
-			fmt.Fprintf(os.Stderr, "Warning: more rows remain after rows %.0f-%.0f. Use --offset %.0f for the next page, or --all to fetch all.\n",
-				offset+1, offset+float64(rows), offset+float64(rows))
+			orAll := ""
+			if all {
+				orAll = ", or --all to fetch all"
+			}
+			fmt.Fprintf(os.Stderr, "Warning: more rows remain after rows %.0f-%.0f. Use --offset %.0f for the next page%s.\n",
+				offset+1, offset+float64(rows), offset+float64(rows), orAll)
 		}
 		return
 	}
@@ -661,7 +725,11 @@ func renderPagination(pg map[string]interface{}, truncated interface{}, rows int
 		shown = 0
 	}
 	if shown > 0 && shown < total {
-		fmt.Fprintf(os.Stderr, "Warning: Showing %.0f of %.0f results. Use --all to fetch all.\n", shown, total)
+		next := "Use --all to fetch all."
+		if !all {
+			next = fmt.Sprintf("Use --offset %.0f for the next page.", offset+shown)
+		}
+		fmt.Fprintf(os.Stderr, "Warning: Showing %.0f of %.0f results. %s\n", shown, total, next)
 	}
 }
 
@@ -800,7 +868,10 @@ func FormatNumber(v float64) string {
 	return trimLongDecimal(formatValue(v))
 }
 
-// formatValue renders a value for human display, rounding floats to 2 decimals.
+// TrimDecimal is a decimal the API sent as a string, as the table shows it.
+func TrimDecimal(s string) string { return trimLongDecimal(s) }
+
+// formatValue renders a value for human display, a float to 4 decimals at most.
 func formatValue(v interface{}) string {
 	return formatScalar(v, false)
 }
@@ -828,14 +899,10 @@ func formatScalar(v interface{}, exact bool) string {
 		if exact {
 			return strconv.FormatFloat(val, 'f', -1, 64)
 		}
-		// Cents as cents; a finer value keeps up to four decimals, as a long
-		// decimal string does (trimLongDecimal). The API sends money as numbers,
-		// and a $0.00125 or $0.015 CPC rounded to two decimals read as 0.00 or
-		// 0.01: a cost the table said was nothing, or a third less.
-		if s := strconv.FormatFloat(val, 'f', -1, 64); strings.IndexByte(s, '.') < len(s)-3 {
-			return trimLongDecimal(s)
-		}
-		return fmt.Sprintf("%.2f", val)
+		// A plain number here has no kind: 1.5 is not written 1.50, which reads as
+		// money (formatKind writes that), and a value below four decimals shows
+		// itself, not 0.
+		return trimLongDecimal(strconv.FormatFloat(val, 'f', -1, 64))
 	case bool:
 		if val {
 			return "true"

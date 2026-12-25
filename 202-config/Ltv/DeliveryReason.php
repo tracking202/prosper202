@@ -10,7 +10,8 @@ namespace Prosper202\Ltv;
  * the dispatcher wrote. A receiver's answer is any bytes, and one that
  * echoes what it was sent, or reports its own sign-in failing, can carry a
  * credential: the webhook's signing secret, an Authorization or Cookie
- * header, a bearer token. redact() takes those out before the answer is
+ * header, a bearer token; or the customer's email the event was about.
+ * redact() takes those out before the answer is
  * stored, and again where it is read, for rows stored before it did.
  */
 final class DeliveryReason
@@ -22,8 +23,8 @@ final class DeliveryReason
 
     /**
      * $text with the webhook's $secret (when it is known and long enough to
-     * be one) and every credential-shaped value taken out. Byte-safe: it
-     * matches ASCII only, so an answer that is not UTF-8 is left for the
+     * be one), every credential-shaped value and every email address taken
+     * out. Byte-safe: a run of non-ASCII bytes is taken whole or left, so an answer that is not UTF-8 is left for the
      * writer to scrub.
      */
     public static function redact(string $text, string $secret = ''): string
@@ -48,8 +49,16 @@ final class DeliveryReason
             $text
         ) ?? throw new \RuntimeException('The delivery answer could not be redacted.');
 
-        return preg_replace('/\b(Bearer|Basic)[ \t]+[A-Za-z0-9._~+\/=-]+/i', '$1 ' . self::REMOVED, $text)
+        $text = preg_replace('/\b(Bearer|Basic)[ \t]+[A-Za-z0-9._~+\/=-]+/i', '$1 ' . self::REMOVED, $text)
             ?? throw new \RuntimeException('The delivery answer could not be redacted.');
+
+        // user:password@host in a URL is not an address: whoever shows the URL cuts it to its host.
+        return preg_replace(
+            '~https?://[^\s/?#"\'<>]*+(*SKIP)(*FAIL)'
+                . '|(?<![A-Za-z0-9._+\x80-\xFF-])[A-Za-z0-9._+\x80-\xFF-]++(?:@|%40)[A-Za-z0-9\x80-\xFF-]++(?:\.[A-Za-z0-9\x80-\xFF-]++)++~i',
+            self::REMOVED,
+            $text
+        ) ?? throw new \RuntimeException('The delivery answer could not be redacted.');
     }
 
     /** What is stored in place of an answer that could not be redacted. */

@@ -604,7 +604,7 @@ final readonly class ClickPathReads
      * @param array<string, mixed> $row
      * @return Row
      */
-    private static function text(array $row): array
+    public static function text(array $row): array
     {
         $text = [];
         foreach ($row as $column => $value) {

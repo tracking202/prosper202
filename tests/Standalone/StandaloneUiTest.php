@@ -73,7 +73,7 @@ final class StandaloneUiTest extends TestCase
         self::assertStringNotContainsString('javascript:', $html);
         self::assertStringContainsString('&lt;b&gt;Loud&lt;/b&gt;', $html);
         self::assertSame(1, substr_count($html, '<img'), 'a thumbnail that is not a web address is dropped');
-        self::assertStringContainsString('https://my.tracking202.com/hosting', p202_standalone_partners(null), 'an unreadable feed falls back to the partners page');
+        self::assertStringContainsString('https://my.prosper202.com/hosting', p202_standalone_partners(null), 'an unreadable feed falls back to the partners page');
     }
 
     public function testTv202ReadsModulesAndDropsWhatIsNotAYouTubeEmbed(): void
@@ -199,5 +199,29 @@ HTML;
                 "header($arguments)"
             );
         }
+    }
+
+    /**
+     * my.prosper202.com sends the key back to the install its Referer names,
+     * and info_top()'s page policy sends none to another site.
+     */
+    public function testTheLinkThatFetchesAKeyTellsTheServiceWhichInstallAsked(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $links = [];
+        foreach (new \RecursiveIteratorIterator(\Tests\Support\SourceScan::tree($root)) as $file) {
+            $relative = substr($file->getPathname(), strlen($root) + 1);
+            if ($file->getExtension() !== 'php' || preg_match('#^(vendor|tests|\.git|\.claude)/#', $relative) === 1) {
+                continue;
+            }
+            preg_match_all('#<a\b[^>]*//my\.(?:prosper|tracking)202\.com/api/customers/login\?redirect=get-api[^>]*>#i', (string) file_get_contents($file->getPathname()), $found);
+            foreach ($found[0] as $tag) {
+                $links[$relative][] = $tag;
+                self::assertStringContainsString(' referrerpolicy="origin"', $tag, $relative);
+                self::assertStringNotContainsString('noreferrer', $tag, $relative);
+            }
+        }
+        self::assertArrayHasKey('202-config/get_apikey.php', $links);
+        self::assertArrayHasKey('api-key-required.php', $links);
     }
 }

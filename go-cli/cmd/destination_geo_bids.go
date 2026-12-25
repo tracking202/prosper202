@@ -131,7 +131,7 @@ func geoBidsError(c *api.Client, err error, id string) error {
 	if apiErr.Status == http.StatusNotFound && !c.SupportsCapability("features", "google_ads_geo_bids") && c.CapabilitiesError() == nil {
 		return withHint(err, "%s", geoBidsUpgradeHint)
 	}
-	switch apiErr.Status {
+	switch refusalStatus(apiErr) {
 	case http.StatusConflict:
 		details, _ := apiErr.Raw["details"].(map[string]interface{})
 		switch details["reason"] {
@@ -202,7 +202,7 @@ func geoBidsNote(data []byte) string {
 
 func init() {
 	addReportFilters(destinationGeoBidsCmd)
-	destinationGeoBidsCmd.Flags().String("campaign", "", "The Google Ads campaign ID (from `destination campaigns`)")
+	destinationGeoBidsCmd.Flags().String("campaign", "", "The Google Ads campaign ID (from `p202 destination campaigns`)")
 	destinationGeoBidsCmd.Flags().String("level", "country", "Which locations to judge: {values}")
 	enumFlag(destinationGeoBidsCmd, "level", newEnum(geoLevels, enumFoldCase()))
 	destinationGeoBidsCmd.Flags().String("metric", "cpa", "What to judge: {values}")

@@ -11,6 +11,7 @@ import (
 
 	"p202/internal/api"
 	"p202/internal/forecast"
+	"p202/internal/output"
 
 	"github.com/spf13/cobra"
 )
@@ -18,6 +19,8 @@ import (
 // forecastMetricEnum is what --metric takes: a timeseries metric column,
 // or one of forecastMetricAliases.
 var forecastMetricEnum = newEnum(metricColumns, enumAliases(forecastMetricAliases), enumFoldCase())
+
+var forecastQuantiles = []string{"p05", "p10", "p25", "p50", "p75", "p90", "p95"}
 
 // forecastSignedMetrics can legitimately go negative; all other metrics
 // are clamped at zero in the forecast output.
@@ -253,6 +256,17 @@ func runForecast(cmd *cobra.Command, args []string) error {
 			WithHint("Use a shorter --history (e.g. last90) or a coarser --interval (week or month).")
 	}
 
+	// Revenue in another currency than the account's is in no bucket's total_income, and a bucket that has some has no
+	// total_net, epc or roi: a profit forecast without it is the whole cost less part of the revenue.
+	others, err := forecastOtherCurrencies(data)
+	if err != nil {
+		return err
+	}
+	if others != nil && !allMetrics && forecastNeedsOneCurrency[metric] {
+		return validationError("%s can't be forecast: part of the revenue in --history %s is in another currency (%s) and nothing converts it, so what the traffic earned is not known", metric, history, others.said).
+			WithHint("Forecast --metric cost, clicks or conversions, which count every currency, or --metric revenue for %s alone. A filter (--aff-campaign-id, --ppc-account-id) or a --history with revenue in one currency has a profit to forecast.", others.account)
+	}
+
 	// Build forecast config. Metrics that cannot go negative (counts,
 	// amounts, rates) get zero-clipped bounds and quantiles.
 	cfg := forecast.Config{
@@ -298,11 +312,14 @@ func runForecast(cmd *cobra.Command, args []string) error {
 			return withHint(validationError("coherent forecast failed: %v", rcErr),
 				"One of the core metrics has too little history to compose from. Use a longer --history, or forecast the metric you need on its own with --metric (it falls back to a direct forecast automatically).")
 		}
+		if others != nil {
+			delete(results, forecast.MetricNet)
+		}
 		output, boErr := buildAllMetricsOutput(results, rejected, confidence)
 		if boErr != nil {
 			return boErr
 		}
-		return render(output)
+		return others.render(cmd, output, forecastAllMetricsCurrencyNote, nil)
 	}
 
 	series := parsed[metric]
@@ -340,7 +357,10 @@ func runForecast(cmd *cobra.Command, args []string) error {
 			if boErr != nil {
 				return boErr
 			}
-			return render(output)
+			if metric != forecast.MetricIncome {
+				others = nil
+			}
+			return others.render(cmd, output, forecastRevenueCurrencyNote, forecastBoundKinds(metric))
 		}
 		coherentFallback = "composition unavailable"
 		if rcErr != nil {
@@ -449,7 +469,83 @@ func runForecast(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return render(output)
+	if metric != forecast.MetricIncome {
+		others = nil
+	}
+	return others.render(cmd, output, forecastRevenueCurrencyNote, forecastBoundKinds(metric))
+}
+
+// forecastNeedsOneCurrency are the metrics worked out from the revenue as a whole.
+var forecastNeedsOneCurrency = map[string]bool{forecast.MetricNet: true, "epc": true, "roi": true}
+
+const (
+	forecastRevenueCurrencyNote    = "the forecast is of the revenue in %s alone. The history also holds %s, which nothing converts and the forecast leaves out."
+	forecastAllMetricsCurrencyNote = "total_income is the revenue in %s alone, and total_net is left out. The history also holds %s, which nothing converts, so its profit is not known."
+)
+
+// forecastOthers is the history's revenue in other currencies than the account's, as the answer lists it.
+type forecastOthers struct {
+	list    interface{}
+	account string
+	said    string // "USD 1800, 4 with no currency recorded"
+}
+
+// forecastOtherCurrencies reads it from a timeseries answer; nil where all of the revenue is in one currency.
+func forecastOtherCurrencies(data []byte) (*forecastOthers, error) {
+	var answer map[string]interface{}
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return nil, fmt.Errorf("invalid timeseries response: %w", err)
+	}
+	money, err := profileOtherMoney(answer)
+	if err != nil {
+		return nil, fmt.Errorf("reading the history's currencies: %w", err)
+	}
+	if len(money) == 0 {
+		return nil, nil
+	}
+	said := make([]string, 0, len(money))
+	for _, m := range money {
+		amount, _ := m.amount.Float64()
+		if m.currency == "" {
+			said = append(said, output.FormatNumber(amount)+" with no currency recorded")
+		} else {
+			said = append(said, m.currency+" "+output.FormatNumber(amount))
+		}
+	}
+	account, _ := answer[summaryCurrencyField].(string)
+	if account == "" {
+		account = "the account's currency"
+	}
+	return &forecastOthers{answer[summaryOtherCurrenciesField], account, strings.Join(said, ", ")}, nil
+}
+
+// render prints the forecast, with what it leaves out in its meta and in a note under a table.
+func (o *forecastOthers) render(cmd *cobra.Command, forecasted []byte, note string, kinds map[string]output.Kind) error {
+	if o == nil {
+		return renderWithKinds(forecasted, kinds)
+	}
+	var answer map[string]interface{}
+	if err := json.Unmarshal(forecasted, &answer); err != nil {
+		return fmt.Errorf("reading the forecast back: %w", err)
+	}
+	said := fmt.Sprintf(note, o.account, o.said)
+	if meta, ok := answer["meta"].(map[string]interface{}); ok {
+		meta[summaryOtherCurrenciesField], meta["currency_note"] = o.list, said
+	}
+	encoded, err := json.Marshal(answer)
+	if err != nil {
+		return fmt.Errorf("encoding the forecast: %w", err)
+	}
+	if err := renderWithKinds(encoded, kinds); err != nil {
+		return err
+	}
+	noteForPeople(cmd, "Note: "+said)
+	return nil
+}
+
+// forecastBoundKinds: the band and quantile columns are in the metric's unit.
+func forecastBoundKinds(metric string) map[string]output.Kind {
+	return inMetricUnit(metric, append([]string{"lower_bound", "upper_bound"}, forecastQuantiles...)...)
 }
 
 // collectForecastFilters gathers entity filter flags.
@@ -838,7 +934,7 @@ func buildForecastOutput(result *forecast.Result, metric string, opts forecastOu
 		// except the pair already shown as lower/upper. Users can trim
 		// columns with --fields.
 		if len(p.Quantiles) > 0 {
-			for _, q := range []string{"p05", "p10", "p25", "p50", "p75", "p90", "p95"} {
+			for _, q := range forecastQuantiles {
 				if q == lowerName || q == upperName {
 					continue
 				}
@@ -1191,12 +1287,16 @@ func init() {
 	forecastCmd.Flags().String("event-tag", "", "Filter forecast events by tag (comma-separated, e.g. us-holidays,promos)")
 
 	// Entity filters — same as report commands for consistency.
-	forecastCmd.Flags().String("aff_campaign_id", "", "Filter by campaign ID")
-	forecastCmd.Flags().String("ppc_account_id", "", "Filter by PPC account ID")
-	forecastCmd.Flags().String("aff_network_id", "", "Filter by category ID")
-	forecastCmd.Flags().String("ppc_network_id", "", "Filter by PPC network ID")
-	forecastCmd.Flags().String("landing_page_id", "", "Filter by landing page ID")
-	forecastCmd.Flags().String("country_id", "", "Filter by country ID")
+	for _, f := range [][2]string{
+		{"aff_campaign_id", "Filter by campaign ID"},
+		{"ppc_account_id", "Filter by traffic source account ID"},
+		{"aff_network_id", "Filter by category ID"},
+		{"ppc_network_id", "Filter by traffic source ID"},
+		{"landing_page_id", "Filter by landing page ID"},
+	} {
+		forecastCmd.Flags().String(f[0], "", withIDSource(f[0], f[1]))
+	}
+	forecastCmd.Flags().String("country_id", "", "Filter by country ID (the id of a `p202 report breakdown --breakdown country` row)")
 
 	rootCmd.AddCommand(forecastCmd)
 }

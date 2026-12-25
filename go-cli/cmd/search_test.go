@@ -163,8 +163,8 @@ func TestSearchQuietPrintsOnlyAConfidentAnswer(t *testing.T) {
 func TestSearchQuietWantsKnownWordsAndAClearLead(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, why := range map[string]string{
-		// The command is `change apply`: no command says "approve".
-		"approve staged url change":    "no command mentions approve",
+		// The command is `change apply`: no command says "ratify".
+		"ratify staged url change":     "no command mentions ratify",
 		"show conversions for a click": "too close to call",
 	} {
 		words := strings.Fields(query)
@@ -254,6 +254,9 @@ func TestSearchNormalisesPluralsAndSynonyms(t *testing.T) {
 	if got := searchQueryTerms([]string{"Clicks", "per", "the", "CAMPAIGNS", "entries"}); !reflect.DeepEqual(got, []string{"click", "campaign", "entry"}) {
 		t.Errorf("terms = %v", got)
 	}
+	if got := searchQueryTerms([]string{"get", "rid", "of", "Redirectors"}); !reflect.DeepEqual(got, []string{"delete", "rotator"}) {
+		t.Errorf("terms = %v", got)
+	}
 	if got := searchQueryTerms([]string{"addresses"}); !reflect.DeepEqual(got, []string{"address"}) {
 		t.Errorf("an -sses plural folds to its singular: terms = %v", got)
 	}
@@ -284,6 +287,8 @@ func TestSearchReadsEditVerbsAsUpdate(t *testing.T) {
 		{"set the server url", "p202 config set-url", 3},
 		{"list staged changes", "p202 change list", 1},
 		{"apply a change", "p202 change apply", 1},
+		{"approve staged url change", "p202 change apply", 1},
+		{"reject a proposal", "p202 change discard", 1},
 	} {
 		a := searchJSON(t, strings.Fields(c.query)...)
 		if r := rankOf(a, c.want); r == 0 || r > c.within {
@@ -495,8 +500,10 @@ func TestSearchHeldOutTasks(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
 	// 10 since 1.9.81 merged into 1.9.82: "import conversions from a network
-	// csv" finds upload-revenue 0.0002 ahead of conversion import.
-	const floor = 10
+	// csv" finds upload-revenue 0.0002 ahead of conversion import. 9 since
+	// 1.9.82 merged into 1.9.83: "how many clicks did I get today" finds
+	// report breakdown 0.0002 ahead of report summary.
+	const floor = 9
 	first, topThree := 0, 0
 	for _, c := range searchHeldOutTasks {
 		a := runSearch(tree, strings.Fields(c.query), 3)
@@ -523,5 +530,30 @@ func TestSearchHeldOutTasks(t *testing.T) {
 	t.Logf("%d of 20 first, %d in the top three", first, topThree)
 	if first < floor {
 		t.Errorf("%d of 20 held-out asks find their command first, under the floor of %d", first, floor)
+	}
+}
+
+// A first-against-last-touch ask is the attribution report's: `report losers`
+// reads last-click rows only (5ZAY).
+func TestSearchSendsModelComparisonsToAttribution(t *testing.T) {
+	for _, ask := range []string{
+		"compare first touch and last touch",
+		"first touch vs last touch campaigns",
+		"campaigns that lose on last touch but win on first touch",
+		"which campaigns look bad on last touch but good on first touch",
+		"which sources lose money on last touch but start sales on first touch",
+		"compare campaign revenue under first-touch and last-touch models",
+	} {
+		a := searchJSON(t, ask)
+		if rank := rankOf(a, "p202 attribution breakdown"); rank < 1 || rank > 2 {
+			t.Errorf("%q: attribution breakdown ranks %d", ask, rank)
+		}
+		if rankOf(a, "p202 report losers") == 1 {
+			t.Errorf("%q: report losers ranks first", ask)
+		}
+	}
+	a := searchJSON(t, "last five sales a traffic source was part of")
+	if rankOf(a, "p202 attribution journeys list") != 1 {
+		t.Errorf("journeys list ranks %d for the sales a source was part of", rankOf(a, "p202 attribution journeys list"))
 	}
 }

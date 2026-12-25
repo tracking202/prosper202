@@ -24,9 +24,11 @@ import (
 // /system/retention/delete-before):
 //
 //	p202 system info                       versions, PHP limits, clicks, database size, cron, DataEngine
+//	p202 system partitions                 the tables in one piece, and the SQL (system_partitions.go)
 //	p202 system login-log                  the sign-in attempts the page lists
 //	p202 system retention show|set|delete-before
 //	p202 system isp-lookup show|enable|disable
+//	p202 system host-survey show|share|decline   (system_host_survey.go)
 //	p202 system integrations               the IPN / postback URLs to paste into each network
 //	p202 system metrics                    GET /system/metrics (sync counters, queue, alerts)
 //
@@ -34,8 +36,8 @@ import (
 // permission (access_to_settings; access_to_api_integrations for the
 // integrations). None of the writes can be staged: the server refuses
 // staged=1 on them, and the commands refuse --staged before any request
-// (CLAUDE.md #14). AutoCron and "update available" are not here: the page
-// reaches a remote Prosper202 service for both.
+// (CLAUDE.md #14). AutoCron is system_autocron.go; "update available" is not
+// here: the page asks a remote Prosper202 service for it.
 
 const (
 	systemSettingsNeeds     = "Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks)"
@@ -103,8 +105,8 @@ func systemMalformed(what string, err error) error {
 
 var systemInfoCmd = &cobra.Command{
 	Use:   "info",
-	Short: "What Account › Settings shows: versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database",
-	Long: "The Prosper202 code and database versions (database_upgrade_needed for version changes or receipt repair), PHP\n" +
+	Short: "Versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database",
+	Long: "The Prosper202 code and database versions (database_upgrade_needed: open 202-config/upgrade.php), PHP\n" +
 		"and MySQL versions, memcache, the PHP limits uploads and long reports run under, clicks\n" +
 		"recorded to date, database size, when the cron job last ran, and the DataEngine's progress.\n" +
 		"Whether a newer release exists is not reported: the UI asks a remote service for that.\n\n" +
@@ -114,6 +116,8 @@ var systemInfoCmd = &cobra.Command{
 		"install's MaxMind account: whether the account ID and licence key are stored (never their\n" +
 		"values), how the last run ended (last_outcome, last_error) and when the next is due. The\n" +
 		"refresh is set up and run under Account › Settings › GeoIP database.\n\n" +
+		"table_partitions says whether the tables a new install partitions are partitioned here;\n" +
+		"`p202 system partitions` prints the SQL for those that are not.\n\n" +
 		systemSettingsNeeds + ", and system:read.",
 	Example: "  p202 system info\n  p202 system info --json",
 	Args:    cobra.NoArgs,
@@ -122,9 +126,38 @@ var systemInfoCmd = &cobra.Command{
 	},
 }
 
+var releaseVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+){2,3}(-[a-zA-Z0-9]+)?$`)
+
+var systemReleaseNotesCmd = &cobra.Command{
+	Use:   "release-notes",
+	Short: "What changed in the installed version, or since another",
+	Long: "The release notes this install ships: the installed version's, or with --since every version's\n" +
+		"after that one, newest first. installed_version_has_notes false: the file has none for the\n" +
+		"installed version, and latest_version_with_notes is the newest it has. Notes for a version\n" +
+		"newer than the installed one are not here.\n\n" +
+		systemSettingsNeeds + ", and system:read.",
+	Example: "  p202 system release-notes --json\n  p202 system release-notes --since 1.9.76",
+	Args:    cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		params := map[string]string{}
+		if cmd.Flags().Changed("since") {
+			since, err := cmd.Flags().GetString("since")
+			if err != nil {
+				return err
+			}
+			if !releaseVersion.MatchString(since) {
+				return validationError("--since must be a version, three or four numbers with dots and no v, got %q", since).
+					WithHint("Pass the version you had, as --since 1.9.76; `p202 system info` says which is installed now.")
+			}
+			params["since"] = since
+		}
+		return systemGet("system/release-notes", params)
+	},
+}
+
 var systemLoginLogCmd = &cobra.Command{
 	Use:   "login-log",
-	Short: "Sign-in attempts to this install, newest first: who, when, from which IP, and how each ended",
+	Short: "Sign-in attempts, newest first: who, when, from which IP, and how each ended",
 	Long: "The attempts Account › Settings lists (its last 50 by default; --limit up to 500). Each row\n" +
 		"is the user name typed, the time (login_time, unix seconds), the IP address and how it ended\n" +
 		"(status): passed, failed, or not_completed — the password was right but a database failure\n" +
@@ -173,7 +206,7 @@ func loginLogStatusError(err error, params map[string]string) error {
 
 var systemMetricsCmd = &cobra.Command{
 	Use:   "metrics",
-	Short: "Server metrics: sync counters, the sync job queue (queued, running, lag), recent spans and active alerts",
+	Short: "Sync counters, the sync job queue (queued, running, lag), recent spans and active alerts",
 	Long: "GET /system/metrics. alerts.active lists a failure spike or a queue lag past its threshold\n" +
 		"(P202_ALERT_FAILURE_SPIKE, P202_ALERT_QUEUE_LAG_SECONDS on the server).\n\n" +
 		"Needs an Admin or Super user key with system:read.",
@@ -186,7 +219,7 @@ var systemMetricsCmd = &cobra.Command{
 
 var systemIntegrationsCmd = &cobra.Command{
 	Use:   "integrations",
-	Short: "The URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart and Shopify for this install",
+	Short: "The URLs to paste into " + integrationNames + " for this install",
 	Long: "Each integration's notification URL (INS, IPN, ZPN, webhook) on this install's tracking base,\n" +
 		"and whether its secret is stored (secret_stored; set it with `p202 user prefs update <user_id>`). The\n" +
 		"secrets themselves are never shown. --json adds base_url; --wide shows the URLs in full.\n\n" +
@@ -225,21 +258,17 @@ var systemIntegrationsCmd = &cobra.Command{
 	},
 }
 
-// systemHeldIntegrations are the integrations that hold a notification
-// stated in another currency than the account counts in.
-var systemHeldIntegrations = []string{"paykickstart", "shopify", "zaxaa"}
-
 var systemIntegrationsRecordHeldCmd = &cobra.Command{
 	Use:   "record-held <integration>",
 	Short: "Record the notifications an integration holds because they stated another currency",
-	Long: "A PayKickstart, Shopify or Zaxaa notification that states another currency than the account\n" +
-		"counts in records nothing and is held (`p202 system integrations --json` counts them as\n" +
+	Long: "A notification that states another currency than the account counts in records nothing\n" +
+		"and, from an integration below, is held (`p202 system integrations --json` counts them as\n" +
 		"held_notifications). Once the account counts in that currency (`p202 user prefs update <user_id>\n" +
 		"--user-account-currency EUR`), this records the held ones: each goes through the checks a\n" +
 		"notification arriving now goes through, at most 200 a run. Run it again while `left` is above 0;\n" +
-		"run twice, each is recorded once. <integration> is paykickstart, shopify or zaxaa.\n\n" +
+		"run twice, each is recorded once. <integration> is one of " + strings.Join(systemHeldIntegrations, ", ") + ".\n\n" +
 		"Cannot be staged. " + systemIntegrationsNeeds + ", and system:write.",
-	Example: "  p202 system integrations record-held shopify\n  p202 system integrations record-held paykickstart --json",
+	Example: "  p202 system integrations record-held shopify\n  p202 system integrations record-held shopify --json",
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 1 {
 			return validationError("record-held takes one integration: %s", strings.Join(systemHeldIntegrations, ", ")).
@@ -550,7 +579,7 @@ func runSystemRetentionDeleteBefore(cmd *cobra.Command, _ []string) error {
 	data, err = c.PostUpdate("system/retention/delete-before", nil, map[string]interface{}{"before": date, "cutoff_time": cutoff})
 	if err != nil {
 		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == 409 {
+		if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "The time that day begins changed between the preview and the write (the account's time zone), so nothing was scheduled. Run the same command again: it previews again and asks again.")
 		}
 		return systemAdminError(err)
@@ -676,6 +705,7 @@ func init() {
 	systemIspLookupCmd.AddCommand(systemIspLookupShowCmd, systemIspLookupEnableCmd, systemIspLookupDisableCmd)
 	systemIntegrationsCmd.AddCommand(systemIntegrationsRecordHeldCmd)
 
-	systemCmd.AddCommand(systemInfoCmd, systemLoginLogCmd, systemMetricsCmd, systemIntegrationsCmd,
+	systemReleaseNotesCmd.Flags().String("since", "", "List every version after this one, as 1.9.76 (default: the installed version only)")
+	systemCmd.AddCommand(systemInfoCmd, systemReleaseNotesCmd, systemLoginLogCmd, systemMetricsCmd, systemIntegrationsCmd,
 		systemRetentionCmd, systemIspLookupCmd)
 }

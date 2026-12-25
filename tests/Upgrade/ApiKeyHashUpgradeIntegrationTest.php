@@ -211,7 +211,7 @@ final class ApiKeyHashUpgradeIntegrationTest extends TestCase
             self::assertSame(1, (int) ($conn->fetchOne($stmt)['n'] ?? 0), $ref);
         }
 
-        $users->deleteApiKey(self::USER, $key);
+        $users->deleteApiKey(self::USER, $key, self::USER);
         $this->assertRefused($key, $db, 'a revoked key is refused');
         self::assertSame([200, ['data' => ['revoked' => true]]], AiConnect::revoke($db, self::PLAIN));
         self::assertSame([], self::keyRows());
@@ -257,7 +257,8 @@ final class ApiKeyHashUpgradeIntegrationTest extends TestCase
     {
         self::q('ALTER TABLE 202_api_keys DROP INDEX `202_api_keys_key_hash`, DROP COLUMN key_hash,'
             . ' DROP COLUMN key_prefix, DROP COLUMN watcher_token, DROP COLUMN last_used_at,'
-            . ' DROP COLUMN last_used_api, DROP COLUMN last_used_client, DROP COLUMN ends_at');
+            . ' DROP COLUMN last_used_api, DROP COLUMN last_used_client, DROP COLUMN ends_at,'
+            . ' DROP COLUMN connect_install');
         self::q('DELETE FROM 202_version');
         self::row('202_version', ['version' => '1.9.79']);
     }

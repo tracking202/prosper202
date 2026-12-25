@@ -292,6 +292,7 @@ const LEGACY_SAMPLE = ['col-xs-12', 'col-xs-6', 'col-md-offset-4', 'panel', 'pan
   'glyphicon', 'label', 'pull-right', 'sr-only', 'input-group-addon', 'radio', 'checkbox'];
 
 const SETUP_PAGES = [
+  { path: '/tracking202/setup/campaign_template.php', menu: 'Start from a Template' },
   { path: '/tracking202/setup/ppc_accounts.php', menu: 'Traffic Sources' },
   { path: '/tracking202/setup/aff_networks.php', menu: 'Categories' },
   { path: '/tracking202/setup/aff_campaigns.php', menu: 'Campaigns' },
@@ -305,6 +306,7 @@ const SETUP_PAGES = [
   { path: '/tracking202/setup/get_postback.php', menu: 'Postback/Pixel' },
   { path: '/tracking202/setup/offline_conversions.php', menu: 'Offline Conversions' },
   { path: '/tracking202/setup/inbound_log.php', menu: 'Inbound Log' },
+  { path: '/tracking202/setup/outbound_log.php', menu: 'Outbound Log' },
 ];
 
 /**
@@ -351,11 +353,13 @@ const ACCOUNT_PAGES = [
   { name: 'Personal settings', path: '/202-account/account.php' },
   { name: 'Users', path: '/202-account/user-management.php' },
   { name: 'API integrations', path: '/202-account/api-integrations.php', banned: ['label-primary', 'label-important', 'glyphicon'] },
+  { name: 'Connections', path: '/202-account/integration.php' },
+  { name: 'One connection', path: '/202-account/integration.php?connection=postbacks' },
   { name: 'Settings', path: '/202-account/administration.php', banned: ['label-important', 'radio-inline', 'pull-right'] },
+  { name: 'Licence', path: '/202-account/licence.php' },
   { name: 'Help', path: '/202-account/help.php' },
   { name: 'Document', path: '/202-account/docs.php?doc=ui-standard' },
   { name: 'VIP Perks', path: '/202-account/vip-perks.php', banned: ['radio-inline'] },
-  { name: 'ClickServers', path: '/202-account/clickservers.php' },
   { name: 'Safe mode', path: '/202-account/disable-safe-mode.php', banned: ['big-alert'] },
   { name: 'API key required', path: '/202-account/api-key-required.php', banned: ['big-alert'] },
   { name: 'App key required', path: '/202-account/app-key-required.php', banned: ['big-alert'] },
@@ -363,6 +367,9 @@ const ACCOUNT_PAGES = [
   { name: 'Premium upgrade', path: '/202-account/auto-upgrade-premium.php' },
   { name: 'Attribution', path: '/202-account/attribution.php' },
   { name: 'What Prosper202 learned', path: '/202-account/learning.php' },
+  { name: 'Proposed changes', path: '/202-account/proposed-changes.php' },
+  { name: 'Referral tokens', path: '/202-account/referral.php' },
+  { name: 'Key activity', path: '/202-account/key-activity.php' },
 ];
 
 /** What every Account page was built on before U6: the classic grid and panels. */

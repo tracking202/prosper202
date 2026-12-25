@@ -98,6 +98,17 @@ type statusHint struct {
 	hint   string
 }
 
+// refusalStatus is the status a command picks its own hint by. It is 0 for a
+// 409 that put the write off before the command's own handler ran
+// (api.AgentLimitsBusy): any write can get that one, it says nothing about
+// what the command asked, and api.HintFor has its hint.
+func refusalStatus(apiErr *api.APIError) int {
+	if api.AgentLimitsBusy(apiErr) {
+		return 0
+	}
+	return apiErr.Status
+}
+
 // withStatusHint attaches the first hint whose status (and field) the API's
 // answer matches, so a hint says what is true of that answer: where the key
 // is only for a refused key, which command lists ids only for an unknown id.
@@ -108,7 +119,7 @@ func withStatusHint(err error, hints ...statusHint) error {
 		return err
 	}
 	for _, h := range hints {
-		if h.status != apiErr.Status {
+		if h.status != refusalStatus(apiErr) {
 			continue
 		}
 		if h.field != "" {
@@ -263,6 +274,9 @@ func errorEnvelope(err error) map[string]interface{} {
 	if activeCommandPath != "" {
 		env["command"] = activeCommandPath
 	}
+	if id := api.RequestID(); id != "" {
+		env["request_id"] = id
+	}
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) {
 		env["http_status"] = apiErr.Status
@@ -274,6 +288,14 @@ func errorEnvelope(err error) map[string]interface{} {
 		}
 		if len(apiErr.FieldErrors) > 0 {
 			env["field_errors"] = apiErr.FieldErrors
+		}
+	}
+	// What a connection approved again must be given; the hosted MCP server
+	// makes its reconnect link of these.
+	if refusal, ok := api.ScopeRefusalOf(err); ok && refusal.ConnectAccess != "" && refusal.KeySource != api.KeySourceAPIKey {
+		env["connect_access"] = refusal.ConnectAccess
+		if refusal.ConnectCustomerRecords {
+			env["connect_customer_records"] = true
 		}
 	}
 	return map[string]interface{}{"error": env}
@@ -354,6 +376,9 @@ func rawHintFor(err error) string {
 		return ""
 	}
 	if hint := api.HintFor(err); hint != "" {
+		if api.ErrorCategory(err) == "auth" && envKeyInUse() {
+			hint += " This run's key came from " + configpkg.APIKeyEnv + ", not the saved profile."
+		}
 		return siblingCommandHint(hint)
 	}
 	if hint := unknownInputHint(err); hint != "" {
@@ -363,6 +388,9 @@ func rawHintFor(err error) string {
 	// command's --help sends an agent the wrong way: name the setup.
 	if errors.Is(err, configpkg.ErrNoURL) {
 		return "Point the CLI at your install: `p202 config set-url https://tracker.example.com`, then `p202 config set-key <key>` with a REST API key (made on the UI's Personal Settings page). `p202 config test` checks both."
+	}
+	if errors.Is(err, configpkg.ErrKeyWithheld) {
+		return "Set " + configpkg.APIKeyEnv + " to a key for that address, unset " + configpkg.URLEnv + ", or save both as a profile (`p202 config add-profile <name> --url <address>`) and pass --profile."
 	}
 	if errors.Is(err, configpkg.ErrNoAPIKey) {
 		return "Set a REST API key: `p202 config set-key <key>` (made on the UI's Personal Settings page; omit <key> to be prompted without echo). `p202 config test` checks it."

@@ -259,9 +259,14 @@ func checkClickFilterAddress(address string) error {
 	return nil
 }
 
-// clickFilterPath validates --user-id, builds the client and answers the
-// account's /click-filter path: --user-id's, or the key's own user's.
+// clickFilterPath is accountPath for the account's /click-filter.
 func clickFilterPath(cmd *cobra.Command) (string, *api.Client, error) {
+	return accountPath(cmd, "click-filter")
+}
+
+// accountPath validates --user-id, builds the client and answers /users/{id}/
+// resource: --user-id's, or the key's own user's.
+func accountPath(cmd *cobra.Command, resource string) (string, *api.Client, error) {
 	userID := ""
 	if cmd.Flags().Changed("user_id") {
 		raw, _ := cmd.Flags().GetString("user_id")
@@ -282,7 +287,7 @@ func clickFilterPath(cmd *cobra.Command) (string, *api.Client, error) {
 		}
 		userID = fmt.Sprint(p.UserID)
 	}
-	return "users/" + url.PathEscape(userID) + "/click-filter", c, nil
+	return "users/" + url.PathEscape(userID) + "/" + resource, c, nil
 }
 
 // renderClickFilter shows the settings, then the list as a table; --json,
@@ -332,7 +337,7 @@ func init() {
 		clickFilterGetCmd, clickFilterSetCmd, clickFilterListCmd, clickFilterListAddCmd,
 		clickFilterListUpdateCmd, clickFilterListRemoveCmd, clickFilterTestCmd,
 	} {
-		c.Flags().String("user_id", "", "Account whose click filter this is (default: the API key's own user)")
+		c.Flags().String("user_id", "", "Account whose click filter this is (from `p202 user list`; default: the API key's own user)")
 	}
 	for _, f := range []struct{ name, desc string }{
 		{"sign_in_addresses", "1 filters clicks from an address a user of this install last signed in from, 0 counts them"},

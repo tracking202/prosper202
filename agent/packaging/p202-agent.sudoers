@@ -1,0 +1,3 @@
+# The one thing the agent may do as root: start the helper, with no argument.
+# The helper takes a job only as the control plane signed it.
+p202-agent ALL=(root) NOPASSWD: /usr/local/bin/p202-agent helper

@@ -245,7 +245,7 @@ function p202_setup_link_scheme_note(
  */
 function p202_setup_placeholders(string $targetId, string $remember): string
 {
-    $tokens = ['[[subid]]', '[[c1]]', '[[c2]]', '[[c3]]', '[[c4]]', '[[random]]', '[[referer]]', '[[gclid]]',
+    $tokens = ['[[subid]]', '[[t202ref]]', '[[c1]]', '[[c2]]', '[[c3]]', '[[c4]]', '[[random]]', '[[referer]]', '[[gclid]]',
         '[[gbraid]]', '[[wbraid]]', '[[ttclid]]', '[[msclkid]]', '[[fbclid]]', '[[oppref]]',
         '[[utm_source]]', '[[utm_medium]]', '[[utm_campaign]]', '[[utm_term]]', '[[utm_content]]',
         '[[payout]]', '[[cpc]]', '[[cpc2]]', '[[timestamp]]'];
@@ -384,7 +384,7 @@ function p202_setup_query_flashes(array $messages, array $query): string
 /** The Setup family's page script, loaded after p202-ui.js. */
 function p202_setup_script_tag(string $base): string
 {
-    return '<script src="' . p202_setup_e(rtrim($base, '/') . '/202-js/p202-setup.js?v=3') . '" defer></script>';
+    return '<script src="' . p202_setup_e(rtrim($base, '/') . '/202-js/p202-setup.js?v=5') . '" defer></script>';
 }
 
 /**

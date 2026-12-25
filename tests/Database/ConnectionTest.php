@@ -10,6 +10,7 @@ use mysqli_stmt;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Database\Exceptions\RetryTransactionException;
 use RuntimeException;
 
 /**
@@ -315,6 +316,7 @@ final class ConnectionTest extends TestCase
         $this->assertTrue(Connection::isRetryableLockError(
             new RuntimeException('MySQL execute failed: Lock wait timeout exceeded; try restarting transaction')
         ), 'words alone, where nothing carries an errno');
+        $this->assertTrue(Connection::isRetryableLockError(new RetryTransactionException('again')), 'for a caller that retries its own');
     }
 
     public function testARollbackThatFailsIsThrownAndKeepsTheHandleFromBeginningAgain(): void
@@ -525,6 +527,30 @@ final class ConnectionTest extends TestCase
         $name = self::savepointName($write);
         $this->assertSame(['BEGIN', "SAVEPOINT $name", "ROLLBACK TO SAVEPOINT $name", 'COMMIT'], $write->boundaries);
         $this->assertFalse($conn->isRollbackOnly());
+    }
+
+    public function testWhatASavepointUndoesIsNotDoneBeforeTheCommit(): void
+    {
+        foreach ([[], ['before']] as $before) {
+            $conn = new Connection($this->savepointFake());
+            $ran = [];
+            $last = static function (array $items) use (&$ran): void {
+                $ran = $items;
+            };
+            $conn->transaction(static function () use ($conn, $last, $before): void {
+                foreach ($before as $item) {
+                    $conn->beforeCommit('a', $item, $last);
+                }
+                try {
+                    $conn->withSavepoint(static function () use ($conn, $last): void {
+                        $conn->beforeCommit('a', 'undone', $last);
+                        throw new RuntimeException('boom');
+                    });
+                } catch (RuntimeException) {
+                }
+            });
+            $this->assertSame($before, $ran);
+        }
     }
 
     public function testNestedSavepointsAreNamedApart(): void

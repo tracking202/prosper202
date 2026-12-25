@@ -40,8 +40,12 @@ final class RouteInventory
         "\$path === '/apps/schema'" => ['GET /apps/schema'],
         "\$path === '/connect' && \$method === 'GET'" => ['GET /connect'],
         "\$path === '/connect/token' && \$method === 'POST'" => ['POST /connect/token'],
+        "\$path === '/connect/app' && \$method === 'GET'" => ['GET /connect/app'],
+        "\$path === '/connect/app/token' && \$method === 'POST'" => ['POST /connect/app/token'],
         "\$path === '/connect/revoke' && \$method === 'POST'" => ['POST /connect/revoke'],
+        "\$path === '/connect/licence-proof' && \$method === 'POST'" => ['POST /connect/licence-proof'],
         "str_starts_with(\$path, '/offline-conversions/')" => ['GET /offline-conversions/{}'],
+        "str_starts_with(\$path, '/referral/registry/')" => ['GET /referral/registry/{}', 'POST /referral/registry'],
     ];
 
     private const ROUTE_METHODS = ['get' => 'GET', 'post' => 'POST', 'put' => 'PUT', 'patch' => 'PATCH', 'delete' => 'DELETE'];
@@ -64,6 +68,19 @@ final class RouteInventory
                 throw new RuntimeException("index.php no longer routes $literal; update RouteInventory::PRE_ROUTER");
             }
             array_push($operations, ...$ops);
+        }
+
+        // The edge's own paths are arms of EdgeEndpoints::answer(), which
+        // index.php hands every request with an edge key.
+        if (!str_contains($source, 'EdgeEndpoints::claims($path')) {
+            throw new RuntimeException('index.php no longer asks EdgeEndpoints::claims(); update RouteInventory');
+        }
+        $edge = (string) file_get_contents(self::root() . '/api/v3/Edge/EdgeEndpoints.php');
+        if (preg_match_all("~\\['([A-Z]+)', '(/edge/[^']+)'\\]\\s*=>~", $edge, $arms, PREG_SET_ORDER) < 1) {
+            throw new RuntimeException('EdgeEndpoints answers no path RouteInventory can read');
+        }
+        foreach ($arms as [, $method, $path]) {
+            $operations[] = "$method $path";
         }
 
         // The whole file: the main router, the dry-run and staging routers

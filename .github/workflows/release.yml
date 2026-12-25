@@ -106,6 +106,12 @@ jobs:
           fi
           echo "path=${notes}" >> "$GITHUB_OUTPUT"
 
+      - name: Check that the addresses this version calls answer
+        # An install asks these for its licence, its updates and more; a
+        # release that names one that does not answer leaves it cut off.
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: ./scripts/check-service-addresses.sh
+
       - name: Build release artifact
         id: build
         run: |
@@ -113,11 +119,9 @@ jobs:
           version="$(php -r 'require "202-config/version.php"; echo PROSPER202_VERSION;')"
           zip_path="dist/prosper202-${version}.zip"
           upgrade_zip_path="dist/prosper202-${version}-upgrade.zip"
-          sha256="$(sha256sum "${zip_path}" | cut -d' ' -f1)"
           {
             echo "zip_path=${zip_path}"
             echo "upgrade_zip_path=${upgrade_zip_path}"
-            echo "sha256=${sha256}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Summarize release artifact
@@ -132,19 +136,32 @@ jobs:
               echo "| --- | --- |"
               echo "| Artifact | \`$(basename "${zip_path}")\` |"
               echo "| Size | $(du -h "${zip_path}" | cut -f1) |"
-              echo "| SHA256 | \`${{ steps.build.outputs.sha256 }}\` |"
               echo "| Upgrade zip | \`$(basename "${{ steps.build.outputs.upgrade_zip_path }}")\` |"
+              echo ""
+              echo '```'
+              cat dist/SHA256SUMS
+              echo '```'
+              echo ""
+              echo "CLI archives (\`checksums.txt\`):"
+              echo '```'
+              cat dist/checksums.txt
+              echo '```'
             else
               echo "> ❌ Build did not produce a zip. Review the job log above."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Keep the zips for the publish job
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Keep the artifacts for the publish job
+        # On a manual run from a branch too: they are the dry run's result.
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-zips
-          path: dist/prosper202-*.zip
+          path: |
+            dist/prosper202-*.zip
+            dist/prosper202-*.cdx.json
+            dist/SHA256SUMS
+            dist/p202_*
+            dist/checksums.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -159,6 +176,7 @@ jobs:
     environment: release
     permissions:
       contents: write   # create the Release and upload the zip assets
+      id-token: write   # the workflow's own identity, for the Sigstore signatures
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,6 +186,18 @@ jobs:
         with:
           name: release-zips
           path: dist
+
+      - name: Check what was fetched against its checksums
+        run: cd dist && sha256sum --check --strict SHA256SUMS
+
+      - name: Check the CLI archives against their checksums
+        run: |
+          cd dist
+          sha256sum --check --strict checksums.txt
+          if [ "$(wc -l < checksums.txt)" -ne 6 ] || [ "$(find . -name 'p202_*' | wc -l)" -ne 6 ]; then
+            echo "::error::expected six CLI archives, each in checksums.txt" >&2
+            exit 1
+          fi
 
       - name: Sign the release
         # Installs' 1-click upgraders refuse a zip without a valid signature by
@@ -182,14 +212,82 @@ jobs:
             "dist/prosper202-${version}.zip" \
             "dist/prosper202-${version}-upgrade.zip"
 
+      # After the step that holds the signing key, so this action's code never
+      # runs before it. Its commit carries the checksum of the cosign it installs.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign with Sigstore
+        # Keyless: Sigstore certifies that this workflow, on this tag, signed
+        # the file, and logs it publicly. Each signature is then checked with
+        # the command README.md gives operators ("Verify a download").
+        run: |
+          cd dist
+          for file in prosper202-*.zip prosper202-*.cdx.json SHA256SUMS checksums.txt; do
+            cosign sign-blob --yes --bundle "${file}.sigstore.json" "${file}"
+            cosign verify-blob "${file}" \
+              --bundle "${file}.sigstore.json" \
+              --certificate-identity "https://github.com/tracking202/prosper202/.github/workflows/release.yml@refs/tags/${GITHUB_REF_NAME}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          done
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           files: |
             dist/prosper202-*.zip
             dist/prosper202-*.zip.sig
+            dist/prosper202-*.cdx.json
+            dist/SHA256SUMS
+            dist/p202_*
+            dist/checksums.txt
+            dist/*.sigstore.json
           body_path: ${{ needs.release.outputs.notes_path }}
           fail_on_unmatched_files: true
+
+  # Update the Homebrew tap's p202 formula. Off until the repository variable
+  # P202_HOMEBREW_TAP names a tap (owner/homebrew-name) and the release
+  # environment holds P202_HOMEBREW_TAP_TOKEN, a token that may push to it
+  # (RELEASING.md, "Homebrew"). Prereleases do not move the formula.
+  homebrew:
+    if: vars.P202_HOMEBREW_TAP != '' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    needs: publish
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-zips
+          path: dist
+
+      - name: Checkout the tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.P202_HOMEBREW_TAP }}
+          token: ${{ secrets.P202_HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Write and push the formula
+        run: |
+          mkdir -p tap/Formula
+          python3 build/scripts/homebrew-formula.py "${GITHUB_REF_NAME#v}" dist/checksums.txt "${GITHUB_REPOSITORY}" > tap/Formula/p202.rb
+          cd tap
+          git add Formula/p202.rb
+          if git diff --cached --quiet; then
+            echo "The tap already has this formula."
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "p202 ${GITHUB_REF_NAME#v}"
+          git push
 
   # Publish the production container image (the Dockerfile's default `app`
   # stage) to GitHub Container Registry. This is what image-based deployments
@@ -215,6 +313,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write   # the workflow's own identity, for the image's Sigstore signature
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -261,6 +360,7 @@ jobs:
       # A workflow_dispatch run from a branch builds without pushing, so the
       # image build stays verifiable outside the release flow.
       - name: Build (and push on tags)
+        id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -268,3 +368,19 @@ jobs:
           push: ${{ startsWith(github.ref, 'refs/tags/v') }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+
+      - name: Install cosign
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # By digest: a tag can be moved between the push and the signature.
+      - name: Sign the image with Sigstore
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}
+        run: |
+          cosign sign --yes "${IMAGE}"
+          cosign verify "${IMAGE}" \
+            --certificate-identity "https://github.com/tracking202/prosper202/.github/workflows/release.yml@refs/tags/${GITHUB_REF_NAME}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com

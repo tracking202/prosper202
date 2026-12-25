@@ -84,12 +84,15 @@ final class ConversionTables
             self::offlineConversionNames(),
             self::legacyGoogleFeedFetches(),
             self::postbackAuth(),
+            self::savedPostbacks(),
+            self::refusedSales(),
             self::destinations(),
             self::googleAdsGeoReceipts(),
             self::destinationDeliveries(),
             self::adConnections(),
             self::inboundLog(),
             self::inboundLogPrune(),
+            self::postbackQueue(),
             self::heldPaymentNotifications(),
             self::shopifyPendingRefunds(),
             self::shopifyRefundTransactions(),
@@ -135,6 +138,8 @@ final class ConversionTables
                 `reversal_requested` decimal(11,5) DEFAULT NULL,
                 `ingested_at` int(10) unsigned DEFAULT NULL,
                 `maxx_paid_confirmed` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `confirmed_by` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `consent_state` varchar(8) DEFAULT NULL,
                 PRIMARY KEY (`conv_id`),
                 UNIQUE KEY `uniq_click_dedupe` (`click_id`,`dedupe_key`),
                 KEY `click_transaction` (`click_id`,`transaction_id`),
@@ -330,7 +335,9 @@ final class ConversionTables
                 PRIMARY KEY (`notification_id`),
                 UNIQUE KEY `conv_destination_kind` (`conv_id`,`pixel_id`,`destination`,`kind`,`generation`),
                 KEY `status_next` (`status`,`next_attempt_at`),
+                KEY `receiver_due` (`status`,`pixel_id`,`destination`,`next_attempt_at`),
                 KEY `user_id` (`user_id`),
+                KEY `user_status` (`user_id`,`status`,`notification_id`),
                 KEY `user_receipt` (`user_id`,`acknowledgement_sequence`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Traffic-source notifications queued with the conversions they announce'"
         );
@@ -550,6 +557,64 @@ final class ConversionTables
     }
 
     /**
+     * The postbacks an account saved, each with its own mode (Prosper202\
+     * Conversion\PostbackAuth\SavedPostbackStore), from 1.9.81. public_id is
+     * what its URL names it by (p202_postback). Its token and signing secret
+     * are in 202_integration_secrets, never here. mode_is_own: 1 when the
+     * mode was chosen for this postback, 0 when it was taken from the
+     * account's setting. token_required_from and switch_checked_at are
+     * 202_postback_auth's, for this postback. A deleted one keeps its row, so
+     * a request still naming it is refused as that.
+     */
+    public static function savedPostbacks(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::SAVED_POSTBACKS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::SAVED_POSTBACKS . "` (
+                `postback_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `public_id` varchar(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `name` varchar(100) NOT NULL,
+                `auth_mode` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'token',
+                `mode_is_own` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `token_required_from` int(10) unsigned DEFAULT NULL,
+                `switch_checked_at` int(10) unsigned DEFAULT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                `deleted_at` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`postback_id`),
+                UNIQUE KEY `public_id` (`public_id`),
+                KEY `user_live` (`user_id`,`deleted_at`,`postback_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Sales a pixel reported for a visitor who refused tracking, with no click
+     * of theirs named (Prosper202\Conversion\RefusedSales): how many and how
+     * much, by the account's day and the campaign the pixel names. A row holds
+     * nothing of one sale or visitor: no time, click, address or order number.
+     * aff_campaign_id 0: the pixel named no campaign. without_amount: those of
+     * `sales` whose pixel named no amount and no campaign to take one from.
+     */
+    public static function refusedSales(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REFUSED_SALES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REFUSED_SALES . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `sale_day` date NOT NULL,
+                `aff_campaign_id` mediumint(8) unsigned NOT NULL DEFAULT '0',
+                `currency` char(3) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `sales` int(10) unsigned NOT NULL DEFAULT '0',
+                `without_amount` int(10) unsigned NOT NULL DEFAULT '0',
+                `amount` decimal(18,5) NOT NULL DEFAULT '0.00000',
+                PRIMARY KEY (`user_id`,`sale_day`,`aff_campaign_id`,`currency`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
      * The ad platforms an account sends its conversions to (Prosper202\Destinations):
      * type, mapping settings (JSON) and credentials sealed by DestinationStore, never served.
      */
@@ -627,7 +692,10 @@ final class ConversionTables
                 PRIMARY KEY (`delivery_id`),
                 UNIQUE KEY `destination_conv_kind` (`destination_id`,`conv_id`,`kind`),
                 KEY `status_next` (`status`,`next_attempt_at`),
+                KEY `receiver_due` (`status`,`destination_id`,`next_attempt_at`),
                 KEY `user_destination` (`user_id`,`destination_id`,`delivery_id`),
+                KEY `user_log` (`user_id`,`delivery_id`),
+                KEY `user_status` (`user_id`,`status`,`delivery_id`),
                 KEY `user_destination_status` (`user_id`,`destination_id`,`kind`,`status`,`created_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Conversions queued for and sent to destinations'"
         );
@@ -717,6 +785,8 @@ final class ConversionTables
      * is 1 for an account's request that wrote a conversion or event,
      * InboundLog::BACKED_OUTCOMES); fields hold the request with every
      * secret and visitor value redacted. From 1.9.80, added by its rung.
+     * postback_id, from 1.9.81: the saved postback the URL named; NULL when it
+     * named none, and 0 when what it named is not the account's.
      */
     public static function inboundLog(): SchemaDefinition
     {
@@ -740,6 +810,7 @@ final class ConversionTables
                 `replayed_at` int(10) unsigned DEFAULT NULL,
                 `replay_done` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `match_method` varchar(16) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `postback_id` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`inbound_id`),
                 KEY `user_recent` (`user_id`,`inbound_id`),
                 KEY `user_kind_recent` (`user_id`,`accepted`,`inbound_id`)
@@ -758,6 +829,40 @@ final class ConversionTables
                 `removed_through` int(10) unsigned NOT NULL,
                 `capped_through` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`user_id`,`accepted`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The server postbacks answered and not recorded yet, and what became of
+     * them (Prosper202\Conversion\PostbackQueue). payload is what the writer
+     * is owed, a buyer's reference and the stored address with it: cleared when
+     * the conversion is on file, kept on a failed one so it can be tried again.
+     */
+    public static function postbackQueue(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::POSTBACK_QUEUE,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::POSTBACK_QUEUE . "` (
+                `receipt_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `click_id` bigint(20) unsigned NOT NULL,
+                `endpoint` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `status` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `attempts` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `next_attempt_at` int(10) unsigned NOT NULL,
+                `received_at` int(10) unsigned NOT NULL,
+                `finished_at` int(10) unsigned DEFAULT NULL,
+                `inbound_id` bigint(20) unsigned DEFAULT NULL,
+                `conversion_id` int(11) unsigned DEFAULT NULL,
+                `outcome` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `last_error` varchar(500) NOT NULL DEFAULT '',
+                `payload` mediumtext,
+                PRIMARY KEY (`receipt_id`),
+                KEY `due` (`status`,`next_attempt_at`),
+                KEY `click_order` (`click_id`,`status`,`receipt_id`),
+                KEY `account_status` (`user_id`,`status`,`receipt_id`),
+                KEY `finished` (`status`,`finished_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

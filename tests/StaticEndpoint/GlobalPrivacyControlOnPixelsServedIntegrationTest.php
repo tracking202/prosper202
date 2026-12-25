@@ -14,12 +14,13 @@ use Prosper202\Goals\MysqlGoalRepository;
 /**
  * The conversion pixels a visitor's browser loads (px.php, upx.php, gpx.php)
  * read Global Privacy Control as the visitor's refusal, as the click path
- * does: a conversion reported with `Sec-GPC: 1` is stored refused, refuses
- * its click, and so reaches no destination and no traffic source
- * (ConsentWithheld). Through the real files on the scratch database, served
+ * does: a conversion reported with `Sec-GPC: 1` on a click the pixel names is
+ * stored refused, refuses its click, and so reaches no destination and no
+ * traffic source (ConsentWithheld). Through the real files on the scratch database, served
  * by `php -S`, on clicks that never refused, so the request's own header is
  * the only refusal there is. A campaign with goals takes the event branch,
  * which reads the request on its own (WebEvents), and is held to it too.
+ * A click only a cookie names is not credited (RefusedSalesServedIntegrationTest).
  *
  * @group integration
  */
@@ -201,7 +202,6 @@ final class GlobalPrivacyControlOnPixelsServedIntegrationTest extends TestCase
         $gpc = ['Sec-GPC: 1'];
         $c = self::FIRST_CLICK;
         $acip = self::CAMPAIGN + 100000;
-        yield 'px with GPC' => [$c, "/tracking202/static/px.php?acip=$acip", ['Cookie: tracking202subid=' . $c, ...$gpc], true];
         yield 'px without' => [$c + 1, "/tracking202/static/px.php?acip=$acip", ['Cookie: tracking202subid=' . ($c + 1)], false];
         yield 'upx with GPC' => [$c + 2, '/tracking202/static/upx.php?subid=' . ($c + 2) . '&amount=3', $gpc, true];
         yield 'upx without' => [$c + 3, '/tracking202/static/upx.php?subid=' . ($c + 3) . '&amount=3', [], false];
@@ -237,8 +237,6 @@ final class GlobalPrivacyControlOnPixelsServedIntegrationTest extends TestCase
         yield 'gpx event with GPC' => [$c, '/tracking202/static/gpx.php?subid=' . $c . '&event=purchase&event_id=e' . $c, $gpc, true];
         yield 'gpx event without' => [$c + 1, '/tracking202/static/gpx.php?subid=' . ($c + 1) . '&event=purchase&event_id=e' . ($c + 1), [], false];
         yield 'upx event with GPC' => [$c + 2, '/tracking202/static/upx.php?subid=' . ($c + 2) . '&event=purchase&event_id=e' . ($c + 2), $gpc, true];
-        $acip = self::GOAL_CAMPAIGN + 100000;
-        yield 'px event with GPC' => [$c + 3, "/tracking202/static/px.php?acip=$acip&event=purchase&event_id=e" . ($c + 3), ['Cookie: tracking202subid=' . ($c + 3), ...$gpc], true];
     }
 
     /**

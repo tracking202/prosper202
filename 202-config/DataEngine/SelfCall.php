@@ -70,7 +70,7 @@ final class SelfCall
         }
         [$scheme, $name, $port] = $listener;
 
-        return $scheme . '://' . self::urlHost($name) . ':' . $port . TrackingBaseUrl::installPath($server, $installRoot);
+        return $scheme . '://' . self::urlHost($name) . ':' . $port . TrackingBaseUrl::listenerPath($server, $installRoot);
     }
 
     /**

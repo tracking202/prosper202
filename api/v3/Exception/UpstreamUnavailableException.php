@@ -35,18 +35,20 @@ final class UpstreamUnavailableException extends HttpException
         }
         $retryAfter = $e->reason === AdPlatformUnavailable::UNREACHABLE ? self::RETRY_AFTER : null;
 
-        return new self($e->getMessage(), $retryAfter, $details, $e);
+        return new self($e->getMessage(), $retryAfter, $details, $e, $e->nothingDone);
     }
 
     /**
      * @param int|null $retryAfter seconds, for a service that was not reached; null for an answer that cannot be used
      * @param array<string, mixed> $details added to the answer's body
+     * @param bool $nothingDone whether it is certain that nothing at the service was changed; false when that is not known
      */
     public function __construct(
         string $message,
         public readonly ?int $retryAfter,
         private readonly array $details = [],
         ?\Throwable $previous = null,
+        public readonly bool $nothingDone = false,
     ) {
         if ($retryAfter !== null && $retryAfter < 1) {
             throw new \LogicException('a service to try again says how long to wait');

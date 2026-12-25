@@ -36,12 +36,15 @@ final class PagePingIsNotACronRunTest extends TestCase
 {
     /** Every file that names 202_cronjob_logs (or its TableRegistry constant), and why. */
     private const NAMED_BY = [
+        '202-config/Audit/AuditTables.php' => 'lists it as a table whose writes the audit log leaves out',
         '202-cronjobs/index.php' => 'the one write: a scheduler\'s run, behind CronRun',
         '202-cronjobs/health.php' => 'reads row 1: the cron\'s health is a scheduler\'s',
         '202-account/administration.php' => 'reads row 1: the AutoCron switch\'s five-minute check'
             . ' and the "Cron job last ran" tile',
         'api/v3/Controllers/AdministrationController.php' => 'reads row 1: GET /system/info\'s cron_last_ran_at,'
             . ' the tile\'s twin',
+        'api/v3/Controllers/AutoCronController.php' => 'reads row 1: GET and PUT /system/autocron, the AutoCron switch\'s'
+            . ' five-minute check',
         'api/v3/Controllers/SystemController.php' => 'reads the rows: GET /system/cron\'s recent_logs,'
             . ' which `p202 system cron` reads',
         '202-config/functions-upgrade.php' => 'creates the table, and the frozen 1.9.5 rung reads it (CLAUDE.md #33)',
@@ -50,6 +53,8 @@ final class PagePingIsNotACronRunTest extends TestCase
         '202-config/Cron/CronRun.php' => 'names it in its docblock',
         '202-config/Notifications/OutboxBacklog.php' => 'reads row 1: queued traffic-source postbacks are reported unsent'
             . ' only when no scheduler has run since they were due',
+        '202-config/Setup/TrackingCheck/TrackingHealth.php' => 'reads row 1: whether tracking works includes a scheduler\'s last run',
+        '202-config/Install/InstallCheck.php' => 'reads row 1: `p202-install verify` asks whether a scheduler ran',
         '202-config/Cron/AutoCronSwitch.php' => 'names it in its docblock (Settings reads it)',
     ];
 

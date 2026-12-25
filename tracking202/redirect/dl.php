@@ -118,7 +118,7 @@ if ($usedCachedRedirect == true) {
 		$getUrl = $memcache->get(md5('url_' . $t202id . systemHash()));
 		if ($getUrl) {
 
-			$new_url = str_replace("[[subid]]", "p202", $getUrl);
+			$new_url = str_replace(["[[subid]]", "[[t202ref]]"], "p202", $getUrl);
 			// No click is recorded while MySQL is down: nothing to sign, so
 			// the install token expands empty (plan §5.1).
 			$new_url = str_ireplace('[[p202_install_token]]', '', $new_url);
@@ -135,6 +135,7 @@ if ($usedCachedRedirect == true) {
 
 			// Counted where an operator looks: the visitor goes on, the click is lost.
 			\Prosper202\Click\UnsavedClickRedirects::record(ROOT_PATH, 'dl.php');
+			p202ForgetClickCookiesIfRefused(0, 0, $_GET);
 			p202NoStore();
 			header('location: ' . $new_url);
 			die();
@@ -196,27 +197,27 @@ if ($memcacheWorking) {
 
 
 //set the timezone to the users timezone
-$mysql['user_id'] = $db->real_escape_string((string)($tracker_row['user_id'] ?? '0'));
+$mysql['user_id'] = (string)($tracker_row['user_id'] ?? '0');
 // A publisher link credits a publisher the account granted; any other id is ignored.
 $dlPublisher = p202ClickPublisher($db, (int) ($tracker_row['user_id'] ?? 0), $_GET);
 $mysql['publisher_user_id'] = (string) ($dlPublisher['user_id'] ?? 0);
 $mysql['publisher_tracker_id_public'] = $dlPublisher === null ? '0' : (string) $dlTrackerId;
 
 //now this sets timezone
-date_default_timezone_set($tracker_row['user_timezone']);
+date_default_timezone_set($tracker_row['user_timezone'] ?? 'UTC'); // a tracking check's test account has no user row
 
 //get mysql variables 
-$mysql['aff_campaign_id'] = $db->real_escape_string((string)($tracker_row['aff_campaign_id'] ?? '0'));
-$mysql['ppc_account_id'] = $db->real_escape_string((string)($tracker_row['ppc_account_id'] ?? '0'));
-$mysql['user_pref_dynamic_bid'] = $db->real_escape_string((string)($tracker_row['user_pref_dynamic_bid'] ?? '0'));
+$mysql['aff_campaign_id'] = (string)($tracker_row['aff_campaign_id'] ?? '0');
+$mysql['ppc_account_id'] = (string)($tracker_row['ppc_account_id'] ?? '0');
+$mysql['user_pref_dynamic_bid'] = (string)($tracker_row['user_pref_dynamic_bid'] ?? '0');
 // The bid the link names when the account takes dynamic bids, else the tracker's CPC.
 $bid = $mysql['user_pref_dynamic_bid'] == '1' ? DynamicBid::fromRequest($_GET['t202b'] ?? null) : null;
-$mysql['click_cpc'] = $bid ?? $db->real_escape_string((string)($tracker_row['click_cpc'] ?? ''));
+$mysql['click_cpc'] = $bid ?? (string)($tracker_row['click_cpc'] ?? '');
 
-$mysql['click_cpa'] = $db->real_escape_string((string)($tracker_row['click_cpa'] ?? ''));
-$mysql['click_payout'] = $db->real_escape_string((string)($tracker_row['aff_campaign_payout'] ?? ''));
+$mysql['click_cpa'] = (string)($tracker_row['click_cpa'] ?? '');
+$mysql['click_payout'] = (string)($tracker_row['aff_campaign_payout'] ?? '');
 $mysql['click_time'] = time();
-$mysql['text_ad_id'] = $db->real_escape_string((string)($tracker_row['text_ad_id'] ?? '0'));
+$mysql['text_ad_id'] = (string)($tracker_row['text_ad_id'] ?? '0');
 
 // The referring page's query: its q is a searched keyword (ClickRequest::keyword()), its url the referer.
 $referer_url_parsed = [];
@@ -231,7 +232,7 @@ if (!empty($_SERVER['HTTP_REFERER'])) {
 
 $keyword = ClickRequest::keyword($_GET, $referer_query, $tracker_row['user_keyword_searched_or_bidded'] ?? null);
 $keyword_id = $trackingRepo->findOrCreateKeyword($keyword);
-$mysql['keyword_id'] = $db->real_escape_string((string)$keyword_id);
+$mysql['keyword_id'] = (string)$keyword_id;
 
 $_lGET = array_change_key_case($_GET, CASE_LOWER); //make lowercase copy of get 
 $clickCustom = [];
@@ -244,7 +245,7 @@ for ($i = 1; $i <= 4; $i++) {
 	$custom_val = str_replace('%20', ' ', $custom_val);
     $clickCustom[$custom] = \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedValue($custom_val);
 	$custom_id = $trackingRepo->findOrCreateCustomVar($custom, $custom_val); //get the id
-	$mysql[$custom . '_id'] = $db->real_escape_string((string)$custom_id); //save it
+	$mysql[$custom . '_id'] = (string)$custom_id; //save it
 }
 
 // The ad platforms' click ids (ClickRecord::AD_CLICK_IDS). Raw: the
@@ -284,7 +285,7 @@ if (isset($utm_source) && $utm_source != '') {
 } else {
 	$utm_source_id = 0;
 }
-$mysql['utm_source_id'] = $db->real_escape_string((string)$utm_source_id);
+$mysql['utm_source_id'] = (string)$utm_source_id;
 
 //utm_medium
 $utm_medium = ClickRequest::text($_GET, 'utm_medium');
@@ -294,7 +295,7 @@ if (isset($utm_medium) && $utm_medium != '') {
 } else {
 	$utm_medium_id = 0;
 }
-$mysql['utm_medium_id'] = $db->real_escape_string((string)$utm_medium_id);
+$mysql['utm_medium_id'] = (string)$utm_medium_id;
 
 //utm_campaign
 $utm_campaign = ClickRequest::text($_GET, 'utm_campaign');
@@ -304,7 +305,7 @@ if (isset($utm_campaign) && $utm_campaign != '') {
 } else {
 	$utm_campaign_id = 0;
 }
-$mysql['utm_campaign_id'] = $db->real_escape_string((string)$utm_campaign_id);
+$mysql['utm_campaign_id'] = (string)$utm_campaign_id;
 
 //utm_term
 $utm_term = ClickRequest::text($_GET, 'utm_term');
@@ -314,7 +315,7 @@ if (isset($utm_term) && $utm_term != '') {
 } else {
 	$utm_term_id = 0;
 }
-$mysql['utm_term_id'] = $db->real_escape_string((string)$utm_term_id);
+$mysql['utm_term_id'] = (string)$utm_term_id;
 
 //utm_content
 $utm_content = ClickRequest::text($_GET, 'utm_content');
@@ -324,7 +325,7 @@ if (isset($utm_content) && $utm_content != '') {
 } else {
 	$utm_content_id = 0;
 }
-$mysql['utm_content_id'] = $db->real_escape_string((string)$utm_content_id);
+$mysql['utm_content_id'] = (string)$utm_content_id;
 
 
 // Initialize DeviceDetect if not already done
@@ -333,9 +334,9 @@ if (!isset($detect)) {
 }
 
 $device_id = PLATFORMS::get_device_info($db, $detect, ClickRequest::text($_GET, 'ua'));
-$mysql['platform_id'] = $db->real_escape_string((string)($device_id['platform'] ?? '0'));
-$mysql['browser_id'] = $db->real_escape_string((string)($device_id['browser'] ?? '0'));
-$mysql['device_id'] = $db->real_escape_string((string)($device_id['device'] ?? '0'));
+$mysql['platform_id'] = (string)($device_id['platform'] ?? '0');
+$mysql['browser_id'] = (string)($device_id['browser'] ?? '0');
+$mysql['device_id'] = (string)($device_id['device'] ?? '0');
 
 // Bots are redirected like anyone else; only the recorded flags differ.
 $clickIsBot = \Prosper202\Click\ClickBotDetector::isBot($detect->getUserAgent(), $device_id);
@@ -348,7 +349,7 @@ $mysql['click_out'] = 1;
 $ip = \Prosper202\Http\VisitorIp::fromServer($_SERVER);
 // Stored masked under the owner's privacy setting (p202StoredVisitorIp).
 $ip_id = $locationRepo->findOrCreateIp(p202StoredVisitorIp());
-$mysql['ip_id'] = $db->real_escape_string((string)$ip_id);
+$mysql['ip_id'] = (string)$ip_id;
 
 //before we finish filter this click
 $ip_address = $ip;
@@ -404,7 +405,26 @@ $redirect_site_url = rotateTrackerUrl($db, $tracker_row);
 $earlyGeoData = preg_match('/\[\[(country|country_code|region|city)\]\]/i', (string) $redirect_site_url)
     ? getGeoData($ip_address)
     : null;
-$redirect_site_url = replaceClickPlaceholders($redirect_site_url, (string) $click_id, [
+// The referral token, committed to the values the click is recorded with.
+$dlReferral = \Prosper202\Referral\LinkTokens::forNewClick(
+    $conn,
+    (string) $redirect_site_url,
+    (int) $tracker_row['user_id'],
+    (int) $click_id,
+    static fn (): \Prosper202\Referral\ClickCommitment => \Prosper202\Referral\ClickCommitment::click(
+        (int) $click_id,
+        (int) $tracker_row['user_id'],
+        (int) $mysql['click_time'],
+        (int) $mysql['aff_campaign_id'],
+        (int) $mysql['ppc_account_id'],
+        0,
+        number_format((float) $mysql['click_cpc'], 5, '.', ''),
+        number_format((float) $mysql['click_payout'], 5, '.', ''),
+        $clickIsBot,
+        $mysql['click_filtered'] === '1'
+    )
+);
+$redirect_site_url = replaceClickPlaceholders($dlReferral['url'], (string) $click_id, [
     'keyword' => \Prosper202\Repository\Mysql\MysqlTrackingRepository::storedKeyword($keyword),
     't202pubid' => $dlPublisher['public_id'] ?? $tracker_row['user_public_publisher_id'] ?? '',
     'c1' => $clickCustom['c1'],
@@ -446,7 +466,7 @@ $clickIdentity = p202ClickIdentity(
 );
 
 // Helper: compute remaining click data and record
-$computeAndRecordClick = function () use ($db, &$mysql, $custom_var_ids, $trackingRepo, $locationRepo, $tracker_row, $referer_query, $redirect_site_url, $click_id, $clickRepo, $cloaking_on, $cloaking_site_url, $ip_address, $clickIdentity, $earlyGeoData): void {
+$computeAndRecordClick = function () use ($db, &$mysql, $custom_var_ids, $trackingRepo, $locationRepo, $tracker_row, $referer_query, $redirect_site_url, $click_id, $clickRepo, $cloaking_on, $cloaking_site_url, $ip_address, $clickIdentity, $earlyGeoData, $conn, $dlReferral, $detect, $device_id): void {
 	// GEO lookup (deferred here so MaxMind reads stay off the redirect hot path)
     $GeoData = $earlyGeoData ?? getGeoData($ip_address);
 	$country_id = $locationRepo->findOrCreateCountry($GeoData['country'] ?? '', $GeoData['country_code'] ?? '');
@@ -516,13 +536,15 @@ $computeAndRecordClick = function () use ($db, &$mysql, $custom_var_ids, $tracki
         $mysql,
         $click_id,
         $clickIdentity,
-        \Prosper202\Click\RequestHeaderFlags::forRequest(\Prosper202\Click\RequestHeaderFlags::ENTRY_DIRECT_LINK)
+        \Prosper202\Click\RequestHeaderFlags::forRequest(\Prosper202\Click\RequestHeaderFlags::ENTRY_DIRECT_LINK),
+        \Prosper202\Click\ClickAgent::forRequest($db, $detect->getUserAgent(), $device_id)
     );
     try {
         p202WithHeldCacheWrites(static fn () => $clickRepo->recordClick($dlClick));
     } catch (\Throwable $dlWriteError) {
         record_mysql_error($db, 'recording click ' . $click_id, $dlWriteError->getMessage());
     }
+    \Prosper202\Referral\LinkTokens::store($conn, (int) $tracker_row['user_id'], (int) $click_id, $dlReferral['made']);
 };
 
 $urlvars = getPrePopVars($_GET);
@@ -560,19 +582,6 @@ if (function_exists('fastcgi_finish_request')) {
 if ($cloaking_on !== true) {
 	$computeAndRecordClick();
 }
-
-
-//update the click summary table
-
-$now = time();
-
-$today_day = date('j', time());
-$today_month = date('n', time());
-$today_year = date('Y', time());
-
-//the click_time is recorded in the middle of the day
-$click_time = mktime(12, 0, 0, (int)$today_month, (int)$today_day, (int)$today_year);
-$mysql['click_time'] = $db->real_escape_string((string)$click_time);
 
 
 //set dirty hour

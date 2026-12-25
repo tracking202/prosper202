@@ -51,15 +51,22 @@ final class ClickRetentionIntegrationTest extends TestCase
         '202_identity_observations' => "signal_type = 'cookie', signal_hash = SHA2('{id}', 256), observed_at = {t}",
         '202_clicks_visitor' => 'user_id = {u}, visitor_key = {id}, click_time = {t}',
         '202_clicks_filter_reason' => "filter_reason = 'repeat_visit'",
+        '202_repeat_visit_outcomes' => 'user_id = {u}, click_time = {t}, counted_click_id = {id}, is_repeat = 1',
+        '202_repeat_visit_superseded' => 'conv_id = {id}, user_id = {u}',
         '202_purlink_exit_order' => 'user_id = {u}, landing_page_id = 1, sequence = 1, campaign_id = 1, expires_at = {t}',
         '202_purlink_pixel_fires' => 'conv_id = {id}, user_id = {u}, expires_at = {t}',
         '202_clicks_publisher' => 'publisher_user_id = {u}',
         '202_clicks_ad_ids' => "id_hash = UNHEX(LEFT(SHA2('g{id}', 256), 16))",
         '202_click_consent_refusals' => 'refused_at = {t}',
+        '202_click_consent_states' => "state = 'granted', answered_at = {t}",
         '202_consent_records' => "user_id = {u}, landing_page_id = 1, choice = 'granted', source = 'banner', created_at = {t}",
         '202_click_openai_refs' => "obref = 'o{id}', recorded_at = {t}",
         '202_click_request_flags' => 'entry = 1, recorded_at = {t}',
+        '202_click_agents' => 'agent_id = 10, proof = 1',
         '202_click_latest_visits' => 'click_time = {t}',
+        '202_edge_clicks' => "kind = 0, fingerprint = REPEAT('f', 32), click_time = {t}, stored_at = {t}",
+        '202_ledger_records' => "user_id = {u}, nonce = UNHEX(LEFT(SHA2('n{id}', 256), 32)), record = '{}',"
+            . " commitment = UNHEX(SHA2('c{id}', 256)), recorded_at = {t}",
     ];
 
     /** Rows in tables ClickRetention keeps, naming a click it deletes. */
@@ -261,6 +268,24 @@ final class ClickRetentionIntegrationTest extends TestCase
         self::assertEveryTableHolds($kept, 'after a second run');
     }
 
+    /** A click deleted by name leaves its edge receipt (ClickDeletion), until the cutoff says the same. */
+    public function testTheAutomaticDeletionDropsTheReceiptsOfClicksDeletedByName(): void
+    {
+        $cutoff = ClickRetention::cutoff(self::DAYS, self::NOW);
+        self::click(50, $cutoff + 60);
+        self::q('UPDATE 202_edge_clicks SET click_time = ' . ($cutoff - 60) . ' WHERE click_id = 50');
+        foreach ([1, 2, 3, 4, 5] as $id) {
+            self::q("INSERT INTO 202_edge_clicks SET click_id = $id, kind = 0, fingerprint = REPEAT('f', 32), click_time = "
+                . ($cutoff - $id) . ', stored_at = 1');
+        }
+        self::q("INSERT INTO 202_edge_clicks SET click_id = 6, kind = 0, fingerprint = REPEAT('f', 32), click_time = $cutoff, stored_at = 1");
+        self::q('UPDATE 202_users_pref SET user_auto_database_optimization_days = ' . self::DAYS . ' WHERE user_id = 1');
+
+        self::assertSame(0, $this->retention(2)->runAutomatic(PHP_INT_MAX)['clicks']);
+        self::assertSame([6, 50], self::ids('202_edge_clicks'), 'those of a click still here, and from the cutoff on, stay');
+        self::assertSame($cutoff, (int) self::$db->query('SELECT clicks_deleted_before FROM 202_edge_state')->fetch_row()[0]);
+    }
+
     public function testABacklogDrainsAcrossRunsWithEveryTableConsistentInBetween(): void
     {
         $cutoff = ClickRetention::cutoff(self::DAYS, self::NOW);
@@ -456,9 +481,9 @@ final class ClickRetentionIntegrationTest extends TestCase
         $cutoff = ClickRetention::cutoff(self::DAYS, self::NOW);
         self::click(1, $cutoff - 10);
         self::q('UPDATE 202_users_pref SET user_auto_database_optimization_days = ' . self::DAYS . ' WHERE user_id = 1');
-        // The next-to-last table the batch deletes from is missing: what the
+        // One of the last tables the batch deletes from is missing: what the
         // batch deleted before it must come back.
-        $missing = ClickRetention::TABLES[count(ClickRetention::TABLES) - 2];
+        $missing = ClickRetention::TABLES[count(ClickRetention::TABLES) - 3];
         self::assertSame('202_click_latest_visits', $missing);
         self::q("RENAME TABLE $missing TO p202_retention_hidden");
         try {
@@ -472,6 +497,6 @@ final class ClickRetentionIntegrationTest extends TestCase
         } finally {
             self::q("RENAME TABLE p202_retention_hidden TO $missing");
         }
-        self::assertEveryTableHolds([1], 'after a batch that failed on its next-to-last table');
+        self::assertEveryTableHolds([1], 'after a batch that failed on one of its last tables');
     }
 }

@@ -117,7 +117,7 @@ var reportHourByDayCmd = &cobra.Command{
 			return printHourByDayPaste(cmd.OutOrStdout(), answer, paste)
 		}
 		if wideOutput || strings.TrimSpace(fieldsFlag) != "" || csvOutput {
-			if err := render(data); err != nil {
+			if err := renderWithKinds(data, inMetricUnit(answer.Metric, "estimate", "estimate_low", "estimate_high", "raw")); err != nil {
 				return err
 			}
 		} else {
@@ -130,6 +130,7 @@ var reportHourByDayCmd = &cobra.Command{
 			if err := output.RenderWith(grid, opts); err != nil {
 				return err
 			}
+			noteTableMoney(cmd, data, grid)
 		}
 		noteForPeople(cmd, hourByDayNote(answer))
 		return nil

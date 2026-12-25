@@ -6,6 +6,7 @@ import (
 	"p202/internal/api"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -18,7 +19,7 @@ var clickCmd = &cobra.Command{
 
 var clickListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List tracked clicks with optional filters by campaign, time range, or bot status",
+	Short: "List tracked clicks, filtered by campaign, time range or bot status",
 	Long: "Lists clicks newest first, with what the Visitors page shows for each: campaign,\n" +
 		"traffic source, keyword, IP, location, device, referrer and landing URLs, and the\n" +
 		"ad platforms' click ids it arrived with (gclid, gbraid, wbraid, ttclid, msclkid,\n" +
@@ -144,12 +145,14 @@ var clickConversionsCmd = &cobra.Command{
 deleted and reversals alike — with its amount, what produced it (source), what
 that is (a goal and version, an upload, the conversion a reversal nets, the API
 key that wrote it), how its click was found (matched_by: click_id, ad_click_id,
-cookie, visitor_id, same_ip or unknown), its transaction id, and whether it counts
-toward the click's value, with the reason when it does not.
+cookie, visitor_id, visitor_cookie, same_ip or unknown), its transaction id, and
+whether it counts toward the click's value, with the reason when it does not.
 
 The table shows one line per conversion and ends with the click's value; --json
 and --ndjson return the API's rows unchanged, and --json adds the "click"
-summary (value, payout mode, whether the rows add up to what the reports show).`,
+summary (value, payout mode, whether the rows add up to what the reports show).
+A show=real report counts a repeat visit's outcomes on the visitor's real click:
+outcomes_moved_to and each row's moved_to_click_id name it.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if !positiveIDPattern.MatchString(args[0]) {
@@ -172,15 +175,17 @@ summary (value, payout mode, whether the rows add up to what the reports show).`
 type clickBreakdown struct {
 	Data  []map[string]interface{} `json:"data"`
 	Click struct {
-		ClickID      json.Number  `json:"click_id"`
-		PayoutMode   string       `json:"payout_mode"`
-		Lead         bool         `json:"lead"`
-		ClickPayout  json.Number  `json:"click_payout"` // a number; older servers sent a numeric string, which json.Number also reads
-		LedgerState  string       `json:"ledger_state"`
-		LedgerValue  *json.Number `json:"ledger_value"`
-		MatchesClick bool         `json:"matches_click"`
-		Rows         json.Number  `json:"rows"`
-		CountedRows  json.Number  `json:"counted_rows"`
+		ClickID      json.Number   `json:"click_id"`
+		PayoutMode   string        `json:"payout_mode"`
+		Lead         bool          `json:"lead"`
+		ClickPayout  json.Number   `json:"click_payout"` // a number; older servers sent a numeric string, which json.Number also reads
+		LedgerState  string        `json:"ledger_state"`
+		LedgerValue  *json.Number  `json:"ledger_value"`
+		MatchesClick bool          `json:"matches_click"`
+		Rows         json.Number   `json:"rows"`
+		CountedRows  json.Number   `json:"counted_rows"`
+		MovedTo      *json.Number  `json:"outcomes_moved_to"`   // absent before 1.9.82
+		MovedFrom    []json.Number `json:"outcomes_moved_from"` // absent before 1.9.82
 	} `json:"click"`
 }
 
@@ -248,6 +253,16 @@ func renderClickConversions(data []byte) error {
 			ledger = b.Click.LedgerValue.String()
 		}
 		fmt.Printf("Warning: the counted conversions add up to %s, which is not the click's %s. The next conversion on this click recomputes it.\n", ledger, value)
+	}
+	if b.Click.MovedTo != nil {
+		fmt.Printf("It is a repeat visit: --show real reports count its outcomes on the visitor's real click, %s.\n", b.Click.MovedTo)
+	}
+	if len(b.Click.MovedFrom) > 0 {
+		from := make([]string, len(b.Click.MovedFrom))
+		for i, id := range b.Click.MovedFrom {
+			from[i] = id.String()
+		}
+		fmt.Printf("--show real reports also count on it the outcomes of its visitor's repeat visits: %s.\n", strings.Join(from, ", "))
 	}
 	return nil
 }

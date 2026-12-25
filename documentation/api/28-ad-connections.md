@@ -82,7 +82,7 @@ records the try (`last_error`, `checked_at`) and leaves `status` as it was
 `status` `key_refused`.
 
 A **setup** answers by this rule. A step *did something* when it came out
-`created`, `found` or `given`, or when event settings were made or found
+`created`, `found`, `given` or `changed`, or when event settings were made or found
 though the step failed. `kept` (what an earlier run made) is not this run
 doing something.
 
@@ -99,7 +99,9 @@ something. A real test event that OpenAI refuses (a 400 about the event, a
 refused Conversions API key) is OpenAI's verdict, a `200` with `sent` false.
 `p202 ad-connection` and `p202 destination test --real` exit 4 (server) or 7
 (rate limited) for the 5xx and 429 answers, with a hint to wait and run the
-command again, and 1 with the key hint for a refused key.
+command again, and 1 with the key hint for a refused key. After a `503` to
+`--real` the event may still have reached OpenAI, so that hint says to look in
+Ads Manager before sending another.
 
 ### A real test event, and checking it again
 
@@ -143,7 +145,7 @@ Four steps run in order, each answered in `steps` with an `outcome` and a
 | ---- | ---- | -------- |
 | `pixel` | Finds the account's web pixel, or makes one named Prosper202; with several, asks which (`pixel_source_id`) | `created`, `found`, `given`, `kept`, `needs_input`, `failed` |
 | `conversions_key` | Makes a Conversions API key and stores it encrypted | `created`, `given`, `kept`, `needs_input`, `failed` |
-| `destination` | Makes the `openai_ads` destination with the pixel and key (scope `oppref`, the first event type) | `created`, `kept`, `needs_input`, `unavailable`, `failed` |
+| `destination` | Makes the `openai_ads` destination with the pixel and key (scope `oppref`, the first event type), or moves the one it made to a pixel given since | `created`, `changed`, `kept`, `needs_input`, `unavailable`, `failed` |
 | `event_settings` | Finds or makes one event setting per event type on the pixel's source, 30-day click window | `created`, `found`, `needs_input`, `failed` |
 
 `skip` leaves steps out (`["destination"]`). What a step made is kept, so
@@ -154,7 +156,23 @@ account that already sends to the pixel (one made by hand, or by a connection
 since deleted) is used instead of a second one: the step is `kept`, and its
 Conversions API key is replaced with this connection's. One that is switched
 off is left as it is and the step is `needs_input`: switch it on or delete
-it, then run setup again. Every create carries an `Idempotency-Key` built
+it, then run setup again.
+
+A run given another pixel (`pixel_id`, or `pixel_source_id`) moves the
+destination setup made before to it: the pixel and the Conversions API key
+(the one given in the run, else this connection's) change in one write, the
+rest of the destination stays as it is, and the step is `changed`.
+Conversions still waiting to be sent go to the new pixel, and `detail` says
+how many; those sent before are not sent again. When another enabled
+destination already sends to that pixel, that one is used and the first is
+left sending where it did, which `detail` says. A run given no pixel never
+moves a destination: one you pointed at another pixel yourself stays there,
+and `detail` names both pixels. A new `conversions_api_key` or pixel reaches a
+destination limited to a campaign deleted since. If the destination cannot be
+changed, the step is `failed`, it keeps the pixel and key it had, and `detail`
+says what to mend.
+
+Every create carries an `Idempotency-Key` built
 from this install, the connection, the ad account and what is made, but
 OpenAI documents that header for campaigns, ad groups and ads, not for
 pixels, Conversions API keys or event settings, so do not rely on it there.

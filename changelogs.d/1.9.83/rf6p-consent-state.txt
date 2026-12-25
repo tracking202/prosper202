@@ -1,0 +1,2 @@
+-- New: Each click keeps what its visitor answered about consent (202_click_consent_states: granted, or pending when asked first and unanswered), and each conversion carries it as consent_state (granted, pending, refused or implied; null before 1.9.83) in GET /conversions and the conversion log. Sends still ask for a refusal each time.
+app: New: Each conversion now shows the consent its visitor had given

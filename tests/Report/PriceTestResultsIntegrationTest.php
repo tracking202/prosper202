@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Tests\Report;
 
 use Api\V3\Controllers\PriceTestsController;
+use Api\V3\Controllers\SplitTestsController;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\SplitTestVersions;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\SnapshotWatch;
 
 /**
  * GET /landing-pages/{id}/price-test over 202_dataengine rows and the
@@ -261,7 +263,7 @@ final class PriceTestResultsIntegrationTest extends TestCase
         $t = (new SplitTestVersions(self::$db, self::USER))->landingPage(self::$ids['lp']);
         $scope = (new \ReflectionMethod($c, 'scope'))->invoke($c, $t, self::window());
         $currency = (new \Api\V3\Controllers\ReportsController(self::$db, self::USER))->accountCurrency();
-        $figures = (new \ReflectionMethod($c, 'figures'))->invoke($c, $t, $scope[4], null, $currency);
+        $figures = (new \ReflectionMethod($c, 'figures'))->invoke($c, $t, $scope[4], $scope[5], null, $currency);
         $squares = [];
         foreach ($t['versions'] as $v) {
             $squares[$v['name']] = $figures[$v['key']]['gross_squares'] ?? null;
@@ -568,6 +570,22 @@ final class PriceTestResultsIntegrationTest extends TestCase
             } catch (ValidationException $e) {
                 self::assertArrayHasKey(array_key_last($bad), $e->getFieldErrors(), json_encode($bad));
             }
+        }
+    }
+
+    /** Each version's figures, the segments and the pace are read from one snapshot. */
+    public function testEveryReadOfOneAnswerIsInOneSnapshot(): void
+    {
+        foreach ([PriceTestsController::class, SplitTestsController::class] as $class) {
+            $db = new SnapshotWatch();
+            try {
+                (new $class($db, self::USER))->landingPage(self::$ids['lp'], []);
+            } finally {
+                $db->close();
+            }
+            self::assertSame([], $db->outside, "$class read outside a snapshot");
+            self::assertSame(1, $db->snapshots, $class);
+            self::assertGreaterThan(1, $db->inside, $class);
         }
     }
 }

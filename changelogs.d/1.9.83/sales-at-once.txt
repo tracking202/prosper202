@@ -1,0 +1,2 @@
+-- Changed: Sales that name a customer and arrive at the same moment no longer lock each other out of the database. 1.9.82 records them by trying again after each deadlock; now there is seldom one to try again after.
+-- Fixed: Clicks of new visitors at the same moment could lose their link to the visitor ("was stored but not linked" in the log).

@@ -60,6 +60,14 @@ final class TransactionsBeginOnlyInConnectionTest extends TestCase
         // The database error page ends its caller's transaction before it
         // records the error, and tells Connection (transactionsEnded()).
         '202-config/mysql-error-args.php' => ['->autocommit()', '->rollback()'],
+        // The connection under Connection: it passes these calls on to mysqli, and
+        // gives a write made in no transaction one, which holds its audit line too.
+        '202-config/Audit/AuditedMysqli.php' => [
+            '->begin_transaction()', '->commit()', '->rollback()', '->savepoint()', '->savepoint()', '->begin_transaction()', '->commit()',
+        ],
+        // The name of a privilege, in the GRANT the install gives its database user.
+        '202-config/Install/AdminProvisioner.php' => ['SQL LOCK TABLES'],
+        'build/cpanel/plugin/PanelInstall.php' => ['SQL LOCK TABLES', 'SQL LOCK TABLES'],
         // The rule that checks these calls' results names them.
         '202-config/PHPStan/Rules/UncheckedTransactionBoundaryRule.php' => [
             "'autocommit'", "'begin_transaction'", "'commit'",

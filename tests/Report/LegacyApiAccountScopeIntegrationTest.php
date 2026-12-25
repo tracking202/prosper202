@@ -100,6 +100,8 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
         self::q("DELETE FROM 202_locations_country WHERE country_id IN ($places)");
         self::q("DELETE FROM 202_locations_city WHERE city_id IN ($places)");
         self::q("DELETE FROM 202_locations_isp WHERE isp_id IN ($places)");
+        self::q('DELETE FROM 202_site_urls WHERE site_url_id = ' . self::USER);
+        self::q('DELETE FROM 202_site_domains WHERE site_domain_id = ' . self::USER);
     }
 
     private static function seed(): void
@@ -139,6 +141,15 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
                 'city_id' => $named, 'platform_id' => 0, 'browser_id' => 0, 'device_id' => 0, 'isp_id' => $named]);
             self::row('202_clicks_record', ['click_id' => $click, 'click_id_public' => $click, 'click_out' => 1]);
         }
+        // A's own click came from a site; the bare one from none, written as the
+        // redirects write that (0); the third has no row to say.
+        self::row('202_site_domains', ['site_domain_id' => self::USER, 'site_domain_host' => 'blog.example']);
+        self::row('202_site_urls', [
+            'site_url_id' => self::USER, 'site_domain_id' => self::USER, 'site_url_address' => 'https://blog.example/post',
+        ]);
+        foreach ([[self::OWN_CLICK, self::USER], [self::BARE_CLICK, 0]] as [$click, $referer]) {
+            self::row('202_clicks_site', ['click_id' => $click, 'click_referer_site_url_id' => $referer]);
+        }
         // c1 "0" on A's own click alone: a real value, which a filter on it finds.
         self::row('202_tracking_c1', ['c1_id' => self::USER, 'c1' => '0']);
         self::row('202_clicks_tracking', [
@@ -146,10 +157,14 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
         ]);
     }
 
-    /** What a reader returned, as the runner printed it. */
-    private static function read(string $reader, bool $errorExpected = false): array
+    /**
+     * What a reader returned, as the runner printed it.
+     *
+     * @param array{int, int}|null $window from and to, the two hours around now when null
+     */
+    private static function read(string $reader, bool $errorExpected = false, ?array $window = null): array
     {
-        $out = self::output($reader);
+        $out = self::output($reader, $window);
         self::assertStringStartsWith('RETURNED ', $out, $out);
         $result = json_decode(substr(trim($out), 9), true);
         self::assertIsArray($result, $out);
@@ -160,14 +175,19 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
         return $result;
     }
 
-    /** Everything a reader printed, refusals included. */
-    private static function output(string $reader): string
+    /**
+     * Everything a reader printed, refusals included.
+     *
+     * @param array{int, int}|null $window
+     */
+    private static function output(string $reader, ?array $window = null): string
     {
         self::requireScratch();
+        [$from, $to] = $window ?? [self::$now - 3600, self::$now + 3600];
         $env = [
             'P202_TEST_REPORT_USER' => (string) self::USER,
-            'P202_TEST_FROM' => (string) (self::$now - 3600),
-            'P202_TEST_TO' => (string) (self::$now + 3600),
+            'P202_TEST_FROM' => (string) $from,
+            'P202_TEST_TO' => (string) $to,
         ] + getenv();
         $proc = proc_open(
             [PHP_BINARY, '-d', 'display_errors=stderr', __DIR__ . '/fixtures/account-scope-runner.php', $reader],
@@ -218,6 +238,208 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
         self::assertNamesNothingOfTheOtherAccount($report, "$version landing_pages");
         self::assertEquals(3, $report['totals']['clicks'] ?? null, "$version: every click is counted: " . json_encode($report));
         self::assertContains('My Page', array_column($report['landing_pages'] ?? [], 'landing_page'));
+    }
+
+    /** What each click of the landing page report cost, so a row's cost says which clicks it holds. */
+    private const array PAGE_CLICKS = [
+        'My Page' => ['0.10', '0.20'], 'direct' => ['1', '2'], 'gone' => ['4', '8', '16'], 'other' => ['32'],
+    ];
+
+    /** @return iterable<string, array{string, list<string>, array<string, array{int, string}>, int, string}> */
+    public static function pageClicks(): iterable
+    {
+        foreach (['v1', 'v2'] as $version) {
+            yield "$version, every kind" => [$version, ['My Page', 'direct', 'gone', 'other'],
+                ['My Page' => [2, '$0.30'], '[direct link]' => [6, '$63.00']], 8, '$63.30'];
+            yield "$version, no direct link" => [$version, ['My Page', 'gone', 'other'],
+                ['My Page' => [2, '$0.30'], '[direct link]' => [4, '$60.00']], 6, '$60.30'];
+            yield "$version, a page that is gone alone" => [$version, ['gone'], ['[direct link]' => [3, '$28.00']], 3, '$28.00'];
+            yield "$version, direct links alone" => [$version, ['direct'], ['[direct link]' => [2, '$3.00']], 2, '$3.00'];
+        }
+    }
+
+    /**
+     * A click naming a page with no record, or another account's, is counted
+     * in the one "[direct link]" row, as on the Account Overview.
+     * It had a row of its own holding the direct links' figures, and with no
+     * direct link in the window the report was a database error.
+     *
+     * @dataProvider pageClicks
+     * @param list<string> $kinds
+     * @param array<string, array{int, string}> $expected each row's clicks and cost
+     */
+    public function testALandingPageRowCountsItsOwnClicks(
+        string $version,
+        array $kinds,
+        array $expected,
+        int $clicks,
+        string $cost
+    ): void {
+        self::requireScratch();
+        $gone = self::USER + 40;
+        $day = (int) gmmktime(0, 0, 0, 3, 15, 2026);
+        $click = $first = self::BARE_CLICK + 300;
+        try {
+            foreach ($kinds as $kind) {
+                $page = ['My Page' => self::USER, 'direct' => 0, 'gone' => $gone, 'other' => self::OTHER][$kind];
+                foreach (self::PAGE_CLICKS[$kind] as $cpc) {
+                    self::row('202_clicks', ['click_id' => $click, 'user_id' => self::USER, 'aff_campaign_id' => self::USER, 'ppc_account_id' => 0,
+                        'landing_page_id' => $page, 'click_cpc' => $cpc, 'click_payout' => 0, 'click_time' => $day + 60]);
+                    $click++;
+                }
+            }
+            $report = self::read("api-$version:landing_pages", false, [$day, $day + 86399]);
+        } finally {
+            self::q("DELETE FROM 202_clicks WHERE click_id BETWEEN $first AND $click");
+        }
+        $rows = array_map(
+            static fn (array $row): array => [$row['landing_page'], (int) $row['clicks'], $row['cost']],
+            $report['landing_pages'] ?? []
+        );
+        $wanted = array_map(static fn (string $name, array $of): array => [$name, ...$of], array_keys($expected), $expected);
+        sort($rows);
+        sort($wanted);
+        self::assertSame($wanted, $rows, json_encode($report));
+        self::assertEquals($clicks, $report['totals']['clicks'] ?? null, json_encode($report));
+        self::assertSame($cost, $report['totals']['cost'] ?? null, json_encode($report));
+    }
+
+    /** @dataProvider versions */
+    public function testTheReferersReportCountsVisitsWithNoReferer(string $version): void
+    {
+        $report = self::read("api-$version:referers");
+        $rows = array_column($report['referers'] ?? [], 'clicks', 'referer');
+        ksort($rows);
+        self::assertEquals(['[no referer]' => 2, 'blog.example' => 1], $rows, json_encode($report));
+        self::assertEquals(3, $report['totals']['clicks'] ?? null, "$version: the total counts them too");
+        self::assertSame('$0.30', $report['totals']['cost'] ?? null, json_encode($report['totals'] ?? null));
+    }
+
+    /**
+     * A click naming a keyword or carrier with no record of its own is counted
+     * in the row that lists it, beside those that name none.
+     *
+     * @dataProvider versions
+     */
+    public function testAClickNamingARecordThatIsGoneIsCountedInItsRow(string $version): void
+    {
+        self::q('UPDATE 202_clicks_advance SET keyword_id = ' . self::OTHER . ' WHERE click_id = ' . self::FOREIGN_CLICK);
+        self::q('DELETE FROM 202_locations_isp WHERE isp_id = ' . self::OTHER);
+        try {
+            $keywords = self::read("api-$version:keywords");
+            $carriers = self::read("api-$version:carriers");
+        } finally {
+            self::q('UPDATE 202_clicks_advance SET keyword_id = 0 WHERE click_id = ' . self::FOREIGN_CLICK);
+            self::row('202_locations_isp', ['isp_id' => self::OTHER, 'isp_name' => 'There ISP']);
+        }
+        self::assertSame(['[no keyword]'], array_column($keywords['keywords'] ?? [], 'keyword'), json_encode($keywords));
+        self::assertEquals(3, $keywords['totals']['clicks'] ?? null, json_encode($keywords));
+        // The carriers report leaves out clicks with no ISP: two of the three.
+        self::assertCount(2, $carriers['carriers'] ?? [], json_encode($carriers));
+        self::assertEquals(2, $carriers['totals']['clicks'] ?? null, json_encode($carriers));
+    }
+
+    /**
+     * A day's report holds the whole day: its first and its last second, and
+     * neither neighbour's.
+     *
+     * @dataProvider versions
+     */
+    public function testADaysReportHoldsItsFirstAndItsLastSecond(string $version): void
+    {
+        $day = (int) gmmktime(0, 0, 0, 3, 10, 2026);
+        $times = [$day - 1, $day, $day + 43200, $day + 86399, $day + 86400];
+        $ids = [];
+        try {
+            foreach ($times as $i => $time) {
+                $ids[] = $click = self::BARE_CLICK + 1 + $i;
+                self::row('202_clicks', ['click_id' => $click, 'user_id' => self::USER, 'aff_campaign_id' => 0,
+                    'ppc_account_id' => 0, 'landing_page_id' => 0, 'click_cpc' => 0.1, 'click_payout' => 0, 'click_time' => $time]);
+            }
+            $one = self::read("api-$version:report?", false, [$day, $day]);
+            $before = self::read("api-$version:report?", false, [$day - 86400, $day - 86400]);
+            $both = self::read("api-$version:report?", false, [$day - 86400, $day]);
+        } finally {
+            self::q('DELETE FROM 202_clicks WHERE click_id IN (' . implode(', ', $ids) . ')');
+        }
+        self::assertSame(['03/10/2026', '03/10/2026'], [$one['date_range']['date_from'], $one['date_range']['date_to']]);
+        self::assertEquals(3, $one['totals']['clicks'] ?? null, json_encode($one));
+        self::assertEquals(1, $before['totals']['clicks'] ?? null, json_encode($before));
+        self::assertEquals(4, $both['totals']['clicks'] ?? null, 'two days add up to their days: ' . json_encode($both));
+    }
+
+    /** Each text ad's clicks on the first day, as [campaign, payout, lead]. */
+    private const array PAID_ADS = [
+        'One offer, paid' => [[1, '12.50', 1], [1, '12.50', 0]],
+        'One offer, no lead' => [[1, '12.50', 0], [1, '12.50', 0]],
+        'Two offers, paid' => [[1, '12.50', 1], [2, '20', 1], [1, '12.50', 0]],
+        'Two offers, no lead' => [[1, '12.50', 0], [2, '20', 0], [1, '12.50', 0]],
+        'Sales of other amounts' => [[1, '12.50', 0], [1, '50', 1], [1, '30', 1]],
+        'Page visits, one sent on' => [[0, '0', 0], [1, '12.50', 0], [0, '0', 0]],
+        'Page visits' => [[0, '0', 0]],
+    ];
+
+    /** The next day's, with no lead at all. */
+    private const array UNPAID_ADS = [
+        'One offer, no lead' => [[1, '12.50', 0], [1, '12.50', 0], [1, '12.50', 0]],
+        'Two offers, no lead' => [[2, '20', 0], [2, '20', 0], [0, '0', 0]],
+    ];
+
+    /**
+     * A row's payout is its clicks' income a lead, and with no lead the
+     * average payout of those that went to a campaign; the totals' is the
+     * same of every click, not an average of the rows'.
+     *
+     * @dataProvider versions
+     */
+    public function testAPayoutIsOfAllTheRowsClicks(string $version): void
+    {
+        $day = (int) gmmktime(0, 0, 0, 3, 12, 2026);
+        $second = self::USER + 20;
+        $names = array_keys(self::PAID_ADS);
+        $ads = array_combine($names, array_map(static fn (int $i): int => self::USER + 30 + $i, array_keys($names)));
+        $click = self::BARE_CLICK + 100;
+        $clicks = "click_id BETWEEN $click AND " . ($click + 99);
+        $payouts = static fn (array $report): array => array_column($report['text_ads'] ?? [], 'payout', 'text_ad_name');
+        try {
+            self::row('202_aff_campaigns', ['aff_campaign_id' => $second, 'aff_campaign_id_public' => $second, 'user_id' => self::USER, 'aff_network_id' => 0,
+                'aff_campaign_name' => 'Second', 'aff_campaign_url' => 'https://offer.example/2', 'aff_campaign_payout' => 20, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => $day]);
+            foreach ($ads as $name => $ad) {
+                self::row('202_text_ads', ['text_ad_id' => $ad, 'user_id' => self::USER, 'aff_campaign_id' => self::USER, 'landing_page_id' => 0, 'text_ad_name' => $name,
+                    'text_ad_headline' => 'h', 'text_ad_description' => 'd', 'text_ad_display_url' => 'u', 'text_ad_time' => $day]);
+            }
+            foreach ([$day => self::PAID_ADS, $day + 86400 => self::UNPAID_ADS] as $at => $groups) {
+                foreach ($groups as $name => $of) {
+                    foreach ($of as [$campaign, $payout, $lead]) {
+                        self::row('202_clicks', ['click_id' => ++$click, 'user_id' => self::USER, 'aff_campaign_id' => [0, self::USER, $second][$campaign], 'ppc_account_id' => 0,
+                            'landing_page_id' => 0, 'click_cpc' => 0.1, 'click_payout' => $payout, 'click_lead' => $lead, 'click_time' => $at + 60]);
+                        self::row('202_clicks_advance', ['click_id' => $click, 'text_ad_id' => $ads[$name], 'ip_id' => 0, 'country_id' => 0, 'region_id' => 0,
+                            'city_id' => 0, 'platform_id' => 0, 'browser_id' => 0, 'device_id' => 0, 'isp_id' => 0]);
+                    }
+                }
+            }
+            $paid = self::read("api-$version:report?", false, [$day, $day]);
+            $campaign = self::read("api-$version:report?cid=" . self::USER, false, [$day, $day]);
+            $unpaid = self::read("api-$version:report?", false, [$day + 86400, $day + 86400]);
+        } finally {
+            self::q("DELETE FROM 202_clicks WHERE $clicks");
+            self::q("DELETE FROM 202_clicks_advance WHERE $clicks");
+            self::q('DELETE FROM 202_text_ads WHERE text_ad_id IN (' . implode(', ', $ads) . ')');
+            self::q("DELETE FROM 202_aff_campaigns WHERE aff_campaign_id = $second");
+        }
+        self::assertEquals([
+            'One offer, paid' => '$12.50', 'One offer, no lead' => '$12.50', 'Two offers, paid' => '$16.25', 'Two offers, no lead' => '$15.00',
+            'Sales of other amounts' => '$40.00', 'Page visits, one sent on' => '$12.50', 'Page visits' => '$0.00',
+        ], $payouts($paid), json_encode($paid));
+        self::assertSame('$25.00', $paid['totals']['payout'], '$125.00 of income from 5 leads');
+
+        self::assertEquals([
+            'One offer, paid' => '$12.50', 'One offer, no lead' => '$12.50', 'Two offers, paid' => '$12.50', 'Two offers, no lead' => '$12.50',
+            'Sales of other amounts' => '$40.00', 'Page visits, one sent on' => '$12.50',
+        ], $payouts($campaign), 'one campaign: ' . json_encode($campaign));
+
+        self::assertEquals(['One offer, no lead' => '$12.50', 'Two offers, no lead' => '$20.00'], $payouts($unpaid), json_encode($unpaid));
+        self::assertSame('$15.50', $unpaid['totals']['payout'], 'no lead: the average of the five clicks to a campaign');
     }
 
     /**

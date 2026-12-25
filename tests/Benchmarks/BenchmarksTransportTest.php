@@ -22,11 +22,11 @@ final class BenchmarksTransportTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function refused(): iterable
     {
-        yield 'http to a public host' => ['http://my.tracking202.com/api/v3/benchmarks'];
+        yield 'http to a public host' => ['http://my.prosper202.com/api/v3/benchmarks'];
         yield 'http to a private address' => ['http://10.0.0.5/api/v3/benchmarks'];
         yield 'http to a host named like loopback' => ['http://127.0.0.1.example.com/api/v3/benchmarks'];
         yield 'another scheme' => ['ftp://127.0.0.1/benchmarks'];
-        yield 'no scheme' => ['my.tracking202.com/api/v3/benchmarks'];
+        yield 'no scheme' => ['my.prosper202.com/api/v3/benchmarks'];
     }
 
     /** @dataProvider refused */
@@ -39,7 +39,7 @@ final class BenchmarksTransportTest extends TestCase
 
     public function testHttpsAndLoopbackAreTaken(): void
     {
-        foreach (['https://my.tracking202.com/api/v3/benchmarks', 'http://127.0.0.1:8788/x', 'http://localhost/x', ' http://[::1]:9/x '] as $url) {
+        foreach (['https://my.prosper202.com/api/v3/benchmarks', 'http://127.0.0.1:8788/x', 'http://localhost/x', ' http://[::1]:9/x '] as $url) {
             $this->assertInstanceOf(BenchmarksClient::class, new BenchmarksClient($url));
         }
     }

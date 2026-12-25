@@ -122,8 +122,11 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
             . ' second of the visit being written: whichever they are, they are the rows that visit rewrites.'],
         '202-config/Click/LatestVisit.php::refresh' => [1, 'MAX(click_time) over every visit\'s row: the latest'
             . ' visit\'s time is what it records.'],
-        '202-config/Report/RollupDirty.php::summedHours' => [1, 'DISTINCT over every visit\'s row of the clicks an'
-            . ' id list built at runtime names: each visit\'s hour is marked.'],
+        '202-config/Update/CpcUpdate.php::throughTime' => [1, 'MAX(click_time) over the rows the update\'s own scope'
+            . ' chooses the click by: its first visit\'s, or, where it has no latest-visit record yet, each of its'
+            . ' rows in the range, the latest of which the check counted up to.'],
+        '202-config/Report/RollupDirty.php::visitHours' => [1, 'DISTINCT over every visit\'s row of the clicks an'
+            . ' id list built at runtime names: each visit\'s hour is marked, and each visit\'s account held.'],
         '202-config/Report/RollupDirty.php::clickCost' => [1, 'DISTINCT over every visit\'s row (an INSERT … SELECT):'
             . ' each visit\'s hour is marked.'],
         '202-config/Report/RollupDirty.php::clickOfAnyAccount' => [1, 'DISTINCT user_id and click_id over every'
@@ -132,6 +135,10 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
             . ' or without an event: whether any visit of the click, of its account, was on the campaign the'
             . ' postback names, where the sale was made before a re-click moved the visitor on. The conversion and'
             . ' the goals credit the latest visit, read through LatestVisit::of().'],
+        '202-config/Privacy/PersonData.php::live' => [1, 'Which ids are the account\'s clicks, the same for every visit.'],
+        '202-config/Privacy/PersonData.php::customersOf' => [1, 'The customer each click names: one'
+            . ' 202_clicks_tracking row a click, whichever visit.'],
+        '202-config/Privacy/PersonData.php::blankInstallClick' => [1, 'Every address the click stored, to shorten each.'],
         'api/v3/Controllers/ClicksController.php::matchesDeletionFilter' => [1, 'An existence check: deletion\'s filter matches the click when any visit matches. The read locks the current rows under the click lock.'],
         '202-config/Conversion/RevenueUploadImporter.php::preview' => [1, 'Which ids are the account\'s clicks:'
             . ' click_id under user_id, both of which agree across visits, from an id list read at runtime.'],
@@ -144,7 +151,7 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
     ];
 
     /** How many reads ANY_VISIT holds. Lower it when one goes. */
-    private const CEILING = 17;
+    private const CEILING = 21;
 
     /**
      * A table reference: after FROM, a JOIN or a comma; its name, and its

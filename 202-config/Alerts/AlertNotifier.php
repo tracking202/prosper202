@@ -15,7 +15,8 @@ use Prosper202\User\PasswordResetLink;
  * Sends an alert on the account's own channels: its Slack incoming webhook
  * (SlackWebhook, guarded), its email address (PHP's mail(), as the password
  * reset sends), and its webhooks subscribed to the alert's event (queued;
- * the cron's dispatcher signs and sends them). Each channel is read from the
+ * the cron's dispatcher signs and sends them; one held for a dead webhook
+ * has reached no one, so it is no delivery). Each channel is read from the
  * alert's account, never another's.
  */
 final class AlertNotifier
@@ -61,6 +62,18 @@ final class AlertNotifier
      */
     public static function settingsUrl(Connection $conn, array $server, string $installRoot): ?string
     {
+        $base = self::installUrl($conn, $server, $installRoot);
+
+        return $base === null ? null : $base . self::SETTINGS_PAGE;
+    }
+
+    /**
+     * The install's address for a message to someone else, by settingsUrl()'s rule; null when it is not known.
+     *
+     * @param array<string, mixed> $server normally $_SERVER
+     */
+    public static function installUrl(Connection $conn, array $server, string $installRoot): ?string
+    {
         $row = $conn->fetchOne(
             $conn->prepareRead('SELECT user_tracking_domain FROM 202_users_pref WHERE user_id = 1 LIMIT 1')
         );
@@ -74,9 +87,8 @@ final class AlertNotifier
                 return null;
             }
         }
-        $base = PasswordResetLink::base($stored, $server, $installRoot);
 
-        return $base === null ? null : $base . self::SETTINGS_PAGE;
+        return PasswordResetLink::base($stored, $server, $installRoot);
     }
 
     /**
@@ -134,7 +146,8 @@ final class AlertNotifier
         if ($address === null || $root === false) {
             return null;
         }
-        $under = rtrim($address['path'], '/');
+        // A configured base path says itself where the install is, whatever its directory is called.
+        $under = TrackingBaseUrl::configuredPath() !== null ? '' : rtrim($address['path'], '/');
         if ($under !== '' && !str_ends_with($root, $under)) {
             return null;
         }
@@ -254,18 +267,24 @@ final class AlertNotifier
                 $subscribedTo = $alert->kind === AlertKind::Test
                     ? array_map(static fn (AlertKind $kind): string => $kind->value, AlertKind::DETECTED)
                     : [$alert->kind->value];
-                $queued = (new MysqlWebhookRepository($this->conn))->enqueueFor(
+                $have = (new MysqlWebhookRepository($this->conn))->enqueueFor(
                     $alert->userId,
                     $alert->kind->value,
                     $subscribedTo,
-                    $alert->payload() + ['url' => $this->pageUrl($alert)]
+                    $alert->payload() + ['url' => $this->pageUrl($alert)],
+                    null,
+                    MysqlAlertStore::incidentId($alert) . ':' . $alert->incidentKey
                 );
-                if ($queued === 0) {
+                if ($have['active'] > 0) {
+                    $result['taken'][] = self::WEBHOOK;
+                } elseif ($have['held'] > 0) {
+                    $result['failed'][self::WEBHOOK] = 'every webhook that takes '
+                        . ($alert->kind === AlertKind::Test ? 'the alerts' : $alert->kind->value)
+                        . ' is dead or switched off, so it is held and not sent; revive one (p202 ltv webhooks revive)';
+                } else {
                     $result['skipped'][self::WEBHOOK] = $alert->kind === AlertKind::Test
                         ? 'no webhook subscribes to the alerts'
                         : 'no webhook subscribes to ' . $alert->kind->value;
-                } else {
-                    $result['taken'][] = self::WEBHOOK;
                 }
             } catch (\Throwable $e) {
                 $result['failed'][self::WEBHOOK] = 'it could not be queued: ' . $e->getMessage();
@@ -317,16 +336,23 @@ final class AlertNotifier
         $body = $alert->message . "\n\n"
             . ($page === null ? '' : $alert->kind->pageLabel() . ': ' . $page . "\n\n")
             . 'Money-loss alerts are on for your Prosper202 account. ' . $this->optOutLine() . "\n";
+
+        return $this->mail($contact['email'], $subject, $body, $contact['domain']);
+    }
+
+    /** Sends one plain-text email from the account's domain (contact()): null when mail() took it, else why not. */
+    public function mail(string $to, string $subject, string $body, string $domain): ?string
+    {
         $headers = 'MIME-Version: 1.0' . "\r\n"
             . 'Content-Type: text/plain; charset=UTF-8' . "\r\n"
             . 'Content-Transfer-Encoding: 8bit';
-        if ($contact['domain'] !== '' && preg_match('/\A[A-Za-z0-9.-]+\z/', $contact['domain']) === 1) {
-            $headers .= "\r\n" . 'From: Prosper202 <prosper202@' . $contact['domain'] . '>';
+        if ($domain !== '' && preg_match('/\A[A-Za-z0-9.-]+\z/', $domain) === 1) {
+            $headers .= "\r\n" . 'From: Prosper202 <prosper202@' . $domain . '>';
         }
 
         try {
             $encoded = mb_encode_mimeheader($subject, 'UTF-8', 'Q', "\r\n");
-            $sent = ($this->mailer)($contact['email'], $encoded, $body, $headers);
+            $sent = ($this->mailer)($to, $encoded, $body, $headers);
         } catch (\Throwable $e) {
             return 'mail() failed: ' . $e->getMessage();
         }

@@ -35,7 +35,7 @@ if ($aff_campaign_row === null) {
     die();
 }
 
-$mysql['user_id'] = $db->real_escape_string((string)$aff_campaign_row['user_id']);
+$mysql['user_id'] = (string)$aff_campaign_row['user_id'];
 // The privacy setting in force: the stricter of the install's and the
 // campaign's account's (p202ApplyOwnerPrivacy()) — whose clicks the lookup
 // below searches, and whose click alone may convert here — before the
@@ -43,14 +43,41 @@ $mysql['user_id'] = $db->real_escape_string((string)$aff_campaign_row['user_id']
 p202ApplyOwnerPrivacy($aff_campaign_row['user_id'] ?? null);
 \Prosper202\InboundLog\RequestLog::current()?->account($aff_campaign_row['user_id'] ?? null);
 
-// The click the cookie names, kept on the log row so a refused request can be recorded from it.
-\Prosper202\InboundLog\RequestLog::current()?->matched(
-    p202ParseClickId((string) (getCookie202('tracking202subid') ?? '')),
-    \Prosper202\Conversion\Ledger\MatchMethod::COOKIE
-);
+$pxRefused = !\Prosper202\Identity\RequestSignals::consentGiven($_GET);
+if (!$pxRefused) {
+    // The click the cookie names, kept on the log row so a refused request can be recorded from it.
+    \Prosper202\InboundLog\RequestLog::current()?->matched(
+        p202ParseClickId((string) (getCookie202('tracking202subid') ?? '')),
+        \Prosper202\Conversion\Ledger\MatchMethod::COOKIE
+    );
+}
 
 // Postback authentication: the campaign's account's token or signature, before anything is written.
 p202RequirePostbackAuth($db, $aff_campaign_row['user_id'] ?? null, 'px');
+
+if ($pxRefused) {
+    // Only a cookie could name the click, and the visitor refuses: a click it
+    // names keeps the refusal, and the sale is only counted.
+    $pxRefusedClick = p202ParseClickId((string) (getCookie202('tracking202subid') ?? '')) ?? 0;
+    if ($pxRefusedClick > 0) {
+        \Prosper202\Identity\ConsentRefusal::recordOnItsOwn(
+            new \Prosper202\Database\Connection($db),
+            $pxRefusedClick,
+            (int) $aff_campaign_row['user_id'],
+            time()
+        );
+    }
+    p202CountRefusedSale(
+        $db,
+        'px',
+        \Prosper202\Conversion\SameIpFallback::ofCampaign($aff_campaign_row, 'px'),
+        (int) $aff_campaign_row['aff_campaign_id'],
+        $_GET,
+        null,
+        \Prosper202\Conversion\Ledger\ConversionSource::LEGACY_PIXEL
+    );
+    exit;
+}
 
 //see if it has the cookie, do whatever we can to grab to grab SOMETHING to tie this lead to
 // A cookie is untrusted input: only an exact positive integer names a click
@@ -72,19 +99,26 @@ if ($cookie !== '') {
 	}
 } else {
 
-	// Nothing named a click: the campaign's account's latest click from this
-	// address, when the account has the fallback on and may recognise this
-	// visitor (p202SameIpFallbackClick()). A guess.
-	$click_row1 = p202SameIpFallbackClick(
-		$db,
-		\Prosper202\Conversion\SameIpFallback::ofCampaign($aff_campaign_row, 'px'),
-		$_GET
-	);
-	if ($click_row1 !== null) {
+	// Nothing named a click: of the campaign's, the latest click of the
+	// visitor the p202vid cookie belongs to (p202VisitorCookieClick()),
+	// else the latest from this address, when the account has the fallback on
+	// (p202SameIpFallbackClick()). Both are inferred, and both only for a
+	// visitor who may be recognised.
+	$pixelAccount = \Prosper202\Conversion\SameIpFallback::ofCampaign($aff_campaign_row, 'px');
+	$pixelCampaign = (int) $aff_campaign_row['aff_campaign_id'];
+	$visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE, $pixelCampaign);
+	$click_row1 = $visitorClick === null ? p202SameIpFallbackClick($db, $pixelAccount, $_GET, $pixelCampaign) : null;
+	if ($visitorClick !== null) {
+		$click_id = $visitorClick;
+		$matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_COOKIE;
+	} elseif ($click_row1 !== null) {
 		$click_id = $click_row1['click_id'];
 		$matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::SAME_IP;
+	}
+	if ($click_id > 0) {
+		\Prosper202\InboundLog\RequestLog::current()?->matched($click_id, $matchedBy);
 	} else {
-		\Prosper202\InboundLog\RequestLog::current()?->refuse('no_click', 'No tracking cookie named a click, and the same-IP fallback found none.');
+		\Prosper202\InboundLog\RequestLog::current()?->refuse('no_click', 'No tracking cookie named a click, and neither the visitor cookie nor the same-IP fallback found one.');
 	}
 
 }
@@ -96,7 +130,7 @@ if ($click_id > 0) {
 	// below, as always, with the event's name kept on the row.
 	$webEvent = null;
 	try {
-		$webEvent = p202RecordWebEvent($db, $click_id, $_GET, $matchedBy, ['user_id' => (int) $mysql['user_id'], 'browser' => false]);
+		$webEvent = p202RecordWebEvent($db, $click_id, $_GET, $matchedBy, ['user_id' => (int) $mysql['user_id'], 'browser' => false, 'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING]);
 	} catch (\Throwable $webEventError) {
 		error_log('px: event recording failed for click ' . $click_id . ': ' . $webEventError->getMessage());
 		\Prosper202\InboundLog\RequestLog::current()?->refuse('failed', 'The event could not be recorded just now.');
@@ -117,10 +151,14 @@ if ($click_id > 0) {
 		$outcome = p202RecordLegacyConversion($db, $click_id, 1, $matchedBy, [
 			'user_id'    => (int) $mysql['user_id'],
 			'ip'         => p202StoredVisitorIp(),
-			'user_agent' => (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''),
+			'user_agent' => p202StoredUserAgent(),
 			'event_name' => $webEvent['event_name'] ?? null,
+            // The traffic source's server postbacks, queued with the row and sent below (as gpb.php).
+            'notify_traffic_source' => true,
             // A refusal on this request: no destination is sent it.
             'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+            // A browser pixel proves nothing: its token is in the page.
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING,
 		]);
 		if ($outcome['recorded'] || ($outcome['duplicate'] ?? false)) {
 			p202LinkConversionIdentity($db, $click_id, $_GET);
@@ -136,3 +174,6 @@ if ($click_id > 0) {
 		\Prosper202\InboundLog\RequestLog::current()?->refuse('failed', 'The conversion could not be recorded just now.');
 	}
 }
+
+// The queued server postbacks, once the answer has gone (or by the worker).
+p202SendQueuedPostbacksAfterAnswer($db, ($outcome['recorded'] ?? false) ? (int) $outcome['conv_id'] : 0);

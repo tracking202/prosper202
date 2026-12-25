@@ -124,7 +124,7 @@ final class DestinationsPageIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         foreach ([self::USER, self::OTHER] as $user) {
-            foreach (['202_ad_connections', '202_destination_deliveries', '202_destinations', '202_conversion_logs', '202_aff_campaigns', '202_aff_networks', '202_user_role', '202_users_pref', '202_users'] as $table) {
+            foreach (['202_agent_guard', '202_agent_guard_pauses', '202_ad_connections', '202_destination_deliveries', '202_destinations', '202_conversion_logs', '202_aff_campaigns', '202_aff_networks', '202_user_role', '202_users_pref', '202_users'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = $user");
             }
         }
@@ -227,6 +227,7 @@ final class DestinationsPageIntegrationTest extends TestCase
     public function testAnEditSavesWhatTheFormShowsAndKeepsTheSecretLeftBlank(): void
     {
         $form = self::editForm(self::page(), $this->ga4);
+        self::assertStringContainsString('looks like an email address or a phone number is left out', $form, 'the panel says what GA4 is not sent');
         self::assertStringContainsString('value="G-ABC123"', $form, 'the stored settings are offered');
         self::assertStringNotContainsString(self::SECRET, $form, 'the secret is never shown');
         self::assertStringNotContainsString(' open', substr($form, 0, 80), 'closed until asked for');
@@ -756,6 +757,47 @@ final class DestinationsPageIntegrationTest extends TestCase
         }
     }
 
+    /** Turned on here by a person, it is taken off what the agents' kill switch still has to pause; a pause or a refusal takes nothing off. */
+    public function testWhatAPersonTurnsOnHereTheKillSwitchLeavesRunning(): void
+    {
+        $id = $this->connected();
+        $now = time();
+        $killedAt = $now - 5;
+        self::q('INSERT INTO 202_agent_guard (user_id, enabled, applies_to, policy, killed, killed_at, killed_by, pauses_due, updated_at, updated_by) VALUES (' . self::USER
+            . ", 0, 'ai_connections', '{}', 1, $killedAt, 'x', 2, $now, 'x')");
+        foreach (['cmpn_101', 'cmpn_102'] as $campaign) {
+            self::q('INSERT INTO 202_agent_guard_pauses (user_id, killed_at, platform, connection_id, level, object_id, changed_ms, status, next_try_at, updated_at) VALUES (' . self::USER
+                . ", $killedAt, 'chatgpt_ads', $id, 'campaigns', '$campaign', 1, 'pending', $now, $now)");
+        }
+        $turn = static fn (string $to, string $campaign): string => self::page(['ad_campaigns' => (string) $id],
+            ['action' => 'ad_campaign_' . $to, 'connection_id' => (string) $id, 'level' => 'campaigns', 'object_id' => $campaign]);
+        $states = static fn (): array => array_column((array) self::$db->query('SELECT object_id, status FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER)->fetch_all(MYSQLI_ASSOC), 'status', 'object_id');
+        $turn('pause', 'cmpn_102');
+        self::openAiControl('answer', ['status' => 503, 'body' => '{"error":{"message":"overloaded"}}']);
+        $turn('activate', 'cmpn_102');
+        self::assertSame(['cmpn_101' => 'pending', 'cmpn_102' => 'pending'], $states(), 'nothing was turned on');
+        self::openAiControl('answer', ['status' => 503, 'body' => '{"error":{"message":"lost"}}', 'path' => '/v1/campaigns/cmpn_102/activate']);
+        self::assertStringContainsString('It may have been applied all the same', $turn('activate', 'cmpn_102'));
+        self::assertSame(['cmpn_101' => 'pending', 'cmpn_102' => 'cancelled'], $states());
+        self::openAiControl('reset', []);
+        self::assertSame('', trim($turn('activate', 'cmpn_101')), 'done, so the page redirects');
+        self::assertSame(['cmpn_101' => 'cancelled', 'cmpn_102' => 'cancelled'], $states());
+
+        // The switch is pausing something else for longer than the page waits (15 seconds).
+        self::openAiControl('reset', []);
+        $lock = "CONCAT('p202_guard_', SHA1(DATABASE()), '_" . self::USER . "')";
+        self::assertSame('1', (string) self::$db->query("SELECT GET_LOCK($lock, 0)")->fetch_row()[0]);
+        try {
+            $html = $turn('activate', 'cmpn_102');
+        } finally {
+            self::$db->query("SELECT RELEASE_LOCK($lock)");
+        }
+        self::assertStringContainsString('is busy with this account just now, so this was not turned on. Try it again in a minute.', $html);
+        self::assertStringNotContainsString('That could not be done', $html);
+        $seen = file_get_contents(self::$openAiOrigin . '/control/requests', false, stream_context_create(['ssl' => ['cafile' => self::$openAiTls . '/cert.pem']]));
+        self::assertNotContains('POST', array_column(json_decode((string) $seen, true, 512, JSON_THROW_ON_ERROR)['requests'], 'method'), 'nothing was sent');
+    }
+
     public function testFailuresAreCountedWithTheirReasonsAndSentAgain(): void
     {
         $failed = $this->delivery($this->ga4, 'failed', 'HTTP 400: the API secret is not valid', 501);
@@ -789,6 +831,32 @@ final class DestinationsPageIntegrationTest extends TestCase
         self::page([], ['action' => 'resend', 'destination_id' => (string) $this->ga4, 'delivery_id' => (string) $foreign]);
         self::page([], ['action' => 'resend_all', 'destination_id' => (string) $this->theirs, 'status' => 'failed']);
         self::assertSame('failed', self::deliveryRow($foreign)['status'], 'another account\'s delivery stays as it was');
+    }
+
+    public function testAConversionHeldAsABotsHasItsOwnButtonThatSendsIt(): void
+    {
+        $click = 990990077;
+        self::q("DELETE FROM 202_clicks WHERE click_id = $click");
+        self::q("INSERT INTO 202_clicks SET click_id = $click, user_id = " . self::USER . ', aff_campaign_id = 0, landing_page_id = 0, ppc_account_id = 0,'
+            . ' click_cpc = 0, click_payout = 1, click_lead = 1, click_filtered = 0, click_bot = 1, click_time = ' . (time() - 600) . ', rotator_id = 0, rule_id = 0');
+        $conv = self::insert("INSERT INTO 202_conversion_logs SET click_id = $click, campaign_id = 0, click_payout = 1, user_id = " . self::USER . ', click_time = '
+            . (time() - 600) . ', conv_time = ' . time() . ", time_difference = '', ip = '', pixel_type = 1, user_agent = '', deleted = 0, source = 'pixel',"
+            . " payable = 1, dedupe_key = 'bot-page', match_method = 'click_id', confirmed_by = 'none'");
+        $held = $this->delivery($this->ga4, 'withheld', \Prosper202\Conversion\BotHold::HELD . 'its click is a bot', $conv);
+        $other = $this->delivery($this->ga4, 'withheld', 'withheld: your privacy setting holds back every visitor', 702);
+
+        $html = self::page(['log' => (string) $this->ga4]);
+        self::assertSame(1, preg_match_all('/<input type="hidden" name="real_sale" value="1">/', $html), 'only the bot hold\'s row says it');
+        self::assertStringContainsString('real sale, send it</button>', $html);
+
+        $post = ['action' => 'resend', 'destination_id' => (string) $this->ga4, 'real_sale' => '1'];
+        self::assertStringContainsString('is not held back because its click', self::page(['log' => (string) $this->ga4], $post + ['delivery_id' => (string) $other]));
+        self::assertSame('withheld', self::deliveryRow($other)['status']);
+        self::page(['log' => (string) $this->ga4], $post + ['delivery_id' => (string) $held]);
+        self::assertSame('pending', self::deliveryRow($held)['status']);
+        $by = self::$db->query("SELECT confirmed_by FROM 202_conversion_logs WHERE conv_id = $conv")->fetch_row();
+        self::assertSame('operator', $by[0] ?? null);
+        self::q("DELETE FROM 202_clicks WHERE click_id = $click");
     }
 
     public function testTheLogListsADestinationsDeliveriesByStatus(): void
@@ -858,7 +926,8 @@ final class DestinationsPageIntegrationTest extends TestCase
 
         self::q("UPDATE 202_users_pref SET user_pref_privacy = 'disabled' WHERE user_id = " . self::USER);
         $html = self::page();
-        self::assertStringContainsString('is sent only when both signals are Granted', $html);
+        self::assertStringContainsString('is sent only with their own yes, recorded on your landing page', $html);
+        self::assertStringNotContainsString('does not record a visitor', $html);
         self::assertStringNotContainsString('Both consent signals are Granted, but', $html);
         self::assertStringNotContainsString('whatever is stated here', $html);
 

@@ -30,7 +30,6 @@ AUTH::set_timezone($_SESSION['user_timezone']);
 $userId = (int) $_SESSION['user_id'];
 
 require_once __DIR__ . '/ltv_ui.php';
-$money = p202_ltv_money(...);
 $esc = p202_ltv_esc(...);
 $when = static fn (mixed $ts): string => p202_ltv_when($ts, true);
 
@@ -122,13 +121,13 @@ try {
             try {
                 $aliasType = p202_ltv_posted_text($_POST['alias_type'] ?? 'custom', 'alias_type');
                 $aliasValue = p202_ltv_posted_text($_POST['alias_value'] ?? null, 'alias_value');
-                $owner = $conn->transaction(fn (): int => $customersRepo->addAlias(
+                $owner = $conn::retryLockErrors(fn (): int => $conn->transaction(fn (): int => $customersRepo->addAlias(
                     $userId,
                     $customerId,
                     $aliasType,
                     $aliasValue,
                     time()
-                ));
+                )), timeoutTries: 1);
                 if ($owner !== $customerId) {
                     $saveError = 'That identity already belongs to customer #' . $owner
                         . ' — merge the two records instead of re-pointing the alias.';
@@ -459,14 +458,18 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
 
 <!-- Lifetime rollups -->
 <div class="p202-tiles">
-    <?php echo p202_ltv_stat('Lifetime Revenue', '$' . $money($customer['total_revenue'] ?? 0),
-        ((float) ($customer['refunded_amount'] ?? 0)) > 0 ? '$' . $money($customer['refunded_amount']) . ' refunded' : ''); ?>
+    <?php echo p202_ltv_stat('Lifetime Revenue', p202_ltv_amount($customer['total_revenue'] ?? 0, $customer['currency']),
+        ((float) ($customer['refunded_amount'] ?? 0)) > 0 ? p202_ltv_amount($customer['refunded_amount'], $customer['currency']) . ' refunded' : '',
+        '', p202_ltv_others($customer, 'total_revenue') . p202_ltv_others($customer, 'refunded_amount', ' refunded')); ?>
     <?php echo p202_ltv_stat('Orders', number_format((int) ($customer['order_count'] ?? 0))); ?>
-    <?php echo p202_ltv_stat('Avg Order', '$' . $money(((int) ($customer['order_count'] ?? 0)) > 0
-        ? ((float) ($customer['total_revenue'] ?? 0)) / (int) $customer['order_count']
-        : 0)); ?>
+    <?php echo p202_ltv_stat('Avg Order', p202_ltv_amount(match (true) {
+        // The orders are counted in every currency, so revenue in one is not theirs.
+        p202_ltv_others($customer, 'total_revenue') !== '' => null,
+        ((int) ($customer['order_count'] ?? 0)) > 0 => ((float) ($customer['total_revenue'] ?? 0)) / (int) $customer['order_count'],
+        default => 0,
+    }, $customer['currency'])); ?>
     <?php echo p202_ltv_stat('Active Subs', number_format((int) ($customer['active_subscription_count'] ?? 0))); ?>
-    <?php echo p202_ltv_stat('MRR', '$' . $money($customer['mrr'] ?? 0)); ?>
+    <?php echo p202_ltv_stat('MRR', p202_ltv_amount($customer['mrr'] ?? 0, $customer['currency']), '', '', p202_ltv_others($customer, 'mrr')); ?>
     <?php echo p202_ltv_stat('First Seen', p202_ltv_when($customer['first_seen_time'] ?? 0)); ?>
     <?php echo p202_ltv_stat('Last Activity', p202_ltv_when($customer['last_activity_time'] ?? 0)); ?>
 </div>
@@ -571,7 +574,7 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
                         from campaign(s) #<?php echo $esc(implode(', #', array_map(strval(...), (array) $why['based_on_campaigns']))); ?>
                         &middot; score <?php echo number_format((float) $why['score'], 3); ?><?php
                         if ((float) ($why['avg_order_value'] ?? 0) > 0) { ?>
-                            &middot; avg order $<?php echo $money($why['avg_order_value']); ?><?php
+                            &middot; avg order <?php echo $esc(p202_ltv_amount($why['avg_order_value'], $customer['currency'])); ?><?php
                         } ?>
                     </span>
                 <?php } elseif (is_array($why) && ($why['basis'] ?? '') === 'engagement') { ?>
@@ -594,7 +597,7 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
             </p>
         <?php } ?>
         <?php if ($userObj->hasPermission('access_to_setup_section')) { ?>
-            <a class="d-inline-block mt-2" href="/tracking202/setup/offer_pools.php?customer=<?= $customerId ?>">Preview offer pools</a>
+            <a class="d-inline-block mt-2" href="<?= htmlspecialchars(get_absolute_url(), ENT_QUOTES, 'UTF-8') ?>tracking202/setup/offer_pools.php?customer=<?= $customerId ?>">Preview offer pools</a>
         <?php } ?>
         </div>
     <?php echo p202_ltv_card_close(); ?>
@@ -682,9 +685,9 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
                             <?php echo $esc(($sub['plan_name'] ?? '') !== '' && $sub['plan_name'] !== null ? $sub['plan_name'] : ($sub['external_sub_id'] ?? '')); ?>
                         </td>
                         <td><?php echo p202_ltv_status_pill((string) ($sub['status'] ?? '')); ?></td>
-                        <td class="num">$<?php echo $money($sub['amount'] ?? 0); ?> <span class="text-secondary">/
+                        <td class="num"><?php echo $esc(p202_ltv_amount($sub['amount'] ?? 0, $sub['currency'])); ?> <span class="text-secondary">/
                             <?php echo ((int) ($sub['billing_interval_count'] ?? 1)) > 1 ? (int) $sub['billing_interval_count'] . ' ' : ''; ?><?php echo $esc($sub['billing_interval'] ?? 'month'); ?></span></td>
-                        <td class="num">$<?php echo $money($sub['mrr'] ?? 0); ?></td>
+                        <td class="num"><?php echo $esc(p202_ltv_amount($sub['mrr'] ?? 0, $sub['currency'])); ?></td>
                         <td><?php echo $when($sub['started_at'] ?? 0); ?></td>
                         <td><?php echo $when($sub['current_period_end'] ?? 0); ?></td>
                         <td><?php echo !empty($sub['canceled_at']) ? $when($sub['canceled_at']) : '<span class="text-secondary">—</span>'; ?></td>
@@ -733,7 +736,7 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
                             <?php if (!empty($event['conv_id'])) { ?><span class="text-secondary" style="font-size: 12px;">(conv #<?php echo (int) $event['conv_id']; ?>)</span><?php } ?>
                         </td>
                         <td class="num <?php echo $amount < 0 ? 'text-danger-emphasis' : ''; ?>">
-                            <?php echo ($amount < 0 ? '-$' : '$') . $money(abs($amount)); ?>
+                            <?php echo ($amount < 0 ? '-' : '') . $esc(p202_ltv_amount(abs($amount), $event['currency'])); ?>
                         </td>
                         <td>
                             <?php if (($event['items'] ?? []) === []) { ?>
@@ -748,7 +751,7 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
                                             ? $item['product_name']
                                             : ($item['sku'] ?? 'product #' . ($item['product_id'] ?? '?'))); ?>
                                         <span class="text-secondary">&times;<?php echo number_format((float) ($item['quantity'] ?? 1), (fmod((float) ($item['quantity'] ?? 1), 1.0) === 0.0) ? 0 : 2); ?></span>
-                                        &mdash; $<?php echo $money($item['amount'] ?? 0); ?>
+                                        &mdash; <?php echo $esc(p202_ltv_amount($item['amount'] ?? 0, $event['currency'])); ?>
                                     </div>
                                 <?php } ?>
                             <?php } ?>
@@ -777,7 +780,7 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
             (string) ($customer['company'] ?? ''),
             '#' . (int) $customer['customer_id'],
         ]))),
-        'meta' => '$' . number_format((float) ($customer['total_revenue'] ?? 0), 2)
+        'meta' => p202_ltv_amount($customer['total_revenue'] ?? 0, $customer['currency'])
             . ' · ' . (int) ($customer['order_count'] ?? 0) . ' order' . (((int) ($customer['order_count'] ?? 0)) === 1 ? '' : 's'),
     ] : null, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
     function ltvCustomerMerge(customerId) {

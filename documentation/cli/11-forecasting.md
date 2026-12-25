@@ -248,6 +248,11 @@ p202 forecast --all-metrics --horizon 3 --json
 Check the identities yourself: 382.93 − 212.28 = 170.65 = `total_net`, and
 39.72 ÷ 497.94 × 100 = 7.98, the forecast `click_conv_rate`.
 
+**Revenue in more than one currency.** Nothing converts it, so what the traffic earned as a whole is not known.
+`--metric profit`, `epc` and `roi` are refused when the history holds revenue in another currency than the
+account's; `--all-metrics` leaves `total_net` out; `--metric revenue` forecasts the account's currency alone. Both
+say so in `meta.currency_note`, with the amounts in `meta.other_currencies`.
+
 ### Bands on derived metrics are backtested too
 
 Multiplying or subtracting the drivers' band endpoints would not give a band
@@ -520,7 +525,8 @@ the meta's `mae` and `rmse`, carry 5 decimals, the precision money is stored
 at: a `--metric avg_cpc` forecast of a $0.004 click is 0.00422 with a band of
 0.00389 to 0.00442, where it used to be rounded to 0. Only the table rounds
 for display, as it does for the reports (4 decimals at most, and a figure
-smaller than that as it is). The examples in this guide are shortened to 2
+smaller than that as it is), with the band and the quantiles in the forecast
+metric's form: cents for money, a % sign for `conv_rate` and `roi`. The examples in this guide are shortened to 2
 decimals.
 
 ### Meta keys

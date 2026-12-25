@@ -52,12 +52,13 @@ define('P202_CLICK_PATH', true);
 $lifted = [
     'p202OnTheClickPath', 'setCache', 'getCache', 'p202WithHeldCacheWrites',
     '_mysqli_query', 'p202LogFailedQuery', 'p202Mysqli', 'systemHash', 'p202InstallPlace',
+    'p202PreparedRow', 'p202PreparedRead', 'p202ThroughCache',
 ];
 foreach ($lifted as $name) {
     eval(lift_function($shared, $name));
 }
 $connect2 = __DIR__ . '/../../../202-config/connect2.php';
-foreach (['replaceTrackerPlaceholders', 'replaceClickPlaceholders', 'p202ClickUrlTokens', 'replaceTokens'] as $name) {
+foreach (['p202FillReferralToken', 'replaceTrackerPlaceholders', 'replaceClickPlaceholders', 'p202ClickUrlTokens', 'replaceTokens'] as $name) {
     eval(lift_function($connect2, $name));
 }
 // Evaluated, as the integration suites declare their stand-ins.

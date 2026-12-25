@@ -107,14 +107,14 @@ function is_installed(): bool
 
 function upgrade_needed(): bool
 {
-    if (PROSPER202::prosper202_version() != PROSPER202::php_version()) {
+    $stored = PROSPER202::prosper202_version();
+    if ($stored != PROSPER202::php_version()) {
         return true;
     }
-
     $db = DB::getInstance()->getConnection();
 
-    return \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db)
-        || \Prosper202\Destinations\GeoReceiptSchema::needsRepair($db);
+    return \Prosper202\Database\PrereleaseRepair::needed($db, (string) $stored)
+        || \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db);
 }
 
 // info_top() and info_bottom(), the standalone shell: 202-config/functions-standalone-ui.php (U7).
@@ -297,7 +297,7 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		global $version;
 		$log = ''; // Initialize log variable to store update errors
 
-		$rssData = getData('https://my.tracking202.com/api/v2/premium-p202/version');
+		$rssData = getData('https://my.prosper202.com/api/v2/premium-p202/version');
 		$rss = null;
 		if ($rssData !== false && !empty($rssData)) {
 			$rss = json_decode((string) $rssData);
@@ -399,6 +399,14 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 										return true;
 									}
 									if ($downloadUpdate) {
+                                // Nobody is here to say to go on without a backup, so a failed one stops it.
+                                $backupOf = DB::getInstance()->getConnection();
+                                $backup = \Prosper202\Backup\UpgradeBackup::take($backupOf, false);
+                                if (!$backup->goOn) {
+                                    $_SESSION['upgrade_error_log'] = $log . 'Auto update not installed: '
+                                        . $backup->log;
+                                    return true;
+                                }
 										$zip = new ZipArchive();
 										$zipResult = $zip->open($zipFile);
 
@@ -459,7 +467,7 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 	function check_premium_update()
 	{
 		global $version;
-		$json = @getData('https://my.tracking202.com/api/v2/premium-p202/version', 5, 3);
+		$json = @getData('https://my.prosper202.com/api/v2/premium-p202/version', 5, 3);
 		$array = json_decode((string) $json, true);
 		if (!is_array($array) || !isset($array['version'])) {
 			return 0;
@@ -571,39 +579,6 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		return $value;
 	}
 
-	function getAdsFromS3($user, $key)
-	{
-		$ch = curl_init();
-		$results = \Prosper202\Http\FixedHostRoute::exec($ch, [
-			CURLOPT_URL => 'https://my.tracking202.com/api/v2/premium-p202/get-ads/' . $user . '/' . $key,
-			CURLOPT_RETURNTRANSFER => true,
-		] + \Prosper202\Http\OutboundTimeouts::options());
-		curl_close($ch);
-		return json_decode($results, true);
-	}
-
-	function deleteAdFromS3($user, $key, $ad)
-	{
-
-		$fields = [
-			'ad' => $ad
-		];
-
-		$fields = http_build_query($fields);
-
-		$ch = curl_init();
-		$results = \Prosper202\Http\FixedHostRoute::exec($ch, [
-			CURLOPT_URL => 'https://my.tracking202.com/api/v2/premium-p202/delete-ad/' . $user . '/' . $key,
-			CURLOPT_SSL_VERIFYPEER => true,
-			CURLOPT_SSL_VERIFYHOST => 2,
-			CURLOPT_RETURNTRANSFER => true,
-			CURLOPT_POST => true,
-			CURLOPT_POSTFIELDS => $fields,
-		] + \Prosper202\Http\OutboundTimeouts::options());
-		curl_close($ch);
-		echo $results;
-	}
-
 	function getMYSQLVersion($db)
 	{
 		$mysql_version = mysqli_get_server_info($db);
@@ -648,7 +623,7 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 
 		$ch = curl_init();
 		$result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-			CURLOPT_URL => 'https://my.tracking202.com/api/ads/wallpapers/extern',
+			CURLOPT_URL => 'https://my.prosper202.com/api/ads/wallpapers/extern',
 			CURLOPT_SSL_VERIFYPEER => true,
 			CURLOPT_SSL_VERIFYHOST => 2,
 			CURLOPT_RETURNTRANSFER => true,
@@ -658,7 +633,7 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 
 		$fallback = [
 			'wallpaperImg' => 'https://tracking202-static.s3.amazonaws.com/wallpaper202.jpg',
-			'wallpaperUrl' => 'https://prosper.tracking202.com/apps/?utm_source=p202profb'
+			'wallpaperUrl' => 'https://prosper202.com/apps/?utm_source=p202profb'
 		];
 
 		if (!is_string($result) || $result === '' || strlen($result) > 2000) {

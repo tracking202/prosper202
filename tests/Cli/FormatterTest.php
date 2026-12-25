@@ -148,6 +148,18 @@ class FormatterTest extends TestCase
 
     // --- renderTable tests ---
 
+    public function testAColumnOnlyALaterRowHasIsStillAColumn(): void
+    {
+        Formatter::renderTable($this->output, [
+            ['name' => 'One', 'total_income' => 5],
+            ['name' => 'Two', 'total_income' => 7, 'other_currencies' => [['currency' => 'USD', 'amount' => 27]]],
+        ]);
+
+        $result = $this->output->fetch();
+        $this->assertStringContainsString('other_currencies', $result);
+        $this->assertStringContainsString('[{"currency":"USD","amount":27}]', $result);
+    }
+
     public function testRenderTableTruncatesLongValues(): void
     {
         $longValue = str_repeat('A', 100);

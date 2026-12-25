@@ -115,17 +115,18 @@ final class EventBridgeTest extends TestCase
         $write = new FakeMysqliConnection();
         $read = new FakeMysqliConnection();
         $read->whenQueryContainsReturnRows('FROM 202_users WHERE', [['install_hash' => 'hash-1234']]);
-        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5]]);
+        $write->whenQueryContainsAffectedRows('INSERT INTO 202_outbox', 1);
+        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5, 'status' => 'active']]);
 
         EventBridge::emit(new Connection($write, $read), 9, 'conversion.recorded', ['click_id' => 77, 'payout' => 1.5]);
 
-        $inserts = $write->statementsContaining('INSERT INTO 202_ltv_webhook_deliveries');
+        $inserts = $write->statementsContaining('INSERT INTO 202_outbox');
         self::assertCount(1, $inserts);
-        self::assertSame(5, $inserts[0]->boundValues[0], 'queued against the subscribed webhook');
-        self::assertSame(9, $inserts[0]->boundValues[1]);
-        self::assertSame('conversion.recorded', $inserts[0]->boundValues[2]);
+        self::assertSame(5, $inserts[0]->boundValues[1], 'queued against the subscribed webhook');
+        self::assertSame(9, $inserts[0]->boundValues[2]);
+        self::assertSame('conversion.recorded', $inserts[0]->boundValues[3]);
 
-        $body = (string) $inserts[0]->boundValues[3];
+        $body = (string) $inserts[0]->boundValues[5];
         $wire = json_decode($body, true);
         self::assertSame('conversion.recorded', $wire['event'], 'wire body keeps the dispatcher contract {event, occurred_at, data}');
         self::assertIsInt($wire['occurred_at']);
@@ -147,12 +148,13 @@ final class EventBridgeTest extends TestCase
     {
         $write = new FakeMysqliConnection();
         $read = new FakeMysqliConnection();
-        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5]]);
+        $write->whenQueryContainsAffectedRows('INSERT INTO 202_outbox', 1);
+        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5, 'status' => 'active']]);
 
         EventBridge::emit(new Connection($write, $read), 9, 'conversion.recorded', ['a' => 1], ['trace_id' => 'abc']);
 
-        $inserts = $write->statementsContaining('INSERT INTO 202_ltv_webhook_deliveries');
-        $wire = json_decode((string) $inserts[0]->boundValues[3], true);
+        $inserts = $write->statementsContaining('INSERT INTO 202_outbox');
+        $wire = json_decode((string) $inserts[0]->boundValues[5], true);
         self::assertSame(['trace_id' => 'abc'], $wire['data']['ext']);
     }
 
@@ -163,7 +165,7 @@ final class EventBridgeTest extends TestCase
 
         EventBridge::emit(new Connection($write, $read), 9, 'conversion.recorded', ['a' => 1]);
 
-        self::assertSame([], $write->statementsContaining('INSERT INTO 202_ltv_webhook_deliveries'));
+        self::assertSame([], $write->statementsContaining('INSERT INTO 202_outbox'));
     }
 
     public function testEmitSwallowsRepositoryFailures(): void
@@ -174,7 +176,7 @@ final class EventBridgeTest extends TestCase
 
         EventBridge::emit(new Connection($write, $read), 9, 'conversion.recorded', ['a' => 1]);
 
-        self::assertSame([], $write->statementsContaining('INSERT INTO 202_ltv_webhook_deliveries'), 'no delivery may be queued after a failure');
+        self::assertSame([], $write->statementsContaining('INSERT INTO 202_outbox'), 'no delivery may be queued after a failure');
         $this->addToAssertionCount(1); // reaching here proves the Throwable was swallowed
     }
 
@@ -184,7 +186,7 @@ final class EventBridgeTest extends TestCase
 
         EventBridge::emit(new Connection($write, new FakeMysqliConnection()), 9, 'NOT A SLUG', ['a' => 1]);
 
-        self::assertSame([], $write->statementsContaining('INSERT INTO 202_ltv_webhook_deliveries'));
+        self::assertSame([], $write->statementsContaining('INSERT INTO 202_outbox'));
         $this->addToAssertionCount(1);
     }
 
@@ -236,7 +238,7 @@ final class EventBridgeTest extends TestCase
         $repo = new MysqlEngagementRepository(new Connection($write, new FakeMysqliConnection()));
         $repo->recordEvent(7, 501, 'pricing_viewed');
         self::assertCount(1, $write->statementsContaining('INSERT INTO 202_engagement_events'));
-        self::assertSame([], $write->statementsContaining('INSERT INTO 202_ltv_webhook_deliveries'));
+        self::assertSame([], $write->statementsContaining('INSERT INTO 202_outbox'));
 
         // Gate open via remote config: one delivery, with the engagement
         // identifiers in the envelope payload.
@@ -245,13 +247,14 @@ final class EventBridgeTest extends TestCase
         $read->whenQueryContainsReturnRows('lpo_bridge_config', [
             ['lpo_bridge_config' => '{"webhook_id":3,"config":{"enabled_events":["engagement.recorded"]}}'],
         ]);
-        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 3]]);
+        $write->whenQueryContainsAffectedRows('INSERT INTO 202_outbox', 1);
+        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 3, 'status' => 'active']]);
         $repo = new MysqlEngagementRepository(new Connection($write, $read));
         $eventId = $repo->recordEvent(7, 501, 'pricing_viewed', 'api', 88, 1700000000, 12.5);
 
-        $inserts = $write->statementsContaining('INSERT INTO 202_ltv_webhook_deliveries');
+        $inserts = $write->statementsContaining('INSERT INTO 202_outbox');
         self::assertCount(1, $inserts);
-        $wire = json_decode((string) $inserts[0]->boundValues[3], true);
+        $wire = json_decode((string) $inserts[0]->boundValues[5], true);
         self::assertSame('engagement.recorded', $wire['event']);
         $payload = $wire['data']['payload'];
         self::assertSame($eventId, $payload['engagement_id'], 'the payload carries the id recordEvent returned');

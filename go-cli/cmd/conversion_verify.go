@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -45,7 +46,10 @@ var conversionSimulateCmd = &cobra.Command{
 		"page, or a campaign the key cannot read, nothing says which field is\n" +
 		"[[subid]]: name it with --subid-field (the refusal lists the networks'\n" +
 		"usual SubID fields that carry a number). It is refused under --staged:\n" +
-		"the click and the postback are recorded at once.",
+		"the click and the postback are recorded at once.\n\n" +
+		"The postback carries the account's current token or signature. If the stored one\n" +
+		"could not be read, the server replaces it, the URLs your networks hold stop\n" +
+		"working, and this fails before the click and says so.",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		trackerID, _ := cmd.Flags().GetString("tracker")
 		if trackerID == "" {
@@ -99,11 +103,22 @@ var conversionSimulateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		auth, err := postbackAuthFor(c)
+		if err != nil {
+			return err
+		}
+		if auth.Recovered != nil {
+			if auth.replaced() {
+				return partialFailureError("your networks' postbacks are refused, so nothing was simulated: %s", auth.Recovered.Message).
+					WithHint("Give each network its URL from `p202 conversion postback-url` again (a sender that signs, the secret from `p202 conversion postback-auth get`), then rerun this. A rerun alone passes with the new one and says nothing about theirs.")
+			}
+			fmt.Fprintln(os.Stderr, auth.Recovered.Message)
+		}
 
 		// 2. Fire a click and capture the subid from the redirect.
 		clickRes, err := probeClient().Get(withLinkParam(link, "t202kw", "simulate"))
 		if err != nil {
-			return withHint(fmt.Errorf("click request failed: %w", err), "The tracking link itself could not be fetched; check that the configured URL is reachable from here and that the tracker is active.")
+			return withHint(fmt.Errorf("click request failed: %w", api.RedactURLs(err)), "The tracking link itself could not be fetched; check that the configured URL is reachable from here and that the tracker is active.")
 		}
 		loc := clickRes.Header.Get("Location")
 		clickRes.Body.Close()
@@ -132,10 +147,6 @@ var conversionSimulateCmd = &cobra.Command{
 		// 3. Fire the real S2S postback (gpb.php) as the account's mode asks:
 		// signed with the signing secret when it accepts only signed
 		// postbacks, else carrying the token, as the URL Setup hands out does.
-		auth, err := postbackAuthFor(c)
-		if err != nil {
-			return err
-		}
 		pairs := [][2]string{{"amount", payout}, {"subid", subid}}
 		signs := auth.Mode == "signed" && auth.SigningSecret != ""
 		if !signs && auth.Token != "" {
@@ -154,7 +165,7 @@ var conversionSimulateCmd = &cobra.Command{
 		pbURL := base + "/tracking202/static/gpb.php?" + query
 		pbRes, err := (&http.Client{Timeout: 15 * time.Second}).Get(pbURL)
 		if err != nil {
-			return withHint(fmt.Errorf("postback request failed: %w", err), "The postback URL could not be fetched; check the server URL and that the postback endpoint (tracking202/static/gpb.php) is reachable.")
+			return withHint(fmt.Errorf("postback request failed: %w", api.RedactURLs(err)), "The postback URL could not be fetched; check the server URL and that the postback endpoint (tracking202/static/gpb.php) is reachable.")
 		}
 		body, _ := io.ReadAll(pbRes.Body)
 		pbRes.Body.Close()
@@ -306,7 +317,7 @@ func malformedRecord(kind, id string, err error) error {
 }
 
 func subidHint(err error, offers trackerOffers) string {
-	page := "https://prosper.tracking202.com/documentation/tools-and-resources/common-network-subid-parameters"
+	page := "https://prosper202.com/documentation/tools-and-resources/common-network-subid-parameters"
 	var se *subidError
 	if !errors.As(err, &se) {
 		return "Open `p202 tracker get <id>` and confirm the landing page/redirect is configured."

@@ -6,13 +6,19 @@ namespace Api\V3\Controllers;
 
 use Api\V3\Auth;
 use Api\V3\AuthException;
+use Api\V3\HttpException;
 use Api\V3\InsufficientScopeException;
 use Api\V3\RequestContext;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\ServerStateStore;
+use Api\V3\Support\StagedChangePeople;
+use Api\V3\Support\StagedChangeRecord;
+use Api\V3\Support\StagedChangeReview;
+use Prosper202\Integrations\Registry;
 
 /**
  * Staged writes: the model (or any caller) proposes an operator-surface
@@ -27,6 +33,8 @@ use Api\V3\Support\ServerStateStore;
  */
 final class StagedChangesController
 {
+    use \Api\V3\Support\AuditsFileWrites;
+
     public const STATUS_STAGED = 'staged';
     public const STATUS_APPLYING = 'applying';
     public const STATUS_APPLIED = 'applied';
@@ -87,7 +95,8 @@ final class StagedChangesController
      *   'site_key'        -> lpo_site_key only
      *   'api_signature'   -> zaxaa_api_signature only
      *   'bridge_config'   -> lpo_bridge_config only
-     *   'revcontent_user' -> revcontent_user_id and revcontent_user_secret only
+     *   'revcontent_user' -> revcontent_user_id and revcontent_user_secret only,
+     *                        which 1.9.82 dropped; a proposal stored before it can still hold them
      * The broader forms were measured and rejected: '_key' also matches
      * export_keyword*, user_pref_keyword and user_keyword_searched_or_bidded;
      * 'signature' also matches attribution_signature and signature_state;
@@ -100,7 +109,9 @@ final class StagedChangesController
      * only ever redact that column whole — parsing someone else's JSON to
      * redact a member is not something this class should be doing.
      * PreferenceSecretCoverageTest fails when a `202_users_pref` column
-     * ServedPreferences does not serve is not matched here.
+     * ServedPreferences does not serve is not matched here. An integration's
+     * secret is matched by its name too, whatever its shape
+     * (Prosper202\Integrations\Registry).
      */
     private const SECRET_KEY_SUBSTRINGS = [
         'api_key', 'apikey', 'password', 'passwd', 'secret',
@@ -121,9 +132,11 @@ final class StagedChangesController
             => 'the API key to delete is itself the last path segment',
     ];
 
+    /** @param ?\Closure(array<string, mixed>): void $onDecided told of each stored change applied or discarded */
     public function __construct(
         private readonly ServerStateStore $store,
         private readonly Auth $auth,
+        private readonly ?\Closure $onDecided = null,
     ) {
     }
 
@@ -151,9 +164,10 @@ final class StagedChangesController
     /**
      * Record a proposed write. $preview is the delete dry-run preview when
      * the operation is a DELETE with one available, else null; for creates
-     * and updates the payload itself is the preview.
+     * and updates the payload itself is the preview. $agent names the key the
+     * AI agent limits hold, when one proposes it.
      */
-    public function stage(string $method, string $path, array $payload, ?array $preview): array
+    public function stage(string $method, string $path, array $payload, ?array $preview, ?string $agent = null): array
     {
         $secrets = self::secretKeysIn($payload);
         if ($secrets !== []) {
@@ -189,6 +203,8 @@ final class StagedChangesController
             // Which key proposed it (SourceRef::apiKey(), a digest): only
             // that key may withdraw it without write access to the area.
             'staged_by_key_ref' => $this->auth->apiKeyRef(),
+            // For the kill switch, which pauses what an agent's applied proposals changed.
+            'agent' => $agent,
             'expires_at_epoch' => $now + self::ttlSeconds(),
             'applied_at' => null,
             'applied_by' => null,
@@ -197,7 +213,11 @@ final class StagedChangesController
             'last_error' => null,
         ];
 
-        $this->store->stageWriteChange($this->auth->userId(), $change);
+        $this->audited('staged-changes', $change['change_id'], 'stage', function () use ($change): bool {
+            $this->store->stageWriteChange($this->auth->userId(), $change);
+
+            return true;
+        });
 
         return [
             'data' => $this->present($change),
@@ -262,6 +282,45 @@ final class StagedChangesController
     }
 
     /**
+     * The change with what a person approves it by: who proposed it, what it
+     * does in words, the record as it is now, and `shown`, which an apply
+     * carries back so it is refused when either has moved on.
+     *
+     * @param callable(int): StagedChangeRecord $recordOf the reader of a proposer's records
+     */
+    public function review(string $changeId, callable $recordOf, StagedChangePeople $people): array
+    {
+        $change = $this->requireVisibleChange($changeId);
+        if (!$this->keyReads($change)) {
+            throw new NotFoundException('Staged change not found');
+        }
+        $record = $recordOf((int)$change['created_by']);
+        $open = ($change['status'] ?? '') === self::STATUS_STAGED && time() <= (int)($change['expires_at_epoch'] ?? 0);
+        // Naming a decided change's record is not worth asking OpenAI or Maxx.
+        $current = $open || !in_array(self::changeArea($change), ['ad-connections', 'maxx'], true) ? $record->read($change) : null;
+        $name = null;
+        if (!$open || $current === null) {
+            // What a decided change's record holds now is not what the change
+            // was decided against: only its name is taken from it.
+            $kept = is_array($change['preview'] ?? null) ? ($change['preview']['record'] ?? null) : null;
+            $name = StagedChangeReview::nameOf(is_array($current['record'] ?? null) ? $current['record'] : (is_array($kept) ? $kept : []));
+            $current = ['state' => 'closed', 'record' => null, 'note' => null, 'changes' => [], 'also' => null];
+        }
+        $review = StagedChangeReview::build($change, $current, $record->nameAt(...));
+        if (!$open && $review['record_name'] === null) {
+            $review['record_name'] = $name;
+        }
+
+        return ['data' => [
+            'change' => $this->present($change),
+            'proposed_by' => $people->proposer($change),
+            'decided_by' => $people->decider($change),
+            'review' => $review,
+            'shown' => $open ? StagedChangeReview::digest($change, $current) : null,
+        ]];
+    }
+
+    /**
      * Whether this key may read what a change records. Its payload and
      * preview show the write, so a key that may not read the change's area
      * (one made for an AI connection reaches only its tools' areas) does not
@@ -319,6 +378,22 @@ final class StagedChangesController
     }
 
     /**
+     * The key the AI agent limits cover that proposed the change, or null
+     * when a person or a key they do not cover did. A proposal a key made
+     * before 1.9.83 does not say which, so it counts as an agent's.
+     *
+     * @param array<string, mixed> $change
+     */
+    private static function proposingAgent(array $change): ?string
+    {
+        if (!array_key_exists('agent', $change)) {
+            return (string) ($change['staged_by_key_ref'] ?? '') !== '' ? 'an API key, before 1.9.83' : null;
+        }
+
+        return is_string($change['agent']) ? $change['agent'] : null;
+    }
+
+    /**
      * Apply a staged change: transition staged→applying atomically (so two
      * concurrent applies cannot both fire), re-dispatch the recorded write
      * through the router via $dispatch — which re-runs validation, route
@@ -327,24 +402,48 @@ final class StagedChangesController
      * returns the change to staged with the error recorded, so it can be
      * corrected or discarded rather than silently lost.
      *
-     * @param callable(string, string, array, int): mixed $dispatch
-     *        Receives (method, path, recorded payload, proposer user id).
+     * @param callable(string, string, array, int, ?string): mixed $dispatch
+     *        Receives (method, path, recorded payload, proposer user id, the
+     *        agent that proposed it when the AI agent limits held it).
      *        The write is performed as the proposer so it lands in the
      *        account that proposed it; authorization still runs against the
      *        applier inside the dispatched route.
+     * @param array<array-key, mixed> $payload `shown`, the digest review() answered, when the caller showed it
+     * @param ?callable(int): StagedChangeRecord $recordOf review()'s, for comparing with it
      */
-    public function apply(string $changeId, callable $dispatch): array
+    public function apply(string $changeId, callable $dispatch, array $payload = [], ?callable $recordOf = null, ?callable $oneAtATime = null): array
     {
+        PayloadKeys::refuseUnknown($payload, ['shown'], 'an apply');
+        $shown = $payload['shown'] ?? null;
+        if (array_key_exists('shown', $payload) && (!is_string($shown) || preg_match('/^[0-9a-f]{64}$/D', $shown) !== 1)) {
+            throw new ValidationException('Validation failed', [
+                'shown' => 'The `shown` value GET /staged-changes/{id}/review answered, 64 hexadecimal characters.',
+            ]);
+        }
         $change = $this->requireVisibleChange($changeId);
-        $ownerId = (int)$change['created_by'];
 
         // The applier needs write access to the area the change touches; a
         // propose-only (`stage`) key cannot apply its own proposals. Asked
         // first: a key that may not apply changes nothing and learns no
         // status from the refusal.
         $this->requireChangeWrite($change);
-        $this->requireTaskOwner($ownerId);
+        $this->requireTaskOwner((int)$change['created_by']);
 
+        // Compared, then written: approvals take turns, or each would compare
+        // with the record as it was before the other.
+        $run = fn (): array => $this->applyVisible($change, $dispatch, $shown, $recordOf);
+
+        return $shown === null || $oneAtATime === null ? $run() : $oneAtATime($run);
+    }
+
+    /**
+     * @param array<string, mixed> $change one this caller may apply
+     * @return array{data: array<string, mixed>}
+     */
+    private function applyVisible(array $change, callable $dispatch, ?string $shown, ?callable $recordOf): array
+    {
+        $changeId = (string)$change['change_id'];
+        $ownerId = (int)$change['created_by'];
         if (self::isStaleApplying($change)) {
             $this->failInterrupted($ownerId, $changeId);
         }
@@ -366,7 +465,8 @@ final class StagedChangesController
         // Status and expiry are re-checked inside the locked transition so a
         // concurrent apply/discard or an expiry crossing between the read
         // above and this claim cannot slip through.
-        $claimed = $this->store->updateStagedChange($ownerId, $changeId, function (array $current): ?array {
+        // The audit log's line is for the approval; what the write then changes has its own lines.
+        $claimed = $this->audited('staged-changes', $changeId, 'apply', fn () => $this->store->updateStagedChange($ownerId, $changeId, function (array $current): ?array {
             if (!self::isClaimable($current)) {
                 return null; // someone else applied or discarded it first
             }
@@ -376,7 +476,7 @@ final class StagedChangesController
             $current['status'] = self::STATUS_APPLYING;
             $current['applying_since'] = time();
             return $current;
-        });
+        }));
         if ($claimed === null) {
             throw new ConflictException("Change $changeId expired or was applied or discarded concurrently.");
         }
@@ -397,12 +497,17 @@ final class StagedChangesController
             ));
         }
 
+        if ($shown !== null) {
+            $this->requireAsShown($change, $shown, $recordOf);
+        }
+
         try {
             $response = $dispatch(
                 (string)$change['method'],
                 (string)$change['path'],
                 $storedPayload,
-                $ownerId
+                $ownerId,
+                self::proposingAgent($change)
             );
         } catch (WriteCommittedException $e) {
             // The handler's write landed and a later step failed. Returning
@@ -413,7 +518,7 @@ final class StagedChangesController
             $this->store->updateStagedChange($ownerId, $changeId, function (array $current) use ($e): array {
                 $current['status'] = self::STATUS_APPLY_INTERRUPTED;
                 $current['interrupted_at'] = gmdate('c');
-                $current['last_error'] = $e->getMessage();
+                $current['last_error'] = HttpException::forRecord($e);
                 return $current;
             });
             throw $e;
@@ -423,7 +528,7 @@ final class StagedChangesController
             // discarded.
             $this->store->updateStagedChange($ownerId, $changeId, function (array $current) use ($e): array {
                 $current['status'] = self::STATUS_STAGED;
-                $current['last_error'] = $e->getMessage();
+                $current['last_error'] = HttpException::forRecord($e);
                 return $current;
             });
             throw $e;
@@ -436,6 +541,7 @@ final class StagedChangesController
             $current['last_error'] = null;
             return $current;
         });
+        ($this->onDecided ?? static fn (array $change): null => null)($change);
 
         $result = null;
         if (is_array($response)) {
@@ -483,6 +589,40 @@ final class StagedChangesController
         ];
     }
 
+    /**
+     * Refuses an apply of something else than its approver was shown. The
+     * change is claimed by now, so it goes back to staged either way.
+     */
+    private function requireAsShown(array $change, string $shown, ?callable $recordOf): void
+    {
+        $changeId = (string)$change['change_id'];
+        try {
+            if ($recordOf === null) {
+                throw new \LogicException('An apply that carries what was shown needs the record to compare with.');
+            }
+            $same = hash_equals(StagedChangeReview::digest($change, $recordOf((int)$change['created_by'])->read($change)), $shown);
+        } catch (\Throwable $e) {
+            $this->putBack((int)$change['created_by'], $changeId, 'the record could not be read, so nothing was applied');
+            throw $e;
+        }
+        if (!$same) {
+            $this->putBack((int)$change['created_by'], $changeId, null);
+            throw new ConflictException(
+                'The record has changed since you were shown this change, so nothing was applied. Look at it again, then decide.',
+                ['reason' => 'changed_since_shown', 'change_id' => $changeId]
+            );
+        }
+    }
+
+    private function putBack(int $ownerId, string $changeId, ?string $error): void
+    {
+        $this->store->updateStagedChange($ownerId, $changeId, static function (array $current) use ($error): array {
+            $current['status'] = self::STATUS_STAGED;
+            $current['last_error'] = $error ?? $current['last_error'] ?? null;
+            return $current;
+        });
+    }
+
     public function discard(string $changeId): array
     {
         $change = $this->requireVisibleChange($changeId);
@@ -509,7 +649,7 @@ final class StagedChangesController
             $this->failInterrupted($ownerId, $changeId);
         }
 
-        $updated = $this->store->updateStagedChange($ownerId, $changeId, function (array $current): ?array {
+        $updated = $this->audited('staged-changes', $changeId, 'discard', fn () => $this->store->updateStagedChange($ownerId, $changeId, function (array $current): ?array {
             if (!self::isClaimable($current)) {
                 return null;
             }
@@ -517,7 +657,7 @@ final class StagedChangesController
             $current['discarded_at'] = gmdate('c');
             $current['discarded_by'] = $this->auth->userId();
             return $current;
-        });
+        }));
         if ($updated === null) {
             throw new ConflictException(sprintf(
                 "Change %s is %s, not staged — nothing to discard.",
@@ -525,6 +665,8 @@ final class StagedChangesController
                 (string)($change['status'] ?? 'unknown')
             ));
         }
+
+        ($this->onDecided ?? static fn (array $change): null => null)($change);
 
         return ['data' => $this->present($updated)];
     }
@@ -629,7 +771,7 @@ final class StagedChangesController
     private static function isSecretKeyName(string $key): bool
     {
         $name = strtolower(trim($key));
-        if (in_array($name, self::SECRET_PAYLOAD_KEYS, true)) {
+        if (in_array($name, self::SECRET_PAYLOAD_KEYS, true) || isset(Registry::secrets()[$name])) {
             return true;
         }
         foreach (self::SECRET_KEY_SUBSTRINGS as $needle) {
@@ -715,7 +857,7 @@ final class StagedChangesController
     {
         // Which key staged it decides who may withdraw it; readers see the
         // user (created_by), not a digest of the key.
-        unset($change['staged_by_key_ref']);
+        unset($change['staged_by_key_ref'], $change['agent']);
         $change['expired'] = ($change['status'] ?? '') === self::STATUS_STAGED
             && time() > (int)($change['expires_at_epoch'] ?? 0);
         if (is_array($change['payload'] ?? null)) {

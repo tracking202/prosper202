@@ -53,6 +53,21 @@ final class SkillBundleTest extends TestCase
     }
 
 
+    /** A row whose sales are in two currencies has no profit to work out; an assistant told nothing takes its income for all of it. */
+    public function testEverySkillThatJudgesMoneySaysWhatOtherCurrenciesMean(): void
+    {
+        $texts = [];
+        foreach (['google-ads-with-prosper202', 'autopilot-review-with-prosper202'] as $slug) {
+            $texts[$slug] = (string) file_get_contents(dirname(__DIR__, 2) . "/.claude/skills/$slug/SKILL.md");
+        }
+        $bundle = SkillBundle::load();
+        $texts += $bundle->files($bundle->ids(), SkillSettings::read([], 'USD'));
+        self::assertCount(6, $texts);
+        foreach ($texts as $slug => $text) {
+            self::assertMatchesRegularExpression('/`other_currencies`.{0,500}null.{0,80}not\s+a\s+loss/s', $text, $slug);
+        }
+    }
+
     public function testWeeklyReviewDocumentsObservedAndProjectedFallbacks(): void
     {
         $markdown = SkillBundle::load()->render(

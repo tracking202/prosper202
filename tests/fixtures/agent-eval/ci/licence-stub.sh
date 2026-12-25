@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 #
-# CI only: answer my.tracking202.com from a local HTTPS stub, so a job that
+# CI only: answer my.prosper202.com, and my.tracking202.com, which versions
+# before 1.9.83 ask, from a local HTTPS stub, so a job that
 # installs Prosper202 never sends traffic to production. Production rejects
 # unknown licence keys (since 2026-10-09) and CI's key is a test key, and the
 # installer checks the key before it creates the account.
 #
-# A throwaway certificate for my.tracking202.com is trusted by the runner's
-# CA store and the name points at 127.0.0.1 in /etc/hosts, so TLS
+# A throwaway certificate for both names is trusted by the runner's
+# CA store and they point at 127.0.0.1 in /etc/hosts, so TLS
 # verification stays fully on and no product code knows about the stub.
 # The licence check answers "Key valid" + paid:true for a non-empty key and
 # 404 "Key not found" for an empty one; a key ending in one of the suffixes
@@ -23,9 +24,13 @@
 
 set -euo pipefail
 
+# The probes below reach the stub through /etc/hosts or nothing.
+# shellcheck source=tests/Support/offline.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../../Support/offline.sh"
+
 ACTION="${1:-}"
 DIR="${2:-}"
-URL=https://my.tracking202.com/api/v2/validate-customers-key
+URL=https://my.prosper202.com/api/v2/validate-customers-key
 
 if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
     echo "licence-stub.sh: CI only (it edits /etc/hosts and the system CA store)." >&2
@@ -41,19 +46,19 @@ if [ "$ACTION" = stop ]; then
         sudo kill "$(cat "$DIR/stub.pid")" || true
     fi
     if [ -f "$DIR/requests.log" ]; then
-        echo "Requests sent to my.tracking202.com:"
+        echo "Requests sent to the licence service:"
         sort "$DIR/requests.log" | uniq -c
     fi
     exit 0
 fi
 
 mkdir -p "$DIR"
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=my.tracking202.com" \
-    -addext "subjectAltName=DNS:my.tracking202.com" \
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=my.prosper202.com" \
+    -addext "subjectAltName=DNS:my.prosper202.com,DNS:my.tracking202.com" \
     -keyout "$DIR/key.pem" -out "$DIR/cert.pem" 2>/dev/null
 sudo cp "$DIR/cert.pem" /usr/local/share/ca-certificates/p202-ci-stub.crt
 sudo update-ca-certificates > /dev/null
-echo "127.0.0.1 my.tracking202.com" | sudo tee -a /etc/hosts > /dev/null
+echo "127.0.0.1 my.prosper202.com my.tracking202.com" | sudo tee -a /etc/hosts > /dev/null
 
 cat > "$DIR/stub.py" <<'PY'
 import http.server, json, os, ssl, sys, urllib.parse
@@ -114,11 +119,11 @@ class Stub(http.server.BaseHTTPRequestHandler):
                     return self.send_json(200, {"code": 200, "msg": "Key not checked", "checked": False})
                 return self.send_json(200, {"code": 200, "msg": "Key valid"})
             if key.endswith("-redirect"):
-                return self.redirect("https://my.tracking202.com/api/v2/validate-customers-key/moved")
+                return self.redirect("https://my.prosper202.com/api/v2/validate-customers-key/moved")
             if key.endswith("-redirect-away"):
                 return self.redirect("https://evil.example/api/v2/validate-customers-key")
             if key.endswith("-redirect-loop"):
-                return self.redirect("https://my.tracking202.com/api/v2/validate-customers-key")
+                return self.redirect("https://my.prosper202.com/api/v2/validate-customers-key")
             for suffix, (status, payload) in self.ANSWERS.items():
                 if key.endswith(suffix):
                     return self.send_json(status, payload)

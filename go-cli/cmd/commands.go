@@ -40,17 +40,26 @@ type commandInfo struct {
 	// Tasks are the command lines this command runs for a task, with the
 	// web UI pages that do the same and the words people use for it.
 	Tasks []taskInfo `json:"tasks,omitempty"`
+	// What the command prints, for the commands outputFieldsGen has: the
+	// fields to choose --fields and filters from, where they are, and the
+	// answer's other keys.
+	OutputFields   []outputField `json:"output_fields,omitempty"`
+	OutputRows     string        `json:"output_rows,omitempty"`
+	OutputEnvelope []string      `json:"output_envelope,omitempty"`
+	OutputNote     string        `json:"output_note,omitempty"`
 }
 
 type flagInfo struct {
 	Name          string            `json:"name"`
+	Aliases       []string          `json:"aliases,omitempty"` // other names the parser takes for it, as flagAliases gives them
 	Shorthand     string            `json:"shorthand,omitempty"`
 	Type          string            `json:"type"`
 	Default       string            `json:"default"`
 	Usage         string            `json:"usage"`
 	AllowedValues []string          `json:"allowed_values,omitempty"`
 	ValueAliases  map[string]string `json:"value_aliases,omitempty"`
-	ValueList     bool              `json:"value_list,omitempty"` // comma-separated, each item one of allowed_values
+	ValuePrefix   string            `json:"value_prefix,omitempty"` // any value starting with this is accepted too
+	ValueList     bool              `json:"value_list,omitempty"`   // comma-separated, each item one of allowed_values
 	Required      bool              `json:"required"`
 	Persistent    bool              `json:"persistent,omitempty"` // inherited by the command's subcommands
 }
@@ -99,10 +108,19 @@ func describeCommand(c *cobra.Command) commandInfo {
 		Flags:    []flagInfo{},
 		Tasks:    tasksFor(c.CommandPath()),
 	}
+	if long, ok := longWithoutOutput[c]; ok {
+		info.Long = strings.TrimSpace(long)
+	}
+	if out, ok := outputFieldsGen[info.Path]; ok {
+		info.OutputFields, info.OutputRows = out.Fields, out.Rows
+		info.OutputEnvelope, info.OutputNote = out.Beside, out.Note
+	}
 	persistent := c.PersistentFlags()
 	c.LocalFlags().VisitAll(func(f *pflag.Flag) {
 		if keepFlag(f) {
-			info.Flags = append(info.Flags, describeFlag(f, persistent.Lookup(f.Name) == f))
+			d := describeFlag(f, persistent.Lookup(f.Name) == f)
+			d.Aliases = aliasesOfFlag(c.Flags(), f.Name)
+			info.Flags = append(info.Flags, d)
 		}
 	})
 	return info
@@ -120,6 +138,7 @@ func describeFlag(f *pflag.Flag, persistent bool) flagInfo {
 	}
 	if spec := enumSpecs[f]; spec != nil {
 		info.AllowedValues = spec.values
+		info.ValuePrefix = spec.prefix
 		info.ValueList = spec.list
 		if len(spec.aliases) > 0 {
 			info.ValueAliases = spec.aliases
@@ -145,11 +164,14 @@ var commandsCmd = &cobra.Command{
 	Use:   "commands [command...]",
 	Short: "List every command and flag (with allowed values) in one call; --json for agents",
 	Long: "Dumps the command tree: for each command its path, aliases, description, examples\n" +
-		"and flags (name, shorthand, type, default, usage, allowed values, required). Global\n" +
+		"and flags (name, aliases, shorthand, type, default, usage, allowed values, required). Global\n" +
 		"flags are listed once under global_flags. Name a command to list only its subtree.\n\n" +
+		"--json also lists what the report, attribution and LTV commands print: output_fields (each\n" +
+		"field's name, type and meaning, for --fields and filters), output_rows (where the fields\n" +
+		"are: data[] or data) and output_envelope (the keys beside them).\n\n" +
 		"--brief is the catalog an agent reads to choose a command: every command on one\n" +
 		"line (its path, summary and the web UI page it does, with that page's command line),\n" +
-		"and the pages no command does; about 6,000 tokens. It prints as text even where an\n" +
+		"and the pages no command does; about 10,000 tokens. It prints as text even where an\n" +
 		"agent would get JSON by default; --json gives it as JSON. Then `p202 <command> --help`\n" +
 		"for the flags. To rank commands by your words instead, use `p202 search <words>`.",
 	Example: "  p202 commands --brief\n  p202 commands --json\n  p202 commands report\n  p202 commands --quiet",
@@ -201,7 +223,7 @@ type briefElsewhere struct {
 // model given only this catalog chose the right command first for all 30,
 // where the best keyword search found 16; on 36 tasks an agent phrased, 34
 // against 27 (search_rank.go). At this CLI's
-// size the catalog costs about 6,000 tokens, where `commands --json` is
+// size the catalog costs about 10,000 tokens, where `commands --json` is
 // about 120,000; Cloudflare's cf, at 2,900 commands, cannot hand an agent
 // its catalog, which is why it searches.
 func writeBriefCatalog(w io.Writer, tree commandTree) error {

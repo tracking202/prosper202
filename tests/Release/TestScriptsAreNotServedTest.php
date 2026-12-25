@@ -24,7 +24,7 @@ use Tests\TestCase;
  *
  * build/ is held to the same: its release tools and the Docker config writer
  * (write-config.php writes 202-config.php from the environment, before the
- * setup wizard has run) are runnable scripts too. The image sends only the two
+ * setup wizard has run) are runnable scripts too. The image sends only the
  * files its Dockerfile copies out of the docroot by name, and removes build/
  * from the docroot after its `COPY .`.
  *
@@ -63,6 +63,11 @@ final class TestScriptsAreNotServedTest extends TestCase
         'tests/fixtures/benchmarks-service/router.php' => "php -S's router for the local stand-in of the shared"
             . ' benchmarks service. Its first statement answers 404 under any SAPI but cli-server, and under php -S'
             . ' it answers 500 until BENCHMARKS_STANDIN_DB names its SQLite file.',
+        'tests/fixtures/host-survey-receiver.php' => "php -S's router for the local stand-in of the hosting survey's"
+            . ' receiver. Its first statement answers 404 under any SAPI but cli-server, and under php -S it answers'
+            . ' 500 until P202_SURVEY_LOG names its log file.',
+        'build/cpanel/plugin/index.live.php' => 'a page of cPanel\'s own server, which install.sh copies into its theme.'
+            . ' Its first statement answers 404 from any other directory.',
         'build/test-install-config.php' => 'the test-install stack mounts it as 202-config.php, so it runs under'
             . ' every page there. Requested on its own it does what a request for 202-config.php does: connects'
             . ' to the database it names and answers nothing.',
@@ -261,7 +266,7 @@ final class TestScriptsAreNotServedTest extends TestCase
             'PATH' => (string) getenv('PATH'),
             'P202_TEST_DB_HOST' => '127.0.0.1', 'P202_TEST_DB_PORT' => '1',
             'P202_DB_HOST' => '127.0.0.1', 'P202_DB_PORT' => '1',
-        ];
+        ] + \Tests\Support\OfflineRun::variables();
         $server = proc_open(
             [PHP_BINARY, '-d', 'display_errors=1', '-S', "127.0.0.1:{$port}", '-t', (string) realpath(self::REPO)],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],

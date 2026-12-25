@@ -62,7 +62,12 @@ func crudDateValue(f crudField, v string, update bool) (interface{}, error) {
 var forecastEventRecurrences = []string{"none", "monthly", "yearly", "custom"}
 
 type crudEntity struct {
-	Name          string
+	Name string
+	// Display is what the web UI calls one of them ("traffic source account"),
+	// where that is not Name with its hyphens as spaces.
+	Display string
+	// AliasNote says in the group's help what an older alias names.
+	AliasNote     string
 	Aliases       []string
 	Plural        string
 	Endpoint      string
@@ -85,6 +90,15 @@ type crudEntity struct {
 	// ListPage is the page `list` shows the same records as ("Setup ›
 	// Landing Pages"), said in its help so `p202 search` finds it by name.
 	ListPage string
+}
+
+// displayName is the entity as its help names it: the web UI's words, with
+// the command's own name after them when the two differ.
+func (e crudEntity) displayName() string {
+	if e.Display == "" {
+		return strings.ReplaceAll(e.Name, "-", " ")
+	}
+	return e.Display + " (" + e.Name + ")"
 }
 
 // resolvePublicID treats id as a public id and returns the matching internal id
@@ -168,7 +182,7 @@ func deleteArgsValidatorN(base int) cobra.PositionalArgs {
 
 // deleteDryRunFlagDesc is the shared help text for --dry-run on every delete
 // command, so the contract reads identically across the whole CLI.
-const deleteDryRunFlagDesc = "Preview what the delete would remove (record + cascade counts) without deleting"
+const deleteDryRunFlagDesc = "Preview what would be removed (record + cascade counts) without deleting"
 
 // registerDeleteFlags attaches the flag set every bulk-capable delete shares:
 // --force to skip the confirmation prompt, --ids for bulk deletes, and
@@ -551,6 +565,11 @@ var idSources = map[string]string{
 	"landing_page_id": "p202 landing-page list",
 	"text_ad_id":      "p202 text-ad list",
 	"rotator_id":      "p202 rotator list",
+	"click_id":        "p202 click list",
+	"registration_id": "p202 app list",
+	"goal_id":         "p202 goal list",
+	"model":           "p202 attribution model list",
+	"customer_id":     "p202 ltv customers",
 }
 
 // withIDSource adds the list command an id comes from to an id flag's help,
@@ -578,7 +597,7 @@ func crudCreateExample(entity crudEntity) string {
 		}
 		line += " --" + strings.ReplaceAll(f.Name, "_", "-") + " " + value
 	}
-	return line + " --json"
+	return line + " --json\n  (--json prints the whole new record, its id included; -q prints only the id)"
 }
 
 // crudUpdateExample changes one field; the others are left as they are.
@@ -592,7 +611,9 @@ func crudUpdateExample(entity crudEntity) string {
 		value = f.Enum[0]
 	}
 	return "  p202 " + entity.Name + " update <id from p202 " + entity.Name + " list> --" + strings.ReplaceAll(f.Name, "_", "-") + " " + value + " --json\n" +
-		"  (only the flags given are sent; the rest of the " + entity.Name + " is unchanged)"
+		"  (only the flags given are sent; the rest of the " + entity.Name + " is unchanged)\n" +
+		"  p202 --staged " + entity.Name + " update <id> --" + strings.ReplaceAll(f.Name, "_", "-") + " " + value + "\n" +
+		"  (proposes the change instead of making it; `p202 change apply <change id>` makes it)"
 }
 
 // requireCRUDFields refuses a create missing a field the controller
@@ -952,6 +973,9 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 		Aliases: entity.Aliases,
 		Short:   fmt.Sprintf("Manage %s", entity.Plural),
 	}
+	if entity.AliasNote != "" {
+		parentCmd.Long = parentCmd.Short + ".\n\n" + entity.AliasNote
+	}
 
 	// list
 	listCmd := &cobra.Command{
@@ -1128,7 +1152,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 	// get
 	getCmd := &cobra.Command{
 		Use:   "get <id>",
-		Short: fmt.Sprintf("Get a %s by ID", entity.Name),
+		Short: fmt.Sprintf("Get a %s by ID", entity.displayName()),
 		Long:  getLongHelp(entity),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
@@ -1157,7 +1181,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 	// create
 	createCmd := &cobra.Command{
 		Use:     "create",
-		Short:   fmt.Sprintf("Create a new %s", entity.Name),
+		Short:   fmt.Sprintf("Create a new %s", entity.displayName()),
 		Example: crudCreateExample(entity),
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
 			done := metrics.Timer("create", entity.Endpoint)
@@ -1210,7 +1234,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 	// update
 	updateCmd := &cobra.Command{
 		Use:     "update <id>",
-		Short:   fmt.Sprintf("Update a %s", entity.Name),
+		Short:   fmt.Sprintf("Update a %s", entity.displayName()),
 		Example: crudUpdateExample(entity),
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
@@ -1313,8 +1337,11 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 	// delete
 	deleteCmd := &cobra.Command{
 		Use:   "delete <id>",
-		Short: fmt.Sprintf("Delete a %s", entity.Name),
-		Args:  deleteArgsValidator,
+		Short: fmt.Sprintf("Delete a %s", entity.displayName()),
+		Example: "  p202 " + entity.Name + " delete <id from p202 " + entity.Name + " list> --dry-run\n" +
+			"  p202 --staged " + entity.Name + " delete <id>\n" +
+			"  (proposes the delete instead of making it; `p202 change apply <change id>` makes it)",
+		Args: deleteArgsValidator,
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
 			done := metrics.Timer("delete", entity.Endpoint)
 			defer func() { done(retErr == nil, errString(retErr)) }()
@@ -1353,9 +1380,9 @@ var crudEntities = []crudEntity{
 			{Name: "aff_campaign_url_3", Desc: "Offer URL 3", Clearable: true},
 			{Name: "aff_campaign_url_4", Desc: "Offer URL 4", Clearable: true},
 			{Name: "aff_campaign_url_5", Desc: "Offer URL 5", Clearable: true},
-			{Name: "aff_campaign_payout", Desc: "Default payout", Required: true},
-			{Name: "aff_campaign_currency", Desc: "Currency code (e.g. USD)"},
-			{Name: "aff_campaign_foreign_payout", Desc: "Foreign currency payout"},
+			{Name: "aff_campaign_payout", Desc: "What a conversion pays by default: a number with up to 2 decimals (12.50), no currency sign, in the account's currency", Required: true},
+			{Name: "aff_campaign_currency", Desc: "The currency the campaign pays in (e.g. USD; default: the account's)"},
+			{Name: "aff_campaign_foreign_payout", Desc: "The payout in --aff-campaign-currency when that is not the account's; send --aff-campaign-payout too, in the account's currency (neither is converted). Default 0: paid in the account's currency"},
 			{Name: "aff_network_id", Desc: "Category id, from `p202 aff-network list`", Required: true},
 			{Name: "aff_campaign_cloaking", Desc: "Enable cloaking (1) or not (0)", Enum: binaryValues},
 			{Name: "aff_campaign_rotate", Desc: "Enable rotation (1) or not (0)", Enum: binaryValues},
@@ -1375,6 +1402,7 @@ var crudEntities = []crudEntity{
 	},
 	{
 		Name:     "aff-network",
+		Display:  "category",
 		Aliases:  []string{"category"},
 		Plural:   "categories (groups of campaigns)",
 		Endpoint: "aff-networks",
@@ -1384,37 +1412,45 @@ var crudEntities = []crudEntity{
 		},
 	},
 	{
-		Name:     "ppc-network",
+		Name:    "ppc-network",
+		Display: "traffic source",
+		AliasNote: "A traffic source is the network you buy from (Google Ads, Meta); its accounts are\n" +
+			"`p202 ppc-account`. The older alias `traffic-network` still names this command.\n" +
+			"`traffic-source` does not: it is an older alias of `p202 ppc-account`.",
 		Aliases:  []string{"traffic-network"},
-		Plural:   "traffic source networks (PPC networks)",
+		Plural:   "traffic sources (ppc-network)",
 		Endpoint: "ppc-networks",
 		Fields: []crudField{
-			{Name: "ppc_network_name", Desc: "Network name", Required: true},
+			{Name: "ppc_network_name", Desc: "Traffic source name", Required: true},
 		},
 	},
 	{
-		Name:     "ppc-account",
-		Aliases:  []string{"traffic-source"},
-		Plural:   "traffic sources (PPC accounts)",
+		Name:    "ppc-account",
+		Display: "traffic source account",
+		AliasNote: "A traffic source account is one account on a traffic source (`p202 ppc-network`).\n" +
+			"The older alias `traffic-source` still names this command, so scripts keep working;\n" +
+			"it lists accounts, not traffic sources.",
+		Aliases:  []string{"traffic-source-account", "traffic-source"},
+		Plural:   "traffic source accounts (ppc-account)",
 		Endpoint: "ppc-accounts",
 		Fields: []crudField{
-			{Name: "ppc_account_name", Desc: "Account name", Required: true},
-			{Name: "ppc_network_id", Desc: "PPC network ID", Required: true},
-			{Name: "ppc_account_default", Desc: "Set as default account (1) or not (0)", Enum: binaryValues},
+			{Name: "ppc_account_name", Desc: "Traffic source account name", Required: true},
+			{Name: "ppc_network_id", Desc: "Traffic source ID", Required: true},
+			{Name: "ppc_account_default", Desc: "Mark it the default account (1) or not (0, the default on create)", Enum: binaryValues},
 		},
 		ListParams: []crudField{
-			{Name: "ppc_network_id", QueryKey: "filter[ppc_network_id]", Desc: "Filter by PPC network ID"},
+			{Name: "ppc_network_id", QueryKey: "filter[ppc_network_id]", Desc: "Filter by traffic source ID"},
 		},
 	},
 	{
 		Name:          "tracker",
-		Plural:        "trackers (tracking links that tie a traffic source to a campaign and landing page)",
+		Plural:        "trackers (tracking links that tie a traffic source account to a campaign and landing page)",
 		Endpoint:      "trackers",
 		IDField:       "tracker_id",
 		PublicIDField: "tracker_id_public",
 		Fields: []crudField{
 			{Name: "aff_campaign_id", Desc: "Campaign ID (from `p202 campaign list`); 0 for a link to a redirector (--rotator-id) or an advanced landing page", Required: true},
-			{Name: "ppc_account_id", Desc: "PPC account ID"},
+			{Name: "ppc_account_id", Desc: "Traffic source account ID"},
 			{Name: "text_ad_id", Desc: "Text ad ID"},
 			{Name: "landing_page_id", Desc: "Landing page ID"},
 			{Name: "rotator_id", Desc: "Rotator ID"},
@@ -1425,7 +1461,7 @@ var crudEntities = []crudEntity{
 		},
 		ListParams: []crudField{
 			{Name: "aff_campaign_id", QueryKey: "filter[aff_campaign_id]", Desc: "Filter by campaign ID"},
-			{Name: "ppc_account_id", QueryKey: "filter[ppc_account_id]", Desc: "Filter by PPC account ID"},
+			{Name: "ppc_account_id", QueryKey: "filter[ppc_account_id]", Desc: "Filter by traffic source account ID"},
 			{Name: "landing_page_id", QueryKey: "filter[landing_page_id]", Desc: "Filter by landing page ID"},
 			{Name: "rotator_id", QueryKey: "filter[rotator_id]", Desc: "Filter by rotator ID"},
 		},
@@ -1512,6 +1548,7 @@ func init() {
 			cmd.AddCommand(newLandingPageCodeCmd(e))
 			cmd.AddCommand(newLandingPageCheckCmd(e))
 			cmd.AddCommand(newLandingPageSplitTestCmd(e))
+			cmd.AddCommand(newLandingPageSendToWinnerCmd(e))
 			cmd.AddCommand(newLandingPageTestPlanCmd(e))
 			cmd.AddCommand(newLandingPagePriceTestCmd(e))
 		case "ppc-network":
@@ -1533,49 +1570,9 @@ func init() {
 	}
 
 	if campaignCmd != nil {
-		cloneCmd := &cobra.Command{
-			Use:   "clone <id>",
-			Short: "Clone a campaign",
-			Args:  cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				c, err := api.NewFromConfig()
-				if err != nil {
-					return err
-				}
-
-				if err := c.BindTaskReads(); err != nil {
-					return err
-				}
-				sourceData, err := c.Get("campaigns/"+args[0], nil)
-				if err != nil {
-					return err
-				}
-				sourceObj, err := parseDataObject(sourceData)
-				if err != nil {
-					return fmt.Errorf("failed to parse source campaign: %w", err)
-				}
-
-				payload := cloneMutableFields(sourceObj, campaignEntity.Fields)
-				overrideName, _ := cmd.Flags().GetString("name")
-				if overrideName != "" {
-					payload["aff_campaign_name"] = overrideName
-				} else if name, ok := payload["aff_campaign_name"].(string); ok && name != "" {
-					payload["aff_campaign_name"] = name + " (Clone)"
-				}
-
-				idemKey, _ := cmd.Flags().GetString("idempotency-key")
-				clonedData, err := c.PostIdempotent("campaigns", payload, idemKey)
-				if err != nil {
-					return err
-				}
-				return render(clonedData)
-			},
-		}
-		cloneCmd.Flags().String("name", "", "Optional name override for the cloned campaign")
-		registerIdempotencyKeyFlag(cloneCmd)
-		campaignCmd.AddCommand(cloneCmd, newCampaignReplaceURLCmd())
+		campaignCmd.AddCommand(newCampaignCloneCmd(campaignEntity), newCampaignSetupCmd(), newCampaignTemplatesCmd(), newCampaignReplaceURLCmd())
 		campaignCmd.AddCommand(newCampaignCheckURLsCmd())
-		campaignCmd.AddCommand(newCampaignEconomicsCmd())
+		campaignCmd.AddCommand(newCampaignEconomicsCmd(), campaignOverviewCmd)
 	}
 
 	if trackerCmd != nil {
@@ -1611,6 +1608,9 @@ func init() {
 		createWithURLCmd := &cobra.Command{
 			Use:   "create-with-url",
 			Short: "Create a tracker and return its tracking URL",
+			Long: "Creates a new tracker each time it runs, even for a campaign that already has one,\n" +
+				"and prints it with its tracking URL. For an existing tracker's link, find it with\n" +
+				"`p202 tracker list --aff-campaign-id <id>` and use `p202 tracker get-url <id>`.",
 			RunE: func(cmd *cobra.Command, args []string) error {
 				if cmd.Flags().Changed("items") {
 					raw, _ := cmd.Flags().GetString("items")
@@ -1665,7 +1665,11 @@ func init() {
 			},
 		}
 		for _, f := range trackerEntity.Fields {
-			createWithURLCmd.Flags().String(f.Name, "", f.Desc)
+			desc := withIDSource(f.Name, f.Desc)
+			if f.Required {
+				desc += " (required) unless --items is given"
+			}
+			createWithURLCmd.Flags().String(f.Name, "", desc)
 			if f.Enum != nil {
 				enumFlag(createWithURLCmd, f.Name, newEnum(f.Enum))
 			}
@@ -1856,9 +1860,9 @@ func init() {
 				return nil
 			},
 		}
-		bulkURLsCmd.Flags().String("aff_campaign_id", "", "Filter by campaign ID")
-		bulkURLsCmd.Flags().String("ppc_account_id", "", "Filter by PPC account ID")
-		bulkURLsCmd.Flags().String("landing_page_id", "", "Filter by landing page ID")
+		bulkURLsCmd.Flags().String("aff_campaign_id", "", withIDSource("aff_campaign_id", "Filter by campaign ID"))
+		bulkURLsCmd.Flags().String("ppc_account_id", "", withIDSource("ppc_account_id", "Filter by traffic source account ID"))
+		bulkURLsCmd.Flags().String("landing_page_id", "", withIDSource("landing_page_id", "Filter by landing page ID"))
 		bulkURLsCmd.Flags().StringP("limit", "l", "", "Max results")
 		bulkURLsCmd.Flags().StringP("offset", "o", "", "Pagination offset")
 		bulkURLsCmd.Flags().Int("concurrency", 5, "Number of concurrent URL fetches")

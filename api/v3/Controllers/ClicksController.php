@@ -14,6 +14,7 @@ use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\Click\AgentCatalog;
 use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickDeletionConflict;
 use Prosper202\Click\ClickDeletionRefused;
@@ -22,6 +23,7 @@ use Prosper202\Click\ClickRetention;
 use Prosper202\Conversion\BatchInterrupted;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ShowRows;
 
 class ClicksController
 {
@@ -56,7 +58,8 @@ class ClicksController
                 p.platform_name, b.browser_name, dm.device_name, dt.type_name AS device_type,
                 su_ref.site_url_address AS referer, su_lp.site_url_address AS landing,
                 su_out.site_url_address AS outbound,
-                cfr.filter_reason, cfr.entry_id AS filter_entry_id';
+                cfr.filter_reason, cfr.entry_id AS filter_entry_id,
+                cag.agent_id, cag.proof AS agent_proof';
 
     private const DETAIL_JOINS = '
             LEFT JOIN 202_clicks_record cr ON c.click_id = cr.click_id
@@ -82,7 +85,8 @@ class ClicksController
             LEFT JOIN 202_site_urls su_ref ON cs.click_referer_site_url_id = su_ref.site_url_id
             LEFT JOIN 202_site_urls su_lp ON cs.click_landing_site_url_id = su_lp.site_url_id
             LEFT JOIN 202_site_urls su_out ON cs.click_outbound_site_url_id = su_out.site_url_id
-            LEFT JOIN 202_clicks_filter_reason cfr ON c.click_id = cfr.click_id';
+            LEFT JOIN 202_clicks_filter_reason cfr ON c.click_id = cfr.click_id
+            LEFT JOIN 202_click_agents cag ON c.click_id = cag.click_id';
 
     /**
      * Values the visitor (or the visitor's browser) wrote: stripped of
@@ -254,13 +258,15 @@ class ClicksController
         // A deletion rechecks the joined credit with the outer locking read.
         // A nested membership query could still read the ledger's earlier snapshot.
         $joinPublisher = $forDeletion && ($params['publisher_id'] ?? '') !== '';
+        // So does whether the click is a repeat visit.
+        $shown = ShowRows::of(new Connection($this->db), $this->userId, ReportFilter::shows($params));
         ReportFilter::apply(
             $params,
             $timezone,
             $where,
             $binds,
             $types,
-            self::FILTER_COLUMNS,
+            ['click_filtered' => $forDeletion ? $shown->clickFilteredJoined('c') : $shown->clickFiltered('c')] + self::FILTER_COLUMNS,
             $joinPublisher ? 'credit.publisher_user_id' : null
         );
 
@@ -287,7 +293,8 @@ class ClicksController
             if ($reason === 'bot') {
                 $where[] = 'c.click_bot = 1';
             } elseif ($reason === 'not_recorded') {
-                $where[] = 'c.click_bot = 0 AND cfr.click_id IS NULL';
+                $where[] = "c.click_bot = 0 AND (cfr.click_id IS NULL OR cfr.filter_reason = '"
+                    . \Prosper202\Click\Filter\ClickFilterVerdict::NOT_RECORDED . "')";
             } else {
                 $where[] = 'c.click_bot = 0 AND cfr.filter_reason = ?';
                 $binds[] = $reason;
@@ -301,7 +308,8 @@ class ClicksController
             'types' => $types,
             'joins' => self::FILTER_JOINS
                 . (array_key_exists('filter_reason', $params) ? self::REASON_JOIN : '')
-                . ($joinPublisher ? ' LEFT JOIN 202_clicks_publisher credit ON credit.click_id = c.click_id' : ''),
+                . ($joinPublisher ? ' LEFT JOIN 202_clicks_publisher credit ON credit.click_id = c.click_id' : '')
+                . ($forDeletion ? ' ' . $shown->columnJoin('c') : ''),
             'window' => count($windowWhere),
             'narrowing' => $forDeletion
                 ? count($where) - 1 - count($windowWhere) - ReportFilter::unrestrictedChoiceCount($params)
@@ -343,7 +351,7 @@ class ClicksController
                 $row[$money] = (float) $row[$money];
             }
         }
-        $row = self::filterReason($row);
+        $row = self::agent(self::filterReason($row));
         // One "none": a click no rotator routed has no 202_clicks_rotator row
         // (null), and a rotator's default is stored as rule 0 and redirect 0.
         foreach (['rotator_id', 'rule_id', 'rule_redirect_id'] as $id) {
@@ -380,7 +388,8 @@ class ClicksController
 
             return $row;
         }
-        if ($stored === null) {
+        // The marker stands for a reason nothing recorded.
+        if ($stored === null || $stored === \Prosper202\Click\Filter\ClickFilterVerdict::NOT_RECORDED) {
             return $row;
         }
         if (!in_array($stored, \Prosper202\Click\Filter\ClickFilterVerdict::STORED_REASONS, true)) {
@@ -393,6 +402,35 @@ class ClicksController
         }
 
         return $row;
+    }
+
+    /**
+     * The AI agent the click came from (Prosper202\Click\AgentCatalog): its
+     * id, name, kind and proof (`declared` or `verified`), all null for a
+     * click from none.
+     *
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private static function agent(array $row): array
+    {
+        $id = $row['agent_id'] ?? null;
+        $proof = $row['agent_proof'] ?? null;
+        $none = ['agent_id' => null, 'agent' => null, 'agent_kind' => null, 'agent_proof' => null];
+        if ($id === null) {
+            return array_merge($row, $none);
+        }
+        $name = AgentCatalog::name((int) $id);
+        $proven = AgentCatalog::PROOFS[(int) $proof] ?? null;
+        if ($name === null || $proven === null) {
+            throw new \UnexpectedValueException('Click ' . (string) ($row['click_id'] ?? '?')
+                . "'s agent is stored as an unknown value");
+        }
+
+        return array_merge($row, [
+            'agent_id' => (int) $id, 'agent' => $name,
+            'agent_kind' => AgentCatalog::kind((int) $id), 'agent_proof' => $proven,
+        ]);
     }
 
     /** A whole number from $min to $max, or the default when absent; anything else is refused. */

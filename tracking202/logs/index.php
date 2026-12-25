@@ -177,6 +177,9 @@ foreach ($result['rows'] as $row) {
     if ($row['consent_withheld'] !== null) {
         $type .= '<div class="form-text">' . $e('Held back for consent: no ad platform, traffic source pixel or postback was told') . '</div>';
     }
+    if ($row['consent_state'] !== null && $row['consent_state'] !== 'implied') {
+        $type .= '<div class="form-text">' . $e('Consent when recorded: ' . $row['consent_state']) . '</div>';
+    }
     $agent = $row['user_agent'] !== '' ? '<code class="small text-break">' . $e($row['user_agent']) . '</code>' : '—';
     $rows[] = [
         'click' => ['html' => p202_click_breakdown_button($base, $row['click_id'])

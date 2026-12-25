@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * The three sections that show a feed from my.tracking202.com — TV202, Hot
+ * The three sections that show a feed from my.prosper202.com — TV202, Hot
  * Deals (202-resources) and the App Store — on the v2 shell (U7).
  *
  * Each feed is read into plain rows here and the page renders the rows with

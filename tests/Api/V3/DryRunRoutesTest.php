@@ -71,14 +71,19 @@ final class DryRunRoutesTest extends TestCase
             'POST /ad-connections/{id}/campaigns/{objectId}/event-settings',
             'POST /ad-connections/{id}/campaigns/{objectId}/pause',
             'POST /ad-connections/{id}/campaigns/{objectId}/template',
+            'POST /campaigns/setup',
+            'POST /campaigns/{id}/clone',
             'POST /clicks/cpc',
             'POST /clicks/delete',
+            'POST /conversions/postbacks/apply-mode',
             'POST /conversions/subids',
             'POST /conversions/subids/delete',
             'POST /conversions/subids/reset',
             'POST /conversions/uploads',
             'POST /conversions/uploads/{id}/undo',
             'POST /destinations/{id}/google-ads/geo-bids',
+            'POST /landing-pages/{id}/split-test/winner',
+            'POST /ltv/revenue/{id}/references',
             'POST /maxx/experiments',
             'POST /maxx/experiments/{key}/archive',
             'POST /maxx/experiments/{key}/pause',
@@ -87,6 +92,8 @@ final class DryRunRoutesTest extends TestCase
             'POST /maxx/sites/{siteKey}/connect',
             'POST /maxx/sites/{siteKey}/revoke',
             'POST /maxx/sites/{siteKey}/rotate-ingest',
+            'POST /privacy/delete',
+            'POST /rotators/{id}/rules/{ruleId}/split-test/winner',
             'POST /spend-ledger',
             'POST /system/retention/delete-before',
             'PUT /maxx/experiments/{key}/goal',
@@ -115,12 +122,13 @@ final class DryRunRoutesTest extends TestCase
         // DELETE preview branch and before the handler call.
         $refusal = strpos($src, '} elseif ($dryRun && $writePreviewRouter->match($method, $path) === null) {');
         $deletePreview = strpos($src, 'if ($dryRun && $method === \'DELETE\') {');
-        $handlerCall = strpos($src, '$response = ($match[\'handler\'])($match[\'pathParams\']);', (int) $refusal);
+        $call = '$write = static fn (): mixed => $keyUse->run(static fn (): mixed => ($match[\'handler\'])($match[\'pathParams\']));';
+        $handlerCall = strpos($src, $call, (int) $refusal);
         self::assertNotFalse($refusal);
         self::assertNotFalse($deletePreview);
         self::assertNotFalse($handlerCall);
         self::assertLessThan($refusal, $deletePreview);
-        self::assertSame(1, substr_count($src, '$response = ($match[\'handler\'])($match[\'pathParams\']);'), 'the handler is called in one place');
+        self::assertSame([1, 1], [substr_count($src, $call), substr_count($src, '($match[\'handler\'])(')], 'the handler is called in one place');
         // Staged and dry_run together are refused for every write, not
         // only a DELETE.
         self::assertLessThan(

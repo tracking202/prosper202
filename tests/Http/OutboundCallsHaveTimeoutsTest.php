@@ -13,7 +13,7 @@ use Tests\Support\SourceScan;
  * (66H8). Without CURLOPT_CONNECTTIMEOUT curl waits 300 seconds for a
  * connection, and without CURLOPT_TIMEOUT forever for an answer: the DNI
  * calls, the ClickServer management calls and tagUserByNetwork() held the
- * page that made them for as long as my.tracking202.com took.
+ * page that made them for as long as my.prosper202.com took.
  *
  * Read per function: the function that calls curl_init() sets both limits
  * (or takes OutboundTimeouts::options() or apply()), unless it is listed below with the
@@ -24,12 +24,18 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
 {
     /** @var array<string, string> path => where the options holding both limits are built */
     private const OPTIONS_BUILT_ELSEWHERE = [
+        '202-config/Setup/TrackingCheck/InstallRequests.php' => "get(): CONNECT_TIMEOUT and TIMEOUT; byDomain(): PostbackSender::curlOptions()'s",
         '202-config/Attribution/WebhookSender.php' => 'curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
         '202-config/Notifications/PostbackSender.php' => 'curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
+        '202-config/License/Entitlement/CurlLicencePortal.php' => "options(): PostbackSender::curlOptions()'s limits, TIMEOUT in all",
+        '202-config/Backup/S3Client.php' =>
+            "pinnedOptions(): PostbackSender::curlOptions()'s connect limit, its own TIMEOUT",
         '202-config/GeoIp/GuardedCurlTransport.php' =>
             "pinnedOptions(): PostbackSender::curlOptions()'s connect limit, its own TIMEOUT",
         'api/v3/Support/RemoteApiClient.php' => 'curlOptions(): CONNECT_TIMEOUT and REQUEST_TIMEOUT',
         '202-config/Setup/LandingPageCheck.php' => "curlOptions(): PostbackSender::curlOptions()'s limits, capped at TIMEOUT",
+        '202-config/Setup/PreflightProbe.php' =>
+            "fetchProof(): PostbackSender::curlOptions()'s limits, at FETCH_SECONDS",
         '202-cronjobs/process_dataengine_job.php' => 'DataEngine\\SelfCall::curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
         '202-config/Http/VendorFetch.php' => "fetch(): the caller's connect limit and what is left of its total",
     ];
@@ -74,12 +80,18 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
             'api/v3/Support/RemoteApiClient.php',
             '202-config/DataEngine/SelfCall.php',
             '202-config/Http/VendorFetch.php',
+            '202-config/Setup/TrackingCheck/InstallRequests.php',
         ];
         foreach ($builders as $path) {
             self::assertMatchesRegularExpression('/CURLOPT_CONNECTTIMEOUT\s*=>/', $sources[$path], $path);
             self::assertMatchesRegularExpression('/CURLOPT_TIMEOUT\s*=>/', $sources[$path], $path);
         }
-        foreach (['202-config/GeoIp/GuardedCurlTransport.php', '202-config/Setup/LandingPageCheck.php'] as $path) {
+        $throughPostbackSender = [
+            '202-config/GeoIp/GuardedCurlTransport.php', '202-config/Setup/LandingPageCheck.php',
+            '202-config/Backup/S3Client.php',
+            '202-config/Setup/PreflightProbe.php', '202-config/Setup/TrackingCheck/InstallRequests.php',
+        ];
+        foreach ($throughPostbackSender as $path) {
             self::assertStringContainsString('PostbackSender::curlOptions(', $sources[$path], $path);
         }
     }

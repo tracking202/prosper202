@@ -89,6 +89,8 @@ final class MatchMethodIntegrationTest extends TestCase
             '202_attribution_pending', '202_conversion_uploads', '202_dataengine', '202_cpa_trackers', '202_users_pref'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
+        // As every account has: without the row, a lead from before the ledger is carried in with no currency.
+        self::fixture("INSERT INTO 202_users_pref SET user_id = 1, user_account_currency = 'USD'");
         $this->repo = new MysqlConversionRepository(new Connection(self::$db));
     }
 
@@ -238,7 +240,7 @@ final class MatchMethodIntegrationTest extends TestCase
                 $api->list(['match_method' => $bad]);
                 self::fail("match_method=$bad was not refused");
             } catch (ValidationException $e) {
-                self::assertStringContainsString('click_id, ad_click_id, cookie, visitor_id, same_ip, unknown', (string) json_encode($e->getFieldErrors()));
+                self::assertStringContainsString('click_id, ad_click_id, cookie, visitor_id, visitor_cookie, same_ip, unknown', (string) json_encode($e->getFieldErrors()));
             }
         }
     }
@@ -311,9 +313,9 @@ final class MatchMethodIntegrationTest extends TestCase
             '2 Camp 2 unknown: 1 conversions, 1 counted, 20.00',
         ], $rows, 'the replaced sale counts nothing, the reversal nets under its own method, the deleted row and the other account\'s are not there');
         self::assertSame(MatchMethod::values(), array_column($answer['totals'], 'match_method'), 'every method has a total');
-        // ad_click_id, which no conversion here was found by, has its total too.
-        self::assertSame([1, 0, 1, 1, 1, 1], array_column($answer['totals'], 'conversions'));
-        self::assertSame([-7.0, 0.0, 10.0, 3.0, 7.0, 20.0], array_column($answer['totals'], 'income'));
+        // ad_click_id and visitor_cookie, which no conversion here was found by, have their totals too.
+        self::assertSame([1, 0, 1, 1, 0, 1, 1], array_column($answer['totals'], 'conversions'));
+        self::assertSame([-7.0, 0.0, 10.0, 3.0, 0.0, 7.0, 20.0], array_column($answer['totals'], 'income'));
         self::assertSame(MatchMethod::values(), $answer['match_methods']);
 
         self::assertSame([2, 2], array_column($api->matchMethods(['campaign_id' => '2'])['data'], 'campaign_id'), 'campaign_id narrows to the campaign');
@@ -343,9 +345,20 @@ final class MatchMethodIntegrationTest extends TestCase
         $this->record(100, MatchMethod::CLICK_ID, ['payout' => '8', 'transaction_id' => 'A2', 'conv_time' => 1700000200]);
         self::$db->query("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE click_id = 100");
 
-        $others = (new ConversionsController(self::$db, 1))->matchMethods([])['other_currencies'];
+        $answer = (new ConversionsController(self::$db, 1))->matchMethods([]);
+        $euro = [['currency' => 'EUR', 'conversions' => 1, 'amount' => 8.0]];
+        self::assertSame($euro, $answer['other_currencies']);
+        // The euros are beside the dollars, never in them; the conversions are counted once, in the row.
+        self::assertSame([0.0, 2, 1, $euro], [$answer['data'][0]['income'], $answer['data'][0]['conversions'], $answer['data'][0]['counted'], $answer['data'][0]['other_currencies']]);
+        self::assertSame([0.0, 2, $euro], [$answer['totals'][0]['income'], $answer['totals'][0]['conversions'], $answer['totals'][0]['other_currencies']]);
 
-        self::assertSame([['currency' => 'EUR', 'conversions' => 1, 'amount' => 8.0]], $others);
+        // A dollar sale found the same way on another click joins the same row.
+        $this->click(101, 1);
+        $this->record(101, MatchMethod::CLICK_ID, ['payout' => '3', 'transaction_id' => 'A3', 'conv_time' => 1700000300]);
+        $answer = (new ConversionsController(self::$db, 1))->matchMethods([]);
+        self::assertCount(1, $answer['data']);
+        self::assertSame([3.0, 3, 2, $euro], [$answer['data'][0]['income'], $answer['data'][0]['conversions'], $answer['data'][0]['counted'], $answer['data'][0]['other_currencies']]);
+        self::assertArrayNotHasKey('other_currencies', $answer['totals'][1], 'a method with none lists none');
     }
 
     public function testGroupOverviewsMatchMethodLevelSplitsACampaignWithoutChangingIt(): void

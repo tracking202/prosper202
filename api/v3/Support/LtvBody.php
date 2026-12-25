@@ -240,6 +240,45 @@ final class LtvBody
     }
 
     /**
+     * What a reference repair states: the event as the caller read it, each
+     * value required so that a changed event is noticed, a reason for the
+     * record, and one reference or both. idempotency_key is null or left out
+     * for an event that has none; the repair compares it too.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return array<string, string>
+     */
+    public static function referenceRepair(array $payload): array
+    {
+        $errors = [];
+        foreach (['customer_id' => 1, 'occurred_at' => 0] as $key => $min) {
+            if (!is_int($payload[$key] ?? null) || $payload[$key] < $min) {
+                $errors[$key] = 'is required: the event\'s, as a whole number';
+            }
+        }
+        $types = ['purchase', 'renewal', 'one_time', 'refund', 'chargeback', 'adjustment'];
+        if (!in_array($payload['event_type'] ?? null, $types, true)) {
+            $errors['event_type'] = 'is required: the event\'s, one of ' . implode(', ', $types);
+        }
+        $amount = $payload['amount'] ?? null;
+        $decimal = is_float($amount) && is_finite($amount) ? rtrim(rtrim(sprintf('%.8F', $amount), '0'), '.') : $amount;
+        if ((!is_string($decimal) && !is_int($decimal)) || preg_match('/^-?[0-9]{1,11}(\.[0-9]{1,5})?$/D', (string) $decimal) !== 1) {
+            $errors['amount'] = 'is required: the event\'s, as the ledger shows it (a refund is negative)';
+        }
+        if (!is_string($payload['currency'] ?? null) || preg_match('/^[A-Z]{3}$/D', $payload['currency']) !== 1) {
+            $errors['currency'] = 'is required: the event\'s three-letter code';
+        }
+        if (self::text($payload, 'reason', 255, $errors) === '' && !isset($errors['reason'])) {
+            $errors['reason'] = 'is required: why, for the record';
+        }
+        if (!isset($payload['transaction_id']) && !isset($payload['external_ref'])) {
+            $errors['transaction_id'] = 'is required, or external_ref: the reference to fill';
+        }
+
+        return $errors;
+    }
+
+    /**
      * An alias: a value (the identifier, required) and a type, one of
      * MysqlCustomerRepository::ALIAS_TYPES (custom when left out); an email
      * digest must be one.

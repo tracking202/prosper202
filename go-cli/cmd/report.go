@@ -33,11 +33,14 @@ var reportWindowFlags = []string{"period", "time_from", "time_to"}
 var reportFilterFlags = []string{
 	"aff_campaign_id", "aff_network_id", "ppc_account_id", "ppc_network_id", "landing_page_id", "country_id",
 	"text_ad_id", "region_id", "isp_id", "browser_id", "platform_id", "device_type",
-	"method_of_promotion", "show", "keyword", "ip", "referer", "publisher_id",
+	"method_of_promotion", "show", "keyword", "ip", "referer", "publisher_id", "agent_id", "agent_kind",
 }
 
 // reportShowValues are the Analyze pages' "show" menu (ReportFilter::SHOW).
 var reportShowValues = []string{"all", "real", "filtered", "filtered_bot", "leads"}
+
+// agentKinds are ReportFilter::AGENT_KINDS.
+var agentKinds = []string{"person", "crawler", "unknown"}
 
 // promotionMethods are ReportFilter::METHODS_OF_PROMOTION.
 var promotionMethods = []string{"directlink", "landingpage"}
@@ -65,13 +68,13 @@ func addReportFilters(cmd *cobra.Command) {
 
 // addReportFilterFlags registers reportFilterFlags on a report command.
 func addReportFilterFlags(cmd *cobra.Command) {
-	cmd.Flags().String("aff_campaign_id", "", "Filter by INTERNAL campaign id (from `campaign list`), not the public id in tracking URLs")
-	cmd.Flags().String("ppc_account_id", "", "Filter by PPC account ID")
-	cmd.Flags().String("aff_network_id", "", "Filter by category ID")
-	cmd.Flags().String("ppc_network_id", "", "Filter by PPC network ID, or none for the clicks with no traffic source")
-	cmd.Flags().String("landing_page_id", "", "Filter by landing page ID")
-	cmd.Flags().String("country_id", "", "Filter by country ID")
-	cmd.Flags().String("text_ad_id", "", "Filter by text ad ID")
+	cmd.Flags().String("aff_campaign_id", "", "Filter by INTERNAL campaign id (from `p202 campaign list`), not the public id in tracking URLs")
+	cmd.Flags().String("ppc_account_id", "", withIDSource("ppc_account_id", "Filter by traffic source account ID"))
+	cmd.Flags().String("aff_network_id", "", withIDSource("aff_network_id", "Filter by category ID"))
+	cmd.Flags().String("ppc_network_id", "", "Filter by traffic source ID (from `p202 ppc-network list`), or none (no traffic source)")
+	cmd.Flags().String("landing_page_id", "", withIDSource("landing_page_id", "Filter by landing page ID"))
+	cmd.Flags().String("country_id", "", "Filter by country ID (the id of a `--breakdown country` row)")
+	cmd.Flags().String("text_ad_id", "", withIDSource("text_ad_id", "Filter by text ad ID"))
 	cmd.Flags().String("region_id", "", "Filter by region ID (the id of a `--breakdown region` row)")
 	cmd.Flags().String("isp_id", "", "Filter by ISP/carrier ID (the id of a `--breakdown isp` row)")
 	cmd.Flags().String("browser_id", "", "Filter by browser ID (the id of a `--breakdown browser` row)")
@@ -84,7 +87,10 @@ func addReportFilterFlags(cmd *cobra.Command) {
 	cmd.Flags().String("keyword", "", "Only clicks whose keyword contains this text (case-insensitive)")
 	cmd.Flags().String("ip", "", "Only clicks from this one IP address, IPv4 or IPv6")
 	cmd.Flags().String("referer", "", "Only clicks whose referring URL contains this text (case-insensitive)")
-	cmd.Flags().String("publisher_id", "", "Only clicks credited to this publisher (a `--breakdown publisher` row's id), or none for clicks on no publisher link")
+	cmd.Flags().String("publisher_id", "", "Only clicks credited to this publisher (a `--breakdown publisher` row's id), or none")
+	cmd.Flags().String("agent_id", "", "Only clicks from this AI agent (a `--breakdown agent` row's id), or none")
+	cmd.Flags().String("agent_kind", "", "Only clicks from AI agents of this kind (person: acting for a person): {values}")
+	enumFlag(cmd, "agent_kind", newEnum(agentKinds, enumList()))
 }
 
 var reportSummaryCmd = &cobra.Command{
@@ -134,7 +140,7 @@ var reportSummaryCmd = &cobra.Command{
 
 var reportBreakdownCmd = &cobra.Command{
 	Use:   "breakdown",
-	Short: "Get stats broken down by a dimension (campaign, traffic source, country, landing page, etc.)",
+	Short: "Get stats broken down by a dimension (campaign, traffic source, traffic source account, country, landing page, etc.)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// A --having the filter cannot read is refused before any request.
 		having, _ := cmd.Flags().GetString("having")
@@ -205,15 +211,9 @@ var reportBreakdownCmd = &cobra.Command{
 				return err
 			}
 		}
-		note := breakdownMoreRowsNote(data, params, "")
-		if note != "" && breakdownFiltersSet(cmd) {
-			note += " --min-clicks, --min-cost, --zero-leads and --having filter only the rows read."
-			// --json has no stderr note, so a filtered page with rows after it says so in `note`.
-			if jsonOutput && !ndjsonOutput {
-				if filtered, err = answerWithNote(filtered, note); err != nil {
-					return err
-				}
-			}
+		filtered, note, err := filteredPageNote(cmd, filtered, breakdownMoreRowsNote(data, params, ""))
+		if err != nil {
+			return err
 		}
 		if err := render(filtered); err != nil {
 			return err
@@ -297,6 +297,29 @@ func answerWithNote(data []byte, note string) ([]byte, error) {
 		return nil, fmt.Errorf("encoding output: %w", err)
 	}
 	return out, nil
+}
+
+// filteredPageNote adds to the note under a page with rows after it that the
+// client-side filters saw that page only. --json has no stderr note, so there
+// the answer carries it as `note`.
+func filteredPageNote(cmd *cobra.Command, rows []byte, note string) ([]byte, string, error) {
+	if note == "" || !breakdownFiltersSet(cmd) {
+		return rows, note, nil
+	}
+	note += " --min-clicks, --min-cost, --zero-leads and --having filter only the rows read."
+	if jsonOutput && !ndjsonOutput {
+		noted, err := answerWithNote(rows, note)
+		return noted, note, err
+	}
+	return rows, note, nil
+}
+
+// addBreakdownFilterFlags adds the filters applyBreakdownFilters reads.
+func addBreakdownFilterFlags(cmd *cobra.Command) {
+	cmd.Flags().Float64("min-clicks", 0, "Only rows read with at least N clicks")
+	cmd.Flags().Float64("min-cost", 0, "Only rows read with at least $N cost")
+	cmd.Flags().Bool("zero-leads", false, "Only rows read with cost > 0 and zero conversions (pure waste)")
+	cmd.Flags().String("having", "", "Filter the rows read: FIELD OP NUMBER, FIELD a metric column or its alias, OP one of >= <= != = > < (e.g. 'total_leads=0', 'roi<0')")
 }
 
 // breakdownFiltersSet says whether a client-side breakdown filter (applyBreakdownFilters) is set.
@@ -420,7 +443,13 @@ var reportWeekpartCmd = &cobra.Command{
 
 var reportDaypartCmd = &cobra.Command{
 	Use:   "daypart",
-	Short: "Get stats grouped by hour of day (0-23) to find best-performing hours",
+	Short: "Get stats grouped by hour of day (0-23), in hour order unless --sort ranks them",
+	Long: "One row for each hour of the day, 0 to 23, in the account's timezone, over the days in the range.\n\n" +
+		"Rows come in hour order (hour_of_day, 0 first). The report does not pick the best hours: name what best means\n" +
+		"with --sort, highest first: total_net for profit, roi for return on spend, conv_rate for conversions per click.\n" +
+		"An hour with few clicks can top a rate by luck, so read total_clicks beside it.",
+	Example: "  p202 report daypart --period last30\n" +
+		"  p202 report daypart --period last30 --sort total_net --sort-dir DESC",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
 		if err != nil {
@@ -446,9 +475,9 @@ func init() {
 	enumFlag(reportSummaryCmd, "compare", newEnum(summaryCompare, enumFoldCase()))
 
 	addReportFilters(reportBreakdownCmd)
-	reportBreakdownCmd.Flags().StringP("breakdown", "b", "", "Dimension (rows are one per stored value; clicks without one, e.g. no referer, are in `report summary` only)")
+	reportBreakdownCmd.Flags().StringP("breakdown", "b", "", "Dimension (rows are one per stored value; clicks without one, e.g. no referer, are in `report summary` only; var:<parameter> is a traffic source's custom variable)")
 	enumFlag(reportBreakdownCmd, "breakdown", dimensionEnum(breakdownDimensions))
-	reportBreakdownCmd.Flags().String("group-by", "", "Alias for --breakdown (matches `analytics --group-by`)")
+	reportBreakdownCmd.Flags().String("group-by", "", "Alias for --breakdown, as `analytics` names it")
 	enumFlag(reportBreakdownCmd, "group-by", dimensionEnum(breakdownDimensions))
 	reportBreakdownCmd.Flags().StringP("sort", "s", "", "Sort by")
 	enumFlag(reportBreakdownCmd, "sort", metricEnum(breakdownSorts))
@@ -456,11 +485,8 @@ func init() {
 	enumFlag(reportBreakdownCmd, "sort_dir", sortDirEnum())
 	reportBreakdownCmd.Flags().StringP("limit", "l", "", "Max results")
 	reportBreakdownCmd.Flags().StringP("offset", "o", "", "Pagination offset")
-	reportBreakdownCmd.Flags().Float64("min-clicks", 0, "Only rows read with at least N clicks")
-	reportBreakdownCmd.Flags().Float64("min-cost", 0, "Only rows read with at least $N cost")
-	reportBreakdownCmd.Flags().Bool("zero-leads", false, "Only rows read with cost > 0 and zero conversions (pure waste)")
+	addBreakdownFilterFlags(reportBreakdownCmd)
 	reportBreakdownCmd.Flags().String("goals", "", "Goal ids, first step first, comma separated (max 10): each row gets each step's reached, rate, step_rate, drop_off")
-	reportBreakdownCmd.Flags().String("having", "", "Filter the rows read: FIELD OP NUMBER, FIELD a metric column or its alias, OP one of >= <= != = > < (e.g. 'total_leads=0', 'roi<0')")
 
 	addReportFilters(reportTimeseriesCmd)
 	reportTimeseriesCmd.Flags().StringP("interval", "i", "", "Interval: hour, day, week, month")

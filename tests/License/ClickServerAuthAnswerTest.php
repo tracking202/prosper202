@@ -100,56 +100,22 @@ final class ClickServerAuthAnswerTest extends TestCase
         self::assertSame('This API Key appears invalid.', p202_clickserver_key_error(false));
         self::assertSame(P202_ACCOUNT_KEY_UNCHECKED, p202_clickserver_key_error(null));
         self::assertNull(p202_check_clickserver_key(''), 'an empty key removes the stored one, unchecked');
-        $account = (string)file_get_contents(self::root() . '/202-account/account.php');
-        self::assertStringContainsString(
-            "if ((\$csKeyError = p202_check_clickserver_key(\$csKey)) !== null) {",
-            $account
-        );
         $appstore = (string)file_get_contents(self::root() . '/202-appstore/index.php');
         self::assertStringContainsString('if (($keyError = p202_check_clickserver_key($key)) !== null) {', $appstore);
-        foreach ([$account, $appstore] as $page) {
-            self::assertStringNotContainsString('!clickserver_api_key_validate(', $page);
-        }
+        self::assertStringNotContainsString('!clickserver_api_key_validate(', $appstore);
     }
 
-    /** The ClickServer key form trims once, and checks and saves that one value. */
-    public function testTheClickServerKeyCheckedIsTheKeySaved(): void
-    {
-        $page = (string)file_get_contents(self::root() . '/202-account/account.php');
-        $start = strpos($page, "\$_POST['update_clickserver_api_key']");
-        self::assertIsInt($start);
-        $end = strpos($page, "if (!empty(\$_POST['", $start + 10);
-        self::assertIsInt($end);
-        $branch = substr($page, $start, $end - $start);
-        $assign = "\$mysql['clickserver_api_key'] = \$db->real_escape_string("
-            . "\$csKey = trim((string) \$_POST['clickserver_api_key']));";
-        self::assertSame(1, substr_count($branch, $assign), 'trimmed once');
-        $rest = str_replace($assign, '', $branch);
-        self::assertSame(0, preg_match('/\$csKey\s*=(?!=)/', $rest), 'and not assigned again');
-        foreach (
-            [
-                'p202_check_clickserver_key($csKey)',
-                "\$mysql['clickserver_api_key'] = \$db->real_escape_string(\$csKey);",
-                "if (\$slack && \$csKey != (\$user_row['clickserver_api_key'] ?? '')) {",
-            ] as $use
-        ) {
-            self::assertStringContainsString($use, $branch);
-        }
-        // Only the masked-key test reads the posted value besides the trim.
-        self::assertSame(2, substr_count($branch, "\$_POST['clickserver_api_key']"));
-    }
-
-    public function testTheRequestIsEncodedBoundedAndFollowsNoRedirect(): void
+    public function testTheRequestSendsNoKeyIsBoundedAndFollowsNoRedirect(): void
     {
         $src = (string)file_get_contents(self::root() . '/202-config/functions-tracking202.php');
-        $pattern = '/function clickserver_api_key_validate\(\$key\): \?bool\s*\{(.*?)\n\}/s';
+        $pattern = '/function clickserver_api_key_validate\(\): \?bool\s*\{(.*?)\n\}/s';
         self::assertSame(1, preg_match($pattern, $src, $m));
         foreach (
             [
                 'CURLOPT_FOLLOWLOCATION => false,',
                 'CURLOPT_CONNECTTIMEOUT => 5,',
                 'CURLOPT_TIMEOUT => 10,',
-                "'https://my.tracking202.com/api/v1/auth/?' . http_build_query([",
+                "CURLOPT_URL => 'https://my.prosper202.com/api/v1/auth/',",
                 '$status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);',
                 'return clickserver_auth_answer(is_string($result) ? $result : null, $status);',
             ] as $line

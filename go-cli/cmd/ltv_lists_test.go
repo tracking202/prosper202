@@ -21,6 +21,11 @@ func TestLtvListsAreTheServers(t *testing.T) {
 	subscriptions := readPHP(t, "202-config", "Ltv", "MysqlSubscriptionRepository.php")
 	webhooks := readPHP(t, "202-config", "Ltv", "MysqlWebhookRepository.php")
 
+	deliveryLog, err := os.ReadFile(repoPath("202-config", "Delivery", "DeliveryLog.php"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	for _, c := range []struct {
 		flag   string
 		cli    []string
@@ -33,6 +38,7 @@ func TestLtvListsAreTheServers(t *testing.T) {
 		{"ltv breakdown/predict --by", ltvDimensions, append(phpConstKeys(t, ltv, "ACQUISITION_BREAKDOWNS"), "product")},
 		{"ltv subscriptions --status", ltvSubscriptionStatuses, phpConstList(t, subscriptions, "STATUSES")},
 		{"ltv webhooks deliveries --status", ltvDeliveryStatuses, phpConstList(t, webhooks, "DELIVERY_STATUSES")},
+		{"delivery list --status", deliveryStatuses, phpConstList(t, string(deliveryLog), "STATUSES")},
 	} {
 		if strings.Join(c.cli, ",") != strings.Join(c.server, ",") {
 			t.Errorf("%s offers [%s]; the server takes [%s]", c.flag, strings.Join(c.cli, " "), strings.Join(c.server, " "))
@@ -74,7 +80,7 @@ func phpConstKeys(t *testing.T, php, name string) []string {
 		t.Fatalf("no const %s this test can read", name)
 	}
 	var keys []string
-	for _, k := range regexp.MustCompile(`(?m)^        '(\w+)' =>`).FindAllStringSubmatch(m[1], -1) {
+	for _, k := range regexp.MustCompile(`(?m)^        '(\w+)' *=>`).FindAllStringSubmatch(m[1], -1) {
 		keys = append(keys, k[1])
 	}
 	if len(keys) < 2 {

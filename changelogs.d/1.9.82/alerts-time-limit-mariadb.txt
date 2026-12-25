@@ -1,0 +1,1 @@
+-- Fixed: Money-loss alerts give up on a slow read after 20 seconds on MariaDB too. There the limit was ignored, and one large account could hold up the alerts of the others

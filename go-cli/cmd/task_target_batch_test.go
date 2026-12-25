@@ -307,17 +307,33 @@ func TestTaskTargetConversionImportKeepsTheRefusalAndProgress(t *testing.T) {
 }
 
 func TestTaskBoundCampaignInputReadsRefuseRedirectsAndChangedTarget(t *testing.T) {
-	for _, mode := range []string{"redirect", "target refused", "matched", "clone redirect", "clone matched"} {
+	for _, mode := range []string{"redirect", "target refused", "matched", "clone redirect", "clone matched", "clone route redirect", "clone route matched"} {
 		t.Run(mode, func(t *testing.T) {
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
 			t.Cleanup(resetCommandState)
-			var reads, writes atomic.Int32
+			var reads, writes, routeClones atomic.Int32
 			var seenWrite map[string]interface{}
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v3/capabilities":
 					taskBatchReply(w, 1)
+				case "/api/v3/campaigns/1/clone":
+					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Error("clone request omitted the verified target")
+					}
+					switch mode {
+					case "clone route redirect":
+						routeClones.Add(1)
+						http.Redirect(w, r, "/unserved", http.StatusTemporaryRedirect)
+					case "clone route matched":
+						routeClones.Add(1)
+						fmt.Fprint(w, `{"data":{"aff_campaign_id":2}}`)
+					default:
+						// A server from before the route: the CLI composes the clone.
+						w.WriteHeader(http.StatusNotFound)
+						fmt.Fprint(w, `{"error":true,"message":"Not found","status":404}`)
+					}
 				case "/api/v3/campaigns", "/api/v3/campaigns/1":
 					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
 						t.Error("campaign request omitted the verified target")
@@ -361,6 +377,19 @@ func TestTaskBoundCampaignInputReadsRefuseRedirectsAndChangedTarget(t *testing.T
 				args = []string{"campaign", "clone", "1"}
 			}
 			_, _, err := executeCommand(args...)
+			if strings.HasPrefix(mode, "clone route") {
+				if mode == "clone route matched" {
+					if err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					checkTaskBatchStop(t, err)
+				}
+				if routeClones.Load() != 1 || reads.Load() != 0 || writes.Load() != 0 {
+					t.Fatalf("routeClones=%d reads=%d writes=%d", routeClones.Load(), reads.Load(), writes.Load())
+				}
+				return
+			}
 			if strings.HasSuffix(mode, "matched") {
 				wantURL := "https://example.test/summer"
 				if strings.HasPrefix(mode, "clone") {

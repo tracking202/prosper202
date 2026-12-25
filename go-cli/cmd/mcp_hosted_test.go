@@ -22,8 +22,11 @@ import (
 // write, beyond its ids.
 var mcpWriteToolInput = map[string]map[string]interface{}{
 	"campaign_create":              {"aff_campaign_name": "X", "aff_campaign_url": "https://example.com/o", "aff_campaign_payout": "1", "aff_network_id": "1"},
+	"campaign_setup":               {"aff_campaign_id": "1"},
 	"campaign_update":              {"aff_campaign_name": "Y"},
 	"campaign_economics_set":       {"order_value": "49"},
+	"landing_page_send_to_winner":  {"winner": "headline-b", "state": strings.Repeat("a", 64)},
+	"rotator_send_to_winner":       {"winner": "41", "state": strings.Repeat("a", 64)},
 	"tracker_create_with_url":      {"aff_campaign_id": "1", "ppc_account_id": "1"},
 	"tracker_update":               {"click_cpc": "0.5"},
 	"landing_page_create":          {"aff_campaign_id": "1", "landing_page_nickname": "L", "landing_page_url": "https://example.com/l"},
@@ -49,6 +52,8 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"maxx_experiment_delete":       {"key": "exp_abcdefgh1234"},
 	"review_plan_create":           {"name": "Weekly", "target_mode": "cpa", "target": "40", "check": []interface{}{"wasted_spend:weekly"}},
 	"review_plan_update":           {"plan": map[string]interface{}{"name": "Weekly", "target_mode": "cpa", "target": 35, "checks": []interface{}{map[string]interface{}{"check": "pacing", "cadence": "weekly"}}}},
+	"journal_create":               {"kind": "note", "title": "Paused two keywords"},
+	"journal_update":               {"status": "noted"},
 	"maxx_experiment_edit_link":    {"key": "exp_abcdefgh1234"},
 	"learning_hold":                {"key": "test.threshold"},
 	"learning_release":             {"key": "test.threshold"},
@@ -114,8 +119,12 @@ func apiArea(path string) string {
 	switch first {
 	case "capabilities", "versions", "":
 		return ""
-	case "changes", "audit":
+	case "changes":
 		return "sync"
+	case "audit":
+		if strings.HasPrefix(rest, "audit/sync-jobs") {
+			return "sync"
+		}
 	}
 	return first
 }
@@ -156,6 +165,12 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 				input[a.Name] = "1"
 				if a.Pattern == mcpChangeID {
 					input[a.Name] = "chg_1"
+				}
+				if a.Pattern == deliveryChannelPattern {
+					input[a.Name] = "postback"
+				}
+				if a.Pattern == integrationKeyPattern {
+					input[a.Name] = "webhook-1"
 				}
 			}
 			for name, value := range mcpReadToolRequired[s.Name] {
@@ -719,10 +734,15 @@ var mcpNotHostedInput = map[string]string{
 	"click_filter_update":       `{"repeat_visits":"1"}`,
 	"click_filter_test":         `{"ip":"203.0.113.7"}`,
 	"click_filter_list_add":     `{"action":"count","address":"203.0.113.7"}`,
+	"delivery_replay":           `{"channel":"postback","delivery_id":"4"}`,
+	"integration_get":           `{"key":"webhook-4"}`,
+	"integration_test":          `{"key":"webhook-4"}`,
 	"destination_check_payload": `{"payload":"{}"}`,
 	"destination_hash_match":    `{"value":"jo@example.com"}`,
 	"review_plan_create":        `{"name":"Weekly","target_mode":"cpa","target":"40","check":["wasted_spend:weekly"]}`,
 	"review_plan_update":        `{"id":"4","target":"35"}`,
+	"journal_create":            `{"kind":"note","title":"Paused two keywords"}`,
+	"journal_update":            `{"id":"4","status":"noted"}`,
 	"learning_hold":             `{"key":"test.threshold"}`,
 	"learning_release":          `{"key":"test.threshold"}`,
 	"ltv_reconcile_apply":       `{"batch":"1111111111111111111111111111111111111111111111111111111111111111"}`,

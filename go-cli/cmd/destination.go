@@ -98,7 +98,7 @@ func readSecretFile(file, flag, what, emptyHint string) (string, error) {
 	if file == "-" {
 		if isTerminal(os.Stdin) {
 			return "", validationError("--%s - reads piped stdin, and nothing is piped", flag).
-				WithHint("Pipe it in (`printf %%s \"$SECRET\" | p202 destination create … --%s -`) or pass a file path.", flag)
+				WithHint("Pipe it in (`printf %%s \"$SECRET\" | p202 … --%s -`) or pass a file path.", flag)
 		}
 		raw, err = io.ReadAll(io.LimitReader(os.Stdin, 4096))
 	} else {
@@ -878,7 +878,7 @@ var destinationTestCmd = &cobra.Command{
 			// The flag is the operator's word that a counted event is meant; the API refuses real without it.
 			body["confirm_counted"] = true
 		}
-		data, err := c.Post("destinations/"+args[0]+"/test", body)
+		data, err := c.PostUpdate("destinations/"+args[0]+"/test", nil, body)
 		if err != nil {
 			if _, check := body["check_sent_at"]; check {
 				return withStatusHint(err, statusHint{http.StatusNotFound, "", destinationListHint},
@@ -887,6 +887,12 @@ var destinationTestCmd = &cobra.Command{
 					statusHint{http.StatusUnprocessableEntity, "destination", "--check-sent-at needs a ChatGPT Ads destination with an ad connection to its pixel's account (`p202 ad-connection list`)."})
 			}
 			if _, real := body["real"]; real {
+				if api.MayHaveRun(err) {
+					return withHint(err, "%s", "The event may have been sent, and OpenAI counts each one, so do not send another yet. `p202 destination deliveries "+args[0]+" --kind test` lists it with its sent_at once the server has logged it; `p202 destination test "+args[0]+" --check-sent-at <sent_at>` then says whether it arrived, sending nothing. If none is listed after a minute, look in Ads Manager › Conversions.")
+				}
+				if openAINotReached(err) {
+					return withHint(err, "%s", "The event may have been sent, whatever the message says: the install had no usable answer from OpenAI, which counts each event it took. Do not send another yet; look for this one in Ads Manager › Conversions first. `p202 destination deliveries "+args[0]+" --kind test` shows the attempt and why it failed (--check-sent-at cannot read a failed one).")
+				}
 				return withStatusHint(err, statusHint{http.StatusNotFound, "", destinationListHint},
 					statusHint{http.StatusUnprocessableEntity, "real", "--real needs a ChatGPT Ads destination and an ad connection to its pixel's account (`p202 ad-connection list`)."})
 			}
@@ -894,6 +900,18 @@ var destinationTestCmd = &cobra.Command{
 		}
 		return render(data)
 	},
+}
+
+// openAINotReached reports whether the install answered that it did not reach
+// OpenAI. That covers an answer lost after the request went out as well as a
+// connection never made: the server answers both the same.
+func openAINotReached(err error) bool {
+	var apiErr *api.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusServiceUnavailable {
+		return false
+	}
+	details, _ := apiErr.Raw["details"].(map[string]interface{})
+	return details["reason"] == "unreachable"
 }
 
 var destinationDeliveriesCmd = &cobra.Command{
@@ -937,9 +955,12 @@ var destinationResendCmd = &cobra.Command{
 		"that ran out of tries stay failed until they are sent again. --status takes the deliveries of the last\n" +
 		"90 days, 5,000 a call (the answer's `more` says to run it again); a withheld one is checked again and\n" +
 		"withheld again if it is still held back. A conversion already sent is never sent twice.\n\n" +
+		"One withheld by the \"bot check\" is on a click filtered as a bot or fraud, with nothing that confirmed the\n" +
+		"sale. If you know it is real, send it with --real-sale; offline conversion files then take it too.\n\n" +
 		"  p202 destination deliveries 1 --status failed\n" +
 		"  p202 destination resend 1 --status failed\n" +
-		"  p202 destination resend 1 --delivery-id 4812",
+		"  p202 destination resend 1 --delivery-id 4812\n" +
+		"  p202 destination resend 1 --delivery-id 4812 --real-sale",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := destinationArg(args[0]); err != nil {
@@ -951,6 +972,11 @@ var destinationResendCmd = &cobra.Command{
 			return validationError("pass --delivery-id for one delivery or --status for every delivery of it, not both").
 				WithHint("`p202 destination deliveries %s --status failed` lists the failed ones with their delivery_id.", args[0])
 		}
+		realSale, _ := cmd.Flags().GetBool("real-sale")
+		if realSale && !byID {
+			return validationError("--real-sale is said of one delivery and needs --delivery-id").
+				WithHint("`p202 destination deliveries %s --status withheld` lists the withheld ones with their delivery_id and reason.", args[0])
+		}
 		body := map[string]interface{}{"status": status}
 		if byID {
 			id, _ := cmd.Flags().GetInt("delivery-id")
@@ -959,6 +985,9 @@ var destinationResendCmd = &cobra.Command{
 					WithHint("`p202 destination deliveries %s` shows each row's delivery_id.", args[0])
 			}
 			body = map[string]interface{}{"delivery_id": id}
+			if realSale {
+				body["real_sale"] = true
+			}
 		}
 		c, err := destinationClient("resend")
 		if err != nil {
@@ -1012,11 +1041,11 @@ func destinationSettingFlags(cmd *cobra.Command) {
 	cmd.Flags().String("client-id-source", "", "Where the GA client id is, one of {values}: click (p202.<click id>) or the c variable your landing page puts the _ga id in")
 	cmd.Flags().String("user-id-source", "", "Send a user_id, one of {values}: customer sends p202c.<customer id>")
 	cmd.Flags().StringArray("param", nil, "An event parameter as name=field (repeatable), field one of: "+strings.Join(destinationParamFields, ", "))
-	cmd.Flags().StringArray("campaign-id", nil, "Only this campaign's conversions (repeatable); none for every campaign")
+	cmd.Flags().StringArray("campaign-id", nil, "Only this campaign's conversions (from `p202 campaign list`; repeatable); none for every campaign")
 	cmd.Flags().Bool("all-campaigns", false, "Every campaign's conversions (clears --campaign-id)")
 	cmd.Flags().Bool("send-user-data", false, "Send SHA-256 hashes of the customer's email and phone (never the raw values)")
-	cmd.Flags().String("ad-user-data", "", "Google consent signal you state, one of {values}")
-	cmd.Flags().String("ad-personalization", "", "Google consent signal you state, one of {values}")
+	cmd.Flags().String("ad-user-data", "", "Google consent signal you state for visitors outside Europe, one of {values}")
+	cmd.Flags().String("ad-personalization", "", "Google consent signal you state for visitors outside Europe, one of {values}")
 	cmd.Flags().String("credentials-file", "", "For google_ads: JSON file with developer_token, oauth_client_id, oauth_client_secret; - reads piped stdin")
 	cmd.Flags().String("customer-id", "", "For google_ads: the customer ID conversions go to (123-456-7890)")
 	cmd.Flags().String("login-customer-id", "", "For google_ads: the manager account your access goes through, if any")
@@ -1028,7 +1057,7 @@ func destinationSettingFlags(cmd *cobra.Command) {
 	cmd.Flags().String("custom-event-name", "", "For openai_ads with --event-type custom: its name (lowercase letters, digits, - and _, starting and ending with a letter or digit)")
 	cmd.Flags().StringArray("campaign-event-type", nil, "For openai_ads: campaign_id=event_type for one campaign (repeatable); on update it is merged with the stored ones, and campaign_id= removes one")
 	cmd.Flags().String("scope", "", "For openai_ads: which conversions are sent, one of {values}")
-	cmd.Flags().Int("ppc-account-id", 0, "For openai_ads with --scope source: the traffic source account whose conversions are sent")
+	cmd.Flags().Int("ppc-account-id", 0, "For openai_ads with --scope source: the traffic source account whose conversions are sent (from `p202 ppc-account list`)")
 	cmd.Flags().String("ip-address", "", "With --send-user-data, the visitor's IP address as it is sent, one of {values}")
 	cmd.Flags().String("access-token-file", "", "For meta_capi, tiktok_events, linkedin_capi: file holding the platform's access token; - reads piped stdin")
 	cmd.Flags().String("action-source", "", "For meta_capi: website (needs the visitor's browser, which only a pixel's conversion has) or system_generated for conversions reported by postback or API; left out, picked from its campaigns' recent sales; Meta checks its other sources")
@@ -1057,7 +1086,7 @@ func init() {
 	registerDeleteFlags(destinationDeleteCmd, "destination")
 	destinationDeliveriesCmd.Flags().String("status", "", "Only this status, one of {values}")
 	destinationDeliveriesCmd.Flags().String("kind", "", "Only this kind, one of {values}")
-	destinationDeliveriesCmd.Flags().Int("conv-id", 0, "Only this conversion's delivery")
+	destinationDeliveriesCmd.Flags().Int("conv-id", 0, "Only this conversion's delivery (from `p202 conversion list`)")
 	destinationDeliveriesCmd.Flags().Int("limit", 50, "Rows to return (1-500)")
 	destinationDeliveriesCmd.Flags().Int("offset", 0, "Rows to skip")
 	enumFlag(destinationDeliveriesCmd, "status", newEnum([]string{"pending", "sent", "failed", "withheld", "cancelled"}))
@@ -1066,9 +1095,10 @@ func init() {
 	destinationConversionActionsCmd.Flags().String("login-customer-id", "", "The manager account --customer-id is reached through, if any")
 	destinationPickCmd.Flags().String("account", "", "The Google Ads account, by its name or customer ID")
 	destinationPickCmd.Flags().String("action", "", "The conversion action, by its name or ID")
-	destinationResendCmd.Flags().Int("delivery-id", 0, "The one delivery to send again (from `destination deliveries`)")
+	destinationResendCmd.Flags().Int("delivery-id", 0, "The one delivery to send again (from `p202 destination deliveries`)")
 	destinationResendCmd.Flags().String("status", "", "Send every delivery of this status again, one of {values}")
 	enumFlag(destinationResendCmd, "status", destinationResendStatuses)
+	destinationResendCmd.Flags().Bool("real-sale", false, "With --delivery-id: the sale is real although its click looks like a bot, so send it")
 	destinationTestCmd.Flags().Int64("check-sent-at", 0, "Read OpenAI's recent events again for the real test event sent at this Unix time (its sent_at); sends nothing")
 	destinationTestCmd.Flags().Bool("real", false, "ChatGPT Ads with an ad connection: send a real event, which OpenAI saves and counts as a conversion, and read it back")
 	destinationBackfillCmd.Flags().Int("days", 0, "How many days back (1-3 for GA4, 1-7 for ChatGPT Ads, Meta and TikTok, 1-90 for Google Ads and LinkedIn)")

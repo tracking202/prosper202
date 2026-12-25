@@ -153,13 +153,15 @@ final class PendingClickSettler
         // (MysqlConversionLedger::lockClick()). A key that does not read
         // stops only an install that still needs it.
         $keyFailure = null;
+        $edgeKey = null;
         try {
             $key = $this->key();
+            $edgeKey = InstallTokenKey::loadEdge($this->conn);
         } catch (Throwable $e) {
             $key = null;
             $keyFailure = $e;
         }
-        $work = function () use ($installRowId, $key, $keyFailure): array {
+        $work = function () use ($installRowId, $key, $edgeKey, $keyFailure): array {
             $none = ['state' => null, 'post' => self::NOTHING, 'user' => 0, 'customer' => null, 'retired' => null];
             $row = LockedInstall::read($this->conn, $installRowId);
             if ($row === null || (string) $row['match_state'] !== MatchState::PENDING_CLICK->value) {
@@ -168,7 +170,7 @@ final class PendingClickSettler
             $registration = LockedInstall::registration($row);
             $now = $this->now();
             $receivedAt = (int) $row['received_at'];
-            $stored = self::stored((string) $row['raw_payload'], $key, $keyFailure);
+            $stored = self::stored((string) $row['raw_payload'], $key, $edgeKey, $keyFailure);
             $payload = null;
             $retired = null;
             if (is_string($stored)) {
@@ -215,7 +217,7 @@ final class PendingClickSettler
             ];
         };
         try {
-            $done = $this->conn->transaction($work);
+            $done = Connection::retryLockErrors(fn (): array => $this->conn->transaction($work), timeoutTries: 1);
         } catch (Throwable $e) {
             if (!Connection::isRetryableLockError($e)) {
                 throw $e;
@@ -255,7 +257,7 @@ final class PendingClickSettler
      *
      * @return array{payload: InstallPayload, click_id: int}|string
      */
-    private static function stored(string $rawPayload, ?string $key, ?Throwable $keyFailure): array|string
+    private static function stored(string $rawPayload, ?string $key, ?string $edgeKey, ?Throwable $keyFailure): array|string
     {
         try {
             $decoded = json_decode($rawPayload, true, 16, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
@@ -271,7 +273,7 @@ final class PendingClickSettler
             throw $keyFailure ?? new MissingInstallKey();
         }
         $parsed = ReferrerParser::parse((string) $payload->installReferrer);
-        $first = InstallClassifier::fromReferrer($payload, $parsed, $key);
+        $first = InstallClassifier::fromReferrer($payload, $parsed, $key, $edgeKey);
         if ($first['state'] !== null || $first['click_id'] === null) {
             return 'its token verified when it arrived, and this server\'s install-token key now reads it as '
                 . ($first['state'] ?? MatchState::BAD_TOKEN)->value . ' (' . $first['reason'] . ')';

@@ -63,10 +63,14 @@ final class LedgerCost
      */
     private static int $slicePairs = 50000;
 
+    /** @var \WeakMap<\mysqli, true>|null the connections that refused stage()'s tables */
+    private static ?\WeakMap $unstageable = null;
+
     /**
      * @param list<int|string> $binds the join's, which come before the report's own
      * @param array<string, int> $reachesByPlatform
-     * @param int $staged the number of this report's rows in stage()'s tables on $staging's connection, 0 for none
+     * @param int $staged the number of this report's rows in stage()'s tables on $staging's connection, 0 for none;
+     *        they are there for as long as this object is, whatever is rolled back
      */
     private function __construct(
         public readonly string $join,
@@ -126,6 +130,7 @@ final class LedgerCost
         $marks = self::marks($conn, $userId);
         $tied = self::tied($platformOf, $marks);
         $sets = self::setsFor($conn, $userId, $platformOf, $marks);
+        $ledgerRefs = array_map('strval', array_keys($platformOf));
         if ($sets === []) {
             // No click can carry a ledger ad: all of it is unallocated.
             return new self('', [], '', min($byPlatform), $byPlatform, (string) $held['spend'], $other, $row, tied: $tied);
@@ -135,7 +140,7 @@ final class LedgerCost
             throw new \InvalidArgumentException("Not a table alias: $row");
         }
 
-        $staged = self::stage($conn, $userId, $currency, $lo, $hi, $sets);
+        $staged = self::stage($conn, $userId, $currency, $lo, $hi, $sets, $ledgerRefs);
         if ($staged !== null) {
             $join = "LEFT JOIN p202_ledger_sets {$alias}m ON {$alias}m.k = $staged"
                 . " AND {$alias}m.set_no = CAST($row.variable_set_id AS UNSIGNED) AND {$alias}m.network_id = $row.ppc_network_id"
@@ -145,7 +150,7 @@ final class LedgerCost
             $statsBinds = [];
             $statsTypes = '';
         } else {
-            $plan = self::plan($conn, $userId, $currency, $lo, $hi, $sets)
+            $plan = self::planOf($userId, $currency, $lo, $hi, $sets, $ledgerRefs)
                 ?? throw new \LogicException('The spend ledger plan answered nothing for variable sets that carry its ads');
             [$stats, $statsBinds, $statsTypes] = $plan['stats'];
             $join = 'LEFT JOIN (' . $plan['sets'] . ") {$alias}m ON {$alias}m.set_no = CAST($row.variable_set_id AS UNSIGNED)"
@@ -221,7 +226,7 @@ final class LedgerCost
         }
         $platformOf = self::ledgerAds($conn, $userId, $currency, $lo, $hi);
         $sets = self::setsFor($conn, $userId, $platformOf, self::marks($conn, $userId));
-        $plan = $sets === [] ? null : self::plan($conn, $userId, $currency, $lo, $hi, $sets);
+        $plan = self::planOf($userId, $currency, $lo, $hi, $sets, array_map('strval', array_keys($platformOf)));
         if ($plan !== null) {
             [$stats, $binds, $types] = $plan['stats'];
             $carried = "DATE_FORMAT(" . LocalTime::datetimeSql('g.h * 3600', $timezone) . ", '%Y-%m-%d')";
@@ -264,34 +269,50 @@ final class LedgerCost
      * object (or go with the connection), and are exactly what plan()'s
      * `stats` answers, rows with no click or no ledger row left out.
      *
-     * Null when this connection cannot create a temporary table (the
-     * privilege is missing, a read-only server): forReport() then joins
-     * plan()'s derived tables, which answer the same, slower.
+     * The two a report joins are MyISAM, so that a rollback leaves the rows: a report's
+     * object outlives the transaction it was made in (Connection::atOneMoment(),
+     * a caller's own, a savepoint), and rows taken back with it would leave
+     * every click at its CPC under a note that says the spend is counted. The
+     * ads are read here alone, and are too wide for a MyISAM key.
+     *
+     * Null when this connection cannot make such a table or write to it (the
+     * privilege is missing, the engine is off, a server with GTIDs on and
+     * binlog_format=STATEMENT refuses both in a transaction): forReport()
+     * then joins plan()'s derived tables, which answer the same, slower.
      *
      * @param list<array{set_no: int, network_id: int, ad_ref: string}> $sets
+     * @param list<string> $ledgerRefs the ledger's ad ids in those hours
      */
-    private static function stage(Connection $conn, int $userId, string $currency, int $lo, int $hi, array $sets): ?int
+    private static function stage(Connection $conn, int $userId, string $currency, int $lo, int $hi, array $sets, array $ledgerRefs): ?int
     {
+        if (isset(self::$unstageable[$conn->readConnection()])) {
+            return null;
+        }
         try {
             foreach (
                 [
-                    'CREATE TEMPORARY TABLE IF NOT EXISTS p202_ledger_sets (k BIGINT UNSIGNED NOT NULL,'
+                    'p202_ledger_sets' => 'CREATE TEMPORARY TABLE IF NOT EXISTS p202_ledger_sets (k BIGINT UNSIGNED NOT NULL,'
                     . ' set_no BIGINT UNSIGNED NOT NULL, network_id BIGINT UNSIGNED NOT NULL, ad_no INT UNSIGNED NOT NULL,'
-                    . ' PRIMARY KEY (k, set_no, network_id)) ENGINE=InnoDB',
-                    'CREATE TEMPORARY TABLE IF NOT EXISTS p202_ledger_hours (k BIGINT UNSIGNED NOT NULL,'
+                    . ' PRIMARY KEY (k, set_no, network_id)) ENGINE=MyISAM',
+                    'p202_ledger_hours' => 'CREATE TEMPORARY TABLE IF NOT EXISTS p202_ledger_hours (k BIGINT UNSIGNED NOT NULL,'
                     . ' ad_no INT UNSIGNED NOT NULL, h INT UNSIGNED NOT NULL, spend DECIMAL(40,24) NOT NULL,'
-                    . ' clicks BIGINT NOT NULL, ledger_rows BIGINT NOT NULL, PRIMARY KEY (k, ad_no, h)) ENGINE=InnoDB',
-                    'CREATE TEMPORARY TABLE IF NOT EXISTS p202_ledger_ads (k BIGINT UNSIGNED NOT NULL,'
+                    . ' clicks BIGINT NOT NULL, ledger_rows BIGINT NOT NULL, PRIMARY KEY (k, ad_no, h)) ENGINE=MyISAM',
+                    'p202_ledger_ads' => 'CREATE TEMPORARY TABLE IF NOT EXISTS p202_ledger_ads (k BIGINT UNSIGNED NOT NULL,'
                     . ' ad_ref VARCHAR(350) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,'
                     . ' ad_no INT UNSIGNED NOT NULL, PRIMARY KEY (k, ad_ref)) ENGINE=InnoDB',
-                ] as $ddl
+                ] as $table => $ddl
             ) {
                 $stmt = $conn->prepareRead($ddl);
                 $conn->execute($stmt);
                 $stmt->close();
+                // A server may put another engine in place of one it does not have, with a warning alone.
+                $made = $conn->fetchOne($conn->prepareRead('SHOW CREATE TABLE ' . $table))['Create Table'] ?? '';
+                if (str_contains($ddl, 'ENGINE=MyISAM') && !str_contains((string) $made, 'ENGINE=MyISAM')) {
+                    throw new \RuntimeException("the server made $table in an engine whose rows a rollback removes");
+                }
             }
         } catch (\Throwable $e) {
-            error_log('Spend ledger temporary tables unavailable, the report joins derived tables: ' . $e->getMessage());
+            self::refused($conn, $e);
 
             return null;
         }
@@ -301,16 +322,16 @@ final class LedgerCost
             $adNo = self::adNumbers($sets);
             $rows = [];
             foreach ($sets as $set) {
-                $rows[] = "($k, " . $set['set_no'] . ', ' . $set['network_id'] . ', ' . $adNo[self::adKey($set['ad_ref'])] . ')';
+                $rows[] = "($k, " . $set['set_no'] . ', ' . $set['network_id'] . ', ' . $adNo[self::tieKey($set['ad_ref'])] . ')';
             }
-            self::insertRows($conn, 'INSERT INTO p202_ledger_sets (k, set_no, network_id, ad_no) VALUES ', $rows);
+            $staged = self::insertRows($conn, 'INSERT INTO p202_ledger_sets (k, set_no, network_id, ad_no) VALUES ', $rows);
 
             // The ads by bound value: an ad id is the platform's text.
             $binds = [];
-            foreach ($adNo as $ref => $no) {
-                $binds[] = [(string) $ref, $no];
+            foreach (self::ledgerNumbers($ledgerRefs, $adNo) as [$ref, $no]) {
+                $binds[] = [$ref, $no];
             }
-            self::insertRows(
+            $staged = $staged && self::insertRows(
                 $conn,
                 'INSERT INTO p202_ledger_ads (k, ad_ref, ad_no) VALUES ',
                 array_fill(0, count($binds), "($k, ?, ?)"),
@@ -331,7 +352,7 @@ final class LedgerCost
             // Slices of whole UTC hours; each reads the ledger rows and the
             // clicks of its hours that the whole read would have.
             $span = max(1, intdiv(self::$slicePairs, count($adNo)));
-            for ($first = intdiv($lo, 3600); $first <= intdiv($hi, 3600); $first += $span) {
+            for ($first = intdiv($lo, 3600); $staged && $first <= intdiv($hi, 3600); $first += $span) {
                 $last = $first + $span - 1;
                 $stmt = $conn->prepareRead($ledgerSql);
                 $conn->bind($stmt, 'isii', [$userId, $currency, max($lo, $first * 3600), min($hi, $last * 3600 + 3599)]);
@@ -357,18 +378,29 @@ final class LedgerCost
                     $rows[] = "($k, " . (int) $c['ad_no'] . ', ' . (int) $c['h'] . ', ' . $spend . ', '
                         . (int) $c['clicks'] . ', ' . (int) $l['ledger_rows'] . ')';
                 }
-                self::insertRows($conn, 'INSERT INTO p202_ledger_hours (k, ad_no, h, spend, clicks, ledger_rows) VALUES ', $rows);
+                $staged = self::insertRows($conn, 'INSERT INTO p202_ledger_hours (k, ad_no, h, spend, clicks, ledger_rows) VALUES ', $rows);
             }
         } catch (\Throwable $e) {
             self::unstage($conn, $k);
             throw $e;
         }
 
-        return $k;
+        // Rows of a refused write stay until the connection ends: nothing joins them, and the DELETE would be refused too.
+        return $staged ? $k : null;
+    }
+
+    /** This connection's reports join derived tables from here on: said once a request, not once a report. */
+    private static function refused(Connection $conn, \Throwable $e): void
+    {
+        self::$unstageable ??= new \WeakMap();
+        self::$unstageable[$conn->readConnection()] = true;
+        error_log('Spend ledger temporary tables unavailable, the report joins derived tables: ' . $e->getMessage());
     }
 
     /**
-     * Each ad of $sets numbered from 1 in the order first seen, by adKey().
+     * Each ad of $sets numbered from 1 in the order first seen, by tieKey():
+     * a click may carry `AD_a` or `ad_A ` where another carries `ad_A`, and
+     * they are the ledger's one ad.
      *
      * @param list<array{set_no: int, network_id: int, ad_ref: string}> $sets
      * @return array<string, int>
@@ -377,27 +409,38 @@ final class LedgerCost
     {
         $adNo = [];
         foreach ($sets as $set) {
-            $adNo[self::adKey($set['ad_ref'])] ??= count($adNo) + 1;
+            $adNo[self::tieKey($set['ad_ref'])] ??= count($adNo) + 1;
         }
 
         return $adNo;
     }
 
     /**
-     * An ad id as the ledger's utf8mb4_bin column compares it: PAD SPACE, so
-     * trailing spaces do not count. A click may carry `ad_A ` where another
-     * carries `ad_A`; both are the ledger's one ad (a ledger ad_ref never ends
-     * in a space, SpendRow refuses it), and keyed apart they would collide in
-     * the staged ads table's key or split one hour's spend.
+     * Each of the ledger's ad ids that a set carries, as the ledger spells
+     * it, with adNumbers()'s number: a ledger row is matched to its number by
+     * its own spelling, as its case-sensitive column and the indexes on it
+     * compare it, and two spellings of one ad have one number.
+     *
+     * @param list<string> $ledgerRefs
+     * @param array<string, int> $adNo
+     * @return list<array{0: string, 1: int}>
      */
-    private static function adKey(string $ref): string
+    private static function ledgerNumbers(array $ledgerRefs, array $adNo): array
     {
-        return rtrim($ref, ' ');
+        $out = [];
+        foreach ($ledgerRefs as $ref) {
+            $no = $adNo[self::tieKey($ref)] ?? null;
+            if ($no !== null) {
+                $out[] = [$ref, $no];
+            }
+        }
+
+        return $out;
     }
 
     /**
      * An ad id as sets() matches a click's to the ledger's or a platform's
-     * (cc.variable = ad_ref COLLATE utf8mb4_general_ci): case and trailing
+     * (cc.variable = ad_ref in utf8mb4_general_ci): case and trailing
      * spaces do not count. Exact for ASCII only (é, ß and ı fold otherwise
      * in that collation), so the ledger holds only ASCII ad ids: SpendRow
      * refuses any other by name. A caller that keys either side of that
@@ -430,25 +473,34 @@ final class LedgerCost
 
     /**
      * Rows after $insert (`INSERT INTO <one of stage()'s tables> (...) VALUES `),
-     * a thousand a statement.
+     * a thousand a statement. False when the server refused one: reads that
+     * fail are the report's failure, a write is not (refused()).
      *
      * @param list<string> $rows each a VALUES tuple of numbers, or of numbers and placeholders
      * @param list<list<int|string>> $binds each row's values for its placeholders, typed $types
      */
-    private static function insertRows(Connection $conn, string $insert, array $rows, array $binds = [], string $types = ''): void
+    private static function insertRows(Connection $conn, string $insert, array $rows, array $binds = [], string $types = ''): bool
     {
-        foreach (array_chunk($rows, 1000, true) as $chunk) {
-            $stmt = $conn->prepareRead($insert . implode(', ', $chunk));
-            if ($binds !== []) {
-                $values = [];
-                foreach (array_keys($chunk) as $i) {
-                    array_push($values, ...$binds[$i]);
+        try {
+            foreach (array_chunk($rows, 1000, true) as $chunk) {
+                $stmt = $conn->prepareRead($insert . implode(', ', $chunk));
+                if ($binds !== []) {
+                    $values = [];
+                    foreach (array_keys($chunk) as $i) {
+                        array_push($values, ...$binds[$i]);
+                    }
+                    $conn->bind($stmt, str_repeat($types, count($chunk)), $values);
                 }
-                $conn->bind($stmt, str_repeat($types, count($chunk)), $values);
+                $conn->execute($stmt);
+                $stmt->close();
             }
-            $conn->execute($stmt);
-            $stmt->close();
+        } catch (\Throwable $e) {
+            self::refused($conn, $e);
+
+            return false;
         }
+
+        return true;
     }
 
     /** Removes report $k's rows from stage()'s tables. */
@@ -481,11 +533,16 @@ final class LedgerCost
         }
     }
 
-    /** The cost of one row of 202_dataengine (the report's alias for it), for SUM(). */
+    /**
+     * The cost of one row of 202_dataengine (the report's alias for it), for
+     * SUM(). A row that counts no click (ShowRows) costs nothing where the
+     * ad's spend is known: its click carries that share where it is counted.
+     */
     public function costSql(): string
     {
         return $this->join === '' ? $this->row . '.cost'
-            : 'COALESCE(' . self::ALIAS . '.spend / ' . self::ALIAS . '.clicks, ' . $this->row . '.cost)';
+            : 'COALESCE(' . self::ALIAS . '.spend / ' . self::ALIAS . '.clicks * (' . $this->row . '.clicks > 0), '
+                . $this->row . '.cost)';
     }
 
     /** 1 where costSql() reads a click's cost from the ledger, 0 where from its own CPC. */
@@ -552,7 +609,7 @@ final class LedgerCost
      *
      *  - `sets`: set_no, network_id, ad_no: the variable sets carrying a
      *    ledger ad, as SQL of whole numbers (no binds);
-     *  - `ads`: ad_ref, ad_no, with its binds;
+     *  - `ads`: ad_ref (as the ledger spells it), ad_no, with its binds;
      *  - `stats`: ad_no, h (the UTC hour's number), spend (the ledger's, at
      *    24 decimals), clicks (the account's clicks carrying the ad in that
      *    hour) and ledger_rows, one row per ledger ad and hour, with its
@@ -568,22 +625,41 @@ final class LedgerCost
      */
     public static function plan(Connection $conn, int $userId, ?string $currency, int $lo, int $hi, ?array $sets = null): ?array
     {
-        $sets ??= self::sets($conn, $userId, $currency, $lo, $hi);
-        if ($sets === []) {
+        $platformOf = self::ledgerAds($conn, $userId, $currency, $lo, $hi);
+        $sets ??= self::setsFor($conn, $userId, $platformOf, self::marks($conn, $userId));
+
+        return self::planOf($userId, $currency, $lo, $hi, $sets, array_map('strval', array_keys($platformOf)));
+    }
+
+    /**
+     * plan() for sets already read, given the ledger's ad ids in those hours.
+     *
+     * @param list<array{set_no: int, network_id: int, ad_ref: string}> $sets
+     * @param list<string> $ledgerRefs
+     * @return array{sets: string, ads: array{0: string, 1: list<int|string>, 2: string},
+     *     stats: array{0: string, 1: list<int|string>, 2: string},
+     *     clicks: array{0: string, 1: list<int|string>, 2: string}}|null
+     */
+    private static function planOf(int $userId, ?string $currency, int $lo, int $hi, array $sets, array $ledgerRefs): ?array
+    {
+        $adNo = self::adNumbers($sets);
+        $numbered = self::ledgerNumbers($ledgerRefs, $adNo);
+        if ($numbered === []) {
             return null;
         }
-        $adNo = self::adNumbers($sets);
         $setRows = [];
         foreach ($sets as $set) {
             $setRows[] = 'SELECT ' . $set['set_no'] . ' AS set_no, ' . $set['network_id'] . ' AS network_id, '
-                . $adNo[self::adKey($set['ad_ref'])] . ' AS ad_no';
+                . $adNo[self::tieKey($set['ad_ref'])] . ' AS ad_no';
         }
         $setsSql = implode(' UNION ALL ', $setRows);
         $adRows = [];
         $adBinds = [];
-        foreach ($adNo as $ref => $no) {
+        $caseBinds = [];
+        foreach ($numbered as [$ref, $no]) {
             $adRows[] = 'SELECT ? AS ad_ref, ' . $no . ' AS ad_no';
-            $adBinds[] = (string) $ref;
+            $adBinds[] = $ref;
+            array_push($caseBinds, $ref, $no);
         }
         $adsSql = implode(' UNION ALL ', $adRows);
         $adTypes = str_repeat('s', count($adBinds));
@@ -597,11 +673,6 @@ final class LedgerCost
         // The ad's number by a CASE: a join with a derived table of the ads
         // was read row by row (0.5 s over 36,000 rows).
         $adCase = 'CASE l.ad_ref' . str_repeat(' WHEN ? THEN ?', count($adBinds)) . ' END';
-        $caseBinds = [];
-        foreach ($adNo as $ref => $no) {
-            $caseBinds[] = (string) $ref;
-            $caseBinds[] = $no;
-        }
         $ledgerRows = "SELECT $adCase AS ad_no, l.hour_start DIV 3600 AS h, l.spend FROM 202_spend_ledger l"
             . ' WHERE l.user_id = ?' . ($currency === null ? '' : ' AND l.currency = ?') . ' AND l.hour_start >= ? AND l.hour_start <= ?'
             . ' AND l.ad_ref IN (' . implode(', ', array_fill(0, count($adBinds), '?')) . ')';
@@ -726,7 +797,10 @@ final class LedgerCost
         foreach (array_chunk(array_map('strval', array_keys($platformOf)), 500) as $chunk) {
             $ads = implode(' UNION ALL ', array_fill(0, count($chunk), 'SELECT ? AS ad_ref'));
             $candidates = 'SELECT DISTINCT vc.variable_set_id FROM (' . $ads . ') ads'
-                . ' JOIN 202_custom_variables cc ON cc.variable = ads.ad_ref COLLATE utf8mb4_general_ci'
+                // A bound value is in the connection's character set, the server's
+                // default: latin1 or utf8mb3 refuses a utf8mb4 collation (errno 1253).
+                . ' JOIN 202_custom_variables cc'
+                . ' ON cc.variable = CONVERT(ads.ad_ref USING utf8mb4) COLLATE utf8mb4_general_ci'
                 // The column's own collation: CAST AS CHAR takes the connection's
                 // (utf8mb4_0900_ai_ci on MySQL 8.0), and = between the two is refused.
                 . ' JOIN 202_variable_sets2 vc ON vc.variables = CONVERT(CAST(cc.custom_variable_id AS CHAR) USING utf8mb4) COLLATE utf8mb4_general_ci';

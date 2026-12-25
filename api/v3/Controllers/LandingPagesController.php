@@ -11,6 +11,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Rotator\RuleSplitTime;
 use Prosper202\Setup\AdvancedPageMadeSimple;
 use Prosper202\Setup\AdvancedPageTextAds;
 use Prosper202\Setup\LandingPageTrackers;
@@ -85,6 +86,15 @@ class LandingPagesController extends Controller
         return $clean;
     }
 
+    /** @inheritDoc */
+    #[\Override]
+    public function planned(array $payload, int|string|null $id = null): array
+    {
+        return $id === null
+            ? parent::planned($payload)
+            : $this->inPageTransaction(fn (): array => parent::planned($payload, $id), (int) $id);
+    }
+
     /** The answer says which URL was completed: `meta.normalized.<field>` holds what was sent and what is stored. */
     #[\Override]
     public function create(array $payload): array
@@ -109,6 +119,23 @@ class LandingPagesController extends Controller
                 $pageId
             )
         ));
+    }
+
+    /** A page whose address changed restarts the results of the rules that send to it (RuleSplitTime). */
+    #[\Override]
+    protected function writeRow(?array $current, array $clean, callable $write): mixed
+    {
+        if ($current === null || array_intersect_key($clean, array_flip(RuleSplitTime::ADDRESS[RuleSplitTime::PAGE])) === []) {
+            return $write();
+        }
+
+        return RuleSplitTime::withAddressWrite(
+            new Connection($this->db),
+            $this->userId,
+            RuleSplitTime::PAGE,
+            [(int) $current['landing_page_id']],
+            $write
+        );
     }
 
     /**
@@ -356,7 +383,8 @@ class LandingPagesController extends Controller
     #[\Override]
     public function get(int|string $id): array
     {
-        if (!$this->repairDone) {
+        // The repair locks every page of the account, which another write's transaction must not wait on.
+        if (!$this->repairDone && !$this->isPartOfAnotherWrite()) {
             $this->repairMissingPublicIds();
         }
         return parent::get($id);

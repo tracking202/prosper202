@@ -20,6 +20,40 @@ function legacy_api_ratio(mixed $a, mixed $b, int $precision = 0, int|float $sca
 }
 
 /**
+ * What a lead of these clicks paid: their income a lead, the payout of every
+ * other report. With no lead, what one would pay, where those answer 0: the
+ * average payout of the clicks that went to a campaign ($payouts, their sum,
+ * over $sent of them). To the column's five places, printed at two.
+ */
+function legacy_api_payout(mixed $income, mixed $leads, mixed $payouts, mixed $sent): float
+{
+    return (float) $leads > 0 ? legacy_api_ratio($income, $leads, 5) : legacy_api_ratio($payouts, $sent, 5);
+}
+
+/**
+ * A report row that says what it earned in currencies other than the
+ * account's, from ClickCurrencies' columns in $sums; $row as it is when that
+ * is nothing. Its payout, EPC, net and ROI are null when it earned an amount
+ * in one: nothing converts it.
+ *
+ * @param array<string, mixed> $row
+ * @param array<string, mixed> $sums
+ * @return array<string, mixed>
+ */
+function legacy_api_with_currencies(array $row, array $sums): array
+{
+    $others = \Prosper202\DataEngine\ClickCurrencies::others($sums);
+    if ($others === []) {
+        return $row;
+    }
+    if (\Prosper202\DataEngine\ClickCurrencies::hasMoney($others)) {
+        $row = array_merge($row, ['payout' => null, 'epc' => null, 'net' => null, 'roi' => null]);
+    }
+
+    return $row + ['other_currencies' => $others];
+}
+
+/**
  * One report for a key's user. The versions answer different sets of types:
  * v1 also answers the WordPress plugin's (wtkeywords, and the landing-page
  * feed and writes, whose handlers are api/v1/functions.php's), which v2 never
@@ -106,39 +140,39 @@ function runReports($db, $vars, $user, $timezone, string $version): array
         $window = [$user, $date_from, $date_to, $cid, $c1, $c2, $c3, $c4];
         switch ($vars['type']) {
             case 'keywords':
-                return reportQuery($db, "keywords", "keyword_id", "keyword", ...$window);
+                return legacy_api_report($db, "keywords", "keyword_id", "keyword", ...$window);
             case 'wtkeywords':
-                return reportQuery($db, "wtkeywords", "keyword_id", "keyword", ...$window);
+                return legacy_api_report($db, "wtkeywords", "keyword_id", "keyword", ...$window);
 
             case 'text_ads':
-                return reportQuery($db, "text_ads", "text_ad_id", "text_ad_name", ...$window);
+                return legacy_api_report($db, "text_ads", "text_ad_id", "text_ad_name", ...$window);
 
             case 'referers':
-                return reportQuery($db, "referers", "site_domain_id", "referer", ...$window);
+                return legacy_api_report($db, "referers", "site_domain_id", "referer", ...$window);
 
             case 'ips':
-                return reportQuery($db, "ips", "ip_id", "ip_address", ...$window);
+                return legacy_api_report($db, "ips", "ip_id", "ip_address", ...$window);
 
             case 'countries':
-                return reportQuery($db, "locations_country", "country_id", "country_name", ...$window);
+                return legacy_api_report($db, "locations_country", "country_id", "country_name", ...$window);
 
             case 'cities':
-                return reportQuery($db, "locations_city", "city_id", "city_name", ...$window);
+                return legacy_api_report($db, "locations_city", "city_id", "city_name", ...$window);
 
             case 'carriers':
-                return reportQuery($db, "locations_isp", "isp_id", "isp_name", ...$window);
+                return legacy_api_report($db, "locations_isp", "isp_id", "isp_name", ...$window);
 
             case 'landing_pages':
-                return reportQuery($db, "landing_pages", "landing_page_id", "landing_page", ...$window);
+                return legacy_api_report($db, "landing_pages", "landing_page_id", "landing_page", ...$window);
 
             case 'get_data_for_wp':
                 return getDataForWP($db, $user);
 
             case 'wp_create_lp':
-                return wpCreateLp($db, $user);
+                return legacy_audited_write($db, $vars, (int) $user, $version, static fn (mysqli $audited): array => wpCreateLp($audited, $user));
 
             case 'wp_update_lp':
-                return wpUpdateLp($db, $user);
+                return legacy_audited_write($db, $vars, (int) $user, $version, static fn (mysqli $audited): array => wpUpdateLp($audited, $user));
             default:
                 return [];
         }
@@ -151,9 +185,9 @@ function runReports($db, $vars, $user, $timezone, string $version): array
  * The table a report groups by, joined as `2l` on the click's id for it.
  * Each is written out: the name used to be built from the report type
  * (`202_{$type}`), so no reader could tell which tables a report reads. A
- * text ad is an account's own record, joined only within the click's account
- * (CLAUDE.md #27): a click naming another account's ad reads as naming none,
- * and is counted in the "[no text ad]" row.
+ * text ad or landing page is an account's own record, joined only within the
+ * click's account (CLAUDE.md #27): a click naming another account's reads as
+ * naming none, and is counted in the "[no text ad]" or "[direct link]" row.
  */
 function reportDimensionJoin(string $type): string
 {
@@ -161,6 +195,8 @@ function reportDimensionJoin(string $type): string
         'keywords', 'wtkeywords' => " LEFT OUTER JOIN 202_keywords AS 2l ON (2l.keyword_id = 2ca.keyword_id)",
         'text_ads' => " LEFT OUTER JOIN 202_text_ads AS 2l"
             . " ON (2l.text_ad_id = 2ca.text_ad_id AND 2l.user_id = 2c.user_id)",
+        'landing_pages' => " LEFT OUTER JOIN 202_landing_pages AS 2l"
+            . " ON (2l.landing_page_id = 2c.landing_page_id AND 2l.user_id = 2c.user_id)",
         'ips' => " LEFT OUTER JOIN 202_ips AS 2l ON (2l.ip_id = 2ca.ip_id)",
         'locations_country' => " LEFT OUTER JOIN 202_locations_country AS 2l ON (2l.country_id = 2ca.country_id)",
         'locations_city' => " LEFT OUTER JOIN 202_locations_city AS 2l ON (2l.city_id = 2ca.city_id)",
@@ -170,19 +206,48 @@ function reportDimensionJoin(string $type): string
 }
 
 /**
+ * A write of this API, on a connection that keeps the audit log. One whose
+ * line cannot be stored is undone and answered as a failed one.
+ *
+ * @param array<string, mixed> $vars
+ * @param callable(mysqli): array<string, mixed> $write
+ * @return array<string, mixed>
+ */
+function legacy_audited_write(mysqli $db, array $vars, int $user, string $version, callable $write): array
+{
+    try {
+        $key = is_string($vars['apikey'] ?? null) ? $vars['apikey'] : '';
+
+        return $write(\Prosper202\Audit\AuditTrail::watched($db, new \Prosper202\Audit\AuditContext(
+            \Prosper202\Audit\AuditContext::API_KEY,
+            $user,
+            $user,
+            $key === '' ? '' : \Prosper202\Conversion\Ledger\SourceRef::apiKey($key),
+            'api_' . $version,
+            '/api/' . $version . '/reports'
+        )));
+    } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception | \RuntimeException $e) {
+        error_log('Legacy API: a write was not made: ' . $e->getMessage());
+
+        return legacy_api_database_error($db);
+    }
+}
+
+/**
  * A report statement the server refused: logged for the operator, and
  * answered as the API's error envelope rather than an HTML error page, under
  * the status the envelope names, which a client reads before the body. While
  * the database's schema is not this code's version (the files deployed, the
- * upgrade not run) the answer is a 503 naming the upgrade.
+ * upgrade not run) the answer is a 503 naming the upgrade. $failure is what
+ * a transaction threw: its rollback has cleared the handle's own error.
  *
  * @return array{msg: string, error: true, status: int}
  */
-function legacy_api_database_error(mysqli $db): array
+function legacy_api_database_error(mysqli $db, ?\RuntimeException $failure = null): array
 {
     // Without the values the server's words repeat (the statements quote c1-c4).
-    error_log('Legacy report API: a report query failed: ' . $db->errno . ' '
-        . p202FailedQueryMessage($db->errno, $db->error));
+    [$errno, $error] = $failure === null ? [$db->errno, $db->error] : [(int) $failure->getCode(), $failure->getMessage()];
+    error_log('Legacy report API: a report query failed: ' . $errno . ' ' . p202FailedQueryMessage($errno, $error));
     require_once dirname(__DIR__, 2) . '/202-config/version.php';
     $pending = \Prosper202\Database\SchemaVersion::pendingUpgrade($db, PROSPER202_VERSION);
     $status = $pending !== null ? 503 : 500;
@@ -191,6 +256,16 @@ function legacy_api_database_error(mysqli $db): array
     }
 
     return ['msg' => $pending ?? 'Database error', 'error' => true, 'status' => $status];
+}
+
+/** reportQuery()'s answer, every statement of it read at one moment: the currencies are read before the sums they are kept apart in. */
+function legacy_api_report(mysqli $db, mixed ...$report): array
+{
+    try {
+        return (new \Prosper202\Database\Connection($db))->atOneMoment(static fn (): array => reportQuery($db, ...$report));
+    } catch (\Prosper202\Database\Exceptions\QueryException) {
+        return legacy_api_database_error($db);
+    }
 }
 
 function reportQuery(
@@ -223,6 +298,8 @@ function reportQuery(
     $total_leads = 0;
     $total_su_ratio = 0.0;
     $total_payout = 0.0;
+    $total_payouts = 0.0;
+    $total_sent = 0;
     $total_income = 0.0;
     $total_epc = 0.0;
     $total_net = 0.0;
@@ -241,7 +318,8 @@ function reportQuery(
     $mysql['c3'] = $db->real_escape_string(is_scalar($c3) ? (string) $c3 : '');
     $mysql['c4'] = $db->real_escape_string(is_scalar($c4) ? (string) $c4 : '');
 
-    $report_sql = "SELECT *
+    // The dimension's columns alone: a click's own would be any one click's of the group.
+    $report_sql = "SELECT 2l.*
 				FROM   	202_clicks AS 2c
 				LEFT OUTER JOIN 202_clicks_advance AS 2ca ON (2ca.click_id = 2c.click_id)";
 
@@ -251,11 +329,6 @@ function reportQuery(
 						LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2cs.click_id = 2c.click_id)
 						LEFT OUTER JOIN 202_site_urls AS 2su ON (2cs.click_referer_site_url_id = 2su.site_url_id)
 						LEFT OUTER JOIN 202_site_domains AS 2l ON (2l.site_domain_id = 2su.site_domain_id)";
-        //If landing pages report type
-    } elseif ($type == "landing_pages") {
-        $report_sql .= " LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2cs.click_id = 2c.click_id)"
-            . " LEFT OUTER JOIN 202_landing_pages AS 2lp"
-            . " ON (2lp.landing_page_id = 2c.landing_page_id AND 2lp.user_id = 2c.user_id)";
     } else {
         //If any other report type
         $report_sql .= reportDimensionJoin($type);
@@ -287,7 +360,7 @@ function reportQuery(
     // visit's: the groups listed and the figures counted read that row.
     $latest = " AND " . \Prosper202\Click\LatestVisit::isLatest('2c');
     $report_sql .= " WHERE 2c.user_id='" . $mysql['user_id'] . "'"
-        . " AND click_time > " . $mysql['date_from'] . " AND click_time < " . $mysql['date_to'] . $latest;
+        . " AND click_time >= " . $mysql['date_from'] . " AND click_time <= " . $mysql['date_to'] . $latest;
 
     //If C variables are set
     if ($mysql['c1'] !== '') {
@@ -318,19 +391,43 @@ function reportQuery(
         $report_sql .= " AND 2l.keyword LIKE 'WT%'";
     }
 
-    //If landing pages report type
-    if ($type == "landing_pages") {
-        $report_sql .= " GROUP BY 2c.landing_page_id";
-    } else {
-        $report_sql .= " GROUP BY 2l.$select_id";
-    }
+    $report_sql .= " GROUP BY 2l.$select_id";
 
     $report_result = $db->query($report_sql);
     if ($report_result === false) {
         return legacy_api_database_error($db);
     }
     $rows = $report_result->num_rows;
+    // Income in other currencies than the account's is apart, as on every
+    // report: listed as other_currencies, and never added to it.
+    $currencies = null;
+    $total_others = [];
     if ($rows > 0) {
+        try {
+            $conn = new \Prosper202\Database\Connection($db);
+            $currencies = \Prosper202\DataEngine\ClickCurrencies::forReport(
+                $conn,
+                $mysql['user_id'],
+                \Prosper202\Conversion\Ledger\RowCurrency::ofAccount($conn, $mysql['user_id']),
+                $mysql['date_from'],
+                $mysql['date_to'],
+                \Prosper202\DataEngine\ShowRows::plain(),
+                '2c',
+                '2c.click_payout*2c.click_lead',
+                '2c.click_lead'
+            );
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('Legacy report: the currencies of its revenue could not be read: ' . $failed->getMessage());
+            return legacy_api_database_error($db);
+        }
+        $income_sql = $currencies?->incomeSql() ?? '2c.click_payout*2c.click_lead';
+        $others_sql = $currencies?->columns() ?? '';
+        $others_join = $currencies === null ? '' : ' ' . \Prosper202\DataEngine\LedgerClicks::inline(
+            $db,
+            $currencies->join,
+            $currencies->types,
+            $currencies->binds
+        ) . ' ';
         // A fetch that fails is false, which a bare loop reads as the last row.
         while (($report_row = $report_result->fetch_assoc()) !== null) {
             if ($report_row === false) {
@@ -341,10 +438,12 @@ function reportQuery(
 							AVG(2c.click_cpc) AS avg_cpc,
 							SUM(2cr.click_out) AS click_throughs,
 							SUM(2c.click_lead) AS leads,
-							SUM(2c.click_payout*2c.click_lead) AS income
+							SUM(IF(2c.aff_campaign_id = 0, 0, 2c.click_payout)) AS payouts,
+							SUM(2c.aff_campaign_id <> 0) AS sent,
+							SUM($income_sql) AS income$others_sql
 					   FROM
 							202_clicks AS 2c
-					   LEFT OUTER JOIN 202_clicks_advance AS 2ca ON (2ca.click_id = 2c.click_id)";
+					   LEFT OUTER JOIN 202_clicks_advance AS 2ca ON (2ca.click_id = 2c.click_id)$others_join";
 
             //If referers report type
             if ($type == "referers") {
@@ -352,9 +451,7 @@ function reportQuery(
 					   		LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2cs.click_id = 2c.click_id)
 							LEFT OUTER JOIN 202_site_urls AS 2su ON (2cs.click_referer_site_url_id=2su.site_url_id)
 							LEFT OUTER JOIN 202_site_domains AS 2l ON (2l.site_domain_id = 2su.site_domain_id)";
-            } elseif ($type != "landing_pages") {
-                // A landing page row is counted by the click's own id
-                // (below), with no join.
+            } else {
                 $click_sql .= reportDimensionJoin($type);
             }
 
@@ -383,7 +480,7 @@ function reportQuery(
             //If any other
             $click_sql .= " LEFT OUTER JOIN 202_clicks_record AS 2cr ON (2cr.click_id = 2c.click_id)"
                 . " WHERE 2c.user_id='" . $mysql['user_id'] . "'"
-                . " AND click_time > '" . $mysql['date_from'] . "' AND click_time < '" . $mysql['date_to'] . "'"
+                . " AND click_time >= '" . $mysql['date_from'] . "' AND click_time <= '" . $mysql['date_to'] . "'"
                 . $latest;
 
             //If C variables are set
@@ -405,18 +502,17 @@ function reportQuery(
                 $click_sql .= " AND 2c.aff_campaign_id='" . $mysql['aff_campaign_id'] . "'";
             }
 
-            //If referers report type
-            if ($type == "referers") {
+            if ($report_row[$select_id] === null) {
+                // The "[no referer]", "[no keyword]", "[no text ad]" or
+                // "[direct link]" row: every click the report grouped there,
+                // whether it names nothing, a record that is gone or another
+                // account's.
+                $click_sql .= " AND 2l." . $select_id . " IS NULL";
+                if ($type == "locations_isp") {
+                    $click_sql .= " AND 2ca." . $select_id . " >= 1";
+                }
+            } elseif ($type == "referers" || $type == "landing_pages") {
                 $click_sql .= "AND 2l." . $select_id . "='" . $report_row[$select_id] . "'";
-                //If landing pages report type
-            } elseif ($type == "landing_pages") {
-                $click_sql .= "AND 2c." . $select_id . "='" . $report_row[$select_id] . "'
-					   				  GROUP BY 2c." . $select_id;
-            } elseif ($type == "text_ads" && $report_row[$select_id] === null) {
-                // The "[no text ad]" row: no ad, or one that is not this
-                // account's (the join reads it as none) -- every click
-                // the report grouped there, not only those with id 0.
-                $click_sql .= "AND 2l.text_ad_id IS NULL";
             } else {
                 $click_sql .= "AND 2ca." . $select_id . "='" . $report_row[$select_id] . "'";
             }
@@ -471,16 +567,18 @@ function reportQuery(
 
             $total_su_ratio = legacy_api_ratio($total_leads, $total_clicks, 2, 100);
 
-            //current payout
-            $payout = 0;
-            $payout = $report_row['click_payout'];
-            $total_payout += $payout;
-
             //income
             $income = 0;
             $income = $click_row['income'];
 
             $total_income += $income;
+
+            //payout
+            $payout = legacy_api_payout($income, $leads, $click_row['payouts'], $click_row['sent']);
+            $total_payouts += $click_row['payouts'];
+            $total_sent += $click_row['sent'];
+            $total_payout = legacy_api_payout($total_income, $total_leads, $total_payouts, $total_sent);
+
             //grab the EPC
             $epc = 0;
             $epc = legacy_api_ratio($income, $clicks, 2);
@@ -543,6 +641,10 @@ function reportQuery(
                 "net" => legacy_api_dollar_format($net),
                 "roi" => $roi . "%"
             ];
+            if ($currencies !== null) {
+                $data[] = legacy_api_with_currencies((array) array_pop($data), $click_row);
+                $total_others = \Prosper202\DataEngine\ClickCurrencies::add($total_others, $click_row);
+            }
         }
 
         $totals = [
@@ -551,7 +653,7 @@ function reportQuery(
             "lp_ctr" => $total_ctr_ratio . "%",
             "leads" => $total_leads,
             "su_ratio" => $total_su_ratio . "%",
-            "payout" => legacy_api_dollar_format($total_payout / $rows),
+            "payout" => legacy_api_dollar_format($total_payout),
             "epc" => legacy_api_dollar_format($total_epc),
             "avg_cpc" => legacy_api_dollar_format($total_avg_cpc),
             "income" => legacy_api_dollar_format($total_income),
@@ -559,6 +661,7 @@ function reportQuery(
             "net" => legacy_api_dollar_format($total_net),
             "roi" => $total_roi . "%"
         ];
+        $totals = legacy_api_with_currencies($totals, $total_others);
     } else {
         $totals = [];
     }

@@ -732,6 +732,16 @@ a.p202-pill:focus-visible {
     background: var(--bs-success-bg-subtle);
 }
 
+/* A value somebody else wrote, whole: its own line breaks, broken anywhere,
+   and scrolled in place once it is long. */
+.p202-value {
+    min-width: 6rem;
+    max-height: 16rem;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 /* ---------- Status strip ---------- */
 
 .p202-strip {
@@ -907,6 +917,13 @@ a.p202-pill:focus-visible {
 
 .p202-disclosure__body {
     padding: 0.85rem;
+}
+
+/* A long list (a release's notes) scrolls inside its section. */
+.p202-disclosure__body--scroll {
+    max-height: 18rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .p202-decided {
@@ -1130,9 +1147,11 @@ a.p202-pill:focus-visible {
     background: var(--bs-secondary-bg);
 }
 
-/* A wide table scrolls inside its own box rather than taking the page. */
+/* A wide table scrolls inside its own box rather than taking the page:
+   with .p202-doc's anywhere, its columns shrink to a letter instead. */
 .p202-doc .doc-table {
     display: block;
+    overflow-wrap: break-word;
     max-width: 100%;
     overflow-x: auto;
     margin: 1rem 0 1.5rem;
@@ -1282,10 +1301,29 @@ a.p202-sort:hover {
 }
 
 .p202-standalone__ad {
-    /* The sign-in page's 288x200 placement; empty when nothing is served. */
     width: 288px;
     max-width: 100%;
     margin: 0 auto 1rem;
+}
+
+.p202-standalone__ad img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+
+/* The mark the Home page's Special offers give their ad. */
+.p202-standalone__ad-label {
+    display: inline-block;
+    margin-bottom: 0.25rem;
+    padding: 0 5px;
+    border: 1px solid #8a9aa9;
+    border-radius: 3px;
+    background-color: #f5f9fc;
+    color: #3d4b58;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.5;
 }
 
 .p202-standalone__foot {
@@ -1388,4 +1426,32 @@ a.p202-sort:hover {
 
 .p202-cohort-curve__dot {
     fill: var(--bs-body-color);
+}
+
+/* An extension's page inside one of this install's (functions-extensions-ui.php). */
+.p202-extension-frame {
+    display: block;
+    width: 100%;
+    border: 0;
+}
+
+/* The page inside that frame (202-account/extension-frame.php), which loads
+   this sheet alone. */
+.p202-extension-page {
+    margin: 0;
+    background: transparent;
+}
+
+.p202-extension-page__frame {
+    display: block;
+    width: 100%;
+    height: 100vh;
+    border: 0;
+}
+
+.p202-extension-page__note {
+    margin: 0;
+    padding: 12px;
+    font: 14px/1.5 system-ui, sans-serif;
+    color: var(--bs-secondary-color, #6b7280);
 }

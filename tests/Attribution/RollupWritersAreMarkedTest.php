@@ -64,12 +64,16 @@ final class RollupWritersAreMarkedTest extends TestCase
 
     /** @var array<string, string> file => marks | rollup | the reason it need not */
     private const WRITERS = [
+        '202-config/Audit/AuditTables.php' => 'the list of the tables the audit log keeps or leaves out, by name; it writes none of them',
         '202-config/Attribution/AttributionStore.php' => self::MARKS,
         '202-config/static-endpoint-helpers.php' => self::MARKS,
         '202-config/Ltv/MysqlCustomerRepository.php' => self::MARKS,
         // Every path's click rows; rtr.php's re-click (?lpr=) marked in their transaction,
         // and a click leaving its landing page for an offer (off.php, offrtr.php).
         '202-config/Click/MysqlClickRepository.php' => self::MARKS,
+        // An account's own windows: each conversion it deletes is cleared through AttributionStore, which marks it.
+        '202-config/Privacy/PersonData.php' => 'removes a conversion\'s address and user agent, which no sum reads; the click and conversion deletions go through ClickDeletion',
+        '202-config/Privacy/AccountRetention.php' => 'deletes conversions after AttributionStore::clear() marked their hours in the same transaction; removes a conversion\'s address and user agent, which no sum reads',
         // The Update CPC write, behind the page and POST /api/v3/clicks/cpc.
         '202-config/Update/CpcUpdate.php' => self::MARKS,
         // Click-data retention: both of the cron job's deletions.
@@ -83,9 +87,11 @@ final class RollupWritersAreMarkedTest extends TestCase
         '202-config/Repository/Mysql/MysqlDeviceRepository.php' => 'inserts a device model only when no row has its name and type, while recording the click that uses it; no click already summed can join a row that did not exist',
         '202-config/Conversion/Ledger/MysqlConversionLedger.php' => 'ledger rows change counted state through the outbox, and the worker marks every journey and credit it rewrites; the click columns it writes (click_lead, click_payout) are summed by no part of the rollup',
         '202-config/Bridge/PaidConfirmation.php' => 'writes maxx_paid_confirmed, the Maxx confirmation\'s claim on a sale, which no sum reads',
-        '202-config/Conversion/Ledger/RowCurrency.php' => 'writes a ledger row\'s currency, which no sum reads: the amounts, and which rows count, stay as they are',
+        // The owner's word for the currency of rows that recorded none.
+        '202-config/Conversion/Ledger/RowCurrency.php' => self::MARKS,
         '202-config/Conversion/MysqlConversionRepository.php' => 'ledger rows change counted state through the outbox, and the worker marks every journey and credit it rewrites; campaign_id and user_id, which the effective rows read, are written only when a row is inserted',
-        '202-config/functions-upgrade.php' => 'upgrade rungs below the one that creates the rollup tables: no database they run on has a rollup yet',
+        '202-config/Conversion/BotHold.php' => 'writes confirmed_by, what proved a conversion\'s report, which no sum reads',
+        '202-config/functions-upgrade.php' => 'upgrade rungs below the one that creates the rollup tables, on databases with no rollup yet; and the 1.9.80 rung\'s currencies, given before the rollup sums by currency (RollupCurrencySchema, 1.9.82), which its worker then sorts out (labelOldRows())',
         '202-config/migrations/run_ltv_migration.php' => 'schema only (customer_id columns and keys)',
         '202-config/Conversion/Ledger/IngestionTime.php' => 'schema only (the ingested_at column, which no sum reads)',
         '202-config/migrations/run_ltv_backfill.php' => 'writes customer_id, which no sum reads; tracking rows it creates go through stampClickCustomer(), which marks',
@@ -118,6 +124,8 @@ final class RollupWritersAreMarkedTest extends TestCase
         'api/v3/Controller.php' => 'unread: creates, updates and deletes the table a controller names in tableName(), and every subclass names a setup or app table (networks, traffic sources and accounts, campaigns, landing pages, text ads, trackers, forecast events, app registrations and SKAN encodings)',
         '202-config/Repository/Mysql/MysqlTrackingRepository.php' => 'unread: inserts a c1-c4 or UTM value, when it is absent, into the dictionary table its kind names (202_tracking_c*, 202_utm_*); names are looked up when a report runs, never summed',
         '202-config/DataEngine/ClickRollupSql.php' => 'unread: builds the dataengine\'s insert into the table its caller names (202_dataengine or its _new copy), reading the clicks',
+        '202-config/Backup/DatabaseDump.php' => 'unread: writes INSERTs into a backup file as text and runs none'
+            . ' (LookupTablesWrittenOnlyByRepositoriesTest reads what it runs)',
         '202-config/class-dataengine.php' => 'unread: writes 202_dataengine or its _new copy, the Overview\'s aggregate',
         'api/v3/Apps/AppRetention.php' => 'unread: prunes the app measurement tables its retention classes name',
     ];
@@ -477,12 +485,57 @@ final class RollupWritersAreMarkedTest extends TestCase
         self::assertSame([], $stale, 'classified files with no such statement left; drop them from the list');
     }
 
+    /**
+     * RollupDirty::conversionCurrencies() takes the hours of a conversion's
+     * credits from its conv_time, so nothing may rewrite one. A statement
+     * whose first column the scan cannot read counts as one that does.
+     */
+    public function testNothingRewritesAConversionsTime(): void
+    {
+        $found = [];
+        foreach (\Tests\Support\SourceScan::phpFiles() as $path => $source) {
+            foreach (str_starts_with($path, 'tests/') ? [] : self::findings($source) as [, $kind, $text]) {
+                if (self::setsConversionTime($kind, $text)) {
+                    $found[] = $path;
+                }
+            }
+        }
+        self::assertSame([], $found);
+
+        foreach ([
+            "UPDATE 202_conversion_logs SET currency = ?, conv_time = ? WHERE conv_id = ?" => true,
+            "UPDATE `202_conversion_logs` cl JOIN x ON x.a = cl.a SET cl.`conv_time`=x.b" => true,
+            "INSERT INTO 202_conversion_logs (conv_time) VALUES (?) ON DUPLICATE KEY UPDATE conv_time = VALUES(conv_time)" => true,
+            'UPDATE 202_conversion_logs SET ' . self::UNREAD => true,
+            'UPDATE 202_conversion_logs SET ' => true,
+            'REPLACE INTO 202_conversion_logs (conv_id, conv_time) VALUES (?, ?)' => true,
+            "UPDATE 202_conversion_logs SET currency = ? WHERE conv_time = ?" => false,
+            "INSERT INTO 202_conversion_logs SET conv_time = ?" => false,
+            "UPDATE 202_clicks SET click_payout = 0" => false,
+        ] as $sql => $rewrites) {
+            self::assertSame($rewrites, self::setsConversionTime('write', $sql), $sql);
+        }
+    }
+
+    private static function setsConversionTime(string $kind, string $sql): bool
+    {
+        if ($kind !== 'write' || preg_match('/(?<!\w)202_conversion_logs(?!\w)/', $sql) !== 1) {
+            return false;
+        }
+        if (preg_match('/^\s*REPLACE\b/i', $sql) === 1) {
+            return true;
+        }
+
+        return preg_match('/^\s*UPDATE\b.*?\bSET\b(.*?)(?:\bWHERE\b|$)|\bON\s+DUPLICATE\s+KEY\s+UPDATE\b(.*)$/is', $sql, $m) === 1
+            && preg_match('/\bconv_time`?\s*=|^\s*(?:\x00|$)/i', $m[2] ?? $m[1]) === 1;
+    }
+
     public function testTheWritersClassifiedAsMarkingDoMark(): void
     {
         foreach (self::WRITERS as $file => $kind) {
             $src = (string) file_get_contents(self::ROOT . $file);
             if ($kind === self::MARKS) {
-                self::assertMatchesRegularExpression('/\\\\?(Prosper202\\\\Report\\\\)?RollupDirty::(hours|timeRange|hourRuns|click|clickCost|clickOfAnyAccount|clicksDeleted|conversion)\(/', $src, "$file is classified as marking and calls no RollupDirty mark");
+                self::assertMatchesRegularExpression('/\\\\?(Prosper202\\\\Report\\\\)?RollupDirty::(hours|timeRange|hourRuns|click|clickCost|clickOfAnyAccount|clicksDeleted|conversion|conversionCurrencies)\(/', $src, "$file is classified as marking and calls no RollupDirty mark");
             } elseif ($kind === self::ROLLUP) {
                 self::assertStringContainsString('202_attribution_rollup', $src, "$file is classified as deleting the rollup's rows and names none");
             }

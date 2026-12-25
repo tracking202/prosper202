@@ -168,6 +168,16 @@ $sections = [
 							</div>
 						</div>
 					</details>
+					<details class="p202-disclosure mb-3">
+						<summary>A long list <span class="p202-disclosure__hint">scrolls inside its section</span></summary>
+						<div class="p202-disclosure__body p202-disclosure__body--scroll" tabindex="0" role="region" aria-label="A long list">
+							<ul class="small mb-0">
+								<?php for ($i = 1; $i <= 20; $i++) { ?>
+									<li>Change <?php echo $i; ?></li>
+								<?php } ?>
+							</ul>
+						</div>
+					</details>
 					<div class="p202-form-actions">
 						<button type="button" class="btn btn-secondary">Cancel</button>
 						<button type="submit" class="btn btn-primary">Register app</button>
@@ -602,6 +612,8 @@ $sections = [
 				<button type="button" class="btn btn-secondary btn-sm p202-copy" data-p202-copy="3f9a1c2e8b7d4f6a0e1c2b3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6c21e">Copy</button>
 				<button type="button" class="btn btn-outline-danger btn-sm">Rotate…</button>
 			</div>
+			<label class="form-label mt-3">A value somebody else wrote</label>
+			<div class="p202-value">https://offer.example/landing?with=a-very-long-query-string-that-has-no-place-to-break&amp;subid=[[subid]]</div>
 			<label class="form-label mt-3">A long snippet <span class="text-body-secondary">(<code>p202-code__value--long</code>: scrolls in its own box)</span></label>
 			<?php
 			$kitLongSnippet = "<?php\n// Tracking202 PHP Redirection\n" . str_repeat("// ---------------------------------------------------------\n", 18) . "header('location: ' . \$tracking202outbound);\n?>";
@@ -677,7 +689,7 @@ $sections = [
 
 <section class="p202-section" id="standalone">
 	<h2 class="p202-section__title">Standalone</h2>
-	<p class="text-secondary">The pages before a login — sign in, the password reset, the installer, the upgrader, the 404 — render through <code>info_top()</code>: no chrome, one centred column (<code>.p202-standalone__column</code>, <code>--wide</code> for the installer) of Bootstrap cards over the partner wallpaper. Open <a href="<?php echo $base; ?>202-404.php">the 404 page</a> in a signed-out window to see one whole.</p>
+	<p class="text-secondary">The pages before a login — sign in, the password reset, the installer, the upgrader, the 404 — render through <code>info_top()</code>: no chrome, one centred column (<code>.p202-standalone__column</code>, <code>--wide</code> for the installer) of Bootstrap cards over the partner wallpaper. Open <a href="<?php echo $base; ?>202-404.php">the 404 page</a> in a signed-out window to see one whole. The sign-in page puts its ad under the card with <code>p202_sign_in_banner()</code>, marked Ad.</p>
 	<div class="row g-4">
 		<div class="col-md-6">
 			<div class="p202-standalone__column mx-auto">

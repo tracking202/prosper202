@@ -1,0 +1,12 @@
+-- Changed: LTV webhooks, traffic source postbacks and destinations are retried by one set of rules (Prosper202\Delivery\RetryPolicy): 21 tries over about three days, 1 minute doubling to 6 hours, each wait shortened at random by up to 20 %, and a receiver's Retry-After honoured up to 6 hours. Postbacks and destinations had 8 tries over about two hours, and a webhook was stopped after 6 over about one hour. A 410 disables a webhook at once and fails a postback with no more tries.
+app: Changed: Webhooks, postbacks and destinations are retried for about three days before they are given up on.
+-- New: Setup › Outbound Log, p202 delivery list and GET /deliveries show what was sent to webhooks, traffic sources and destinations in one log, and Send again, p202 delivery replay and POST /deliveries/{channel}/{id}/replay send a failed one again under the same idempotency key.
+app: New: Setup › Outbound Log shows everything Prosper202 sends out, and sends a failed delivery again.
+-- Fixed: customer.updated, subscription.changed, revenue.recorded, engagement.recorded and conversion.recorded events are queued in the transaction of the write they are about. They were queued after it committed, so a process stopped in between lost the event.
+app: Fixed: A webhook event is no longer lost when the server stops right after a sale or a customer is saved.
+-- Changed: LTV webhook deliveries are kept in 202_outbox, claimed with a lease. Deliveries already waiting in 202_ltv_webhook_deliveries are moved with their numbers and message ids and sent once.
+-- Changed: Webhooks, traffic sources and destinations are sent to in turn (Prosper202\Delivery\ReceiverTurns, 202_delivery_receivers): one that hangs, or answers errors at volume, is tried after those that work, so it holds up no other. A webhook that failed without a break for four days is stopped too.
+app: Fixed: A traffic source, webhook or destination that does not answer no longer delays the others.
+-- Changed: Events for a webhook its receiver switched off with a 410 are queued and held for 7 days, as a dead one's are, and reviving it sends them. GET /ltv/webhooks and LTV Settings say why a webhook is off (status_reason).
+app: Changed: A webhook stopped by a "gone" answer keeps its events for 7 days, and LTV Settings says why it stopped.
+-- Fixed: Email addresses in a receiver's answer are removed from the delivery logs.

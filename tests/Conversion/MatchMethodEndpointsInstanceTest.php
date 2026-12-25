@@ -150,6 +150,12 @@ final class MatchMethodEndpointsInstanceTest extends TestCase
             $click = self::click();
             self::convert($pixel, 0);
             self::assertSame(['same_ip'], self::methodsOf($click), "$pixel converted the latest click from the address, by a guess");
+            // Kept on the log row too, so one that could not be recorded can be from there (InboundReplay).
+            $logged = array_values(array_filter(
+                self::get('conversions/inbound-log?limit=100')['data'],
+                static fn (array $row): bool => $row['click_id'] === $click
+            ));
+            self::assertSame(['same_ip'], array_column($logged, 'match_method'), "$pixel says in the log how it found the click");
         }
     }
 
@@ -175,7 +181,7 @@ final class MatchMethodEndpointsInstanceTest extends TestCase
         foreach (['click_id', 'same_ip'] as $method) {
             self::assertContains($method, $methods, "the campaign's breakdown has a $method row");
         }
-        self::assertSame(['click_id', 'ad_click_id', 'cookie', 'visitor_id', 'same_ip', 'unknown'], array_column($breakdown['totals'], 'match_method'));
+        self::assertSame(['click_id', 'ad_click_id', 'cookie', 'visitor_id', 'visitor_cookie', 'same_ip', 'unknown'], array_column($breakdown['totals'], 'match_method'));
         foreach ($breakdown['data'] as $row) {
             self::assertSame(self::$campaign, $row['campaign_id']);
         }

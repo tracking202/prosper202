@@ -51,6 +51,8 @@ final class PostReadersCheckTokenTest extends TestCase
         '202-config/functions-auth.php' => 'defines the guard: check_csrf_token() reads the posted token',
         '202-config/functions-standalone-ui.php' => 'defines the pre-login guard: p202_standalone_wizard_token_ok() reads the posted token',
         '202-config/functions-upgrade.php' => 'the upgrade ladder, which runs only behind the upgrade pages\' guards (PreLoginPostRequiresTokenTest, AccountPostRequiresTokenTest)',
+        'build/cpanel/plugin/index.live.php' => 'a cPanel page, outside the app and its sessions: cPanel answers it only'
+            . ' inside the session\'s own cpsess address, and anywhere else its first statement is a 404',
         'tracking202/Report/Json/ReportDispatchRequest.php' => 'a report read: it sets $_POST\'s offset and order for DataEngine, and writes nothing',
         'tracking202/ajax/click_history.php' => 'a read: the click history list, filtered and paged by the posted values',
         'tracking202/ajax/ltv_company.php' => 'a read: one company\'s LTV view',

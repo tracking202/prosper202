@@ -570,6 +570,37 @@ final class ConsentSyncIntegrationTest extends TestCase
         $this->assertSame('0', $db->query('SELECT COUNT(*) FROM 202_messaging_attributes')->fetch_row()[0]);
     }
 
+    public function test_page_views_delivered_over_30_days_ago_are_deleted_and_nothing_else(): void
+    {
+        $db = self::$db;
+        $now = time();
+        $old = gmdate('Y-m-d H:i:s', $now - 30 * 86400 - 1);
+        $young = gmdate('Y-m-d H:i:s', $now - 30 * 86400 + 60);
+        $rows = [
+            ['page_viewed', $old, 'sent', 'gone-1'], ['page_viewed', $old, 'sent', 'gone-2'],
+            ['page_viewed', $old, 'sent', 'gone-3'], ['page_viewed', $young, 'sent', 'young'],
+            ['page_viewed', $old, 'pending', 'queued'], ['page_viewed', $old, 'failed', 'failed'],
+            ['login', $old, 'sent', 'login'],
+        ];
+        foreach ($rows as [$name, $at, $status, $token]) {
+            $this->assertTrue($db->query('INSERT INTO 202_messaging_events'
+                . ' (user_id, event_name, occurred_at, delivery_status, client_token) VALUES ('
+                . self::USER_ID . ", '$name', '$at', '$status', '$token')"), $db->error);
+        }
+        $this->assertSame(2, MessagingService::pruneDeliveredPageViews($db, $now, 2), 'a run stops at its bound');
+        $this->assertSame(1, MessagingService::pruneDeliveredPageViews($db, $now), 'the next takes the rest');
+        $left = $db->query('SELECT client_token FROM 202_messaging_events ORDER BY client_token')->fetch_all();
+        $this->assertSame([['failed'], ['login'], ['queued'], ['young']], $left);
+        $this->assertSame(0, MessagingService::pruneDeliveredPageViews($db, $now));
+    }
+
+    public function test_the_hourly_cron_deletes_delivered_page_views(): void
+    {
+        $cron = (string) file_get_contents(dirname(__DIR__, 2) . '/202-cronjobs/index.php');
+        $this->assertSame(1, preg_match('/^        PruneDeliveredPageViews\(\);$/m', $cron), 'called once, on its own line');
+        $this->assertSame(1, substr_count($cron, 'MessagingService::pruneDeliveredPageViews('));
+    }
+
     public function test_a_stored_value_that_is_no_choice_holds_analytics(): void
     {
         $db = self::$db;
@@ -671,7 +702,7 @@ final class ConsentSyncIntegrationTest extends TestCase
 }
 
 /**
- * Captures every wire call instead of talking to my.tracking202.com, so the
+ * Captures every wire call instead of talking to my.prosper202.com, so the
  * consent boundary can be asserted on the exact payloads that would have
  * been transmitted.
  */

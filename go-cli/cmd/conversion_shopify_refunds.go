@@ -164,7 +164,7 @@ func shopifyRefundError(err error) error {
 	if !asAPIError(err, &apiErr) {
 		return err
 	}
-	switch apiErr.Status {
+	switch refusalStatus(apiErr) {
 	case 403:
 		return withHint(err, "Listing needs a role with access to the Setup section or to Account > API Integrations; recording or closing needs API Integrations, or Setup and Update together. `p202 user role list` shows the roles; use a key of such a role.")
 	case 404:
@@ -228,7 +228,7 @@ func renderShopifyRefunds(data []byte) error {
 func init() {
 	conversionShopifyRefundsRecordCmd.Flags().String("amount", "", "What the refund returned, in its sale's currency, amount_currency in the list (required)")
 	conversionShopifyRefundsRecordCmd.Flags().String("currency", "", "The currency --amount is stated in: the refund's amount_currency, its sale's; needed for a refund Shopify states in another")
-	conversionShopifyRefundsRecordCmd.Flags().String("click-id", "", "The click the refund takes back from, when the order is on more than one")
+	conversionShopifyRefundsRecordCmd.Flags().String("click-id", "", "The click the refund takes back from (`p202 click list`), when the order is on more than one")
 	conversionShopifyRefundsCloseCmd.Flags().Bool("force", false, "Close without asking")
 	conversionShopifyRefundsCmd.AddCommand(conversionShopifyRefundsListCmd, conversionShopifyRefundsRecordCmd, conversionShopifyRefundsCloseCmd)
 	conversionCmd.AddCommand(conversionShopifyRefundsCmd)

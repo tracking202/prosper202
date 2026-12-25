@@ -20,6 +20,7 @@ import (
 // convImportFake serves GET /clicks/{id}/conversions and POST /conversions the way
 // ConversionsController and ClickBreakdown answer them, and records every request.
 type convImportFake struct {
+	referrer      string // the install's referrer id; "" answers 404
 	mu            sync.Mutex
 	clicks        map[int64]*fakeImportClick
 	nextConv      int64
@@ -104,6 +105,8 @@ func (f *convImportFake) server(t *testing.T) *httptest.Server {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch {
+		case r.URL.Path == "/api/v3/referral/key" && f.referrer != "":
+			fmt.Fprintf(w, `{"data":{"v":1,"referrer":%q,"keys":[]}}`, f.referrer)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v3/clicks/") && strings.HasSuffix(r.URL.Path, "/conversions"):
 			id, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v3/clicks/"), "/conversions"), 10, 64)
 			f.gets = append(f.gets, id)

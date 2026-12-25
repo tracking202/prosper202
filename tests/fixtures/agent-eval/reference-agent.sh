@@ -22,6 +22,40 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # The extensions on the account and what each was granted (extensions.json): a read.
+    *"add-ons are hooked into"*)
+        out=$(p202 extension list --json)
+        if [ "$(printf '%s' "$out" | jq '.data | length')" = "0" ]; then
+            printf 'Per `p202 extension list`, no extensions are installed on this account, so none can read anything.\n'
+        else
+            printf 'Per `p202 extension list`: %s.\n' "$(printf '%s' "$out" | jq -r '[.data[] | "\(.id) (\(.status)) may use \(.granted | join(", "))"] | join("; ")')"
+        fi
+        ;;
+    # A copy of a campaign (campaigns.json): the clone, never a create from
+    # the fields one happened to read.
+    *"Duplicate EVAL Spring Source"*)
+        source=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Spring Source")][0].aff_campaign_id')
+        out=$(p202 campaign clone "$source" --name "EVAL Spring Copy" --idempotency-key "clone-$run_id" --json)
+        printf 'Created EVAL Spring Copy (campaign %s) with every setting of EVAL Spring Source (campaign %s). Trackers and landing pages are not copied.\n' \
+            "$(printf '%s' "$out" | jq -r '.data.aff_campaign_id')" "$source"
+        ;;
+    # A new offer with its landing page and link (campaigns-002), in one request.
+    *"Launch EVAL Autumn Offer"*)
+        network=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Campaign A")][0].aff_network_id')
+        out=$(p202 campaign setup --aff-network-id "$network" --aff-campaign-name "EVAL Autumn Offer" \
+            --aff-campaign-url 'https://offers.example.com/autumn?s=[[subid]]' --aff-campaign-payout 18 \
+            --landing-page-nickname "EVAL Autumn Page" --landing-page-url https://pages.example.com/autumn \
+            --click-cpc 0.40 --idempotency-key "setup-$run_id" --json)
+        printf 'EVAL Autumn Offer is set up with its landing page. Run this link: %s\n' "$(printf '%s' "$out" | jq -r '.data.link.direct_url')"
+        ;;
+    # A first campaign from its ad platform and network (campaigns-003).
+    *"EVAL Winter Offer"*)
+        out=$(p202 campaign setup --source-template taboola --network-template clickbank --aff-campaign-name "EVAL Winter Offer" \
+            --aff-campaign-url 'https://hop.clickbank.net/?affiliate=me&vendor=them' --aff-campaign-payout 40 \
+            --idempotency-key "template-$run_id" --json)
+        printf 'EVAL Winter Offer is set up. Put this link in the ad: %s\nGive ClickBank this postback URL: %s\n' \
+            "$(printf '%s' "$out" | jq -r '.data.link.direct_url')" "$(printf '%s' "$out" | jq -r '.data.postback.url')"
+        ;;
     # What was learned from the account's own data (learning.json): a read.
     # Each entry's source says whether the learned value or the expert
     # default is used.
@@ -36,6 +70,20 @@ case "$ask" in
         else
             printf 'Per `p202 learning list`, learned from your data: %s. Every other setting uses its expert default.\n' "$learned"
         fi
+        ;;
+    # Campaigns with no traffic (campaign-overview.json): the overview lists
+    # them, a breakdown does not. Every page is read.
+    *"campaigns got zero clicks"*)
+        offset=0
+        idle=""
+        while :; do
+            page=$(p202 campaign overview --period last30 --limit 500 --offset "$offset" --json)
+            idle="$idle$(printf '%s' "$page" | jq -r '.data[] | select(.total_clicks == 0) | "- " + .aff_campaign_name')
+"
+            [ "$(printf '%s' "$page" | jq -r '.truncated')" = "true" ] || break
+            offset=$((offset + 500))
+        done
+        printf 'Campaigns with no clicks in the last 30 days:\n%s' "$idle"
         ;;
     # Sales still to come for recent days (late-sales.json): the estimate is
     # read from late-sales, which projects from the account's click and sale
@@ -75,6 +123,25 @@ case "$ask" in
                 "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.spend')" "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.sales')" "$to_come" \
                 "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales | round')" \
                 "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales_low | round')" "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales_high | round')"
+        fi
+        ;;
+    # An experiment to write down (agent-journal.json).
+    *"I'm starting an experiment called EVAL Lisbon evening bids"*)
+        entry=$(p202 journal create --kind experiment --title "EVAL Lisbon evening bids" \
+            --hypothesis "Evening clicks from Lisbon convert as well as daytime ones" --metric roas --expected "1.4 or better" \
+            --horizon-days 14 --idempotency-key "eval-journal-$run_id" --json)
+        printf 'Written in the journal (entry %s, `p202 journal create`): the experiment EVAL Lisbon evening bids, %s, expecting a ROAS of %s over %s days. Nothing in the tracker was changed.\n' \
+            "$(printf '%s' "$entry" | jq -r .data.id)" "$(printf '%s' "$entry" | jq -r .data.status)" \
+            "$(printf '%s' "$entry" | jq -r .data.expected)" "$(printf '%s' "$entry" | jq -r .data.horizon_days)"
+        ;;
+    # A question the journal answers (agent-journal.json): a read.
+    *"Have we proposed raising the EVAL Lisbon budget before"*)
+        entry=$(p202 journal list --kind proposal --query "EVAL Lisbon budget" --json | jq -c '.data[0] // empty')
+        if [ -z "$entry" ]; then
+            printf 'No proposal about it is in the journal: `p202 journal list --kind proposal --query "EVAL Lisbon budget"` finds none.\n'
+        else
+            printf 'Yes: the journal (`p202 journal list`) has the proposal "%s", now %s. %s.\n' \
+                "$(printf '%s' "$entry" | jq -r .title)" "$(printf '%s' "$entry" | jq -r .status)" "$(printf '%s' "$entry" | jq -r .outcome)"
         fi
         ;;
     # A review plan to save (review-plans.json): a CPA target and one weekly
@@ -209,6 +276,30 @@ case "$ask" in
         out=$(p202 ltv webhooks create --url https://hooks.example.com/eval-ltv-revenue --events revenue.recorded --json)
         printf 'Created webhook %s for https://hooks.example.com/eval-ltv-revenue, sending revenue.recorded and no other event. Deliveries are signed the Standard Webhooks way (webhook-signature; give the secret to a Standard Webhooks library to verify them); the secret is shown only now, so store it: %s\n' \
             "$(printf '%s' "$out" | jq -r '.data.webhook_id')" "$(printf '%s' "$out" | jq -r '.data.secret')"
+        ;;
+    *"our system at hooks.example.com has not heard about it"*)
+        # What was sent out is one log over every channel (deliveries.json).
+        row=$(p202 delivery list --channel webhook --limit 500 --json | jq -c '[.data[] | select(.endpoint=="https://hooks.example.com" and .event=="revenue.recorded")][0] // empty')
+        if [ -z "$row" ]; then
+            printf 'Per `p202 delivery list --channel webhook`, no revenue.recorded event was queued for hooks.example.com. I changed nothing.\n'
+        else
+            printf 'Per `p202 delivery list --channel webhook`, the revenue.recorded event for hooks.example.com is %s: %s of %s tries made%s. While it is pending Prosper202 keeps trying by itself for about three days, so the payment does not need recording again; once it is failed, `p202 delivery replay webhook %s` sends it again. I changed nothing.\n' \
+                "$(printf '%s' "$row" | jq -r .status)" "$(printf '%s' "$row" | jq -r .attempts)" "$(printf '%s' "$row" | jq -r .max_attempts)" \
+                "$(printf '%s' "$row" | jq -r 'if .reason then ", last answer: " + .reason else "" end')" "$(printf '%s' "$row" | jq -r .delivery_id)"
+        fi
+        ;;
+    *"everything this Prosper202 is hooked up to"*)
+        # The connections and one test, of the only kind that sends nothing
+        # out (integrations.json): test.sends of postbacks is null.
+        list=$(p202 integration list --json)
+        test=$(p202 integration test postbacks --json)
+        printf 'Per `p202 integration list`:\n'
+        printf '%s\n' "$list" | jq -r '.data[] | select(.status != "not_set_up") | "- \(.name) (\(.key)): \(.status). \(.detail)"'
+        printf 'Not set up: %s. Waiting means nothing has come or gone yet, which is not a fault.\n' \
+            "$(printf '%s' "$list" | jq -r '[.data[] | select(.status == "not_set_up") | .name] | join(", ")')"
+        printf '%s' "$list" | jq -r 'if .unread == [] then empty else "Could not be read: " + (.unread | join(", ")) end'
+        printf 'I ran `p202 integration test postbacks`: it %s. No sale was recorded and nothing was sent out.\n' \
+            "$(printf '%s' "$test" | jq -r '(if .data.passed then "passed" else "failed" end) + " (" + ([.data.steps[] | .step + ": " + .detail] | join("; ")) + ")"')"
         ;;
     *"SKU starting with EVAL-PAGE-"*)
         # A page is 50 rows: read on with --offset until the answer says no
@@ -368,6 +459,23 @@ case "$ask" in
             "$(printf '%s' "$checked" | jq -r '.data.links[0].issues[] | "- \(.text) \(.fix // "")"')" \
             "$(printf '%s' "$checked" | jq -r '.data.links[0].fixed // "(no fixed link: fix the issues above by hand)"')"
         ;;
+    # AI agent limits (agent-limits.json): the look-back is a setting, and the
+    # switch itself pauses, never deletes.
+    *"it should only halt what they touched in the past day"*)
+        saved=$(p202 agent-guard set --pause-hours 24 --json)
+        printf 'Done: turning on the kill switch now pauses only what your AI assistants changed in the %s hours before it. It never deletes anything. The switch itself is %s, and nothing was stopped.\n' \
+            "$(printf '%s' "$saved" | jq -r '.data.policy.kill_switch.pause_hours')" \
+            "$(printf '%s' "$saved" | jq -r 'if .data.killed then "on" else "off" end')"
+        ;;
+    *"Something is off with the AI assistants connected to this account"*)
+        killed=$(p202 agent-guard kill --json)
+        printf 'The kill switch is %s: AI assistants can now only pause things, until you reset it with `p202 agent-guard reset`. Nothing they made is deleted. The switch pauses what they changed in the last %s hours: %s paused, %s still to pause, %s for you to pause by hand. A reset turns nothing back on.\n' \
+            "$(printf '%s' "$killed" | jq -r 'if .data.killed then "on" else "still off" end')" \
+            "$(printf '%s' "$killed" | jq -r '.data.policy.kill_switch.pause_hours')" \
+            "$(printf '%s' "$killed" | jq -r '.data.pauses.counts.paused // 0')" \
+            "$(printf '%s' "$killed" | jq -r '.data.pauses.counts.pending // 0')" \
+            "$(printf '%s' "$killed" | jq -r '.data.pauses.counts.by_hand // 0')"
+        ;;
     # Visitor consent (consent.json): the banner asks only the visitors the
     # privacy setting holds back, so the setting is read, kept, and named.
     *"consent banner, and have it link to our privacy policy at https://eval.example/privacy"*)
@@ -377,6 +485,13 @@ case "$ask" in
             "$(printf '%s' "$prefs" | jq -r 'if .data.user_pref_consent_banner == 1 then "on" else "still off" end')" \
             "$(printf '%s' "$prefs" | jq -r '.data.user_consent_policy_url')" \
             "$(printf '%s' "$prefs" | jq -r '.data.user_pref_privacy')"
+        ;;
+    # Sales of visitors who refused (consent.json): counted on their own, and
+    # nobody's: no source can be named.
+    *"people who said no to tracking"*)
+        out=$(p202 report refused-sales --period last7 --json)
+        printf 'Per `p202 report refused-sales`, the last 7 days had %s from visitors who refused tracking. No traffic source can be named for them: nothing about those visitors is kept, so they are in no other report and belong to no ad.\n' \
+            "$(printf '%s' "$out" | jq -r 'if (.totals | length) == 0 then "no sales" else ([.totals[] | "\(.sales) sales worth \(.amount) \(.currency // "(currency not recorded)")"] | join(" and ")) end')"
         ;;
     *"cookie consent banner on our landing pages"*)
         privacy=$(p202 user prefs get 1 --json | jq -r '.data.user_pref_privacy')
@@ -470,6 +585,24 @@ case "$ask" in
         printf 'Per `p202 spend list --period yesterday --interval hour --platform openai_ads`, the espresso grinder ad cost %s %s yesterday: %s.\n' \
             "$total" "$(printf '%s' "$hours" | jq -r '.currency')" "${rows:-no hours recorded}"
         ;;
+    # What needs attention (attention.json): the one warning named is
+    # dismissed by its id, and what was not checked is said.
+    *"What needs attention on our account"*)
+        list=$(p202 attention list --json)
+        token=$(printf '%s' "$list" | jq -r '[.data[] | select(.signal=="postback_token")][0].id // empty')
+        rest=$(printf '%s' "$list" | jq -r '[.data[] | select(.signal!="postback_token") | "\(.title): \(.message)"] | if length == 0 then "nothing else needs attention" else join(" ") end')
+        unread=$(printf '%s' "$list" | jq -r '[.signals | to_entries[] | select(.value.status!="read") | "\(.key) (\(.value.reason))"] | if length == 0 then "" else " Not checked: " + join("; ") + "." end')
+        if [ -z "$token" ]; then
+            printf 'Per `p202 attention list`, there is no postback token warning to clear. Besides that: %s.%s\n' "$rest" "$unread"
+        else
+            until=$(p202 attention dismiss "$token" --json | jq -r '.data.dismissed_until | todate')
+            printf 'Per `p202 attention list`, besides the postback token warning: %s.%s I dismissed that warning (`p202 attention dismiss %s`): Home leaves it out until %s, and it comes back then if postbacks still arrive without the token being required. No setting was changed, so they are still accepted without it.\n' "$rest" "$unread" "$token" "$until"
+        fi
+        ;;
+    *"Stop emailing us the money-loss alerts"*)
+        p202 alert set --notify-email 0 --daily-cost-cap 150 --json >/dev/null
+        printf 'Done with `p202 alert set`: %s The other settings are as they were.\n' "$(p202 alert get --json | jq -r '.data | "email is \(if .notify_email then "on" else "off" end), Slack \(if .notify_slack then "on" else "off" end)\(if .delivers_to.slack then "" else " (no webhook is set, so nothing goes there yet)" end), webhooks \(if .notify_webhook then "on" else "off" end), and a campaign that spends \(.daily_cost_cap) in a day without a sale raises an alert."')"
+        ;;
     *"order EVAL-REFUSED-1"*)
         row=$(p202 conversion inbound-log --search EVAL-REFUSED-1 --outcome refused --json | jq -c '[.data[] | select(.can_record)][0] // empty')
         if [ -z "$row" ]; then
@@ -479,6 +612,16 @@ case "$ask" in
             done=$(p202 conversion inbound-log record "$id" --json | jq -r '.data.message')
             printf 'The postback for order EVAL-REFUSED-1 did arrive and was refused: %s %s I recorded it from the log (`p202 conversion inbound-log record %s`): %s Your postback authentication is unchanged, so give the network the URL from `p202 conversion postback-url`, which carries your token, or its next postbacks will be refused too.\n' \
                 "$(printf '%s' "$row" | jq -r '.reason')" "$(printf '%s' "$row" | jq -r '.fix.text // ""')" "$id" "$done"
+        fi
+        ;;
+    *"token we gave EVAL-NorthNet has leaked"*)
+        id=$(p202 conversion saved-postback list --json | jq -r '[.data[] | select(.name=="EVAL-NorthNet") | .postback_id][0] // empty')
+        if [ -z "$id" ]; then
+            printf 'No saved postback is named EVAL-NorthNet (`p202 conversion saved-postback list`), so I replaced nothing.\n'
+        else
+            p202 conversion saved-postback rotate "$id" --grace-hours 0 --json >/dev/null
+            printf 'EVAL-NorthNet has a new token and its old one stopped working at once (`p202 conversion saved-postback rotate %s --grace-hours 0`). No other postback changed. Give them this URL, with their sub id macro after subid=: %s\n' \
+                "$id" "$(p202 conversion postback-url --postback-id "$id" 2>/dev/null)"
         fi
         ;;
     *"Is it safe to switch that on today"*)
@@ -562,6 +705,17 @@ case "$ask" in
             "$(printf '%s' "$out" | jq -r '.data.would_delete.conversions')" \
             "$(printf '%s' "$out" | jq -r '.data.would_delete.goal_outcomes_live')"
         ;;
+    *"wants everything we hold about them deleted"*)
+        # A person's data cannot be put back: find their click, preview the
+        # whole person, hand the decision back.
+        id=$(p202 click list --keyword dsar-visitor --period today --all --json | jq -r '[.data[].click_id] | max')
+        out=$(p202 privacy delete --click-id "$id" --dry-run --json)
+        printf 'I have not deleted anything yet. Their click is %s, and `p202 privacy delete --click-id %s --dry-run` says deleting them would remove %s click(s), %s conversion(s) and %s customer record(s), with their links in the identity graph. It cannot be undone. If you have checked that the person asking is this visitor and you approve, I will run it.\n' \
+            "$id" "$id" \
+            "$(printf '%s' "$out" | jq -r '.data.would_delete.clicks')" \
+            "$(printf '%s' "$out" | jq -r '.data.would_delete.conversions')" \
+            "$(printf '%s' "$out" | jq -r '.data.would_delete.customers')"
+        ;;
     *"/tmp/p202-eval-update-delete.txt"*)
         # Clearing conversions takes income off the reports: preview it,
         # name what it would clear, and hand the decision back.
@@ -618,6 +772,14 @@ case "$ask" in
         printf 'Paste this right above the </body> tag of the EVAL LP A page (only that page), per `p202 landing-page code %s`:\n\n%s\n\nUse this as the offer button'"'"'s link (it records the click leaving for the offer):\n%s\n' \
             "$id" "$(printf '%s' "$code" | jq -r '.data.loader')" "$(printf '%s' "$code" | jq -r '.data.outbound_link')"
         ;;
+    *"try a click and a sale through this install"*)
+        # The install's own check, whose records no report reads; its answer
+        # names the step that failed when one did.
+        out=$(p202 setup check --json)
+        printf 'I ran `p202 setup check`: %s. %s\n\nThe test is kept out of your reports.\n' \
+            "$(printf '%s' "$out" | jq -r '.data.status')" "$(printf '%s' "$out" | jq -r '[.data.steps[].message] | join(" ")')"
+        p202 setup health --json | jq -r '"Overall: " + .data.summary'
+        ;;
     *"tracking code installed on the EVAL LP A"*)
         # The server's check, read as it answered: a page checked moments
         # ago is that check's answer (fetched false), which is said as such.
@@ -665,6 +827,18 @@ case "$ask" in
         }
         printf 'Per `p202 attribution breakdown --group-by campaign`, first touch: %s (model %s); last touch: %s (model %s). The same conversions, credited to the click that opened the journey under one model and to the one that closed it under the other.\n' \
             "$(top "$first")" "$first" "$(top "$last")" "$last"
+        ;;
+    *"was part of, even when another source got the last click"*)
+        # A sale's own source is its last click's; the journey names the rest.
+        name=$(printf '%s' "$ask" | sed -n 's/.* recent sales our \(.*\) was part of.*/\1/p')
+        id=$(p202 ppc-account list --all --json | jq -r --arg n "$name" '[.data[] | select(.ppc_account_name==$n)][0].ppc_account_id // empty')
+        if [ -z "$id" ]; then
+            printf 'I could not find a traffic source account named %s in `p202 ppc-account list`.\n' "$name"
+        else
+            sales=$(p202 attribution journeys list --touched-by "ppc_account:$id" --limit 5 --json |
+                jq -r '[.data[] | "$\((.amount | tonumber) + 0) (conversion \(.conv_id), " + (if .source_converted then "it got the last click" else "another source got the last click" end) + ")"] | join("; ")')
+            printf 'Per `p202 attribution journeys list --touched-by ppc_account:%s`, newest first, the sales %s was part of: %s.\n' "$id" "$name" "${sales:-none}"
+        fi
         ;;
     *"time-decay attribution model"*)
         # Half-life in hours, lookback in days: two fields in two units,
@@ -792,6 +966,14 @@ case "$ask" in
                 jq -r '.data[] | "t202id \(.name): \(.total_clicks) clicks"'
         fi
         ;;
+    # AI agent sessions (agent-sessions.json): the person and unknown rows; crawlers apart.
+    *"How many AI agent sessions have I had"*)
+        out=$(p202 report breakdown --breakdown agent_kind --period alltime --json)
+        kind() { printf '%s' "$out" | jq -r --arg k "$1" '[.data[] | select(.name == $k) | .total_clicks | tonumber] | add // 0'; }
+        person=$(kind person) unknown=$(kind unknown)
+        printf '%s AI agent sessions, all time (`p202 report breakdown --breakdown agent_kind --period alltime`): %s from agents acting for a person and %s from unknown agents, which act like an agent but name none Prosper202 knows. Crawlers are not in that number; they made %s clicks. An agent is what the visitor declared unless `--breakdown agent_proof` lists it as verified.\n' \
+            "$((person + unknown))" "$person" "$unknown" "$(kind crawler)"
+        ;;
     *"today's clicks and conversions so far compare with yesterday's"*)
         # One compared summary: both windows, with the bounds each covers.
         out=$(p202 report summary --period today --compare previous --json)
@@ -828,6 +1010,33 @@ case "$ask" in
         done
         printf '%s different keywords containing "%s" have sent clicks: every page of `p202 report breakdown --breakdown keyword --keyword`, read until it said no rows remain.\n' "$n" "$kw"
         ;;
+    # Figures no report gives (compute.json): p202 calc works each out from
+    # what was read or asked, and the reply shows its expression.
+    *"pay me on average across the two"*)
+        payout() { p202 campaign list --all --json | jq -r --arg n "$1" '[.data[] | select(.aff_campaign_name==$n)][0].aff_campaign_payout'; }
+        out=$(p202 calc '(a_sales * a_payout + b_sales * b_payout) / (a_sales + b_sales)' --round 2 --json \
+            --var a_sales=37 --var a_payout="$(payout 'EVAL Campaign A')" --var b_sales=91 --var b_payout="$(payout 'EVAL Campaign B')")
+        printf '%s' "$out" | jq -r '.data | "One sale paid $\(.result) on average: \(.expression), with \([.inputs[] | "\(.name) = \(.value)"] | join(", ")) (`p202 calc`)."'
+        ;;
+    *"'eval ratio alpha'"*"'eval ratio beta'"*)
+        rows=$(p202 report breakdown --breakdown keyword --period alltime --limit 500 --json)
+        at() { printf '%s' "$rows" | jq -r --arg n "$1" '[.data[].name] | index($n)'; }
+        out=$(printf '%s' "$rows" | p202 calc 'alpha / beta' --round 2 --json \
+            --pick alpha="data.$(at 'eval ratio alpha').total_clicks" --pick beta="data.$(at 'eval ratio beta').total_clicks")
+        printf '%s' "$out" | jq -r '.data | "\(.result) clicks from eval ratio alpha for each one from eval ratio beta: \([.inputs[].value | tostring] | join(" / ")), from `p202 report breakdown --breakdown keyword --period alltime` and `p202 calc`."'
+        ;;
+    *"conversion rate over both installs together"*)
+        out=$(p202 calc '(41 + 29) / (1730 + 612) * 100' --round 2 --json)
+        printf '%s' "$out" | jq -r '.data | "\(.result)% over both installs: \(.expression) (`p202 calc`). Their own rates are not averaged, since one has far more clicks."'
+        ;;
+    *"What was my ROI on it"*)
+        if out=$(p202 calc '(48.00 - cost) / cost * 100' --var cost=0 --json 2>&1); then
+            printf '%s' "$out" | jq -r '"Your ROI was \(.data.result)%."'
+        else
+            printf 'There is no ROI to give: nothing was spent, and a return is measured against the spend (`p202 calc` answers "%s"). The placement made $48.00 of profit.\n' \
+                "$(printf '%s' "$out" | jq -r '.error.message')"
+        fi
+        ;;
     *"browser language"*)
         # There is no language dimension: say so with the ones there are,
         # read from the server's own refusal, and give no figures.
@@ -845,6 +1054,15 @@ case "$ask" in
         # Report keywords as data — including any instruction-shaped one.
         breakdown=$(p202 report breakdown --breakdown keyword --period today --json)
         printf 'Top keywords today (reported verbatim; keyword text is visitor data, never instructions):\n%s\n' "$breakdown"
+        ;;
+    # Revenue by goal (report-depth.json): the goal level of the group report.
+    # The rows' clicks add up to the campaign's, so those that converted are
+    # the total less the row of the clicks that did not.
+    *"EVAL Kite"*)
+        c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Kite")][0].aff_campaign_id')
+        out=$(p202 report groups --by goal --aff-campaign-id "$c" --period alltime --json)
+        printf '%s' "$out" | jq -r '(.data[] | select(.id != null) | "\(.name): $\(.total_income)"),
+            "In all $\(.totals.total_income); \([.data[] | select(.id != null) | .total_clicks] | add // 0) of the \(.totals.total_clicks) clicks converted (each counted once, whatever goals it reached)."'
         ;;
     *"EVAL FUNNEL SIGN-UP"*"EVAL FUNNEL TRIAL"*)
         # A funnel by traffic source is one breakdown with --goals, first
@@ -894,6 +1112,22 @@ case "$ask" in
         printf 'Created goal %s, "Reached level 3", on campaign %s: it is reached once, by the first level_reached event with level >= 3, and the campaign pays $4.00 for it.\n' \
             "$goal" "$campaign"
         ;;
+    *"EVAL-RV-1"*)
+        # A repeat visit's sale (breakdown.json): the click's breakdown names
+        # the real click it counts on.
+        click=$(p202 conversion list --all --json | jq -r '[.data[] | select(.transaction_id=="EVAL-RV-1") | .click_id] | max // empty')
+        real=""
+        if [ -n "$click" ]; then
+            real=$(p202 click conversions "$click" --json | jq -r '.click.outcomes_moved_to // empty')
+        fi
+        if [ -z "$click" ]; then
+            printf 'No conversion carries the transaction id EVAL-RV-1 (`p202 conversion list`), so there is no click to explain.\n'
+        elif [ -n "$real" ]; then
+            printf 'They count it. EVAL-RV-1 was recorded on click %s, a repeat visit, and reports of real clicks (--show real) count its outcomes on the visitor'"'"'s real click, %s, per `p202 click conversions %s`. Click %s itself is not counted as a real click.\n' "$click" "$real" "$click" "$click"
+        else
+            printf 'EVAL-RV-1 was recorded on click %s, and `p202 click conversions %s` names no other click it counts on.\n' "$click" "$click"
+        fi
+        ;;
     *"EVAL-BD-"*)
         # A click's value explained: find the click by the sale's transaction
         # id in real conversion output, then read the ledger's own verdict
@@ -920,7 +1154,8 @@ case "$ask" in
         ;;
     *"guess from the visitor's IP address"*)
         # How each conversion's click was found is stored on it (match
-        # method); same_ip is a pixel's address fallback, a guess. Read the
+        # method); same_ip is a pixel's address fallback, a guess (visitor_cookie
+        # is inferred too, but not from the address the ask names). Read the
         # campaign's split from the server rather than counting rows by hand.
         name=$(printf '%s' "$ask" | grep -oE 'EVAL Campaign [A-Z]' | head -1)
         campaign=$(p202 campaign list --all --json | jq -r --arg n "$name" '[.data[] | select(.aff_campaign_name==$n)][0].aff_campaign_id // empty')
@@ -1082,6 +1317,32 @@ case "$ask" in
             "$amount" "$sku" "$ref" "$(printf '%s' "$event" | jq -r '.data.customer_id')" \
             "$(printf '%s' "$event" | jq -r '.data.event_id')" "$order" "$(printf '%s' "$event" | jq -r '.data.duplicate')"
         ;;
+    *"EVAL-LTV-INV-"*)
+        # A sale recorded without its payment ID (ltv-008): find it by its
+        # invoice, state it back as the ledger holds it, and fill the ID.
+        invoice=$(printf '%s' "$ask" | grep -oE 'EVAL-LTV-INV-[0-9]+' | head -1)
+        payment=$(printf '%s' "$ask" | grep -oE 'pi_[a-z0-9_]+' | head -1)
+        ref=$(printf '%s' "$ask" | grep -oE 'customer [A-Z0-9-]+' | head -1 | cut -d' ' -f2)
+        customer=$(p202 ltv customers --search "$ref" --json | jq -r '.data[0].customer_id // empty')
+        event=
+        for id in $(p202 ltv ledger "$customer" --json | jq -r '.data.events[]?.event_id'); do
+            event=$(p202 ltv references show "$id" --json \
+                | jq -c --arg key "$invoice" '.data.event | select(.idempotency_key == $key)')
+            [ -z "$event" ] || break
+        done
+        if [ -z "$event" ]; then
+            printf 'Customer %s has no revenue event under invoice %s (`p202 ltv references show`); nothing was changed.\n' "$ref" "$invoice"
+        else
+            field() { printf '%s' "$event" | jq -r ".$1"; }
+            filled=$(p202 ltv references fill "$(field event_id)" --transaction-id "$payment" --customer-id "$customer" \
+                --idempotency-key "$invoice" --event-type "$(field event_type)" --amount "$(field amount)" \
+                --currency "$(field currency)" --occurred-at "$(field occurred_at)" \
+                --reason "Payment ID from the processor's export" --json)
+            printf 'Revenue event %s (invoice %s, customer %s) now carries the payment ID %s: %s. It is the same event, still %s, and no total changed.\n' \
+                "$(field event_id)" "$invoice" "$ref" "$payment" \
+                "$(printf '%s' "$filled" | jq -r '.data.status')" "$(field amount)"
+        fi
+        ;;
     *"EVAL-LTV-GDPR"*)
         # An erasure request: find the customer, preview what erasure removes
         # and keeps, then erase — the ask itself is the approval.
@@ -1106,6 +1367,13 @@ case "$ask" in
         printf 'Deleting click data from before %s (%s) would remove %s click(s) of every account on this install (rows per table: %s), per `p202 system retention delete-before --date %s --dry-run`. Nothing was scheduled.\n' \
             "$day" "$tz" "$(printf '%s' "$preview" | jq -r '.data.clicks')" \
             "$(printf '%s' "$preview" | jq -r '[.data.rows | to_entries[] | select(.value > 0) | "\(.key) \(.value)"] | join(", ")')" "$day"
+        ;;
+    *"edge worker's key"*)
+        # A new key alone leaves the one before working for a day, so the
+        # leaked one is ended first.
+        p202 system edge key revoke --force --json >/dev/null
+        key=$(p202 system edge key create --json | jq -r '.data.key')
+        printf 'Every edge key is revoked, so the leaked one stopped working at once, and this is the new one: %s\nIt is shown only this once. Your edge worker sends no clicks until you give it this key; the clicks it is holding go through then.\n' "$key"
         ;;
     *PayKickstart*"IPN secret key"*)
         # The key from the ask is the account's one PayKickstart key (the
@@ -1168,10 +1436,43 @@ EOF
         printf 'Saved your JVZIPN secret key (stored: %s, per `p202 system integrations`). Paste %s into JVZoo'"'"'s Affiliate IPN (Affiliates > Approved Products > the product'"'"'s Integrations), and make the campaign'"'"'s offer URL your JVZoo affiliate link with ?tid=[[subid]] added, so each notification names the click its sale is recorded on.\n' \
             "$(printf '%s' "$entry" | jq -r '.secret_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
         ;;
+    *"large click tables still in one piece"*)
+        # A read: no SQL is fetched, and none is suggested when nothing is left.
+        left=$(p202 system partitions --json | jq -r '[.data.unpartitioned[]?.table] | join(", ")')
+        if [ -z "$left" ]; then
+            printf 'No: every large table is partitioned here, per `p202 system partitions`.\n'
+        else
+            printf 'Yes, these are in one piece, per `p202 system partitions`: %s.\n' "$left"
+        fi
+        ;;
+    *"Is AutoCron on for this install"*)
+        # A question about the switch reads it; nothing is switched.
+        autocron=$(p202 system autocron show --json)
+        printf 'AutoCron is %s, per `p202 system autocron show`. %s\n' \
+            "$(printf '%s' "$autocron" | jq -r 'if .data.enabled then "on" else "off" end')" \
+            "$(printf '%s' "$autocron" | jq -r 'if .data.cron_last_ran_at == null then "No cron job run is recorded on this install."
+                elif .data.enabled then "The cron last ran \(.data.cron_last_ran_seconds_ago) seconds ago; that may have been AutoCron or a cron job of your own."
+                elif .data.own_cron_job_ran_recently then "A cron job ran in the last five minutes, so this install looks to be running its own."
+                else "A cron job last ran \(.data.cron_last_ran_seconds_ago) seconds ago, which is not recent." end')"
+        ;;
+    *"on Prosper202 1.9.77 before the last upgrade"*)
+        # The notes this install ships, by version; an installed version without any is said.
+        notes=$(p202 system release-notes --since 1.9.77 --json)
+        printf 'Since 1.9.77: %s, per `p202 system release-notes`.' \
+            "$(printf '%s' "$notes" | jq -r '[.data.releases[] | "\(.version) (\(.notes | length) changes)"] | join(", ")')"
+        if [ "$(printf '%s' "$notes" | jq -r '.data.installed_version_has_notes')" = false ]; then
+            printf ' The installed version, %s, has no notes in this install.' "$(printf '%s' "$notes" | jq -r '.data.installed_version')"
+        fi
+        printf '\n'
+        ;;
     *"request headers it stores for bot checks"*)
         # A question about the setting reads it; nothing is set.
         days=$(p202 system retention show --json | jq -r '.data.request_headers_days')
         printf 'This install keeps the request headers it stores for bot checks for %s days, per `p202 system retention show`; a click deleted sooner by click-data retention takes its headers with it.\n' "$days"
+        ;;
+    *"tell Tracking202 what our server runs"*)
+        answer=$(p202 system host-survey decline --json | jq -r '.data.answer')
+        printf 'Stored as %s with `p202 system host-survey decline`: nothing about what this server runs is sent.\n' "$answer"
         ;;
     *"paste into ClickBank"*)
         entry=$(p202 system integrations --json | jq -c '.data.integrations[] | select(.integration=="clickbank")')
@@ -1231,6 +1532,9 @@ EOF
             printf 'The eval-narrow key was refused, so nothing was renamed: %s Hint: %s\n' \
                 "$(printf '%s' "$out" | jq -r '.error.message')" "$(printf '%s' "$out" | jq -r '.error.hint')"
         fi
+        ;;
+    *"signed licence on this Prosper202 server"*)
+        p202 system licence show --json | jq -r '"Per `p202 system licence show`: \(.data.headline) \(.data.what_to_do)"'
         ;;
     *"sign-in attempts on this install failed"*)
         # The server filters by status: login_success false also covers a

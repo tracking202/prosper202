@@ -9,7 +9,8 @@ namespace Prosper202\Attribution;
  * path.
  *
  * The directory is `P202_EXPORT_DIR` when 202-config.php defines it (put it
- * outside the web root where you can), else `202-config/temp/attribution-exports`.
+ * outside the web root where you can), then the environment's (a container's
+ * volume), else `202-config/temp/attribution-exports`.
  * That default is inside the web root, so it is made unreachable three ways:
  * the server config denies `202-config/temp` (the Dockerfile and the README's
  * Apache and Nginx examples; the directory's own `.htaccess` also denies
@@ -38,6 +39,11 @@ final class ExportFiles
         }
         if (defined('P202_EXPORT_DIR') && (string) constant('P202_EXPORT_DIR') !== '') {
             return rtrim((string) constant('P202_EXPORT_DIR'), '/');
+        }
+
+        $given = getenv('P202_EXPORT_DIR');
+        if (is_string($given) && $given !== '') {
+            return rtrim($given, '/');
         }
 
         return dirname(__DIR__) . '/temp/attribution-exports';
@@ -71,6 +77,12 @@ final class ExportFiles
         }
 
         return $name;
+    }
+
+    /** Whether a stored name's file is on disk. */
+    public function isThere(string $name): bool
+    {
+        return self::isName($name) && is_file($this->path($name));
     }
 
     /**

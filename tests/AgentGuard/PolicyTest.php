@@ -15,16 +15,44 @@ use Prosper202\AgentGuard\RouteTool;
  */
 final class PolicyTest extends TestCase
 {
-    public function testTheStartingPolicyIsAcceptedAndADryRun(): void
+    public function testTheStartingPolicyAsksForWhatAddsSpendAndLetsTheRestRun(): void
     {
         $p = Policy::starting('EUR');
         self::assertSame([], Policy::errors($p));
-        self::assertSame(['dry_run', 'EUR'], [$p['mode'], $p['currency']]);
+        self::assertSame(['enforce', 'EUR'], [$p['mode'], $p['currency']]);
         self::assertSame($p, Policy::normalized($p, 'USD'), 'a whole policy is stored as given');
         foreach (Policy::PAUSE_TOOLS as $tool) {
             self::assertSame('pause', $p['tools'][$tool]['kind']);
         }
-        self::assertSame('ask', $p['tools'][Policy::DELETE_TOOL]['action']);
+        $decision = static fn (string $tool, array $args = [], array $extra = []): string =>
+            GuardEngine::evaluate(['tools' => $p['tools'] + $extra] + $p, ['tool' => $tool, 'args' => $args], ['budgets' => ['c' => 50.0], 'bids' => ['c' => 2.0]])['decision'];
+        foreach (Policy::ENABLE_TOOLS as $tool) {
+            self::assertSame('ask', $decision($tool, ['object_id' => 'c']), $tool);
+        }
+        foreach ([Policy::DELETE_TOOL, Policy::SETUP_TOOL, Policy::TEMPLATE_TOOL, Policy::EVENT_SETTINGS_TOOL, ...Policy::PAUSE_TOOLS] as $tool) {
+            self::assertSame('allow', $decision($tool, ['object_id' => 'c']), $tool);
+        }
+        $elsewhere = ['set_budget' => ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'id', 'value_arg' => 'to'], 'set_bid' => ['kind' => 'bid', 'action' => 'check', 'campaign_arg' => 'id', 'value_arg' => 'to']];
+        self::assertSame(
+            ['ask', 'ask', 'allow', 'allow', 'ask'],
+            [
+                $decision('set_budget', ['id' => 'c', 'to' => 50.01], $elsewhere),
+                $decision('set_bid', ['id' => 'c', 'to' => 2.01], $elsewhere),
+                $decision('set_budget', ['id' => 'c', 'to' => 1], $elsewhere),
+                $decision('set_bid', ['id' => 'c', 'to' => 1], $elsewhere),
+                $decision('a_tool_nobody_listed', ['id' => 'c', 'to' => 1]),
+            ],
+            'any raise asks, a cut does not, and a tool the policy does not list asks'
+        );
+    }
+
+    public function testStartingOverIsADryRunWhoseDeletesAsk(): void
+    {
+        $p = Policy::startingOver('EUR');
+        self::assertSame([], Policy::errors($p));
+        self::assertSame(['dry_run', 'EUR', 'ask'], [$p['mode'], $p['currency'], $p['tools'][Policy::DELETE_TOOL]['action']]);
+        $start = Policy::starting('EUR');
+        self::assertSame(['approval' => $start['approval'], 'kill_switch' => $start['kill_switch']], ['approval' => $p['approval'], 'kill_switch' => $p['kill_switch']]);
     }
 
     public function testAValueIsNeverCoercedAndAnUnknownKeyNeverDropped(): void
@@ -33,6 +61,12 @@ final class PolicyTest extends TestCase
         self::assertSame(['policy'], array_keys(Policy::errors([1, 2])));
         self::assertArrayHasKey('policy.steps.cooldown_hours', Policy::errors(['steps' => ['cooldown_hours' => '24']] + $p));
         self::assertArrayHasKey('policy.approval.new_spend', Policy::errors(['approval' => ['new_spend' => 1]] + $p));
+        self::assertArrayHasKey('policy.approval.any_increase', Policy::errors(['approval' => ['any_increase' => 'false']] + $p));
+        self::assertArrayHasKey('policy.steps.max_budget_cut_pct', Policy::errors(['steps' => ['max_budget_cut_pct' => -20]] + $p));
+        self::assertArrayHasKey('policy.steps.max_budget_cut_pct', Policy::errors(['steps' => ['max_budget_cut_pct' => 100]] + $p), 'it could never hold');
+        self::assertSame([], Policy::errors(['steps' => ['max_budget_cut_pct' => 99.5]] + $p));
+        self::assertArrayHasKey('policy.kill_switch.pause_hours', Policy::errors(['kill_switch' => ['pause_hours' => 2161]] + $p), 'longer than the log is kept');
+        self::assertSame([], Policy::errors(['kill_switch' => ['pause_hours' => 2160]] + $p));
         self::assertArrayHasKey('policy.caps.daily_spend', Policy::errors(['caps' => ['daily_spend' => -1]] + $p));
         $steps = ['max_changes_per_24h' => Policy::MAX_CHANGES_PER_24H + 1] + $p['steps'];
         self::assertArrayHasKey('policy.steps.max_changes_per_24h', Policy::errors(['steps' => $steps] + $p), 'more changes than are read to count them');
@@ -48,9 +82,10 @@ final class PolicyTest extends TestCase
     {
         $n = Policy::normalized(['mode' => 'enforce', 'tools' => [], 'steps' => ['cooldown_hours' => 0]], 'GBP');
         self::assertSame(['version' => 1, 'mode' => 'enforce', 'currency' => 'GBP', 'default_action' => 'ask'], array_slice($n, 0, 4));
-        self::assertSame(['budget_increase_over' => 0, 'new_spend' => true], $n['approval']);
+        self::assertSame(['any_increase' => true, 'budget_increase_over' => 0, 'new_spend' => true], $n['approval'], 'limits saved before every raise asked now ask');
+        self::assertSame(72, $n['kill_switch']['pause_hours']);
         self::assertSame(['spend_multiple' => 3, 'baseline_hours' => 24], $n['anomaly'], 'a limit left out is the starting one, never 0 (off)');
-        self::assertSame(['max_budget_change_pct' => 20, 'max_bid_change_pct' => 15, 'max_changes_per_24h' => 12, 'cooldown_hours' => 0], $n['steps'], 'one given as 0 stays off');
+        self::assertSame(['max_budget_change_pct' => 20, 'max_bid_change_pct' => 15, 'max_budget_cut_pct' => 0, 'max_changes_per_24h' => 12, 'cooldown_hours' => 0], $n['steps'], 'one given as 0 stays off');
         self::assertSame([], Policy::errors($n));
     }
 

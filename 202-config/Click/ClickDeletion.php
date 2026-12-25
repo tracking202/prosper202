@@ -10,6 +10,7 @@ use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalSubject;
 use Prosper202\Notifications\NotificationOutbox;
+use Prosper202\Report\RollupDirty;
 
 /**
  * Delete clicks the account names, such as its own test clicks, together
@@ -45,7 +46,8 @@ use Prosper202\Notifications\NotificationOutbox;
  * What stays (KEPT): the conversion rows themselves, marked deleted, with
  * their voiding revenue events (the LTV ledger is append-only); a customer
  * whose first click this was; attribution journeys and credits, which the
- * reports read through the click and drop when it is gone.
+ * reports read through the click and drop when it is gone; the receipt of a
+ * click an edge sent, which keeps the edge from storing it again.
  */
 final class ClickDeletion
 {
@@ -58,11 +60,13 @@ final class ClickDeletion
         'revenue_events' => 'The LTV revenue ledger only adds: a deleted conversion\'s revenue is taken back by a voiding event.',
         'customers' => 'A customer whose first click this was stays; the revenue the deleted conversions gave it is voided.',
         'attribution' => 'Journeys and credits stay with their conversions; the reports read them through the click and drop a click that is gone.',
+        'edge_receipts' => 'The receipt of a click an edge sent stays, so that sending the click again does not bring it back.',
     ];
 
     public function __construct(
         private Connection $conn,
-        private MysqlConversionRepository $conversions,
+        /** Null where only deleteGoalRows() is called. */
+        private ?MysqlConversionRepository $conversions,
         private ClickRetention $retention,
     ) {
     }
@@ -285,6 +289,9 @@ final class ClickDeletion
         }
 
         foreach (ClickRetention::TABLES as $table) {
+            if ($table === '202_edge_clicks') {
+                continue; // kept (KEPT)
+            }
             $stmt = $this->conn->prepareWrite('SELECT COUNT(*) AS n FROM `' . $table . '` WHERE click_id ' . $in);
             $this->conn->bind($stmt, $idTypes, $ids);
             $count = $this->conn->fetchOne($stmt);
@@ -322,7 +329,9 @@ final class ClickDeletion
         $ledger = new MysqlConversionLedger($this->conn);
         $ids = self::ids($clickIds);
         foreach ($ids as $index => $clickId) {
-            $work = function (?array $click) use ($userId, $clickId, $matchesFilter): ?array {
+            $work = function () use ($ledger, $userId, $clickId, $matchesFilter): ?array {
+                RollupDirty::holdAccounts($this->conn, [$userId]);
+                $click = $ledger->lockClick($clickId, $userId);
                 $owners = $this->visitOwners([$clickId], lockRows: true);
                 if ($click !== null || isset($owners[$clickId][$userId])) {
                     $this->assertVisitOwners($userId, $owners);
@@ -335,14 +344,14 @@ final class ClickDeletion
             };
             try {
                 try {
-                    $one = $ledger->clickTransaction($clickId, $userId, $work);
+                    $one = $this->conn->transaction($work);
                 } catch (\Throwable $e) {
                     // A deadlock rolled the whole transaction back: run it
                     // again once. A lock wait timeout is not retried (CLAUDE.md #34).
                     if (!Connection::isMysqlError($e, 1213, 'Deadlock found')) {
                         throw $e;
                     }
-                    $one = $ledger->clickTransaction($clickId, $userId, $work);
+                    $one = $this->conn->transaction($work);
                 }
             } catch (ClickDeletionRefused | ClickDeletionConflict $e) {
                 if ($done['clicks_deleted'] > 0) {
@@ -357,6 +366,7 @@ final class ClickDeletion
                 continue;
             }
             $done['clicks_deleted']++;
+            ClickRetention::refreshLeftBehind($this->conn, $one['left']);
             foreach (['conversions', 'goal_outcomes', 'goal_events', 'goal_progress', 'goal_subjects', 'purlink_goal_subjects'] as $k) {
                 $done[$k] += $one[$k];
             }
@@ -372,7 +382,7 @@ final class ClickDeletion
      * One click, under its lock (taken first in the transaction).
      *
      * @param array<string, mixed> $click the lock's row
-     * @return array{conversions: int, goal_outcomes: int, goal_events: int, goal_progress: int, goal_subjects: int, purlink_goal_subjects: int, rows: array<string, int>}
+     * @return array{conversions: int, goal_outcomes: int, goal_events: int, goal_progress: int, goal_subjects: int, purlink_goal_subjects: int, rows: array<string, int>, left: list<int>}
      */
     private function deleteLocked(int $userId, int $clickId, array $click): array
     {
@@ -383,7 +393,32 @@ final class ClickDeletion
             throw new ClickDeletionRefused([$clickId => $installs[$clickId]]);
         }
 
-        // The goal engine's order: the click's lock, then each subject's row.
+        $subjects = $this->lockedSubjects($userId, $clickId);
+        if ($this->conversions === null) {
+            throw new \LogicException('Deleting a click needs the conversion repository.');
+        }
+        $out = ['conversions' => count($this->conversions->clearClickInTransaction($userId, $clickId, $click, deletingClick: true))]
+            + $this->deleteSubjects($userId, $clickId, $subjects);
+
+        return $out + $this->retention->deleteClicksInTransaction([$clickId], keepingReceipts: true);
+    }
+
+    /**
+     * The goal rows of a click whose conversions retention has deleted
+     * (Prosper202\Privacy\AccountRetention), in the caller's transaction.
+     *
+     * @return array{goal_outcomes: int, goal_events: int, goal_progress: int, goal_subjects: int, purlink_goal_subjects: int}
+     */
+    public function deleteGoalRows(int $userId, int $clickId): array
+    {
+        return $this->conn->joinTransaction(
+            fn (): array => $this->deleteSubjects($userId, $clickId, $this->lockedSubjects($userId, $clickId))
+        );
+    }
+
+    /** @return list<array{0: string, 1: int, 2: int}> in the goal engine's order: the click's lock (the caller's), then each subject's row */
+    private function lockedSubjects(int $userId, int $clickId): array
+    {
         $subjects = $this->subjectsOf($userId, [$clickId], true);
         foreach ($subjects as [$type, $subjectId]) {
             $lock = $this->conn->prepareWrite('SELECT user_id FROM 202_goal_subjects WHERE subject_type = ? AND subject_id = ? FOR UPDATE');
@@ -394,8 +429,16 @@ final class ClickDeletion
             }
         }
 
-        $out = ['conversions' => count($this->conversions->clearClickInTransaction($userId, $clickId, $click, deletingClick: true))];
-        $out += ['goal_outcomes' => 0, 'goal_events' => 0, 'goal_progress' => 0, 'goal_subjects' => 0, 'purlink_goal_subjects' => 0];
+        return $subjects;
+    }
+
+    /**
+     * @param list<array{0: string, 1: int, 2: int}> $subjects
+     * @return array{goal_outcomes: int, goal_events: int, goal_progress: int, goal_subjects: int, purlink_goal_subjects: int}
+     */
+    private function deleteSubjects(int $userId, int $clickId, array $subjects): array
+    {
+        $out = ['goal_outcomes' => 0, 'goal_events' => 0, 'goal_progress' => 0, 'goal_subjects' => 0, 'purlink_goal_subjects' => 0];
         foreach ($subjects as [$type, $subjectId]) {
             $out['goal_outcomes'] += $this->deleteOfSubject(
                 'DELETE FROM 202_goal_outcomes WHERE subject_type = ? AND subject_id = ? AND user_id = ?', $type, $subjectId, $userId);
@@ -409,8 +452,6 @@ final class ClickDeletion
         $stmt = $this->conn->prepareWrite('DELETE FROM 202_purlink_goal_subjects WHERE click_id = ? AND user_id = ?');
         $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
         $out['purlink_goal_subjects'] = $this->conn->executeUpdate($stmt);
-
-        $out['rows'] = $this->retention->deleteClicksInTransaction([$clickId]);
 
         return $out;
     }

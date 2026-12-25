@@ -275,7 +275,7 @@ func init() {
 	// The waste report judges real clicks unless told otherwise (ReportsController::waste()).
 	reportWasteCmd.Flags().Lookup("show").Usage = strings.Replace(reportWasteCmd.Flags().Lookup("show").Usage, "(default all)", "(default real)", 1)
 	reportWasteCmd.Flags().StringP("breakdown", "b", "keyword", "Dimension to judge (keyword: search terms; c1 to c4 or referer: placements)")
-	enumFlag(reportWasteCmd, "breakdown", dimensionEnum(breakdownDimensions))
+	enumFlag(reportWasteCmd, "breakdown", rankedDimensionEnum())
 	for _, t := range wasteTargetFlags {
 		reportWasteCmd.Flags().String(t.flag, "", "Judge rows against "+t.what)
 	}
@@ -408,10 +408,15 @@ func wasteRowKey(id interface{}) (string, bool) {
 		return wasteRowKey(json.RawMessage(v))
 	case json.RawMessage:
 		var f float64
-		if err := json.Unmarshal(v, &f); err != nil {
+		if err := json.Unmarshal(v, &f); err == nil {
+			return wasteRowKey(f)
+		}
+		// A custom variable's rows have a text id.
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
 			return "", false
 		}
-		return wasteRowKey(f)
+		return wasteRowKey(s)
 	case string:
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
 			return wasteRowKey(f)

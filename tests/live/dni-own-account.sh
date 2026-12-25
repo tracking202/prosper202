@@ -10,7 +10,7 @@
 # edit's keep-the-key and replace-the-key saves, a keep-the-key save naming
 # user 1's network, and the progress endpoint.
 #
-# The saves authenticate with my.tracking202.com. Outside CI that is the
+# The saves authenticate with my.prosper202.com. Outside CI that is the
 # licence stub (licence-stub.sh), which answers every DNI call 200 `{}`, so a
 # save is answered as authenticated: the pass reads what was stored, not
 # whether a real network would take the key. Point it at the base tree to see

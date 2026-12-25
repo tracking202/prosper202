@@ -35,12 +35,23 @@ func TestAttributionCommandsValidateBeforeTheyConnect(t *testing.T) {
 		{"a model id that is not an id", []string{"attribution", "model", "get", "abc"}, `model id must be a positive whole number, got "abc"`, "p202 attribution model list"},
 		{"list with an unknown type", []string{"attribution", "model", "list", "--type", "assisted"}, `--type must be one of: last_touch, first_touch, linear, time_decay, position_based; got "assisted"`, ""},
 		{"breakdown by an unknown dimension", []string{"attribution", "breakdown", "--group-by", "browser"}, `--group-by must be one of: campaign, traffic_source, landing_page, keyword, c1, c2, c3, c4, country, device, day; got "browser"`, ""},
-		{"breakdown with a model name instead of an id", []string{"attribution", "breakdown", "--model", "linear"}, `invalid --model "linear"`, "p202 attribution model list"},
+		{"breakdown with a model name instead of an id or a type", []string{"attribution", "breakdown", "--model", "Our model"}, `invalid --model "Our model": a model id or a model type (last_touch, first_touch, linear, time_decay, position_based)`, "p202 attribution model list"},
+		{"breakdown with a model id too long to be one", []string{"attribution", "breakdown", "--model", "99999999999999999999"}, "invalid --model", "p202 attribution model list"},
+		{"breakdown comparing a type with itself", []string{"attribution", "breakdown", "--model", "first_touch", "--compare-model", "First-Touch"}, "--compare-model must differ from --model", ""},
+		{"breakdown sorted by a field its rows lack", []string{"attribution", "breakdown", "--sort", "epc"}, "--sort must be one of: attributed_revenue", ""},
+		{"breakdown sorted by a comparison it does not make", []string{"attribution", "breakdown", "--sort", "compare_attributed_revenue"}, "--sort compare_attributed_revenue needs --compare-model", "--compare-model first_touch"},
+		{"a direction with nothing to sort", []string{"attribution", "breakdown", "--sort-dir", "asc"}, "--sort-dir needs --sort", "--sort cost --sort-dir ASC"},
+		{"breakdown of a source by name", []string{"attribution", "breakdown", "--ppc-network-id", "google"}, `invalid --ppc-network-id "google"`, "p202 ppc-network list"},
+		{"breakdown of an account by name", []string{"attribution", "breakdown", "--ppc-account-id", "0"}, `invalid --ppc-account-id "0"`, "p202 ppc-account list"},
+		{"journeys touched by nothing", []string{"attribution", "journeys", "list", "--touched-by", "3"}, `invalid --touched-by "3": ppc_account:<id>`, "p202 ppc-account list"},
+		{"journeys touched by a campaign", []string{"attribution", "journeys", "list", "--touched-by", "campaign:3"}, "invalid --touched-by", "p202 ppc-network list"},
+		{"journeys list over the page", []string{"attribution", "journeys", "list", "--limit", "501"}, "invalid --limit 501; 1 to 500", ""},
 		{"breakdown comparing a model with itself", []string{"attribution", "breakdown", "--model", "4", "--compare-model", "4"}, "--compare-model must differ from --model", ""},
 		{"breakdown with a period and a range", []string{"attribution", "breakdown", "--period", "last7", "--time-from", "1"}, "--period and --time-from/--time-to are exclusive", "--period last30"},
 		{"breakdown with an unknown period", []string{"attribution", "breakdown", "--period", "lastweek"}, `--period must be one of: today, yesterday, last7, last14, last30, last90, thismonth, lastmonth, thisyear, lastyear, alltime; got "lastweek"`, ""},
-		{"breakdown with a date for a time", []string{"attribution", "breakdown", "--time-from", "2026-09-01"}, `invalid --time-from "2026-09-01": unix time in seconds`, ""},
-		{"journeys with a bad time", []string{"attribution", "journeys", "--time-to", "soon"}, `invalid --time-to "soon"`, ""},
+		{"breakdown with a date that is none", []string{"attribution", "breakdown", "--time-from", "2026-02-30"}, `invalid --time-from "2026-02-30": a date (2026-10-01)`, "account's timezone"},
+		{"export with a time without its offset", []string{"attribution", "export", "create", "--time-to", "2026-10-01T09:30"}, "invalid --time-to", "account's timezone"},
+		{"journeys with a bad time", []string{"attribution", "journeys", "--time-to", "soon"}, `invalid --time-to "soon"`, "--time-from starts at its first second"},
 		{"journey of a non-id", []string{"attribution", "journey", "x1"}, `conversion id must be a positive whole number, got "x1"`, "p202 conversion list"},
 		{"queue with a huge limit", []string{"attribution", "queue", "--limit", "5000"}, "invalid --limit 5000; 1 to 500", ""},
 		{"breakdown with a limit over the server's", []string{"attribution", "breakdown", "--limit", "1001"}, `invalid --limit "1001"; 1 to 1000`, "1 to 1000"},
@@ -105,6 +116,38 @@ func TestAttributionRetryPostsToTheQueueAndSaysWhatToDoWhenItFails(t *testing.T)
 	}
 	if hint := hintFor(err); !strings.Contains(hint, "p202 attribution queue") {
 		t.Errorf("hint = %q, want it to name p202 attribution queue", hint)
+	}
+
+	// A failure of the server can follow a run that was made.
+	if hint := hintFor(err); strings.Contains(hint, "Nothing was run") || !strings.Contains(hint, "may have been run") {
+		t.Errorf("hint = %q after a 500, want it to say the work may have been run", hint)
+	}
+	for refused, want := range map[int]string{401: "p202 config set-key", 403: "p202 config set-key", 429: "Rate limited"} {
+		status = refused
+		_, _, err = executeCommand("attribution", "retry", "--json")
+		if hint := hintFor(err); !strings.HasPrefix(hint, "Nothing was run again. ") || !strings.Contains(hint, want) {
+			t.Errorf("hint = %q after a %d, want nothing run and %q", hint, refused, want)
+		}
+	}
+	// No answer at all: the run may have been made, or, with no server to
+	// connect to, was not.
+	srv.CloseClientConnections()
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, hijackErr := w.(http.Hijacker).Hijack()
+		if hijackErr != nil {
+			t.Error(hijackErr)
+			return
+		}
+		conn.Close()
+	})
+	_, _, err = executeCommand("attribution", "retry", "--json")
+	if hint := hintFor(err); exitCodeForError(err) != ExitNetwork || !strings.Contains(hint, "may have been run") {
+		t.Errorf("err %v, hint = %q after a lost answer, want it to say the work may have been run", err, hint)
+	}
+	srv.Close()
+	_, _, err = executeCommand("attribution", "retry", "--json")
+	if hint := hintFor(err); exitCodeForError(err) != ExitNetwork || !strings.HasPrefix(hint, "Nothing was run again. ") {
+		t.Errorf("err %v, hint = %q with no server, want nothing run", err, hint)
 	}
 
 	if _, _, err = executeCommand("attribution", "retry", "now"); err == nil {

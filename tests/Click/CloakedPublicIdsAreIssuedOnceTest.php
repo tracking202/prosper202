@@ -41,7 +41,7 @@ final class CloakedPublicIdsAreIssuedOnceTest extends TestCase
         '$rsParallelClick->clickIdPublic',
         '$raParallelClick->clickIdPublic',
         // off.php: the id stored on the visitor's click, read back to pass on.
-        "\$db->real_escape_string((string)(\$click_row1['click_id_public'] ?? ''))",
+        "(string)(\$click_row1['click_id_public'] ?? '')",
     ];
 
     /** @return list<string> */

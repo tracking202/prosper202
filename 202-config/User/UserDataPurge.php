@@ -9,6 +9,7 @@ use Prosper202\Attribution\ExportFiles;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Click\PublisherCredit;
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\Outbox;
 
 /**
  * Deleting a user: the soft delete of the 202_users row and the purge of the
@@ -93,6 +94,8 @@ final class UserDataPurge
     private const IDENTITY_STATEMENTS = [
         'DELETE o FROM 202_identity_observations o JOIN 202_clicks c ON c.click_id = o.click_id WHERE c.user_id = ?',
         'DELETE FROM 202_clicks_visitor WHERE user_id = ?',
+        'DELETE FROM 202_ip_retention WHERE user_id = ?',
+        'DELETE FROM 202_privacy_requests WHERE user_id = ?',
         'DELETE FROM 202_purlink_exit_order WHERE user_id = ?',
         'DELETE FROM 202_purlink_pixel_fires WHERE user_id = ?',
         'DELETE FROM 202_identity_merges WHERE user_id = ?',
@@ -132,6 +135,7 @@ final class UserDataPurge
         'DELETE FROM 202_ltv_integrations WHERE user_id = ?',
         'DELETE FROM 202_revenue_line_items WHERE user_id = ?',
         'DELETE FROM 202_revenue_receipts WHERE user_id = ?',
+        'DELETE FROM 202_revenue_reference_repairs WHERE user_id = ?',
         'DELETE FROM 202_revenue_events WHERE user_id = ?',
         'DELETE FROM 202_subscriptions WHERE user_id = ?',
         'DELETE FROM 202_personalization_tokens WHERE user_id = ?',
@@ -162,10 +166,14 @@ final class UserDataPurge
         // The requests the inbound log kept for the account.
         'DELETE FROM 202_inbound_log WHERE user_id = ?',
         'DELETE FROM 202_inbound_log_prune WHERE user_id = ?',
+        'DELETE FROM 202_postback_queue WHERE user_id = ?',
         'DELETE FROM 202_held_payment_notifications WHERE user_id = ?',
         'DELETE FROM 202_shopify_pending_refunds WHERE user_id = ?',
         'DELETE FROM 202_shopify_refund_transactions WHERE user_id = ?',
     ];
+
+    /** Run as Outbox::deleteOf(), by key: a range would hold the gaps other accounts' sales queue their events in. */
+    private const OUTBOX_PURGE = 'DELETE FROM 202_outbox WHERE user_id = ?';
 
     private const ACK_COUNTER_PURGE = 'DELETE FROM 202_notification_ack_counters WHERE user_id = ?';
 
@@ -180,6 +188,10 @@ final class UserDataPurge
         'DELETE FROM 202_provider_receipt_claims WHERE user_id = ?',
         'DELETE FROM 202_provider_payment_aliases WHERE user_id = ?',
         'DELETE FROM 202_ad_connections WHERE user_id = ?',
+        // Queued and past deliveries: what waits would go to the account's receivers.
+        self::OUTBOX_PURGE,
+        // How their receivers answered.
+        'DELETE FROM 202_delivery_receivers WHERE user_id = ?',
         // Slack notices still waiting: they would go to the account's webhook.
         'DELETE FROM 202_slack_notices WHERE user_id = ?',
     ];
@@ -194,17 +206,23 @@ final class UserDataPurge
      */
     private const ACCESS_STATEMENTS = [
         'DELETE FROM 202_api_keys WHERE user_id = ?',
+        'DELETE FROM 202_api_key_activity WHERE user_id = ?',
+        'DELETE FROM 202_api_key_revocations WHERE user_id = ?',
         RememberMeKeys::REVOKE_ALL,
         'DELETE FROM 202_last_ips WHERE user_id = ?',
         'DELETE FROM 202_offline_conversion_feeds WHERE user_id = ?',
         // The postback token and whether postbacks must carry it.
         'DELETE FROM 202_postback_auth WHERE user_id = ?',
+        'DELETE FROM 202_saved_postbacks WHERE user_id = ?',
         // The integration secrets the account stored (IntegrationSecretStore), and their changes.
         'DELETE FROM 202_integration_secrets WHERE user_id = ?',
         'DELETE FROM 202_integration_secret_events WHERE user_id = ?',
         // The click filter's settings and address list (the clicks' reasons stay with the clicks).
         'DELETE FROM 202_click_filter_entries WHERE user_id = ?',
         'DELETE FROM 202_click_filter_settings WHERE user_id = ?',
+        // Where the outcomes of the account's repeat visits counted, derived from the conversions.
+        'DELETE FROM 202_repeat_visit_outcomes WHERE user_id = ?',
+        'DELETE FROM 202_repeat_visit_superseded WHERE user_id = ?',
         // IPQualityScore scoring: the visitors' cached address scores, and how far it walked.
         'DELETE FROM 202_ipqs_scores WHERE user_id = ?',
         'DELETE FROM 202_ipqs_progress WHERE user_id = ?',
@@ -212,9 +230,13 @@ final class UserDataPurge
         'DELETE FROM 202_alert_settings WHERE user_id = ?',
         'DELETE FROM 202_alert_state WHERE user_id = ?',
         'DELETE FROM 202_alert_log WHERE user_id = ?',
+        // Whether the user is told of proposed changes, and the ones waiting for a notice.
+        'DELETE FROM 202_proposal_notices WHERE user_id = ?',
         // The AI agent limits and the log of what they decided.
         'DELETE FROM 202_agent_guard WHERE user_id = ?',
         'DELETE FROM 202_agent_guard_log WHERE user_id = ?',
+        // What the account's tracking checks found.
+        'DELETE FROM 202_setup_checks WHERE user_id = ?',
         // Review plans: the checks that would otherwise run on the account's
         // behalf every hour, and what they found.
         'DELETE FROM 202_review_plan_runs WHERE user_id = ?',
@@ -234,11 +256,26 @@ final class UserDataPurge
         // Values learned from the account's data, and their changes.
         'DELETE FROM 202_learned_setting_history WHERE user_id = ?',
         'DELETE FROM 202_learned_settings WHERE user_id = ?',
+        // What its traffic sources' outbound clicks are worth to the Facebook Pixel Assistant.
+        'DELETE FROM 202_bot202_facebook_pixel_values WHERE user_id = ?',
         // Each change of the account's currency.
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
+        // The event ledger's records; the chain's commitments stay and say nothing without them.
+        'DELETE FROM 202_ledger_records WHERE user_id = ?',
+        // The referral switch, the claims signed and the merchants' receipts for the account's clicks.
+        'DELETE FROM 202_referral_settings WHERE user_id = ?',
+        'DELETE FROM 202_referral_claims WHERE user_id = ?',
+        'DELETE FROM 202_referral_documents WHERE user_id = ?',
+        // What agents proposed, changed and tried on the account.
+        'DELETE FROM 202_agent_journal WHERE user_id = ?',
+        'DELETE FROM 202_agent_guard_pauses WHERE user_id = ?',
         // The publishers the account's links credit (the accounts whose
         // links credit the user lose their grants by removeGrantsOfUser()).
         'DELETE FROM 202_publisher_grants WHERE user_id = ?',
+        // The extensions the account installed; their keys and webhooks go with the account's own.
+        'DELETE FROM 202_extension_versions WHERE user_id = ?',
+        'DELETE FROM 202_extension_events WHERE user_id = ?',
+        'DELETE FROM 202_extensions WHERE user_id = ?',
     ];
 
     /** The accounts whose links credit the user, read under lock. */
@@ -362,6 +399,10 @@ final class UserDataPurge
                 // What the account shared goes from the benchmarks service too.
                 \Prosper202\Benchmarks\DeletedUserBenchmarks::queueDelete($conn, $userId, time());
                 foreach (self::statements() as $sql) {
+                    if ($sql === self::OUTBOX_PURGE) {
+                        // Last, below.
+                        continue;
+                    }
                     try {
                         $this->run($sql, $userId);
                     } catch (\Throwable $error) {
@@ -381,11 +422,20 @@ final class UserDataPurge
                         . ' user_session_generation = user_session_generation + 1 WHERE user_id = ?',
                     $userId
                 );
+                // Last: with the newest delivery of all gone, other accounts' sales wait to queue theirs until this commits.
+                self::purgeOutbox($conn, $userId);
 
                 return [$exportFileNames, $unlinked];
             });
         } catch (\Throwable $e) {
             throw new \RuntimeException('User ' . $userId . ' was not deleted: ' . $e->getMessage(), 0, $e);
+        }
+
+        // An event queued by a sale that was still committing.
+        try {
+            self::purgeOutbox($conn, $userId);
+        } catch (\Throwable $e) {
+            error_log('p202 user delete: user ' . $userId . ' was deleted, but not every delivery queued for them: ' . $e->getMessage());
         }
 
         // Best effort: the deleted keys already read nothing.
@@ -444,53 +494,25 @@ final class UserDataPurge
      */
     private function exportFileNames(int $userId): array
     {
-        $stmt = $this->db->prepare('SELECT file_path FROM 202_attribution_exports WHERE user_id = ? AND file_path IS NOT NULL');
-        if ($stmt === false) {
-            throw new \RuntimeException('Prepare failed: export file names: ' . $this->db->error);
-        }
-        // @phpstan-ignore-next-line prosper202.directStmtCall — a checked one-shot bind; no Connection in scope
-        if (!$stmt->bind_param('i', $userId)) {
-            $stmt->close();
-            throw new \RuntimeException('Bind failed: export file names');
-        }
-        // @phpstan-ignore-next-line prosper202.directStmtCall — checked, as in run()
-        if (!$stmt->execute()) {
-            $error = $stmt->error;
-            $stmt->close();
-            throw new \RuntimeException('Reading the export file names failed: ' . $error);
-        }
-        // @phpstan-ignore-next-line prosper202.directStmtCall — false is checked: it is not "no files"
-        $result = $stmt->get_result();
-        if ($result === false) {
-            $stmt->close();
-            throw new \RuntimeException('Reading the export file names failed: no result set');
-        }
-        $names = [];
-        while (is_array($row = $result->fetch_assoc())) {
-            $names[] = (string) $row['file_path'];
-        }
-        $stmt->close();
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareWrite('SELECT file_path FROM 202_attribution_exports WHERE user_id = ? AND file_path IS NOT NULL');
+        $conn->bind($stmt, 'i', [$userId]);
 
-        return $names;
+        return array_map(static fn (array $row): string => (string) $row['file_path'], $conn->fetchAll($stmt));
+    }
+
+    private static function purgeOutbox(Connection $conn, int $userId): void
+    {
+        foreach (Outbox::CHANNELS as $channel) {
+            (new Outbox($conn))->deleteOf($userId, $channel);
+        }
     }
 
     private function run(string $sql, int $userId): void
     {
-        $stmt = $this->db->prepare($sql);
-        if ($stmt === false) {
-            throw new \RuntimeException('Prepare failed: ' . $sql . ': ' . $this->db->error);
-        }
-        // @phpstan-ignore-next-line prosper202.directStmtCall — a checked one-shot bind; no Connection in scope
-        if (!$stmt->bind_param('i', $userId)) {
-            $stmt->close();
-            throw new \RuntimeException('Bind failed: ' . $sql);
-        }
-        // @phpstan-ignore-next-line prosper202.directStmtCall — the checked execute this class exists to make
-        if (!$stmt->execute()) {
-            $error = $stmt->error;
-            $stmt->close();
-            throw new \RuntimeException('Statement failed: ' . $sql . ': ' . $error);
-        }
-        $stmt->close();
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareWrite($sql);
+        $conn->bind($stmt, 'i', [$userId]);
+        $conn->executeUpdate($stmt);
     }
 }

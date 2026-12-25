@@ -25,7 +25,13 @@ use Prosper202\Database\Connection;
  * Another platform must then use its own key. Generic reversals prefer
  * the transaction sale over unrelated goal outcomes on the same click.
  *
- * @phpstan-type ReversalTarget array{sale:?array<string, mixed>, claimed:bool, manual_direct:bool}
+ * One event of a click can reach several goals, each with a row of its own
+ * under the event's transaction id. A reversal no payment platform sent
+ * takes back every paid one of them, so its target names them all (`event`),
+ * and a tracked goal's row, which paid nothing, is never one (`unpaid` when
+ * the id has no other).
+ *
+ * @phpstan-type ReversalTarget array{sale:?array<string, mixed>, claimed:bool, manual_direct:bool, event:list<array<string, mixed>>, unpaid:bool}
  */
 final class TransactionSale
 {
@@ -61,8 +67,7 @@ final class TransactionSale
             (int) $holder['user_id'],
             $clickId,
             (int) $holder['conv_id'],
-            $source,
-            true
+            $source
         )) {
             return $shared;
         }
@@ -70,19 +75,21 @@ final class TransactionSale
         return DedupeKey::providerTransaction($source, $transactionId);
     }
 
-    /** The original conversion stays a postback even after a provider verifies it. */
+    /**
+     * The original conversion stays a postback even after a provider verifies
+     * it. Read without a lock: a conversion is claimed only under its click's
+     * lock, which the writers hold (CLAUDE.md #36).
+     */
     public static function ownedByAnother(
         Connection $conn,
         int $user,
         int $click,
         int $conversion,
-        ConversionSource $source,
-        bool $lock
+        ConversionSource $source
     ): bool {
         try {
             $stmt = $conn->prepareWrite("SELECT 1 FROM 202_provider_receipt_claims
-                WHERE user_id = ? AND click_id = ? AND conv_id = ? AND provider <> ? LIMIT 1"
-                . ($lock ? ' FOR UPDATE' : ''));
+                WHERE user_id = ? AND click_id = ? AND conv_id = ? AND provider <> ? LIMIT 1");
             $conn->bind($stmt, 'iiis', [$user, $click, $conversion, $source->value]);
 
             return $conn->fetchOne($stmt) !== null;
@@ -113,7 +120,7 @@ final class TransactionSale
         bool $allowHistoricalDirect = false,
     ): array {
         $currency = $withCurrency ? 'c.currency' : 'NULL AS currency';
-        $columns = "c.conv_id, c.click_payout, c.conv_time, c.deleted, c.source, $currency";
+        $columns = "c.conv_id, c.click_payout, c.conv_time, c.deleted, c.source, c.payable, c.superseded_reason, $currency";
         $historicalDirect = false;
         if ($source->isPaymentProvider()) {
             try {
@@ -132,10 +139,10 @@ final class TransactionSale
                         && (int) $claimed['receipt_click_id'] !== $click;
                     if (!$historicalDirect) {
                         $ambiguous = $claimed['conv_id'] !== null && self::ownedByAnother(
-                            $conn, $user, $click, (int) $claimed['conv_id'], $source, $lockClaim
+                            $conn, $user, $click, (int) $claimed['conv_id'], $source
                         );
                         return ['sale' => $claimed['conv_id'] === null || $ambiguous ? null : $claimed, 'claimed' => true,
-                            'manual_direct' => $allowHistoricalDirect];
+                            'manual_direct' => $allowHistoricalDirect, 'event' => [], 'unpaid' => false];
                     }
                 }
             } catch (\RuntimeException $failure) {
@@ -150,8 +157,9 @@ final class TransactionSale
         // A goal can reuse a receipt string without being its payment.
         // Prefer the exact shared key, retaining historical direct provider
         // rows and explicit non-provider reversals of a standalone goal.
+        // A negative row is a refund that came before its sale, never a sale.
         $stmt = $conn->prepareWrite("SELECT $columns, c.dedupe_key FROM 202_conversion_logs c
-            WHERE c.user_id = ? AND c.click_id = ? AND c.transaction_id = ? AND c.reverses_conv_id IS NULL"
+            WHERE c.user_id = ? AND c.click_id = ? AND c.transaction_id = ? AND c.reverses_conv_id IS NULL AND c.click_payout >= 0"
             . self::restriction('c.source', $source) . $direct . ' ORDER BY ' . self::order('c.', $source) . ' LIMIT 1'
             . ($lockClaim ? ' FOR UPDATE' : ''));
         $shared = DedupeKey::transaction($transaction);
@@ -159,12 +167,75 @@ final class TransactionSale
         $sale = $conn->fetchOne($stmt);
         if ($sale !== null && $source->isPaymentProvider() && $sale['source'] !== $source->value
             && ($sale['dedupe_key'] !== $shared || in_array($sale['source'], ['goal', 'app_install', 'legacy_baseline'], true)
-                || self::ownedByAnother($conn, $user, $click, (int) $sale['conv_id'], $source, $lockClaim))) {
+                || self::ownedByAnother($conn, $user, $click, (int) $sale['conv_id'], $source))) {
             // Do not let the carried-value fallback debit a different owner.
-            return ['sale' => null, 'claimed' => true, 'manual_direct' => $allowHistoricalDirect];
+            return ['sale' => null, 'claimed' => true, 'manual_direct' => $allowHistoricalDirect, 'event' => [], 'unpaid' => false];
+        }
+        $rows = [];
+        $unpaid = false;
+        $event = $sale !== null && !$source->isPaymentProvider() ? DedupeKey::goalEvent((string) $sale['dedupe_key']) : null;
+        if ($event !== null) {
+            $unpaid = !self::paidGoalRow($sale);
+            $rows = $unpaid || (int) $sale['deleted'] === 1 ? [] : self::eventRows($conn, $user, $click, $transaction, $event, $columns, $lockClaim);
+            $sale = $unpaid ? null : $sale;
         }
 
-        return ['sale' => $sale, 'claimed' => $historicalDirect, 'manual_direct' => $allowHistoricalDirect];
+        return ['sale' => $sale, 'claimed' => $historicalDirect, 'manual_direct' => $allowHistoricalDirect, 'event' => $rows, 'unpaid' => $unpaid];
+    }
+
+    /**
+     * The live paid rows one goal event wrote under a transaction id.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function eventRows(Connection $conn, int $user, int $click, string $transaction, string $event, string $columns, bool $lock): array
+    {
+        $stmt = $conn->prepareWrite("SELECT $columns, c.dedupe_key FROM 202_conversion_logs c
+            WHERE c.user_id = ? AND c.click_id = ? AND c.transaction_id = ? AND c.reverses_conv_id IS NULL
+              AND c.source = ? AND c.payable = 1 AND c.deleted = 0 ORDER BY c.conv_id"
+            . ($lock ? ' FOR UPDATE' : ''));
+        $conn->bind($stmt, 'iiss', [$user, $click, $transaction, ConversionSource::GOAL->value]);
+
+        return array_values(array_filter(
+            $conn->fetchAll($stmt),
+            static fn (array $row): bool => self::paidGoalRow($row) && DedupeKey::goalEvent((string) $row['dedupe_key']) === $event
+        ));
+    }
+
+    /**
+     * The reversals, deleted ones too, of the paid goal rows the event of
+     * $row wrote under a transaction id, in the order they were recorded.
+     * One of a row deleted since is among them: its refund was still taken.
+     *
+     * @param array<string, mixed> $row from ReversalTarget's `event`
+     * @return list<array<string, mixed>> with the reversed row's amount as sale_payout
+     */
+    public static function eventReversals(Connection $conn, int $user, int $click, string $transaction, array $row): array
+    {
+        $event = DedupeKey::goalEvent((string) $row['dedupe_key']);
+        $stmt = $conn->prepareWrite('SELECT r.conv_id, r.reverses_conv_id, r.dedupe_key, r.deleted, r.click_payout,
+              c.click_payout AS sale_payout, c.dedupe_key AS sale_key, c.payable, c.superseded_reason
+            FROM 202_conversion_logs r
+            JOIN 202_conversion_logs c ON c.conv_id = r.reverses_conv_id AND c.user_id = r.user_id AND c.click_id = r.click_id
+            WHERE r.click_id = ? AND r.user_id = ? AND c.transaction_id = ? AND c.source = ? ORDER BY r.conv_id');
+        $conn->bind($stmt, 'iiss', [$click, $user, $transaction, ConversionSource::GOAL->value]);
+
+        return array_values(array_filter(
+            $conn->fetchAll($stmt),
+            static fn (array $reversal): bool => self::paidGoalRow($reversal) && DedupeKey::goalEvent((string) $reversal['sale_key']) === $event
+        ));
+    }
+
+    /**
+     * Whether a goal row stands for money: a paid goal's, and not one the
+     * goals engine replaced by another outcome.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function paidGoalRow(array $row): bool
+    {
+        return (int) $row['payable'] === 1
+            && !in_array($row['superseded_reason'], [SupersededReason::REPLAY->value, SupersededReason::REEVALUATION->value], true);
     }
 
     /**
@@ -203,13 +274,19 @@ final class TransactionSale
 
     /**
      * The ORDER BY that picks the sale: the platform's own first, then the
-     * shared transaction key, then the earliest. $prefix is the table's alias with its dot ("s."), or ''.
+     * shared transaction key, then the earliest. With no platform, a paid
+     * row before a tracked one, a live one before a deleted one, and an
+     * outcome that stands before one the goals engine replaced.
+     * $prefix is the table's alias with its dot ("s."), or ''.
      */
     public static function order(string $prefix, ConversionSource $source): string
     {
         $own = $source->isPaymentProvider() ? $prefix . 'source = ' . self::quoted($source) . ' DESC, ' : '';
 
-        return $own . $prefix . 'dedupe_key = ? DESC, ' . $prefix . 'conv_id';
+        $paid = $source->isPaymentProvider() ? '' : $prefix . 'payable DESC, ' . $prefix . 'deleted, COALESCE(' . $prefix
+            . "superseded_reason, '') IN ('" . SupersededReason::REPLAY->value . "', '" . SupersededReason::REEVALUATION->value . "'), ";
+
+        return $own . $prefix . 'dedupe_key = ? DESC, ' . $paid . $prefix . 'conv_id';
     }
 
     /** A source as an SQL string: its values are fixed lower-case words. */

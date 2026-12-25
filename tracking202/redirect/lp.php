@@ -32,7 +32,7 @@ if ($usedCachedRedirect==true) {
 			$getUrl = $memcache->get(md5('lp_'.$lpip.systemHash()));
 			if ($getUrl) {
 
-				$new_url = str_replace("[[subid]]", "p202", $getUrl);
+				$new_url = str_replace(["[[subid]]", "[[t202ref]]"], "p202", $getUrl);
 				// No click is recorded: the install token expands empty (plan §5.1).
 				$new_url = str_ireplace('[[p202_install_token]]', '', $new_url);
 
@@ -61,6 +61,7 @@ if ($usedCachedRedirect==true) {
 			
 				// Counted where an operator looks: the visitor goes on, the click is lost.
 				\Prosper202\Click\UnsavedClickRedirects::record(ROOT_PATH, 'lp.php');
+				p202ForgetClickCookiesIfRefused(0, 0, $_GET);
 				p202NoStore();
 				header('location: '. $new_url); 
 				die();
@@ -104,6 +105,26 @@ if ($memcacheWorking) {
 	);
 }
 
+// A request that refuses ($vars) uses no click but a refused one its cookies
+// name. go.php's outbound cookie names it: pci.php has its destination.
+$lpRefused = \Prosper202\Identity\RequestSignals::refused($_SERVER, $vars);
+$lpRefusedClick = !$lpRefused ? null : \Prosper202\Click\RefusedVisitClick::find(
+    \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+    $_COOKIE,
+    (int) $tracker_row['user_id'],
+    (int) $tracker_row['aff_campaign_id'],
+    (string) $lpip,
+    (int) $tracker_row['landing_page_id']
+);
+if (
+    isset($goRefusedOutbound, $lpRefusedClick['public_id'])
+    && \Prosper202\Click\RefusedVisitClick::outboundPublicId($goRefusedOutbound) === $lpRefusedClick['public_id']
+) {
+    p202NoStore();
+    header('location: ' . $goRefusedOutbound . '&p202_consent=0');
+    die();
+}
+
 //grab the GET variables from the LANDING PAGE
 // Only overwrite $_GET when the referer actually carries a query string —
 // otherwise parse_str('') would wipe every incoming parameter (losing the
@@ -135,14 +156,6 @@ if ($lpTrackerId !== null) {
 
 //INSERT THIS CLICK BELOW, if this click doesn't already exisit
 
-//get mysql variables 
-$mysql['user_id'] = $db->real_escape_string((string) $tracker_row['user_id']);
-$mysql['aff_campaign_id'] = $db->real_escape_string((string) $tracker_row['aff_campaign_id']);
-$mysql['click_payout'] = $db->real_escape_string((string) $tracker_row['aff_campaign_payout']);
-$mysql['click_time'] = time();
-
-$mysql['landing_page_id'] = $db->real_escape_string((string) $tracker_row['landing_page_id']);
-
 // The tracker's setting, or the campaign's when the landing page was reached
 // without one or it leaves the decision to the campaign (ClickCloaking).
 $cloaking_on = \Prosper202\Click\ClickCloaking::isOn($tracker_row);
@@ -165,6 +178,10 @@ if ($cloaking_on == true) {
             $cloaking_site_url .= '&p202_consent=1';
         }
     }
+    // The hop reads the click cookie too, and removes it.
+    if (!\Prosper202\Identity\RequestSignals::consentGiven($lpConsent)) {
+        $cloaking_site_url .= '&p202_consent=0';
+    }
 }
 
 $redirect_site_url = rotateTrackerUrl($db, $tracker_row);
@@ -180,7 +197,7 @@ $redirect_site_url = \Prosper202\Click\PurLinkDestination::choose(
 // leaving for the offer only when it is the landing page's account's: the
 // cookie is the visitor's to set, and named any account's click. Another
 // account's click, or none, is no click here, as a missing cookie always was.
-$lpClickId = \Prosper202\Click\ClickId::parse(
+$lpClickId = $lpRefused ? ($lpRefusedClick['click_id'] ?? null) : \Prosper202\Click\ClickId::parse(
     getCookie202('tracking202subid_a_' . $tracker_row['aff_campaign_id'])
 );
 // No cookie (a visitor the privacy setting holds back is set none, even
@@ -188,7 +205,8 @@ $lpClickId = \Prosper202\Click\ClickId::parse(
 // from this link's query, under the setting of the page's account.
 if ($lpClickId === null && \Prosper202\Identity\RequestSignals::landingPageId($vars) !== null) {
     p202ApplyOwnerPrivacy($tracker_row['user_id']);
-    if (\Prosper202\Click\LandingPageVisitorClick::mayName($vars, $_SERVER, !trackingEnabled())) {
+    $vars = p202WithConsentCookies($vars);
+    if (\Prosper202\Click\LandingPageVisitorClick::mayName($vars, $_SERVER, !p202CookiesAllowed([]))) {
         try {
             $lpClickId = \Prosper202\Click\LandingPageVisitorClick::find(
                 \Prosper202\Repository\LookupRepositoryFactory::connection($db),
@@ -248,6 +266,7 @@ if ($cloaking_on == true) {
 	header('location: '.setPrePopVars($urlvars,$cloaking_site_url,true));
 } else {
 	
+	p202ForgetClickCookiesIfRefused($lpClickId ?? 0, $tracker_row['aff_campaign_id'], $vars);
 	p202NoStore();
 	header('location: '.setPrePopVars($urlvars,$redirect_site_url,false));
 } 

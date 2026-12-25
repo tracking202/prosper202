@@ -39,9 +39,10 @@ class Slack {
     /**
      * Queue a notice, or with no queue send it: true when it was queued or
      * the webhook took it. A notice that was not is logged here with why,
-     * and answers false; it never throws, so the action that sent it goes on
-     * and answers for itself. A notice the queue cannot take (its table not
-     * there until the upgrade has run) is sent at once instead.
+     * and answers false, so the action that sent it goes on and answers for
+     * itself. A notice the queue cannot take (no table of it until the
+     * upgrade has run) is sent at once instead. It throws only a lock error
+     * inside the caller's transaction, which that error may have ended.
      */
     public function push($placeholder, $vars = []): bool
     {
@@ -70,6 +71,9 @@ class Slack {
         try {
             $id = $this->queue->queue($this->accountId, $placeholder, $this->payload($message));
         } catch (\Throwable $e) {
+            if ($this->conn?->inTransaction() === true && \Prosper202\Database\Connection::isRetryableLockError($e)) {
+                throw $e;
+            }
             error_log('Slack: the "' . $placeholder . '" notice could not be queued, so it is sent now: '
                 . $e->getMessage());
             return false;
@@ -192,17 +196,6 @@ class Slack {
       'user_email_changed' => '#[user] changed the main account email from: [old_email] to: [new_email]',
       'user_added_app_api_key' => '#[user] created a Prosper202 App API Key',
       'user_removed_app_api_key' => '#[user] removed a Prosper202 App API Key',
-      'user_updated_clickserver_api_key' => '#[user] entered a new Prosper202 ClickServer API Key',
-
-      //3rd Party Integrations
-      'cb_key_updated' => '#[user] entered a new ClickBank Secret Key',
-      'cb_key_verified' => 'Your ClickBank Notification URL has been verified',
-      'user_slack_incoming_webhook_updated' => '#[user] entered a new Slack Incoming Webhook URL',
-      'zaxaa_api_signature_updated' => '#[user] entered a new Zaxaa API Signature',
-	  'jvzoo_secret_key_updated' => '#[user] entered a new JVZoo Secret Key',
-	  'ipqs_api_key_updated' => '#[user] entered a new IPQualityScore API Key',
-	  'paykickstart_ipn_keys_updated' => '#[user] changed the PayKickstart IPN secret keys',
-	  'shopify_webhook_secret_updated' => '#[user] entered a new Shopify webhook secret',
 
       //User Management
       'user_management_user' => '#[user] [type] a Prosper202 ClickServer User: #[username] ([role])',
@@ -226,11 +219,11 @@ class Slack {
 
     ];
 
-	if (!isset($messages[$placeholder])) {
+	// An integration's notices are worded in its manifest.
+	$message = $messages[$placeholder] ?? \Prosper202\Integrations\Registry::slackNotice((string) $placeholder);
+	if ($message === null) {
 		return '';
 	}
-
-	$message = $messages[$placeholder];
 
 	foreach ($vars as $key => $value) {
 		$message = str_replace('[' . $key . ']', (string)($value ?? ''), $message);

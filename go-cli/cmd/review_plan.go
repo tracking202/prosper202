@@ -688,7 +688,7 @@ func init() {
 	registerDeleteFlags(reviewPlanDeleteCmd, "review plan")
 
 	reviewPlanRunCmd.Flags().String("check-id", "", "Only this check (id from `p202 review-plan get`)")
-	reviewPlanRunsCmd.Flags().String("check-id", "", "Only this check's runs")
+	reviewPlanRunsCmd.Flags().String("check-id", "", "Only this check's runs (id from `p202 review-plan get`)")
 	reviewPlanRunsCmd.Flags().String("limit", "", "Runs to answer (default 50, at most 500)")
 
 	reviewPlanCmd.AddCommand(reviewPlanSuggestCmd, reviewPlanListCmd, reviewPlanGetCmd, reviewPlanCreateCmd, reviewPlanUpdateCmd,

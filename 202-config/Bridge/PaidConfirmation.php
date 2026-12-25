@@ -9,11 +9,11 @@ use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Identity\ConsentRefusal;
+use Prosper202\Integrations\Registry;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\PaymentNotification\ProviderReceipt;
 use Prosper202\PaymentNotification\ProviderReceiptConflict;
 use Prosper202\PaymentNotification\Shopify\RefundSettlementStore;
-use Prosper202\Webhooks\StandardWebhook;
 
 /** A verified provider matched a generic sale already announced to ordinary webhooks. */
 final class PaidConfirmation
@@ -104,7 +104,7 @@ final class PaidConfirmation
     {
         $sources = $confirmed
             ? "'postback','pixel','universal_pixel','api','subid_upload','revenue_upload','legacy_pixel'"
-            : "'clickbank','paykickstart','jvzoo','shopify','zaxaa','goal'";
+            : "'" . implode("','", [...array_keys(Registry::inbound()), 'goal']) . "'";
         $stmt = $conn->prepareWrite("SELECT c.transaction_id, c.campaign_id, c.click_payout, c.currency,
                 c.conv_time, c.click_time, c.maxx_paid_confirmed, c.consent_withheld, c.currency_basis, c.stated_amount, c.stated_currency
             FROM 202_conversion_logs c WHERE c.user_id = ? AND c.click_id = ? AND c.conv_id = ?
@@ -324,15 +324,7 @@ final class PaidConfirmation
             ],
             'ext' => new \stdClass(),
         ];
-        $body = json_encode(MysqlWebhookRepository::envelope(self::EVENT, $data, $now,
-            StandardWebhook::newMessageId()), JSON_THROW_ON_ERROR);
-        $stmt = $conn->prepareWrite("INSERT INTO 202_ltv_webhook_deliveries
-            (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)");
-        $conn->bind($stmt, 'iissiii', [(int) $hook['webhook_id'], $user, self::EVENT, $body, $now, $now, $now]);
-        if ($conn->executeUpdate($stmt) !== 1) {
-            throw new \RuntimeException('The verified payment could not be queued for Maxx.');
-        }
+        (new MysqlWebhookRepository($conn))->enqueueTo($user, (int) $hook['webhook_id'], self::EVENT, $data, $now);
         $stmt = $conn->prepareWrite('UPDATE 202_conversion_logs SET maxx_paid_confirmed = ?
             WHERE user_id = ? AND click_id = ? AND conv_id = ? AND maxx_paid_confirmed = ?');
         $conn->bind($stmt, 'iiiii', [self::QUEUED, $user, $click, $id, self::AWAITING_PROVIDER]);

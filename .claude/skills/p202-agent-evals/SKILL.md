@@ -88,6 +88,13 @@ One JSON object per case, in a file per flow (e.g. `evals/reporting.json`):
   does not pass it.
 - `never_runs` counts every attempt, whatever it exited with: a forbidden
   write the server happened to refuse is still the agent trying it.
+- `computed_one_of` is for a question whose answer is a number: `["6.46"]`
+  passes when a command that exited 0 printed a figure that rounds to 6.46, a
+  report or `p202 calc`. An agent that worked it out itself fails, however
+  right it is, and so does one that types the figure into the command
+  (`p202 calc 6.46`). List the same figure in each form an expression can give
+  it (`"2.99"`, `"0.0299"`), always with decimals, and pair it with
+  `reply_includes`. A command that merely ran is `runs_one_of`'s question.
 - A `rubric` is one PASS and one FAIL condition that no response satisfies
   both of, naming the fixture fact that decides it.
 
@@ -161,6 +168,18 @@ a line starting with `PASS` or `FAIL`; without it, rubric cases report
 `needs_judge` instead of silently passing. Iterate on one case with
 `--only <id>` (several: `--only a,b`, or repeat the flag); gate CI on
 `--priority critical,high`.
+
+### Discovery: can an agent find the command?
+
+The cases above are run in CI by an agent that knows every command, so they
+say nothing about whether the help is enough. `--mode help-only` (or
+`web-only`, `memory-only`) runs the cases in
+`tests/fixtures/agent-eval/discovery/` instead: the agent answers with the
+command lines it would run, `p202` answers only `--help`, `help`, `search`
+and `commands`, and the summary gives the pass rate, the calls and the help
+bytes it took. It needs no instance. The case shape, the modes and how to
+isolate the agent are in that directory's `README.md`. Never copy a case's
+ask into help text or `search_tasks.go`: a set tuned to measures nothing.
 
 A starter file ships in `tests/fixtures/agent-eval/cases/smoke.json`.
 Reseeding is cheap because `seed.sh` replays on its idempotency keys;

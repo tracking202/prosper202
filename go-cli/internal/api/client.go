@@ -65,6 +65,8 @@ func StagedMode() bool {
 type Client struct {
 	rootURL      string
 	profileName  string
+	urlSource    string
+	keySource    string
 	readIdentity string
 	apiKey       string
 	http         *http.Client
@@ -131,9 +133,9 @@ func (e *APIError) CategoryName() string {
 
 func (e *RequestError) Error() string {
 	if e.Op == "" {
-		return fmt.Sprintf("%s error: %v", e.Kind, e.Err)
+		return redactAddresses(fmt.Sprintf("%s error: %v", e.Kind, e.Err))
 	}
-	return fmt.Sprintf("%s error (%s): %v", e.Kind, e.Op, e.Err)
+	return redactAddresses(fmt.Sprintf("%s error (%s): %v", e.Kind, e.Op, e.Err))
 }
 
 // checkAPIPath refuses a request path that would address something other
@@ -237,6 +239,15 @@ func upstreamReason(apiErr *APIError) string {
 	return reason
 }
 
+// AgentLimitsBusy reports whether the server put the write off, sending
+// nothing, because the AI agent limits' lock was held (details.reason,
+// AgentGuardGate::BUSY). Any write with a key the limits hold can get it,
+// and so can turning something on with the kill switch on, whoever does.
+func AgentLimitsBusy(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == 409 && upstreamReason(apiErr) == "agent_limits_busy"
+}
+
 // Hinted is implemented by errors that carry their own recovery hint.
 type Hinted interface {
 	HintText() string
@@ -257,7 +268,7 @@ func fieldErrorsSay(apiErr *APIError, phrases ...string) bool {
 
 // LicenceSupportURL is where a customer gets or reactivates the free
 // ClickServer licence (CapabilitiesController::LICENCE_SUPPORT_URL).
-const LicenceSupportURL = "https://my.tracking202.com/api/customers/subscriptions/support"
+const LicenceSupportURL = "https://my.prosper202.com/api/customers/subscriptions/support"
 
 // askedForAPaidLicence reports whether a licence refusal is the one installs
 // before 1.9.80 gave, which named a paid licence ("requires a Prosper202
@@ -324,7 +335,7 @@ func HintFor(err error) string {
 			return "Verify your API key: run `p202 config show`, then `p202 config set-key <key>` if it's wrong."
 		case apiErr.Status == 402 && apiErr.Category == "licence" && strings.Contains(apiErr.Message, "could not be checked"):
 			// The install could not reach the licence service, and no recent answer covers it.
-			return "The install could not reach Tracking202 to check its licence. Make sure the server running Prosper202 can reach my.tracking202.com over HTTPS, then run the command again; for help, contact support@tracking202.com or the support chat."
+			return "The install could not reach Tracking202 to check its licence. Make sure the server running Prosper202 can reach my.prosper202.com over HTTPS, then run the command again; for help, contact support@tracking202.com or the support chat."
 		case apiErr.Status == 402 && apiErr.Category == "licence" && askedForAPaidLicence(apiErr.Message):
 			// An install older than 1.9.80 refuses the CLI without a paid
 			// subscription; from 1.9.80 a free licence is enough.
@@ -343,6 +354,11 @@ func HintFor(err error) string {
 		// wrong state, an actual duplicate -- and "update it
 		// instead of creating" is wrong advice for all but the last. Match
 		// the specific causes first; the duplicate stays the fallback.
+		case AgentLimitsBusy(err):
+			return "Nothing was sent. The AI agent limits were pausing something, or checking another change, for longer than this waited: run the same command again in a minute. `p202 agent-guard show` says whether the kill switch is on."
+		case apiErr.Status == 409 && upstreamReason(apiErr) == "kill_switch_on":
+			// Going on just then, the switch is a reason to look again first.
+			return "Nothing was changed, and the change is still staged. `p202 agent-guard show` says what the kill switch paused; then apply the change again if you still want it, or withdraw it with `p202 change discard <change_id>`."
 		case apiErr.Status == 409 && DeletedConversionID(err) > 0:
 			return "The click's ledger keeps a deleted conversion's key, so the same conversion is never recorded again; nothing was written. `p202 click conversions <click_id>` shows the deleted row. A different sale needs its own --transaction-id."
 		case apiErr.Status == 409 && strings.Contains(strings.ToLower(apiErr.Message), "still in flight"):
@@ -353,6 +369,10 @@ func HintFor(err error) string {
 			return "The write may or may not have landed. Run the matching `... list` to check, then stage it again if it did not; this change id can no longer be applied or discarded."
 		case apiErr.Status == 409 && strings.Contains(apiErr.Message, "chg_"):
 			return "Only a staged change can be applied or discarded. Run `p202 change show <change_id>` for its current status."
+		// A campaign clone pinned to the version it was previewed at.
+		case apiErr.Status == 409 && detailsHave(apiErr, "source_version"):
+			return "Nothing was created. Preview the copy again with `p202 campaign clone <id> --dry-run`, then clone it or stage it again. " +
+				"A staged change made from the old preview can no longer be applied; withdraw it with `p202 change discard <change_id>`."
 		// An If-Match header, or a body carrying the version/etag of an
 		// older read, names a version the record no longer has: it changed
 		// since it was read, so a whole-record write would undo that.
@@ -445,6 +465,7 @@ func NewFromConfigWithProfileName() (*Client, string, error) {
 	}
 	c := newClient(profile.URL, profile.APIKey)
 	c.profileName = name
+	c.urlSource, c.keySource = profile.URLSource(), profile.KeySource()
 	return c, name, nil
 }
 
@@ -551,7 +572,7 @@ func (c *Client) ensureCapabilities() {
 	}
 	req, err := http.NewRequest("GET", c.baseURL+"/capabilities", nil)
 	if err != nil {
-		c.capabilitiesErr = err
+		c.capabilitiesErr = RedactURLs(err)
 		return
 	}
 	if c.apiKey != "" {
@@ -559,12 +580,13 @@ func (c *Client) ensureCapabilities() {
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "p202-cli/2.0 (Go)")
+	nameRequest(req)
 
 	// Capabilities vouch for the server a preview or proposal is sent to, so
 	// another server's answer, reached by a redirect, vouches for nothing.
 	resp, err := c.unredirected().Do(req)
 	if err != nil {
-		c.capabilitiesErr = err
+		c.capabilitiesErr = RedactURLs(err)
 		return
 	}
 	defer resp.Body.Close()
@@ -627,6 +649,7 @@ func (c *Client) negotiateVersionLocked() {
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "p202-cli/2.0 (Go)")
+	nameRequest(req)
 
 	resp, err := c.unredirected().Do(req)
 	if err != nil {
@@ -708,6 +731,14 @@ func (c *Client) PostIdempotent(path string, body interface{}, idempotencyKey st
 	return c.doWithHeaders("POST", path, nil, body, map[string]string{"Idempotency-Key": key})
 }
 
+// PostDryRun asks a POST whose route previews (`?dry_run=1` on POST
+// /campaigns/{id}/clone) what it would write, and writes nothing. Like
+// PutDryRun, a server without the route answers 404, so no capability is
+// asked first; a dry run is a read, so --staged never stamps it.
+func (c *Client) PostDryRun(path string, body interface{}) ([]byte, error) {
+	return c.do("POST", path, map[string]string{"dry_run": "1"}, body)
+}
+
 // UpdateWriteTimeout is how long PostUpdate waits for an answer. The Update
 // endpoints write one transaction per subid or report line, so a long list
 // or a large report takes longer than the 30 seconds every other request
@@ -722,6 +753,8 @@ const UpdateWriteTimeout = 15 * time.Minute
 // maxDownloadSize, refusing a larger one rather than truncating it (a revenue
 // report's answer lists every line it did not record). A dry run is a read,
 // so --staged never stamps it; the commands refuse --staged for the writes.
+// Every other POST the server may answer later than requestTimeout (a spend
+// sync run, an ad connection's setup, a real test event) goes through it too.
 func (c *Client) PostUpdate(path string, params map[string]string, body interface{}) ([]byte, error) {
 	return c.doWith(c.slowClient(), "POST", path, params, body, nil, maxDownloadSize, true)
 }
@@ -779,6 +812,11 @@ func (c *Client) Delete(path string) error {
 // --staged.
 func (c *Client) DeleteReturning(path string) ([]byte, error) {
 	return c.do("DELETE", path, nil, nil)
+}
+
+// DeleteWithBody is DeleteReturning for a route whose delete takes options.
+func (c *Client) DeleteWithBody(path string, body interface{}) ([]byte, error) {
+	return c.do("DELETE", path, nil, body)
 }
 
 // DeletePreview asks the server what a delete would remove without removing
@@ -976,6 +1014,7 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "p202-cli/2.0 (Go)")
+	nameRequest(req)
 	if idx := strings.LastIndex(baseURL, "/api/v"); idx != -1 {
 		req.Header.Set("X-P202-API-Version", baseURL[idx+5:])
 	}

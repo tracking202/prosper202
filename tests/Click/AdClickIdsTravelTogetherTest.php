@@ -46,6 +46,7 @@ final class AdClickIdsTravelTogetherTest extends TestCase
         'api/v3/Apps/Android/InstallIntake.php' => [3, "the Play install referrer's gclid, on 202_app_installs"],
         'api/v3/Apps/Android/ReferrerParser.php' => [1, "the Play install referrer's fields"],
         'api/v3/Controllers/AppInstallsController.php' => [2, "GET /apps/{id}/installs: the install referrer's gclid"],
+        '202-config/Privacy/PersonData.php' => [1, "202_app_installs.gclid, blanked with the rest of the install referrer; the click's ids go in MysqlClickRepository::forgetVisitorDetails()"],
         '202-config/Database/Tables/AppTables.php' => [1, "202_app_installs.gclid, the install referrer's"],
         '202-config/functions-upgrade.php' => [2, 'the rungs that created 202_google and widened its gclid: frozen,'
             . ' and the 1.9.79 rung reconciles the table to its definition'],
@@ -58,8 +59,8 @@ final class AdClickIdsTravelTogetherTest extends TestCase
             . ' (AdClickIdColumns::of())'],
         '202-config/Click/AdClickIdColumns.php' => [1, 'rowJoin() picks the click\'s one 202_google row by the'
             . ' gclid, the second column of the table\'s key; the ids beside it are read with sql()'],
-        '202-config/Click/MysqlClickRepository.php' => [2, "writeGoogleRow(): the rows a database the 1.9.79"
-            . " or 1.9.80 upgrade has not reached takes"],
+        '202-config/Click/MysqlClickRepository.php' => [3, "writeGoogleRow(): the rows a database the 1.9.79"
+            . " or 1.9.80 upgrade has not reached takes; forgetVisitorDetails(): leaves one row a click, whose ids it then blanks"],
         '202-config/OfflineConversion/Format.php' => [3, 'the offline conversion import files: Google takes the'
             . ' gclid, gbraid and wbraid, Microsoft the msclkid, and neither imports a ttclid or an fbclid'],
         '202-config/OfflineConversion/OfflineExport.php' => [1, 'reads the ids the import files carry'
@@ -127,6 +128,7 @@ final class AdClickIdsTravelTogetherTest extends TestCase
      * file => [how many times it names them, why], held exactly.
      */
     private const LEGACY_TABLES = [
+        '202-config/Audit/AuditTables.php' => [2, 'the list of the tables the audit log keeps or leaves out, by name'],
         '202-config/Database/Schema/TableRegistry.php' => [2, 'their names'],
         '202-config/Database/Tables/TrackingTables.php' => [4, 'their definitions, which the installer creates'],
         '202-config/functions-upgrade.php' => [2, 'the frozen rungs that created them'],

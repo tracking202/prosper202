@@ -656,6 +656,16 @@ final class MysqlRecommendationRepository
         if ($campaignIds === []) {
             return [[], []];
         }
+
+        return $this->conn->atOneMoment(fn (): array => $this->campaignBaselinesNow($userId, $campaignIds));
+    }
+
+    /**
+     * @param non-empty-list<int> $campaignIds
+     * @return array{0: array<int, float>, 1: array<int, float>} campaignBaselines()'s answer
+     */
+    private function campaignBaselinesNow(int $userId, array $campaignIds): array
+    {
         $placeholders = implode(', ', array_fill(0, count($campaignIds), '?'));
 
         $totalStmt = $this->conn->prepareRead(
@@ -669,10 +679,12 @@ final class MysqlRecommendationRepository
         $this->conn->bind($totalStmt, 'i', [$userId]);
         $totalBuyers = (int) (($this->conn->fetchOne($totalStmt)['total_buyers'] ?? 0));
 
+        // Campaigns are ranked by this average, so it is of the account's own currency alone.
+        $amount = LtvCurrencies::of($this->conn, $userId)->own('re.amount', 're');
         $stmt = $this->conn->prepareRead(
             "SELECT cl.campaign_id,
                     COUNT(DISTINCT re.customer_id) AS buyers,
-                    AVG(CASE WHEN re.amount > 0 THEN re.amount END) AS avg_value
+                    AVG(CASE WHEN re.amount > 0 THEN $amount END) AS avg_value
              FROM 202_revenue_events re
              JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
                 AND " . OfferSaleSql::original() . "

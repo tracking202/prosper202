@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Ltv;
 
 use Prosper202\Attribution\WebhookSender;
+use Prosper202\Http\RetryAfter;
 use Prosper202\Webhooks\StandardWebhook;
 
 /**
@@ -35,7 +36,7 @@ final class DeliverySender
 
     /**
      * @param array<string, mixed> $delivery a MysqlWebhookRepository::duePending() row
-     * @return array{0: bool, 1: ?int, 2: string}
+     * @return array{0: bool, 1: ?int, 2: string, 3?: int} the last the seconds its Retry-After asked for
      */
     public function post(array $delivery): array
     {
@@ -63,7 +64,11 @@ final class DeliverySender
             return [false, null, 'curl: ' . ($sent['error'] ?? 'no answer')];
         }
 
-        return [$status >= 200 && $status < 300, $status, $sent['body']];
+        $retryAfter = RetryAfter::seconds($sent['retry_after'], $this->clock !== null ? ($this->clock)() : time());
+
+        return $retryAfter === null
+            ? [$status >= 200 && $status < 300, $status, $sent['body']]
+            : [$status >= 200 && $status < 300, $status, $sent['body'], $retryAfter];
     }
 
     /**

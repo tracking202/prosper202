@@ -85,14 +85,9 @@ var conversionListCmd = &cobra.Command{
 	},
 }
 
-// conversionSources is what a ledger row's source can be
-// (ConversionSource in 202-config/Conversion/Ledger), in the server's order.
-var conversionSources = []string{"pixel", "postback", "universal_pixel", "api", "subid_upload", "revenue_upload",
-	"legacy_pixel", "clickbank", "paykickstart", "jvzoo", "shopify", "zaxaa", "app_install", "goal", "legacy_baseline"}
-
 // conversionMatchMethods is how a conversion's click can have been found
 // (MatchMethod in 202-config/Conversion/Ledger), in the server's order.
-var conversionMatchMethods = []string{"click_id", "ad_click_id", "cookie", "visitor_id", "same_ip", "unknown"}
+var conversionMatchMethods = []string{"click_id", "ad_click_id", "cookie", "visitor_id", "visitor_cookie", "same_ip", "unknown"}
 
 var conversionMatchMethodsCmd = &cobra.Command{
 	Use:   "match-methods",
@@ -100,10 +95,12 @@ var conversionMatchMethodsCmd = &cobra.Command{
 	Long: "Counts each campaign's conversions by how the click they credit was found: click_id (the\n" +
 		"postback, pixel, API call or upload named it), ad_click_id (a postback or pixel with no SubID\n" +
 		"sent back an ad click id, such as a gclid, that a click carries), cookie (a tracking cookie\n" +
-		"did), visitor_id (the landing-page script's visitor id), same_ip (nothing named a click: the\n" +
-		"latest click from the visitor's address, a guess) or unknown (recorded before 1.9.79). conversions excludes\n" +
+		"did), visitor_id (the landing-page script's visitor id), visitor_cookie (nothing named a click:\n" +
+		"inferred as the visitor's latest click from the p202vid cookie), same_ip (nothing named one: the\n" +
+		"latest click from the visitor's address, a guess) or unknown (recorded before 1.9.79). Both\n" +
+		"inferred ways stay on the campaign when the pixel names one. conversions excludes\n" +
 		"reversals, counted is how many count toward their click's value, and income is what those\n" +
-		"add up to. The window is the conversion time's; the table ends with every method's totals.\n\n" +
+		"add up to, any that cannot be added, as USD and EUR, listed apart. The window is the conversion time's; the table ends with every method's totals.\n\n" +
 		"  p202 conversion match-methods --period last30\n" +
 		"  p202 conversion list --match-method same_ip --aff-campaign-id 3",
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -131,14 +128,14 @@ var conversionMatchMethodsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		return renderConversionMatchMethods(data)
+		return renderConversionMatchMethods(cmd, data)
 	},
 }
 
 // renderConversionMatchMethods draws the breakdown: one line per campaign
 // and method, then every method's totals. JSON and NDJSON pass the API's
 // answer through, totals included.
-func renderConversionMatchMethods(data []byte) error {
+func renderConversionMatchMethods(cmd *cobra.Command, data []byte) error {
 	if jsonOutput || ndjsonOutput || quietOutput {
 		return render(data)
 	}
@@ -150,16 +147,20 @@ func renderConversionMatchMethods(data []byte) error {
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return fmt.Errorf("reading the match method breakdown: %w", err)
 	}
+	shown := func(of map[string]interface{}, fields ...string) map[string]interface{} {
+		row := map[string]interface{}{}
+		for _, f := range fields {
+			row[f] = of[f]
+		}
+		// A row paid in other currencies alone has income 0.
+		if others := of[summaryOtherCurrenciesField]; hasOtherMoney(others) {
+			row[summaryOtherCurrenciesField] = others
+		}
+		return row
+	}
 	rows := make([]map[string]interface{}, 0, len(resp.Data))
 	for _, r := range resp.Data {
-		rows = append(rows, map[string]interface{}{
-			"campaign_id":   r["campaign_id"],
-			"campaign_name": r["campaign_name"],
-			"match_method":  r["match_method"],
-			"conversions":   r["conversions"],
-			"counted":       r["counted"],
-			"income":        r["income"],
-		})
+		rows = append(rows, shown(r, "campaign_id", "campaign_name", "match_method", "conversions", "counted", "income"))
 	}
 	encoded, err := json.Marshal(map[string]interface{}{"data": rows, "masked": resp.Masked})
 	if err != nil {
@@ -168,17 +169,13 @@ func renderConversionMatchMethods(data []byte) error {
 	if err := render(encoded); err != nil {
 		return err
 	}
+	noteTableMoney(cmd, data, encoded)
 	if csvOutput || len(rows) == 0 {
 		return nil
 	}
 	totals := make([]map[string]interface{}, 0, len(resp.Totals))
 	for _, t := range resp.Totals {
-		totals = append(totals, map[string]interface{}{
-			"match_method": t["match_method"],
-			"conversions":  t["conversions"],
-			"counted":      t["counted"],
-			"income":       t["income"],
-		})
+		totals = append(totals, shown(t, "match_method", "conversions", "counted", "income"))
 	}
 	encoded, err = json.Marshal(map[string]interface{}{"data": totals})
 	if err != nil {
@@ -387,10 +384,10 @@ func init() {
 	conversionListCmd.Flags().StringP("limit", "l", "", "Max results")
 	conversionListCmd.Flags().StringP("offset", "o", "", "Pagination offset")
 	conversionListCmd.Flags().Bool("all", false, "Fetch all rows across pages")
-	conversionListCmd.Flags().String("aff_campaign_id", "", "Filter by campaign ID")
+	conversionListCmd.Flags().String("aff_campaign_id", "", withIDSource("aff_campaign_id", "Filter by campaign ID"))
 	conversionListCmd.Flags().String("time_from", "", timeFromHelp)
 	conversionListCmd.Flags().String("time_to", "", timeToHelp)
-	conversionListCmd.Flags().String("click_id", "", "Only this click's conversions (see also `p202 click conversions <id>`)")
+	conversionListCmd.Flags().String("click_id", "", "Only this click's conversions (from `p202 click list`; see also `p202 click conversions <id>`)")
 	conversionListCmd.Flags().String("source", "", "Only conversions from this source")
 	enumFlag(conversionListCmd, "source", newEnum(conversionSources))
 	conversionListCmd.Flags().String("match_method", "", "Only conversions whose click was found this way (same_ip: a guess from the address)")
@@ -404,7 +401,7 @@ func init() {
 	emptyHint(conversionListCmd, "goal", "Omit --goal to list every goal's conversions, or pass a goal id from `p202 goal list`.")
 	emptyHint(conversionListCmd, "aff_campaign_id", "Omit --aff-campaign-id to list every campaign's conversions, or pass a campaign id from `p202 campaign list`.")
 
-	conversionCreateCmd.Flags().String("click_id", "", "Click ID (required)")
+	conversionCreateCmd.Flags().String("click_id", "", "Click ID (from `p202 click list`) (required)")
 	conversionCreateCmd.Flags().String("click_id_public", "", "Legacy alias for --click-id")
 	conversionCreateCmd.Flags().String("payout", "", "Payout amount")
 	conversionCreateCmd.Flags().String("conversion_payout", "", "Legacy alias for --payout")

@@ -6,7 +6,7 @@ include_once(__DIR__ . '/202-config/connect.php');
 if (isset($_SESSION['toolbar']) && $_SESSION['toolbar'] == 'true') {
 	$redir_url = get_absolute_url().'202-Toolbar/';
 } else {
-	$redir_url = get_absolute_url().'202-login.php?redirect='.urlencode((string) $_SERVER['REQUEST_URI']);
+	$redir_url = get_absolute_url().'202-login.php?redirect='.urlencode(\Prosper202\Click\TrackingBaseUrl::requestTarget($_SERVER, __DIR__));
 }
 
 // Clear auth-related session keys but don't destroy the session entirely.

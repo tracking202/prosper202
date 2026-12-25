@@ -56,8 +56,7 @@ if ($_is_ajax) {
 
 // withWritableSession() is in session-settings.php, required above.
 
-DEFINE('TRACKING202_RSS_URL', 'http://rss.tracking202.com');
-DEFINE('TRACKING202_ADS_URL', 'https://ads.tracking202.com');
+DEFINE('TRACKING202_ADS_URL', 'https://ads.prosper202.com');
 
 // The portal: product analytics (POST <MESSAGING_API_URL>/track, contract in
 // 202-config/Messaging/CENTRAL-API.md) and the chat pass the chat box takes to
@@ -66,16 +65,21 @@ DEFINE('TRACKING202_ADS_URL', 'https://ads.tracking202.com');
 // local stub without editing tracked config, e.g.
 // CHAT_PASS_URL=http://127.0.0.1:8787/api/v3/chat/pass (http only on loopback).
 if (!defined('MESSAGING_API_URL')) {
-    DEFINE('MESSAGING_API_URL', getenv('MESSAGING_API_URL') ?: 'https://my.tracking202.com/api/v3/messaging');
+    DEFINE('MESSAGING_API_URL', getenv('MESSAGING_API_URL') ?: 'https://my.prosper202.com/api/v3/messaging');
 }
 if (!defined('CHAT_PASS_URL')) {
-    DEFINE('CHAT_PASS_URL', getenv('CHAT_PASS_URL') ?: 'https://my.tracking202.com/api/v3/chat/pass');
+    DEFINE('CHAT_PASS_URL', getenv('CHAT_PASS_URL') ?: 'https://my.prosper202.com/api/v3/chat/pass');
 }
 // The shared benchmarks service (Prosper202\Benchmarks\BenchmarksClient), with
 // the same environment override, e.g.
 // BENCHMARKS_API_URL=http://127.0.0.1:8788/api/v3/benchmarks (http only on loopback).
 if (!defined('BENCHMARKS_API_URL')) {
-    DEFINE('BENCHMARKS_API_URL', getenv('BENCHMARKS_API_URL') ?: 'https://my.tracking202.com/api/v3/benchmarks');
+    DEFINE('BENCHMARKS_API_URL', getenv('BENCHMARKS_API_URL') ?: 'https://my.prosper202.com/api/v3/benchmarks');
+}
+// Where the hosting survey is sent after an administrator says yes
+// (Prosper202\HostSurvey\HostSurveyClient), with the same environment override.
+if (!defined('HOST_SURVEY_API_URL')) {
+    DEFINE('HOST_SURVEY_API_URL', getenv('HOST_SURVEY_API_URL') ?: 'https://my.prosper202.com/api/v3/host-survey');
 }
 if (!defined('MESSAGING_SYNC_THROTTLE')) {
     DEFINE('MESSAGING_SYNC_THROTTLE', (int) (getenv('MESSAGING_SYNC_THROTTLE') ?: 20)); // seconds between per-user analytics deliveries
@@ -155,7 +159,7 @@ if (function_exists('mysqli_report')) {
 $install_path = substr(ROOT_PATH, strlen((string) $_SERVER['DOCUMENT_ROOT']));
 
 $re = '/\b(api|tracking202|202-\w+).*/';
-$str = (string)($_SERVER['REQUEST_URI'] ?? '');
+$str = \Prosper202\Click\TrackingBaseUrl::pathInInstall($_SERVER, ROOT_PATH);
 preg_match_all($re, $str, $matches, PREG_SET_ORDER, 0);
 
 // Fix for PHP 8 - Check if $matches array exists and has expected structure before accessing it
@@ -173,6 +177,34 @@ foreach ($navigation as $key => $row) {
     if (!empty($split_chars)) {
         $navigation[$key] = $split_chars[0][0];
     }
+}
+
+// The pages' and workers' writes are kept in the audit log, by the connection
+// itself (Prosper202\Audit\AuditTrail, below). The public pixels and payment
+// notifications under tracking202/static are not: the inbound log and the
+// conversion ledger keep what they record. Decided by the file the server
+// runs, never by the URL, whose spelling is the visitor's.
+$p202Script = (string) realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
+$p202Script = str_starts_with($p202Script, (string) realpath(ROOT_PATH) . '/')
+    ? substr($p202Script, strlen((string) realpath(ROOT_PATH)) + 1)
+    : basename($p202Script);
+$p202Audited = preg_match('~\Atracking202/(?:static|redirect)/~', $p202Script) !== 1;
+if ($p202Audited && !defined('P202_DB_CLASS') && is_file(ROOT_PATH . 'vendor/autoload.php')) {
+    require_once ROOT_PATH . 'vendor/autoload.php';
+    define('P202_DB_CLASS', \Prosper202\Audit\AuditedMysqli::class);
+}
+
+require_once __DIR__ . '/Install/HostPause.php';
+if (
+    PHP_SAPI !== 'cli' && PHP_SAPI !== 'phpdbg'
+    && \Prosper202\Install\HostPause::isOn(ROOT_PATH)
+    && !\Prosper202\Install\HostPause::spares($p202Script)
+) {
+    p202_cli_fail(\Prosper202\Install\HostPause::MESSAGE);
+    http_response_code(503);
+    header('Cache-Control: no-store');
+    die('<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="robots" content="noindex">'
+        . '<title>Paused</title><h1>Paused</h1><p>' . \Prosper202\Install\HostPause::MESSAGE . '</p></html>');
 }
 
 if (file_exists(ROOT_PATH  . '202-config.php')) {
@@ -339,6 +371,9 @@ try {
         $error = $db ? $db->connect_error : 'DB object is null';
         throw new Exception("MySQL Connection Error ({$errno}): {$error}");
     }
+    if ($p202Audited) {
+        $db = \Prosper202\Audit\AuditTrail::watchPage($database, $p202Script);
+    }
     // The read connection is not asked for here: the config opens it when
     // something reads through it (the Spy view), so a page that does not
     // holds one connection.
@@ -358,7 +393,7 @@ try {
 				<li>Are you sure that the database server is running?</li>
 			</ul>
 			</small> 
-			<p><small>If you're unsure what these terms mean you should probably contact your host. If you still need help you can always visit the <a href='http://support.tracking202.com'>Prosper202 Support Center</a>.</small></p>
+			<p><small>If you're unsure what these terms mean you should probably contact your host. If you still need help you can always visit the <a href='https://support.prosper202.com'>Prosper202 Support Center</a>.</small></p>
 		");
 }
 
@@ -433,9 +468,13 @@ if ($skip_upgrade == false) {
         // and reading a segment it does not have printed a warning ahead of
         // the reason below.
         if ((upgrade_needed() == true) and ((($navigation[1] ?? '') != '202-config') and (($navigation[2] ?? '') != 'upgrade.php'))) {
-            p202_cli_fail('the database needs an upgrade: its schema is version ' . PROSPER202::prosper202_version()
-                . ' and this code is version ' . PROSPER202::php_version()
-                . '. Nothing was run. Open 202-config/upgrade.php on the site (signed in) to upgrade it; cron jobs run again once it has.');
+            $stored_version = (string) PROSPER202::prosper202_version();
+            $code_version = (string) PROSPER202::php_version();
+            p202_cli_fail(($stored_version === $code_version
+                ? \Prosper202\Database\SchemaVersion::unfinished($code_version)
+                : 'the database needs an upgrade: its schema is version ' . $stored_version
+                    . ' and this code is version ' . $code_version . '.')
+                . ' Nothing was run. Open 202-config/upgrade.php on the site (signed in) to upgrade it; cron jobs run again once it has.');
             header('location: ' . get_absolute_url() . '202-config/upgrade.php');
             die();
         }

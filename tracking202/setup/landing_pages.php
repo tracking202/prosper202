@@ -172,6 +172,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	);
 	// The page's split test, refused here too, and saved with the page.
 	$splitTest = \Prosper202\Setup\LandingPageSplitTest::fromForm($_POST, $error);
+	// What the page asks and says to visitors from an AI ad, the same way.
+	$aiStep = \Prosper202\Setup\LandingPageAiStep::fromForm($_POST, $error, $splitTest['status'] === 1);
 
 	$savedId = 0;
 	$saveCampaignId = 0;
@@ -206,9 +208,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$saveTypes,
 				$saveValues,
 				$saveType,
-				$splitTest
+				$splitTest,
+				$aiStep
 			): array {
 				$splitStore = new \Prosper202\Setup\LandingPageSplitTest($saveConn);
+				$aiStepStore = new \Prosper202\Setup\LandingPageAiStep($saveConn);
 				if ($editing) {
 					if ($saveType === 0) {
 						$refusal = \Prosper202\Setup\AdvancedPageMadeSimple::setupPageRefusal(
@@ -219,10 +223,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 							return [0, $refusal];
 						}
 					}
-					$stmt = $saveConn->prepareWrite('UPDATE `202_landing_pages` SET ' . $saveSet . ' WHERE `landing_page_id` = ? AND `user_id` = ?');
-					$saveConn->bind($stmt, $saveTypes . 'ii', [...$saveValues, (int) $postedPageId, $saveUserId]);
-					$saveConn->executeUpdate($stmt);
+					\Prosper202\Rotator\RuleSplitTime::withAddressWrite($saveConn, $saveUserId, \Prosper202\Rotator\RuleSplitTime::PAGE, [(int) $postedPageId],
+						static function () use ($saveConn, $saveSet, $saveTypes, $saveValues, $postedPageId, $saveUserId): void {
+							$stmt = $saveConn->prepareWrite('UPDATE `202_landing_pages` SET ' . $saveSet . ' WHERE `landing_page_id` = ? AND `user_id` = ?');
+							$saveConn->bind($stmt, $saveTypes . 'ii', [...$saveValues, (int) $postedPageId, $saveUserId]);
+							$saveConn->executeUpdate($stmt);
+						});
 					$splitStore->save($saveUserId, (int) $postedPageId, $splitTest);
+					$aiStepStore->save($saveUserId, (int) $postedPageId, $aiStep);
 
 					return [(int) $postedPageId, null];
 				}
@@ -234,6 +242,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$saveConn->bind($public, 'iii', [(int) (random_int(1, 9) . $newId . random_int(1, 9)), $newId, $saveUserId]);
 				$saveConn->executeUpdate($public);
 				$splitStore->save($saveUserId, $newId, $splitTest);
+				$aiStepStore->save($saveUserId, $newId, $aiStep);
 
 				return [$newId, null];
 			};
@@ -412,6 +421,7 @@ if ($delete_success == true) {
 }
 
 require_once __DIR__ . '/_includes/setup_ui.php';
+require_once __DIR__ . '/_includes/split_test_ui.php';
 
 $base = get_absolute_url();
 $self = $base . 'tracking202/setup/landing_pages.php';
@@ -475,6 +485,27 @@ if ($posted) {
 		$splitText = \Prosper202\Setup\LandingPageSplitTest::formText($splitLoaded['variants']);
 	}
 }
+// The step for AI ad visitors: as posted (its lines as typed), or the edited or copied page's.
+$aiStepForm = \Prosper202\Setup\LandingPageAiStep::formValues(\Prosper202\Setup\LandingPageAiStep::defaults());
+if ($posted) {
+	foreach ($aiStepForm as $aiStepField => $aiStepDefault) {
+		$aiStepForm[$aiStepField] = is_string($_POST[$aiStepField] ?? null) ? $_POST[$aiStepField] : $aiStepDefault;
+	}
+} elseif ($row !== []) {
+	try {
+		$aiStepLoaded = (new \Prosper202\Setup\LandingPageAiStep(new \Prosper202\Database\Connection($db)))
+			->load((int) $_SESSION['user_id'], (int) ($row['landing_page_id'] ?? 0));
+		if ($aiStepLoaded !== null) {
+			$aiStepForm = \Prosper202\Setup\LandingPageAiStep::formValues($aiStepLoaded);
+		}
+	} catch (\Throwable $aiStepLoadError) {
+		error_log('landing_pages.php: the AI ad step of landing page ' . (int) ($row['landing_page_id'] ?? 0)
+			. ' could not be read: ' . $aiStepLoadError->getMessage());
+		$error['ai_step_load'] = 'This page\'s questions and wording for AI ad visitors could not be read, so their fields below show none. Saving the page replaces them with what they hold.';
+	}
+}
+$aiStepFields = array_keys($aiStepForm);
+$aiStepOpen = $aiStepForm['ai_step_status'] === '1' || isset($error['ai_step_load']) || array_intersect_key($error, $aiStepForm) !== [];
 // What the edited page's split test has found so far, from its real clicks
 // (GET /landing-pages/{id}/split-test's answer). Counts show as '?' to a
 // role without campaign data, as the reports show them.
@@ -587,6 +618,7 @@ template_top('Landing Page Setup'); ?>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Landing Pages</h1>
 		<p class="p202-page-header__desc">The pages you send clicks to before an offer: a simple page promotes one campaign, an advanced page several.</p>
+		<?php if (($edgeDelay = p202_edge_delay($db)) !== '') { ?><p class="p202-page-header__desc"><?php echo p202_setup_e($edgeDelay); ?></p><?php } ?>
 	</div>
 </div>
 
@@ -596,11 +628,12 @@ echo p202_setup_query_flashes([
 	'saved' => 'Landing page saved.',
 	'deleted' => 'Landing page removed. Clicks already tracked keep their history.',
 ], $_GET);
+echo p202_split_winner_flash();
 if (isset($_GET['https']) && (string) $_GET['https'] === '1') {
 	echo p202_flash('info', 'The URL was typed without http:// or https://, so it was saved with https://. If the page is served over plain http, edit it and write http://.');
 }
 if ($error) {
-	echo p202_setup_error_flashes($error, ['landing_page_type', 'aff_campaign_id', 'landing_page_nickname', 'landing_page_url', 'leave_behind_page_url', 'fbpa_content_name', 'fbpa_content_type', 'fbpa_outbound_clicks', 'split_status', 'split_overwrite_c4', 'split_variants']);
+	echo p202_setup_error_flashes($error, ['landing_page_type', 'aff_campaign_id', 'landing_page_nickname', 'landing_page_url', 'leave_behind_page_url', 'fbpa_content_name', 'fbpa_content_type', 'fbpa_outbound_clicks', 'split_status', 'split_overwrite_c4', 'split_variants', ...$aiStepFields]);
 }
 ?>
 
@@ -668,7 +701,7 @@ if ($error) {
 							<input type="hidden" name="fbpa_dynamic_epv" value="0"<?php echo $form['landing_page_type'] === '1' ? ' disabled' : ''; ?>>
 							<div class="form-check form-switch mb-3">
 								<input class="form-check-input" type="checkbox" role="switch" id="fbpa_dynamic_epv" name="fbpa_dynamic_epv" value="1"<?php echo $fbpaForm['dynamic_epv'] === 1 ? ' checked' : ''; ?><?php echo $form['landing_page_type'] === '1' ? ' disabled' : ''; ?>>
-								<label class="form-check-label" for="fbpa_dynamic_epv">Dynamic EPV: give outbound clicks the traffic source's earnings per click over the last 7 days as their value</label>
+								<label class="form-check-label" for="fbpa_dynamic_epv">Dynamic EPV: give outbound clicks the traffic source's earnings per click over the last 7 days as their value</label> <div class="form-text">Worked out by the cron job each hour. Clicks go out without a value until it has run, or when some of the earnings are in another currency.</div>
 							</div>
 							<label class="form-label" for="fbpa_content_name">Content name</label>
 							<input type="text" class="form-control mb-3<?php echo p202_setup_invalid($error, 'fbpa_content_name'); ?>" id="fbpa_content_name" name="fbpa_content_name" value="<?php echo p202_setup_e($fbpaForm['content_name']); ?>" maxlength="<?php echo \Prosper202\Setup\FacebookPixelAssistantSettings::CONTENT_NAME_MAX; ?>"<?php echo $form['landing_page_type'] === '1' ? ' disabled' : ''; ?>>
@@ -734,20 +767,17 @@ if ($error) {
 								$splitPct = static fn (?float $x, int $p = 1): string => $x === null ? '–' : number_format($x * 100, $p) . '%';
 							?>
 								<h3 class="h6 mt-4 mb-2" id="split-results">Results so far</h3>
-								<?php if ($splitAnalysis !== null) { ?>
-									<p class="mb-2"><?php echo p202_setup_e($splitAnalysis['verdict']['summary']); ?></p>
-								<?php } else { ?>
-									<p class="mb-2"><?php echo p202_setup_e(implode(' ', $splitResults['problems'])); ?></p>
-								<?php } ?>
+								<?php echo p202_split_lines($splitResults), p202_split_winner_button($splitResults, 'split-winner-form'); ?>
 								<div class="p202-table-wrap">
 									<table class="table p202-table" aria-describedby="split-results">
-										<thead><tr><th>Variant</th><th class="num">Weight</th><th class="num">Visitors</th><th class="num">Conversions</th><th class="num">Conv. rate</th><th class="num">Chance best</th><th class="num">Expected loss</th></tr></thead>
+										<thead><tr><th>Variant</th><th class="num">Profit per visitor</th><th class="num">Weight</th><th class="num">Visitors</th><th class="num">Conversions</th><th class="num">Conv. rate</th><th class="num">Chance best</th><th class="num">Expected loss</th></tr></thead>
 										<tbody>
 											<?php foreach ($splitResults['versions'] as $splitVersion) {
 												$splitRow = $splitRows[$splitVersion['name']] ?? null;
 											?>
 												<tr>
 													<td><?php echo p202_setup_e($splitVersion['name']); ?></td>
+													<td class="num"><?php echo p202_split_profit($splitVersion, $splitResults['profit']['currency']); ?></td>
 													<td class="num"><?php echo (int) $splitVersion['weight']; ?></td>
 													<td class="num"><?php echo $splitCount($splitVersion['visitors']); ?></td>
 													<td class="num"><?php echo $splitCount($splitVersion['conversions']); ?></td>
@@ -759,7 +789,7 @@ if ($error) {
 										</tbody>
 									</table>
 								</div>
-								<div class="form-text">From this page's real clicks<?php echo $splitResults['counted_from'] !== null ? ' since its variants or weights were last set, ' . p202_setup_e(date('M j, Y', $splitResults['counted_from'])) : ', all time'; ?><?php echo $splitResults['first_click_at'] !== null ? ' (first click ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted and kept a sale: a sale refunded in full does not count.<?php echo $splitHeld ? ' Chances show once the test has run a week and has the conversions to call it.' : ''; ?> Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
+								<div class="form-text">From this page's real clicks<?php echo $splitResults['counted_from'] !== null ? ' since its variants or weights were last set, ' . p202_setup_e(date('M j, Y', $splitResults['counted_from'])) : ', all time'; ?><?php echo $splitResults['first_click_at'] !== null ? ' (first click ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted and kept a sale: a sale refunded in full does not count. Profit is what the clicks earned less what they cost, as your reports show both.<?php echo $splitHeld ? ' Chances show once the test has run a week and has the conversions to call it.' : ''; ?> Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
 							<?php } ?>
 							<?php if ($priceResultsError) { ?>
 								<p class="form-text mt-3 mb-0">This test's prices could not be compared just now.</p>
@@ -805,11 +835,61 @@ if ($error) {
 								<?php if ($priceAnalysis['few_sales'] !== []) { ?>
 									<p class="form-text mb-1">Under <?php echo (int) \Prosper202\Stats\PriceTestAnalysis::FEW_SALES; ?> buyers so far: <?php echo p202_setup_e(implode(', ', $priceAnalysis['few_sales'])); ?>. A price with few buyers can read very differently after its next few sales.</p>
 								<?php } ?>
-								<?php if ($splitFigures && $priceResults['other_currencies'] !== []) { ?>
+								<?php if ($splitFigures && \Prosper202\DataEngine\ClickCurrencies::hasMoney($priceResults['other_currencies'])) { ?>
 									<p class="form-text mb-1"><?php echo p202_setup_e(\Prosper202\Conversion\Ledger\RevenueCurrencies::sentence(array_map(static fn (array $o): array => ['amount' => (string) $o['amount']] + $o, $priceResults['other_currencies']), $priceResults['currency'])); ?></p>
 								<?php } ?>
 								<div class="form-text">A variant's price is what its buyers paid on average. Per visitor is what a visitor is worth at that price once refunds come off. Expected loss is what you would give up per visitor, on average, by keeping a price that is not the best.<?php echo $priceHeld ? ' Chances show once the test has run a week and its prices have ' . (int) \Prosper202\Stats\SplitTestAnalysis::MIN_CONVERSIONS . ' buyers each between them.' : ''; ?> To state the prices, take off a cost per sale or judge it by country, use <code>p202 landing-page price-test</code>.<?php echo !$splitFigures && $priceAnalysis['verdict']['pick'] === null ? ' What each price earns per visitor shows here once the test has the buyers to call it.' : ''; ?></div>
 							<?php } ?>
+						</div>
+					</details>
+
+					<details class="p202-disclosure mb-3"<?php echo $aiStepOpen ? ' open' : ''; ?>>
+						<summary>ChatGPT and AI ad visitors <span class="p202-disclosure__hint">a short question, and wording that matches the ad</span></summary>
+						<div class="p202-disclosure__body">
+							<div class="form-text mb-2">Shown only to visitors from a ChatGPT Ads tracker, or from a link that names an AI assistant as a paid source. Everyone else sees your page as it is. OpenAI reports no search terms, so ask what you would have learned from them.</div>
+							<input type="hidden" name="ai_step_status" value="0">
+							<div class="form-check form-switch mb-3">
+								<input class="form-check-input<?php echo p202_setup_invalid($error, 'ai_step_status'); ?>" type="checkbox" role="switch" id="ai_step_status" name="ai_step_status" value="1"<?php echo $aiStepForm['ai_step_status'] === '1' ? ' checked' : ''; ?>>
+								<label class="form-check-label" for="ai_step_status">Show these to AI ad visitors on this page</label>
+							</div>
+							<?php echo p202_setup_feedback($error, 'ai_step_status'); ?>
+							<?php
+							// The first question, then the others closed until one is written.
+							for ($aiStepN = 1; $aiStepN <= \Prosper202\Setup\LandingPageAiStep::MAX_QUESTIONS; $aiStepN++) {
+								$aiStepAsk = 'ai_step_question_' . $aiStepN;
+								$aiStepAnswers = 'ai_step_answers_' . $aiStepN;
+								$aiStepVariable = 'ai_step_variable_' . $aiStepN;
+								if ($aiStepN > 1) {
+									$aiStepShown = $aiStepForm[$aiStepAsk] . $aiStepForm[$aiStepAnswers] !== '' || isset($error[$aiStepAsk]) || isset($error[$aiStepAnswers]) || isset($error[$aiStepVariable]); ?>
+								<details class="p202-disclosure mb-3"<?php echo $aiStepShown ? ' open' : ''; ?>>
+									<summary>Question <?php echo $aiStepN; ?> <span class="p202-disclosure__hint">optional</span></summary>
+									<div class="p202-disclosure__body">
+								<?php } ?>
+							<label class="form-label" for="<?php echo $aiStepAsk; ?>">Question</label>
+							<input type="text" class="form-control<?php echo p202_setup_invalid($error, $aiStepAsk); ?>" id="<?php echo $aiStepAsk; ?>" name="<?php echo $aiStepAsk; ?>" value="<?php echo p202_setup_e($aiStepForm[$aiStepAsk]); ?>" maxlength="<?php echo \Prosper202\Setup\LandingPageAiStep::QUESTION_MAX; ?>"<?php echo $aiStepN === 1 ? ' placeholder="What are you looking for today?"' : ''; ?>>
+							<?php echo p202_setup_feedback($error, $aiStepAsk); ?>
+							<label class="form-label mt-3" for="<?php echo $aiStepAnswers; ?>">Answers</label>
+							<textarea class="form-control<?php echo p202_setup_invalid($error, $aiStepAnswers); ?>" id="<?php echo $aiStepAnswers; ?>" name="<?php echo $aiStepAnswers; ?>" rows="3"<?php echo $aiStepN === 1 ? ' placeholder="Compare prices&#10;Find a gift"' : ''; ?>><?php echo p202_setup_e($aiStepForm[$aiStepAnswers]); ?></textarea>
+							<?php echo p202_setup_feedback($error, $aiStepAnswers); ?>
+							<div class="form-text">One a line, 2 to <?php echo \Prosper202\Setup\LandingPageAiStep::MAX_ANSWERS; ?>, each at most <?php echo \Prosper202\Setup\LandingPageAiStep::ANSWER_MAX; ?> characters.</div>
+							<label class="form-label mt-3" for="<?php echo $aiStepVariable; ?>">Record the answer in</label>
+							<select class="form-select mb-3<?php echo p202_setup_invalid($error, $aiStepVariable); ?>" id="<?php echo $aiStepVariable; ?>" name="<?php echo $aiStepVariable; ?>">
+								<?php echo p202_setup_options(\Prosper202\Setup\LandingPageAiStep::VARIABLES, $aiStepForm[$aiStepVariable]); ?>
+							</select>
+							<?php echo p202_setup_feedback($error, $aiStepVariable); ?>
+								<?php if ($aiStepN > 1) { ?>
+									</div>
+								</details>
+								<?php }
+							} ?>
+							<div class="form-text mb-3">Any report grouped by that variable shows the answers. A visit that already has a value there is not asked.</div>
+							<label class="form-label" for="ai_step_thanks">After the last answer</label>
+							<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'ai_step_thanks'); ?>" id="ai_step_thanks" name="ai_step_thanks" value="<?php echo p202_setup_e($aiStepForm['ai_step_thanks']); ?>" maxlength="<?php echo \Prosper202\Setup\LandingPageAiStep::QUESTION_MAX; ?>">
+							<?php echo p202_setup_feedback($error, 'ai_step_thanks'); ?>
+							<label class="form-label mt-3" for="ai_step_themes">Wording by ad theme</label>
+							<textarea class="form-control<?php echo p202_setup_invalid($error, 'ai_step_themes'); ?>" id="ai_step_themes" name="ai_step_themes" rows="4" placeholder="gifts: Gifts that arrive by Friday&#10;gifts.button: See the gifts"><?php echo p202_setup_e($aiStepForm['ai_step_themes']); ?></textarea>
+							<?php echo p202_setup_feedback($error, 'ai_step_themes'); ?>
+							<div class="form-text">One a line: the theme the ad's link names in <code><?php echo \Prosper202\Setup\LandingPageAiStep::THEME_PARAM; ?>=</code>, a colon, and the wording for the element your page marks <code>data-p202-theme-text</code>. For a second element, mark it <code>data-p202-theme-text="button"</code> and write <code>gifts.button:</code>. A theme not listed leaves the page's own wording.</div>
 						</div>
 					</details>
 
@@ -832,6 +912,9 @@ if ($error) {
 						<button type="submit" class="btn btn-primary" id="addedLp"><?php echo $editing ? 'Save changes' : 'Add landing page'; ?></button>
 					</div>
 				</form>
+				<?php if ($splitResults !== null) {
+					echo p202_split_winner_form($splitResults, 'split-winner-form', $base . 'tracking202/setup/split_test_winner.php', $token, ['landing_page_id' => $editId]);
+				} ?>
 			</div>
 		</section>
 	</div>

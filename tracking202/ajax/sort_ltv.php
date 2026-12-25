@@ -33,7 +33,6 @@ $allowedDimensions = [
 $segments = ['' => 'All customers', 'repeat' => 'Repeat buyers', 'subscribers' => 'Active subscribers', 'at_risk' => 'At risk (past-due subs)'];
 
 require_once __DIR__ . '/ltv_ui.php';
-$money = p202_ltv_money(...);
 $esc = p202_ltv_esc(...);
 
 // A page, grouping or segment the report does not have is said, and shown as
@@ -59,18 +58,20 @@ try {
     $ltv = new \Prosper202\Ltv\MysqlLtvRepository($conn);
     $query = new \Prosper202\Ltv\LtvQuery($userId, $timeFrom, $timeTo);
 
-    $summary = $ltv->summary($query);
-    $mrr = $ltv->mrr($userId);
-    if ($by === 'abm') {
+    // One moment for the page: its tables are all labelled in the summary's currency.
+    [$summary, $mrr, $breakdown, $customers, $cohorts] = $conn->atOneMoment(static fn (): array => [
+        $ltv->summary($query),
+        $ltv->mrr($userId),
         // ABM: engagement-based account rollup over the last 90 days.
-        $breakdown = (new \Prosper202\Ltv\MysqlEngagementRepository($conn))->abmBreakdown($userId, 90, 25, 0);
-    } else {
-        $breakdown = $ltv->breakdown($query, $by, 25, 0);
-    }
-    $customers = $ltv->customers($query, 'total_revenue', 'DESC', $limit, $offset, $search, $segment !== '' ? $segment : null);
-    // The account's calendar months: AUTH::set_timezone() put the account's zone
-    // in force for this request, as grab_timeframe() reads it.
-    $cohorts = $ltv->cohorts($userId, 6, null, date_default_timezone_get());
+        $by === 'abm'
+            ? (new \Prosper202\Ltv\MysqlEngagementRepository($conn))->abmBreakdown($userId, 90, 25, 0)
+            : $ltv->breakdown($query, $by, 25, 0),
+        $ltv->customers($query, 'total_revenue', 'DESC', $limit, $offset, $search, $segment !== '' ? $segment : null),
+        // The account's calendar months: AUTH::set_timezone() put the account's zone
+        // in force for this request, as grab_timeframe() reads it.
+        $ltv->cohorts($userId, 6, null, date_default_timezone_get()),
+    ]);
+    $spendLedger = $ltv->spendLedger(date_default_timezone_get());
     // Reuse the aggregates computed above — predict($query) would re-run
     // the same summary and MRR queries in the hottest LTV render.
     $predict = $ltv->predictFromComputed($summary, $mrr);
@@ -84,6 +85,8 @@ try {
 }
 
 $totalCustomers = (int) ($summary['customers'] ?? 0);
+$currency = (string) $summary['currency'];
+$inTwoCurrencies = array_column([$summary, ...$breakdown, ...$cohorts, ...$customers['rows']], 'other_currencies') !== [];
 ?>
 
 <?php echo p202_ltv_ui_styles(); ?>
@@ -104,22 +107,28 @@ $totalCustomers = (int) ($summary['customers'] ?? 0);
     ); ?>
 <?php } ?>
 
+<?php if ($inTwoCurrencies) { ?>
+    <?php echo p202_ltv_flash('info', 'Part of this revenue was recorded in other currencies. Nothing converts it to '
+        . $esc($currency) . ', so each currency is on its own line, and averages, LTV:CAC and predictions that would need both show a dash.'); ?>
+<?php } ?>
+
 <!-- Summary KPIs -->
 <div class="p202-tiles" id="ltv-summary">
     <?php echo p202_ltv_stat('Customers', number_format($totalCustomers),
         number_format((int) ($summary['purchasing_customers'] ?? 0)) . ' purchasing'); ?>
-    <?php echo p202_ltv_stat('Revenue', '$' . $money($summary['total_revenue'] ?? 0),
-        '$' . $money($summary['refunded_amount'] ?? 0) . ' refunded'); ?>
+    <?php echo p202_ltv_stat('Revenue', p202_ltv_amount($summary['total_revenue'] ?? 0, $currency),
+        p202_ltv_amount($summary['refunded_amount'] ?? 0, $currency) . ' refunded', '',
+        p202_ltv_others($summary, 'total_revenue') . p202_ltv_others($summary, 'refunded_amount', ' refunded')); ?>
     <?php echo p202_ltv_stat('Orders', number_format((int) ($summary['total_orders'] ?? 0))); ?>
-    <?php echo p202_ltv_stat('Avg LTV', '$' . $money($summary['avg_ltv'] ?? 0)); ?>
-    <?php echo p202_ltv_stat('AOV', '$' . $money($summary['aov'] ?? 0)); ?>
+    <?php echo p202_ltv_stat('Avg LTV', p202_ltv_amount($summary['avg_ltv'], $currency)); ?>
+    <?php echo p202_ltv_stat('AOV', p202_ltv_amount($summary['aov'], $currency)); ?>
     <?php echo p202_ltv_stat('Repeat Rate', number_format(((float) ($summary['repeat_rate'] ?? 0)) * 100, 1) . '%'); ?>
     <?php // MRR + active subs are cohort-scoped (from $summary) so a filtered
           // acquisition range never shows the whole account's recurring
           // revenue; churn stays account-level (it is a trailing-window rate,
           // not a cohort statistic). ?>
-    <?php echo p202_ltv_stat('MRR', '$' . $money($summary['mrr'] ?? 0),
-        number_format((int) ($summary['active_subscriptions'] ?? 0)) . ' active subs'); ?>
+    <?php echo p202_ltv_stat('MRR', p202_ltv_amount($summary['mrr'] ?? 0, $currency),
+        number_format((int) ($summary['active_subscriptions'] ?? 0)) . ' active subs', '', p202_ltv_others($summary, 'mrr')); ?>
     <?php echo p202_ltv_stat('Monthly Churn', number_format(((float) ($mrr['monthly_churn_rate'] ?? 0)) * 100, 2) . '%'); ?>
 </div>
 
@@ -127,9 +136,9 @@ $totalCustomers = (int) ($summary['customers'] ?? 0);
 <?php echo p202_ltv_card_open('Predicted LTV', 'deterministic projection from this range\'s realized data'); ?>
     <div class="p202-panel__body">
         <div class="p202-tiles" style="margin-bottom: 8px;">
-            <?php echo p202_ltv_stat('Predicted LTV / Customer', '$' . $money($predict['predicted_ltv_per_customer'] ?? 0)); ?>
-            <?php echo p202_ltv_stat('Subscriber Pool Value', '$' . $money($predict['predicted_subscriber_pool_value'] ?? 0)); ?>
-            <?php echo p202_ltv_stat('AOV Input', '$' . $money($predict['inputs']['aov'] ?? 0)); ?>
+            <?php echo p202_ltv_stat('Predicted LTV / Customer', p202_ltv_amount($predict['predicted_ltv_per_customer'], $currency)); ?>
+            <?php echo p202_ltv_stat('Subscriber Pool Value', p202_ltv_amount($predict['predicted_subscriber_pool_value'], $currency)); ?>
+            <?php echo p202_ltv_stat('AOV Input', p202_ltv_amount($predict['inputs']['aov'], $currency)); ?>
             <?php echo p202_ltv_stat('Repeat Rate Input', number_format(((float) ($predict['inputs']['repeat_rate'] ?? 0)) * 100, 1) . '%'); ?>
             <?php echo p202_ltv_stat('Monthly Churn Input', number_format(((float) ($predict['inputs']['monthly_churn_rate'] ?? 0)) * 100, 2) . '%'); ?>
         </div>
@@ -141,6 +150,7 @@ $totalCustomers = (int) ($summary['customers'] ?? 0);
 <?php echo p202_ltv_card_close(); ?>
 
 <!-- LTV by acquisition dimension / product / company -->
+<?php echo p202_spend_ledger_note($spendLedger); ?>
 <?php echo p202_ltv_card_open('LTV by', '', '<a href="' . $esc(p202_report_view_url(get_absolute_url() . 'tracking202/analyze/ltv_download.php', $reportView)) . '" target="_blank">'
     . '<i class="bi bi-download"></i> Export customers</a>'); ?>
     <div class="p202-toolbar p202-panel__filter" style="padding-top: 4px;">
@@ -205,30 +215,30 @@ $totalCustomers = (int) ($summary['customers'] ?? 0);
                             <td class="num"><?php echo ((float) ($row['avg_scroll_depth'] ?? 0)) > 0 ? number_format((float) $row['avg_scroll_depth']) . '%' : '—'; ?></td>
                             <td><?php echo $esc($row['top_campaign_name'] ?? '') ?: '—'; ?></td>
                             <td><?php echo $esc($row['top_event_name'] ?? '') ?: '—'; ?></td>
-                            <td class="num">$<?php echo $money($row['total_revenue'] ?? 0); ?></td>
-                            <td class="num">$<?php echo $money($row['mrr'] ?? 0); ?></td>
+                            <?php echo p202_ltv_sum_cell($row, 'total_revenue'); ?>
+                            <?php echo p202_ltv_sum_cell($row, 'mrr'); ?>
                             <td data-sort="<?php echo (int) ($row['last_activity'] ?? 0); ?>"><?php echo ((int) ($row['last_activity'] ?? 0)) > 0 ? date('M j, Y', (int) $row['last_activity']) : '—'; ?></td>
                         <?php } elseif ($by === 'product') { ?>
                             <td><?php echo $esc($row['name'] ?? ('#' . ($row['id'] ?? ''))); ?></td>
                             <td class="num"><?php echo number_format((int) ($row['customers'] ?? 0)); ?></td>
                             <td class="num"><?php echo number_format((int) ($row['orders'] ?? 0)); ?></td>
                             <td class="num"><?php echo number_format((float) ($row['units'] ?? 0), 1); ?></td>
-                            <td class="num">$<?php echo $money($row['total_revenue'] ?? 0); ?></td>
-                            <td class="num">$<?php echo $money($row['avg_revenue_per_customer'] ?? 0); ?></td>
+                            <?php echo p202_ltv_sum_cell($row, 'total_revenue'); ?>
+                            <td class="num"><?php echo $esc(p202_ltv_amount($row['avg_revenue_per_customer'], $currency)); ?></td>
                         <?php } else { ?>
                             <td><?php echo $esc($row['name'] ?? ('#' . ($row['id'] ?? ''))); ?></td>
                             <td class="num"><?php echo number_format((int) ($row['customers'] ?? 0)); ?></td>
                             <td class="num"><?php echo number_format((int) ($row['total_orders'] ?? 0)); ?></td>
-                            <td class="num">$<?php echo $money($row['total_revenue'] ?? 0); ?></td>
-                            <td class="num">$<?php echo $money($row['avg_ltv'] ?? 0); ?></td>
-                            <td class="num">$<?php echo $money($row['aov'] ?? 0); ?></td>
+                            <?php echo p202_ltv_sum_cell($row, 'total_revenue'); ?>
+                            <td class="num"><?php echo $esc(p202_ltv_amount($row['avg_ltv'], $currency)); ?></td>
+                            <td class="num"><?php echo $esc(p202_ltv_amount($row['aov'], $currency)); ?></td>
                             <td class="num"><?php echo number_format(((float) ($row['repeat_rate'] ?? 0)) * 100, 1); ?>%</td>
-                            <td class="num">$<?php echo $money($row['mrr'] ?? 0); ?></td>
-                            <td class="num">$<?php echo $money($row['spend'] ?? 0); ?></td>
-                            <td class="num"><?php echo ((float) ($row['spend'] ?? 0)) > 0 ? '$' . $money($row['cac'] ?? 0) : '—'; ?></td>
-                            <?php $ltvCac = (float) ($row['ltv_cac'] ?? 0); ?>
-                            <td class="num <?php echo ((float) ($row['spend'] ?? 0)) > 0 ? ($ltvCac >= 3 ? 'text-success-emphasis fw-bold' : ($ltvCac < 1 ? 'text-danger-emphasis' : '')) : ''; ?>">
-                                <?php echo ((float) ($row['spend'] ?? 0)) > 0 ? number_format($ltvCac, 2) . 'x' : '—'; ?>
+                            <?php echo p202_ltv_sum_cell($row, 'mrr'); ?>
+                            <td class="num"><?php echo $esc(p202_ltv_amount($row['spend'] ?? 0, $currency)); ?></td>
+                            <td class="num"><?php echo ((float) ($row['spend'] ?? 0)) > 0 ? $esc(p202_ltv_amount($row['cac'] ?? 0, $currency)) : '—'; ?></td>
+                            <?php $ltvCac = (float) ($row['ltv_cac'] ?? 0); $judged = ((float) ($row['spend'] ?? 0)) > 0 && $row['ltv_cac'] !== null; ?>
+                            <td class="num <?php echo $judged ? ($ltvCac >= 3 ? 'text-success-emphasis fw-bold' : ($ltvCac < 1 ? 'text-danger-emphasis' : '')) : ''; ?>">
+                                <?php echo $judged ? number_format($ltvCac, 2) . 'x' : '—'; ?>
                             </td>
                         <?php } ?>
                     </tr>
@@ -262,10 +272,10 @@ $totalCustomers = (int) ($summary['customers'] ?? 0);
                         <td class="fw-bold"><?php echo $esc($cohort['cohort_month'] ?? ''); ?></td>
                         <td class="num"><?php echo number_format((int) ($cohort['customers'] ?? 0)); ?></td>
                         <?php foreach (['m0', 'm1', 'm2', 'm3', 'm4', 'm5_plus'] as $bucket) { ?>
-                            <td class="num"><?php echo ((float) ($cohort[$bucket] ?? 0)) != 0.0 ? '$' . $money($cohort[$bucket]) : '<span class="text-secondary">—</span>'; ?></td>
+                            <td class="num"><?php echo ((float) ($cohort[$bucket] ?? 0)) != 0.0 ? $esc(p202_ltv_amount($cohort[$bucket], $currency)) : '<span class="text-secondary">—</span>'; ?></td>
                         <?php } ?>
-                        <td class="num">$<?php echo $money($cohort['total_revenue'] ?? 0); ?></td>
-                        <td class="num fw-bold">$<?php echo $money($cohort['ltv_per_customer'] ?? 0); ?></td>
+                        <?php echo p202_ltv_sum_cell($cohort, 'total_revenue'); ?>
+                        <td class="num fw-bold"><?php echo $esc(p202_ltv_amount($cohort['ltv_per_customer'], $currency)); ?></td>
                     </tr>
                 <?php } ?>
             </tbody>
@@ -329,10 +339,10 @@ $totalCustomers = (int) ($summary['customers'] ?? 0);
                         <td data-sort="<?php echo (int) ($c['first_seen_time'] ?? 0); ?>"><?php echo date('M j, Y', (int) ($c['first_seen_time'] ?? 0)); ?></td>
                         <td data-sort="<?php echo (int) ($c['last_activity_time'] ?? 0); ?>"><?php echo date('M j, Y', (int) ($c['last_activity_time'] ?? 0)); ?></td>
                         <td class="num"><?php echo number_format((int) ($c['order_count'] ?? 0)); ?></td>
-                        <td class="num fw-bold">$<?php echo $money($c['total_revenue'] ?? 0); ?></td>
-                        <td class="num"><?php echo ((float) ($c['refunded_amount'] ?? 0)) > 0 ? '$' . $money($c['refunded_amount']) : '<span class="text-secondary">—</span>'; ?></td>
+                        <?php echo p202_ltv_sum_cell($c, 'total_revenue', 'num fw-bold'); ?>
+                        <td class="num"><?php echo ((float) ($c['refunded_amount'] ?? 0)) > 0 ? $esc(p202_ltv_amount($c['refunded_amount'], $currency)) : '<span class="text-secondary">—</span>'; echo p202_ltv_others($c, 'refunded_amount'); ?></td>
                         <td class="num"><?php echo number_format((int) ($c['active_subscription_count'] ?? 0)); ?></td>
-                        <td class="num">$<?php echo $money($c['mrr'] ?? 0); ?></td>
+                        <?php echo p202_ltv_sum_cell($c, 'mrr'); ?>
                     </tr>
                 <?php } ?>
             </tbody>

@@ -1,6 +1,6 @@
 # Prosper202 product analytics — portal API contract
 
-This document defines the HTTP endpoint the **portal** (`my.tracking202.com`)
+This document defines the HTTP endpoint the **portal** (`my.prosper202.com`)
 implements so that self-hosted Prosper202 installs can deliver product
 analytics: custom attributes and behavioural events, used to segment
 announcements and onboarding.
@@ -40,7 +40,7 @@ block, and only when it may be shared (below).
 ## Base URL
 
 ```
-https://my.tracking202.com/api/v3/messaging
+https://my.prosper202.com/api/v3/messaging
 ```
 
 Configured client-side as `MESSAGING_API_URL` in `202-config/connect.php`
@@ -101,6 +101,10 @@ detail, account-level LTV aggregates, feature flags) merged with any custom attr
 by page JavaScript via `Prosper202Messenger('update', {...})` (see *Client JavaScript API*
 below). Values may be **nested objects and arrays** (e.g. `offers[]`, `ltv`, `device_mix`);
 store them as JSON, not flat key/value pairs.
+
+Money in the profile is in the account's own currency and nothing is converted. Where some of
+it was earned in another currency there is no one figure: `income_30d` and `net_30d` are then
+`null`, an offer has no `epc`, and `ltv` no `avg_ltv`. Read an absent or `null` figure as "not known", never as 0.
 
 **Consent-driven variance:** for users who have not granted analytics consent, the client
 **omits `identity.attributes` entirely**. Treat a missing `attributes` key as "no consent",

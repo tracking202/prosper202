@@ -158,7 +158,7 @@ final class AccountAdministrationIntegrationTest extends TestCase
         self::q('DELETE FROM 202_products WHERE user_id IN (' . self::LTV_USER . ', ' . self::OTHER . ')');
         self::q('DELETE FROM 202_revenue_line_items WHERE user_id IN (' . self::LTV_USER . ', ' . self::OTHER . ')');
         self::q('DELETE FROM 202_ltv_webhooks WHERE user_id IN (' . self::LTV_USER . ', ' . self::OTHER . ')');
-        self::q('DELETE FROM 202_ltv_webhook_deliveries WHERE user_id IN (' . self::LTV_USER . ', ' . self::OTHER . ')');
+        self::q('DELETE FROM 202_outbox WHERE user_id IN (' . self::LTV_USER . ', ' . self::OTHER . ')');
     }
 
     protected function tearDown(): void
@@ -531,7 +531,7 @@ final class AccountAdministrationIntegrationTest extends TestCase
         $answer = $this->admin()->integrations(['HTTPS' => 'on', 'SERVER_NAME' => 'ignored.example', 'SERVER_PORT' => 443, 'DOCUMENT_ROOT' => dirname(__DIR__, 3)])['data'];
         self::assertSame('https://track.example.com/', $answer['base_url']);
         $byKey = array_column($answer['integrations'], null, 'integration');
-        self::assertSame(['clickbank', 'jvzoo', 'jvzoo_vendor', 'zaxaa', 'paykickstart', 'shopify'], array_keys($byKey));
+        self::assertSame(['clickbank', 'jvzoo', 'jvzoo_vendor', 'paykickstart', 'shopify', 'zaxaa'], array_keys($byKey));
         self::assertSame('https://track.example.com/tracking202/static/cb202.php', $byKey['clickbank']['url']);
         self::assertSame(
             'https://track.example.com/tracking202/static/jvzoo.php?role=affiliate',
@@ -639,6 +639,11 @@ final class AccountAdministrationIntegrationTest extends TestCase
             $info['unsaved_click_redirects'],
             'this web server\'s count of clicks redirected unsaved, with the sentence Settings shows'
         );
+        $partitions = \Prosper202\Database\TablePartitions::read(self::$db);
+        self::assertSame(
+            $partitions + ['notice' => \Prosper202\Database\TablePartitions::notice($partitions)],
+            $info['table_partitions']
+        );
     }
 
     // ─── LTV ──────────────────────────────────────────────────────────
@@ -708,8 +713,8 @@ final class AccountAdministrationIntegrationTest extends TestCase
     {
         $hook = self::q("INSERT INTO 202_ltv_webhooks SET user_id = " . self::LTV_USER . ", webhook_url = 'https://hooks.example/p202', webhook_secret = 'whsec-never-shown', subscribed_events = '', status = 'active', created_at = 1, updated_at = 1");
         $theirs = self::q("INSERT INTO 202_ltv_webhooks SET user_id = " . self::OTHER . ", webhook_url = 'https://hooks.example/other', webhook_secret = 'x', subscribed_events = '', status = 'active', created_at = 1, updated_at = 1");
-        $failed = self::q("INSERT INTO 202_ltv_webhook_deliveries SET webhook_id = $hook, user_id = " . self::LTV_USER . ", event_name = 'revenue.recorded', payload = '{\"email\":\"payload-never-shown\"}', status = 'failed', attempts = 6, next_attempt_at = 99, last_status_code = 500, last_response_body = 'upstream exploded', created_at = 10, updated_at = 20");
-        $pending = self::q("INSERT INTO 202_ltv_webhook_deliveries SET webhook_id = $hook, user_id = " . self::LTV_USER . ", event_name = 'customer.updated', payload = '{}', status = 'pending', attempts = 1, next_attempt_at = 500, last_status_code = NULL, last_response_body = 'curl: Could not resolve host', created_at = 30, updated_at = 40");
+        $failed = self::q("INSERT INTO 202_outbox SET channel = 'webhook', message_id = UUID(), endpoint_id = $hook, user_id = " . self::LTV_USER . ", event_name = 'revenue.recorded', payload = '{\"email\":\"payload-never-shown\"}', status = 'failed', attempts = 6, next_attempt_at = 99, last_status_code = 500, last_response_body = 'upstream exploded', created_at = 10, updated_at = 20");
+        $pending = self::q("INSERT INTO 202_outbox SET channel = 'webhook', message_id = UUID(), endpoint_id = $hook, user_id = " . self::LTV_USER . ", event_name = 'customer.updated', payload = '{}', status = 'pending', attempts = 1, next_attempt_at = 500, last_status_code = NULL, last_response_body = 'curl: Could not resolve host', created_at = 30, updated_at = 40");
 
         $log = $this->ltv()->webhookDeliveries($hook, []);
         self::assertSame([$pending, $failed], array_column($log['data'], 'delivery_id'), 'newest first');

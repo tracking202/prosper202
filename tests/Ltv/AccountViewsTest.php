@@ -7,6 +7,7 @@ namespace Tests\Ltv;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookRefused;
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\Outbox;
 use Prosper202\Ltv\MysqlCustomerRepository;
 use Prosper202\Ltv\MysqlSubscriptionRepository;
 use Prosper202\Ltv\MysqlWebhookRepository;
@@ -170,23 +171,23 @@ final class AccountViewsTest extends TestCase
     public function testClaimDeliveryIsAtomicConditionalUpdate(): void
     {
         $write = new FakeMysqliConnection();
-        $repo = new MysqlWebhookRepository(new Connection($write, new FakeMysqliConnection()));
+        $outbox = new Outbox(new Connection($write, new FakeMysqliConnection()));
 
         // The fake reports 0 affected rows — the lost-claim case — so the
         // dispatcher must be told NOT to post this delivery.
-        self::assertFalse($repo->claimDelivery(9, 1700000000));
+        self::assertNull($outbox->claim(7, 9, 1700000000));
 
-        $claims = $write->statementsContaining('SET next_attempt_at = ?');
+        $claims = $write->statementsContaining('SET lease_until = ?');
         self::assertCount(1, $claims);
-        self::assertSame('iii', $claims[0]->boundTypes);
-        self::assertSame([1700000300, 9, 1700000000], $claims[0]->boundValues, 'claim window, delivery, now');
-        self::assertStringContainsString("status = 'pending' AND next_attempt_at <= ?", $claims[0]->sql, 'only due pending rows are claimable');
+        self::assertSame('iiiii', $claims[0]->boundTypes);
+        self::assertSame([1700000300, 9, 7, 1700000000, 1700000000], $claims[0]->boundValues, 'lease, delivery, account, now');
+        self::assertStringContainsString("status = 'pending' AND next_attempt_at <= ? AND lease_until <= ?", $claims[0]->sql, 'only due pending rows are claimable');
     }
 
     public function testWebhookDeliveryLogScopedNewestFirst(): void
     {
         $read = new FakeMysqliConnection();
-        $read->whenQueryContainsReturnRows('FROM 202_ltv_webhook_deliveries', [
+        $read->whenQueryContainsReturnRows('FROM 202_outbox', [
             ['delivery_id' => 9, 'event_name' => 'revenue.recorded', 'status' => 'delivered',
              'attempts' => 1, 'last_status_code' => 200, 'next_attempt_at' => 0,
              'created_at' => 1700000000, 'updated_at' => 1700000100],
@@ -196,7 +197,7 @@ final class AccountViewsTest extends TestCase
         $rows = $repo->recentDeliveries(7, 3, 25);
         self::assertCount(1, $rows);
 
-        $queries = $read->statementsContaining('FROM 202_ltv_webhook_deliveries');
+        $queries = $read->statementsContaining('FROM 202_outbox');
         self::assertCount(1, $queries);
         self::assertSame('iii', $queries[0]->boundTypes);
         self::assertSame([3, 7, 25], $queries[0]->boundValues, 'webhook, user, limit — tenant scoping is not optional');

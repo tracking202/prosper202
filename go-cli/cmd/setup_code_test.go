@@ -186,8 +186,8 @@ func TestSetupErrorsNameTheNextStep(t *testing.T) {
 			[]string{"ppc-network", "variable", "delete", "3", "7", "--force"}, ExitValidation, "`p202 ppc-network variable list 3`"},
 		{"a role without the Setup section", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'access_to_setup_section' permission.","status":403}`,
 			[]string{"ppc-account", "pixel", "list", "3"}, ExitAuth, "access_to_setup_section (Super user, Admin or Campaign manager)"},
-		{"a role without the variables dialog", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'remove_traffic_source' permission.","status":403}`,
-			[]string{"ppc-network", "variable", "create", "3", "--name", "Ad", "--parameter", "adid", "--placeholder", "{ad_id}"}, ExitAuth, "remove_traffic_source (Super user or Admin)"},
+		{"a role that may not remove a variable", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'remove_traffic_source' permission.","status":403}`,
+			[]string{"ppc-network", "variable", "delete", "3", "7", "--force"}, ExitAuth, "remove_traffic_source (Super user or Admin)"},
 		{"Add ChatGPT Ads by a role without the Setup section", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'access_to_setup_section' permission.","status":403}`,
 			[]string{"ppc-network", "add-chatgpt-ads"}, ExitAuth, "access_to_setup_section (Super user, Admin or Campaign manager)"},
 		{"Add ChatGPT Ads when the server fails", setupFeatures, 500, `{"error":true,"message":"Internal server error","status":500}`,
@@ -236,6 +236,21 @@ func TestPostbackURLSaysWhyTheTokenIsLeftOut(t *testing.T) {
 	}
 }
 
+func TestPostbackURLAndPixelSayTheTokenWasReplaced(t *testing.T) {
+	notice := "Your stored postback token could not be read, so a new one was made."
+	answer := strings.Replace(postbackAnswer, `"campaign_id":3,`, `"campaign_id":3,"postback_auth_recovered":"`+notice+`",`, 1)
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, answer })
+	for _, args := range [][]string{{"conversion", "postback-url"}, {"conversion", "postback-url", "-q"}, {"conversion", "pixel"}, {"conversion", "pixel", "-q"}} {
+		stdout, stderr, err := executeCommand(args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if !strings.Contains(stderr, notice) || strings.Contains(stdout, notice) {
+			t.Errorf("%v: the notice belongs on stderr; stdout %q stderr %q", args, stdout, stderr)
+		}
+	}
+}
+
 func TestPostbackURLPrintsTheURLAloneFromTheServer(t *testing.T) {
 	_, seen := newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, postbackAnswer })
 
@@ -263,6 +278,41 @@ func TestPostbackURLPrintsTheURLAloneFromTheServer(t *testing.T) {
 	}
 	if got := (*seen)[1].Query.Get("campaign_id"); got != "3" {
 		t.Errorf("campaign_id = %q, want 3", got)
+	}
+}
+
+func TestPostbackURLCanNameTheParameterSid(t *testing.T) {
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, postbackAnswer })
+	const simple = "https://t.example/tracking202/static/gpb.php?amount={payout}&sid={aff_sub}"
+	const advanced = "https://t.example/tracking202/static/gpb.php?amount={payout}&cid=3&sid={aff_sub}"
+	for args, want := range map[string]string{"--sid": simple, "--sid --campaign 3": advanced, "--sid -q": simple} {
+		stdout, stderr, err := executeCommand(append([]string{"conversion", "postback-url"}, strings.Fields(args)...)...)
+		if err != nil || strings.TrimSpace(stdout) != want {
+			t.Errorf("%s: %q, %v; want %q", args, stdout, err, want)
+		}
+		if strings.Contains(stderr, "rerun with --sid") {
+			t.Errorf("%s: stderr offers --sid again: %q", args, stderr)
+		}
+	}
+	stdout, _, err := executeCommand("conversion", "postback-url", "--sid", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer struct {
+		Data struct {
+			Simple, Advanced struct {
+				URL string `json:"postback_url"`
+			}
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer.Data.Simple.URL != simple || answer.Data.Advanced.URL != advanced {
+		t.Errorf("--json names it %q and %q", answer.Data.Simple.URL, answer.Data.Advanced.URL)
+	}
+	if _, err := withSidParameter("https://t.example/gpb.php?amount=1"); err == nil || exitCodeForError(err) != ExitServer {
+		t.Errorf("a URL with no subid parameter: %v", err)
 	}
 }
 

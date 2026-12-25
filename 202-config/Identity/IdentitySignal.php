@@ -10,7 +10,7 @@ namespace Prosper202\Identity;
  */
 final readonly class IdentitySignal
 {
-    public function __construct(public SignalType $type, public string $value)
+    public function __construct(public SignalType $type, #[\SensitiveParameter] public string $value)
     {
         if ($value === '') {
             throw new \InvalidArgumentException('an identity signal needs a value');

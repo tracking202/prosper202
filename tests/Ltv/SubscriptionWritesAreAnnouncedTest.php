@@ -55,13 +55,19 @@ final class SubscriptionWritesAreAnnouncedTest extends TestCase
         $controller = self::read('api/v3/Controllers/LtvController.php');
         foreach (['upsertSubscription', 'subscriptionEvent'] as $method) {
             self::assertStringContainsString(
-                "enqueueEvent('subscription.changed'",
+                '$this->subscriptionChanged(',
                 self::body($controller, $method),
                 "LtvController::$method() no longer queues subscription.changed"
             );
         }
+        // One builder, so the two writers' bodies cannot drift apart.
         self::assertMatchesRegularExpression(
-            '/->enqueue\(\s*\$userId,\s*\'subscription\.changed\'/',
+            '/->enqueueBeside\(\$this->userId, \'subscription\.changed\',\s*SubscriptionChange::body\(/',
+            self::body($controller, 'subscriptionChanged'),
+            'LtvController::subscriptionChanged() no longer queues subscription.changed'
+        );
+        self::assertMatchesRegularExpression(
+            '/->enqueue\(\s*\$userId,\s*\'subscription\.changed\',\s*SubscriptionChange::body\(/',
             self::body(self::read('202-config/Ltv/LtvMaintenance.php'), 'sweepBatch'),
             'the sweep no longer queues subscription.changed for what it writes'
         );

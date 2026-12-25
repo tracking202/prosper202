@@ -32,7 +32,8 @@ use Tests\Support\SqlJoinScan;
  * `(int) $userId`) and is not a request superglobal. A user_id in the SET
  * list is not one. A table with no user_id column is owned through its
  * parent (a redirector's rules, a traffic source's variables): its row
- * cannot say whose it is. A statement naming several tables ties each table
+ * cannot say whose it is. A table the install has one row of (ONE_ROW) names
+ * it by the fixed number, written in the SQL, where no request reaches it. A statement naming several tables ties each table
  * it writes (multiTableFinding()): one with a user_id column by its own, one
  * without by an equality with a tied table, in the WHERE or an inner join's
  * ON.
@@ -90,6 +91,13 @@ final class AccountScopedWriteTest extends TestCase
 
     private const THROUGH = 'owned through its parent';
 
+    /**
+     * Tables that hold one row for the whole install => the column that is
+     * their whole primary key (testEachOneRowTableIsKeyedByItsColumn()). A
+     * write ties the row with `<column> = 1`; a `?` there is still a finding.
+     */
+    private const ONE_ROW = ['202_licence_entitlement' => 'only_row', '202_ledger_state' => 'state_id'];
+
     private const ROTATOR_REMOVAL = 'the rules, criteria and redirects of the redirector removed in the same'
         . ' transaction, which first locks it `WHERE id = ? AND user_id = ?` and removes nothing when that finds'
         . ' none';
@@ -133,6 +141,10 @@ final class AccountScopedWriteTest extends TestCase
         . ' click\'s own) and writes nothing when it finds none';
     private const R_CREDENTIAL = 'the row the request\'s own secret found (a fetch key, a personalization token, a bearer'
         . ' key): the secret is the caller\'s standing, and no account signs in';
+    private const R_EDGE_CONFIG = 'which configuration the install\'s edge should be redirecting from (EdgeConfig): one row'
+        . ' and its change notes, the install\'s own';
+    private const R_EDGE_KEY = 'the install\'s own keys, which no account owns: an administrator replaces or'
+        . ' revokes every one of them, and the request names none';
     private const R_INSTALL_ROW = 'an Android install row the intake wrote or its worker claimed for the app registration'
         . ' the SDK\'s token named, by its own id';
 
@@ -145,6 +157,14 @@ final class AccountScopedWriteTest extends TestCase
      * @var array<string, array<string, array{calls: list<string>, reads: string}>>
      */
     private const GUARDED = [
+        '202-config/Click/MysqlClickRepository.php' => [
+            'owned through its parent | 202_google | click_id = ? AND gclid > ( SELECT first FROM ( SELECT MIN ( gclid ) AS first FROM 202_google WHERE click_id = ? ) AS f )' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+            'owned through its parent | 202_google | click_id = ?' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+            'owned through its parent | 202_clicks_site | click_id = ?' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+            'owned through its parent | 202_clicks_ad_ids | click_id = ?' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+            'owned through its parent | 202_click_openai_refs | click_id = ?' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+            'owned through its parent | 202_click_request_flags | click_id = ?' => ['calls' => ['requireClickOf'], 'reads' => '202_clicks'],
+        ],
         'api/v3/Controllers/PpcAccountPixelsController.php' => [
             'owned through its parent | 202_ppc_account_pixels | pixel_id = ? AND ppc_account_id = ?' => ['calls' => ['account'], 'reads' => '202_ppc_accounts'],
             'owned through its parent | 202_ppc_account_pixels | pixel_id = ? AND ppc_account_id = ? #2' => ['calls' => ['account'], 'reads' => '202_ppc_accounts'],
@@ -169,6 +189,8 @@ final class AccountScopedWriteTest extends TestCase
             'owned through its parent | 202_rotator_rules_criteria | rule_id = ? #2' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
             'owned through its parent | 202_rotator_rules_redirects | rule_id = ? #2' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
             'owned through its parent | 202_rotator_rules | id = ? AND rotator_id = ? #3' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
+            'owned through its parent | 202_rotator_rules | id = ? AND rotator_id = ? #4' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
+            'owned through its parent | 202_rotator_rules_redirects | id = ? AND rule_id = ? #2' => ['calls' => ['lockRotator'], 'reads' => '202_rotators'],
         ],
     ];
 
@@ -204,6 +226,35 @@ final class AccountScopedWriteTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const REVIEWED = [
+        '202-config/Edge/EdgeKeys.php' => [
+            'owned through its parent | 202_edge_keys | revoked_at = 0 AND expires_at > 0' => self::R_EDGE_KEY,
+            'owned through its parent | 202_edge_keys | revoked_at = 0 AND expires_at = 0' => self::R_EDGE_KEY,
+            'owned through its parent | 202_edge_keys | revoked_at = 0' => self::R_EDGE_KEY,
+            'owned through its parent | 202_edge_keys | edge_key_id = ?' => self::R_CREDENTIAL,
+        ],
+        '202-config/Edge/EdgeConfig.php' => [
+            'owned through its parent | 202_edge_config | config_id = 1 AND version = ?' => self::R_EDGE_CONFIG,
+            'owned through its parent | 202_edge_config | config_id = 1 AND version = ? #2' => self::R_EDGE_CONFIG,
+            'no WHERE read | 202_edge_config_changes | DELETE FROM 202_edge_config_changes' => self::R_EDGE_CONFIG,
+            'no WHERE read | 202_edge_config | DELETE FROM 202_edge_config' => self::R_EDGE_CONFIG,
+            'owned through its parent | 202_edge_config_changes | change_id IN ( {implode(\', \', array_fill(0, count($notes), \'?\'))} )'
+                => self::R_EDGE_CONFIG,
+            'owned through its parent | 202_edge_config | config_id = 1' => self::R_EDGE_CONFIG,
+        ],
+        '202-config/Edge/EdgeDelivery.php' => [
+            'owned through its parent | 202_edge_deliveries | inbound_id NOT IN ( SELECT inbound_id FROM 202_inbound_log )' =>
+                'the hourly prune: notes whose row of the inbound log is gone, whoever\'s it was; no request names one',
+        ],
+        '202-config/Edge/EdgeLedger.php' => [
+            'owned through its parent | 202_edge_clicks | ( click_id , kind , fingerprint ) IN ( {implode(\', \', array_fill(0, count($clicks), \'(?, ?, UNHEX(?))\'))} )'
+                => 'the receipts of the clicks this request stored, or found stored with the same contents: the edge key'
+                . ' is the install\'s, over every account, and what is written is only that they are finished',
+            'owned through its parent | 202_edge_clicks | click_id IN ( {implode(\', \', array_fill(0, count($clickIds), \'?\'))} )'
+                => 'the receipts of a click ClickDeletion is deleting: it read every visit of it as the account\'s, under its lock',
+            'owned through its parent | 202_edge_clicks | click_time < ? AND click_id IN ( {implode(\', \', array_fill(0, count($ids), \'?\'))} )'
+                => self::R_RETENTION,
+            'owned through its parent | 202_edge_refusals | refusal_id <= ?' => self::R_RETENTION,
+        ],
         '202-config/Attribution/AttributionRollup.php' => [
             'no user_id tie | 202_attribution_rollup_dirty_clicks | dirty_id IN ( {self::intList(array_map(static fn (array $r): int => (int) $r[\'dirty_id\'], $rows))} )' => self::R_WORKER,
             'no user_id tie | 202_attribution_rollup_dirty | dirty_id = ?' => self::R_WORKER,
@@ -213,8 +264,6 @@ final class AccountScopedWriteTest extends TestCase
             'table built at runtime | {$table} | DELETE FROM {$table} WHERE conv_id = ?' => 'the worker\'s journey and credit tables of a conversion it claimed from its queue (AttributionWorker); the table is one of the class\'s own list',
         ],
         '202-config/Attribution/AttributionWorker.php' => [
-            'no user_id tie | 202_identity_merges | merge_id = ? AND requeued_at IS NULL' => self::R_WORKER,
-            'no user_id tie | 202_identity_merges | merge_id = ? AND requeued_at IS NULL #2' => self::R_WORKER,
             'no user_id tie | 202_attribution_models | model_id = ? AND recompute_requested_at = ?' => self::R_WORKER,
             'no user_id tie | 202_attribution_models | model_id = ? AND recompute_requested_at = ? #2' => self::R_WORKER,
             'no user_id tie | 202_attribution_models | model_id = ? AND recompute_requested_at = ? #3' => self::R_WORKER,
@@ -230,7 +279,6 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\'' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
             'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\' #2' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
             'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\' #3' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
-            'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\' #4' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
         ],
         '202-config/Click/ClickRetention.php' => [
             'table built at runtime | {{$table}} | DELETE FROM {{$table}} WHERE click_id IN ( {$in} )' => self::R_RETENTION,
@@ -246,7 +294,7 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_clicks | c.click_id = ? AND c.click_lead = 0' => self::R_CLICK_LOCK,
             'owned through its parent | 202_clicks_record | click_id = ?' => self::R_CLICK_LOCK,
             'owned through its parent | 202_clicks_record | click_id = ? #2' => self::R_CLICK_LOCK,
-            'owned through its parent | 202_clicks_site | click_id = ?' => self::R_CLICK_LOCK,
+            'owned through its parent | 202_clicks_site | click_id = ? #2' => self::R_CLICK_LOCK,
             'owned through its parent | 202_clicks_tracking | click_id = ?' => self::R_CLICK_LOCK,
             'owned through its parent | 202_clicks_advance | click_id = ?' => self::R_CLICK_LOCK,
             'no user_id tie | 202_clicks | click_id = ? AND click_time BETWEEN ? AND ?' => 'ReClickBackfill\'s repair (cron) of a click id its own cursor read chose',
@@ -254,6 +302,7 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_clicks_spy | click_id = ? AND click_time BETWEEN ? AND ?' => 'ReClickBackfill\'s repair (cron) of a click id its own cursor read chose',
             'no user_id tie | 202_clicks_spy | click_id = ? AND click_time BETWEEN ? AND ? #2' => 'ReClickBackfill\'s repair (cron) of a click id its own cursor read chose',
             'owned through its parent | 202_clicks_filter_reason | click_id = ? AND filter_reason = ?' => self::R_CLICK_LOCK,
+            'owned through its parent | 202_clicks_advance | ip_id = ? AND click_id IN ( {$in} )' => 'shortenAddresses(): clicks AccountRetention read with `c.user_id = ?`',
             'owned through its parent | 202_clicks_advance | click_id = ? #2' => 'the click record_simple/record_adv just wrote (the template is the click being recorded)',
         ],
         '202-config/Click/PurLinkExitRetention.php' => [
@@ -263,6 +312,9 @@ final class AccountScopedWriteTest extends TestCase
         '202-config/Click/ReClickBackfill.php' => [
             'owned through its parent | 202_reclick_backfill | backfill_id = 1 AND next_click_id = ?' => 'the install\'s one backfill cursor row (backfill_id = 1), moved by the cron run',
             'owned through its parent | 202_reclick_backfill | backfill_id = 1' => 'the install\'s one backfill cursor row (backfill_id = 1), moved by the cron run',
+        ],
+        '202-config/Click/RepeatVisitBackfill.php' => [
+            'owned through its parent | 202_repeat_visit_backfill | backfill_id = 1 AND next_click_id = ? AND finished_at IS NULL' => 'the install\'s one backfill cursor row (backfill_id = 1), moved by the cron run',
         ],
         '202-config/Click/UnrecordedSourceVariables.php' => [
             'owned through its parent | 202_change_log | entity = ? AND changed_at < ?' => self::R_RETENTION,
@@ -274,9 +326,6 @@ final class AccountScopedWriteTest extends TestCase
             'table built at runtime | {$table} | UPDATE {$table} SET click_lead = 1 , click_payout = ? WHERE click_id' => self::R_CLICK_LOCK,
             'table built at runtime | {$table} | UPDATE {$table} SET click_lead = 0 WHERE click_id = ?' => self::R_CLICK_LOCK,
             'no user_id tie | 202_conversion_logs | conv_id = ? #3' => self::R_CLICK_LOCK,
-        ],
-        '202-config/Conversion/Ledger/RowCurrency.php' => [
-            'no WHERE read | 202_conversion_logs | UPDATE 202_conversion_logs SET currency = ? , currency_basis = IF ( currency_basis = 3 , 3 , 2 ) {$where} LIMIT {self::BATCH}' => 'tied: $where, built a few lines above, starts `WHERE user_id = ?` (bound to the account first); a variable the scan does not follow',
         ],
         '202-config/Conversion/MysqlConversionRepository.php' => [
             'no user_id tie | 202_conversion_logs | conv_id = ?' => 'the row recordLocked() just inserted, by its insert id, under the click lock',
@@ -314,6 +363,10 @@ final class AccountScopedWriteTest extends TestCase
         ],
         '202-config/Identity/IdentityGraph.php' => [
             'owned through its parent | 202_identity_observations | click_id = ? AND signal_type IN ( ? , ? )' => 'a click its caller has shown is the account\'s (MysqlClickRepository under the click lock, ClickIdentity on the click path)',
+            'owned through its parent | 202_identity_observations | click_id IN ( {$in} )' => 'forgetClicks(): clicks read by the account\'s own signal hash (VisitorWithdrawal) or from its 202_clicks_visitor rows (AccountRetention)',
+        ],
+        '202-config/Identity/VisitorWithdrawal.php' => [
+            'no user_id tie | 202_identity_signals | withdrawn_at < ? AND visitor_key = 0' => self::R_RETENTION,
         ],
         '202-config/Ltv/MysqlCompanyRepository.php' => [
             'OR in the WHERE | 202_customers | c.company IS NULL OR c.company <> co.name' => 'LtvMaintenance (cron): every account\'s customers, each from its own company (`co.user_id = c.user_id` in the join)',
@@ -331,22 +384,12 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_subscriptions | subscription_id = ?' => 'the subscription read just before `WHERE user_id = ? AND external_sub_id = ? … FOR UPDATE`, by its id',
             'no user_id tie | 202_subscriptions | subscription_id = ? #2' => 'the subscription read just before `WHERE user_id = ? AND external_sub_id = ? … FOR UPDATE`, by its id',
         ],
-        '202-config/Ltv/MysqlWebhookRepository.php' => [
-            'no user_id tie | 202_ltv_webhook_deliveries | delivery_id = ? AND status = \'pending\' AND next_attempt_at <= ?' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhook_deliveries | status = \'pending\' AND next_attempt_at <= ? AND created_at < ?' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhook_deliveries | delivery_id = ?' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhook_deliveries | delivery_id = ? #2' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhooks | webhook_id = ? AND status = \'active\'' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-            'no user_id tie | 202_ltv_webhook_deliveries | d.delivery_id = ? AND d.status = \'pending\' AND w.status = \'dead\'' => 'the webhook dispatcher\'s (cron) claim and outcome of a delivery its due read chose',
-        ],
         '202-config/Messaging/MessagingService.class.php' => [
             'no user_id tie | 202_messaging_events | id = ?' => 'the messaging sync\'s outcome of an event it read for this service\'s account to send',
             'no user_id tie | 202_messaging_events | id = ? #2' => 'the messaging sync\'s outcome of an event it read for this service\'s account to send',
         ],
         '202-config/Notifications/NotificationOutbox.php' => [
-            'no user_id tie | 202_notification_pending | conv_id = ? AND pixel_id = ? AND destination = ? AND kind = \'reached\' AND status = \'pending\' AND attempts = 0' => 'notifications of a conversion its caller holds under the click lock for the account (onReplaced(userId, …)), read just above by conv_id',
             'no user_id tie | 202_notification_pending | notification_id = ? AND status = \'cancelled\' AND attempts = 0' => 'a notification read just above for the revived conversion, which its caller holds under the click lock',
-            'no user_id tie | 202_notification_pending | conv_id = ? AND pixel_id = ? AND destination = ? AND kind = \'reached\' AND status = \'pending\' AND attempts = 0 #2' => 'notifications of a conversion its caller holds under the click lock for the account, read just above by conv_id',
             'no user_id tie | 202_notification_pending | notification_id = ?' => 'a notification read just above for a conversion its caller holds under the click lock',
         ],
         '202-config/OfflineConversion/FeedStore.php' => [
@@ -417,6 +460,9 @@ final class AccountScopedWriteTest extends TestCase
         'api/v3/Apps/Android/OrphanedPendingClicks.php' => [
             'no user_id tie | 202_app_installs | match_state = \'pending_click\' AND {$scope}' => '$scope is one of the callers\' fixed clauses: `registration_id = ? AND user_id = ?` (a registration\'s own) or the cron sweep\'s install ids',
         ],
+        'api/v3/Apps/Android/InstallTokenKey.php' => [
+            'owned through its parent | 202_deployment_secrets | secret_name = ?' => self::R_EDGE_KEY,
+        ],
         'api/v3/Apps/Android/PendingClickSettler.php' => [
             'no user_id tie | 202_app_installs | install_row_id = ?' => self::R_INSTALL_ROW,
             'no user_id tie | 202_app_installs | install_row_id = ? #2' => self::R_INSTALL_ROW,
@@ -433,12 +479,9 @@ final class AccountScopedWriteTest extends TestCase
         'api/v3/Controllers/AppRegistrationsController.php' => [
             'no user_id tie | 202_app_postbacks | app_id = ? AND registration_id IS NULL AND ( user_id = 0 OR user_id = ? )' => 'a claim of the app\'s postbacks nobody owns (user_id = 0) or the account owns; another account\'s are never matched',
         ],
-        'api/v3/Support/AiConnect.php' => [
-            'no user_id tie | 202_api_keys | {$keyMatch}' => self::R_CREDENTIAL,
-        ],
     ];
 
-    private const REVIEWED_CEILING = 130;
+    private const REVIEWED_CEILING = 137;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 
@@ -629,10 +672,12 @@ final class AccountScopedWriteTest extends TestCase
         if (self::isWord($t[$j] ?? null, ['AS']) && in_array($t[$j + 1]['k'] ?? '', ['word', 'name'], true)) {
             $alias = $t[$j + 1]['v'];
             $j += 2;
-        } elseif (in_array($t[$j]['k'] ?? '', ['word', 'name'], true) && !in_array($t[$j]['u'], $clause, true)) {
+        } elseif (in_array($t[$j]['k'] ?? '', ['word', 'name'], true) && !in_array($t[$j]['u'], $clause, true)
+            && self::pastIndexHints($t, $j) === $j) {
             $alias = $t[$j]['v'];
             $j++;
         }
+        $j = self::pastIndexHints($t, $j);
         $next = $t[$j] ?? null;
         $joins = $next !== null && (self::isPunct($next, ',') || self::isWord($next, self::JOIN_WORDS));
         if ($joins && $known) {
@@ -661,6 +706,24 @@ final class AccountScopedWriteTest extends TestCase
     private static function isWord(?array $tok, array $words): bool
     {
         return $tok !== null && $tok['k'] === 'word' && in_array($tok['u'], $words, true);
+    }
+
+    /**
+     * $i, or where the index hints that start there end (`FORCE INDEX (PRIMARY)`).
+     *
+     * @param list<array{k: string, v: string, u: string}> $t
+     */
+    private static function pastIndexHints(array $t, int $i): int
+    {
+        while (self::isWord($t[$i] ?? null, ['FORCE', 'USE', 'IGNORE']) && self::isWord($t[$i + 1] ?? null, ['INDEX', 'KEY'])) {
+            $i += 2;
+            while (isset($t[$i]) && !self::isPunct($t[$i], '(')) {
+                $i++;
+            }
+            $i = self::closeParen($t, $i) + 1;
+        }
+
+        return $i;
     }
 
     /** @param array{k: string, v: string, u: string} $tok */
@@ -798,7 +861,7 @@ final class AccountScopedWriteTest extends TestCase
             return 'OR in the WHERE | ' . $table . ' | ' . $detail;
         }
         foreach ($conjuncts as $conjunct) {
-            if (self::isTie($conjunct, $table, $target['alias'], true)) {
+            if (self::isTie($conjunct, $table, $target['alias'], true) || self::isTheOneRow($conjunct, $table)) {
                 return null;
             }
         }
@@ -909,13 +972,7 @@ final class AccountScopedWriteTest extends TestCase
                 $alias = $t[$i]['v'];
                 $i++;
             }
-            while (self::isWord($t[$i] ?? null, ['FORCE', 'USE', 'IGNORE']) && self::isWord($t[$i + 1] ?? null, ['INDEX', 'KEY'])) {
-                $i += 2;
-                while ($i < $n && !self::isPunct($t[$i], '(')) {
-                    $i++;
-                }
-                $i = self::closeParen($t, $i) + 1;
-            }
+            $i = self::pastIndexHints($t, $i);
             $on = [];
             if (self::isWord($t[$i] ?? null, ['USING'])) {
                 return null;
@@ -1192,6 +1249,21 @@ final class AccountScopedWriteTest extends TestCase
     }
 
     /**
+     * `<column> = 1` on a ONE_ROW table, in that spelling alone.
+     *
+     * @param list<array{k: string, v: string, u: string}> $c
+     */
+    private static function isTheOneRow(array $c, string $table): bool
+    {
+        $c = self::unwrap($c);
+
+        return isset(self::ONE_ROW[$table]) && count($c) === 3
+            && in_array($c[0]['k'], ['word', 'name'], true) && strtolower($c[0]['v']) === self::ONE_ROW[$table]
+            && $c[1]['k'] === 'op' && $c[1]['v'] === '='
+            && $c[2]['k'] === 'word' && $c[2]['v'] === '1';
+    }
+
+    /**
      * `[t.]user_id = <the account>`, either way round.
      *
      * @param list<array{k: string, v: string, u: string}> $c
@@ -1392,6 +1464,20 @@ final class AccountScopedWriteTest extends TestCase
             . 'checks, which testEveryGuardedWriteRunsAfterItsGuard() holds).',
             implode("\n", $unexpected)
         ));
+    }
+
+    public function testEachOneRowTableIsKeyedByItsColumn(): void
+    {
+        $definitions = [];
+        $made = [...\Prosper202\Database\Tables\SecretTables::getDefinitions(), ...\Prosper202\Database\Tables\ReferralTables::getDefinitions()];
+        foreach ($made as $definition) {
+            $definitions[$definition->tableName] = $definition->createStatement;
+        }
+        foreach (self::ONE_ROW as $table => $column) {
+            self::assertArrayHasKey($table, $definitions);
+            self::assertStringContainsString("PRIMARY KEY (`$column`)", $definitions[$table]);
+            self::assertArrayNotHasKey($table, AccountScopedJoinTest::accountTables(), "$table has a user_id: tie that");
+        }
     }
 
     public function testEveryListedWriteStillExists(): void
@@ -1602,6 +1688,18 @@ final class AccountScopedWriteTest extends TestCase
         $noWhere = ['no WHERE read'];
 
         return [
+            'the install\'s one row, by its fixed number' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_licence_entitlement SET last_seen = ? WHERE only_row = 1 AND last_seen < ?');
+                PHP, []],
+            'the install\'s one row, by a value' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_licence_entitlement SET last_seen = ? WHERE only_row = ?');
+                PHP, [self::THROUGH]],
+            'the install\'s one row, or any other' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_licence_entitlement SET last_seen = ? WHERE only_row = 1 OR last_seen < ?');
+                PHP, $or],
+            'a fixed number in a table of many rows' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_rotator_rules SET rule_name = ? WHERE only_row = 1');
+                PHP, [self::THROUGH]],
             'tied, interpolated' => [<<<'PHP'
                 $db->query("UPDATE 202_ppc_networks SET ppc_network_name = 'x'
                     WHERE ppc_network_id = '$id' AND user_id = '{$mysql['user_id']}'");
@@ -1645,6 +1743,15 @@ final class AccountScopedWriteTest extends TestCase
                 PHP, $or],
             'parenthesized conjuncts' => [<<<'PHP'
                 $c->prepareWrite('UPDATE 202_trackers SET click_cpc = ? WHERE (tracker_id = ?) AND (user_id = ?)');
+                PHP, []],
+            'an index hint, untied' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_trackers FORCE INDEX (PRIMARY) SET click_cpc = ? WHERE tracker_id = ?');
+                PHP, $untied],
+            'an index hint after an alias, untied' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_trackers t USE KEY FOR ORDER BY (PRIMARY) IGNORE INDEX (user_id) SET click_cpc = ? WHERE t.tracker_id = ?');
+                PHP, $untied],
+            'an index hint, tied' => [<<<'PHP'
+                $c->prepareWrite('UPDATE 202_trackers FORCE INDEX (PRIMARY) SET click_cpc = ? WHERE tracker_id = ? AND user_id = ?');
                 PHP, []],
             'a commented-out tie' => [<<<'PHP'
                 $c->prepareWrite('UPDATE 202_trackers SET click_cpc = ? WHERE tracker_id = ? /* AND user_id = ? */');

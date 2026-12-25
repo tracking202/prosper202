@@ -123,7 +123,7 @@ final class MysqliQueryResultIsTestedTest extends TestCase
             1,
             'The 202_ips_v6 collation for the install: a failure is logged and the install goes on.',
         ],
-        '202-config/class-dataengine.php::prepareAccountOverview' => [
+        '202-config/class-dataengine.php::dropOverviewTable' => [
             1,
             'A failed cleanup of an optional temporary table is logged; closing its connection also removes it.',
         ],
@@ -208,12 +208,6 @@ final class MysqliQueryResultIsTestedTest extends TestCase
             1,
             'The wrapper itself: it logs a failure (p202LogFailedQuery()) and answers the false to its caller,'
             . ' whose test this check holds.',
-        ],
-        '202-config/requirements.php::' => [
-            1,
-            'The partitioning row is a recommendation on the server check: a check that fails is logged and shown'
-            . ' as "Could not be checked", and the required checks, which do not read the database, still decide'
-            . ' the page.',
         ],
         '202-config/sessions.php::write' => [
             1,

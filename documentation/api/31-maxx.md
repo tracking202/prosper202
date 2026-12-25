@@ -7,7 +7,7 @@ visitors to what converts. Its sites and experiments live on Maxx itself
 and read a test without the Maxx dashboard.
 
 Every call is forwarded to Maxx's agent API (`/api/v1/mcp/lpo` on
-my.tracking202.com, the same API the hosted Maxx MCP server proxies) with
+my.prosper202.com, the same API the hosted Maxx MCP server proxies) with
 the install's **Prosper202 customer API key**: the user's own, else the
 account owner's. What the key may do is Maxx's decision, by its plan:
 
@@ -21,6 +21,9 @@ A key with no customer API key saved is a `409` with `details.reason`
 `no_customer_key`: save it in Personal settings.
 
 ## Sites
+
+A site's snippet keeps a visitor id in the visitor's browser:
+[what to put in your privacy policy](../features/privacy-policy.md#maxx-the-landing-page-optimizer).
 
 | Method | Path | |
 | ------ | ---- | - |
@@ -60,6 +63,14 @@ another shape is a `404` before anything is sent.
 Every route asks for the role permission `access_to_setup_section` and the
 scope area `maxx` (`maxx:read`, `maxx:write`). AI connections made before
 this release hold no `maxx` area until they are approved again.
+
+Tracking202's hosted MCP server runs its own Maxx tools. Before a connection
+uses them it asks the install to confirm its Prosper202 customer API key
+(`POST /connect/licence-proof`), which an install answers from 1.9.81. The key
+itself stays on the install. It answers only for the address the connection
+was approved at. A connection approved before 1.9.81 is answered for the
+install owner's tracking domain; if the app was connected at another address,
+connect it again.
 
 ## Results
 
@@ -148,6 +159,8 @@ The signed `conversion.recorded` payload carries `paid_order`. A qualifying orde
 If a generic postback arrives first, a verified provider notification for that same live order can confirm payment. The paired Maxx receiver must advertise `paid_confirmation_v1` in its signed configuration. The original delivery and sale stay unchanged. A single `conversion.paid_confirmed` delivery reuses the order key, has a distinct delivery ID and can credit only a matching purchase experiment. It is never sent to other subscribers. A reversal, changed payment, disconnected site or consent refusal before dispatch cancels it. For a provider-first order with a capable paired receiver, the sale, receipt and Maxx delivery commit together. A retry of that order reuses the existing sale and delivery. After a reversal Maxx receives the original conversion event with `paid_order` set to false. Other webhook subscribers receive the original event.
 
 When Shopify confirms a refund and Prosper202 is still waiting to record its reversal, the paired Maxx delivery waits for settlement. A Shopify order reported as fully refunded keeps its gross sale in the ledger and is ineligible for paid-order credit, including on later retries.
+
+The reversal itself then reaches the paired webhook as a `conversion.recorded` with a negative `payout` and `paid_order` set to false. See [Maxx direct attribution](../features/maxx-direct-attribution.md) for its fields and for what is not sent.
 
 Early installations already stamped 1.9.81 need the payment receipt schema as well. Check `database_upgrade_needed` in system info or open `202-config/upgrade.php` while signed in. Verified provider notifications return a retryable 503 until the missing schema is repaired. Resend them after the upgrade.
 

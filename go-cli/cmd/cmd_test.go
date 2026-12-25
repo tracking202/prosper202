@@ -2536,80 +2536,6 @@ func TestPpcAccountListFriendlyFilterMapsToAPIFilter(t *testing.T) {
 	}
 }
 
-func TestCampaignClone(t *testing.T) {
-	var postedBody map[string]interface{}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == "GET" && r.URL.Path == "/api/v3/campaigns/9":
-			w.WriteHeader(200)
-			w.Write([]byte(`{"data":{"aff_campaign_id":9,"aff_campaign_name":"Base Campaign","aff_campaign_url":"https://offer.example","aff_network_id":4}}`))
-		case r.Method == "POST" && r.URL.Path == "/api/v3/campaigns":
-			bodyBytes, _ := io.ReadAll(r.Body)
-			_ = json.Unmarshal(bodyBytes, &postedBody)
-			w.WriteHeader(200)
-			w.Write([]byte(`{"data":{"aff_campaign_id":10,"aff_campaign_name":"Base Campaign (Clone)"}}`))
-		default:
-			w.WriteHeader(404)
-			w.Write([]byte(`{"message":"not found"}`))
-		}
-	}))
-	defer srv.Close()
-
-	tmp := t.TempDir()
-	setTestHome(t, tmp)
-	writeTestConfig(t, tmp, srv.URL, "test-key")
-
-	_, _, err := executeCommand("campaign", "clone", "9")
-	if err != nil {
-		t.Fatalf("campaign clone error: %v", err)
-	}
-
-	if postedBody["aff_campaign_name"] != "Base Campaign (Clone)" {
-		t.Errorf("aff_campaign_name = %#v, want %q", postedBody["aff_campaign_name"], "Base Campaign (Clone)")
-	}
-	if postedBody["aff_campaign_url"] != "https://offer.example" {
-		t.Errorf("aff_campaign_url = %#v, want %q", postedBody["aff_campaign_url"], "https://offer.example")
-	}
-	if _, exists := postedBody["aff_campaign_id"]; exists {
-		t.Errorf("clone payload should not include aff_campaign_id")
-	}
-}
-
-func TestCampaignCloneNameOverride(t *testing.T) {
-	var postedBody map[string]interface{}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == "GET" && r.URL.Path == "/api/v3/campaigns/9":
-			w.WriteHeader(200)
-			w.Write([]byte(`{"data":{"aff_campaign_id":9,"aff_campaign_name":"Base Campaign","aff_campaign_url":"https://offer.example"}}`))
-		case r.Method == "POST" && r.URL.Path == "/api/v3/campaigns":
-			bodyBytes, _ := io.ReadAll(r.Body)
-			_ = json.Unmarshal(bodyBytes, &postedBody)
-			w.WriteHeader(200)
-			w.Write([]byte(`{"data":{"aff_campaign_id":10,"aff_campaign_name":"Custom Clone"}}`))
-		default:
-			w.WriteHeader(404)
-			w.Write([]byte(`{"message":"not found"}`))
-		}
-	}))
-	defer srv.Close()
-
-	tmp := t.TempDir()
-	setTestHome(t, tmp)
-	writeTestConfig(t, tmp, srv.URL, "test-key")
-
-	_, _, err := executeCommand("campaign", "clone", "9", "--name=Custom Clone")
-	if err != nil {
-		t.Fatalf("campaign clone with name override error: %v", err)
-	}
-
-	if postedBody["aff_campaign_name"] != "Custom Clone" {
-		t.Errorf("aff_campaign_name = %#v, want %q", postedBody["aff_campaign_name"], "Custom Clone")
-	}
-}
-
 func TestTrackerCreateWithURL(t *testing.T) {
 	var gotCreateBody map[string]interface{}
 	var gotURLPath string
@@ -3866,6 +3792,154 @@ func TestUserAPIKeyRotateUpdateConfig(t *testing.T) {
 	}
 }
 
+// The new key is shown once, so it is printed whatever fails after the server
+// replaced the old one, and the command still says it failed.
+func TestUserAPIKeyRotatePrintsTheNewKeyWhateverFailsAfterIt(t *testing.T) {
+	const answer = `{"data":{"user_id":7,"api_key":"new-key-abcdef1234","scope":"reports:read","label":"Nightly store sync","replaced":{"api_key":"old-key-************************","ends_at":1700086400}}}`
+	const noEnd = `{"data":{"user_id":7,"api_key":"new-key-abcdef1234","scope":"reports:read","replaced":{"api_key":"old-key-************************"}}}`
+	for name, c := range map[string]struct {
+		answer  string
+		during  func(dir string) error // while the server replaces the key
+		message string
+		hint    string
+		saved   bool
+	}{
+		"config not writable": {answer: answer, message: "writing config", hint: "config set-key`",
+			during: func(dir string) error { return os.Chmod(dir, 0o500) }},
+		"config no longer readable": {answer: answer, message: "parsing config", hint: "config set-key`",
+			during: func(dir string) error { return os.WriteFile(filepath.Join(dir, "config.json"), []byte("{"), 0o600) }},
+		"profile gone": {answer: answer, message: `"default" not found`, hint: "config set-key`",
+			during: func(dir string) error {
+				return os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"active_profile":"shop","profiles":{"shop":{"url":"https://shop.example.com","api_key":"shop-key-12345678"}}}`), 0o600)
+			}},
+		"no end time":            {answer: noEnd, message: "when the old key ends", hint: "p202 user apikey list 7", saved: true},
+		"text around the answer": {answer: "Notice: something\n" + answer, message: "could not be read", hint: "p202 user apikey list 7", saved: true},
+	} {
+		for _, format := range []string{"--json", "--table", "--csv", "--quiet"} {
+			t.Run(name+" "+format, func(t *testing.T) {
+				tmp := t.TempDir()
+				dir := filepath.Join(tmp, ".p202")
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if c.during != nil {
+						if err := c.during(dir); err != nil {
+							t.Error(err)
+						}
+					}
+					w.WriteHeader(201)
+					w.Write([]byte(c.answer))
+				}))
+				defer srv.Close()
+				setTestHome(t, tmp)
+				writeTestConfig(t, tmp, srv.URL, "old-key-12345678")
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+				stdout, stderr, err := executeCommand("user", "apikey", "rotate", "7", "old-key-12345678", "--update-config", "--profile", "default", format)
+				if !strings.Contains(stdout, "new-key-abcdef1234") {
+					t.Errorf("stdout %q does not hold the new key", stdout)
+				}
+				if err == nil || exitCodeForError(err) != ExitPartialFailure {
+					t.Fatalf("err %v, exit %d, want %d", err, exitCodeForError(err), ExitPartialFailure)
+				}
+				if !strings.Contains(err.Error(), c.message) || !strings.Contains(hintFor(err), c.hint) {
+					t.Errorf("error %q, hint %q, want %q and %q", err, hintFor(err), c.message, c.hint)
+				}
+				if format != "--json" {
+					return
+				}
+				var out map[string]interface{}
+				if jsonErr := json.Unmarshal([]byte(stdout), &out); jsonErr != nil {
+					t.Fatalf("stdout %q: %v", stdout, jsonErr)
+				}
+				if out["new_api_key"] != "new-key-abcdef1234" || out["config_updated"] != c.saved || out["error"] == nil {
+					t.Errorf("out = %v, want the key, config_updated %v and the error", out, c.saved)
+				}
+				if strings.TrimSpace(stderr) != "" {
+					t.Errorf("stderr %q: under --json it holds only the error", stderr)
+				}
+				if c.saved {
+					if _, savedKey := readSavedConfigURLAndKey(t, tmp); savedKey != "new-key-abcdef1234" {
+						t.Errorf("saved API key = %q, want the new one", savedKey)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Nothing is replaced when the profile the new key would be saved to is not
+// there, and a lost answer says the key may have been replaced.
+func TestUserAPIKeyRotateBeforeAndWithoutAnAnswer(t *testing.T) {
+	posts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts++
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		conn.Close()
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "old-key-12345678")
+
+	_, _, err := executeCommand("user", "apikey", "rotate", "7", "old-key-12345678", "--update-config", "--json")
+	if posts != 1 || err == nil || exitCodeForError(err) != ExitNetwork {
+		t.Fatalf("%d requests, err %v, exit %d", posts, err, exitCodeForError(err))
+	}
+	if hint := hintFor(err); !strings.Contains(hint, "may have been replaced") || !strings.Contains(hint, "p202 user apikey list 7") {
+		t.Errorf("hint %q does not say the key may have been replaced and where to look", hint)
+	}
+
+	if _, _, err := executeCommand("user", "apikey", "rotate", "7", "old-key-12345678", "--update-config", "--profile", "nope", "--json"); err == nil || posts != 1 {
+		t.Errorf("a profile that does not exist: err %v, %d requests, want an error before a second one", err, posts)
+	}
+}
+
+// An accepted replace whose answer holds no new key is the server's failure,
+// not the input's, and its hint says one thing about what happened.
+func TestUserAPIKeyRotateAnswerWithoutAKeyIsAServerFailure(t *testing.T) {
+	answer := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(201)
+		w.Write([]byte(answer))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "old-key-12345678")
+	for _, answer = range []string{`{"data":{"user_id":7}}`, `<html>Welcome</html>`, ``} {
+		stdout, _, err := executeCommand("user", "apikey", "rotate", "7", "old-key-12345678", "--update-config", "--json")
+		if err == nil || exitCodeForError(err) != ExitServer || api.ErrorCategory(err) != "server" || stdout != "" {
+			t.Errorf("answer %q: err %v, category %q, exit %d, stdout %q, want server and %d", answer, err, api.ErrorCategory(err), exitCodeForError(err), stdout, ExitServer)
+			continue
+		}
+		hint := hintFor(err)
+		if !strings.Contains(hint, "may have been replaced") || strings.Contains(hint, "The key was replaced") || !strings.Contains(hint, "p202 user apikey list 7") {
+			t.Errorf("answer %q: hint %q, want what may have happened, once, and where to look", answer, hint)
+		}
+		if _, savedKey := readSavedConfigURLAndKey(t, tmp); savedKey != "old-key-12345678" {
+			t.Errorf("answer %q: saved API key = %q, want the old one kept", answer, savedKey)
+		}
+	}
+}
+
+// --quiet prints the one thing that is shown once.
+func TestUserAPIKeyRotateQuietPrintsTheNewKey(t *testing.T) {
+	var body map[string]interface{}
+	var other []string
+	srv := replaceServer(t, &body, &other)
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	stdout, _, err := executeCommand("user", "apikey", "rotate", "7", "old-key-12345678", "--quiet")
+	if err != nil || stdout != "new-key-abcdef1234\n" {
+		t.Errorf("stdout %q, err %v, want the new key alone", stdout, err)
+	}
+}
+
 func TestClickList(t *testing.T) {
 	var gotPath string
 
@@ -4638,6 +4712,45 @@ func TestPaginationWarningAppearsInTableMode(t *testing.T) {
 
 	if !strings.Contains(stderr, "Warning: Showing 2 of 50 results") {
 		t.Errorf("expected truncation warning in stderr, got: %q", stderr)
+	}
+}
+
+// The warning names the flag that reads the rest, and only one the command has.
+func TestPaginationWarningNamesTheCommandsOwnFlags(t *testing.T) {
+	answer := ""
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(answer))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	const current = `{"data":[{"id":1},{"id":2}],"truncated":true,"pagination":{"total":50,"limit":2,"offset":4}}`
+	const older = `{"data":[{"id":1},{"id":2}],"pagination":{"total":50,"limit":2,"offset":4}}`
+	for _, c := range []struct {
+		args []string
+		all  bool
+	}{
+		{[]string{"campaign", "list"}, true},
+		{[]string{"conversion", "list"}, true},
+		{[]string{"destination", "deliveries", "1"}, false},
+		{[]string{"goal", "outcomes", "1"}, false},
+		{[]string{"ltv", "products"}, false},
+		{[]string{"ltv", "companies"}, false},
+	} {
+		for _, answer = range []string{current, older} {
+			_, stderr, err := executeCommand(append(c.args, "--table")...)
+			if err != nil {
+				t.Errorf("%v: %v", c.args, err)
+				continue
+			}
+			if !strings.Contains(stderr, "Warning: ") || strings.Contains(stderr, "--all") != c.all {
+				t.Errorf("%v: stderr %q, want a warning naming --all: %v", c.args, stderr, c.all)
+			}
+			if !c.all && !strings.Contains(stderr, "--offset 6") {
+				t.Errorf("%v: stderr %q does not name the next --offset", c.args, stderr)
+			}
+		}
 	}
 }
 

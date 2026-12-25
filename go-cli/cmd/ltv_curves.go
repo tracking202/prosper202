@@ -13,8 +13,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ltvCurvesBy are CohortCurvesController::BY: one row per cohort, or per
-// traffic source. The server refuses any other `by`.
+// ltvCurvesBy are CohortCurvesController::BY: one row per cohort, traffic
+// source, traffic source account or campaign. The server refuses any other `by`.
 var ltvCurvesBy = []string{"cohort", "ppc_network", "ppc_account", "campaign"}
 
 // ltvCurvesDecimal is the server's reading of a decimal parameter
@@ -35,7 +35,7 @@ const (
 
 var ltvCurvesCmd = &cobra.Command{
 	Use:   "curves",
-	Short: "Cohort retention and LTV curves with fitted ranges, by cohort or traffic source",
+	Short: "Cohort retention and LTV curves with fitted ranges, by cohort, traffic source, traffic source account or campaign",
 	Long: "Customers grouped by the month they first paid: how many were still active each month after, the\n" +
 		"retention curve fitted to them and extended to 36 months, and the revenue a starting customer brings\n" +
 		"over 12, 24 and 36 months (what each cohort was paid in each month of its age, a younger cohort's months\n" +
@@ -45,8 +45,8 @@ var ltvCurvesCmd = &cobra.Command{
 		"the last months may still bring payments: retention is counted through window.settled_through and\n" +
 		"each cohort's months_maturing says how many of its months are not counted yet. A cohort of fewer than\n" +
 		"30 customers is marked few_customers and not projected, and is left out of the trend.\n\n" +
-		"--by ppc_network, ppc_account or campaign gives one row per traffic source of the customer's first\n" +
-		"click, each with its own curve; a source with fewer than 30 customers is marked few_customers.\n" +
+		"--by ppc_network, ppc_account or campaign gives one row per traffic source, traffic source account or\n" +
+		"campaign of the customer's first click, each with its own curve; a row with fewer than 30 customers is marked few_customers.\n" +
 		"Without --gross-margin-pct the values are revenue (columns revenue_12 to revenue_36); with it they are\n" +
 		"gross profit (gross_profit_12 to gross_profit_36). Prosper202 does not know your margin. Each range is\n" +
 		"meant to hold the true value 9 times in 10 (total.range_level); in simulations it did 89 to 97% of the\n" +
@@ -104,7 +104,7 @@ func collectLtvCurvesParams(cmd *cobra.Command) (map[string]string, error) {
 	if by != "" {
 		if !containsString(ltvCurvesBy, by) {
 			return nil, validationError("--by must be one of %s, got %q", strings.Join(ltvCurvesBy, ", "), by).
-				WithHint("cohort (the default) gives one row per month of first payment; the others one row per traffic source.")
+				WithHint("cohort (the default) gives one row per month of first payment; ppc_network one per traffic source, ppc_account one per traffic source account, campaign one per campaign.")
 		}
 		params["by"] = by
 	}
@@ -354,7 +354,7 @@ func ltvCurvesNote(data []byte) string {
 }
 
 func init() {
-	ltvCurvesCmd.Flags().StringP("by", "b", "", "Rows per cohort (default) or per traffic source: "+strings.Join(ltvCurvesBy, ", "))
+	ltvCurvesCmd.Flags().StringP("by", "b", "", "Rows per cohort (default), traffic source (ppc_network), traffic source account (ppc_account) or campaign")
 	enumFlag(ltvCurvesCmd, "by", newEnum(ltvCurvesBy))
 	ltvCurvesCmd.Flags().String("months", "", "Months of cohorts to read, ending with last month (2-60, default 24)")
 	ltvCurvesCmd.Flags().String("gross_margin_pct", "", "Your gross margin as a percent of revenue, above 0, up to 100 (left out: values are revenue, not profit)")

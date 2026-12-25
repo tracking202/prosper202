@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Setup;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Integrations\Manifest;
+use Prosper202\Integrations\Registry;
 use Prosper202\User\ServedPreferences;
 use Tests\Support\SourceScan;
 
@@ -23,7 +25,7 @@ use Tests\Support\SourceScan;
  * preference secret, and the page and 202-account/ajax/ in full):
  *
  *  - A secret's value is read by a subscript that names a secret
- *    (ServedPreferences::SECRET and the PayKickstart form field; in full,
+ *    (ServedPreferences::secretColumns() and the PayKickstart form field; in full,
  *    also the DNI key and the account's own keys; a literal, `"$row[name]"`,
  *    or JVZooKey::COLUMN / PayKickstartKeys::COLUMN / ShopifyWebhookSecret::NAME),
  *    a secret opened from the sealed store (`->open(` or `->openEach(`, on
@@ -101,7 +103,7 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
                 . ' the landing page needs it; the key is a secret until the optimizer is shown to take it only'
                 . ' as a site\'s name, so the card shows SavedSecret::hint() of it and no bare key (owner, 4HSN)',
             'p202_account_flash(\'ok\', $keyOutcome === \'kept\' ? \'Nothing changed: your saved \''
-                . ' . $keyLabel . \' is kept.\''
+                . ' . $keySecret->label . \' is kept.\''
                 => 'processApiKeyUpdate()\'s answer, \'saved\' or \'kept\', picks one of two fixed sentences; it is'
                 . ' tainted only because the save is handed the row read under the settings lock (ShownSettings)',
         ],
@@ -131,13 +133,12 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         }
     }
 
-    public function testEveryKeyCardIsForASecretColumn(): void
+    public function testEveryKeyCardIsForASecretTheScanNames(): void
     {
-        $page = SourceScan::phpFiles()[self::PAGE];
-        preg_match_all("/'field' => '([a-z0-9_]+)'/", $page, $m);
-        self::assertCount(4, $m[1], 'the four key cards');
-        foreach ($m[1] as $field) {
-            self::assertContains($field, ServedPreferences::SECRET, "the $field card shows a secret column");
+        $cards = array_filter(Registry::all(), static fn (Manifest $m): bool => $m->card !== null);
+        self::assertGreaterThanOrEqual(4, count($cards), 'the key cards');
+        foreach ($cards as $id => $manifest) {
+            self::assertContains($manifest->secret->name, self::secretNames(false), "the $id card shows a secret");
         }
     }
 
@@ -173,6 +174,7 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         yield 'printf' => [$o . 'printf(\'%s\', $user_row[\'zaxaa_api_signature\']);'];
         yield 'die' => [$o . 'die($user_row[\'ipqs_api_key\']);'];
         yield 'a secret opened from the store' => [$o . '$s = $store->open(1, ShopifyWebhookSecret::NAME, 1)?->current; echo $s;'];
+        yield 'an integration\'s, opened wherever it is kept' => [$o . '$s = $keyStored->open($user_row); echo $e($s);'];
         yield 'every account\'s, opened' => [$o . 'foreach ($store->openEach(\'x\', 1) as $v) { echo $v->current; }'];
         yield 'a store secret by its name' => [$o . 'echo $_POST[ShopifyWebhookSecret::NAME];'];
         yield 'a sanitizer\'s answer used beside the value' => [
@@ -223,7 +225,7 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
     /** @return list<string> */
     private static function secretNames(bool $strict): array
     {
-        return [...ServedPreferences::SECRET, ...ServedPreferences::SEALED, 'paykickstart_ipn_secret_key',
+        return [...ServedPreferences::secretColumns(), ...ServedPreferences::sealed(), 'paykickstart_ipn_secret_key',
             ...($strict ? self::MORE_SECRETS : [])];
     }
 

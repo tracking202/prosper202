@@ -54,8 +54,24 @@ final class EventsController
         $this->conn = new Connection($db);
     }
 
-    /** @param array<string, mixed> $payload */
-    public function create(array $payload): array
+    /**
+     * Refuses what create() would, written nowhere; the events are stored as sent.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{}
+     */
+    public function planned(array $payload): array
+    {
+        $this->read($payload, time());
+
+        return [];
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array{0: int, 1: list<GoalEvent>}
+     */
+    private function read(array $payload, int $now): array
     {
         \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['click_id', 'events'], 'an events body');
         $clickId = self::clickId($payload['click_id'] ?? null);
@@ -64,11 +80,6 @@ final class EventsController
             throw new ValidationException('Invalid events', ['events' => 'must be a list of 1-' . self::MAX_EVENTS . ' events: {"event_id", "name", "occurred_at"?, "properties"?, "revenue"?, "transaction_id"?}']);
         }
 
-        // One reading of the clock for the whole request: the events are
-        // received at it, and whether the campaign's goals evaluate them is
-        // decided at it. A second read could land past a goal's end and
-        // answer goals_evaluated: false beside the outcomes it wrote.
-        $now = $this->clock !== null ? (int) ($this->clock)() : time();
         $events = [];
         $errors = [];
         foreach ($raw as $i => $e) {
@@ -99,7 +110,7 @@ final class EventsController
                 ], $path);
                 // Without an occurred_at the time is this server's, and a
                 // retry of the event later is still the same event.
-                $event = $event->viaEventsApi();
+                $event = $event->viaEventsApi()->confirmedBy(\Prosper202\Conversion\Ledger\ConfirmedBy::ACCOUNT);
                 $events[] = array_key_exists('occurred_at', $e) ? $event : $event->clockedByServer();
             } catch (InvalidGoalDefinition $ex) {
                 $errors += $ex->errors();
@@ -109,6 +120,19 @@ final class EventsController
             ksort($errors);
             throw new ValidationException('The events are invalid', $errors);
         }
+
+        return [$clickId, $events];
+    }
+
+    /** @param array<string, mixed> $payload */
+    public function create(array $payload): array
+    {
+        // One reading of the clock for the whole request: the events are
+        // received at it, and whether the campaign's goals evaluate them is
+        // decided at it. A second read could land past a goal's end and
+        // answer goals_evaluated: false beside the outcomes it wrote.
+        $now = $this->clock !== null ? (int) ($this->clock)() : time();
+        [$clickId, $events] = $this->read($payload, $now);
 
         $notifier = new TrafficSourceNotifier($this->conn, false);
         $engine = new GoalEngine($this->conn, null, null, null, $notifier);

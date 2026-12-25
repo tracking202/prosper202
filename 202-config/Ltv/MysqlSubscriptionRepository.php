@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Ltv;
 
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\RetryTransactionException;
 use RuntimeException;
 
 /**
@@ -47,9 +48,12 @@ final class MysqlSubscriptionRepository
      *        billing_interval (default month), billing_interval_count,
      *        status, started_at, current_period_start, current_period_end,
      *        grace_days, customer_crm.
+     * @param (callable(int, int, string, ?string): void)|null $also run last, in the
+     *        transaction, with the subscription's and the customer's id, the
+     *        status written and the one it replaced (null: created here)
      * @return array{subscriptionId: int, customerId: int}
      */
-    public function upsert(int $userId, array $payload): array
+    public function upsert(int $userId, array $payload, ?callable $also = null): array
     {
         $externalSubId = trim((string) ($payload['external_sub_id'] ?? ''));
         if ($externalSubId === '') {
@@ -114,7 +118,8 @@ final class MysqlSubscriptionRepository
             $periodStart,
             $periodEnd,
             $graceDays,
-            $now
+            $now,
+            $also
         ): array {
             // Identity creation inside the same transaction: a failed
             // subscription write must roll the fresh customer/alias back
@@ -128,11 +133,19 @@ final class MysqlSubscriptionRepository
             // first commits, then reads the owner IT actually displaces —
             // an unlocked read would let both see the same stale owner and
             // leave an intermediate owner's MRR rollup never refreshed.
-            $prevStmt = $this->conn->prepareWrite(
-                'SELECT customer_id FROM 202_subscriptions WHERE user_id = ? AND external_sub_id = ? LIMIT 1 FOR UPDATE'
-            );
-            $this->conn->bind($prevStmt, 'is', [$userId, $externalSubId]);
-            $previous = $this->conn->fetchOne($prevStmt);
+            // Locked only when it is there: locking a row that is not locks
+            // the gap other new subscriptions go into (CLAUDE.md #36).
+            $previous = null;
+            foreach (['', ' FOR UPDATE'] as $lock) {
+                $prevStmt = $this->conn->prepareWrite(
+                    'SELECT customer_id, status FROM 202_subscriptions WHERE user_id = ? AND external_sub_id = ? LIMIT 1' . $lock
+                );
+                $this->conn->bind($prevStmt, 'is', [$userId, $externalSubId]);
+                $previous = $this->conn->fetchOne($prevStmt);
+                if ($previous === null) {
+                    break;
+                }
+            }
 
             // A first failed charge keeps its unpaid trial origin. Repeated
             // delinquency snapshots preserve the origin until payment or a status change.
@@ -144,7 +157,6 @@ final class MysqlSubscriptionRepository
                      canceled_at, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
-                    subscription_id = LAST_INSERT_ID(subscription_id),
                     customer_id = VALUES(customer_id),
                     plan_name = VALUES(plan_name),
                     amount = VALUES(amount),
@@ -190,7 +202,16 @@ final class MysqlSubscriptionRepository
                 $now,
                 $now,
             ]);
-            $subscriptionId = $this->conn->executeInsert($stmt);
+            // 1 is a new row. Anything else, where the look above found none,
+            // changed one committed since: run again to read its owner.
+            if ($this->conn->executeUpdate($stmt) !== 1 && $previous === null) {
+                throw new RetryTransactionException('The subscription was created by another request at the same moment. Send it again.');
+            }
+            $idStmt = $this->conn->prepareWrite(
+                'SELECT subscription_id FROM 202_subscriptions WHERE user_id = ? AND external_sub_id = ? LIMIT 1'
+            );
+            $this->conn->bind($idStmt, 'is', [$userId, $externalSubId]);
+            $subscriptionId = (int) ($this->conn->fetchOne($idStmt)['subscription_id'] ?? 0);
             if ($subscriptionId <= 0) {
                 throw new RuntimeException('Subscription upsert did not yield a subscription_id');
             }
@@ -201,22 +222,14 @@ final class MysqlSubscriptionRepository
                 $this->refreshCustomerSubscriptionRollups($userId, (int) $previous['customer_id'], $now);
             }
 
-            return [$subscriptionId, $customerId];
+            if ($also !== null) {
+                $also($subscriptionId, $customerId, $status, $previous === null ? null : (string) $previous['status']);
+            }
+
+            return ['subscriptionId' => $subscriptionId, 'customerId' => $customerId];
         });
 
-        try {
-            [$subscriptionId, $customerId] = $write();
-        } catch (\Throwable $e) {
-            if (!Connection::isRetryableLockError($e)) {
-                throw $e;
-            }
-            // Two concurrent FIRST-TIME upserts of the same external_sub_id
-            // can deadlock on the FOR UPDATE gap + insert-intention locks;
-            // the retry sees the winner's committed row and updates it.
-            [$subscriptionId, $customerId] = $write();
-        }
-
-        return ['subscriptionId' => $subscriptionId, 'customerId' => $customerId];
+        return Connection::retryLockErrors($write);
     }
 
     /**
@@ -233,12 +246,20 @@ final class MysqlSubscriptionRepository
      * @param array<string, mixed> $payload Optional: amount (defaults to the
      *        subscription amount for renewal), occurred_at, idempotency_key,
      *        transaction_id, current_period_end (renewal).
+     * @param (callable(int, int, string, ?string): void)|null $also run last, in the
+     *        transaction, with the subscription's and the customer's id, the
+     *        status written and the one it replaced, when the event changed something
      * @return array{eventId: int|null, inserted: bool, changed: bool, subscriptionId: int, customerId: int}
      *         `changed` is false for idempotent replays (duplicate
      *         renewal/refund keys, repeat cancels) — nothing was modified.
      */
-    public function recordEvent(int $userId, string $externalSubId, string $eventType, array $payload): array
-    {
+    public function recordEvent(
+        int $userId,
+        string $externalSubId,
+        string $eventType,
+        array $payload,
+        ?callable $also = null
+    ): array {
         if (!in_array($eventType, ['renewal', 'cancel', 'refund'], true)) {
             throw new LtvInputException('event_type', 'event type must be renewal, cancel or refund');
         }
@@ -247,7 +268,7 @@ final class MysqlSubscriptionRepository
         $occurredAt = (int) ($payload['occurred_at'] ?? $now);
         $currency = $this->validateCurrency($userId, $payload['currency'] ?? null);
 
-        return $this->conn->transaction(function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now): array {
+        $write = function () use ($userId, $externalSubId, $eventType, $payload, $currency, $occurredAt, $now, $also): array {
             // Lock the subscription row so concurrent renewals serialize.
             $stmt = $this->conn->prepareWrite(
                 'SELECT subscription_id, customer_id, amount, billing_interval, billing_interval_count,
@@ -266,11 +287,13 @@ final class MysqlSubscriptionRepository
             $eventId = null;
             $inserted = false;
             $changed = false;
+            $status = (string) $sub['status'];
 
             if ($eventType === 'cancel') {
                 // A repeat cancel is an idempotent no-op — report it as
                 // unchanged so callers (webhooks) don't re-notify.
                 $changed = ((string) $sub['status']) !== 'canceled';
+                $status = 'canceled';
                 $upd = $this->conn->prepareWrite(
                     "UPDATE 202_subscriptions
                      SET status_before_cancel = IF(status = 'canceled', status_before_cancel, COALESCE(status_before_cancel, status)),
@@ -347,7 +370,7 @@ final class MysqlSubscriptionRepository
                 // alone is scoped and only suggests a duplicate for this owner.
                 $reference = $transactionId !== '' ? $transactionId : $rawKey;
                 $import = !$replay && $reference !== ''
-                    ? $this->customers->findEventByIdempotencyKey($userId, $reference, true)
+                    ? $this->customers->importedPayment($userId, $reference)
                     : null;
                 if ($import !== null && ($transactionId !== '' || $import['customer_id'] === $customerId)) {
                     throw new LtvConflictException(
@@ -368,6 +391,10 @@ final class MysqlSubscriptionRepository
                 ], $now);
                 $eventId = $event['eventId'];
                 $inserted = $event['inserted'];
+                // An import the reference only suggested (another customer's) was let through above.
+                if ($inserted && $import === null && $reference !== '') {
+                    $this->customers->retryIfImported($userId, $reference);
+                }
                 // Money events only change state when the ledger insert is
                 // new; an idempotent replay leaves everything untouched.
                 $changed = $inserted;
@@ -413,11 +440,15 @@ final class MysqlSubscriptionRepository
                         );
                         $this->conn->bind($upd, 'diiii', [$mrr, $occurredAt, $newPeriodEnd, $now, $subscriptionId]);
                         $this->conn->executeUpdate($upd);
+                        $status = 'active';
                     }
                 }
             }
 
             $this->refreshCustomerSubscriptionRollups($userId, $customerId, $now);
+            if ($changed && $also !== null) {
+                $also($subscriptionId, $customerId, $status, (string) $sub['status']);
+            }
 
             return [
                 'eventId' => $eventId,
@@ -426,7 +457,10 @@ final class MysqlSubscriptionRepository
                 'subscriptionId' => $subscriptionId,
                 'customerId' => $customerId,
             ];
-        });
+        };
+
+        // A deadlock runs again, a lock wait timeout does not (#34).
+        return Connection::retryLockErrors(fn (): array => $this->conn->transaction($write), timeoutTries: 1);
     }
 
     /**
@@ -608,27 +642,63 @@ final class MysqlSubscriptionRepository
         }
         $statusWhere = ($status !== null && $status !== '') ? ' AND s.status = ?' : '';
 
-        $sql = 'SELECT s.subscription_id, s.external_sub_id, s.plan_name, s.amount, s.currency,
+        return $this->conn->atOneMoment(fn (): array => $this->listNow($userId, $status, $statusWhere, max(1, $limit), max(0, $offset)));
+    }
+
+    /** @return array{rows: list<array<string, mixed>>, total: int} listForUser()'s answer */
+    private function listNow(int $userId, ?string $status, string $statusWhere, int $limit, int $offset): array
+    {
+        $cur = LtvCurrencies::of($this->conn, $userId);
+        $columns = 's.subscription_id, s.external_sub_id, s.plan_name, s.amount, s.currency,
                        s.billing_interval, s.billing_interval_count, s.status, s.mrr,
-                       s.started_at, s.current_period_end, s.canceled_at,
-                       s.customer_id, c.first_name, c.last_name, c.email, c.company,
-                       c.total_revenue AS customer_ltv
-                FROM 202_subscriptions s
+                       s.started_at, s.current_period_end, s.canceled_at, s.customer_id';
+        $customer = 'c.first_name, c.last_name, c.email, c.company';
+        // The page first: what its customers paid in other currencies is summed for them alone, by the
+        // statement that reads the stored sum it is taken from. The page is named once: MariaDB sorts
+        // the account's subscriptions again for each use of a WITH.
+        $sql = "SELECT $columns, $customer, c.total_revenue AS customer_ltv"
+            . ($cur->mixed() ? ', re.currency AS other_currency, SUM(CASE WHEN ' . $cur->foreign('re') . ' THEN re.amount END) AS other_paid' : '') . "
+                FROM (
+                    SELECT $columns, s.user_id, s.updated_at
+                    FROM 202_subscriptions s
+                    WHERE s.user_id = ?$statusWhere
+                    ORDER BY s.updated_at DESC, s.subscription_id DESC
+                    LIMIT ? OFFSET ?
+                ) s" . ($cur->mixed() ? "
                 LEFT JOIN 202_customers c ON c.customer_id = s.customer_id AND c.user_id = s.user_id
-                WHERE s.user_id = ?' . $statusWhere . '
-                ORDER BY s.updated_at DESC, s.subscription_id DESC
-                LIMIT ? OFFSET ?';
+                LEFT JOIN 202_revenue_events re ON re.customer_id = s.customer_id AND re.user_id = s.user_id
+                GROUP BY $columns, $customer, c.total_revenue, s.updated_at, re.currency
+                ORDER BY s.updated_at DESC, s.subscription_id DESC" : "
+                LEFT JOIN 202_customers c ON c.customer_id = s.customer_id AND c.user_id = s.user_id
+                ORDER BY s.updated_at DESC, s.subscription_id DESC");
         $stmt = $this->conn->prepareRead($sql);
         if ($statusWhere !== '') {
-            $this->conn->bind($stmt, 'isii', [$userId, $status, max(1, $limit), max(0, $offset)]);
+            $this->conn->bind($stmt, 'isii', [$userId, $status, $limit, $offset]);
         } else {
-            $this->conn->bind($stmt, 'iii', [$userId, max(1, $limit), max(0, $offset)]);
+            $this->conn->bind($stmt, 'iii', [$userId, $limit, $offset]);
         }
+        $rows = $paid = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $id = (int) $row['subscription_id'];
+            if (($row['other_paid'] ?? null) !== null) {
+                $paid[] = ['k' => $id, 'currency' => $row['other_currency'], 'total_revenue' => $row['other_paid']];
+            }
+            unset($row['other_currency'], $row['other_paid']);
+            $rows[$id] ??= $row;
+        }
+        $others = $cur->listed($paid);
         // customer_ltv is null for a subscription whose customer row is gone.
-        $rows = array_map(
-            static fn (array $row): array => LtvNumbers::decimals($row, ['amount', 'mrr', 'customer_ltv']),
-            $this->conn->fetchAll($stmt)
-        );
+        // It is in the account's currency, the subscription's own amounts in `currency`.
+        $rows = array_map(static function (array $row) use ($cur, $others): array {
+            $row = LtvNumbers::decimals($row, ['amount', 'mrr', 'customer_ltv']) + ['customer_ltv_currency' => $cur->currency];
+            $paid = $others[(string) $row['subscription_id']] ?? [];
+            if ($paid !== [] && $row['customer_ltv'] !== null) {
+                $row['customer_ltv'] = round($row['customer_ltv'] - array_sum(array_column($paid, 'total_revenue')), 5);
+                $row['customer_ltv_other_currencies'] = $paid;
+            }
+
+            return $row;
+        }, array_values($rows));
 
         $countSql = 'SELECT COUNT(*) AS total FROM 202_subscriptions s WHERE s.user_id = ?' . $statusWhere;
         $countStmt = $this->conn->prepareRead($countSql);

@@ -7,7 +7,7 @@ namespace Prosper202\Ltv;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Identity\CustomerId;
-use Prosper202\Identity\IdentityGraph;
+use Prosper202\Identity\IdentityKeys;
 use Prosper202\Identity\IdentitySignal;
 use Prosper202\Identity\SignalType;
 
@@ -36,6 +36,7 @@ final class MysqlCustomerCrmRepository
         'customer-aliases' => '202_customer_aliases',
         'personalization-tokens' => '202_personalization_tokens',
         'customer-field-values' => '202_customer_field_values',
+        'engagement-events' => '202_engagement_events',
     ];
 
     /**
@@ -64,21 +65,24 @@ final class MysqlCustomerCrmRepository
      */
     public function get(int $userId, int $customerId, int $eventLimit = 20): ?array
     {
+        return $this->conn->atOneMoment(fn (): ?array => $this->getNow($userId, $customerId, $eventLimit));
+    }
+
+    /** @return array<string, mixed>|null get()'s answer */
+    private function getNow(int $userId, int $customerId, int $eventLimit): ?array
+    {
         $eventLimit = max(1, min(200, $eventLimit));
-        $stmt = $this->conn->prepareRead(
-            'SELECT customer_id, merged_into_customer_id, primary_ref, first_name, last_name, email,
+        $customer = LtvCurrencies::of($this->conn, $userId)->customer(
+            'customer_id, merged_into_customer_id, primary_ref, first_name, last_name, email,
                     phone, company, company_id, address_line1, address_line2, city, region, postal_code, country,
                     first_seen_time, last_activity_time, first_click_id,
                     order_count, total_revenue, refunded_amount, active_subscription_count, mrr,
-                    status, created_at, updated_at
-             FROM 202_customers WHERE customer_id = ? AND user_id = ? LIMIT 1'
+                    status, created_at, updated_at',
+            $customerId
         );
-        $this->conn->bind($stmt, 'ii', [$customerId, $userId]);
-        $customer = $this->conn->fetchOne($stmt);
         if ($customer === null) {
             return null;
         }
-        $customer = LtvNumbers::decimals($customer, ['total_revenue', 'refunded_amount', 'mrr']);
 
         $stmt = $this->conn->prepareRead(
             'SELECT alias_id, alias_type, alias_value, created_at FROM 202_customer_aliases
@@ -169,8 +173,9 @@ final class MysqlCustomerCrmRepository
      * @param array<string, mixed> $payload customer_id OR customer_ref
      *        (+customer_ref_type); optional CRM columns, email, aliases
      *        (list of {type, value}), custom_fields (map key => value).
+     * @param (callable(int): void)|null $also run last, in the transaction, with the customer's id
      */
-    public function upsert(int $userId, array $payload): int
+    public function upsert(int $userId, array $payload, ?callable $also = null): int
     {
         $now = time();
 
@@ -179,7 +184,7 @@ final class MysqlCustomerCrmRepository
         // freshly created customer/alias back with it instead of leaving a
         // committed partial record. Connection::transaction() refuses to
         // nest, so every step below runs in this one.
-        return $this->conn->transaction(function () use ($userId, $payload, $now): int {
+        return Connection::retryLockErrors(fn (): int => $this->conn->transaction(function () use ($userId, $payload, $now, $also): int {
             $customerId = $this->resolveTarget($userId, $payload, $now);
 
             $this->applyCrmFields($userId, $customerId, $payload, $now);
@@ -218,9 +223,12 @@ final class MysqlCustomerCrmRepository
             }
 
             $this->applyCustomFields($userId, $customerId, $payload, $now);
+            if ($also !== null) {
+                $also($customerId);
+            }
 
             return $customerId;
-        });
+        }), timeoutTries: 1);
     }
 
     /**
@@ -228,8 +236,10 @@ final class MysqlCustomerCrmRepository
      * click links, subscriptions and custom-field values; set the merge
      * pointer; reconcile the target's rollups from the ledger. One
      * transaction.
+     *
+     * @param (callable(): void)|null $also run last, in the transaction
      */
-    public function merge(int $userId, int $sourceId, int $targetId): void
+    public function merge(int $userId, int $sourceId, int $targetId, ?callable $also = null): void
     {
         if ($sourceId === $targetId) {
             throw new LtvInputException('source_customer_id', 'Cannot merge a customer into itself');
@@ -254,7 +264,7 @@ final class MysqlCustomerCrmRepository
         }
 
         $now = time();
-        $this->conn->transaction(function () use ($userId, $sourceId, $targetId, $terminalTarget, $now): void {
+        $this->conn->transaction(function () use ($userId, $sourceId, $targetId, $terminalTarget, $now, $also): void {
             // Lock every involved customer row in ascending id order and
             // re-validate: two concurrent merges of the same pair (either
             // direction) would otherwise both pass the prechecks above and
@@ -404,6 +414,9 @@ final class MysqlCustomerCrmRepository
             $this->conn->executeUpdate($stmt);
 
             $this->reconcileCustomer($userId, $terminalTarget, $now);
+            if ($also !== null) {
+                $also();
+            }
         });
     }
 
@@ -411,15 +424,17 @@ final class MysqlCustomerCrmRepository
      * Erasure (GDPR-shaped): remove CRM fields, aliases and custom-field
      * values; anonymize the record. Ledger amounts are kept for revenue
      * integrity — they no longer reference any personal data.
+     *
+     * @param (callable(): void)|null $also run last, in the transaction
      */
-    public function erase(int $userId, int $customerId): void
+    public function erase(int $userId, int $customerId, ?callable $also = null): void
     {
         if (!$this->customers->customerBelongsToUser($customerId, $userId)) {
             throw new RecordNotFoundException('Customer not found for this account');
         }
 
         $now = time();
-        $this->conn->transaction(function () use ($userId, $customerId, $now): void {
+        $this->conn->transaction(function () use ($userId, $customerId, $now, $also): void {
             // Take the same customer lock as delivery before clearing the
             // decisions, so an in-flight assignment cannot survive erasure.
             $customer = $this->conn->prepareWrite(
@@ -455,6 +470,9 @@ final class MysqlCustomerCrmRepository
             );
             $this->conn->bind($stmt, 'iii', [$now, $customerId, $userId]);
             $this->conn->executeUpdate($stmt);
+            if ($also !== null) {
+                $also();
+            }
         });
     }
 
@@ -505,14 +523,7 @@ final class MysqlCustomerCrmRepository
      */
     private function eraseIdentitySignals(int $userId, int $customerId): void
     {
-        $stmt = $this->conn->prepareWrite('SELECT hash_key FROM 202_identity_keys WHERE user_id = ? LIMIT 1');
-        $this->conn->bind($stmt, 'i', [$userId]);
-        $keys = $this->conn->fetchOne($stmt);
-        if ($keys === null) {
-            return;
-        }
-        $hashKey = (string) $keys['hash_key'];
-
+        $keys = new IdentityKeys($this->conn);
         $stmt = $this->conn->prepareWrite(
             'SELECT alias_type, alias_value FROM 202_customer_aliases WHERE customer_id = ? AND user_id = ?'
         );
@@ -523,32 +534,32 @@ final class MysqlCustomerCrmRepository
             if ($canonical === null) {
                 continue;
             }
-            $hash = IdentityGraph::hash($hashKey, new IdentitySignal(SignalType::CUSTOMER, $canonical));
+            foreach ($keys->hashesIfAny($userId, new IdentitySignal(SignalType::CUSTOMER, $canonical)) as $hash) {
+                $stmt = $this->conn->prepareWrite(
+                    'DELETE FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ?'
+                );
+                $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
+                $this->conn->executeUpdate($stmt);
 
-            $stmt = $this->conn->prepareWrite(
-                'DELETE FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ?'
-            );
-            $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
-            $this->conn->executeUpdate($stmt);
+                // Observations carry no account column; the hash is keyed by
+                // this account's secret, so no other account's row shares it.
+                $stmt = $this->conn->prepareWrite(
+                    'DELETE FROM 202_identity_observations WHERE signal_type = ? AND signal_hash = ?'
+                );
+                $this->conn->bind($stmt, 'ss', [$type, $hash]);
+                $this->conn->executeUpdate($stmt);
 
-            // Observations carry no account column; the hash is keyed by
-            // this account's secret, so no other account's row shares it.
-            $stmt = $this->conn->prepareWrite(
-                'DELETE FROM 202_identity_observations WHERE signal_type = ? AND signal_hash = ?'
-            );
-            $this->conn->bind($stmt, 'ss', [$type, $hash]);
-            $this->conn->executeUpdate($stmt);
-
-            // A merge row is the worker's to-do list (requeued_at IS NULL
-            // re-queues the conversions it moved), so it stays; only the
-            // hash that names the customer goes, replaced by a marker no
-            // HMAC can equal.
-            $stmt = $this->conn->prepareWrite(
-                "UPDATE 202_identity_merges SET signal_hash = 'erased'
-                 WHERE user_id = ? AND signal_type = ? AND signal_hash = ?"
-            );
-            $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
-            $this->conn->executeUpdate($stmt);
+                // A merge row is the worker's to-do list (requeued_at IS NULL
+                // re-queues the conversions it moved), so it stays; only the
+                // hash that names the customer goes, replaced by a marker no
+                // HMAC can equal.
+                $stmt = $this->conn->prepareWrite(
+                    "UPDATE 202_identity_merges SET signal_hash = 'erased'
+                     WHERE user_id = ? AND signal_type = ? AND signal_hash = ?"
+                );
+                $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
+                $this->conn->executeUpdate($stmt);
+            }
         }
     }
 

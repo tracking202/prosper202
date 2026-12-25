@@ -131,12 +131,12 @@ if ($t202LandingPageId !== null) {
 }
 
 // 1.9.56's other segments. The visitor's IP only when the page's account's
-// privacy setting tracks this visitor in full; dates in that account's zone.
+// masking switch leaves this visitor's whole; dates in that account's zone.
 $t202ServerData['t202IP'] = '';
 $p202PageOwner = isset($identityRow) ? (int) ($identityRow['page_user_id'] ?? 0) : 0;
 if ($p202PageOwner > 0) {
     p202ApplyOwnerPrivacy($p202PageOwner);
-    if (trackingEnabled()) {
+    if (!p202AddressMasked()) {
         $t202ServerData['t202IP'] = $visitorIp;
     }
 }
@@ -195,11 +195,26 @@ $p202ServerDataJs = $p202Js($t202ServerData, true);
 $p202ClientParamMapJs = $p202Js($t202ClientParamMap);
 $p202DcsUpdateUrlJs = $p202Js($baseUrl . 'tracking202/static/dcs-update.php');
 $p202SplitJs = $p202Js($p202Split);
+// What the page shows visitors from an AI ad (Prosper202\Setup\LandingPageAiStep):
+// null for nothing, and when it cannot be read; the page then stays as it is.
+$p202AiStep = null;
+if ($t202LandingPageId !== null && $p202SendsBeacon) {
+    try {
+        $p202AiStep = (new \Prosper202\Setup\LandingPageAiStep(new \Prosper202\Database\Connection($db)))
+            ->forPage($t202LandingPageId, $t202TrackerId, $_SERVER);
+    } catch (\Throwable $aiStepError) {
+        error_log('landing.php: could not read the AI ad step for lpip ' . $t202LandingPageId . ': '
+            . $aiStepError->getMessage());
+    }
+}
+$p202AiStepJs = $p202Js($p202AiStep, true);
+$p202AiStepUrlJs = $p202Js($baseUrl . 'tracking202/static/ai-step.php');
 // Consent (Prosper202\Consent\BannerSettings): whether the account's privacy
 // setting holds this visitor back until they say yes, and the account's
 // banner and consent tool settings. Settings that cannot be read show no
 // banner and read the page's tool: the visitor stays unasked, so unlinked.
-$p202ConsentRequired = $p202PageOwner > 0 && !trackingEnabled();
+$p202ConsentRequired = $p202PageOwner > 0
+    && p202PrivacySwitches()->holdsBack(\Prosper202\Http\PrivacyPurpose::Consent, p202VisitorMayBeInEu(...));
 $p202Consent = \Prosper202\Consent\BannerSettings::defaults();
 if ($p202PageOwner > 0) {
     try {
@@ -244,6 +259,7 @@ function createCookie(name, value, days) {
             if (name === 'tracking202subid' && context.subid !== value) { return; }
 		}
 	}
+	if ((name === 'tracking202p13n' || name === 'tracking202p13nh') && value !== '' && p202VisitorRefused()) { return; }
 	var expires = "";
 	if (days) {
 		var date = new Date();
@@ -414,6 +430,9 @@ var P202_LPID_KEY = 'p202lpid';
 var P202_CONSENT_KEY = 'p202_consent';
 var P202_CONSENT_AT_KEY = 'p202_consent_at';
 var P202_CONSENT_LIFETIME = 395 * 86400000;
+// What the page's Google Consent Mode tool said of ad_user_data beside the
+// yes kept: '1' granted, '0' not. Gone with the yes.
+var P202_CONSENT_ADS_KEY = 'p202_consent_ads';
 var p202TrackerHost = <?php echo $p202TrackerHostJs; ?>;
 // Off when this page's campaign has identity capture off: no id is read,
 // minted or sent, and links into the tracker are left alone.
@@ -507,6 +526,7 @@ if (p202Refused || p202ConsentPreset === false) {
     var p202PurLinkInitialRefusal = true;
     p202Store('set', P202_CONSENT_KEY, '0');
     p202Store('del', P202_CONSENT_AT_KEY);
+    p202Store('del', P202_CONSENT_ADS_KEY);
     p202Store('del', P202_LPID_KEY);
     p202SubidOrigForget();
     p202ClickContextForget(true);
@@ -523,6 +543,7 @@ window.p202.consent = function(given) {
 	if (given === false) {
 		p202Store('set', P202_CONSENT_KEY, '0');
         p202Store('del', P202_CONSENT_AT_KEY);
+        p202Store('del', P202_CONSENT_ADS_KEY);
 		p202Store('del', P202_LPID_KEY);
         p202Store('del', P202_VARIANT_KEY);
         p202PurLinkRevoked = true;
@@ -533,6 +554,7 @@ window.p202.consent = function(given) {
     } else if (given === true && !p202Gpc && before !== 'granted') {
         p202Store('set', P202_CONSENT_KEY, '1');
         p202Store('set', P202_CONSENT_AT_KEY, String(Date.now()));
+        p202Store('del', P202_CONSENT_ADS_KEY);
         p202PurLinkRevoked = false;
 	}
     var after = p202ConsentState();
@@ -565,23 +587,42 @@ function p202ConsentChanged(before, after, source) {
         choice = before === 'granted' ? 'withdrawn' : 'refused';
     }
     if (choice !== '') {
+        var ads = source === 'consent_mode' && choice === 'granted';
+        if (ads) { p202Store('set', P202_CONSENT_ADS_KEY, p202AdUserData === true ? '1' : '0'); }
+        if (ads && p202AdUserData === true) { source = 'consent_mode_ads'; }
         p202ConsentOutbox.push({choice: choice, source: source});
         p202ConsentFlush();
+        p202AdUserDataChanged();
     }
     try {
-        document.dispatchEvent(new CustomEvent('p202:consent', {detail: {state: after, source: source}}));
+        var tool = source === 'consent_mode_ads' ? 'consent_mode' : source;
+        document.dispatchEvent(new CustomEvent('p202:consent', {detail: {state: after, source: tool}}));
     } catch (e) { /* no CustomEvent: the page reads p202.consentState() */ }
 }
-function p202ConsentPost(body) {
+// ad_user_data said beside a yes that stands, once per change: refused, it
+// is recorded as consent_mode, which holds the click back from Google
+// (RecordedYes); granted after that, as consent_mode_ads. Never a withdrawal.
+var p202AdUserData;
+function p202AdUserDataChanged() {
+    if (typeof p202AdUserData !== 'boolean' || p202ConsentState() !== 'granted') { return; }
+    var kept = p202Store('get', P202_CONSENT_ADS_KEY);
+    if (p202AdUserData ? kept !== '0' : kept === '0') { return; }
+    p202Store('set', P202_CONSENT_ADS_KEY, p202AdUserData ? '1' : '0');
+    var source = p202AdUserData ? 'consent_mode_ads' : 'consent_mode';
+    p202ConsentOutbox.push({choice: 'granted', source: source, again: true});
+    p202ConsentFlush();
+}
+function p202ConsentPost(body, url) {
+    url = url || p202ConsentUrl;
     try {
         if (window.fetch) {
-            return window.fetch(p202ConsentUrl, {
+            return window.fetch(url, {
                 method: 'POST', body: body, keepalive: true, mode: 'cors', credentials: 'omit',
                 headers: {'Content-Type': 'application/x-www-form-urlencoded'}
             }).then(function() {}, function() {});
         }
         if (navigator.sendBeacon) {
-            navigator.sendBeacon(p202ConsentUrl, new Blob([body], {type: 'application/x-www-form-urlencoded'}));
+            navigator.sendBeacon(url, new Blob([body], {type: 'application/x-www-form-urlencoded'}));
         }
     } catch (e) { /* the page goes on; the next pageview carries the answer */ }
     return null;
@@ -591,7 +632,7 @@ function p202ConsentBody(item) {
     if (item.source === 'banner' && p202ConsentSettings && p202ConsentSettings.notice) {
         body += '&notice=' + t202Enc(p202ConsentSettings.notice);
     }
-    if (item.choice === 'granted' && p202BeaconState !== 'granted') {
+    if (item.choice === 'granted' && !item.again && p202BeaconState !== 'granted') {
         var id = p202Lpid();
         if (id) { body += '&p202lpid=' + t202Enc(id); }
         var cust = t202GetVar('cust') || t202GetVar('customer_ref');
@@ -635,6 +676,7 @@ var p202ConsentToolPreset = !!(window.p202 && window.p202.consentTool === true);
 //   A TC string that says GDPR does not apply decides nothing.
 // - Google Consent Mode: a gtag('consent', 'update', ...) with ad_storage
 //   granted is a yes and denied a refusal; a 'default' decides nothing.
+//   Google is told ad_user_data granted only when an update granted that too.
 // Either tool's presence keeps the built-in banner away.
 var p202ToolSeen = p202ConsentToolPreset;
 function p202ToolAnswer(given, source) {
@@ -668,6 +710,15 @@ function p202ReadConsentMode() {
     var list = window.dataLayer;
     if (!list || typeof list.length !== 'number') { return; }
     if (list !== p202ConsentModeList) { p202ConsentModeList = list; p202ConsentModeRead = 0; }
+    if (p202ConsentModeRead >= list.length) { return; }
+    // The latest ad_user_data first, so a yes read below is recorded with it.
+    for (var i = p202ConsentModeRead; i < list.length; i++) {
+        try {
+            if (list[i][0] !== 'consent' || list[i][1] !== 'update') { continue; }
+            var data = list[i][2].ad_user_data;
+            if (data !== undefined) { p202AdUserData = data === 'granted'; }
+        } catch (e) { /* an entry we cannot read decides nothing */ }
+    }
     for (; p202ConsentModeRead < list.length; p202ConsentModeRead++) {
         var entry = list[p202ConsentModeRead];
         try {
@@ -678,6 +729,7 @@ function p202ReadConsentMode() {
             if (ad === 'granted' || ad === 'denied') { p202ToolAnswer(ad === 'granted', 'consent_mode'); }
         } catch (e) { /* an entry we cannot read decides nothing */ }
     }
+    p202AdUserDataChanged();
 }
 function p202ReadTools() {
     if (!p202ConsentSettings || p202ConsentSettings.tools !== true) { return; }
@@ -1038,11 +1090,22 @@ function p202SubidOrigForget() {
         if (name.indexOf('_t202SubidOrig') === 0) { eraseCookie(name); }
     }
 }
+// Whether this visitor refused; one still to be asked has not.
+function p202VisitorRefused() {
+    return !!p202PurLinkRevoked || p202ConsentState() === 'refused';
+}
+// The known customer's token (tracking202p13n) and its digest: a refusal
+// leaves none to send an event or fetch their fields with.
+function p202CustomerForget() {
+    eraseCookie('tracking202p13n');
+    eraseCookie('tracking202p13nh');
+}
 // The click's signed context (tracking202ctx, set by record.php's answer for
 // the Landing Page Optimizer): a refusal leaves none for the loader to send.
 function p202ClickContextForget(identifiers) {
     eraseCookie('tracking202ctx');
     if (!identifiers) { return; }
+    if (p202VisitorRefused()) { p202CustomerForget(); }
     p202SubidOrigForget();
     var all = document.cookie ? document.cookie.split(';') : [];
     for (var i = 0; i < all.length; i++) {
@@ -1783,7 +1846,7 @@ if (document.readyState === 'loading') {
 // e.g. t202Track('video_viewed', 75) — to record an engagement event for the
 // recognized customer. Authenticated by the personalization token cookie
 // (a random bearer capability — no enumerable id is ever exposed); a visitor
-// without a token is simply not tracked. Fire-and-forget: never throws,
+// without a token, or who refused, is simply not tracked. Fire-and-forget: never throws,
 // never blocks the page.
 var t202EventUrl = "<?php echo $baseUrl; ?>tracking202/static/p13n_event.php";
 
@@ -1798,7 +1861,7 @@ function t202EventBody(eventName, value) {
 window.t202Track = function(eventName, value) {
 	try {
 		if (typeof eventName !== 'string' || eventName === '') { return; }
-		if (!readCookie('tracking202p13n')) { return; }
+		if (p202VisitorRefused() || !readCookie('tracking202p13n')) { return; }
 		var xhr = new XMLHttpRequest();
 		xhr.open('POST', t202EventUrl, true);
 		xhr.timeout = 3000;
@@ -1811,7 +1874,7 @@ window.t202Track = function(eventName, value) {
 // time-on-page metric below.
 function t202TrackBeacon(eventName, value) {
 	try {
-		if (!readCookie('tracking202p13n')) { return; }
+		if (p202VisitorRefused() || !readCookie('tracking202p13n')) { return; }
 		var body = t202EventBody(eventName, value);
 		if (navigator.sendBeacon) {
 			navigator.sendBeacon(t202EventUrl, new Blob([body], { type: 'application/x-www-form-urlencoded' }));
@@ -1946,7 +2009,7 @@ window.t202TrackVideo = function(videoEl) {
 			xhr.timeout = 3000;
 			xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
 			xhr.onload = function() {
-				if (xhr.status !== 200) { return; }
+				if (xhr.status !== 200 || p202VisitorRefused()) { return; }
 				try {
 					var payload = JSON.parse(xhr.responseText);
 					if (payload && typeof payload === 'object') { applyPayload(payload); }
@@ -1961,10 +2024,146 @@ window.t202TrackVideo = function(videoEl) {
 	// defaults are already rendered — a late token only upgrades the copy.
 	var attempts = 0;
 	(function waitForToken() {
+		if (p202VisitorRefused()) { return; }
 		var token = readCookie('tracking202p13n');
 		if (token) { redeem(token); return; }
 		if (++attempts < 8) { setTimeout(waitForToken, 400); }
 	})();
+})();
+
+// --- AI ad visitors ---
+// The page's step for visitors from an AI ad (Setup > Landing Pages): the
+// owner's wording for the theme the URL names, in elements marked
+// data-p202-theme-text, and up to three questions in a card over the bottom
+// of the page, each answer recorded in one of the click's C1-C4 (ai-step.php).
+// Nothing is hidden or moved to wait for either, and every value is set as
+// text. Nobody is asked without consent.
+(function() {
+    var step = <?php echo $p202AiStepJs; ?>;
+    if (!step || window.p202.aiStep) { return; }
+    window.p202.aiStep = true;
+    var fromAiAd = step.known || t202GetVar('oppref') !== ''
+        || (step.sources.indexOf(utm_source.trim().toLowerCase()) !== -1
+            && new RegExp(step.paidMedium, 'i').test(utm_medium.trim()));
+    if (!fromAiAd) { return; }
+
+    function word() {
+        var theme = t202GetVar(step.themeParam);
+        var marked = document.querySelectorAll('[data-p202-theme-text]');
+        for (var i = 0; i < marked.length; i++) {
+            var part = marked[i].getAttribute('data-p202-theme-text');
+            for (var j = 0; j < step.themes.length; j++) {
+                var wording = step.themes[j];
+                if (wording.theme === theme && wording.part === part && marked[i].textContent !== wording.text) {
+                    marked[i].textContent = wording.text;
+                }
+            }
+        }
+    }
+
+    // Asked once in a tab, which is kept only with consent.
+    var askedKey = 'p202aistep_' + <?php echo $lpip_js; ?>;
+    var asked = false;
+    function tab(use) {
+        try { return use(); } catch (e) { return null; /* storage blocked: once a view */ }
+    }
+    var card = null;
+    var box = null;
+    var hideTimer = null;
+    var CSS = '.box{z-index:2147483645;max-height:60vh;overflow:auto}'
+        + '.box.raised{bottom:64px}.title{margin-bottom:12px;padding-right:40px;overflow-wrap:anywhere}.title:focus{outline:none}'
+        + '.actions button{overflow-wrap:anywhere}'
+        + '.box .close{position:absolute;top:8px;right:8px;width:44px;height:44px;padding:0;border:0;border-radius:8px;'
+        + 'background:none;color:inherit;font:24px/1 system-ui,sans-serif;cursor:pointer}'
+        + '.said{position:fixed;top:0;left:0;margin:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}';
+    function remove() {
+        clearTimeout(hideTimer);
+        if (card && card.parentNode) { card.parentNode.removeChild(card); }
+        card = null;
+    }
+    function finish() {
+        remove();
+        asked = true;
+        if (p202ConsentGiven()) { tab(function() { window.sessionStorage.setItem(askedKey, '1'); }); }
+    }
+    function send(variable, answer) {
+        if (!p202ConsentProofValue || !p202ConsentGiven()) { return; }
+        p202ConsentPost('proof=' + t202Enc(p202ConsentProofValue) + '&variable=' + variable + '&answer=' + t202Enc(answer)
+            + (p202ConsentState() === 'granted' ? '&p202_consent=1' : ''), <?php echo $p202AiStepUrlJs; ?>);
+    }
+    function answered(question, answer, left) {
+        // The click exists, and its proof is here, once record.php has answered.
+        var go = function() { send(question.variable, answer); };
+        if (p202BeaconFinished) { go(); } else { p202EventQueue.push(go); }
+        if (left.length > 0) { ask(left, true); return; }
+        if (step.thanks === '') { finish(); return; }
+        fill(step.thanks, true);
+        hideTimer = setTimeout(finish, 6000);
+    }
+    // The card's text, its answers added by the caller, and its Close last.
+    function fill(text, focus, answers) {
+        while (box.firstChild) { box.removeChild(box.firstChild); }
+        var title = p202BannerPart(box, 'p', 'title', text);
+        title.id = 'p202-ai-step-title';
+        title.tabIndex = -1;
+        if (answers) { answers(); }
+        var close = p202BannerPart(box, 'button', 'close', '\u00d7');
+        close.type = 'button';
+        close.lang = 'en';
+        close.setAttribute('aria-label', 'Close');
+        close.addEventListener('click', finish);
+        if (focus) { title.focus({preventScroll: true}); }
+    }
+    function ask(questions, focus) {
+        var question = questions[0];
+        fill(question.ask, focus, function() {
+            var actions = p202BannerPart(box, 'div', 'actions');
+            actions.setAttribute('role', 'group');
+            actions.setAttribute('aria-labelledby', 'p202-ai-step-title');
+            question.answers.forEach(function(answer) {
+                var button = p202BannerPart(actions, 'button', '', answer);
+                button.type = 'button';
+                button.addEventListener('click', function() { answered(question, answer, questions.slice(1)); });
+            });
+        });
+    }
+    function show() {
+        if (!p202ConsentGiven()) {
+            remove();
+            if (p202ConsentState() === 'refused') { tab(function() { window.sessionStorage.removeItem(askedKey); }); }
+            return;
+        }
+        if (!card && !asked && tab(function() { return window.sessionStorage.getItem(askedKey); }) !== '1') {
+            // A question whose variable the visit already fills is not asked.
+            var has = {c1: c1, c2: c2, c3: c3, c4: c4};
+            var questions = step.questions.filter(function(question) { return has[question.variable] === ''; });
+            var made = questions.length > 0 ? p202ShadowHost('p202-ai-step') : null;
+            if (!made) { return; }
+            p202BannerPart(made.root, 'style', '', CSS);
+            // Read out once: the card takes no focus until it is used.
+            var said = p202BannerPart(made.root, 'p', 'said');
+            said.setAttribute('role', 'status');
+            setTimeout(function() { said.textContent = questions[0].ask; }, 200);
+            setTimeout(function() { said.textContent = ''; }, 5000);
+            box = p202BannerPart(made.root, 'div', 'box');
+            box.setAttribute('role', 'region');
+            box.setAttribute('aria-labelledby', 'p202-ai-step-title');
+            box.addEventListener('keydown', function(ev) { if (ev.key === 'Escape') { finish(); } });
+            ask(questions, false);
+            card = made.host;
+            document.body.appendChild(card);
+        }
+        // Above the button that reopens the consent choice.
+        if (card) { box.className = p202ReopenHost ? 'box raised' : 'box'; }
+    }
+    function start() { word(); show(); }
+    if (document.readyState === 'loading') {
+        word();
+        document.addEventListener('DOMContentLoaded', start);
+    } else {
+        setTimeout(start, 0);
+    }
+    document.addEventListener('p202:consent', function() { setTimeout(show, 0); });
 })();
 
 })();

@@ -85,9 +85,20 @@ What it counts:
 - A landing page's test counts from when its variants or their weights were
   last set (`counted_from`), when the window starts before that: the old
   traffic split at the old weights, and would read as uneven. Turning the
-  test off and on, or the C4 setting, does not move it. A rotator rule's
-  weight changes are not recorded, so its window is read as asked, and the
-  sample ratio sentence says to read only the days since a change.
+  test off and on, or the C4 setting, does not move it.
+- A rotator rule's test counts from when its split was last set
+  (`split_set_at`): a change to a weight, a destination, a criterion or
+  whether the rule is on, or to where a campaign or landing page it sends to
+  sends visitors (a landing page's URL; a campaign's URL, and when it rotates
+  its URLs, the others and the switch). Saving any of them with none of these
+  changed, renaming the rule or moving it does not move it. Clicks of the second it was saved in are
+  left out, since the split before may have sent them. A rule last changed
+  before 1.9.82 has no such time (`split_set_at` is null): its window is read
+  as asked, and the results may mix visitors that were split another way or
+  sent to another address. Until `time_from` names a day, the verdict's
+  sentence says so and that a call is not certain, in the split test and the
+  price test alike, and `warnings` has `split_time_unknown`. The figures are
+  not changed.
 - A conversion is a click that converted and kept a sale: one refunded in
   full does not count. With `metric=click_throughs` a landing page's test
   counts the clicks that went on to the offer instead.
@@ -161,6 +172,113 @@ ranges, the call and the plan are the app's own: the checker's flat prior
 and fixed-sample test call differences that are not there when a test is
 read every day.
 
+## Which version earns the most
+
+Beside the conversion rate, each version shows its **profit per visitor**:
+what its clicks earned less what they cost, divided by its visitors, with
+the version ahead named (`versions[].cost`, `versions[].profit_per_visitor`
+and `profit` in the API). The cost is the one your reports show for the same
+clicks: the share of an ad platform's bill where spend was imported, else
+the click's own CPC.
+
+A version's profit is **not known**, never 0, when:
+
+- some of its visitors have no cost recorded (free traffic is not told apart
+  from a cost nobody entered);
+- its revenue is not in one currency, or not in the currency of the costs;
+- the account's currency changed after the test's first visitor, or spend
+  was imported in another currency while it ran.
+
+With one version's profit not known no version is said to lead. Only the
+conversion rate is tested for certainty: the profit is what the test has
+seen so far.
+
+## Send everyone to the winner
+
+When the result is certain (the verdict is `winner` or `control` at 95%),
+**Setup › Landing Pages** and **Setup › Redirector** show a button, **Send
+everyone to** the winner, with the weights it changes. It sets the winner's
+weight to 100 and the others' to 0, for the very next visitor. With an
+[edge](../api/34-edge.md) connected, its visitors follow about 15 seconds later.
+Nothing is removed. The message afterwards lists the weights as they were; set
+them again to go back. That brings back the weights, not the results so far: the
+count starts again at each change of the weights, so a test you resume starts
+from its first visitor.
+
+What the certainty covers: that the winner converts better than the first
+version is the sequential test, and holds however often you look. With three
+versions or more, that it is also the best of the others rests on the model's
+chance (95% or more), which has no such guarantee. In simulated tests with two
+challengers that both beat the first version and converted the same, one of
+them was called the winner in 11% of tests (22 of 200). When two challengers
+are close, let the test run on.
+
+The button is not offered, and the page says why, when:
+
+- another version earns more per visitor (by revenue, where profit is not
+  known): which matters more is yours to say, and you can set the weights
+  yourself;
+- neither profit nor revenue per visitor can be compared, for example when
+  the versions earned in different currencies;
+- the winner's campaign or landing page was removed in Setup, or the rule is
+  switched off;
+- a redirector rule's split has no time recorded (it was last changed before
+  1.9.82). Open **Advanced** and count from the day after its last change.
+  Pick that day by when the rule changed, never by which day makes a result
+  look better;
+- the visitors since the day you named did not split as the rule's weights
+  say now, so the weights changed after it. The page names the first day from
+  which they did: count from that one.
+
+For that last check the visitors of each day, and of every stretch of days, are
+compared with the weights (days with few visitors are put together).
+A split that never changed is refused in fewer than 1 in 1,000 readings
+(about 2 in 10,000 in simulated tests). It looks only at how visitors split,
+so it cannot see a destination's URL or a criterion edited before the upgrade
+to 1.9.82, nor a change of weights too small or too short to show in the
+visitors: count from after those yourself.
+
+The result is worked out again when you press it. If it is no longer
+certain, or the weights, the destinations or the rule were changed since the
+page was opened, nothing is changed and the page says so. The API answers a
+`409` whose `details.reason` says why:
+
+| `details.reason` | Why nothing was changed |
+| ---------------- | ----------------------- |
+| `split_changed` | The split was edited after it was read |
+| `other_winner` | Another version wins than the one named |
+
+or the `reason_code` that the split test's `send_to_winner` has now:
+
+| `reason_code` | Why no winner is offered |
+| ------------- | ------------------------ |
+| `filtered` | The test was read with a filter, a window or a setting of its own |
+| `changed` | The split was edited while it was read |
+| `switched_off` | The split is switched off |
+| `already` | Every visitor goes to one version already |
+| `not_comparable` | The numbers cannot be read yet (`problems` says why) |
+| `not_certain` | The result is not certain |
+| `split_time_unknown` | The rule has no time recorded and no `time_from` was sent |
+| `split_not_steady` | Since `time_from` the visitors did not split as the weights say now |
+| `destination_gone` | The winner's campaign or landing page was removed |
+| `earnings` | Another version earns more per visitor, or earnings cannot be compared |
+
+Editing the URL of a campaign or landing page that a rule sends to starts the
+rule's count again, wherever you edit it: visitors before the edit went to
+another address.
+
+The same is `POST /landing-pages/{id}/split-test/winner` and
+`POST /rotators/{id}/rules/{ruleId}/split-test/winner` (with `dry_run` and
+`staged`), `p202 landing-page send-to-winner` and `p202 rotator
+send-to-winner`, and the MCP tools `landing_page_send_to_winner` and
+`rotator_send_to_winner`. A request carries the `state` of the split its
+sender was shown, from `send_to_winner` in the split test's answer. Sent
+twice, it changes nothing the second time and answers `changed: false`. A
+proposal (`staged`) shows whoever approves it which version gets everyone and
+each weight before and after (`preview`); one that would be refused now is not
+recorded. What a refused proposal keeps (`last_error`) says nothing of what
+the versions earned, since its proposer's role may not see that.
+
 ## Planning a test
 
 **Analyze › Test Planner** says how big a test has to be before it starts:
@@ -182,6 +300,7 @@ unless `show` says otherwise):
 - the rate is that of all its versions' clicks together, and the traffic its
   clicks of the last 7 days of the window (the average since its first click
   when it has run less than a week);
+- a rule's clicks count from when its split was last set, as for its results;
 - the versions and weights are its own: a version with weight 0 is not
   tested, and the version with the smallest share sets the pace;
 - it started on its first click, and its progress is the version furthest
@@ -276,7 +395,7 @@ What it says, in `analysis`:
 | `verdict.sequential_p` | The split test's sequential test of the pick's revenue per visitor against every other price's (on its log, Bonferroni over the other prices): a clear call needs it within 1 - confidence, so a test read every day calls a difference that is not there no more often than that |
 | `verdict.held`, `verdict.held_by` | A call waits until the test has run a week (`short_run`) and its prices have 30 buyers each between them (`few_buyers`): until then the verdict is `open`, `held` is the call the numbers lean to, and the summary names the price ahead with no chance |
 | `plan` | How many visitors each price needs for the sequential test to find a difference of `mde` in revenue per visitor (10% unless `mde` says otherwise, as a percent) at 80% power, and how many more visitors and days at the recent traffic that takes; sized on every price's buyers together, never on the difference seen so far. `out_of_reach` past a trillion visitors or ten years |
-| `few_sales`, `warnings` | The prices with fewer than 10 sales; `few_sales` when there are any, and `uneven_traffic` when one price had more than 1.5 times the visitors of another |
+| `few_sales`, `warnings` | The prices with fewer than 10 sales; `few_sales` when there are any, and `uneven_traffic` when one price had more than 1.5 times the visitors of another; `split_time_unknown` for a rule with no `split_set_at` read without `time_from`, whose summary says the call is not certain |
 
 A version with no sale yet has no price, so the answer is its `problems`
 until it sells or `prices` states one. With `segment` (`country`, `region`,
@@ -330,6 +449,6 @@ to confirm that measurements are settled and from the current setup
 - Sales that have not arrived yet are not waited for: a click from the last
   few days whose conversion comes later counts as not converted for now.
   Read a test over a window that ends a few days ago when sales come late.
-- A rotator rule's sample ratio check compares the window's traffic with the
-  weights the rule has now, and the change is not recorded. After a weight
-  change, read the rule over a window that starts at the change.
+- For a rotator rule last changed before 1.9.82, the sample ratio check
+  compares the window's traffic with the weights the rule has now. Read such
+  a rule over a window that starts after its last change.

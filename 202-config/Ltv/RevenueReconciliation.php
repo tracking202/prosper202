@@ -101,7 +101,7 @@ final class RevenueReconciliation
     }
 
     /** Match only a durable customer ID or custom alias. Emails are observations, never identity. */
-    private function profile(array $profile): array
+    private function profile(array $profile, LtvCurrencies $currencies): array
     {
         self::check(!array_diff(array_keys($profile), ['customer_id', 'customer_ref', 'account_email',
             'billing_email', 'signup_at', 'events']), 'Unknown profile field.');
@@ -143,13 +143,28 @@ final class RevenueReconciliation
         if (!$row) {
             return ['status' => 'hold', 'reason' => 'customer missing or merged'];
         }
-        return [
+        $matched = [
             'status' => 'matched', 'customer_id' => $id, 'alias_hash' => $hash, 'mrr' => $row['mrr'],
+            'currency' => $currencies->currency,
             'contacts' => ['saved' => $row['email'], 'account' => $profile['account_email'] ?? null,
                 'billing' => $profile['billing_email'] ?? null, 'action' => 'preserve'],
             'signup_at' => $signup, 'first_payment_at' => $row['paid'] === null ? null : (int) $row['paid'],
             'first_tracked_visit_at' => $row['visit'] === null ? null : (int) $row['visit'],
         ];
+        if ($currencies->mixed()) {
+            $sums = $currencies->customer('customer_id, total_revenue, refunded_amount, mrr', $id);
+            if ($sums === null) {
+                return ['status' => 'hold', 'reason' => 'customer missing or merged'];
+            }
+            $matched['mrr'] = $sums['mrr'];
+            foreach ($sums['other_currencies'] ?? [] as $other) {
+                if ($other['mrr'] !== 0.0) {
+                    $matched['other_currencies'][] = ['currency' => $other['currency'], 'mrr' => $other['mrr']];
+                }
+            }
+        }
+
+        return $matched;
     }
 
     private function aliasOwner(string $hash, bool $lock): int
@@ -336,14 +351,20 @@ final class RevenueReconciliation
 
     private function plan(mixed $export): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->planNow($export));
+    }
+
+    private function planNow(mixed $export): array
+    {
         self::check(is_array($export) && ($export['version'] ?? null) === 1 && !array_diff(array_keys($export), ['version', 'profiles'])
             && is_array($export['profiles'] ?? null) && array_is_list($export['profiles'])
             && count($export['profiles']) > 0 && count($export['profiles']) <= 100, 'Give a version 1 export with 1 to 100 profiles.');
         $events = $profiles = $planned = $seen = $rows = $blocked = [];
+        $currencies = LtvCurrencies::of($this->conn, $this->user);
         foreach ($export['profiles'] as $i => $profile) {
             self::check(is_array($profile) && is_array($profile['events'] ?? null) && array_is_list($profile['events'])
                 && count($events) + count($profile['events']) <= 500, 'Give up to 500 transactions across all profiles.');
-            $profiles[$i] = $this->profile($profile);
+            $profiles[$i] = $this->profile($profile, $currencies);
             foreach ($profile['events'] as $raw) {
                 self::check(is_array($raw), 'Give an object for each transaction.');
                 $event = self::event($raw);

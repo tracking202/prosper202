@@ -57,6 +57,11 @@ class MessagingService
     /** Events per /track call. */
     public const BATCH_SIZE = 100;
 
+    /** How long a delivered page view is kept (pruneDeliveredPageViews()). */
+    public const PAGE_VIEW_DAYS = 30;
+
+    private const PRUNE_BATCH = 5000;
+
     private const MAX_PUSH_ATTEMPTS = 5;
 
     private mysqli $db;
@@ -876,6 +881,38 @@ class MessagingService
             }
         }
         return $ok;
+    }
+
+    /**
+     * Delete the page views delivered over PAGE_VIEW_DAYS ago, for every user,
+     * whatever their consent is now; at most $maxRows a call. A row not
+     * delivered stays: it is the queue's, or a denial's to purge.
+     *
+     * @return int rows deleted
+     * @throws \Prosper202\Database\Exceptions\QueryException
+     */
+    public static function pruneDeliveredPageViews(mysqli $db, int $now, int $maxRows = 50000): int
+    {
+        $conn = new Connection($db);
+        $before = gmdate('Y-m-d H:i:s', $now - self::PAGE_VIEW_DAYS * 86400);
+        $deleted = 0;
+        foreach ($conn->fetchAll($conn->prepareRead('SELECT user_id FROM 202_users ORDER BY user_id')) as $user) {
+            do {
+                $batch = min(self::PRUNE_BATCH, $maxRows - $deleted);
+                if ($batch <= 0) {
+                    return $deleted;
+                }
+                $stmt = $conn->prepareWrite(
+                    "DELETE FROM 202_messaging_events WHERE user_id = ? AND event_name = 'page_viewed'
+                        AND occurred_at < ? AND delivery_status = 'sent' LIMIT ?"
+                );
+                $conn->bind($stmt, 'isi', [(int) $user['user_id'], $before, $batch]);
+                $gone = $conn->executeUpdate($stmt);
+                $deleted += $gone;
+            } while ($gone === $batch);
+        }
+
+        return $deleted;
     }
 
     private function incrementEventAttempts(int $eventId): void

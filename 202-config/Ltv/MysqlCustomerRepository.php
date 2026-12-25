@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Ltv;
 
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\RetryTransactionException;
 use RuntimeException;
 
 /**
@@ -152,7 +153,9 @@ final class MysqlCustomerRepository
         // Lost the race: adopt the winner's customer and drop our orphan row.
         $winner = $this->aliasCustomerId($userId, $aliasType, $aliasHash);
         if ($winner === null) {
-            throw new RuntimeException('Customer alias claim failed and winner not found');
+            // Committed after this transaction's snapshot, which cannot see
+            // what the winner stored for the customer either: run it again.
+            throw new RetryTransactionException('The customer was created by another request at the same moment. Send it again.');
         }
         $del = $this->conn->prepareWrite('DELETE FROM 202_customers WHERE customer_id = ? AND user_id = ?');
         $this->conn->bind($del, 'ii', [$newCustomerId, $userId]);
@@ -187,10 +190,17 @@ final class MysqlCustomerRepository
         // 1 inserted; 0 when the alias was there already, this customer's or another's.
         if ($this->conn->executeUpdate($stmt) === 1) {
             $this->stampCustomer($userId, $customerId, $now);
+
+            return $this->followMergePointer($customerId);
         }
 
         $owner = $this->aliasCustomerId($userId, $aliasType, $aliasHash);
-        return $owner !== null ? $this->followMergePointer($owner) : $customerId;
+        if ($owner === null) {
+            // Committed after this transaction's snapshot: seen when it runs again.
+            throw new RetryTransactionException('The alias was added by another request at the same moment. Send it again.');
+        }
+
+        return $this->followMergePointer($owner);
     }
 
     /**
@@ -258,13 +268,50 @@ final class MysqlCustomerRepository
      * @return array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
      *               occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool}|null
      */
-    public function findEventByIdempotencyKey(int $userId, string $idempotencyKey, bool $importOnly = false): ?array
+    public function findEventByIdempotencyKey(int $userId, string $idempotencyKey): ?array
+    {
+        return $this->eventByKey($userId, $idempotencyKey, ' LIMIT 1');
+    }
+
+    private const string IMPORT_OF_KEY = " AND source = 'import' AND BINARY transaction_id = BINARY idempotency_key LIMIT 1";
+
+    /**
+     * The payment reconciliation imported under $reference, locked, or null.
+     * Asked without the lock first: a locking read of a key nobody has locks
+     * the gap every other sale inserts into, and two sales at once then
+     * deadlocked (4 in 10 of them with eight writers). A null is therefore
+     * only what the transaction's snapshot says; retryIfImported() after the
+     * insert asks again.
+     *
+     * @return array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
+     *               occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool}|null
+     */
+    public function importedPayment(int $userId, string $reference): ?array
+    {
+        return $this->eventByKey($userId, $reference, self::IMPORT_OF_KEY) === null
+            ? null
+            : $this->eventByKey($userId, $reference, self::IMPORT_OF_KEY . ' FOR UPDATE');
+    }
+
+    /**
+     * After the event importedPayment() found no import for is inserted: run
+     * the transaction again when one was committed meanwhile. The gap this
+     * locks keeps a later one out until the commit.
+     */
+    public function retryIfImported(int $userId, string $reference): void
+    {
+        if ($this->eventByKey($userId, $reference, self::IMPORT_OF_KEY . ' FOR UPDATE') !== null) {
+            throw new RetryTransactionException('The payment was imported while it was being recorded. Send it again.');
+        }
+    }
+
+    /** @return array<string, mixed>|null */
+    private function eventByKey(int $userId, string $idempotencyKey, string $rest): ?array
     {
         $stmt = $this->conn->prepareWrite(
             'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, external_ref, transaction_id, source, conv_id
              FROM 202_revenue_events
-             WHERE user_id = ? AND idempotency_key = ?'
-            . ($importOnly ? " AND source = 'import' AND BINARY transaction_id = BINARY idempotency_key LIMIT 1 FOR UPDATE" : ' LIMIT 1')
+             WHERE user_id = ? AND idempotency_key = ?' . $rest
         );
         $this->conn->bind($stmt, 'is', [$userId, $idempotencyKey]);
         $row = $this->conn->fetchOne($stmt);
@@ -283,6 +330,18 @@ final class MysqlCustomerRepository
             'external_ref' => $row['external_ref'] !== null ? (string) $row['external_ref'] : null,
             'transaction_id' => $row['transaction_id'] !== null ? (string) $row['transaction_id'] : null,
         ];
+    }
+
+    /** Whether RevenueReferenceRepair gave this event its external_ref or transaction_id after it was recorded. */
+    public function referenceWasFilled(int $userId, int $eventId, string $reference): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT 1 AS filled FROM 202_revenue_reference_repairs WHERE user_id = ? AND event_id = ? AND '
+                . ($reference === 'external_ref' ? 'external_ref' : 'transaction_id') . ' IS NOT NULL LIMIT 1'
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $eventId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
     }
 
     /**

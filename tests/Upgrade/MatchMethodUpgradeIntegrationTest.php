@@ -108,8 +108,17 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         if (in_array('reversal_requested', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
             self::q('ALTER TABLE 202_conversion_logs DROP COLUMN reversal_requested');
         }
+        // Added after the 1.9.79 rung (1.9.82): dropped, so the ladder puts it back after match_method.
+        foreach (self::TABLES as $table) {
+            if (in_array('confirmed_by', array_column(self::columns($table), 'COLUMN_NAME'), true)) {
+                self::q("ALTER TABLE $table DROP COLUMN confirmed_by");
+            }
+        }
         if (in_array('maxx_paid_confirmed', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
             self::q('ALTER TABLE 202_conversion_logs DROP COLUMN maxx_paid_confirmed');
+        }
+        if (in_array('consent_state', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
+            self::q('ALTER TABLE 202_conversion_logs DROP COLUMN consent_state');
         }
         self::q('DROP TABLE 202_provider_receipt_claims');
         self::q('DROP TABLE ' . self::SIGNED_ALIASES);
@@ -228,6 +237,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         self::assertNull(self::$db->query('SELECT reversal_cap FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertNull(self::$db->query('SELECT ingested_at FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertNull(self::$db->query('SELECT reversal_requested FROM 202_conversion_logs')->fetch_row()[0]);
+        self::assertSame('', (string) self::$db->query('SELECT confirmed_by FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
 
         // A second run finds nothing to do.
@@ -355,7 +365,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
                 $outcome = $receiver->receive($request);
                 self::assertSame(OutcomeKind::DUPLICATE, $outcome->kind, $outcome->message);
             }
-            $deliveries = $db->query("SELECT event_name FROM 202_ltv_webhook_deliveries WHERE user_id=$user ORDER BY delivery_id");
+            $deliveries = $db->query("SELECT event_name FROM 202_outbox WHERE user_id=$user ORDER BY delivery_id");
             self::assertSame(
                 ['conversion.recorded', 'conversion.recorded', 'conversion.paid_confirmed'],
                 array_column($deliveries->fetch_all(MYSQLI_ASSOC), 'event_name')
@@ -367,7 +377,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
                 '202_click_latest_visits'] as $table) {
                 self::q("DELETE FROM $table WHERE click_id=$click");
             }
-            foreach (['202_conversion_logs', '202_provider_receipt_claims', '202_ltv_webhook_deliveries', '202_ltv_webhooks',
+            foreach (['202_conversion_logs', '202_provider_receipt_claims', '202_outbox', '202_ltv_webhook_deliveries', '202_ltv_webhooks',
                 '202_aff_campaigns', '202_integration_secrets', '202_users_pref', '202_users'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id=$user");
             }

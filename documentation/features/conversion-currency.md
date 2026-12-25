@@ -13,14 +13,24 @@ change of your account's currency does not relabel what you already earned.
 | A postback or pixel that sends its own amount, on a campaign **paid in another currency** | The amount is read as that campaign's currency and converted into yours at the kept exchange rate. The conversion keeps both: the converted amount, and the amount and currency that were sent. |
 | The API, an upload, a goal | Your account's currency. |
 | A payment provider that states every amount in one currency (ClickBank: USD) while your account counts in another | The provider's currency, as sent: a ClickBank sale on an account that counts in euros is recorded, shown and exported as USD. |
-| A refund or chargeback | The currency of the sale it takes back. A refund of a converted sale is converted at the rate its sale was, so a full refund takes back exactly what was recorded. |
+| A refund or chargeback | The currency of the sale it takes back ([below](#refunds)). |
+
+An `amount=` is a decimal number with a point: `12.50`, `.50`, `5.`, `+5` and
+`-12.50` are all read. Left empty, or sent as the network's unfilled macro
+(`{payout}`), the conversion takes the campaign's payout. Anything else
+(`12,50`, `$12.50`, `abc`) is refused and nothing is recorded: `gpb.php`
+answers `422`, a pixel answers as it always does, and Setup › Inbound Log
+shows the request with what to correct.
 
 ### The kept exchange rate
 
 Prosper202 never asks for an exchange rate while a postback is being
 recorded. The cron job fetches the rate for each pair of currencies your
 campaigns need once a day (and at once when you save a campaign paid in
-another currency, or change your account's currency). A rate is used for up
+another currency, or change your account's currency). It also fetches the
+rate from each currency your account counted in before, and from US dollars
+when you use ClickBank, so that a refund of a sale in one of them can be
+converted. A rate is used for up
 to seven days.
 
 The rate comes from Prosper202's own rate service, the one Setup › Campaigns
@@ -36,32 +46,87 @@ the campaign's currency**. Nothing is lost and nothing is guessed: the
 conversion says which currency it is in, and every report says how much of
 the period is in it.
 
+### Refunds
+
+A refund is recorded in the currency of its sale, so the two net, and it
+makes no difference which of them arrives first. One that states no amount
+(`status=reversed`) takes back what the sale recorded. The amount a postback
+or pixel states (a negative `amount=`) is read in the currency its sale's
+amount was sent in or, for a sale that sent none (one at the campaign's
+payout, or recorded by a goal), in the campaign's. When that is not the
+sale's currency it is converted, and the refund keeps what was sent beside
+it, at the first of these that there is:
+
+1. the rate its sale was converted at;
+2. for a sale of the campaign's payout, the rate between that payout as you
+   entered it and as it is shown in your account's currency;
+3. for a refund that arrived before its sale, the rate it was recorded at;
+4. the kept exchange rate, through your account's currency when neither of
+   the two is.
+
+So on an account in euros, `amount=-2000` on a campaign that pays 2000 yen,
+shown as 12 euros, takes back 12 euros. When a sale reached several goals the
+refund is converted first and then taken off each goal's amount in turn.
+
+- **A goal valued from its event** (`from_property`) records the event's
+  amount as your account's currency, as sent; a refund of it is read the same
+  way.
+- **No rate at all**: the refund is not recorded in the wrong currency.
+  `gpb.php` answers `503`, which a network that retries sends again, and
+  Setup › Inbound Log lists it as failed, to record once the cron job has
+  fetched the rate. A refund that arrived before such a sale stays on file as
+  it was recorded, in its own currency; the sale is recorded beside it. Sent
+  again once there is a rate, it is taken off the sale and the row that stood
+  for it is deleted: the same refund is one with the same `reversal_id` or,
+  with none, the same amount. Another refund of a part of the sale leaves
+  that row, and one that takes back all that is left of the sale deletes it.
+- **The API** states a refund in its sale's currency.
+- **A sale with no currency recorded**, or a campaign Prosper202 cannot tell
+  the currency of (one deleted before you changed your account's currency):
+  the amount is recorded as stated.
+
 ## Where you see it
 
 - **Conversion log** (Analyze › Conversion Logs) and the **click's
   conversions** panel show each amount in its own currency. An amount that
   was converted shows what was sent beside it; one that is not in your
   account's currency says so.
-- **Reports** add each click's value, which carries no currency of its own.
-  When part of a period's revenue is not in your account's currency, the
-  Overview, Group Overview, Breakdown, Day Parting, Week Parting, Rotator
-  Breakdown and Analyze reports say so above their figures, with the amount
-  and number of conversions in each other currency. The totals below add
-  those amounts as recorded; nothing converts them. The figure is your
-  account's for the period, whatever else the report is filtered by.
-- **Downloads and the chart** are read without the page around them, so
-  each says it in itself. Every row of a report download ends with two
-  columns, `Currency` (your account's) and `Other currencies in period`
-  (for example `USD 12.50 (1 conversion)`; empty when there are none). The
-  Group Overview download says the same in its heading, and the Overview
-  chart in its subtitle.
+- **Reports** never add amounts in different currencies. When part of a
+  period's revenue is not in your account's currency, the Overview, Group
+  Overview, Breakdown, Day Parting, Week Parting, Rotator Breakdown and
+  Analyze reports say so above their figures. A row's income is what it
+  earned in your account's currency, with each other currency's amount on a
+  line below it, and the totals have a row for each other currency. Clicks,
+  leads and cost are counted once. Payout, EPC, profit and ROI show a dash
+  where a row earned in two currencies: nothing converts the amounts, so the
+  profit is not known. A sale refunded in full does not count against that.
+  `p202 report losers` and `winners` leave such a row unjudged unless its
+  revenue in your account's currency covers its cost by itself.
+- **Downloads** have a `Currency` column, and a row that earned in another
+  currency is followed by a line for it, with that currency and what was
+  earned in it (clicks and cost are on the first line only). Report downloads
+  also end with `Other currencies in period` (for example
+  `USD 12.50 (1 conversion)`; empty when there are none).
+- **The Overview chart** draws each other currency's income as a line of its
+  own.
+- **Attribution** (Account › Attribution, its API and its exports) credits
+  revenue the same way: each currency on its own line with its own total, ROI
+  a dash where a row earned in two, and a conversion's journey in the
+  currency the conversion recorded.
+- **Customer LTV** (Analyze › Customer LTV, its API and its download) keeps a
+  customer's revenue, refunds and MRR in each currency on their own lines.
+  Average LTV, AOV, LTV:CAC and the projection show a dash where revenue is
+  in two.
 - **The API** answers `currency`, `stated_amount` and `stated_currency` on
   each conversion (`GET /conversions`, `GET /clicks/{id}/conversions`), and
-  every report answer lists `other_currencies` beside the account's
-  `currency`: empty when everything is in one currency.
-- **`p202`** prints a note under a report when its totals hold more than one
-  currency, and `p202 report summary --profiles` does not add the money of a
-  profile whose own revenue is in more than one.
+  every answer under `/reports/` lists `other_currencies` beside the
+  account's `currency`: empty when everything is in one currency. The
+  attribution breakdown lists them on each row and in its `totals`, and
+  leaves the list out where there is none. No total includes what it lists
+  ([Reports API](../api/11-reports.md)).
+- **`p202`** prints a note under a report, or an attribution breakdown,
+  that has revenue in another currency, shows a row's own beside it, and `p202 report summary --profiles` adds several accounts' money
+  within each currency.
 - **Offline conversion files** and **destinations** (GA4, Google Ads) send
   each conversion with the currency it recorded. A conversion with no
   currency recorded is left out of a file (`no_currency`) and not sent to a
@@ -154,13 +219,23 @@ since the upgrade, is never changed, and you can say it again if you got
 it wrong. If you changed currency more than once, record each period: open
 **Advanced** and give the date it starts in **From**.
 
+Reports read the same record (from 1.9.82). A click that last converted
+before the conversion ledger holds its income under the currency of its
+newest conversion's row: the upgrade's, or the one you recorded for the
+period. Where no row was left, the income is in the currency your account
+counted in at the click, or listed with no currency recorded while the
+account has conversions with none. A later conversion on the click does not
+move it.
+
 From 1.9.80 each change of the account's currency is recorded when it is
 made (when, from and to), and Personal settings lists them. That history,
 with what you record above and where it begins at the upgrade, decides the
 currency of a conversion whose amount is from another time: one that takes
 its click's payout (or the click's value, for a repeat conversion) is in the
 currency of the click's time, and one dated in the past (a replay from the
-Inbound Log, an import) is in the currency of its own time. Where the
+Inbound Log, an import) is in the currency of its own time: a postback's own
+amount, on a campaign paid in another currency than your account counted in
+then, is read in the campaign's and converted. Where the
 history does not reach that far back, the currency is the account's at the
 upgrade, and the conversion is among those you can correct by date.
 

@@ -30,8 +30,9 @@ x-app-environment: &app-environment
   # (rebuilt from git), so files written by the in-app upgrader would be
   # silently reverted on the next redeploy. Upgrade by redeploying instead.
   P202_DISABLE_AUTO_UPGRADE: "1"
-  # Consumed by the entrypoint to self-write 202-config.php, so the setup
-  # wizard opens with the database step already done.
+  # Consumed by the entrypoint, which makes a database user for Prosper202
+  # alone, writes 202-config.php with it, and passes root's password no
+  # further. The owner's invitation is in the web service's log.
   MYSQL_ROOT_PASSWORD: ${SERVICE_PASSWORD_MYSQL:?}
   MYSQL_DATABASE: ${MYSQL_DATABASE:-prosper202}
   DB_HOST: db
@@ -45,6 +46,13 @@ x-app-environment: &app-environment
   # must survive redeploys; the geo_isp volume backs this dir. The repo-shipped
   # GeoLite2 city database stays in the image so it updates with deploys.
   P202_GEO_DIR: /var/lib/prosper202/geo
+  # The path Prosper202 is served at on an existing site, such as /t/
+  # (documentation/features/path-mode.md). Empty: a domain of its own.
+  P202_BASE_PATH: ${P202_BASE_PATH:-}
+  # The key the database backups are encrypted with (Account > Settings >
+  # Backups): 64 hexadecimal characters (openssl rand -hex 32). Keep a copy
+  # somewhere else: without it no backup opens. Unset, no backup is made.
+  P202_BACKUP_KEY: ${P202_BACKUP_KEY:-}
 
 x-app-volumes: &app-volumes
   # Shared between web and attribution-cron: attribution export files, which
@@ -85,6 +93,10 @@ services:
       # network reaches this container; `cloudflare` keeps Cloudflare's hop
       # believed when it proxies the domain too.
       P202_TRUSTED_PROXIES: ${P202_TRUSTED_PROXIES:-cloudflare,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
+      # PHP requests answered at once (PHP-FPM's pm.max_children), each about
+      # 30 MB when busy. Lower it on a small server; above 150, raise the db
+      # service's --max-connections with it.
+      P202_PHP_WORKERS: ${P202_PHP_WORKERS:-150}
     volumes: *app-volumes
     depends_on: *app-depends
     healthcheck:
@@ -100,7 +112,7 @@ services:
 
   db:
     image: mysql:8.0
-    # max_connections: the web container's 150 Apache workers hold one
+    # max_connections: the web container's 150 PHP workers hold one
     # connection each (two for a moment on a 202-config.php written before
     # 1.9.80), with room for the cron jobs and the API; MySQL's default of 151
     # refused clicks under load. Binary log off: Prosper202 does not replicate,
@@ -184,6 +196,8 @@ services:
       # tracking domain from the database. Include any install sub-path in the
       # value; a set-but-invalid value is reported on the worker's stderr.
       P202_PUBLIC_ORIGIN: ${SERVICE_URL_WEB:-}
+      # The web service prints the owner's invitation; one more would end it.
+      P202_CONTAINER_ROLE: worker
     volumes: *app-volumes
     depends_on: *app-depends
     command:

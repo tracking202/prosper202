@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace Prosper202\InboundLog;
 
 use Prosper202\Click\ClickId;
+use Prosper202\Click\ClickRef;
 use Prosper202\Click\FirstVisit;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\SentAmount;
 use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Conversion\Ledger\AmountOutOfRange;
+use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\ReversalException;
+use Prosper202\Conversion\Ledger\ReversalStatus;
+use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\GoogleAdsDestination;
@@ -58,9 +63,9 @@ final class InboundReplay
         'gpb' => ['pixel_type' => 2, 'source' => 'postback', 'acip' => false, 'visited' => false, 'amount' => true,
             'txid' => true, 'reversal' => true, 'items' => true, 'notify' => true, 'browser' => false],
         'px' => ['pixel_type' => 1, 'source' => 'legacy_pixel', 'acip' => true, 'visited' => false, 'amount' => false,
-            'txid' => false, 'reversal' => false, 'items' => false, 'notify' => false, 'browser' => true],
+            'txid' => false, 'reversal' => false, 'items' => false, 'notify' => true, 'browser' => true],
         'gpx' => ['pixel_type' => 1, 'source' => 'pixel', 'acip' => false, 'visited' => false, 'amount' => true,
-            'txid' => true, 'reversal' => false, 'items' => true, 'notify' => false, 'browser' => true],
+            'txid' => true, 'reversal' => false, 'items' => true, 'notify' => true, 'browser' => true],
         'upx' => ['pixel_type' => 3, 'source' => 'universal_pixel', 'acip' => false, 'visited' => false, 'amount' => true,
             'txid' => true, 'reversal' => false, 'items' => true, 'notify' => true, 'browser' => true],
     ];
@@ -103,28 +108,29 @@ final class InboundReplay
         }
         $request = self::request($row['fields'] ?? null) ?? [];
         $text = static fn (string $name): string => is_string($request[$name] ?? null) ? trim($request[$name]) : '';
-        $sentAmount = $text('amount') !== '' && is_numeric($text('amount')) ? $text('amount') : null;
+        $sent = SentAmount::of($request['amount'] ?? null);
         $sentTransaction = '';
         foreach (self::ORDER_NUMBER_NAMES as $name) {
             if ($sentTransaction === '') {
                 $sentTransaction = $text($name);
             }
         }
-        $sentReversal = strtolower($text('status')) === 'reversed';
+        $sentReversal = ReversalStatus::reverses($text('status'));
+        $amount = ReversalStatus::takesBackAll($text('status'), $sent->value) ? null : $sent->value;
         $unread = [];
-        if ($sentAmount !== null && !$kind['amount']) {
+        if (!$kind['amount'] && ($amount !== null || $sent->refusal !== null)) {
             $unread[] = 'amount';
         }
         if ($sentTransaction !== '' && !$kind['txid']) {
             $unread[] = 'transaction id';
         }
         if ($sentReversal && !$kind['reversal']) {
-            $unread[] = 'status=reversed';
+            $unread[] = 'status=' . strtolower($text('status'));
         }
 
         return [
             'endpoint' => $endpoint,
-            'amount' => $kind['amount'] ? $sentAmount : null,
+            'amount' => $kind['amount'] ? $amount : null,
             'transaction' => $kind['txid'] ? $sentTransaction : '',
             'reversal' => $kind['reversal'] && $sentReversal,
             'reversal_ref' => $kind['reversal'] ? $text('reversal_id') : '',
@@ -136,22 +142,16 @@ final class InboundReplay
     /**
      * Whether the click has a live sale under the transaction id, the row a
      * reversal or a negative amount takes money off: the writer's own target
-     * (MysqlConversionRepository::record()), on the account's click.
+     * (TransactionSale::reversalTarget()), on the account's click.
      */
     public function saleOnFile(int $userId, int $clickId, string $transaction): bool
     {
         if ($transaction === '') {
             return false;
         }
-        $conn = new Connection($this->db);
-        $stmt = $conn->prepareRead(
-            'SELECT deleted FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND transaction_id = ?'
-            . ' AND reverses_conv_id IS NULL ORDER BY conv_id LIMIT 1'
-        );
-        $conn->bind($stmt, 'iis', [$clickId, $userId, $transaction]);
-        $row = $conn->fetchOne($stmt);
+        $sale = TransactionSale::reversalTarget(new Connection($this->db), $userId, $clickId, $transaction, ConversionSource::POSTBACK, false)['sale'];
 
-        return $row !== null && (int) $row['deleted'] === 0;
+        return $sale !== null && (int) $sale['deleted'] === 0;
     }
 
     /** The click the row names, as write() records on; null when it names none. */
@@ -375,6 +375,10 @@ final class InboundReplay
         if (self::clickId($row, $request) === null) {
             return 'Its subid is not a plain click id, so the log cannot say which click it names.';
         }
+        $amount = SentAmount::of($request['amount'] ?? null);
+        if ($kind['amount'] && $amount->refusal !== null) {
+            return 'Its amount cannot be read, so it would be refused: ' . $amount->refusal;
+        }
         if ($kind['acip'] && ClickId::parse($request['acip'] ?? null) === null) {
             return 'It names no campaign (acip), which ' . $endpoint . '.php records on.';
         }
@@ -437,8 +441,8 @@ final class InboundReplay
             return null;
         }
 
-        return ClickId::parse($request['subid'] ?? null)
-            ?? ($row['endpoint'] === 'gpb' ? ClickId::parse($request['sid'] ?? null) : null);
+        return ClickRef::plain($request['subid'] ?? null)
+            ?? ($row['endpoint'] === 'gpb' ? ClickRef::plain($request['sid'] ?? null) : null);
     }
 
     /**
@@ -564,7 +568,8 @@ final class InboundReplay
 
         // An event goes to the click's goals first, as on the endpoint; a campaign without goals records its plain conversion.
         // Dated when it arrived, as the plain conversion below is: it counts on the day it happened.
-        $event = p202RecordWebEvent($this->db, $clickId, $request, $matchedBy, $scope + ['browser' => false, 'at' => (int) $row['received_at']]);
+        $event = p202RecordWebEvent($this->db, $clickId, $request, $matchedBy, $scope + ['browser' => false, 'at' => (int) $row['received_at'],
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::OPERATOR]);
         if ($event !== null && $event['status'] !== 'no_goals') {
             return match ($event['status']) {
                 'recorded' => self::eventRecorded($event['result']),
@@ -591,6 +596,8 @@ final class InboundReplay
             'reversal_ref' => $plan['reversal_ref'],
             // As the endpoint read it; a value the log redacted is no 1, so it withholds.
             'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($request),
+            // The owner said it is real (question()), whatever the request proved.
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::OPERATOR,
         ] + $scope);
 
         if ($outcome['conv_id'] <= 0) {

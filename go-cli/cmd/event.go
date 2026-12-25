@@ -188,7 +188,7 @@ func hintEventError(err error) error {
 	if !errors.As(err, &apiErr) {
 		return err
 	}
-	switch apiErr.Status {
+	switch refusalStatus(apiErr) {
 	case 404:
 		return withHint(err, "No such click in this account: `p202 click list` shows the click ids.")
 	case 409:

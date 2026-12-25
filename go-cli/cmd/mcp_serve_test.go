@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	configpkg "p202/internal/config"
 )
 
 func connectMCPServer(t *testing.T, serverArgs ...string) *mcp.ClientSession {
@@ -198,11 +200,11 @@ func TestMCPStagedWriteTooBigSaysItWasProposed(t *testing.T) {
 }
 
 func TestMCPUnfinishedWriteIsNotCalledUnrun(t *testing.T) {
-	text := mcpResultText(mcpRunFailure("campaign_delete", false, errMCPTimedOut))
-	if !strings.Contains(text, "may have made the change anyway") || !strings.Contains(text, "before trying again") {
+	text := mcpResultText(mcpRunFailure("campaign_delete", false, "call-0001", errMCPTimedOut))
+	if !strings.Contains(text, "may have made the change anyway") || !strings.Contains(text, "before trying again") || !strings.Contains(text, `"request_id":"call-0001"`) {
 		t.Fatalf("a stopped write answered %s", text)
 	}
-	if text := mcpResultText(mcpRunFailure("campaign_list", true, errMCPCancelled)); !strings.Contains(text, "cancelled") {
+	if text := mcpResultText(mcpRunFailure("campaign_list", true, "call-0002", errMCPCancelled)); !strings.Contains(text, "cancelled") {
 		t.Fatalf("a cancelled read answered %s", text)
 	}
 }
@@ -349,5 +351,21 @@ func TestMCPServerPolicyKeepsResolvedOuterTaskTarget(t *testing.T) {
 	}
 	if !containsArg(policy.childArgs("whoami"), "--task-target="+sessionTarget) {
 		t.Fatalf("child policy lost the outer task target: %+v", policy)
+	}
+}
+
+func TestPinnedServersRefuseTheEnvironment(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, "https://saved.example", savedKey)
+	t.Setenv(configpkg.APIKeyEnv, envKey)
+	if _, err := newMCPServerPolicy(true, false, ""); err == nil || !strings.Contains(err.Error(), configpkg.APIKeyEnv) || !strings.Contains(hintFor(err), "--profile") {
+		t.Errorf("mcp serve: %v", err)
+	}
+	if p, err := newMCPServerPolicy(true, false, "default"); err != nil || p.profile != "default" {
+		t.Errorf("mcp serve --profile: %v", err)
+	}
+	if _, _, err := executeCommand("mcp", "install", "--client", "claude-code", "--dry-run"); err == nil || !strings.Contains(err.Error(), configpkg.APIKeyEnv) {
+		t.Errorf("mcp install: %v", err)
 	}
 }

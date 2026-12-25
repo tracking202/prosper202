@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Api\V3\Controllers;
 
 use Prosper202\License\ClickServerKeyValidator;
+use Prosper202\License\Entitlement\LicenceState;
+use Prosper202\License\InstallLicence;
 use Prosper202\License\LicenceAnswerStore;
 use Prosper202\License\MysqlLicenceAnswerStore;
 use Prosper202\License\ShellAccessCache;
@@ -15,7 +17,7 @@ class CapabilitiesController
 {
     /**
      * Verdicts already reached in this request, per key, so /capabilities
-     * asks my.tracking202.com at most once per key on a cold cache. Holds
+     * asks my.prosper202.com at most once per key on a cold cache. Holds
      * null for "no confirmed answer" too.
      *
      * @var array<string, bool|null>
@@ -27,11 +29,11 @@ class CapabilitiesController
 
     /** The refusal a gate gives when ClickServer gave no answer and the grace period does not cover the key. */
     public const LICENCE_UNCONFIRMED_MESSAGE = 'This install\'s licence could not be checked with Tracking202. '
-        . 'Make sure this server can reach my.tracking202.com over HTTPS; the CLI and AI assistants work again once it can. '
+        . 'Make sure this server can reach my.prosper202.com over HTTPS; the CLI and AI assistants work again once it can. '
         . 'For help, contact support@tracking202.com or the support chat.';
 
     /** Where a customer gets or reactivates the free licence, the newsletter included. */
-    public const LICENCE_SUPPORT_URL = 'https://my.tracking202.com/api/customers/subscriptions/support';
+    public const LICENCE_SUPPORT_URL = 'https://my.prosper202.com/api/customers/subscriptions/support';
 
     /**
      * The refusal when Tracking202 does not accept the install's ClickServer
@@ -67,9 +69,10 @@ class CapabilitiesController
     /**
      * The requests the Go CLI may make without a licence: the API root and
      * /capabilities, so it can explain a refusal, the reads that say what is
-     * wrong with an install (health, version, info), and /system itself,
-     * which no route serves (the router answers it). Exact paths only; every
-     * other route, every /system write included, is gated.
+     * wrong with an install (health, version, info), /system itself, which
+     * no route serves (the router answers it), and the licence, which has to
+     * be read and installed without one. Exact paths only; every other
+     * route, every other /system write included, is gated.
      */
     public static function isCliGateExempt(string $method, string $path): bool
     {
@@ -78,7 +81,10 @@ class CapabilitiesController
             return true;
         }
         return in_array(strtoupper($method), ['GET', 'HEAD'], true)
-            && in_array($path, ['/system', '/system/health', '/system/version', '/system/info'], true);
+            && in_array($path, ['/system', '/system/health', '/system/version', '/system/info'], true)
+            // An install without a licence is given one here.
+            || $path === '/system/licence' && in_array(strtoupper($method), ['GET', 'HEAD', 'POST'], true)
+            || $path === '/system/licence/renew' && strtoupper($method) === 'POST';
     }
 
     /**
@@ -115,7 +121,26 @@ class CapabilitiesController
 
     public function capabilities(): array
     {
-        $licensed = $this->cliAccess();
+        return $this->document($this->cliAccess());
+    }
+
+    /**
+     * Each feature's name and whether this install has it, with no licence
+     * check: what an extension's manifest may require.
+     *
+     * @return array<string, bool>
+     */
+    public function featureSwitches(): array
+    {
+        return array_map(
+            static fn (mixed $feature): bool => $feature !== false,
+            $this->document(false)['data']['features']
+        );
+    }
+
+    /** @return array<string, mixed> */
+    private function document(bool $licensed): array
+    {
         return [
             'data' => [
                 'api_version' => 'v3',
@@ -168,13 +193,20 @@ class CapabilitiesController
                     'update_section' => true,
                     // The UI's Setup section's code and per-source settings
                     // as REST, behind its role permissions
-                    // (access_to_setup_section; for the variables,
+                    // (access_to_setup_section; to remove a variable,
                     // remove_traffic_source too): GET /landing-pages/{id}/code
                     // (Get LP Code), GET /conversions/postback-code
                     // (Postback / Pixel), and a traffic source's custom
                     // variables and an account's pixels under
                     // /ppc-networks/{id}/variables and /ppc-accounts/{id}/pixels.
                     'setup_section' => true,
+                    // GET and POST /setup/tracking-check: whether tracking
+                    // works, and a test click and conversion that show it.
+                    // Not stageable.
+                    'tracking_check' => true,
+                    // GET /setup/progress: how far the account is from its
+                    // first conversion, as Home's "Get started" shows it.
+                    'setup_progress' => true,
                     // POST /trackers/check-links: Setup › Check Links, links
                     // checked as an ad platform is handed them and held to
                     // the caller's trackers. Reads only (trackers:read).
@@ -183,9 +215,11 @@ class CapabilitiesController
                     // URLs for this install, behind Admin and the pages'
                     // permissions (access_to_settings,
                     // access_to_api_integrations): GET /system/info,
+                    // /system/release-notes (from 1.9.82),
                     // /system/login-log, /system/retention (+ PUT, and
                     // POST /system/retention/delete-before with ?dry_run=1),
-                    // /system/isp-lookup (+ PUT), /system/integrations
+                    // /system/isp-lookup (+ PUT), /system/autocron
+                    // (+ PUT, from 1.9.82), /system/integrations
                     // (+ POST /system/integrations/record-held).
                     // Not stageable.
                     'administration' => true,
@@ -212,6 +246,11 @@ class CapabilitiesController
                     // (`p202 report channel-mix`, the connector's
                     // report_channel_mix).
                     'report_channel_mix' => true,
+                    // GET /reports/refused-sales: the sales of visitors who
+                    // refused tracking, counted by day and campaign with no
+                    // visitor kept (`p202 report refused-sales`, the
+                    // connector's report_refused_sales).
+                    'report_refused_sales' => true,
                     // GET /reports/pacing: this month's spend forecast and
                     // the daily budget that lands it on budget or target
                     // (`p202 report pacing`, the connector's report_pacing).
@@ -233,6 +272,11 @@ class CapabilitiesController
                     // sends is refused with 403 guard_ask, guard_denied or
                     // guard_dry_run when they do not allow it. Not stageable.
                     'agent_guard' => true,
+                    // GET /dashboard/attention: the alerts, postback problems
+                    // and losing campaigns in one list, dismissed and
+                    // restored by item id; GET and PUT
+                    // /users/{id}/alert-settings, and GET /users/{id}/alerts.
+                    'attention' => true,
                     // GET /reports/geo: each country's, region's or city's
                     // chance of beating the CPA or ROAS target and the bid
                     // change it earns (`p202 report geo`).
@@ -269,6 +313,20 @@ class CapabilitiesController
                     // owner gives it (BidReport). `report breakeven` stays
                     // payout-based: lifetime value is this report's.
                     'report_bids' => true,
+                    // GET /campaigns/overview: every campaign with its figures
+                    // for a window, the ones with no clicks included.
+                    'campaign_overview' => true,
+                    // POST /campaigns/{id}/clone: a copy of a campaign's own
+                    // settings in one transaction, with ?dry_run=1.
+                    'campaign_clone' => true,
+                    // POST /campaigns/setup: a campaign's category, traffic source
+                    // account, offer, landing page and tracker in one
+                    // transaction, with its link; ?dry_run=1.
+                    'campaign_setup' => true,
+                    // GET /setup/templates, and `template` and `ppc_network` of
+                    // POST /campaigns/setup: a traffic source with its tokens
+                    // and the network's postback URL.
+                    'setup_templates' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).
@@ -292,9 +350,23 @@ class CapabilitiesController
                     // /reports/review-plans: saved checks with action points,
                     // run hourly when due and on POST /{id}/run.
                     'review_plans' => true,
+                    // /reports/journal: proposals, applied changes and
+                    // experiments agents write and look up.
+                    'agent_journal' => true,
+                    // /referral: signed tokens on links, claims, merchants'
+                    // receipts and the hash-chained event ledger.
+                    'referral' => true,
                     // /learning: values learned from the account's own data in
                     // place of expert defaults; refresh, hold and release.
                     'learning' => true,
+                    // /extensions: signed or acknowledged extensions that run
+                    // in their own service, with the extension API's version,
+                    // the UI slots and the events they can use.
+                    'extensions' => [
+                        'extension_api' => \Prosper202\Extension\ExtensionApi::VERSION,
+                        'slots' => \Prosper202\Extension\ExtensionApi::SLOTS,
+                        'events' => array_keys(\Prosper202\Extension\ExtensionApi::EVENT_SCOPES),
+                    ],
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the
@@ -488,7 +560,7 @@ class CapabilitiesController
     /**
      * Whether the Go CLI (and an AI assistant's connection, AiConnect) may
      * run against this install: the ClickServer key is an active free
-     * ClickServer licence, i.e. my.tracking202.com answers it "Key valid".
+     * ClickServer licence, i.e. my.prosper202.com answers it "Key valid".
      * A paid subscription is not needed: "valid, not paid" is allowed. The
      * service refuses a key it does not know, and one whose account needs
      * the CPM* newsletter and has none (its 404 with code 403); both are
@@ -498,7 +570,7 @@ class CapabilitiesController
      * Only an authoritative answer is cached, a refusal included. An allow
      * holds for TTL_SECONDS, a refusal for DENIAL_TTL_SECONDS (five minutes,
      * so a key fixed at Tracking202 is served soon). When ClickServer gives
-     * no answer (my.tracking202.com unreachable, an error page), the CLI is
+     * no answer (my.prosper202.com unreachable, an error page), the CLI is
      * licensed only on a valid answer within the grace period
      * (ShellAccessCache::validWithinGrace), and the
      * unanswered check holds off the next for UNKNOWN_TTL_SECONDS so a burst
@@ -530,6 +602,13 @@ class CapabilitiesController
             return true;
         }
 
+        // A signed licence this install holds decides first, offline.
+        $held = $this->heldLicence();
+        if ($held->admits()) {
+            return true;
+        }
+        $settledUntil = $held->settledUntil();
+
         $customerKey = self::licenceKeyFor($this->db, $this->userId);
         if ($customerKey === null) {
             return true; // the install's key lookup failed: unknown, open
@@ -543,13 +622,13 @@ class CapabilitiesController
             return $cached;
         }
         if (ShellAccessCache::recentlyUnknown($customerKey)) {
-            return $this->withinGrace($customerKey);
+            return $this->withinGrace($customerKey, $settledUntil);
         }
 
         $verdict = $this->checkKey($customerKey);
         if ($verdict === null) {
             // checkKey() recorded the hold-off: no confirmed answer.
-            return $this->withinGrace($customerKey);
+            return $this->withinGrace($customerKey, $settledUntil);
         }
         return $verdict;
     }
@@ -570,9 +649,9 @@ class CapabilitiesController
      * The verdict with no answer: the grace period, from the durable record.
      * Remembers when it refused for want of an answer (cliRefusal()).
      */
-    private function withinGrace(string $customerKey): bool
+    private function withinGrace(string $customerKey, ?int $settledUntil): bool
     {
-        $licensed = ShellAccessCache::validWithinGrace($this->licenceAnswers(), $customerKey);
+        $licensed = ShellAccessCache::validWithinGrace($this->licenceAnswers(), $customerKey, null, $settledUntil);
         if (!$licensed) {
             $this->licenceUnconfirmed = true;
         }
@@ -663,7 +742,7 @@ class CapabilitiesController
      * gave no answer it confirmed (an outage, or "Key valid" without a
      * boolean paid), which is recorded as the hold-off and nothing else.
      * Short timeouts: this runs on the synchronous request path, so a slow
-     * my.tracking202.com must not stall /capabilities for long.
+     * my.prosper202.com must not stall /capabilities for long.
      */
     private function checkKey(string $customerKey): ?bool
     {
@@ -715,6 +794,12 @@ class CapabilitiesController
     protected function licenceAnswers(): LicenceAnswerStore
     {
         return new MysqlLicenceAnswerStore($this->db);
+    }
+
+    /** The signed licence this install holds, checked. A seam the licence tests answer through. */
+    protected function heldLicence(): LicenceState
+    {
+        return InstallLicence::of($this->db)->state();
     }
 
     /**

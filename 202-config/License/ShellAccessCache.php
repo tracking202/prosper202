@@ -126,11 +126,22 @@ class ShellAccessCache
      * Never checked, last answered no, or answered longer ago is not
      * licensed. Every licence gate asks this, so the rule can be replaced
      * here alone.
+     *
+     * $after is the time a signed licence this install holds settled the
+     * question up to, when it ran out or was withdrawn
+     * (LicenceState::settledUntil()): only a yes given after it counts.
      */
-    public static function validWithinGrace(?LicenceAnswerStore $answers, string $key, ?int $now = null): bool
-    {
+    public static function validWithinGrace(
+        ?LicenceAnswerStore $answers,
+        string $key,
+        ?int $now = null,
+        ?int $after = null
+    ): bool {
         if ($key === '') {
             return false;
+        }
+        if ($after !== null) {
+            return self::validAfter($answers, $key, $now ?? time(), $after);
         }
         if ($answers === null) {
             error_log(static::class . ': no licence answer record to read; the cached answer decides');
@@ -148,6 +159,18 @@ class ShellAccessCache
         [$yes, $at] = $last;
         $now ??= time();
         return $yes && $at <= $now && $now - $at <= self::GRACE_SECONDS;
+    }
+
+    /** validWithinGrace() on the durable record alone: this cache's files do not say what they answered after. */
+    private static function validAfter(?LicenceAnswerStore $answers, string $key, int $now, int $after): bool
+    {
+        try {
+            $last = $answers?->lastAnswer(hash('sha256', $key), static::licenceQuestion());
+        } catch (\Throwable $e) {
+            error_log(static::class . ': ' . $e->getMessage() . '; the signed licence decides');
+            return false;
+        }
+        return $last !== null && $last[0] && $last[1] > $after && $last[1] <= $now && $now - $last[1] <= self::GRACE_SECONDS;
     }
 
     /**

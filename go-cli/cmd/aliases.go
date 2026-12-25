@@ -84,7 +84,7 @@ func applyBreakdownFilters(cmd *cobra.Command, data []byte) ([]byte, error) {
 			hidden = append(hidden, "--having "+strings.TrimSpace(having))
 		}
 		if len(hidden) > 0 {
-			refusal := errMaskedFigures("report breakdown " + strings.Join(hidden, " "))
+			refusal := errMaskedFigures(strings.TrimPrefix(cmd.CommandPath(), "p202 ") + " " + strings.Join(hidden, " "))
 			refusal.Hint = "Drop " + strings.Join(hidden, " and ") + " to see every row with the ratios this role does see, " +
 				"or filter on one of those: --having 'roi<0' (epc, avg_cpc, conv_rate, roi, cpa). " + refusal.Hint
 			return nil, refusal
@@ -194,8 +194,8 @@ var dimensionAliases = map[string]string{
 	"rule":         "rotator_rule",
 }
 
-// breakdownDimensions are the dimensions ReportsController::BREAKDOWNS
-// knows, in its order. Servers advertise their own list as
+// breakdownDimensions are the dimensions ReportsController::breakdownDimensions()
+// lists, in its order. Servers advertise their own list as
 // features.report_breakdowns in /capabilities; dimensionEnum prefers it for
 // a value missing here.
 var breakdownDimensions = []string{
@@ -203,19 +203,50 @@ var breakdownDimensions = []string{
 	"country", "city", "region", "browser", "platform", "device", "isp", "text_ad",
 	"ip", "referer", "referer_url", "device_type", "c1", "c2", "c3", "c4",
 	"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "rotator", "rotator_rule",
-	"publisher", "publisher_link",
+	"rotator_rule_redirect", "publisher", "publisher_link", "agent", "agent_kind", "agent_proof", "goal", "match_method", "transaction",
 }
+
+// conversionDimensions are the breakdownDimensions that split a click by its
+// conversions (ReportDimension::CONVERSIONS). Their rows hold only clicks
+// that converted, so nothing can be ranked by what it cost without a sale.
+var conversionDimensions = []string{"goal", "match_method", "transaction"}
+
+// variablePrefix names a traffic source's custom variable by its URL
+// parameter, compared exactly: var:ad_id.
+const variablePrefix = "var:"
 
 // dimensionEnum is a --breakdown/--group-by flag's accepted values.
 func dimensionEnum(values []string) *enumSpec {
 	return newEnum(values, enumAliases(dimensionAliases), enumFoldCase(),
-		enumServerList("features", "report_breakdowns"),
+		enumServerList("features", "report_breakdowns"), variableEnum(),
 		enumHint("Reports break down by these dimensions only; `p202 search <what you want to do>` finds other commands."))
+}
+
+func variableEnum() enumOption {
+	return enumPrefix(variablePrefix, "var:<parameter>")
+}
+
+// rankedDimensionEnum is the --breakdown of a command that ranks rows by the
+// spend that did not sell.
+func rankedDimensionEnum() *enumSpec {
+	var ranked []string
+	for _, d := range breakdownDimensions {
+		if !containsString(conversionDimensions, d) {
+			ranked = append(ranked, d)
+		}
+	}
+	s := dimensionEnum(ranked)
+	enumRefuse(conversionDimensions, "its rows hold only clicks that converted, so no spend without a sale is in them; `p202 report breakdown` lists them")(s)
+	return s
 }
 
 // resolveDimension normalizes a user-supplied breakdown dimension.
 func resolveDimension(d string) string {
-	d = strings.ToLower(strings.TrimSpace(d))
+	d = strings.TrimSpace(d)
+	if n := len(variablePrefix); len(d) > n && strings.EqualFold(d[:n], variablePrefix) {
+		return variablePrefix + d[n:]
+	}
+	d = strings.ToLower(d)
 	if mapped, ok := dimensionAliases[d]; ok {
 		return mapped
 	}
@@ -292,6 +323,6 @@ func applyReportSort(cmd *cobra.Command, params map[string]string) {
 func addSortFlags(cmd *cobra.Command, columns []string) {
 	cmd.Flags().StringP("sort", "s", "", "Sort by")
 	enumFlag(cmd, "sort", metricEnum(columns))
-	cmd.Flags().String("sort_dir", "", "Sort direction (also --sort-dir)")
+	cmd.Flags().String("sort_dir", "", "Sort direction")
 	enumFlag(cmd, "sort_dir", sortDirEnum())
 }

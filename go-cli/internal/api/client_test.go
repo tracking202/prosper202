@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -548,6 +549,31 @@ func TestHintFor(t *testing.T) {
 	}
 }
 
+// AgentGuardGate::BUSY: nothing was sent, whichever command it was.
+func TestHintForAWriteTheAgentLimitsPutOff(t *testing.T) {
+	busy := parseAPIError(409, []byte(`{"error":true,"message":"… is busy with this account just now, so this was not turned on. Try it again in a minute.","status":409,"code":"conflict","details":{"reason":"agent_limits_busy"}}`))
+	if h := HintFor(busy); !AgentLimitsBusy(busy) || !strings.Contains(h, "Nothing was sent.") || !strings.Contains(h, "run the same command again in a minute") {
+		t.Errorf("hint = %q", h)
+	}
+	for _, other := range []string{
+		`{"message":"refused","status":409,"details":{"reason":"refused"}}`,
+		`{"message":"Already exists","status":409}`,
+	} {
+		if err := parseAPIError(409, []byte(other)); AgentLimitsBusy(err) || strings.Contains(HintFor(err), "Nothing was sent.") {
+			t.Errorf("%s: hint = %q", other, HintFor(err))
+		}
+	}
+}
+
+// The kill switch went on while a proposal was being applied: it stays staged,
+// and no record is in its way.
+func TestHintForAnApplyTheKillSwitchStopped(t *testing.T) {
+	err := parseAPIError(409, []byte(`{"error":true,"message":"The AI agent limits' kill switch went on while this change was being applied, so it was not made. Apply it again if you still want it.","status":409,"code":"conflict","details":{"reason":"kill_switch_on"}}`))
+	if h := HintFor(err); !strings.Contains(h, "still staged") || !strings.Contains(h, "p202 agent-guard show") || strings.Contains(h, "already exists") {
+		t.Errorf("hint = %q", h)
+	}
+}
+
 // A field the server does not write, or a read-only one that differs, is
 // refused by name (Controller::validatePayload, PayloadKeys): the hint says
 // nothing was written and how to drop it, rather than "fix the field".
@@ -597,6 +623,21 @@ func TestHintForAStaleVersion(t *testing.T) {
 	h := HintFor(&APIError{Status: 409, Message: "Version mismatch"})
 	if !strings.Contains(h, "changed since it was read") {
 		t.Errorf("hint = %q", h)
+	}
+}
+
+// A clone of a campaign that changed since the copy was previewed: neither
+// "a matching record already exists" nor "send it without version" helps.
+func TestHintForACloneOfAnOlderCampaign(t *testing.T) {
+	h := HintFor(&APIError{Status: 409, Message: "Campaign 7 changed after this clone was previewed; nothing was created",
+		Raw: map[string]interface{}{"details": map[string]interface{}{"source_version": "a", "current_version": "b"}}})
+	for _, want := range []string{"Nothing was created", "p202 campaign clone <id> --dry-run", "p202 change discard <change_id>"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("hint lacks %q: %q", want, h)
+		}
+	}
+	if strings.Contains(h, "already exists") {
+		t.Errorf("the duplicate's hint: %q", h)
 	}
 }
 
@@ -706,5 +747,62 @@ func TestParseAPIErrorReadsTheCode(t *testing.T) {
 	}
 	if ae := parseAPIError(409, []byte(`{"code":7}`)); ae.Code != "" {
 		t.Errorf("a code that is not a string is not read, got %q", ae.Code)
+	}
+}
+
+func parseError(address string) error {
+	_, err := url.Parse(address)
+	return err
+}
+
+// An error names the address a request was sent to, and leaves out what that
+// address carries for the server alone: query values, a sign-in, an API key.
+func TestRequestErrorsLeaveOutWhatTheAddressCarries(t *testing.T) {
+	sent := &url.Error{Op: "Get", URL: "https://ops:pass-word@shop.example.com/tracking202/static/gpb.php?amount=1&p202_token=tok-1234#top", Err: errors.New("EOF")}
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{RedactURLs(sent), `Get "https://shop.example.com/tracking202/static/gpb.php?…": EOF`},
+		{RedactURLs(fmt.Errorf("click request failed: %w", sent)), `click request failed: Get "https://shop.example.com/tracking202/static/gpb.php?…": EOF`},
+		{&RequestError{Kind: "network", Op: "send_request", Err: &url.Error{Op: "Delete", URL: "https://shop.example.com/api/v3/users/7/api-keys/key-1234?staged=1", Err: errors.New("EOF")}},
+			`network error (send_request): Delete "https://shop.example.com/api/v3/users/7/api-keys/…?…": EOF`},
+		{&RequestError{Kind: "network", Op: "send_request", Err: &url.Error{Op: "Post", URL: "https://shop.example.com/api/v3/users/7/api-keys/replace", Err: errors.New("EOF")}},
+			`network error (send_request): Post "https://shop.example.com/api/v3/users/7/api-keys/replace": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "https://shop.example.com/api/v3/users", Err: errors.New("dial tcp 192.0.2.1:443: connection refused")}),
+			`Get "https://shop.example.com/api/v3/users": dial tcp 192.0.2.1:443: connection refused`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://shop.example.com/p?name=Jane Smith&token=tok-1234", Err: errors.New("EOF")}),
+			`Get "http://shop.example.com/p?…": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: `http://shop.example.com/p?name="Jane"\&token=tok-1234`, Err: errors.New("EOF")}),
+			`Get "http://shop.example.com/p?…": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://shop.example.com/p#token=tok-1234", Err: errors.New("EOF")}),
+			`Get "http://shop.example.com/p#…": EOF`},
+		{RedactURLs(parseError("http://ops:pass/word@shop.example.com/p?a=1")),
+			`parse "http://…@shop.example.com/p?…": invalid port "…" after host`},
+		{RedactURLs(parseError("http://ops:pass?word@shop.example.com/p")),
+			`parse "http://…@shop.example.com/p": invalid port "…" after host`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://ops:12/word@shop.example.com/p", Err: errors.New("EOF")}),
+			`Get "http://…@shop.example.com/p": EOF`},
+		{RedactURLs(parseError("http://ops:pass/word@shop.example.com/p?email=jane@example.com&token=tok-1234")),
+			`parse "http://…@shop.example.com/p?…": invalid port "…" after host`},
+		{RedactURLs(parseError("http://ops:pass-word/p?token=tok-1234")),
+			`parse "http://…": invalid port "…" after host`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "https://shop.example.com/@jane/p", Err: errors.New("EOF")}),
+			`Get "https://shop.example.com/…@jane/p": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://[2001:db8::1]:8080/p", Err: errors.New("EOF")}),
+			`Get "http://[2001:db8::1]:8080/p": EOF`},
+		{&RequestError{Kind: "validation", Op: "build_path", Err: errors.New(`"users/7/api-keys/key 1234" is not an address this command makes`)},
+			`validation error (build_path): "users/7/api-keys/…" is not an address this command makes`},
+	} {
+		if got := tc.err.Error(); got != tc.want {
+			t.Errorf("error = %s\nwant    %s", got, tc.want)
+		}
+		var urlErr *url.Error
+		if errors.Unwrap(tc.err) == nil || (!strings.Contains(tc.want, "build_path") && !errors.As(tc.err, &urlErr)) {
+			t.Errorf("%v no longer unwraps to its cause", tc.err)
+		}
+	}
+	if RedactURLs(nil) != nil {
+		t.Error("no error must stay none")
 	}
 }

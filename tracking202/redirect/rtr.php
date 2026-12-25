@@ -60,12 +60,12 @@ if ((int) ($rotator_row['rotator_id'] ?? 0) <= 0) {
     die();
 }
 
-$user_id = $db->real_escape_string((string)$rotator_row['user_id']);
+$user_id = (string)$rotator_row['user_id'];
 // The privacy setting in force for this visitor: the stricter of the
 // install's and this tracker's account's (p202ApplyOwnerPrivacy()), before
 // the address is stored or a cookie set.
 p202ApplyOwnerPrivacy($rotator_row['user_id'] ?? null);
-$user_keyword_searched_or_bidded = $db->real_escape_string($rotator_row['user_keyword_searched_or_bidded']);
+$user_keyword_searched_or_bidded = $rotator_row['user_keyword_searched_or_bidded'];
 
 // The active rules, in the order they are tried (RuleOrder).
 $rule_row = \Prosper202\Rotator\RuleOrder::activeRules($db, (int) $rotator_row['rotator_id']);
@@ -141,11 +141,15 @@ $rtrVisitor = p202RotatorVisitor(
 );
 
 foreach ($rule_row as $rule) {
-	$mysql['rule_id'] = $db->real_escape_string((string)$rule['rule_id']);
+	// The click's time is from before its rule is read (RuleSplitTime): one
+	// timed after a change to the split was matched and split by it.
+	$rtrSplitReadAt = time();
+	$mysql['rule_id'] = (string)$rule['rule_id'];
 	$criteria_sql = "SELECT type, statement, value
 				 FROM 202_rotator_rules_criteria
-				 WHERE rule_id='".$mysql['rule_id']."'"; 
-	$criteria_row = foreach_memcache_mysql_fetch_assoc($db, $criteria_sql);
+				 WHERE rule_id = ?";
+	// Uncached, as the destinations below: a changed rule takes the next visitor.
+	$criteria_row = p202PreparedRows($db, $criteria_sql, [(int) $rule['rule_id']], 0);
 
 	if (\Prosper202\Rotator\CriterionMatcher::rule($criteria_row, $rtrVisitor)) {
 		$rule_redirects_sql = "SELECT rur.id,
@@ -167,11 +171,12 @@ foreach ($rule_row as $rule) {
 		               lp.landing_page_id
 				FROM 202_rotator_rules_redirects AS rur
 				LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = rur.redirect_campaign
-                    AND ca.user_id = '" . $user_id . "'
+                    AND ca.user_id = ?
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rur.redirect_lp
-                    AND lp.user_id = '" . $user_id . "'
-				WHERE rule_id='".$mysql['rule_id']."'"; 
-		$rule_redirects_row = foreach_memcache_mysql_fetch_assoc($db, $rule_redirects_sql);
+                    AND lp.user_id = ?
+				WHERE rule_id = ?";
+		// Uncached, as in offrtr.php: new weights take the next visitor.
+		$rule_redirects_row = p202PreparedRows($db, $rule_redirects_sql, [(int) $user_id, (int) $user_id, (int) $rule['rule_id']], 0);
 		$redirects = [];
 		$redirect_values = [];
 
@@ -203,6 +208,7 @@ foreach ($rule_row as $rule) {
         // not match does: to a later rule, or to the rotator's default.
         $default = $redirect_array === null;
 		if ($redirect_array !== null) {
+			$redirect_array['click_time'] = $rtrSplitReadAt;
 			$redirect = redirect_process($db, $redirect_array, $rotator_row['ppc_account_id'], $rotator_row['click_cpc'], $rotator_row['rotator_id'], $GeoData, $ip_address, $user_id, $IspData, $user_keyword_searched_or_bidded, $rtrClassify());
 			p202NoStore();
 			header('location: '.$redirect);
@@ -231,6 +237,8 @@ if ($default == true) {
 			// another account reads as none. The click names the page, as
 			// one a rule sends there does.
 			$rotator_row['landing_page_id'] = $rotator_row['default_landing_page_id'] ?? 0;
+		} elseif (($rotator_row['auto_monetizer'] ?? null) != null) {
+			$rotator_row['type'] = 'monetizer';
 		} else {
 			// No default this account can send the visitor to (none set, or
 			// a campaign or page of another account): no click, as for a
@@ -255,7 +263,7 @@ if ($default == true) {
  * The click's device, bot and filter verdict, decided once per visit
  * (redirect_process() records them; a visitor rule asks before it does).
  *
- * @return array{device_id: array<string, mixed>, ip_id: int, mysql: array<string, string>}
+ * @return array{device_id: array<string, mixed>, user_agent: string, ip_id: int, mysql: array<string, string>}
  */
 function rtr_classify_click($db, $user_id): array
 {
@@ -287,7 +295,7 @@ if ($clickIsBot) {
 	$mysql['click_filter_entry_id'] = $clickFilter->filtered ? (string) ($clickFilter->entryId ?? 0) : '0';
 }
 
-return ['device_id' => $device_id, 'ip_id' => (int) $ip_id, 'mysql' => $mysql];
+return ['device_id' => $device_id, 'user_agent' => (string) $detectInstance->getUserAgent(), 'ip_id' => (int) $ip_id, 'mysql' => $mysql];
 }
 
 //Redirect process function
@@ -313,24 +321,25 @@ $ruleDefaults = [
 	'redirect_id' => 0,
 	'auto_monetizer' => null,
 	'type' => 'url',
-	'monetizer_url' => 'http://prosper202.com'
+	'monetizer_url' => 'http://prosper202.com',
+	'click_time' => null
 ];
 
 $rule = array_merge($ruleDefaults, is_array($rule) ? $rule : []);
 
-$escape = static fn($value) => $db->real_escape_string((string)($value ?? ''));
+$text = static fn($value): string => (string)($value ?? '');
 
 $device_id = $clickClass['device_id'];
 $mysql = $clickClass['mysql'];
 
-$mysql['click_time'] = time();
-$mysql['aff_campaign_id'] = $escape($rule['aff_campaign_id']);
-$mysql['click_cpc'] = $escape($cpc);
-$mysql['click_payout'] = $escape($rule['aff_campaign_payout']);
-$mysql['rule_id'] = $escape($rule['rule_id']);
-$mysql['rule_redirect_id'] = $escape($rule['redirect_id']);
-$mysql['ppc_account_id'] = $escape($ppc_account);
-$mysql['landing_page_id'] = $escape($rule['landing_page_id']);
+$mysql['click_time'] = $rule['click_time'] ?? time();
+$mysql['aff_campaign_id'] = $text($rule['aff_campaign_id']);
+$mysql['click_cpc'] = $text($cpc);
+$mysql['click_payout'] = $text($rule['aff_campaign_payout']);
+$mysql['rule_id'] = $text($rule['rule_id']);
+$mysql['rule_redirect_id'] = $text($rule['redirect_id']);
+$mysql['ppc_account_id'] = $text($ppc_account);
+$mysql['landing_page_id'] = $text($rule['landing_page_id']);
 
 // The referring page's query: its q is a searched keyword (ClickRequest::keyword()), its url the referer.
 $referer_url_parsed = @parse_url((string)($_SERVER['HTTP_REFERER'] ?? ''));
@@ -370,11 +379,11 @@ $c4 = str_replace('%20',' ',$c4);
 $c4_id = $trackingRepo->findOrCreateC4($c4);
 $mysql['c4_id'] = (string) $c4_id;
 
-$mysql['platform_id'] = $db->real_escape_string((string)($device_id['platform'] ?? ''));
-$mysql['browser_id'] = $db->real_escape_string((string)($device_id['browser'] ?? ''));
-$mysql['device_id'] = $db->real_escape_string((string)($device_id['device'] ?? ''));
-$mysql['text_ad_id'] = $db->real_escape_string((string)($rule['text_ad_id'] ?? 0));
-$mysql['isp_id'] = $db->real_escape_string('0');
+$mysql['platform_id'] = (string)($device_id['platform'] ?? '');
+$mysql['browser_id'] = (string)($device_id['browser'] ?? '');
+$mysql['device_id'] = (string)($device_id['device'] ?? '');
+$mysql['text_ad_id'] = (string)($rule['text_ad_id'] ?? 0);
+$mysql['isp_id'] = '0';
 
 $mysql['click_in'] = 1;
 $mysql['click_out'] = 1; 
@@ -406,15 +415,15 @@ $clickRepo = new \Prosper202\Click\MysqlClickRepository(\Prosper202\Repository\L
 // A re-click (?lpr=) rewrites the visitor's last click rather than recording
 // a new one: that click by the address the click path stored
 // (p202StoredVisitorIp), within the last 30 days as the pixels' fallback
-// looks. With none, the visit is a new click.
+// looks. With none, the visit is a new click, as a visitor's who refuses is.
 $reClick = null;
-if (ClickRequest::string($_GET, 'lpr') !== '') {
+if (ClickRequest::string($_GET, 'lpr') !== '' && p202MayGuessClickByAddress($_GET)) {
 	$reClick = \Prosper202\Click\LastClickFromAddress::find(
 		\Prosper202\Repository\LookupRepositoryFactory::connection($db),
 		p202StoredVisitorIp(),
 		(int) $user_id,
 		time() - 2592000,
-		!trackingEnabled()
+		p202AddressMasked()
 	);
 }
 if ($reClick !== null) {
@@ -457,7 +466,7 @@ if ($rtrCampaignRows) {
 	// The variables the click's traffic source defines (Setup › Traffic
 	// Sources), read as ClickPathReads reads a tracker's: the account's own
 	// traffic source account, its network's live variables.
-	$rtrVariables = memcache_mysql_fetch_assoc(
+	$rtrVariables = p202PreparedRow(
 		$db,
 		"SELECT (SELECT GROUP_CONCAT(v.ppc_variable_id ORDER BY v.ppc_variable_id)
 		           FROM 202_ppc_network_variables AS v
@@ -468,8 +477,9 @@ if ($rtrCampaignRows) {
 		        IFNULL(pn.ppc_network_id, 0) AS own_ppc_network_id
 		   FROM 202_ppc_accounts AS ppc
 		   LEFT JOIN 202_ppc_networks AS pn ON pn.ppc_network_id = ppc.ppc_network_id AND pn.user_id = ppc.user_id
-		  WHERE ppc.ppc_account_id = '" . $mysql['ppc_account_id'] . "'
-		    AND ppc.user_id = '" . $db->real_escape_string((string) $user_id) . "'"
+		  WHERE ppc.ppc_account_id = ?
+		    AND ppc.user_id = ?",
+		[(int) $mysql['ppc_account_id'], (int) $user_id]
 	);
 	$rtrVariableIds = [];
             $rtrVariablePairs = \Prosper202\Click\TrackerVariables::pairs(
@@ -495,8 +505,8 @@ if ($rtrCampaignRows) {
 		: $trackingRepo->findOrCreateVariableSet(implode(',', $rtrVariableIds)));
 }
 
-$mysql['rotator_id'] = $db->real_escape_string((string)$rotator_id); 
-$mysql['user_id'] = $db->real_escape_string((string)$user_id);
+$mysql['rotator_id'] = (string)$rotator_id; 
+$mysql['user_id'] = (string)$user_id;
 // A publisher link credits a publisher the account granted; any other id is
 // ignored. A re-click keeps its first visit's credit.
 $rtrPublisher = $reClick === null ? p202ClickPublisher($db, (int) $user_id, $_GET) : null;
@@ -562,8 +572,8 @@ if ($rule['aff_campaign_id'] != null) {
 		$redirect_site_url = $rule['landing_page_url'];
 		$t202ctx_lp_destination = true;
 		$rtrToOwnLandingPage = true;
-	} else if ($rule['type'] == 'auto_monetizer') {
-		$redirect_site_url = "http://prosper202.com";
+	} else if ($rule['type'] == 'monetizer') {
+		$redirect_site_url = $rule['monetizer_url'];
 	} else if ($rule['default_url'] != null) {
 		$redirect_site_url = $rule['default_url'];
 	} else if ($rule['default_lp'] != null) {
@@ -584,10 +594,10 @@ if ($rule['aff_campaign_id'] != null) {
 // this account only, and a row this read cannot find captures nothing.
 $rtrCampaignAllows = true;
 if ((int) $rule['aff_campaign_id'] > 0) {
-	$rtrCampaignRow = memcache_mysql_fetch_assoc(
+	$rtrCampaignRow = p202PreparedRow(
 		$db,
-		"SELECT identity_signals FROM 202_aff_campaigns WHERE aff_campaign_id='" . $mysql['aff_campaign_id']
-			. "' AND user_id='" . $db->real_escape_string((string) $user_id) . "'"
+		'SELECT identity_signals FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ?',
+		[(int) $mysql['aff_campaign_id'], (int) $user_id]
 	);
 	$rtrCampaignAllows = is_array($rtrCampaignRow)
 		&& \Prosper202\Identity\RequestSignals::campaignAllows($rtrCampaignRow['identity_signals'] ?? '0');
@@ -611,7 +621,8 @@ $rtrClick = \Prosper202\Click\ClickRecordBuilder::forRedirector(
     (int) $click_id,
     $rtrIdentity,
     $rtrCampaignRows,
-    \Prosper202\Click\RequestHeaderFlags::forRequest(\Prosper202\Click\RequestHeaderFlags::ENTRY_REDIRECTOR)
+    \Prosper202\Click\RequestHeaderFlags::forRequest(\Prosper202\Click\RequestHeaderFlags::ENTRY_REDIRECTOR),
+    \Prosper202\Click\ClickAgent::forRequest($db, $clickClass['user_agent'], $device_id)
 );
 try {
     // The site URL lookup caches the ids of the rows it inserts: held until
@@ -630,17 +641,23 @@ try {
     record_mysql_error($db, 'recording rotator click ' . $mysql['click_id'], $rtrWriteError->getMessage());
 }
 
-	if ($rule['aff_campaign_id'] != null) {
-		//set the cookie
-		setClickIdCookie($mysql['click_id'],$rule['aff_campaign_id']);
+	// A click taken by the address and refused since is another visitor's answer:
+	// this one is set no cookie of it and keeps their own.
+	if ($reClick === null || !p202VisitorRefused($mysql['click_id'], $_GET)) {
+		if ($rule['aff_campaign_id'] != null) {
+			//set the cookie
+			setClickIdCookie($mysql['click_id'],$rule['aff_campaign_id']);
+		} else {
+			p202ForgetClickCookiesIfRefused(0, 0, $_GET);
+		}
+		$rtrIdentity->sendCookie($_SERVER);
 	}
-	$rtrIdentity->sendCookie($_SERVER);
 
 	//set dirty hour
 	$de = new DataEngine();
 	$data = $de->setDirtyHour($mysql['click_id']);
 
-	$urlvars = getPrePopVars($_GET, $rtrToOwnLandingPage);
+	$urlvars = getPrePopVars(p202QueryAsSent(), $rtrToOwnLandingPage);
 	// The ChatGPT Ads click id, to the user's own page whose pixel reads it.
 	if ($rtrToOwnLandingPage) {
 		$urlvars .= \Prosper202\Click\OpenAiPixelScript::opprefForLandingPage(

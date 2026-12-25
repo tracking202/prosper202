@@ -24,7 +24,10 @@ use Prosper202\Database\Exceptions\QueryException;
  */
 final class AiConnect
 {
-    public const RELAY_ORIGIN = 'https://mcp.tracking202.com';
+    public const RELAY_ORIGIN = 'https://mcp.prosper202.com';
+
+    /** The same server's name before 1.9.83: the one it gives an install until it knows the install is newer. */
+    private const FORMER_RELAY_ORIGIN = 'https://mcp.tracking202.com';
 
     /** Seconds between the approval and the exchange. */
     public const CODE_TTL = 300;
@@ -45,6 +48,8 @@ final class AiConnect
         'maxx',
         // The account's AI agent limits: what they are, and POST /agent-guard/check before a write made elsewhere.
         'agent-guard',
+        // What needs attention (GET /dashboard/attention): the alerts, the postback problems, the losing campaigns.
+        'dashboard',
     ];
     public const WRITE_AREAS = [
         'campaigns', 'trackers', 'landing-pages', 'ppc-networks', 'ppc-accounts', 'aff-networks', 'text-ads', 'rotators',
@@ -69,9 +74,7 @@ final class AiConnect
     public const CUSTOMER_RECORDS_LABEL = 'Also read my customers\' records';
 
     /**
-     * Preselected on the approval page. Read only, until proposals can be
-     * applied from a web page: today only `p202 change apply` and the API
-     * can, so "propose" would strand a person without the CLI.
+     * Preselected on the approval page unless the link asks for more, when nothing is: the least of the three.
      */
     public const DEFAULT_ACCESS = 'read';
 
@@ -104,9 +107,18 @@ final class AiConnect
         return (string) PROSPER202_VERSION;
     }
 
-    public static function redirectUri(): string
+    /**
+     * The addresses an approval may be sent to: the MCP server's callback,
+     * under either of its names, or the replacement's alone.
+     *
+     * @return non-empty-list<string>
+     */
+    public static function redirectUris(): array
     {
-        return self::relayOrigin() . '/callback';
+        $origin = self::relayOrigin();
+        $origins = $origin === self::RELAY_ORIGIN ? [$origin, self::FORMER_RELAY_ORIGIN] : [$origin];
+
+        return array_map(static fn (string $o): string => $o . '/callback', $origins);
     }
 
     /**
@@ -122,15 +134,22 @@ final class AiConnect
      * write one naming any app: the page shows both names as the link's
      * claim. redirect_host is where the MCP server hands the connection.
      *
+     * ask_access and ask_customer_records are what a refused tool call said
+     * the connection lacks (ScopeRefusal's connect_access), carried by the
+     * MCP server's reconnect link: '' when the link asks for nothing. They
+     * are the link's claim too, so the page marks the access it asks for and
+     * leaves choosing it, and the customer records tick, to the person.
+     *
      * @param array<string, mixed> $params
-     * @return array{state: string, code_challenge: string, client_name: string, client_domain: string,
-     *     redirect_host: string, install: string}|string
+     * @return array{redirect_uri: string, state: string, code_challenge: string, client_name: string,
+     *     client_domain: string, redirect_host: string, install: string, ask_access: string,
+     *     ask_customer_records: bool}|string redirect_uri is one of redirectUris()
      */
     public static function readRequest(array $params): array|string
     {
         $value = static fn (string $k): string => isset($params[$k]) && is_string($params[$k]) ? $params[$k] : '';
         $again = ' Start connecting again from your AI app.';
-        if ($value('redirect_uri') !== self::redirectUri()) {
+        if (!in_array($value('redirect_uri'), self::redirectUris(), true)) {
             return 'This approval link does not come from Tracking202\'s MCP server ('
                 . self::relayOrigin() . '), so it cannot be used.';
         }
@@ -164,13 +183,25 @@ final class AiConnect
         if (preg_match('#^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/([A-Za-z0-9._~-]+/)*$#D', $install) !== 1) {
             return 'The approval link does not name this install (install).' . $again;
         }
+        // Compared raw: a list or a value outside the page's is refused, not read as "asks for nothing".
+        $askAccess = $params['ask_access'] ?? '';
+        if ($askAccess !== '' && !in_array($askAccess, self::ACCESSES, true)) {
+            return 'The approval link asks for an access this page does not offer (ask_access).' . $again;
+        }
+        $askRecords = $params['ask_customer_records'] ?? '';
+        if ($askRecords !== '' && $askRecords !== '1') {
+            return 'The approval link is incomplete (ask_customer_records).' . $again;
+        }
         return [
+            'redirect_uri' => $value('redirect_uri'),
             'state' => $value('state'),
             'code_challenge' => $value('code_challenge'),
             'client_name' => $client,
             'client_domain' => $domain,
             'redirect_host' => $redirectHost,
             'install' => $install,
+            'ask_access' => $askAccess,
+            'ask_customer_records' => $askRecords === '1',
         ];
     }
 
@@ -406,13 +437,21 @@ final class AiConnect
 
     public const WATCHER_TOKEN_INFO = 'p202-mcp watchers v1';
 
-    /** Records an approval and returns its one-time code. */
+    /** The longest install address the MCP server accepts, and connect_install holds. */
+    public const INSTALL_MAX = 255;
+
+    /**
+     * Records an approval and returns its one-time code. $install is this
+     * install as the approving person's browser reached it; the connection's
+     * key keeps it (LicenceProof).
+     */
     public static function approve(
         ServerStateStore $store,
         int $userId,
         string $scope,
         string $challenge,
-        string $clientName
+        string $clientName,
+        string $install
     ): string {
         $code = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $store->issueConnectCode(hash('sha256', $code), [
@@ -420,6 +459,7 @@ final class AiConnect
             'scope' => $scope,
             'code_challenge' => $challenge,
             'client_name' => $clientName,
+            'install' => $install,
         ], self::CODE_TTL);
         return $code;
     }
@@ -444,21 +484,26 @@ final class AiConnect
      * @param mixed $presentedCode the request's `code`, read only to ask
      *        whether it is a live approval; the exchange reads the body
      * @param callable(): array{0: int, 1: array<string, mixed>} $exchange
+     * @param string $bucket whose failures are counted together
+     * @param callable(string): string|null $codeHash what a presented code is
+     *        stored under; null for a connection's (AppSignIn has its own)
      * @return array{0: int, 1: array<string, mixed>}
      */
     public static function tokenWithFailureBudget(
         ServerStateStore $store,
         mixed $presentedCode,
         callable $exchange,
-        ?string $peerIp = null
+        ?string $peerIp = null,
+        string $bucket = 'connect-token-failed',
+        ?callable $codeHash = null
     ): array {
         $limited = static fn (int $after): array => [429, ['rate_limited' => true, 'retry_after_seconds' => $after]];
-        $bucket = 'connect-token-failed';
+        $codeHash ??= static fn (string $code): string => hash('sha256', $code);
         $over = $store->softIpRateLimitExceeded($bucket, self::FAILURE_BUDGET, self::FAILURE_WINDOW, $peerIp);
         if ($over !== null) {
             $live = false;
             try {
-                $live = is_string($presentedCode) && $store->hasConnectCode(hash('sha256', $presentedCode));
+                $live = is_string($presentedCode) && $store->hasConnectCode($codeHash($presentedCode));
             } catch (\Throwable $e) {
                 // An approval that cannot be read cannot be exchanged either
                 // (consumeConnectCode reads strictly), so this is no live one.
@@ -516,6 +561,7 @@ final class AiConnect
             // Probed now too, so the key's insert (ApiKeyStore) asks nothing new.
             Auth::apiKeyHashColumnExists($db);
             Auth::apiKeyScopeColumnExists($db);
+            Auth::apiKeyConnectInstallColumnExists($db);
         } catch (AuthException $e) {
             return $refuse(500, 'server_error', 'The install could not read its API key table.' . $again);
         }
@@ -563,10 +609,14 @@ final class AiConnect
         $licenceKey = CapabilitiesController::licenceKeyFor($db, $userId);
 
         $label = self::label((string) $grant['client_name']);
+        // An approval given before 1.9.81's files landed has no address, and
+        // one longer than INSTALL_MAX can never be asked about.
+        $install = $grant['install'] ?? null;
+        $install = is_string($install) && strlen($install) <= self::INSTALL_MAX ? $install : null;
         $apiKey = bin2hex(random_bytes(32));
         try {
             // Stored hashed, with the watcher token its label calls for.
-            \Prosper202\User\ApiKeyStore::insert($db, $userId, $apiKey, $scope, $withLabel ? $label : null, time());
+            \Prosper202\User\ApiKeyStore::insert($db, $userId, $apiKey, $scope, $withLabel ? $label : null, time(), $install);
         } catch (QueryException $e) {
             error_log('p202: AI connect: ' . $e->getMessage());
             return $refuse(500, 'server_error', 'The key could not be created; nothing was connected.' . $again);
@@ -599,19 +649,15 @@ final class AiConnect
      */
     public static function revoke(\mysqli $db, string $apiKey): array
     {
-        $conn = new Connection($db);
         try {
             // Compared byte for byte, as every key lookup is (ApiKeyStore).
-            [$keyMatch, $keyTypes, $keyValues] = \Prosper202\User\ApiKeyStore::matchKey($db, $apiKey);
-            $stmt = $conn->prepareWrite('DELETE FROM 202_api_keys WHERE ' . $keyMatch);
-            $conn->bind($stmt, $keyTypes, $keyValues);
-            $removed = $conn->executeUpdate($stmt);
+            $revoked = \Prosper202\User\RevokedKeys::revoke($db, null, \Prosper202\User\ApiKeyStore::matchKey($db, $apiKey), null, time());
         } catch (QueryException | AuthException $e) {
             error_log('p202: AI connect: revoke: ' . $e->getMessage());
             $message = 'The key could not be removed; remove it in My Account › Personal Settings › API keys.';
             return [500, ['error' => true, 'message' => $message]];
         }
-        if ($removed < 1) {
+        if ($revoked === null) {
             return [404, ['error' => true, 'message' => 'No key with exactly these characters was found; '
                 . 'remove it in My Account › Personal Settings › API keys.']];
         }

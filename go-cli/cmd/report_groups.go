@@ -22,23 +22,17 @@ var reportGroupsColumns = []string{"group", "total_clicks", "total_click_through
 // parseGroupLevels reads --by: one to four dimensions, outermost first,
 // aliases resolved, each once.
 func parseGroupLevels(by string) ([]string, error) {
+	spec := groupLevelEnum()
 	if strings.TrimSpace(by) == "" {
-		return nil, validationError("--by is required: up to %d dimensions, outermost first, from: %s", reportGroupsMaxLevels, strings.Join(breakdownDimensions, ", ")).
+		return nil, validationError("--by is required: up to %d dimensions, outermost first, from: %s", reportGroupsMaxLevels, spec.describe()).
 			WithHint("For example --by ppc_network,campaign,keyword, as the Group Overview page groups.")
 	}
 	var levels []string
 	seen := map[string]bool{}
 	for _, part := range strings.Split(by, ",") {
-		d := resolveDimension(part)
-		known := false
-		for _, v := range breakdownDimensions {
-			if v == d {
-				known = true
-				break
-			}
-		}
+		d, known := spec.resolve(part)
 		if !known {
-			return nil, validationError("--by: %q is not a dimension; valid: %s", strings.TrimSpace(part), strings.Join(breakdownDimensions, ", "))
+			return nil, validationError("--by: %q is not a dimension; valid: %s", strings.TrimSpace(part), spec.describe())
 		}
 		if seen[d] {
 			return nil, validationError("--by names %s twice; each dimension once", d)
@@ -53,13 +47,23 @@ func parseGroupLevels(by string) ([]string, error) {
 	return levels, nil
 }
 
+// groupLevelEnum is --by's accepted levels.
+func groupLevelEnum() *enumSpec {
+	return newEnum(breakdownDimensions, enumAliases(dimensionAliases), enumFoldCase(), enumList(),
+		enumServerList("features", "report_breakdowns"), variableEnum())
+}
+
 var reportGroupsCmd = &cobra.Command{
 	Use:   "groups",
-	Short: "Traffic grouped by up to four dimensions, nested, each group with its totals (Group Overview)",
+	Short: "Traffic grouped by up to four dimensions, nested, each group with its totals",
 	Long: "The Overview's Group Overview: traffic grouped by up to four dimensions, one inside\n" +
 		"the other, every group with its clicks, leads, income, cost, net and ratios. A group\n" +
 		"is the sum of its children: the clicks a level has no value for (no keyword, no\n" +
 		"landing page) are its `[no keyword]` row. Takes every report filter and period.\n\n" +
+		"goal (the goal, or the source of a conversion no goal recorded), match_method and\n" +
+		"transaction split a click by its conversions: each conversion's income is in its own\n" +
+		"group, and the click, its lead and its cost are counted once, in the group of its\n" +
+		"latest conversion. Clicks that did not convert are the `[not converted]` row.\n\n" +
 		"--json answers the tree as the server serves it (each group's `children`); the table,\n" +
 		"CSV and --ndjson give one row per group, marked by level (› per level), then a Total row.\n\n" +
 		"  p202 report groups --by ppc_network,campaign,keyword --period last7\n" +
@@ -129,19 +133,26 @@ var reportGroupsCmd = &cobra.Command{
 		if len(opts.Fields) == 0 && !opts.NDJSON {
 			opts.Fields = reportGroupsColumns
 		}
-		return output.RenderWith(encoded, opts)
+		if err := output.RenderWith(encoded, opts); err != nil {
+			return err
+		}
+		noteTableMoney(cmd, data, encoded)
+		return nil
 	},
 }
 
 // flattenGroups turns the tree into rows, a parent before its children: the
 // group's name marked by its level ("[no keyword]" for the clicks a level
-// has no value for), its level, and the names above it as `path`.
+// has no value for, "[not converted]" at a conversion level), its level, and the names above it as `path`.
 func flattenGroups(groups []map[string]interface{}, level int, path []string) []map[string]interface{} {
 	var rows []map[string]interface{}
 	for _, g := range groups {
 		name, _ := g["name"].(string)
 		if g["id"] == nil {
 			name = fmt.Sprintf("[no %v]", g["breakdown"])
+			if d, _ := g["breakdown"].(string); containsString(conversionDimensions, d) {
+				name = "[not converted]"
+			}
 		}
 		row := map[string]interface{}{}
 		for k, v := range g {
@@ -171,8 +182,7 @@ func flattenGroups(groups []map[string]interface{}, level int, path []string) []
 
 func init() {
 	reportGroupsCmd.Flags().String("by", "", "Up to 4 dimensions, outermost first (e.g. ppc_network,campaign,keyword): {values}")
-	enumFlag(reportGroupsCmd, "by", newEnum(breakdownDimensions, enumAliases(dimensionAliases), enumFoldCase(), enumList(),
-		enumServerList("features", "report_breakdowns")))
+	enumFlag(reportGroupsCmd, "by", groupLevelEnum())
 	reportGroupsCmd.Flags().String("sort", "", "Order each group's rows by name (default) or a metric: {values}")
 	enumFlag(reportGroupsCmd, "sort", metricEnum(append([]string{"name"}, breakdownSorts...)))
 	reportGroupsCmd.Flags().String("sort_dir", "", "ASC or DESC (default ASC by name, DESC by a metric)")

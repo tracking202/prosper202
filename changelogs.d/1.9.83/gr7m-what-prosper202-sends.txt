@@ -1,0 +1,2 @@
+-- New: "What Prosper202 sends" (Settings, or Full details under Personal Settings > Data & communication) lists everything this install sends to another server: usage data, licence and update checks, conversions to ad platforms, postbacks and webhooks, the support chat, offers and ads, and what your browser loads from elsewhere. Each says what is sent, who gets it, when, and where its switch is, or that it has none.
+-- Fixed: The landing page optimizer is no longer sent engagement events of a click whose visitor refused consent, as it already was not sent their conversions.

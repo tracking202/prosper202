@@ -9,16 +9,24 @@ System health checks, diagnostics, and administration.
 | `GET` | `/system/health` | None | Health check |
 | `GET` | `/system/version` | Admin | Version information |
 | `GET` | `/system/db-stats` | Admin | Database table sizes and row counts |
+| `GET` | `/system/partitions` | Admin + `access_to_settings` | Large tables that are not partitioned here (`?sql=1` adds the SQL that partitions them) |
 | `GET` | `/system/cron` | Admin | Cron job status and recent logs |
 | `GET` | `/system/errors` | Admin | Recent MySQL errors |
 | `GET` | `/system/dataengine` | Admin | Data engine job status and pending work |
 | `GET` | `/system/metrics` | Admin | Comprehensive system metrics |
 | `GET` | `/system/info` | Admin + `access_to_settings` | What Account › Settings shows: versions, PHP limits, memcache, clicks, database size, cron, DataEngine, the GeoIP database and its refresh |
+| `GET` | `/system/release-notes` | Admin + `access_to_settings` | The installed version's release notes, or those since a version |
 | `GET` | `/system/login-log` | Admin + `access_to_settings` | Sign-in attempts, newest first: passed, failed or not completed |
 | `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), how long clicks' request headers are kept, and any scheduled one-off deletion |
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
+| `GET` `PUT` | `/system/host-survey` | Admin + `access_to_settings` | Whether this install tells Tracking202 what it runs on, and the values |
+| `GET` | `/system/edge`, `/system/edge/refusals` | Admin + `access_to_settings` | An [edge](34-edge.md): its keys, what it has sent, the clicks refused |
+| `POST` `DELETE` | `/system/edge/key` | Admin + `access_to_settings` | Make or replace the edge's key; revoke every one |
 | `GET` `PUT` | `/system/isp-lookup` | Admin + `access_to_settings` | MaxMind ISP and carrier lookup |
-| `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart, Shopify |
+| `GET` `POST` | `/system/licence` | Admin + `access_to_settings` | This install's signed licence; `POST` installs a licence file |
+| `POST` | `/system/licence/renew` | Admin + `access_to_settings` | Ask for the licence now |
+| `GET` `PUT` | `/system/autocron` | Admin + `access_to_settings` | The hosted AutoCron switch, and whether this install's own cron job has run |
+| `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into each provider ([the list](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance)) |
 | `GET` | `/system/traffic-source-owners` | Admin + `access_to_settings` | Traffic sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79); Account › Settings shows the same in a notice and a panel |
 | `POST` | `/system/traffic-source-owners/repair` | Admin + `access_to_settings`, and a user who may act on both users | Move one back, or every one the report names a user for |
 | `POST` | `/system/traffic-source-owners/split` | Admin + `access_to_settings`, and a user who may act on each user it names | Give each user whose accounts name a source a copy of their own: what clears a source accounts of more than one user name |
@@ -63,6 +71,41 @@ days of a new release).
 
 `GET /system/db-stats` — returns estimated row counts and total database size per table.
 
+## Table Partitions
+
+`GET /system/partitions` — which of the 17 tables a new install partitions are in one piece on this one.
+
+Before 1.9.82 Prosper202 took MySQL 8 for a server that cannot partition, so an install made on MySQL 8 has all of them in one piece. Tracking and reports work the same, and an upgrade does not change them. MariaDB installs are not affected.
+
+| Field | Type | Description |
+| ----- | ---- | ----------- |
+| `state` | string | `partitioned`: nothing to do. `unpartitioned`: the tables listed are in one piece. `unsupported`: this server cannot partition (a MariaDB without its partition plugin). |
+| `unpartitioned` | array | `table`, `rows_estimate` and `size_bytes` (the server's estimates), smallest table first. |
+| `notice` | string or null | The sentence Account › Settings shows. |
+| `sql` | string or null | With `?sql=1`, the SQL that partitions them. Account › Settings downloads the same, and `p202 system partitions --sql` prints it. |
+
+Prosper202 never runs that SQL. To partition the tables:
+
+```bash
+p202 system partitions --sql > partitions.sql   # or "Download the SQL" in Account › Settings
+mysql -h HOST -u USER -p DATABASE < partitions.sql
+```
+
+What it costs, measured on MySQL 8.0 with 3 million rows in each table:
+
+| Table | Before | Copy | Free space the copy took | After |
+| ----- | ------ | ---- | ------------------------ | ----- |
+| `202_clicks` | 836 MB | 174 s | 883 MB | 883 MB |
+| `202_clicks_record` | 364 MB | 47 s | 430 MB | 434 MB |
+| `202_clicks_advance` | 564 MB | 41 s | 622 MB | 622 MB |
+| `202_clicks_site` | 304 MB | 28 s | 399 MB | 399 MB |
+
+- **Time:** 9 to 58 seconds for each million rows of a table there (4 cores, shared with other work), and up to a minute more in all to make the empty partitions of the 17 tables. It depends on your disk.
+- **Clicks wait.** Reads of a table go on while it is copied. A write to it waits until the copy is done, so clicks and conversions wait too, and a visitor whose redirect waits longer than your server allows gets an error. With 600,000 clicks in `202_clicks` the longest redirect took 59 seconds, and every click was recorded. Do it when traffic is low or paused.
+- **Disk:** room for a second copy of the largest table and a fifth more. The empty partitions then take about 300 MB in all, in about 2,000 files.
+- **If it stops:** a statement that fails or is killed leaves its table as it was. The SQL gives up on a table after 30 seconds when a long read holds it, rather than hold every click behind that read. Get the SQL again: it lists only the tables still in one piece.
+- **Clicks already recorded** stay together in the first weekly partition of `202_clicks` and `202_dataengine`; new weeks get their own, as on an install that starts today.
+
 ## Cron Status
 
 `GET /system/cron` — returns last run times for each cron job and recent log entries.
@@ -102,7 +145,7 @@ be able to open this one too. Page delivery also uses `202-cronjobs/analytics-pa
 
 ## Data Engine
 
-`GET /system/dataengine` — returns data engine job status, the count of pending dirty hours to process, and `reclick_backfill`: how far the cron job has brought the clicks re-clicked before 1.9.79 to one visit each (`percent`, `reclicked_clicks`, and a `note` saying what reports show meanwhile), or `null` when there is nothing left to bring over. When a click fails, the walk stops at it and every run tries it again: `stalled_at_click_id` names it, `failed_runs` counts the runs it failed with an error of its own and `failing_since` says when the first of those was, and the `note` says the walk is stopped; all three clear once a run gets past it. A lock wait, a deadlock, a timeout, a lost connection, a server that is full or read-only, a permission or table the install lacks, or another error not tied to the click's own data stops the run the same way and counts in none, however long it lasts: the walk waits at the click until the error clears, and `failed_runs` and `failing_since` keep what the click's own errors set before it (0 and `null` when there were none). A click that has failed with an error of its own in 10 runs over at least an hour from the first of them is stepped over, so it cannot hold back the clicks after it: `skipped_clicks` counts those, `last_skipped_click_id` names the latest, the server's error log names each (`p202 re-click backfill: click … stepped over`), and reports count each at every one of its visits. A walk that finished with a click stepped over still answers, with `in_progress` false, rather than `null`.
+`GET /system/dataengine` — returns data engine job status, the count of pending dirty hours to process, and `reclick_backfill`: how far the cron job has brought the clicks re-clicked before 1.9.79 to one visit each (`percent`, `reclicked_clicks`, and a `note` saying what reports show meanwhile), or `null` when there is nothing left to bring over. When a click fails, the walk stops at it and every run tries it again: `stalled_at_click_id` names it, `failed_runs` counts the runs it failed with an error of its own and `failing_since` says when the first of those was, and the `note` says the walk is stopped; all three clear once a run gets past it. A lock wait, a deadlock, a timeout, a lost connection, a server that is full or read-only, a permission or table the install lacks, or another error not tied to the click's own data stops the run the same way and counts in none, however long it lasts: the walk waits at the click until the error clears, and `failed_runs` and `failing_since` keep what the click's own errors set before it (0 and `null` when there were none). A click that has failed with an error of its own in 10 runs over at least an hour from the first of them is stepped over, so it cannot hold back the clicks after it: `skipped_clicks` counts those, `last_skipped_click_id` names the latest, the server's error log names each (`p202 re-click backfill: click … stepped over`), and reports count each at every one of its visits. A walk that finished with a click stepped over still answers, with `in_progress` false, rather than `null`. `repeat_visit_backfill` is the same for where the outcomes of the repeat visits recorded before 1.9.82 count in `show=real` reports ([Repeat visits](11-reports.md#common-query-parameters)): `percent` and `worked_out_clicks`, or `null` when there is nothing to work out or it is done.
 
 ## Metrics
 
@@ -147,12 +190,11 @@ page asks for: `access_to_settings` (`access_to_api_integrations` for
 required.`; an Admin whose role lacks the permission is answered `403 This
 account's role does not have the 'access_to_settings' permission.` Reads need
 `system:read`, writes `system:write`. No write here can be staged
-(`?staged=1` is a `422`), and none makes a network request.
+(`?staged=1` is a `422`), and only `PUT /system/autocron` makes a network
+request.
 
-Not available here, because the page reaches a remote Prosper202 service for
-them: AutoCron (the page registers the install with the hosted cron service
-before it stores the switch) and "update available" (a feed on
-my.tracking202.com).
+Not available here, because the page asks a remote Prosper202 service for it:
+"update available" (a feed on my.prosper202.com).
 
 ### Install details
 
@@ -209,7 +251,7 @@ my.tracking202.com).
 ```
 
 `version` is the code's version and `schema_version` is the database's version from `202_version`.
-`database_upgrade_needed` is true when the versions differ or the payment receipt schema needs repair.
+`database_upgrade_needed` is true when the versions differ, or when an earlier build of this version set the database up (`202-config/upgrade.php` finishes it).
 Open `202-config/upgrade.php` while signed in to run the upgrade. `memcache.running` is whether the server named
 by `$mchost` answers. `dataengine.minutes_left` counts one task a minute, as
 the page does. `keyword_preference` is the caller's.
@@ -259,6 +301,36 @@ again. It runs from the first one counted and is never reset except by
 deleting the file. A count waits for no other, so under contention it can come
 out low, never high. rtr.php, offrtr.php and a click answered 503 because no
 URL was kept for an outage lose their clicks without being counted.
+
+### Release notes
+
+`GET /system/release-notes`
+
+```json
+{
+  "data": {
+    "installed_version": "1.9.79",
+    "installed_version_has_notes": true,
+    "latest_version_with_notes": "1.9.79",
+    "since": null,
+    "releases": [
+      { "version": "1.9.79", "installed": true, "notes": ["New: …", "Fixed: …"] }
+    ]
+  }
+}
+```
+
+The notes come from the file this install ships (`202-config/changelogs.json`),
+so nothing newer than the installed version is in them and no network request
+is made. Without parameters, `releases` holds the installed version. When the
+file has no notes for it (a build made between releases),
+`installed_version_has_notes` is `false` and `releases` is empty;
+`latest_version_with_notes` is the newest version that has some.
+
+`?since=1.9.76` lists every version after that one, newest first, compared as
+versions (`1.9.10` is after `1.9.9`). A version is three or four numbers with
+dots and no `v`; anything else, and any other parameter, is a `422` naming it.
+A file that cannot be read is a `500`, never an empty list.
 
 ### Sign-in log
 
@@ -392,6 +464,24 @@ preview; an id an install scheduled that way is still carried out (it is
 all that was stored, so the day cannot be recovered from it), and
 `GET /system/retention` shows it until a new schedule replaces it.
 
+### Hosting survey
+
+`GET /system/host-survey` and `PUT /system/host-survey`: Account › Settings › Hosting details, also asked once by the installer. It tells Tracking202 which panels, databases and PHP versions to support first.
+
+- **Nothing is sent unless an administrator says yes.** No answer is chosen for you, not answering sends nothing, and nothing asks again.
+- **What a yes sends:** `panel`, `container`, `php` and `database`, each from a closed list, with the message's version number. A version is cut to its release (`8.3`, `mysql-8.0`) and one not listed is `other`. A panel or container the server cannot see is `unknown`, and you may fill it in.
+- **What never goes with it:** a web or email address, a name, the licence key, the install id, or the Prosper202 version. Tracking202 sees the address the request comes from, as with any request, and does not store it with the values. It keeps a count for each month and combination.
+- **When:** the daily cron job sends it, once per install. If Tracking202 cannot be reached it tries once a day, 14 times at most. No page waits for it.
+- **Changing your mind:** a no removes the stored values. Values already sent cannot be traced to the install, so they cannot be taken back.
+
+```bash
+curl -X PUT https://your-domain.com/api/v3/system/host-survey \
+  -H "Authorization: Bearer YOUR_API_KEY" -H "Content-Type: application/json" \
+  -d '{"answer": "yes", "values": {"panel": "cpanel", "container": "no", "php": "8.3", "database": "mysql-8.0"}}'
+```
+
+A yes names all four values as `GET` shows them under `values`. A different value for one the server knows is a 422 naming it. `{"answer": "no"}` takes no `values`. The answer also has `agreed_values`, `answered_at`, `sent_at` and `tries`. For a test, `HOST_SURVEY_API_URL` in the server's environment names another receiver.
+
 ### ISP and carrier lookup
 
 `GET /system/isp-lookup` answers `enabled` (the caller's `maxmind_isp`: the
@@ -403,6 +493,114 @@ redirects read it for the trackers the caller owns), `database_file`
 (JSON booleans only). Turning it on while no ISP database file is in place is
 a `422` naming the directory. Live traffic picks a change up within five
 minutes.
+
+### Licence
+
+`GET /system/licence` answers what Account › Licence shows: `state`,
+`licensed`, `pro`, `headline` and `what_to_do` in words, `expires_at` (and
+`works_until`, later when the licence has a grace period), the `install_id`
+and `tracking_domain` a licence for this install names, and how the last
+request for one went. Times are unix seconds.
+
+| `state` | Means |
+|---|---|
+| `licensed` | Good until `expires_at` |
+| `grace` | Ran out, still works until `works_until` |
+| `expired`, `revoked` | Ran out, or was withdrawn: install or ask for a new one |
+| `not_this_install` | Made out to another install or tracking domain |
+| `refused` | Its signature or contents do not verify |
+| `none`, `unreadable`, `unavailable` | No signed licence decides: the ClickServer API key does, as before. `unavailable` is a version that does not use signed licences yet |
+
+A signed licence is checked on the server itself, without asking anyone. The
+cron job asks for the next one half way through its life, and at most once an
+hour while that fails; no failure ends the one installed. Once a day, at a
+time of day of the install's own, it also reads the list of withdrawn
+licences. Clicks, conversions, pixels, postbacks and redirects never read any
+of it.
+
+What the check on the server itself cannot do:
+
+- A licence is judged by the latest time the install has seen, so setting the
+  clock back does not extend one. A clock that once ran past the end of a
+  licence ends it: `state` is `expired`, the headline says the clock was
+  ahead, and the next request asks Tracking202 for a licence to replace it (one a day at
+  most; an offline server gets a new file from the licence file page). A
+  server whose clock is frozen altogether is not detected.
+- A licence names a tracking domain. An install that has saved none (Personal
+  Settings, as the first user) is not given one, and stays on its ClickServer
+  API key as before.
+
+An install a partner company hosts holds a licence that company issued. The
+company gives it the first one, by the page, the API or the CLI, and sets
+`P202_TENANT_ID` and `P202_DEPLOYMENT_ID` (in `202-config.php` or the
+environment), which the licence names. From then on the install asks the
+origin in the licence's `issued_by`, over HTTPS on port 443, and not
+my.prosper202.com: `POST /entitlements/v1/renew` with the licence it holds as
+the form field `entitlement`, and `GET /entitlements/v1/documents` for the
+list of withdrawn licences. The times and rules are the same as above. It asks
+nobody while it holds no such licence, and never an address on a private
+network that `P202_WEBHOOK_ALLOW_NETWORKS` does not list. The issuer must be one that Tracking202 lists as a partner.
+
+`POST /system/licence` installs the licence file my.prosper202.com shows for
+a server that cannot reach it. The body is the file as it is:
+`{"p202_licence": 1, "entitlement": "…", "key_document": "…", "revocations": "…" or null}`.
+A `422` says why it was refused; the licence installed stays.
+
+`POST /system/licence/renew` asks for one now. `409` says why there is none to
+be had, `503` that no usable answer came.
+
+These three are served to the Go CLI on an install without a licence, so that
+it can be given one.
+
+### AutoCron
+
+`GET /system/autocron`
+
+```json
+{
+  "data": {
+    "enabled": false,
+    "cron_last_ran_at": 1797894000,
+    "cron_last_ran_seconds_ago": 42,
+    "own_cron_job_ran_recently": true
+  }
+}
+```
+
+`enabled` is the caller's switch, the one Account › Settings › AutoCron shows
+them. `cron_last_ran_at` is the last run a cron job or AutoCron made, or `null`;
+the ping a signed-in page sends is not one. `own_cron_job_ran_recently` is the
+page's five-minute check: `true` or `false` while AutoCron is off, and `null`
+while it is on and in the answer that turns it off, because the run recorded
+may be AutoCron's own. For five minutes after that, a `true` may still be
+AutoCron's last run. Anyone can open the cron's address, so a run is a sign of
+a cron job and not proof of one.
+
+`PUT /system/autocron` with `{"enabled": true}` or `{"enabled": false}` (JSON
+booleans only) answers the same fields and `warning`. It asks the hosted
+AutoCron service to add or remove this install's address (the install owner's
+tracking domain), and saves the switch only once the service has taken the
+change. It can take up to 20 seconds.
+
+Turning it on while a cron job ran in the last five minutes is a `409`, as
+the page leaves it off. If that run was not your own cron job's, send
+`{"enabled": true, "no_own_cron_job": true}`.
+
+| Answer | `details.reason` | What happened |
+| ------ | ---------------- | ------------- |
+| `409` | `cron_ran_recently` | Left off, and the service not asked |
+| `409` | `settings_busy` | Another save of the same user's settings held its lock; nothing changed |
+| `409` | `address_refused` | The service calls only public web addresses |
+| `409` | `switch_off_key_damaged`, `switch_off_key_refused` | The switch-off key stored here is damaged, or the service did not accept it: turn AutoCron on again for a new one, then off |
+| `503` | `switch_off_key_unreadable`, `address_unreadable` | The database could not be read; the service was not asked |
+| `503` | `turned_away` | The service refused the change for now |
+| `503` | `no_answer` | No usable answer. The setting here is unchanged; the service may have taken the change |
+| `500`, code `write_committed` | | The service switched, and the setting could not be saved here, so the two differ until the same request is sent again |
+
+`details.enabled` is the setting as it stands. The service takes a repeated
+request, so sending one again is always safe. `warning` on a `200` says the
+switch is on but the service's switch-off key could not be kept; turning
+AutoCron on again gets a new one.
 
 ### Integration URLs
 
@@ -417,13 +615,13 @@ minutes.
       { "integration": "jvzoo", "name": "JVZoo", "label": "Affiliate IPN URL", "url": "https://track.example.com/tracking202/static/jvzoo.php?role=affiliate", "secret_stored": true,
         "no_role_url": { "read_as": "affiliate", "vendor_no_affiliate": 0, "refused": 0, "as_affiliate": 0, "as_vendor": 0, "conflict": 0, "more": false } },
       { "integration": "jvzoo_vendor", "name": "JVZoo", "label": "Vendor JVZIPN URL", "url": "https://track.example.com/tracking202/static/jvzoo.php?role=vendor", "secret_stored": true },
-      { "integration": "zaxaa", "name": "Zaxaa", "label": "ZPN URL", "url": "https://track.example.com/tracking202/static/zpn.php", "secret_stored": false,
-        "held_notifications": { "recordable": 0, "waiting": 0, "waiting_currencies": [] } },
       { "integration": "paykickstart", "name": "PayKickstart", "label": "IPN URL", "url": "https://track.example.com/tracking202/static/paykickstart.php", "secret_stored": true, "keys_stored": 2,
         "held_notifications": { "recordable": 0, "waiting": 0, "waiting_currencies": [] } },
       { "integration": "shopify", "name": "Shopify", "label": "Webhook URL", "url": "https://track.example.com/tracking202/static/shopify.php", "secret_stored": true,
         "secret_set_at": 1764000000, "previous_secret_expires_at": null,
-        "held_notifications": { "recordable": 0, "waiting": 3, "waiting_currencies": ["EUR"] } }
+        "held_notifications": { "recordable": 0, "waiting": 3, "waiting_currencies": ["EUR"] } },
+      { "integration": "zaxaa", "name": "Zaxaa", "label": "ZPN URL", "url": "https://track.example.com/tracking202/static/zpn.php", "secret_stored": false,
+        "held_notifications": { "recordable": 0, "waiting": 0, "waiting_currencies": [] } }
     ]
   }
 }
@@ -446,7 +644,7 @@ still verifies webhooks (`previous_secret_expires_at`, else null). A stored
 secret that cannot be opened (sealed with a key the server does not have)
 is a `500` naming it in the server log, never `secret_stored: false`.
 
-`held_notifications` (PayKickstart, Shopify, Zaxaa) is what the page's card
+`held_notifications` (for an integration that `record-held` takes) is what the page's card
 says: a notification stating another currency than the account counts in
 records nothing and is held. `waiting` are held in a currency the account
 does not count in (`waiting_currencies`); `recordable` are held in the one
@@ -457,10 +655,11 @@ days, and how the account reads that URL (`read_as`); `more` is true when
 the newest 499 JVZoo requests do not reach back that far, so the counts are
 at least these. Either key is left out when it cannot be read (before the
 upgrade has run), never served as zero. A notification is held for 90 days,
-and only in a currency an account can count in.
+and only in a currency an account can count in. A refund that arrives while
+its sale is held is held with it, whatever the account counts in by then.
 
 `POST /system/integrations/record-held` with `{"integration": "shopify"}`
-(or `paykickstart`, `zaxaa`) is the card's Record button: the caller's held
+(a `422` for another value names them all) is the card's Record button: the caller's held
 notifications of that integration stated in the currency the account counts
 in now go through the checks one arriving now goes through, in the order
 they arrived, at most 200 a request. It answers
@@ -486,6 +685,9 @@ IPN**, where the click is the `tid=[[subid]]` on the affiliate link, and
 click is the `subid=[[subid]]` on the buy link. A sale or rebill is recorded,
 a refund or chargeback reverses it (see
 [3rd party integrations](../tutorials-and-guides/09-3rd-party-integrations.md#jvzoo)).
+The JVZoo card's other affiliate URL, for JVZoo's server-to-server postback, is
+the account's own postback URL and not in this answer: it carries the postback
+token.
 
 ## Traffic sources taken before 1.9.79
 

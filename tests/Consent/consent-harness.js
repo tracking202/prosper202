@@ -278,6 +278,51 @@ const tcfYes = {eventStatus: 'tcloaded', gdprApplies: true, purpose: {consents: 
         assert.strictEqual(replaced.state(), 'granted', 'a replaced dataLayer is read from its start');
     }
 
+    // Consent Mode's ad_user_data: a yes covers it only when an update grants
+    // it, and a change of it beside a yes is recorded without ending the yes.
+    {
+        const update = (signals) => ['consent', 'update', signals];
+        const sent = async (first, later = [], options = {}) => {
+            const dataLayer = first.slice();
+            const p = page(Object.assign({required: false, dataLayer}, options));
+            for (const entries of later) { dataLayer.push(...entries); p.run('p202ReadTools()'); }
+            p.run('p202ReadTools()');
+            p.window.p202ConsentProof('P');
+            await p.settle();
+            return {p, sources: p.posts.map((x) => [x.fields.choice, x.fields.source])};
+        };
+        const [yes, no] = [{ad_storage: 'granted', ad_user_data: 'granted'}, {ad_storage: 'granted', ad_user_data: 'denied'}];
+        const [full, plain] = [['granted', 'consent_mode_ads'], ['granted', 'consent_mode']];
+        const both = await sent([update(yes)]);
+        assert.deepStrictEqual(both.sources, [full]);
+        assert.ok('p202lpid' in both.p.posts[0].fields);
+        assert.deepStrictEqual(both.p.events.map((e) => e.detail), [{state: 'granted', source: 'consent_mode'}], 'the page is told the source it knows');
+        assert.deepStrictEqual((await sent([update(no)])).sources, [plain], 'ad_user_data denied');
+        assert.deepStrictEqual((await sent([update({ad_storage: 'granted'})])).sources, [plain], 'ad_user_data absent');
+        assert.deepStrictEqual((await sent([update({ad_storage: 'granted', ad_user_data: true})])).sources, [plain], 'not a value Google lists');
+        assert.deepStrictEqual((await sent([['consent', 'default', yes], update({ad_storage: 'granted'})])).sources, [plain], 'a default is not the visitor\'s answer');
+        assert.deepStrictEqual((await sent([update({ad_storage: 'granted'}), update({ad_user_data: 'granted'})])).sources, [full], 'two updates read together');
+        assert.deepStrictEqual((await sent([update({ad_user_data: 'granted'})])).sources, [], 'no yes without ad_storage');
+
+        const taken = await sent([update(yes)], [[update({ad_user_data: 'denied'})]]);
+        assert.deepStrictEqual(taken.sources, [full, plain], 'ad_user_data taken back later');
+        assert.strictEqual(taken.p.state(), 'granted', 'and nothing withdrawn');
+        assert.ok(!('p202lpid' in taken.p.posts[1].fields), 'nor linked again');
+        assert.strictEqual(taken.p.events.length, 1);
+        assert.deepStrictEqual((await sent([update(no)], [], {store: taken.p.store})).sources, [], 'said again on the next page is no change');
+        assert.deepStrictEqual((await sent([update(yes)], [], {store: taken.p.store})).sources, [full], 'granted on a later page');
+        assert.deepStrictEqual((await sent([update(yes)], [], {store: taken.p.store})).sources, []);
+
+        assert.deepStrictEqual((await sent([update(no)], [], {tcf: tcfApi(tcfYes)})).sources, [['granted', 'tcf'], plain], 'denied beside another tool\'s yes');
+        assert.deepStrictEqual((await sent([update(yes)], [], {tcf: tcfApi(tcfYes)})).sources, [['granted', 'tcf']]);
+        const paged = await sent([update({ad_user_data: 'denied'})]);
+        paged.p.window.p202.consent(true);
+        await paged.p.settle();
+        assert.deepStrictEqual(paged.p.posts.map((x) => x.fields.source), ['page', 'consent_mode'], 'a yes given after the denial');
+        paged.p.window.p202.consent(false);
+        assert.ok(!paged.p.store.items.has('p202_consent_ads'), 'gone with the yes');
+    }
+
     // A tool of the page's own: no banner, and its call is the answer.
     {
         const p = page({p202: {consentTool: true}});

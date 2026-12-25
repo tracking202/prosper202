@@ -72,7 +72,7 @@ var reportFatigueCmd = &cobra.Command{
 				if errors.As(err, &apiErr) && apiErr.Status == 404 {
 					return withHint(err, "This server has no POST /reports/fatigue/learn; upgrade it, or run the report without --learn.")
 				}
-				if errors.As(err, &apiErr) && apiErr.Status == 409 {
+				if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 					return withHint(fmt.Errorf("learning the fatigue settings: %w", err),
 						"A learning for this account is already running; run p202 report fatigue without --learn to read the last one, or --learn again once it ends.")
 				}

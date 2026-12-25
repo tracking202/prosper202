@@ -259,7 +259,7 @@ final class MaxxController
             $current = $this->experiment($key);
             $version = $current['version'] ?? $current['config_version'] ?? null;
             if (!is_int($version)) {
-                throw new UpstreamUnavailableException('Maxx answered the experiment without its version; send expected_version (p202 maxx experiment get shows it).', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']);
+                throw new UpstreamUnavailableException('Maxx answered the experiment without its version; send expected_version (p202 maxx experiment get shows it).', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response'], nothingDone: true);
             }
             $payload['expected_version'] = $version;
         }
@@ -780,7 +780,7 @@ final class MaxxController
     {
         $experiment = $this->read('/experiments/' . $key . '/config')['experiment'] ?? null;
         if (!is_array($experiment)) {
-            throw new UpstreamUnavailableException('Maxx answered without the experiment.', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']);
+            throw new UpstreamUnavailableException('Maxx answered without the experiment.', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response'], nothingDone: true);
         }
 
         return $experiment;
@@ -855,7 +855,7 @@ final class MaxxController
             if ($entity !== null && $e->mayHaveArrived()) {
                 throw self::mayHaveBeenMade($entity, 'its answer did not arrive', $e);
             }
-            throw new UpstreamUnavailableException('Maxx could not be reached from this server; check it can make outbound HTTPS connections, then try again.', UpstreamUnavailableException::RETRY_AFTER, ['upstream' => self::UPSTREAM, 'reason' => 'unreachable'], $e);
+            throw new UpstreamUnavailableException('Maxx could not be reached from this server; check it can make outbound HTTPS connections, then try again.', UpstreamUnavailableException::RETRY_AFTER, ['upstream' => self::UPSTREAM, 'reason' => 'unreachable'], $e, nothingDone: true);
         }
 
         if ($status >= 200 && $status < 300 && is_array($body) && ($body['valid'] ?? false) === true) {
@@ -863,7 +863,7 @@ final class MaxxController
                 if ($entity !== null) {
                     throw self::mayHaveBeenMade($entity, 'its answer had no data', null);
                 }
-                throw new UpstreamUnavailableException('Maxx answered without data.', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']);
+                throw new UpstreamUnavailableException('Maxx answered without data.', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response'], nothingDone: true);
             }
 
             return $body['data'];
@@ -898,7 +898,9 @@ final class MaxxController
             return new UpstreamUnavailableException(
                 $retryAfter !== null ? 'Maxx is unavailable just now; try again in a minute.' : 'Maxx answered with something this install cannot use (HTTP ' . $status . ').',
                 $retryAfter,
-                $details
+                $details,
+                // answer() has already taken out every write that may have been made.
+                nothingDone: true
             );
         }
         if ($status === 429) {
@@ -942,7 +944,7 @@ final class MaxxController
         }
         $key = CapabilitiesController::licenceKeyFor($this->db, $this->userId);
         if ($key === null) {
-            throw new UpstreamUnavailableException('This install could not read its Prosper202 customer API key just now; try again.', UpstreamUnavailableException::RETRY_AFTER, ['upstream' => self::UPSTREAM, 'reason' => 'key_unreadable']);
+            throw new UpstreamUnavailableException('This install could not read its Prosper202 customer API key just now; try again.', UpstreamUnavailableException::RETRY_AFTER, ['upstream' => self::UPSTREAM, 'reason' => 'key_unreadable'], nothingDone: true);
         }
         if ($key === '') {
             throw new ConflictException(

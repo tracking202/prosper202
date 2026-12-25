@@ -52,6 +52,32 @@ func TestLtvReconciliationFromCLIAndMCP(t *testing.T) {
 	}
 }
 
+// A review names a customer's MRR in other currencies in every format.
+func TestLtvReviewShowsOtherCurrencies(t *testing.T) {
+	const others = `"other_currencies":[{"currency":"USD","mrr":5}]`
+	for _, mode := range []string{"--json", "--ndjson", "--csv", "table", "mcp"} {
+		srv := newLtvServer(t, func(ltvRequest) (int, string) {
+			return 200, `{"data":{"outstanding":0,"profiles":[{"status":"matched","customer_id":42,"mrr":20,"currency":"EUR",` + others + `}]}}`
+		})
+		pinFixture(t, srv.URL)
+		args := []string{"ltv", "reconcile", "receipt", "--batch", strings.Repeat("a1", 32), mode}
+		if mode == "table" {
+			args = args[:len(args)-1]
+		}
+		if mode == "mcp" {
+			args = []string{"mcp", "call", "ltv_reconcile_receipt", "--input", `{"batch":"` + strings.Repeat("a1", 32) + `"}`}
+		}
+		out, _, err := executeCommand(args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain := strings.NewReplacer(" ", "", "\n", "", `""`, `"`).Replace(out)
+		if !strings.Contains(plain, others) {
+			t.Errorf("%s left out the other currencies: %s", mode, out)
+		}
+	}
+}
+
 func TestLtvLedgerFollowsExactBigintCursor(t *testing.T) {
 	for _, mode := range []string{"--json", "--ndjson", "mcp", "table", "--csv"} {
 		t.Run(mode, func(t *testing.T) {

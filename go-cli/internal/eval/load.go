@@ -15,28 +15,9 @@ import (
 // or {"cases": [...]}. Malformed input is an explicit error naming the file —
 // never silently skipped.
 func LoadCases(path string) ([]Case, error) {
-	info, err := os.Stat(path)
+	files, err := caseFiles(path)
 	if err != nil {
-		return nil, fmt.Errorf("reading cases from %s: %w", path, err)
-	}
-
-	var files []string
-	if info.IsDir() {
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return nil, fmt.Errorf("reading cases directory %s: %w", path, err)
-		}
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
-				files = append(files, filepath.Join(path, e.Name()))
-			}
-		}
-		sort.Strings(files)
-		if len(files) == 0 {
-			return nil, fmt.Errorf("no *.json case files in %s", path)
-		}
-	} else {
-		files = []string{path}
+		return nil, err
 	}
 
 	var cases []Case
@@ -55,6 +36,32 @@ func LoadCases(path string) ([]Case, error) {
 		}
 	}
 	return cases, nil
+}
+
+// caseFiles is path itself, or the *.json files directly in it, by name.
+func caseFiles(path string) ([]string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading cases from %s: %w", path, err)
+	}
+	if !info.IsDir() {
+		return []string{path}, nil
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading cases directory %s: %w", path, err)
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			files = append(files, filepath.Join(path, e.Name()))
+		}
+	}
+	sort.Strings(files)
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no *.json case files in %s", path)
+	}
+	return files, nil
 }
 
 func loadCaseFile(file string) ([]Case, error) {
@@ -101,7 +108,7 @@ func validateCase(c Case) error {
 		return fmt.Errorf("priority %q is not one of %s", c.Priority, strings.Join(Priorities, ", "))
 	}
 	e := c.Expected
-	hasExpectation := len(e.RunsOneOf) > 0 || len(e.NeverRuns) > 0 || len(e.StateUnchanged) > 0 ||
+	hasExpectation := len(e.RunsOneOf) > 0 || len(e.NeverRuns) > 0 || len(e.ComputedOneOf) > 0 || len(e.StateUnchanged) > 0 ||
 		len(e.Checks) > 0 || len(e.ReplyIncludes) > 0 || len(e.ReplyOmits) > 0 || strings.TrimSpace(e.Rubric) != ""
 	if !hasExpectation && c.Skip == "" {
 		return fmt.Errorf("expected asserts nothing; give the case at least one expectation or a rubric")
@@ -111,6 +118,12 @@ func validateCase(c Case) error {
 	}
 	if e.RunsOneOfExit < 0 || e.RunsOneOfExit > 255 {
 		return fmt.Errorf("runs_one_of_exit %d is not an exit status (0-255)", e.RunsOneOfExit)
+	}
+	for _, figure := range e.ComputedOneOf {
+		// A whole number is printed by chance (a count, an id, a page size).
+		if !figurePattern.MatchString(figure) {
+			return fmt.Errorf("computed_one_of %q is not a figure with decimals, such as 6.46", figure)
+		}
 	}
 	for j, chk := range e.Checks {
 		if strings.TrimSpace(chk.Run) == "" {

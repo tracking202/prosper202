@@ -9,7 +9,7 @@ use Prosper202\Ltv\MysqlWebhookRepository;
 
 /**
  * Generic outbound event bridge: wraps a payload in a versioned envelope and
- * enqueues it through the existing LTV webhook queue (plain DB insert; HTTP
+ * enqueues it for the account's webhooks (plain DB insert; HTTP
  * happens only in the cron dispatcher). The envelope is the stability
  * contract with hosted consumers — `payload` carries all available
  * identifiers additive-only, `ext` is a reserved extension bag — so features
@@ -24,9 +24,11 @@ final class EventBridge
     public const BRIDGE_VERSION = '1.0';
 
     /**
-     * Fire-and-forget: enqueue failures are logged, never fatal — an emit
-     * must never break the write it rides on. A no-op unless a webhook
-     * subscribes to the event (or to '*').
+     * Queue the event in the transaction of the write it is about, so it is
+     * queued if and only if that commits. An event that cannot be queued is
+     * logged and never breaks the write; a lock error, which took the
+     * transaction with it, is passed on (MysqlWebhookRepository::beside()).
+     * A no-op unless a webhook subscribes to the event (or to '*').
      *
      * @param array<string, mixed> $payload all available identifiers, additive-only
      * @param array<string, mixed> $ext reserved extension bag
@@ -37,33 +39,38 @@ final class EventBridge
         string $event,
         array $payload,
         array $ext = [],
-        ?int $excludeWebhookId = null
+        ?int $excludeWebhookId = null,
+        bool $extensionsOnly = false
     ): void {
-        try {
-            $envelope = [
-                'bridge_version' => self::BRIDGE_VERSION,
-                'install' => self::installContext($conn, $userId),
-                'payload' => $payload,
-                'ext' => $ext === [] ? new \stdClass() : $ext,
-            ];
-            (new MysqlWebhookRepository($conn))->enqueue($userId, $event, $envelope, $excludeWebhookId);
-        } catch (\Throwable $e) {
-            error_log('EventBridge emit failed (' . $event . '): ' . $e->getMessage());
-        }
+        $webhooks = new MysqlWebhookRepository($conn);
+        $webhooks->beside($event, static function () use ($webhooks, $conn, $userId, $event, $payload, $ext, $excludeWebhookId, $extensionsOnly): void {
+            try {
+                $webhooks->enqueueFor($userId, $event, [$event], [
+                    'bridge_version' => self::BRIDGE_VERSION,
+                    'install' => self::installContext($conn, $userId),
+                    'payload' => $payload,
+                    'ext' => $ext === [] ? new \stdClass() : $ext,
+                ], $excludeWebhookId, extensionsOnly: $extensionsOnly);
+            } catch (\Throwable $e) {
+                // Before 1.9.83's upgrade there is no extension to send to.
+                if (!$extensionsOnly || !Connection::isMysqlError($e, 1054, 'Unknown column')) {
+                    throw $e;
+                }
+            }
+        });
     }
 
     /**
      * emit(), gated on the signed remote bridge config explicitly enabling
      * the event (directly or via '*'). Off by default: until the config
      * cron (202-cronjobs/bridge_config.php) has pulled a config that
-     * enables it, nothing is emitted.
+     * enables it, only the account's extensions are sent it.
      */
     public static function emitIfEnabled(Connection $conn, int $userId, string $event, array $payload, array $ext = []): void
     {
-        if (!self::isEventEnabled($conn, $userId, $event)) {
-            return;
-        }
-        self::emit($conn, $userId, $event, $payload, $ext);
+        // The gate is the hosted bridge's; an extension was granted the event by its account.
+        $extensionsOnly = !self::isEventEnabled($conn, $userId, $event);
+        self::emit($conn, $userId, $event, $payload, $ext, null, $extensionsOnly);
     }
 
     /**

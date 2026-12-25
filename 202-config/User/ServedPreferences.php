@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\User;
 
 use Api\V3\Support\PayloadKeys;
+use Prosper202\Integrations\Registry;
+use Prosper202\Integrations\SecretStorage;
 
 /**
  * A 202_users_pref row as it leaves the server: the columns on SERVED as
@@ -15,7 +17,8 @@ use Api\V3\Support\PayloadKeys;
  * integration secrets included, while the docs said they were never served.
  * Served is an allow-list, so a column added to the table without a
  * decision is answered as a secret; ServedPreferencesTest fails until each
- * column of UserTables::usersPref() is on SERVED or SECRET.
+ * column of UserTables::usersPref() is on SERVED, on OTHER_SECRETS, or the
+ * secret of an integration (Prosper202\Integrations\Registry).
  */
 final class ServedPreferences
 {
@@ -35,7 +38,11 @@ final class ServedPreferences
         'user_pref_ip', 'user_pref_dynamic_bid', 'user_pref_referer',
         'user_pref_keyword', 'user_pref_breakdown', 'user_pref_chart',
         'user_cpc_or_cpv', 'user_keyword_searched_or_bidded',
-        'user_pref_privacy', 'user_pref_referer_data', 'user_tracking_domain',
+        'user_pref_privacy', 'user_pref_privacy_masking', 'user_pref_privacy_cookies', 'user_pref_privacy_consent',
+        'user_pref_consent_signals', 'user_pref_visitor_cookie_days',
+        'user_retention_clicks_days', 'user_retention_conversions_days', 'user_retention_ips_days',
+        'user_retention_identity_days', 'user_retention_deliveries_days',
+        'user_pref_referer_data', 'user_tracking_domain',
         'user_pref_group_2', 'user_pref_group_3', 'user_pref_group_4',
         'user_pref_group_1', 'cache_time', 'cb_verified', 'maxmind_isp',
         'chart_time_range', 'user_pref_cloak_referer', 'auto_cron',
@@ -45,7 +52,7 @@ final class ServedPreferences
         'user_ltv_customer_cparam', 'user_ltv_personalization_fields',
         'user_ltv_score_weights', 'user_ltv_rec_fatigue', 'lpo_status',
         'lpo_ctx_kw', 'user_delete_data_before', 'user_pref_same_ip_fallback',
-        'user_pref_click_id_params',
+        'user_pref_click_id_params', 'user_pref_fast_postbacks',
         // The landing page consent banner's settings and wording (Prosper202\Consent\BannerSettings).
         'user_pref_consent_banner', 'user_pref_consent_tools', 'user_consent_title', 'user_consent_text',
         'user_consent_accept', 'user_consent_reject', 'user_consent_link', 'user_consent_policy_url',
@@ -61,40 +68,53 @@ final class ServedPreferences
     ];
 
     /**
-     * Columns answered as their stored state. Anything not on SERVED is
-     * answered so whether or not it is listed here; the list is the decision
-     * the test asks for. (`cb_verified` is ClickBank's flag, not the key;
-     * `lpo_bridge_config` is JSON whose `ctx_key` is a signing key.)
+     * Columns answered as their stored state that are no integration's in
+     * the registry. (`lpo_bridge_config` is JSON whose `ctx_key` is a
+     * signing key; `cb_verified` is ClickBank's flag, not the key.)
      */
-    public const SECRET = [
-        'cb_key', 'jvzoo_ipn_secret_key', 'zaxaa_api_signature', 'ipqs_api_key',
-        'revcontent_user_id', 'revcontent_user_secret',
-        'user_slack_incoming_webhook', 'lpo_site_key', 'lpo_bridge_config',
-        'paykickstart_ipn_secret_keys',
+    private const OTHER_SECRETS = [
+        'lpo_site_key', 'lpo_bridge_config',
     ];
-
-    /**
-     * Secrets the preferences answer and take that are not columns: kept in
-     * the sealed store (Prosper202\Security\IntegrationSecretStore) and
-     * answered as their stored state by the controller, read without opening
-     * them. The Shopify webhook secret left the row in 1.9.81.
-     */
-    public const SEALED = ['shopify_webhook_secret'];
 
     private function __construct()
     {
     }
 
+    /**
+     * Columns answered as their stored state. Anything not on SERVED is
+     * answered so whether or not it is listed here; the list is the decision
+     * the test asks for.
+     *
+     * @return list<string>
+     */
+    public static function secretColumns(): array
+    {
+        return [...array_keys(Registry::secrets(SecretStorage::COLUMN)), ...self::OTHER_SECRETS];
+    }
+
+    /**
+     * Secrets the preferences answer and take that are not columns: kept in
+     * the sealed store (Prosper202\Security\IntegrationSecretStore) and
+     * answered as their stored state by the controller, read without opening
+     * them.
+     *
+     * @return list<string>
+     */
+    public static function sealed(): array
+    {
+        return array_keys(Registry::secrets(SecretStorage::SEALED));
+    }
+
     /** @return list<string> every key GET answers: the row's columns the lists classify, and the sealed secrets */
     public static function columns(): array
     {
-        return [...self::tableColumns(), ...self::SEALED];
+        return [...self::tableColumns(), ...self::sealed()];
     }
 
     /** @return list<string> the 202_users_pref columns the lists classify */
     public static function tableColumns(): array
     {
-        return [...self::SERVED, ...self::SECRET];
+        return [...self::SERVED, ...self::secretColumns()];
     }
 
     /**

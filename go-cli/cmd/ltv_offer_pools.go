@@ -86,7 +86,7 @@ func offerPoolRun(cmd *cobra.Command, args []string) error {
 	}
 	if err != nil {
 		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == 409 {
+		if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			if compare {
 				return withHint(err, "Restart the comparison without --after or --revision. Discard results from earlier pages.")
 			}
@@ -111,7 +111,7 @@ func init() {
 		command.Flags().String("policy", "", "Complete JSON object with pools and offers arrays, as returned by show")
 		command.Flags().String("file", "", "Read the policy from a JSON file or - for stdin")
 	}
-	preview.Flags().String("customer-id", "", "Customer to simulate (omit to validate only)")
+	preview.Flags().String("customer-id", "", "Customer to simulate (from `p202 ltv customers`; omit to validate only)")
 	apply.Flags().Int("revision", 0, "Revision returned by show, including 0 for first setup")
 	group.AddCommand(show, preview, compare, apply)
 	ltvCmd.AddCommand(group)

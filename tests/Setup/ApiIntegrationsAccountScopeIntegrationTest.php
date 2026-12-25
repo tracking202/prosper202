@@ -413,7 +413,7 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertStringContainsString('Saved, ends in SH01', $out, 'the Shopify webhook secret');
         self::assertStringNotContainsString('-short', $out, 'a short key shows no ending');
         self::assertMatchesRegularExpression('~Zaxaa API signature:</span>\s*<span data-saved-secret>Saved<~', $out);
-        self::assertMatchesRegularExpression('~IPQS API key:</span>\s*<span data-saved-secret>Not saved<~', $out);
+        self::assertMatchesRegularExpression('~IPQualityScore API key:</span>\s*<span data-saved-secret>Not saved<~', $out);
         $neverSent = 'Visitors from the EU, the EEA, the UK and Switzerland, and visitors whose country is unknown,'
             . ' are never sent and are not scored.';
         self::assertStringContainsString($neverSent, $out, 'the IPQS card says who is never sent');
@@ -426,6 +426,34 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertSame(0, preg_match('~name="(?:' . $fields . ')"[^>]*value="[^"]~', $out), 'no field is filled in');
         self::assertStringContainsString('New ClickBank secret key', $out, 'a saved one is replaced, not shown');
         self::assertMatchesRegularExpression('~name="ipqs_api_key" required~', $out, 'one not saved is asked for');
+    }
+
+    /** The JVZoo card's postback URL is the account's own, and an account that takes only signed postbacks is told it is refused. */
+    public function testTheJvzooCardShowsTheAffiliatePostbackUrl(): void
+    {
+        $shown = static function (): array {
+            $out = self::page(self::PAGE);
+            self::assertSame(1, preg_match('~<details[^>]*data-jvzoo-s2s>.*?</details>~s', $out, $card));
+            self::assertSame(1, preg_match('~data-p202-copy="([^"]+gpb\.php[^"]+)"~', $card[0], $url), $card[0]);
+
+            return [$card[0], html_entity_decode($url[1])];
+        };
+        [$card, $url] = $shown();
+        $store = new \Prosper202\Conversion\PostbackAuth\PostbackAuthStore(new \Prosper202\Database\Connection(self::requireScratch()));
+        $token = (string) $store->ensureCredentials(self::USER, time())->token;
+        self::assertSame(32, strlen($token));
+        $root = substr($url, 0, (int) strpos($url, 'gpb.php'));
+        self::assertMatchesRegularExpression('~^https?://[^/]+/(?:.*/)?tracking202/static/$~', $root);
+        self::assertSame(\Prosper202\Setup\PostbackCode::jvzooAffiliate($root, $token), $url);
+        self::assertStringContainsString('Use this or the Affiliate IPN URL for a product, not both.', $card);
+        self::assertStringNotContainsString('data-jvzoo-s2s-refused', $card);
+
+        self::q("UPDATE 202_postback_auth SET auth_mode = 'signed' WHERE user_id = " . self::USER);
+        try {
+            self::assertStringContainsString('data-jvzoo-s2s-refused', $shown()[0]);
+        } finally {
+            self::q('DELETE FROM 202_postback_auth WHERE user_id = ' . self::USER);
+        }
     }
 
     public function testAnEmptyFieldKeepsEachSavedSecret(): void
@@ -447,7 +475,7 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         }
 
         $out = self::page(self::PAGE, [], self::save('change_ipqs_api_key', 'ipqs_api_key', ''));
-        $empty = 'The IPQualityScore API Key can&#039;t be empty!';
+        $empty = 'IPQualityScore API key can&#039;t be empty!';
         self::assertStringContainsString($empty, $out, 'nothing saved, nothing kept');
         self::assertNoSecret($out, 'the refused save');
     }

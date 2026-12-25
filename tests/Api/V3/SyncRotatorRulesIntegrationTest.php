@@ -311,8 +311,8 @@ final class SyncRotatorRulesIntegrationTest extends TestCase
         [$result] = $this->sync($ruleSetRoute);
 
         self::assertSame(0, $result['failed'], json_encode($result) ?: '');
-        $active = RuleOrder::activeRules(self::$db, $target, static fn (string $sql): array
-            => self::$db->query($sql)->fetch_all(MYSQLI_ASSOC));
+        $active = RuleOrder::activeRules(self::$db, $target, static fn (string $sql, array $ids): array
+            => self::$db->execute_query($sql, $ids)->fetch_all(MYSQLI_ASSOC));
         $names = [];
         foreach (self::rotators(self::TARGET)->listRules($target)['data'] as $rule) {
             $names[(int) $rule['id']] = $rule['rule_name'];

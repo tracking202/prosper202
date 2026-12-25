@@ -6,7 +6,8 @@ helper (`sdk/ios-attribution/`) and the Android SDK
 it, and the server is the one implementation either side is tested
 against.
 
-Everything below lives under `/api/v3` on the install's own origin, except
+Everything below lives under `/api/v3` of the install's address (its origin,
+and its path when it is served [under one](../features/path-mode.md)), except
 Apple's postbacks, which devices send to the `/.well-known/` receivers
 without any SDK involvement (see [App measurement](19-app-measurement.md)).
 

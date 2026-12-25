@@ -38,6 +38,12 @@ separate server.
 
 ## 3. Set the domain
 
+To serve Prosper202 under a path of a site you already have
+(`https://www.example.com/t/`), set `P202_BASE_PATH` to the path on this
+resource, and send the path here from your site's web server or CDN:
+[path mode](features/path-mode.md). The site's name, not a tracking domain, is
+then what visitors see. For a domain of its own, the older setup, read on.
+
 On the **web** service, set the domain your tracker will run on, e.g.
 `https://track.example.com` (the compose file's `SERVICE_FQDN_WEB_80` variable
 tells Coolify to route the domain to Apache on port 80). Point the domain's
@@ -48,8 +54,10 @@ Everything else is hands-off:
 
 - **Database password** — Coolify generates `SERVICE_PASSWORD_MYSQL` on first
   deploy and injects it into both the web and db containers. The container
-  writes its own `202-config.php` from it at startup; you never edit a config
-  file. Note the password is baked into the MySQL data volume on first start,
+  writes its own `202-config.php` at startup; you never edit a config file.
+  This is MySQL's root password. The web container uses it only to make a
+  database user that may act on the Prosper202 database alone, and the site
+  runs as that user. Set `DB_USER` and `DB_PASSWORD` to use one of your own. Note the password is baked into the MySQL data volume on first start,
   so don't rotate the variable later without also changing it inside MySQL.
 - **Cron** — the `cron` service polls `202-cronjobs/index.php` once a minute,
   and the `attribution-cron` service runs the standalone CLI workers that
@@ -86,11 +94,11 @@ every build of one commit runs the same dependency set — first build takes a f
 minutes) and starts the stack; the web service reports healthy once `/health/`
 responds.
 
-Then open your domain. The setup wizard runs with the database step already
-completed — you only validate your API key and create the admin account.
-
-> **Do this immediately after deploying.** Until the wizard is finished the
-> install has no account, and anyone who reaches the domain first can claim it.
+Then open the **web** service's log. Until there is an account, each start
+prints a link of the form `https://<your domain>/202-config/claim.php#code=…`.
+Open it, validate your API key and create the admin account. The link works
+once, for 72 hours; restart the web service for a new one. Nobody without it
+can claim the install.
 
 ## Day-2 operations
 
@@ -107,7 +115,7 @@ completed — you only validate your API key and create the admin account.
   `COOLIFY_*` variables), so the upgrade pages refuse to run and the "new
   version" banner points at the redeploy flow instead.
 - **MySQL settings** — from 1.9.80 the template's `db` service runs with
-  `--max-connections=400` (the web container's 150 Apache workers each hold
+  `--max-connections=400` (the web container's 150 PHP workers each hold
   one connection while they answer a request; MySQL's default of 151 refused
   clicks under load, and a refused click is sent on without being saved) and
   with the binary log off (`--skip-log-bin`: nothing replicates from this
@@ -121,10 +129,16 @@ completed — you only validate your API key and create the admin account.
   by default. A deployment made from an earlier template is not changed by
   this one: it keeps the `command` it has until you edit its compose file
   in Coolify.
-- **Apache** — the image sets `KeepAliveTimeout 2` (Apache's default is 5,
-  which held every worker idle at 30-40 clicks per second) and
-  `MaxRequestWorkers 150`, in every deployment that rebuilds the image.
-  A proxy in front of the container that keeps its connections to Apache
+- **Apache and PHP** — from 1.9.82 the image runs the README's Apache tuning
+  for click traffic: the event MPM with PHP-FPM in place of mod_php, so a
+  visitor's idle connection holds no PHP worker; no `.htaccess` lookups;
+  `KeepAliveTimeout 2`; and access-log lines written 4 KB at a time. A line
+  shows in the container's log once its process has filled that buffer, or when
+  the container stops, so on a quiet install the log runs behind; errors are
+  written at once. Up to 150 PHP requests run together: set `P202_PHP_WORKERS`
+  on the web service to change it (about 30 MB each when busy, and above 150
+  raise `--max-connections` too). `tests/live/image-load.sh <image>` is the
+  load test. A proxy in front of the container that keeps its connections to Apache
   open for longer than that can send a request on one Apache has just
   closed; how Coolify's proxy handles that has not been measured.
 - **Clicks redirected unsaved** — counted on Account › Settings and
@@ -132,8 +146,10 @@ completed — you only validate your API key and create the admin account.
   `GET /api/v3/system/health` says only whether there is anything to look
   at). The count is a file in `202-config/temp/` inside the web container,
   so each container keeps its own and a redeploy starts it again.
-- **Backups** — nearly all state is MySQL (`db_data` volume). Use Coolify's
-  scheduled backup feature, or run `mysqldump` in the db container. Note the
+- **Backups** — nearly all state is MySQL (`db_data` volume). Set
+  `P202_BACKUP_KEY` and turn on Account › Settings › Backups with
+  S3-compatible storage ([Database backups](features/backups.md)), use
+  Coolify's scheduled backup feature, or run `mysqldump` in the db container. Note the
   single quotes: the password variable only exists *inside* the container, so
   it must be expanded by the container's shell, not your host shell:
 
@@ -143,14 +159,18 @@ completed — you only validate your API key and create the admin account.
   After restoring one, restart the memcached container before taking
   traffic: tracking links cache the ids of the rows they look up for 30
   days, and the restored database may give a cached id to another value.
-  Empty the `api_state` volume too, before the first API request: a
-  restored database keeps its install id, and so its directory in the
-  volume, whose idempotency records and proposed (staged) changes were made
-  after the backup — a retried create the restore took away would be
-  answered as done with nothing created. Resetting the `db_data` volume and
-  installing again needs nothing: each install keeps its API state in a
-  directory of its own in the volume, and the server log names the
-  previous install's, which you can remove.
+  Do not empty the `api_state` volume. What the API recorded after the
+  backup (idempotency records, staged changes, sync jobs) is set aside on
+  its own at the first request that uses it
+  ([restoring a database](api/00-api-integrations.md)), and the
+  `ga4-refunds` and `ga4-refund-proofs` directories, if you made them, are
+  what stops a refund Google Analytics already has from being sent again:
+  read [GA4 refunds after a database
+  restore](features/destinations.md#ga4-refunds-after-a-database-restore)
+  before the delivery workers run on the restored database.
+  Resetting the `db_data` volume and installing again needs nothing: each
+  install keeps its API state in a directory of its own in the volume, and
+  the server log names the previous install's, which you can remove.
   The `attribution_exports` volume is reserved for attribution export files
   (they can be regenerated by re-running an export, so backing them up is
   optional), REST API v3 sync-job state lives in the `api_state` volume, and

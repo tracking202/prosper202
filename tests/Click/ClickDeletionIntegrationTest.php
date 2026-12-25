@@ -10,6 +10,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
+use Prosper202\Click\ClickAgent;
 use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickDeletionConflict;
 use Prosper202\Click\ClickDeletionRefused;
@@ -1616,7 +1617,8 @@ final class ClickDeletionIntegrationTest extends TestCase
             clickOut: $reclick ? 1 : 0,
             rotator: $reclick ? new RotatorRoute(7, 8, 9) : null,
             identity: $reclick ? null : ClickIdentity::fromRequest([], ['p202vid' => str_repeat('a', 32)], true),
-            requestFlags: RequestHeaderFlags::fromServer([], RequestHeaderFlags::ENTRY_DIRECT_LINK, true)
+            requestFlags: RequestHeaderFlags::fromServer([], RequestHeaderFlags::ENTRY_DIRECT_LINK, true),
+            agent: new ClickAgent(10, true)
         );
         $repo = new MysqlClickRepository(new Connection($requestDb));
         try {
@@ -1640,7 +1642,8 @@ final class ClickDeletionIntegrationTest extends TestCase
                     clickOut: 1,
                     rotator: new RotatorRoute(7, 8, 9),
                     identity: ClickIdentity::fromRequest([], ['p202vid' => str_repeat('a', 32)], true),
-                    requestFlags: RequestHeaderFlags::fromServer([], RequestHeaderFlags::ENTRY_REDIRECTOR, true)
+                    requestFlags: RequestHeaderFlags::fromServer([], RequestHeaderFlags::ENTRY_REDIRECTOR, true),
+                    agent: new ClickAgent(40)
                 ), static fn (): int => 0);
             } else {
                 $repo->recordClick($initial);
@@ -1650,8 +1653,11 @@ final class ClickDeletionIntegrationTest extends TestCase
         } finally {
             $requestDb->close();
         }
-        foreach (['202_clicks_publisher', '202_clicks_filter_reason', '202_click_request_flags',
-            '202_clicks_visitor', '202_identity_observations'] as $table) {
+        $tables = [
+            '202_clicks_publisher', '202_clicks_filter_reason', '202_click_request_flags', '202_click_agents',
+            '202_clicks_visitor', '202_identity_observations',
+        ];
+        foreach ($tables as $table) {
             self::assertSame($survives ? 1 : 0, self::n("SELECT COUNT(*) FROM $table WHERE click_id = 100"), $table);
         }
         self::assertSame($survives ? 1 : 0,
@@ -1659,8 +1665,37 @@ final class ClickDeletionIntegrationTest extends TestCase
         if ($survives) {
             self::assertSame(RequestHeaderFlags::ENTRY_DIRECT_LINK,
                 self::n('SELECT entry FROM 202_click_request_flags WHERE click_id = 100'));
+            self::assertSame(1, self::n(
+                'SELECT COUNT(*) FROM 202_click_agents WHERE click_id = 100 AND agent_id = 10 AND proof = 2'
+            ));
             self::assertSame(self::T + ($reclick ? 10 : 0),
                 self::n('SELECT observed_at FROM 202_identity_observations WHERE click_id = 100'));
+        }
+    }
+
+    /** An edge's batch: what is written once its clicks are committed. */
+    public function testABatchsLateRowsFollowTheLifetimeOfEachClick(): void
+    {
+        $click = static fn (int $id): ClickRecord => new ClickRecord(
+            clickId: $id,
+            userId: 1,
+            clickTime: self::T,
+            affCampaignId: 7,
+            clickIdPublic: (string) $id,
+            publisherUserId: 7,
+            recordsCampaignRows: true,
+            identity: ClickIdentity::fromRequest([], ['p202vid' => str_repeat('a', 32)], true),
+            requestFlags: RequestHeaderFlags::fromServer([], RequestHeaderFlags::ENTRY_DIRECT_LINK, true)
+        );
+        $clicks = [$click(101), $click(100)];
+        $conn = new Connection(self::$db);
+        $repo = new MysqlClickRepository($conn);
+        $conn->transaction(static fn () => $repo->recordClicksInTransaction($clicks));
+        self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+        $repo->finishClicks($clicks);
+        foreach (['202_clicks_publisher', '202_click_request_flags', '202_clicks_visitor', '202_identity_observations'] as $table) {
+            self::assertSame(0, self::n("SELECT COUNT(*) FROM $table WHERE click_id = 100"), $table);
+            self::assertSame(1, self::n("SELECT COUNT(*) FROM $table WHERE click_id = 101"), $table);
         }
     }
 

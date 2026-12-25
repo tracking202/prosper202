@@ -1,0 +1,2 @@
+-- New: Documentation: a cookie declaration template (documentation/features/cookie-declaration.md) with each visitor cookie's name, purpose, duration and party, to copy into your consent banner or cookie policy. It says plainly that p202vid and the links between visits are pseudonymous, not anonymous, and who the controller is when tracking runs on a brand's own domain.
+-- Fixed: A visitor's p202vid is left out of exception traces, and the click tracer (202-config/.click-debug) no longer logs a landing page's visitor id or a customer id from the address.

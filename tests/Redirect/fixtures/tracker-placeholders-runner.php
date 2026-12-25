@@ -2,11 +2,11 @@
 
 /**
  * Runs connect2.php's replaceTrackerPlaceholders() as shipped, lifted out
- * of the bootstrap, against a stand-in _mysqli_query() that counts the
+ * of the bootstrap, against a stand-in p202PreparedRow() that counts the
  * click reads and answers one row.
  *
  * argv: <url> <click id> [<the read's answer: row | none | fails>] [<owner id>]
- * stdout: {"url": the filled URL, "reads": statements run, "read": the last}, or
+ * stdout: {"url": the filled URL, "reads": statements run, "read": the last, "ids": its ids}, or
  *         {"error_page": the failure the error page was handed, "reads": …}
  */
 
@@ -31,20 +31,16 @@ foreach (['replaceTrackerPlaceholders', 'replaceClickPlaceholders', 'p202ClickUr
 $reads = 0;
 // Evaluated, as the other runners declare their stand-ins.
 $db = eval(<<<'PHP'
-    function _mysqli_query($db, $sql)
+    function p202PreparedRow($db, string $sql, array $ids, ?int $minutes = null): ?array
     {
         $GLOBALS['reads']++;
         $GLOBALS['read'] = $sql;
+        $GLOBALS['ids'] = $ids;
 
-        return new class {
-            public function fetch_assoc(): array|null|false
-            {
-                return match ($GLOBALS['answer']) {
-                    'none' => null,
-                    'fails' => false,
-                    default => ['c1' => 'from-the-row', 'click_cpc' => '0.37000', 'ppc_account_id' => '6'],
-                };
-            }
+        return match ($GLOBALS['answer']) {
+            'none' => null,
+            'fails' => throw new \Prosper202\Database\Exceptions\QueryException('MySQL fetch failed'),
+            default => ['c1' => 'from-the-row', 'click_cpc' => '0.37000', 'ppc_account_id' => '6'],
         };
     }
 
@@ -54,19 +50,21 @@ $db = eval(<<<'PHP'
         exit;
     }
 
+    // The account's links carry no referral token (ReferralFlowIntegrationTest has one that does).
+    function p202FillReferralToken($db, string $url, string $clickId, int $ownerId): string
+    {
+        return $url;
+    }
+
     function p202ProvenInstallToken($clickId): string
     {
         return 'token-' . $clickId;
     }
 
-    return new class {
-        public function real_escape_string(string $value): string
-        {
-            return addslashes($value);
-        }
-    };
+    return new stdClass();
     PHP);
 
 $read = '';
+$ids = [];
 $filled = replaceTrackerPlaceholders($db, $url, $clickId, (int) $owner);
-echo json_encode(['url' => $filled, 'reads' => $reads, 'read' => $read], JSON_THROW_ON_ERROR);
+echo json_encode(['url' => $filled, 'reads' => $reads, 'read' => $read, 'ids' => $ids], JSON_THROW_ON_ERROR);

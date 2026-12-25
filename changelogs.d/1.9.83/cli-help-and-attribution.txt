@@ -1,0 +1,15 @@
+-- New: `GET /attribution/journeys` lists conversions with the clicks on each journey, newest first; `ppc_account_id` or `ppc_network_id` keeps those a traffic source account or traffic source was part of, whoever got the last click. The CLI has it as `p202 attribution journeys list --touched-by ppc_account:<id>`.
+app: New: List the sales a traffic source was part of, even when another source got the last click (`p202 attribution journeys list`).
+-- New: The attribution breakdown (API and `p202 attribution breakdown`) counts one traffic source's clicks with `ppc_network_id` or `ppc_account_id`, for any dimension.
+-- New: `p202 attribution breakdown` takes a model by id or by type (`--model first_touch`), and sorts with `--sort`/`--sort-dir`, saying when the report had more rows than it sorted.
+-- New: `p202 user identity-key sign --cust <id>` prints the signature a known customer's id needs in a link, made on your computer, with a test vector to check your own code against.
+app: New: `p202 user identity-key sign` prints the signature a customer id needs in a link.
+-- New: `p202 analytics` takes `--min-clicks`, `--min-cost`, `--zero-leads` and `--having`, as `p202 report breakdown` does.
+-- New: `p202 conversion postback-url --sid` names the sub id parameter `sid`, for a network whose postback form takes only that.
+-- New: `P202_URL` and `P202_API_KEY` set the address and key for one CLI run without saving them. They override the active profile; a profile you name ranks above them. A saved key is never sent to another address `P202_URL` names, and `p202 config show` and `p202 whoami` say what is in use.
+app: New: `P202_URL` and `P202_API_KEY` run the CLI against another install without saving its key.
+-- New: Each release attaches the CLI on its own for Linux, macOS and Windows, with `checksums.txt`.
+app: New: The p202 CLI can be downloaded on its own from each release.
+-- Changed: The CLI's help calls a ppc network a traffic source and a ppc account a traffic source account, as the pages do. Command and flag names are the same.
+-- Changed: `p202 search` puts the attribution report first for a question that compares first and last touch, and `p202 report losers` says up front that it reads last-click results.
+-- Fixed: The cohort curves API named an exception class that does not exist, which stopped the release build. A refusal raised while it reads now keeps its own status instead of being answered as a database error.

@@ -7,7 +7,9 @@ namespace Prosper202\Alerts;
 use Api\V3\Controllers\UsersController;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Report\AccountZone;
+use Prosper202\Spend\LedgerCost;
 
 /**
  * An account's campaigns over the last AlertSettings::LOOKBACK_DAYS, in
@@ -15,7 +17,9 @@ use Prosper202\Report\AccountZone;
  * (202_conversion_logs' user_conv_time) and its report rows by click time
  * (202_dataengine's user_id, click_time). Only the account's own campaigns
  * are read (a row naming another account's campaign id is not counted), and
- * "today" is the account's day in its own zone.
+ * "today" is the account's day in its own zone. Today's cost is the reports'
+ * (LedgerCost): where the spend ledger has today's clicks' ads, what the
+ * platform billed rather than the CPC typed on the link.
  */
 final class AccountActivity
 {
@@ -25,7 +29,7 @@ final class AccountActivity
      */
     public const BATCH_SOURCES = [ConversionSource::SUBID_UPLOAD, ConversionSource::REVENUE_UPLOAD];
 
-    /** Milliseconds a week's read may take on MySQL (MariaDB ignores the hint). */
+    /** Milliseconds a week's read may take. */
     public const READ_MS = 20000;
 
     /**
@@ -55,7 +59,11 @@ final class AccountActivity
             ->getTimestamp();
     }
 
-    public static function read(Connection $conn, int $userId, int $now): self
+    /**
+     * @param int $ledgerMs milliseconds each read of the spend ledger's part may take
+     * @param int $weekMs   milliseconds the week's conversions, and its clicks, may take
+     */
+    public static function read(Connection $conn, int $userId, int $now, int $ledgerMs = self::READ_MS, int $weekMs = self::READ_MS): self
     {
         $timezone = AccountZone::read($conn, $userId);
         $dayStart = self::dayStart($now, $timezone);
@@ -84,7 +92,7 @@ final class AccountActivity
         $batch = array_map(static fn (ConversionSource $s): string => $s->value, self::BATCH_SOURCES);
         $live = 'source NOT IN (' . implode(', ', array_fill(0, count($batch), '?')) . ')';
         $stmt = $conn->prepareRead(
-            'SELECT /*+ MAX_EXECUTION_TIME(' . self::READ_MS . ') */ campaign_id,'
+            'SELECT campaign_id,'
             . " SUM($live) AS conversions,"
             . " COUNT(DISTINCT CASE WHEN $live THEN conv_time DIV 3600 END) AS hours,"
             . " MIN(CASE WHEN $live THEN conv_time END) AS first_at,"
@@ -100,12 +108,12 @@ final class AccountActivity
             $dayStart, $userId, $from, $now, ConversionSource::LEGACY_BASELINE->value,
         ]);
         $conversions = [];
-        foreach ($conn->fetchAll($stmt) as $row) {
+        foreach (self::withTimeLimit($conn, $weekMs, static fn (): array => $conn->fetchAll($stmt)) as $row) {
             $conversions[(int) $row['campaign_id']] = $row;
         }
 
         $stmt = $conn->prepareRead(
-            'SELECT /*+ MAX_EXECUTION_TIME(' . self::READ_MS . ') */ aff_campaign_id,'
+            'SELECT aff_campaign_id,'
             . ' SUM(CASE WHEN click_filtered = 0 THEN clicks ELSE 0 END) AS real_clicks,'
             . ' MAX(CASE WHEN click_filtered = 0 AND clicks > 0 THEN click_time END) AS last_real_click,'
             . ' SUM(CASE WHEN click_time >= ? THEN clicks ELSE 0 END) AS clicks_today,'
@@ -116,9 +124,14 @@ final class AccountActivity
         );
         $conn->bind($stmt, 'iiiii', [$dayStart, $dayStart, $userId, $from, $now]);
         $clicks = [];
-        foreach ($conn->fetchAll($stmt) as $row) {
+        foreach (self::withTimeLimit($conn, $weekMs, static fn (): array => $conn->fetchAll($stmt)) as $row) {
             $clicks[(int) $row['aff_campaign_id']] = $row;
         }
+        $billed = self::withTimeLimit(
+            $conn,
+            $ledgerMs,
+            static fn (): array => self::ledgerCostToday($conn, $userId, $dayStart, $now, $currency)
+        );
 
         $campaigns = [];
         foreach ($names as $id => $name) {
@@ -138,11 +151,77 @@ final class AccountActivity
                 (int) ($k['real_clicks'] ?? 0),
                 isset($k['last_real_click']) ? (int) $k['last_real_click'] : null,
                 (int) ($k['clicks_today'] ?? 0),
-                (float) ($k['cost_today'] ?? 0),
+                (float) ($billed[$id] ?? $k['cost_today'] ?? 0),
             );
         }
 
         return new self($userId, $now, $timezone, $dayStart, $currency, $campaigns);
+    }
+
+    /**
+     * Today's cost by campaign as the reports read it, or none when the
+     * spend ledger costs no click today: the CPCs summed above stand.
+     *
+     * @return array<int, float>
+     */
+    private static function ledgerCostToday(Connection $conn, int $userId, int $dayStart, int $now, string $currency): array
+    {
+        $ledger = LedgerCost::forReport($conn, $userId, $dayStart, $now, $currency, 'de');
+        if ($ledger === null || $ledger->join === '') {
+            return [];
+        }
+        $stmt = $conn->prepareRead(
+            'SELECT de.aff_campaign_id, SUM(' . $ledger->costSql() . ') AS cost FROM 202_dataengine de ' . $ledger->join
+            . ' WHERE de.user_id = ? AND de.click_time >= ? AND de.click_time <= ? GROUP BY de.aff_campaign_id'
+        );
+        $conn->bind($stmt, $ledger->types . 'iii', [...$ledger->binds, $userId, $dayStart, $now]);
+        $cost = [];
+        foreach ($conn->fetchAll($stmt) as $row) {
+            $cost[(int) $row['aff_campaign_id']] = (float) $row['cost'];
+        }
+
+        return $cost;
+    }
+
+    /**
+     * $read with each of its statements held to $ms milliseconds; the
+     * connection's own limit is put back. MySQL counts it in milliseconds,
+     * MariaDB in seconds under another name, and MariaDB ignores MySQL's hint.
+     *
+     * @template T
+     * @param callable(): T $read
+     * @return T
+     */
+    public static function withTimeLimit(Connection $conn, int $ms, callable $read): mixed
+    {
+        try {
+            $own = $conn->fetchOne($conn->prepareRead('SELECT @@SESSION.max_execution_time AS own'));
+            $set = static fn (float $limit): string => 'max_execution_time = ' . (int) $limit;
+            $limit = (float) $ms;
+        } catch (QueryException $e) {
+            if (!Connection::isMysqlError($e, 1193, 'Unknown system variable')) {
+                throw $e;
+            }
+            $own = $conn->fetchOne($conn->prepareRead('SELECT @@SESSION.max_statement_time AS own'));
+            $set = static fn (float $limit): string => sprintf('max_statement_time = %.6F', $limit);
+            $limit = $ms / 1000;
+        }
+        if ($own === null) {
+            throw new \UnexpectedValueException('The connection\'s time limit answered no row');
+        }
+        self::setSession($conn, $set($limit));
+        try {
+            return $read();
+        } finally {
+            self::setSession($conn, $set((float) $own['own']));
+        }
+    }
+
+    private static function setSession(Connection $conn, string $setting): void
+    {
+        $stmt = $conn->prepareRead('SET SESSION ' . $setting);
+        $conn->execute($stmt);
+        $stmt->close();
     }
 
     /** Real clicks on a campaign after $after, up to now. */

@@ -162,7 +162,8 @@
     if (slot && slot.getAttribute('data-p202-banner')) {
         var fetchText = function (url, options) {
             return window.fetch(url, options || { credentials: 'same-origin' }).then(function (response) {
-                if (!response.ok) {
+                // A redirect is the sign-in or licence page, not the banner.
+                if (!response.ok || response.redirected) {
                     throw new Error('HTTP ' + response.status);
                 }
                 return response.text();

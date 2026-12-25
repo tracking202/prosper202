@@ -108,10 +108,16 @@ only by a matching command that exited 0 — a command that ran and failed
 command and its exit status named, where it used to pass the check and,
 with a rubric, read `needs_judge`. An error-path case whose point is the
 refusal pins it with `"runs_one_of_exit": 2` (`admin-003` does).
-`never_runs` counts every attempt, refused or not. Each result's
+`never_runs` counts every attempt, refused or not. `computed_one_of` (`cases/compute.json`) passes only when a command the
+agent ran printed the figure, so a number worked out in the agent's head
+fails even when it is right. Each result's
 `commands_failed` says how many captured commands did not exit 0. Rubric
 lines need `--judge-cmd` to grade; without one those cases report
 `needs_judge`. `p202 eval run --help` documents the contract.
+
+`discovery/` holds cases of another kind, run with `--mode`: whether an agent
+that has never used `p202` finds the command. They need no instance; see
+[its README](discovery/README.md).
 
 The triage pair needs historical clicks in a disposable local install with
 the default eval installer account. Set `P202_EVAL_TRIAGE_BASE_URL` to that

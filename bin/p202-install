@@ -1,0 +1,25 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * p202-install - install Prosper202 from a terminal, a script or an agent.
+ * documentation/installing-from-a-terminal.md; `php bin/p202-install help`.
+ */
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
+$p202Root = dirname(__DIR__);
+if (!is_file($p202Root . '/vendor/autoload.php')) {
+    fwrite(STDERR, "Error [preflight]: vendor/ is missing from {$p202Root}.\n"
+        . "Hint: use the release zip, which has it, or run composer install --no-dev.\n");
+    exit(1);
+}
+require_once $p202Root . '/vendor/autoload.php';
+
+ini_set('display_errors', 'stderr');
+exit((new Prosper202\Install\InstallerCommand($p202Root, getenv()))->run(array_slice($argv, 1)));

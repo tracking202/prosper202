@@ -79,16 +79,69 @@ final class IdentityGraph
         if ($signals === []) {
             return null;
         }
-        $hashKey = $this->keys->forUser($userId)['hash'];
+        $keyNo = $this->keys->forUser($userId)['no'];
         $now = time();
 
-        // Hash, and fix the lock order.
+        // Hash, and fix the lock order. A replaced key's hashes are looked up too.
         $hashed = [];
+        $asked = [];
         foreach ($signals as $signal) {
-            $hash = self::hash($hashKey, $signal);
-            $hashed[$signal->type->value . ':' . $hash] = ['type' => $signal->type->value, 'hash' => $hash];
+            $type = $signal->type->value;
+            $hashes = $this->keys->hashes($userId, $signal);
+            $hashed[$type . ':' . $hashes[0]] = ['type' => $type, 'hash' => $hashes[0]];
+            foreach ($hashes as $hash) {
+                $asked[$type . ':' . $hash] = ['type' => $type, 'hash' => $hash, 'as' => $type . ':' . $hashes[0]];
+            }
         }
         ksort($hashed);
+        ksort($asked);
+
+        // Which keys do the signals already name?
+        $known = [];      // signal id => row
+        $candidates = [];
+        $found = [];
+        foreach ($asked as $id => $h) {
+            // Locked only when it is there: a locking read of a new visitor's
+            // signal locks the gap every other new visitor inserts into, and
+            // the two deadlock. One created since the snapshot is
+            // addSignal()'s duplicate key.
+            $row = null;
+            foreach (['', ' FOR UPDATE'] as $lock) {
+                $stmt = $this->conn->prepareWrite('SELECT * FROM 202_identity_signals'
+                    . ' WHERE user_id = ? AND signal_type = ? AND signal_hash = ?' . $lock);
+                $this->conn->bind($stmt, 'iss', [$userId, $h['type'], $h['hash']]);
+                $row = $this->conn->fetchOne($stmt);
+                if ($row === null) {
+                    break;
+                }
+            }
+            if ($row !== null && ($id === $h['as'] || !isset($found[$h['as']]))) {
+                $found[$h['as']] = $row;
+            }
+        }
+        foreach ($hashed as $id => $h) {
+            $row = $found[$id] ?? null;
+            if ($row === null) {
+                continue;
+            }
+            if ($row['signal_hash'] !== $h['hash']) {
+                // Found under the replaced key only: the same signal, written under this one.
+                $key = ($row['withdrawn_at'] ?? null) === null ? (int) $row['visitor_key'] : 0;
+                $this->addSignal($userId, $clickId, $h, $key, $keyNo, $row, $now);
+            }
+            // Its visitor refused (VisitorWithdrawal): not seen, not linked.
+            if (($row['withdrawn_at'] ?? null) !== null) {
+                unset($hashed[$id]);
+                continue;
+            }
+            $known[$id] = $row;
+            if ($row['quarantined_at'] === null) {
+                $candidates[] = (int) $row['visitor_key'];
+            }
+        }
+        if ($hashed === []) {
+            return null;
+        }
 
         // observed_at is the latest visit the signal came with (the click's
         // time, not the clock's): a destination reads a browser signal as the
@@ -103,24 +156,6 @@ final class IdentityGraph
             $this->conn->executeUpdate($obs);
         }
 
-        // Which keys do the signals already name?
-        $known = [];      // signal id => row
-        $candidates = [];
-        foreach ($hashed as $id => $h) {
-            $stmt = $this->conn->prepareWrite(
-                'SELECT visitor_key, merges, quarantined_at FROM 202_identity_signals
-                 WHERE user_id = ? AND signal_type = ? AND signal_hash = ? FOR UPDATE'
-            );
-            $this->conn->bind($stmt, 'iss', [$userId, $h['type'], $h['hash']]);
-            $row = $this->conn->fetchOne($stmt);
-            if ($row === null) {
-                continue;
-            }
-            $known[$id] = $row;
-            if ($row['quarantined_at'] === null) {
-                $candidates[] = (int) $row['visitor_key'];
-            }
-        }
         $existing = $this->clickKey($clickId);
         if ($existing !== null) {
             $candidates[] = $existing;
@@ -165,31 +200,14 @@ final class IdentityGraph
         }
 
         // Signals seen for the first time now name this person. A concurrent
-        // link may have created one since the probe above found nothing (under
-        // READ COMMITTED the probe takes no gap lock): its duplicate key is a
-        // race, not an error, and the caller runs the link again to merge
+        // link may have created one since the probe above found nothing (it
+        // takes no lock then): its duplicate key is a race, not an error, and the caller runs the link again to merge
         // into the visitor the other transaction made (IdentityRaceException).
         foreach ($hashed as $id => $h) {
             if (isset($known[$id])) {
                 continue;
             }
-            $stmt = $this->conn->prepareWrite(
-                'INSERT INTO 202_identity_signals (user_id, signal_type, signal_hash, visitor_key, merges, quarantined_at, created_at)
-                 VALUES (?, ?, ?, ?, 0, NULL, ?)'
-            );
-            $this->conn->bind($stmt, 'issii', [$userId, $h['type'], $h['hash'], $target, $now]);
-            try {
-                $this->conn->executeUpdate($stmt);
-            } catch (\Throwable $e) {
-                if (Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
-                    throw new IdentityRaceException(
-                        'identity: a ' . $h['type'] . ' signal of click ' . $clickId . ' was created by a concurrent link',
-                        0,
-                        $e
-                    );
-                }
-                throw $e;
-            }
+            $this->addSignal($userId, $clickId, $h, $target, $keyNo, [], $now);
         }
 
         $stmt = $this->conn->prepareWrite(
@@ -273,9 +291,16 @@ final class IdentityGraph
 
     private function clickKey(int $clickId): ?int
     {
-        $stmt = $this->conn->prepareWrite('SELECT visitor_key FROM 202_clicks_visitor WHERE click_id = ? LIMIT 1 FOR UPDATE');
-        $this->conn->bind($stmt, 'i', [$clickId]);
-        $row = $this->conn->fetchOne($stmt);
+        // Locked only when it is there, as attachClick() locks a signal.
+        $row = null;
+        foreach (['', ' FOR UPDATE'] as $lock) {
+            $stmt = $this->conn->prepareWrite('SELECT visitor_key FROM 202_clicks_visitor WHERE click_id = ? LIMIT 1' . $lock);
+            $this->conn->bind($stmt, 'i', [$clickId]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row === null) {
+                break;
+            }
+        }
 
         return $row !== null ? (int) $row['visitor_key'] : null;
     }
@@ -287,9 +312,10 @@ final class IdentityGraph
      * signal read and the lock is followed rather than undone.
      *
      * @param list<int> $candidates
+     * @param bool $missingIsGone a key with no row was deleted, not lost
      * @return list<int>
      */
-    private function lockAndResolve(int $userId, array $candidates): array
+    private function lockAndResolve(int $userId, array $candidates, bool $missingIsGone = false): array
     {
         $locked = [];
         $pending = array_values(array_unique($candidates));
@@ -306,6 +332,10 @@ final class IdentityGraph
                 );
                 $this->conn->bind($stmt, 'ii', [$key, $userId]);
                 $row = $this->conn->fetchOne($stmt);
+                if ($row === null && $missingIsGone) {
+                    $locked[$key] = true;
+                    continue;
+                }
                 if ($row === null) {
                     throw new \RuntimeException('visitor key ' . $key . ' is named by a signal or click but does not exist for user ' . $userId);
                 }
@@ -325,6 +355,154 @@ final class IdentityGraph
         sort($keys);
 
         return $keys;
+    }
+
+    /**
+     * Delete the visitors, of those $keys name, that no click and no signal
+     * names any more, with their aliases and merges.
+     *
+     * @param list<int> $keys
+     */
+    public function deleteUnusedVisitors(int $userId, array $keys): void
+    {
+        foreach ($this->lockAndResolve($userId, array_values(array_filter($keys)), true) as $canonical) {
+            $in = implode(',', $this->keysOf($userId, $canonical));
+            $stmt = $this->conn->prepareWrite(
+                "SELECT EXISTS (SELECT 1 FROM 202_clicks_visitor WHERE user_id = ? AND visitor_key IN ($in))"
+                . " OR EXISTS (SELECT 1 FROM 202_identity_signals WHERE user_id = ? AND visitor_key IN ($in)) AS used"
+            );
+            $this->conn->bind($stmt, 'ii', [$userId, $userId]);
+            if ((string) ($this->conn->fetchOne($stmt)['used'] ?? '1') !== '0') {
+                continue;
+            }
+            foreach ([
+                "DELETE FROM 202_identity_merges WHERE user_id = ? AND into_key IN ($in)",
+                "DELETE FROM 202_identity_visitors WHERE user_id = ? AND visitor_key IN ($in)",
+            ] as $sql) {
+                $stmt = $this->conn->prepareWrite($sql);
+                $this->conn->bind($stmt, 'i', [$userId]);
+                $this->conn->executeUpdate($stmt);
+            }
+        }
+    }
+
+    /**
+     * Take these clicks of the account out of the graph, in the caller's
+     * transaction: their links, observations and merges, then every signal
+     * no other click carries and every visitor nothing names any more. A
+     * withdrawn signal stays (VisitorWithdrawal).
+     *
+     * @param list<int> $clicks the account's
+     * @return list<int> the visitor keys they named
+     */
+    public function forgetClicks(int $userId, array $clicks): array
+    {
+        if ($clicks === []) {
+            return [];
+        }
+        $in = implode(',', array_map('intval', $clicks));
+        // The signals' rows first, in attachClick()'s order.
+        $stmt = $this->conn->prepareWrite(
+            'SELECT s.signal_type, s.signal_hash, s.visitor_key, s.withdrawn_at FROM 202_identity_signals AS s JOIN'
+            . " (SELECT DISTINCT signal_type, signal_hash FROM 202_identity_observations WHERE click_id IN ($in)) AS o"
+            . ' ON o.signal_type = s.signal_type AND o.signal_hash = s.signal_hash'
+            . ' WHERE s.user_id = ? ORDER BY s.signal_type, s.signal_hash FOR UPDATE'
+        );
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $signals = $this->conn->fetchAll($stmt);
+        $keys = array_map(static fn (array $row): int => (int) $row['visitor_key'], $signals);
+        $stmt = $this->conn->prepareWrite("SELECT click_id, visitor_key FROM 202_clicks_visitor WHERE user_id = ? AND click_id IN ($in)");
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $linked = $this->conn->fetchAll($stmt);
+        foreach ($linked as $row) {
+            $keys[] = (int) $row['visitor_key'];
+        }
+        foreach ([
+            "DELETE FROM 202_clicks_visitor WHERE user_id = ? AND click_id IN ($in)",
+            "DELETE FROM 202_identity_merges WHERE user_id = ? AND click_id IN ($in)",
+        ] as $sql) {
+            $stmt = $this->conn->prepareWrite($sql);
+            $this->conn->bind($stmt, 'i', [$userId]);
+            $this->conn->executeUpdate($stmt);
+        }
+        $this->conn->executeUpdate($this->conn->prepareWrite("DELETE FROM 202_identity_observations WHERE click_id IN ($in)"));
+        foreach ($signals as $signal) {
+            if ($signal['withdrawn_at'] !== null) {
+                continue;
+            }
+            $stmt = $this->conn->prepareWrite(
+                'DELETE FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ?'
+                . ' AND NOT EXISTS (SELECT 1 FROM 202_identity_observations AS o WHERE o.signal_type = ? AND o.signal_hash = ?)'
+            );
+            $this->conn->bind($stmt, 'issss', [$userId, $signal['signal_type'], $signal['signal_hash'], $signal['signal_type'], $signal['signal_hash']]);
+            $this->conn->executeUpdate($stmt);
+        }
+        $this->deleteUnusedVisitors($userId, $keys);
+
+        return $keys;
+    }
+
+    /**
+     * Take these signals of the account out of the graph, with their
+     * observations and the visitors nothing names any more, in the caller's
+     * transaction. A withdrawn signal stays (VisitorWithdrawal).
+     *
+     * @param list<array{string, string}> $signals type and hash
+     */
+    public function forgetSignals(int $userId, array $signals): void
+    {
+        sort($signals); // attachClick()'s order
+        $keys = [];
+        foreach ($signals as [$type, $hash]) {
+            $stmt = $this->conn->prepareWrite('SELECT visitor_key, withdrawn_at FROM 202_identity_signals'
+                . ' WHERE user_id = ? AND signal_type = ? AND signal_hash = ? FOR UPDATE');
+            $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row === null || $row['withdrawn_at'] !== null) {
+                continue;
+            }
+            $keys[] = (int) $row['visitor_key'];
+            $stmt = $this->conn->prepareWrite('DELETE o FROM 202_identity_observations AS o JOIN 202_identity_signals AS s'
+                . ' ON s.signal_type = o.signal_type AND s.signal_hash = o.signal_hash'
+                . ' WHERE s.user_id = ? AND s.signal_type = ? AND s.signal_hash = ?');
+            $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
+            $this->conn->executeUpdate($stmt);
+            $stmt = $this->conn->prepareWrite('DELETE FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ?');
+            $this->conn->bind($stmt, 'iss', [$userId, $type, $hash]);
+            $this->conn->executeUpdate($stmt);
+        }
+        $this->deleteUnusedVisitors($userId, $keys);
+    }
+
+    /**
+     * @param array{type: string, hash: string} $signal
+     * @param array<string, mixed> $from the row it continues, under a replaced key
+     */
+    private function addSignal(int $userId, int $clickId, array $signal, int $visitorKey, int $keyNo, array $from, int $now): void
+    {
+        // The columns 1.9.83 adds are named only where a key was replaced, which waits for that upgrade.
+        $added = $keyNo > 0 ? [', key_no, withdrawn_at', ', ?, ?'] : ['', ''];
+        $stmt = $this->conn->prepareWrite(
+            'INSERT INTO 202_identity_signals (user_id, signal_type, signal_hash, visitor_key, merges, quarantined_at, created_at' . $added[0] . ')
+             VALUES (?, ?, ?, ?, ?, ?, ?' . $added[1] . ')'
+        );
+        $values = [$userId, $signal['type'], $signal['hash'], $visitorKey, (int) ($from['merges'] ?? 0), $from['quarantined_at'] ?? null, $now];
+        if ($keyNo > 0) {
+            array_push($values, $keyNo, $from['withdrawn_at'] ?? null);
+        }
+        $this->conn->bind($stmt, 'issiiii' . ($keyNo > 0 ? 'ii' : ''), $values);
+        try {
+            $this->conn->executeUpdate($stmt);
+        } catch (\Throwable $e) {
+            if (Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
+                throw new IdentityRaceException(
+                    'identity: a ' . $signal['type'] . ' signal of click ' . $clickId . ' was created by a concurrent link',
+                    0,
+                    $e
+                );
+            }
+            throw $e;
+        }
     }
 
     private function newVisitor(int $userId, int $now): int

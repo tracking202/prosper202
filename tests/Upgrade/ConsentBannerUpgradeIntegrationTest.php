@@ -83,7 +83,13 @@ final class ConsentBannerUpgradeIntegrationTest extends TestCase
     private static function dropConsentColumns(): void
     {
         $present = array_column(self::columns(), 'COLUMN_NAME');
-        $drop = array_values(array_intersect(self::consentColumns(), $present));
+        // 1.9.83's columns too: no install has them without the consent ones.
+        $drop = array_values(array_intersect(
+            [...self::consentColumns(), ...\Prosper202\Http\PrivacyPurpose::columns(),
+                'user_pref_consent_signals', 'user_pref_visitor_cookie_days',
+            ...array_keys(\Prosper202\Privacy\RetentionWindows::SHORTEST)],
+            $present
+        ));
         if ($drop !== []) {
             $drops = array_map(static fn (string $c): string => "DROP COLUMN `$c`", $drop);
             self::q('ALTER TABLE 202_users_pref ' . implode(', ', $drops));

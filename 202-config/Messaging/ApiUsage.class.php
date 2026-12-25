@@ -20,10 +20,10 @@ final class ApiUsage
 
     /** Successful writes that are setup milestones: [method, path pattern, event]. */
     private const MILESTONES = [
-        ['POST', '#^/campaigns$#', 'aff_campaign_added'],
+        ['POST', '#^/campaigns(/\d+/clone)?$#', 'aff_campaign_added'],
         ['POST', '#^/aff-networks$#', 'aff_network_added'],
         ['POST', '#^/ppc-networks$#', 'traffic_source_added'],
-        ['POST', '#^/trackers$#', 'tracker_created'],
+        ['POST', '#^/(trackers|campaigns/setup)$#', 'tracker_created'],
         ['POST', '#^/rotators$#', 'rotator_created'],
         ['POST', '#^/landing-pages$#', 'landing_page_added'],
         ['POST', '#^/text-ads$#', 'text_ad_added'],

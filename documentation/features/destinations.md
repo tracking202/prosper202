@@ -29,7 +29,10 @@ Set them up on **Setup › Destinations**, with `p202 destination`, or through
    conversion deleted or replaced before it goes out is cancelled.
 2. The minutely cron job (`202-cronjobs/index.php`, which every default
    deployment runs) sends what is due. A send that fails is tried again 1
-   minute later, then 2, 4, … up to 6 hours apart, 8 tries in all. A
+   minute later, then 2, 4, … up to 6 hours apart, 21 tries over about three
+   days, each wait shortened at random by up to a fifth. A platform that
+   answers with a `Retry-After` is asked nothing for that long (6 hours at
+   most). A
    platform that refuses the conversion outright, or an address the server
    never calls (private, loopback, metadata), fails it at once. A host name
    that does not resolve, or a `P202_WEBHOOK_ALLOW_NETWORKS` that does not
@@ -45,7 +48,7 @@ Set them up on **Setup › Destinations**, with `p202 destination`, or through
 | `pending` | Waiting, or backing off after a failed try. A Google Ads row also waits, without using a try, for its click to be 6 hours old, for the destination to be connected to Google, and for you to fix what Google refused (the developer token, access, the customer IDs or the conversion action). |
 | `sent` | The platform accepted it. |
 | `failed` | Tries ran out, or the platform refused it, or it was not sent (a GA4 event more than 72 hours old, a private address). `last_error` says which. It stays failed until you send it again. |
-| `withheld` | Nothing was sent: the click was guessed, or the visitor is held back (below). `last_error` says which. Never retried by itself. |
+| `withheld` | Nothing was sent: the click was guessed, it looks like a bot and nothing confirmed the sale, or the visitor is held back (below). `last_error` says which. Never retried by itself, except one that waited for a visitor's yes and got it. |
 | `cancelled` | The conversion or the destination was deleted before it went out. |
 
 A destination you turn off queues nothing; what it had queued waits and goes
@@ -66,7 +69,9 @@ click in Conversion Logs.
   every failed conversion of the last 90 days back in the queue with all
   its tries; the log has the same button on each failed or withheld row. A
   withheld conversion is checked again, and withheld again if it is still
-  held back. A conversion already sent is never sent twice.
+  held back. A conversion already sent is never sent twice. One held back
+  because [its click looks like a bot](#a-click-that-looks-like-a-bot) has
+  its own button, *real sale, send it*.
 - **Send earlier conversions.** A new destination starts with the next
   conversion. *Send earlier conversions* queues the paid conversions of the
   last days you pick that its campaigns take and its log has no row for:
@@ -78,6 +83,48 @@ Both take 5,000 conversions a press and say when more remain. The cron job
 sends about 200 a minute for all destinations together, so the page says how
 many were queued and about how long they take, and each destination shows
 how many are still to send; reload the page to see the counts move.
+
+## A click that looks like a bot
+
+A conversion is withheld from every destination, and left out of the
+[offline conversion files](offline-conversions.md), when both hold:
+
+- its click has a bot or fraud verdict: the bot detector's, a known
+  crawler's address range, or IPQualityScore's fraud score;
+- nothing confirmed the sale: it came from a pixel, a landing page's script,
+  an app, or a postback with no valid token or signature. A pixel's token is
+  in the page it is loaded from, so it confirms nothing.
+
+A sale confirmed by a postback with your token or signature, a payment
+platform's verified notification, an API key, or an upload is sent: that is
+evidence the verdict was wrong. When a confirmed report repeats a sale
+already withheld (the same transaction id on the same click, at the amount
+it stated or with none; or, with no transaction id, the click's one
+conversion), the withheld one is sent.
+
+A refund of a withheld sale waits for it: once the sale is sent, the refund
+follows as below. A withheld sale that replaces one Google Ads already holds
+does not change that order's value until it is confirmed. A refund of a sale
+that was sent goes, whatever confirmed the sale.
+
+A click filtered for any other reason (a repeat visit, your own address, your
+IP list) is not a bot's, and its conversions are sent. A click filtered
+before 1.9.79 has no reason on record, so its conversion is withheld and the
+log says that nothing says why. One such click that converted before 1.9.82
+reads as an ordinary click: that conversion erased its filter flag, and
+nothing else had recorded it. A conversion recorded before 1.9.82 has no
+record of what confirmed it, and on a bot's click counts as unconfirmed.
+
+The log's reason begins `withheld: bot check`. If you know the sale is real,
+press *real sale, send it* on its row (`p202 destination resend <id>
+--delivery-id <n> --real-sale`, or `real_sale` in the API). Your other
+destinations and the offline files take it from then on too; in another
+destination's log it is sent again from there. *Not fraud* on a click, in
+Visitors, also sends what its fraud score held back. Sending all the withheld
+ones again checks them again and releases none of these.
+
+Reports are not changed by any of this: a filtered click that converts counts
+in them, with its revenue, as it always did.
 
 ## Editing a destination
 
@@ -236,28 +283,45 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
 
 ## Privacy and personal data
 
+[What to put in your privacy policy](privacy-policy.md) lists what each
+destination is sent, for your visitors; this section is the detail.
+
 - **Only clicks the conversion named are sent.** A conversion whose click
   was found by its postback's or pixel's subid, an ad click id, an API call, an
   upload or a tracking cookie is sent; one whose click was guessed (the
-  visitor id, or the latest click from the same IP address) or not recorded
+  visitor id, or the latest click of the visitor cookie or the same IP address) or not recorded
   (stored before 1.9.79, or otherwise without a recorded method) is withheld, as the offline
   conversion files leave it out: a guess would teach the platform's bidding
   the wrong clicks.
-- **A visitor who may be in Europe is sent only when two things
-  hold**: your privacy setting is `disabled`, and the destination states
-  both consent signals (`ad_user_data` and `ad_personalization`) as
-  `granted`. Under `eu`, the default for new accounts, stating consent
-  sends none of them. GeoIP decides from the click's address; an address
-  it cannot place counts as possibly European. Setup › Destinations says
-  which setting is in force beside the consent fields, and warns under a
-  destination that states both signals granted while the setting still
-  holds those visitors back. ChatGPT Ads, Meta, TikTok and LinkedIn have
+- **A visitor who may be in Europe is sent to Google (GA4 and Google Ads)
+  only when two things hold**: your privacy setting's consent switch
+  is `disabled`, and
+  their own yes is [recorded](consent.md#the-record) for that click, with
+  no refusal or withdrawal beside it. A Google Consent Mode yes counts only
+  when the tool granted `ad_user_data` as well as `ad_storage`. The yes comes
+  from your consent tool or a `p202.consent()` call: under `disabled` the
+  built-in banner does not ask by itself. What the destination states about
+  consent sends none of them. The event then carries the yes that was
+  recorded: `ad_user_data` as `granted`, and nothing about
+  `ad_personalization`, which the yes does not cover (or `denied`, when the
+  destination states that). A destination that states `ad_user_data` as
+  `denied` still sends none of them. Under `eu`, the default for new
+  accounts, they are held back whatever is recorded. GeoIP decides from the
+  click's address; an address it cannot place counts as possibly European.
+  A conversion held back because no yes was recorded is queued again when
+  the visitor says yes on the page that click reached, and one already
+  queued is not sent once they refuse or withdraw on that page; one already
+  sent stays sent, and a withdrawal on a later click does not reach it.
+  Records come only from a landing page
+  ([Visitor consent](consent.md)): a consent cookie and a direct tracking link's
+  `p202_consent=1` leave none, and neither does a later click of a visitor
+  who answered on an earlier one, so those are held back. ChatGPT Ads, Meta, TikTok and LinkedIn have
   no field that states a visitor's consent to measurement (ChatGPT Ads'
   per-event `opt_out` is about personalisation only), so a visitor who may
   be in the EEA, the UK or Switzerland is never sent to them, whatever the
   setting.
-- **Your privacy setting** (Personal settings, the same setting that masks
-  addresses and drops cookies) applies on top: `all` sends no visitor; `eu`
+- **Your privacy setting's consent switch** (Personal settings, *Ask for
+  consent first*, `user_pref_privacy_consent`) applies on top: `all` sends no visitor; `eu`
   (the default for new accounts) sends only visitors placed outside Europe
   and the EU. The strictest of the install's and the account's setting
   applies.
@@ -265,9 +329,10 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
   are sent only when the original sale's destination target can be verified.
   Rotating credentials for the same target preserves corrections. Changing the
   Google account or action, or changing the GA4 stream, holds corrections for
-  sales sent to the old target. A Google Ads adjustment does not include the
-  destination's consent signals, so adjustments for visitors who may be in
-  Europe are withheld.
+  sales sent to the old target. A GA4 refund of a visitor who may be in
+  Europe needs their recorded yes, as its sale does, and carries that yes.
+  A Google Ads adjustment carries no consent signals, so adjustments for
+  those visitors are withheld whatever is recorded.
 - **Hashed email and phone are off by default.** With *send hashed email
   and phone* on, the conversion's LTV customer email is trimmed and
   lower-cased (for gmail.com, dots and a `+tag` are dropped, as Google
@@ -384,9 +449,10 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
   carry a refused visitor's conversion, with its click id and the request's
   IP address, since they reach you, not an ad platform.
 - **Consent signals** (`ad_user_data`, `ad_personalization`) are what you
-  state, per destination, from your consent banner: Prosper202 does not
-  record a visitor's consent. Hashed data (and `user_id`) go only when
-  `ad_user_data` is unstated or `granted`.
+  state, per destination, for visitors placed outside Europe. For a visitor
+  who may be in Europe they come from that visitor's recorded yes, as
+  above, never from what you state. Hashed data (and `user_id`) go only
+  when `ad_user_data` is unstated or `granted`.
 - Credentials (the GA4 API secret; the Google Ads developer token, OAuth
   client secret and refresh token) are stored encrypted (AES-256-GCM, bound
   to the destination) and are never shown again. Every error stored or shown
@@ -416,8 +482,35 @@ such a conversion twice.
 | --- | --- |
 | `client_id_source` | GA4 joins an event to a browser session only through the `_ga` client id. Prosper202 does not see that cookie, so either your landing page passes the id on a click variable (`c1`–`c4`) or Prosper202 sends `p202.<click id>` (`click`, the default), which records the conversion and its value but not the session's source. |
 | `user_id_source` | `customer` sends `p202c.<customer id>`, the LTV customer's Prosper202 id, as `user_id`, only with hashed user data on and `ad_user_data` not denied. Never the customer's own reference, which can be an email address. |
-| `params` | Extra event parameters, each from a click field: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `keyword`, `c1`–`c4`, `campaign_id`, `click_id`. They carry whatever your links put in those fields, as is, whatever the hashed-data and consent settings: do not map one that holds an email address or other personal data. |
+| `params` | Extra event parameters, each from a click field: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `keyword`, `c1`–`c4`, `campaign_id`, `click_id`. They carry whatever your links put in those fields, up to 100 characters, whatever the hashed-data and consent settings, except a value that looks like an email address or a phone number ([below](#values-left-out-of-ga4)). Do not map a field that holds other personal data, such as a name. |
 | `campaign_ids` | Only these campaigns' conversions; empty for every campaign. |
+
+### Values left out of GA4
+
+Google Analytics may not be sent an email address or a phone number, and some
+traffic sources put one in a link. Each mapped value is checked whole, before
+it is cut to 100 characters, and again as each round of URL and HTML decoding
+leaves it. One that looks personal is left out and the rest of the event is
+sent. The log says so (`sent without lead (it looks like an email address)`),
+and the delivery's `summary` lists it under `left_out` as `email` or `phone`,
+never the value. When the click variable you picked for the GA client id
+looks personal, the conversion fails unsent and the log says which variable.
+A refund carries no mapped value, and its client id is checked the same way.
+
+| Read as | |
+| --- | --- |
+| Email | `name@domain.tld` anywhere in the value, in any case or encoding; also a value of 150 or more characters that ends in `name@…`, which storage may have cut. A file name such as `logo@2x.png` reads as one too. |
+| Phone | `+` or `tel:` and 8 to 15 digits, with or without separators; a value that is a space and 10 to 15 digits (a `+` in a link arrives as a space); a North American number as `(212) 555-0143`, `212-555-0143`, `212.555.0143` or `1 212 555 0143`. |
+
+A number written as digits alone is **sent**, whatever its length: nothing
+tells `12125550143` from a campaign or ad id. So are a national number of
+another country (`020 7946 0958`), an address spelled out (`jane at example
+dot com`) or in base64, and names. If a link can carry one of those, do not
+map its field. A Google Ads customer ID written with its dashes can read as a
+phone number: write it without them.
+
+Two values are not checked: the network's transaction id, sent as
+`transaction_id`, and event parameter names, which you type.
 
 GA4 takes events up to 72 hours old, so a conversion still unsent after that
 fails with that reason.
@@ -542,7 +635,7 @@ install or an old attempt is refused.
 | `conversionDateTime` | The conversion's time in your account's time zone, with that day's offset (`2026-06-01 14:30:00-04:00`). |
 | `conversionValue`, `currencyCode` | The payout net of the refunds recorded so far, and the currency the conversion recorded. A conversion with no currency recorded is withheld. |
 | `orderId` | The network's transaction id, else `P202-<conversion id>`: Google counts one conversion per order id, so a retry or an overlap with another uploader is not counted twice. |
-| `consent` | `adUserData` and `adPersonalization` as the destination states them. |
+| `consent` | `adUserData` and `adPersonalization` as the destination states them; for a visitor who may be in Europe, their recorded yes (`adUserData` `GRANTED`). |
 
 A conversion whose click has no gclid, wbraid or gbraid and that carries no
 hashed email or phone is `withheld`: there is nothing Google can match.

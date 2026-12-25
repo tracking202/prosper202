@@ -1,0 +1,113 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Upgrade;
+
+use Api\V3\Controllers\AdministrationController;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * 1.9.82 keeps when a redirector rule's split was set, and indexes a rule's
+ * criteria and destinations by the rule. A stored rule has no such time to give: it stays
+ * NULL, "not known".
+ *
+ * @group integration
+ */
+final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
+{
+    use \Tests\Report\ScratchReportDatabase;
+
+    private const RULE = 990742;
+
+    public static function setUpBeforeClass(): void
+    {
+        self::connectScratch();
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::$db->close();
+            self::$db = null;
+        }
+    }
+
+    public function testTheUpgradeAddsTheColumnAndTheIndexesAndKeepsTheRules(): void
+    {
+        $db = self::requireScratch();
+        $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
+        $fresh = self::shape();
+        try {
+            self::q('ALTER TABLE 202_rotator_rules DROP COLUMN split_set_at, DROP INDEX rotator_id');
+            self::q('ALTER TABLE 202_rotator_rules_redirects DROP INDEX rule_id');
+            self::q('ALTER TABLE 202_rotator_rules_criteria DROP INDEX rule_id');
+            self::q('ALTER TABLE 202_rotators DROP INDEX user_id');
+            self::row('202_rotators', ['id' => self::RULE, 'public_id' => self::RULE, 'user_id' => self::RULE, 'name' => 'from before']);
+            self::row('202_rotator_rules', ['id' => self::RULE, 'rotator_id' => self::RULE, 'rule_name' => 'from before', 'splittest' => 1, 'status' => 1, 'position' => 1]);
+            foreach (['70', '30'] as $weight) {
+                self::row('202_rotator_rules_redirects', ['rule_id' => self::RULE, 'redirect_url' => "https://w$weight.example/", 'weight' => $weight, 'name' => '']);
+            }
+            self::row('202_rotator_rules_criteria', ['rotator_id' => self::RULE, 'rule_id' => self::RULE, 'type' => 'country', 'statement' => 'is', 'value' => 'ALL']);
+            self::q('DELETE FROM 202_version');
+            self::row('202_version', ['version' => '1.9.81']);
+            $info = new AdministrationController($db, 1);
+            self::assertTrue($info->info()['data']['database_upgrade_needed']);
+            self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
+
+            self::assertStringContainsString('RETURNED true', self::runLadder());
+
+            self::assertSame('1.9.83', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+            self::assertFalse($info->info()['data']['database_upgrade_needed']);
+            self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
+            self::assertSame($fresh, self::shape());
+            self::assertSame(['from before', '1', null], $db->query('SELECT rule_name, status, split_set_at FROM 202_rotator_rules WHERE id = ' . self::RULE)->fetch_row());
+            self::assertSame(['from before'], $db->query('SELECT name FROM 202_rotators WHERE id = ' . self::RULE)->fetch_row());
+            self::assertSame([['70'], ['30']], $db->query('SELECT weight FROM 202_rotator_rules_redirects WHERE rule_id = ' . self::RULE . ' ORDER BY id')->fetch_all());
+            self::assertSame([['country', 'is', 'ALL']], $db->query('SELECT type, statement, value FROM 202_rotator_rules_criteria WHERE rule_id = ' . self::RULE)->fetch_all());
+        } finally {
+            if (self::shape() !== $fresh) {
+                self::q('DELETE FROM 202_version');
+                self::row('202_version', ['version' => '1.9.81']);
+                self::runLadder();
+            }
+            self::q('DELETE FROM 202_rotators WHERE id = ' . self::RULE);
+            self::q('DELETE FROM 202_rotator_rules_redirects WHERE rule_id = ' . self::RULE);
+            self::q('DELETE FROM 202_rotator_rules_criteria WHERE rule_id = ' . self::RULE);
+            self::q('DELETE FROM 202_rotator_rules WHERE id = ' . self::RULE);
+            self::q('DELETE FROM 202_version');
+            foreach ($versions as $row) {
+                self::row('202_version', $row);
+            }
+        }
+    }
+
+    private static function shape(): string
+    {
+        $out = '';
+        foreach (['202_rotators', '202_rotator_rules', '202_rotator_rules_criteria', '202_rotator_rules_redirects'] as $table) {
+            $out .= preg_replace('/ AUTO_INCREMENT=\d+/', '', (string) self::requireScratch()->query("SHOW CREATE TABLE $table")->fetch_row()[1]) . "\n";
+        }
+
+        return $out;
+    }
+
+    private static function runLadder(string ...$args): string
+    {
+        $process = proc_open(
+            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', __DIR__ . '/fixtures/ladder-runner.php', ...$args],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            null,
+            getenv()
+        );
+        self::assertIsResource($process);
+        $stdout = (string) stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertSame(0, proc_close($process), "$stdout $stderr");
+
+        return $stdout;
+    }
+}

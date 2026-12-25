@@ -68,7 +68,10 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// at 105,331.
 	// The instructions' line on which questions these tools answer, and which
 	// tool answers each (mcpJobs), about 470, which met it at 105,805.
-	const budget = 105850
+	// attribution_breakdown's model types, sort, source filter and what a key
+	// is per dimension about 1,400, and campaign payout's format and currency
+	// about 600, met it at 107,203.
+	const budget = 107300
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
@@ -124,7 +127,12 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Raised to 125,550 when 1.9.81 merged into offer pools, bringing it to 125,456.
 	// With offer experiments the catalogue measures 136,084 characters.
 	// Raised to 137,900 when 1.9.81 merged on top, bringing it to 137,813.
-	const budget = 137900
+	// Raised to 144,000 for the three journal tools, bringing it to 143,973.
+	// Raised to 145,300 for report_refused_sales, bringing it to 145,245.
+	// Raised to 152,050 when 1.9.82's last tools merged on top, bringing it to 151,988.
+	// Raised to 154,550 when its winner tools and visitors' text merged on top, bringing it to 154,475.
+	// Raised to 158,100 when its delivery and integration tools merged on top, bringing it to 158,022.
+	const budget = 158100
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -442,6 +450,8 @@ var mcpAnswerKeyRef = regexp.MustCompile(`\b([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*
 // from as it is (the destination commands render the API's answer).
 var mcpDeferredAnswerSources = map[string][]string{
 	"destination":             {"DestinationsController.php"},
+	"delivery":                {"DeliveriesController.php"},
+	"integration":             {"IntegrationsController.php"},
 	"ad-connection":           {"AdConnectionsController.php"},
 	"ad-campaign":             {"AdCampaignsController.php"},
 	"spend":                   {"SpendLedgerController.php"},
@@ -450,6 +460,7 @@ var mcpDeferredAnswerSources = map[string][]string{
 	"tracker":                 {"TrackersController.php"},
 	"maxx":                    {"MaxxController.php"},
 	"agent-guard":             {"AgentGuardController.php"},
+	"attention":               {"AttentionController.php"},
 	"report claims":           {"PlatformClaimsController.php"},
 	"report budget":           {"BudgetCurvesController.php"},
 	"landing-page":            {"SplitTestsController.php"},
@@ -458,24 +469,33 @@ var mcpDeferredAnswerSources = map[string][]string{
 	"report":                  {"ReportsController.php", "TestPlansController.php"},
 	"skill":                   {"SkillsController.php"},
 	"review-plan":             {"ReviewPlansController.php"},
+	"journal":                 {"JournalController.php"},
 	"landing-page price-test": {"PriceTestsController.php"},
 	"rotator price-test":      {"PriceTestsController.php"},
 	"report account-health":   {"AccountHealthController.php"},
 	"ltv":                     {"PaybackController.php", "LtvController.php"},
 	"learning":                {"LearningController.php"},
+	"setup":                   {"TrackingCheckController.php"},
 	"goal":                    {"GoalsController.php"},
 	"user":                    {"UsersController.php"},
+	"calc":                    {}, // answers in the CLI; its Note names no key
 }
 
 // mcpDeferredAnswerSourcesByTool names the controller for a tool whose
 // command's first word has several (report_fatigue's answer is FatigueController's).
 var mcpDeferredAnswerSourcesByTool = map[string]string{
-	"report_fatigue":         "FatigueController.php",
-	"report_channel_mix":     "ChannelMixController.php",
-	"report_bids":            "BidsController.php",
-	"campaign_economics_get": "BidsController.php",
-	"campaign_economics_set": "BidsController.php",
-	"report_pacing":          "PacingController.php",
+	"report_fatigue":              "FatigueController.php",
+	"report_channel_mix":          "ChannelMixController.php",
+	"report_refused_sales":        "RefusedSalesController.php",
+	"report_bids":                 "BidsController.php",
+	"campaign_economics_get":      "BidsController.php",
+	"campaign_economics_set":      "BidsController.php",
+	"campaign_setup":              "CampaignsController.php",
+	"campaign_templates":          "SetupTemplatesController.php",
+	"report_pacing":               "PacingController.php",
+	"campaign_overview":           "CampaignsController.php",
+	"landing_page_send_to_winner": "SplitTestWinnerController.php",
+	"rotator_send_to_winner":      "SplitTestWinnerController.php",
 }
 
 // A deferred tool's Note names only keys its answer carries: the answer is
@@ -546,30 +566,44 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		mcpToolsDeferred, mcpReadOnly = false, false
 		return out
 	}
-	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_test,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,"+
-		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
-		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
-		"report_bids,campaign_economics_get,campaign_economics_set,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
-		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,review_plan_create,review_plan_update,review_plan_run,review_plan_delete,report_channel_mix,"+
-		"learning_list,learning_refresh,learning_hold,learning_release,"+
-		"goal_list,goal_get,goal_create,goal_update,goal_plan_preview,goal_plan_apply,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,offer_pools_apply,next_offer_get,next_offer_impression,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_apply,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_publish,offer_test_shown,offer_test_report,offer_test_pause,api_key_create,identity_key_get" {
+	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_send_to_winner,rotator_send_to_winner,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
+		"destination_deliveries,delivery_list,delivery_replay,integration_list,integration_get,integration_test,destination_test,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,ad_campaign_list,ad_campaign_pause,"+
+		"ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,ppc_account_pixel_create,"+
+		"ppc_account_pixel_update,ppc_account_pixel_delete,campaign_setup,campaign_templates,report_bids,campaign_economics_get,campaign_economics_set,calc,maxx_site_list,"+
+		"maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,"+
+		"maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,"+
+		"maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,"+
+		"maxx_experiment_edit_link,attention_list,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,"+
+		"campaign_overview,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,review_plan_suggest,review_plan_list,"+
+		"review_plan_get,review_plan_runs,review_plan_create,review_plan_update,review_plan_run,review_plan_delete,journal_list,journal_create,journal_update,report_channel_mix,"+
+		"report_refused_sales,tracking_health,tracking_check,learning_list,learning_refresh,learning_hold,learning_release,goal_list,goal_get,goal_create,goal_update,"+
+		"goal_plan_preview,goal_plan_apply,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,offer_pools_apply,next_offer_get,next_offer_impression,"+
+		"ltv_ledger,ltv_reconcile_preview,ltv_reconcile_apply,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_publish,offer_test_shown,offer_test_report,"+
+		"offer_test_pause,api_key_create,identity_key_get" {
 		t.Errorf("--deferred lists %s", got)
 	}
-	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,"+
-		"report_bids,campaign_economics_get,"+
-		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
-		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,report_channel_mix,learning_list,"+
-		"goal_list,goal_get,goal_plan_preview,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_report" {
+	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
+		"destination_deliveries,delivery_list,integration_list,integration_get,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,"+
+		"ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,campaign_templates,report_bids,campaign_economics_get,calc,maxx_site_list,maxx_site_seen,maxx_experiment_list,"+
+		"maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,"+
+		"maxx_experiment_live,attention_list,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,"+
+		"campaign_overview,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,review_plan_suggest,review_plan_list,"+
+		"review_plan_get,review_plan_runs,journal_list,report_channel_mix,report_refused_sales,tracking_health,learning_list,goal_list,goal_get,goal_plan_preview,"+
+		"goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt,offer_test_discover,"+
+		"offer_test_preview,offer_test_report" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
-	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_check_payload,destination_hash_match,ad_connection_list,"+
-		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
-		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
-		"report_bids,campaign_economics_get,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
-		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,report_channel_mix,learning_list,"+
-		"goal_list,goal_get,goal_create,goal_update,goal_plan_preview,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_report" {
+	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_send_to_winner,rotator_send_to_winner,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
+		"destination_deliveries,delivery_list,integration_list,integration_get,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,"+
+		"ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,"+
+		"ppc_account_pixel_delete,campaign_setup,campaign_templates,report_bids,campaign_economics_get,calc,maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,"+
+		"maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,"+
+		"maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,"+
+		"maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,attention_list,agent_guard_show,agent_guard_check,report_pacing,"+
+		"report_geo,report_waste,report_client,report_fatigue,report_account_health,campaign_overview,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,"+
+		"report_hour_by_day,skill_list,skill_show,review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,journal_list,report_channel_mix,report_refused_sales,"+
+		"tracking_health,learning_list,goal_list,goal_get,goal_create,goal_update,goal_plan_preview,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,"+
+		"next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_report" {
 		t.Errorf("--staged --deferred lists %s", got)
 	}
 	for _, name := range names("mcp", "tools") {
@@ -588,7 +622,9 @@ func TestMCPDeferredToolsSayWhenTheyReachOut(t *testing.T) {
 	for _, tool := range tools {
 		// The test fire, the connection check and every campaign tool make the install call OpenAI.
 		// Maxx tools and offer test preview/publish call the paired Maxx service.
-		want := tool.Name == "destination_test" || tool.Name == "ad_connection_check" || strings.HasPrefix(tool.Name, "ad_campaign_") ||
+		// A delivery sent again goes to the webhook, traffic source or platform it was for.
+		// A connection's test may send to the address it is for.
+		want := tool.Name == "destination_test" || tool.Name == "delivery_replay" || tool.Name == "integration_test" || tool.Name == "ad_connection_check" || strings.HasPrefix(tool.Name, "ad_campaign_") ||
 			strings.HasPrefix(tool.Name, "maxx_") || tool.Name == "offer_test_preview" || tool.Name == "offer_test_publish"
 		if tool.Annotations.OpenWorldHint != want {
 			t.Errorf("%s openWorldHint %v, want %v", tool.Name, tool.Annotations.OpenWorldHint, want)
@@ -619,8 +655,12 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 			"maxx_experiment_set_goal", "maxx_experiment_publish", "maxx_experiment_pause", "maxx_experiment_archive", "maxx_experiment_delete"} {
 			destructive[name] = true
 		}
+		// Sending everyone to a split test's winner changes where visitors go at once.
+		destructive["landing_page_send_to_winner"], destructive["rotator_send_to_winner"] = true, true
 		// A review plan's update drops the checks it leaves out, with their runs; a delete removes the runs too.
 		destructive["review_plan_update"], destructive["review_plan_delete"] = true, true
+		// A journal entry's update replaces the fields sent.
+		destructive["journal_update"] = true
 		// A refresh, hold or release changes which value the account's settings use.
 		destructive["learning_refresh"], destructive["learning_hold"], destructive["learning_release"] = true, true, true
 		// A goal edit replaces its definition for the events still to come.

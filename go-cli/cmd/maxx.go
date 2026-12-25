@@ -371,7 +371,7 @@ var (
 			params := map[string]string{}
 			return params, maxxIntParam(cmd, params, "days", "days", 1, 180, "Maxx keeps 180 days of daily results.")
 		})
-	maxxExperimentSourcesCmd = maxxExperimentReadCmd("sources", "Results by Prosper202 traffic source", "/sources",
+	maxxExperimentSourcesCmd = maxxExperimentReadCmd("sources", "Results by Prosper202 traffic source account", "/sources",
 		func(cmd *cobra.Command) (map[string]string, error) {
 			params := map[string]string{}
 			return params, maxxIntParam(cmd, params, "days", "days", 1, 180, "Maxx keeps 180 days of daily results.")
@@ -685,7 +685,7 @@ func init() {
 	maxxExperimentSetSectionsCmd.Flags().String("sections", "", "JSON list of every section and its variants; it replaces what the experiment has")
 	maxxExperimentSetGoalCmd.Flags().String("goal", "", "JSON object: what counts as a win, e.g. "+maxxGoalExample)
 
-	maxxExperimentChangesCmd.Flags().Int("since-id", 0, "Only changes after this one")
+	maxxExperimentChangesCmd.Flags().Int("since-id", 0, "Only changes after this one (an id from an earlier `p202 maxx experiment changes`)")
 	maxxExperimentChangesCmd.Flags().Int("limit", 200, "Changes to return (1-500)")
 	maxxExperimentStatsCmd.Flags().Int("days", 30, "Days of results (1-180)")
 	maxxExperimentSourcesCmd.Flags().Int("days", 30, "Days of results (1-180)")

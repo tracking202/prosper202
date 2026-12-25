@@ -421,20 +421,21 @@ final class LtvDatabaseIntegrationTest extends TestCase
     public function testWebhookDeliveryClaimPreventsDoubleSend(): void
     {
         self::$db->query('TRUNCATE TABLE 202_ltv_webhooks');
-        self::$db->query('TRUNCATE TABLE 202_ltv_webhook_deliveries');
-        self::$db->query("INSERT INTO 202_ltv_webhook_deliveries
-            SET webhook_id=1, user_id=1, event_name='revenue.recorded', payload='{}',
+        self::$db->query('TRUNCATE TABLE 202_delivery_receivers');
+        self::$db->query('TRUNCATE TABLE 202_outbox');
+        self::$db->query("INSERT INTO 202_outbox
+            SET channel='webhook', message_id='msg_1', endpoint_id=1, user_id=1, event_name='revenue.recorded', payload='{}',
                 status='pending', attempts=0, next_attempt_at=1700000000, created_at=1700000000, updated_at=1700000000");
-        $deliveryId = (int) $this->scalar('SELECT delivery_id FROM 202_ltv_webhook_deliveries LIMIT 1');
+        $deliveryId = (int) $this->scalar('SELECT delivery_id FROM 202_outbox LIMIT 1');
 
-        $repo = new \Prosper202\Ltv\MysqlWebhookRepository(self::$conn);
+        $repo = new \Prosper202\Delivery\Outbox(self::$conn);
 
         // First worker wins the claim; an overlapping worker must lose it.
-        self::assertTrue($repo->claimDelivery($deliveryId, 1700000100));
-        self::assertFalse($repo->claimDelivery($deliveryId, 1700000100), 'second claim within the window must lose');
+        self::assertSame(1700000400, $repo->claim(1, $deliveryId, 1700000100));
+        self::assertNull($repo->claim(1, $deliveryId, 1700000100), 'second claim within the window must lose');
 
         // After the claim window lapses (crashed worker), it is claimable again.
-        self::assertTrue($repo->claimDelivery($deliveryId, 1700000100 + 301));
+        self::assertSame(1700000701, $repo->claim(1, $deliveryId, 1700000100 + 301));
     }
 
     public function testNegativePayoutConversionLedgersAsAdjustment(): void
@@ -838,7 +839,7 @@ final class LtvDatabaseIntegrationTest extends TestCase
      */
     public function testDeletePreviewsReportWhatTheDeletesThenDo(): void
     {
-        foreach (['202_ltv_webhooks', '202_ltv_webhook_deliveries'] as $table) {
+        foreach (['202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries'] as $table) {
             self::$db->query('TRUNCATE TABLE ' . $table);
         }
         $customers = new MysqlCustomerRepository(self::$conn);
@@ -862,6 +863,7 @@ final class LtvDatabaseIntegrationTest extends TestCase
             'customer-aliases' => ['delete', 2],
             'personalization-tokens' => ['delete', 1],
             'customer-field-values' => ['delete', 1],
+            'engagement-events' => ['delete', 0],
             'revenue-events' => ['kept', 1],
             'subscriptions' => ['kept', 0],
         ], $preview);
@@ -2114,6 +2116,13 @@ CHILD;
             'GET /ltv/revenue/receipts/{batch}' => [
                 fn () => $ltv->reconciliationReceipt($seed['batch']), 'LtvRevenueReviewData', 'object',
             ],
+            'GET /ltv/revenue/missing-references' => [fn () => $ltv->missingReferences([]), 'LtvMissingReferences', 'object'],
+            'GET /ltv/revenue/{id}/references' => [
+                fn () => $ltv->revenueReferences((int) self::$db->query(
+                    'SELECT MIN(event_id) FROM 202_revenue_events WHERE user_id = 1'
+                )->fetch_row()[0]),
+                'LtvRevenueReferences', 'object',
+            ],
             'GET /ltv/customers/{id}/engagement' => [fn () => $ltv->customerEngagement($id, []), 'LtvCustomerEngagement', 'object'],
             'GET /ltv/customers/{id}/next-offer' => [fn () => $ltv->customerNextOffer($id), 'LtvNextOffer', 'object'],
             'GET /ltv/abm' => [fn () => $ltv->abm([]), 'LtvAbmAccount', 'list'],
@@ -2214,7 +2223,7 @@ CHILD;
     {
         [$ltv, $id] = $this->seedCustomerReads();
         $db = self::$db;
-        foreach (['202_ppc_accounts', '202_landing_pages', '202_ltv_webhooks', '202_ltv_webhook_deliveries', '202_ltv_integrations'] as $table) {
+        foreach (['202_ppc_accounts', '202_landing_pages', '202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries', '202_ltv_integrations'] as $table) {
             $db->query('TRUNCATE TABLE ' . $table);
         }
         $db->query("INSERT INTO 202_ppc_accounts SET ppc_account_id=3, user_id=1, ppc_account_name='4455'");
@@ -2237,7 +2246,7 @@ CHILD;
         $ltv->createField(['field_key' => 'tier', 'field_type' => 'select', 'options' => ['10', '20']]);
         $db->query("INSERT INTO 202_ltv_webhooks SET webhook_id=5, user_id=1, webhook_url='https://hooks.example.com/ltv',
             webhook_secret='s', subscribed_events='', status='active', created_at=1, updated_at=1");
-        $db->query("INSERT INTO 202_ltv_webhook_deliveries SET webhook_id=5, user_id=1, event_name='revenue.recorded',
+        $db->query("INSERT INTO 202_outbox SET channel='webhook', message_id='msg_5', endpoint_id=5, user_id=1, event_name='revenue.recorded',
             payload='{}', status='failed', attempts=6, next_attempt_at=0, last_status_code=500, last_response_body='502',
             created_at=1, updated_at=1");
         $ltv->createIntegration(['provider' => 'stripe', 'name' => '123', 'config' => ['plan' => '7']]);
@@ -4194,14 +4203,105 @@ CHILD;
                 self::assertSame([], $lookup->invoke($recon, 'ORD-150', true));
                 self::assertSame([], $lookup->invoke($recon, 'ord-100', true), 'transaction IDs compare exactly');
                 self::assertCount(1, $lookup->invoke($recon, 'k-300', true), 'a delivery ID finds its event');
+                // k-150, not k-250: MariaDB also holds the gap before the row a key finds, k-200 to k-300 here.
                 self::assertTrue($other->query("INSERT INTO 202_revenue_events (user_id, customer_id, event_type,
                     amount, currency, occurred_at, source, transaction_id, idempotency_key, created_at)
-                    VALUES (1, 2, 'purchase', 5, 'USD', 1700000001, 'api', 'ORD-250', 'k-250', 1700000001)"));
+                    VALUES (1, 2, 'purchase', 5, 'USD', 1700000001, 'api', 'ORD-250', 'k-150', 1700000001)"));
             });
         } finally {
             $other->close();
         }
         self::assertSame(4, (int) self::$db->query('SELECT COUNT(*) FROM 202_revenue_events')->fetch_row()[0]);
+    }
+
+    /** Two sales at once deadlocked: each locked the gap it found no import in, and inserted into the other's. */
+    public function testLookingForAnImportThatIsNotThereLocksNothing(): void
+    {
+        $sale = "INSERT INTO 202_revenue_events (user_id, customer_id, event_type, amount, currency, occurred_at,
+            source, transaction_id, idempotency_key, created_at) VALUES (1, 1, 'purchase', 5, 'USD', 1700000001, ";
+        $other = mysqli_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        self::assertTrue($other->query('SET SESSION innodb_lock_wait_timeout = 1'));
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $tries = 0;
+        try {
+            $work = function () use ($customers, $other, $sale, &$tries): ?array {
+                $import = $customers->importedPayment(1, 'ORD-1');
+                if (++$tries > 1) {
+                    return $import;
+                }
+                self::assertNull($import);
+                self::assertTrue($other->query($sale . "'api', 'ORD-2', 'k-2', 1700000001)"), 'another sale is not held up');
+                self::assertTrue($other->query($sale . "'import', 'ORD-1', 'ORD-1', 1700000001)"));
+                $customers->retryIfImported(1, 'ORD-1');
+                self::fail('an import that arrived after the first look runs the transaction again');
+            };
+            $found = Connection::retryLockErrors(fn (): ?array => self::$conn->transaction($work), timeoutTries: 1);
+        } finally {
+            $other->close();
+        }
+        self::assertSame([2, 'ORD-1'], [$tries, $found['transaction_id'] ?? null]);
+    }
+
+    /** The key's collation pads: an import's id with a space after it is found by the key, and is not the import's. */
+    public function testAPaymentWhoseIdOnlyCollatesAsAnImportsIsRecorded(): void
+    {
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $customer = $customers->resolveOrCreateByAlias(1, 'custom', 'buyer', [], null, 1700000000);
+        $customers->insertRevenueEvent(1, $customer, ['event_type' => 'purchase', 'amount' => 5, 'currency' => 'USD',
+            'occurred_at' => 1700000000, 'source' => 'import', 'transaction_id' => 'ORD-1', 'idempotency_key' => 'ORD-1'], 1700000000);
+        $answer = (new \Api\V3\Controllers\LtvController(self::$db, 1))->recordRevenue([
+            'customer_id' => $customer, 'transaction_id' => 'ORD-1 ', 'amount' => 5, 'occurred_at' => 1700000000,
+        ]);
+        self::assertSame([201, false], [$answer['_status'], $answer['data']['duplicate']]);
+    }
+
+    /** Two sales of a customer first seen now: the one that lost the race for the customer was not recorded. */
+    public function testASaleThatLosesTheRaceForANewCustomerIsRecordedForTheWinners(): void
+    {
+        $this->insertClick(2000);
+        $this->whileAnotherProcessHoldsLock(
+            "INSERT INTO 202_customers SET customer_id = 900, user_id = 1, primary_ref = 'new-buyer', created_at = 1, updated_at = 1;"
+            . "INSERT INTO 202_customer_aliases SET user_id = 1, customer_id = 900, alias_type = 'custom', alias_value = 'new-buyer',"
+            . " alias_hash = UNHEX(SHA2('new-buyer', 256)), created_at = 1",
+            fn (): array => p202RecordConversion(self::$db, $this->log(2000), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+                '', true, '10.0', 'ORD-1', ['customer_ref' => 'new-buyer', 'customer_ref_type' => 'custom'], [])
+        );
+        self::assertSame(['900'], array_column(self::$db->query('SELECT customer_id FROM 202_conversion_logs')->fetch_all(MYSQLI_ASSOC), 'customer_id'));
+        self::assertSame([['900', '1']], self::$db->query('SELECT customer_id, order_count FROM 202_customers')->fetch_all());
+    }
+
+    /** A deadlock on the click's 202_clicks_spy row undid the sale, was logged, and the sale was answered as recorded. */
+    public function testASaleThatDeadlocksOnTheSpyRowIsRecorded(): void
+    {
+        $this->insertClick(2000);
+        $db = new class extends \mysqli {
+            public int $deadlocks = 0;
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                if (str_starts_with($query, 'UPDATE 202_clicks_spy SET click_filtered') && $this->deadlocks++ === 0) {
+                    parent::query('ROLLBACK'); // as the server does
+                    throw new \Prosper202\Database\Exceptions\QueryException('Deadlock found [errno 1213]');
+                }
+
+                return parent::prepare($query);
+            }
+        };
+        $db->real_connect((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''), (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        $db->query("SET SESSION sql_mode=''");
+        $answer = p202RecordConversion($db, $this->log(2000), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, '', true, '10.0', 'ORD-1', [], []);
+        $db->close();
+        self::assertSame([[(string) $answer['conv_id'], 'ORD-1']],
+            self::$db->query('SELECT conv_id, transaction_id FROM 202_conversion_logs')->fetch_all());
+        self::assertSame('1', $this->scalar('SELECT click_lead FROM 202_clicks WHERE click_id = 2000'));
     }
 
     public function testLedgerLooksUpAnExactUnicodeTransactionAtTheColumnLimit(): void

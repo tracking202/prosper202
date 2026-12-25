@@ -12,6 +12,10 @@
 
 declare(strict_types=1);
 
+use Prosper202\Integrations\AccountSecret;
+use Prosper202\Integrations\Connections;
+use Prosper202\Integrations\Registry;
+use Prosper202\Integrations\Secret;
 use Prosper202\PaymentNotification\JVZoo\JVZooKey;
 use Prosper202\PaymentNotification\JVZoo\JVZooRole;
 use Prosper202\PaymentNotification\PayKickstart\PayKickstartKeys;
@@ -19,8 +23,8 @@ use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Prosper202\Setup\SavedSecret;
 
 include_once(str_repeat("../", 1) . '202-config/connect.php');
-include_once(str_repeat("../", 1) . '202-config/clickserver_api_management.php');
 require_once __DIR__ . '/../202-config/functions-account-ui.php';
+require_once __DIR__ . '/../202-config/functions-integrations-ui.php';
 require_once __DIR__ . '/../202-config/Messaging/Analytics.class.php';
 
 AUTH::require_user();
@@ -57,13 +61,7 @@ function validateRequired($field_value, $error_key, $error_message, &$error)
  */
 function updateUserPreference($field_name, $value, $user_id, $db): void
 {
-	$escaped_value = $db->real_escape_string((string)$value);
-
-	$sql = "UPDATE `202_users_pref` SET `{$field_name}` = '{$escaped_value}'"
-        . " WHERE `user_id` = '" . (int) $user_id . "'";
-	if (_mysqli_query($db, $sql) === false) {
-		throw new RuntimeException('The ' . $field_name . ' setting could not be saved.');
-	}
+	AccountSecret::writeColumns(new \Prosper202\Database\Connection($db), (int)$user_id, [$field_name => (string)$value]);
 }
 
 /**
@@ -77,68 +75,41 @@ function sendSlackNotification($slack, $event_name, $username, $old_value, $new_
 }
 
 /**
- * Process API key update with validation and notification: 'saved', 'kept'
- * (the field was left empty and a value is saved), or null when refused.
+ * A key card's save: 'saved', 'kept' (the field was left empty and a value
+ * is saved), or null when refused, with why in $error under the secret's name.
+ *
+ * @param string|null $old the saved value; null for none, or for one that cannot be read
+ * @param callable(string): void $save writes the value, throwing when it cannot
  */
-function processApiKeyUpdate($config, &$error, &$change_flag, $user_row, $slack, $username, $db): ?string
+function processApiKeyUpdate(Secret $secret, ?string $old, callable $save, &$error, $slack, $username): ?string
 {
-	$post_key = $config['post_key'];
-	$field_name = $config['field_name'];
-	$error_key = $config['error_key'];
-	$error_message = $config['error_message'];
-	$slack_event = $config['slack_event'];
-	$user_id = $_SESSION['user_id'];
-	$posted = $_POST[$post_key] ?? null;
-	$old_value = (string)($user_row[$field_name] ?? '');
+	$posted = $_POST[$secret->name] ?? null;
 
 	// The saved value is never shown, so an empty field keeps it.
-	if (SavedSecret::keeps($posted) && SavedSecret::isSaved($old_value)) {
+	if (SavedSecret::keeps($posted) && SavedSecret::isSaved($old)) {
 		return 'kept';
 	}
-	if (!validateRequired(SavedSecret::keeps($posted) ? '' : $posted, $error_key, $error_message, $error)) {
+	if (!validateRequired(SavedSecret::keeps($posted) ? '' : $posted, $secret->name, ucfirst($secret->label) . ' can\'t be empty!', $error)) {
 		return null;
 	}
 
-	if (!$error) {
-		$new_value = (string)$posted;
-
-		// PUT /users/{id}/preferences asks the same rule of a Slack webhook.
-		if ($field_name === 'user_slack_incoming_webhook') {
-			try {
-				$new_value = Prosper202\Notifications\SlackWebhook::accepted($new_value);
-			} catch (InvalidArgumentException $refused) {
-				$error[$error_key] = $refused->getMessage();
-				return null;
-			}
+	try {
+		// The rule PUT /users/{id}/preferences asks too.
+		$new = $secret->parse((string)$posted);
+		if ($new !== (string)$old) {
+			$save($new);
 		}
-
-		if ($new_value !== $old_value) {
-			try {
-				updateUserPreference($field_name, $new_value, $user_id, $db);
-			} catch (RuntimeException $e) {
-				error_log('api-integrations.php: ' . $e->getMessage());
-				$error[$error_key] = 'This could not be saved just now; the old value is still in place. Try again.';
-				return null;
-			}
-
-			// Special handling for cb_key verification reset
-			if ($field_name === 'cb_key') {
-				try {
-					updateUserPreference('cb_verified', '0', $user_id, $db);
-				} catch (RuntimeException $e) {
-					error_log('api-integrations.php: ' . $e->getMessage());
-					$error[$error_key] = 'The key is saved, but it still shows as verified; save it again.';
-					return null;
-				}
-			}
-		}
-
-		$change_flag = true;
-		sendSlackNotification($slack, $slack_event, $username, $old_value, $new_value);
-		return 'saved';
+	} catch (InvalidArgumentException $refused) {
+		$error[$secret->name] = $refused->getMessage();
+		return null;
+	} catch (RuntimeException $e) {
+		error_log('api-integrations.php: ' . $e->getMessage());
+		$error[$secret->name] = 'This could not be saved just now; the old value is still in place. Try again.';
+		return null;
 	}
+	sendSlackNotification($slack, $secret->changedEvent(), $username, (string)$old, $new);
 
-	return null;
+	return 'saved';
 }
 
 /**
@@ -235,10 +206,7 @@ $cb_verified = $user_row['cb_verified'];
 // carries their version, and its save reads them again under the account's
 // settings lock and goes on only when they are what the page showed.
 $apiintShownColumns = [
-    'cb_key' => ['cb_key'],
-    'user_slack_incoming_webhook' => ['user_slack_incoming_webhook'],
-    'zaxaa_api_signature' => ['zaxaa_api_signature'],
-    'ipqs_api_key' => ['ipqs_api_key'],
+    // The key cards' forms are named for their secrets (AccountSecret::shown()).
     'jvzoo_key' => [JVZooKey::COLUMN],
     'jvzoo_roleless_role' => [JVZooRole::ROLELESS_COLUMN],
     'paykickstart' => [PayKickstartKeys::COLUMN],
@@ -252,18 +220,19 @@ $apiintShown = static function (string $form, array $row) use ($apiintShownColum
     return $values;
 };
 $apiintRowSql = $user_sql;
-$apiintRequireShown = static function (string $form, string $anchor) use ($db, $apiintRowSql, $apiintShown): array {
-    $readShown = static function () use ($db, $apiintRowSql, $apiintShown, $form): array {
-        $result = _mysqli_query($db, $apiintRowSql);
-        if ($result === false) {
-            throw new RuntimeException('the account row could not be read: ' . $db->error);
-        }
-        $row = $result->fetch_assoc();
-        if (!is_array($row)) {
-            throw new RuntimeException('the account row was not found');
-        }
-        return $apiintShown($form, $row);
-    };
+$apiintReadRow = static function () use ($db, $apiintRowSql): array {
+    $result = _mysqli_query($db, $apiintRowSql);
+    if ($result === false) {
+        throw new RuntimeException('the account row could not be read: ' . $db->error);
+    }
+    $row = $result->fetch_assoc();
+    if (!is_array($row)) {
+        throw new RuntimeException('the account row was not found');
+    }
+    return $row;
+};
+$apiintRequireShown = static function (string $form, string $anchor) use ($db, $apiintReadRow, $apiintShown): array {
+    $readShown = static fn (): array => $apiintShown($form, $apiintReadRow());
     $reloadTo = '202-account/api-integrations.php#' . $anchor;
 
     return p202_account_require_shown($db, (int) $_SESSION['user_id'], $form, $readShown, $reloadTo);
@@ -272,6 +241,13 @@ $apiintRequireShown = static function (string $form, string $anchor) use ($db, $
 $apiintShownShopify = static fn (): array => ['version' => (new \Prosper202\Security\IntegrationSecretStore(
     new \Prosper202\Database\Connection($db)
 ))->version((int) $_SESSION['user_id'], ShopifyWebhookSecret::NAME)];
+// The integrations whose card is one secret and one Save (Prosper202\Integrations\Card).
+$keyIntegrations = array_filter(Registry::all(), static fn (\Prosper202\Integrations\Manifest $m): bool => $m->card !== null);
+$apiintSecret = static fn (Secret $secret): AccountSecret => new AccountSecret(
+    new \Prosper202\Database\Connection($db),
+    (int) $_SESSION['user_id'],
+    $secret
+);
 // The postback authentication mode, from its own store.
 $apiintShownPostbackMode = static fn (): array => ['mode' => (new \Prosper202\Conversion\PostbackAuth\PostbackAuthStore(
     new \Prosper202\Database\Connection($db)
@@ -343,6 +319,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					: 'Your ' . $pbWhat . ' was replaced; the old one keeps working for ' . ($pbHours[$pbGrace] / 24)
 						. ' day(s) while you move to the new one.');
 			} elseif ($pbMode !== null) {
+				// Counted first: a count that fails after the save would say nothing was saved.
+				$pbSavedCount = count((new \Prosper202\Conversion\PostbackAuth\SavedPostbackStore(new \Prosper202\Database\Connection($db)))->all($pbUser));
 				// The mode and its credentials are saved together or not at all.
 				$pbSaved = $pbStore->setMode($pbUser, $pbMode, time());
 				p202_account_flash('ok', match ($pbMode) {
@@ -350,6 +328,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::TOKEN => 'Postbacks and pixels without your token or a signature are now refused.',
 					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::SIGNED => 'Only signed postbacks are accepted now: the token alone is refused, and so are the pixels on your pages, which a browser cannot sign.',
 				});
+				if ($pbSavedCount > 0) {
+					p202_account_flash('info', ($pbSavedCount === 1 ? 'Your saved postback was' : 'Your ' . $pbSavedCount . ' saved postbacks were')
+						. ' not changed. Setup › Postback / Pixel applies this to them.');
+				}
 			}
 			if ($pbSaved?->recoveryNotice() !== null) {
 				p202_account_flash('bad', (string) $pbSaved->recoveryNotice());
@@ -361,32 +343,46 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		p202_account_redirect('202-account/api-integrations.php#postback-auth');
 	}
 
-	// The four key cards: one secret each; a field left empty keeps the saved one.
-	$keyCards = [
-		'change_cb_key' => ['cb_key', 'cb_key',
-			'Clickbank Secret Key can\'t be empty!', 'ClickBank secret key', 'clickbank'],
-		'change_user_slack_incoming_webhook' => ['user_slack_incoming_webhook', 'user_slack_incoming_webhook',
-			'Slack Incoming Webhook URL can\'t be empty!', 'Slack incoming webhook URL', 'slack'],
-		'change_zaxaa_api_signature' => ['zaxaa_api_signature', 'zaxaa_api_signature_error',
-			'Zaxaa API signature can\'t be empty!', 'Zaxaa API signature', 'zaxaa'],
-		'change_ipqs_api_key' => ['ipqs_api_key', 'ipqs_api_key_error',
-			'The IPQualityScore API Key can\'t be empty!', 'IPQualityScore API key', 'ipqs'],
-	];
-	foreach ($keyCards as $flag => [$keyField, $keyError, $keyEmpty, $keyLabel, $keyAnchor]) {
-		if (($_POST[$flag] ?? null) != '1') {
+	// The key cards: one secret each; a field left empty keeps the saved one.
+	foreach ($keyIntegrations as $keyAnchor => $integration) {
+		$keySecret = $integration->secret;
+		if (($_POST['change_' . $keySecret->name] ?? null) != '1') {
 			continue;
 		}
-		$config = ['post_key' => $keyField, 'field_name' => $keyField, 'error_key' => $keyError,
-			'error_message' => $keyEmpty, 'slack_event' => $keyField . '_updated'];
+        $keyStored = $apiintSecret($keySecret);
         // The saved key as read under the settings lock, which the save compares with and keeps.
-        $keyRow = array_merge($user_row, $apiintRequireShown($keyField, $keyAnchor));
-        $keyOutcome = processApiKeyUpdate($config, $error, $keyChanged, $keyRow, $slack, $username, $db);
-		if ($keyOutcome !== null && $keyOutcome !== 'kept') {
+        $keyRow = $user_row;
+        p202_account_require_shown(
+            $db,
+            (int) $_SESSION['user_id'],
+            $keySecret->name,
+            static function () use ($apiintReadRow, $keyStored, &$keyRow): array {
+                $keyRow = $apiintReadRow();
+                return $keyStored->shown($keyRow);
+            },
+            '202-account/api-integrations.php#' . $keyAnchor
+        );
+		$keyOld = null;
+		try {
+			$keyOld = $keyStored->open($keyRow);
+		} catch (\Prosper202\Security\UnreadableSecret $keyUnopened) {
+			// Replaced like none; the reason goes to the log.
+			error_log('api-integrations.php: ' . $keyUnopened->getMessage());
+		}
+		$keyOutcome = processApiKeyUpdate(
+			$keySecret,
+			$keyOld,
+			static fn (string $new) => $keyStored->save($new, (int) $_SESSION['user_id'], 'page'),
+			$error,
+			$slack,
+			$username
+		);
+		if ($keyOutcome === 'saved') {
 			Analytics::event('integration_configured', ['via' => 'ui', 'integration' => $keyAnchor], 'analytics');
 		}
 		if ($keyOutcome !== null) {
-			p202_account_flash('ok', $keyOutcome === 'kept' ? 'Nothing changed: your saved ' . $keyLabel . ' is kept.'
-				: 'Your ' . $keyLabel . ' was saved.');
+			p202_account_flash('ok', $keyOutcome === 'kept' ? 'Nothing changed: your saved ' . $keySecret->label . ' is kept.'
+				: 'Your ' . $keySecret->label . ' was saved.');
 			p202_account_redirect('202-account/api-integrations.php#' . $keyAnchor);
 		}
 	}
@@ -424,7 +420,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			p202_account_redirect('202-account/api-integrations.php#jvzoo');
 		}
 		if ($jvzooKey !== null) {
-			sendSlackNotification($slack, 'jvzoo_secret_key_updated', $username, $jvzooOld, $jvzooKey);
+			sendSlackNotification($slack, Registry::get('jvzoo')->secret->changedEvent(), $username, $jvzooOld, $jvzooKey);
 			Analytics::event('integration_configured', ['via' => 'ui', 'integration' => 'jvzoo'], 'analytics');
 			p202_account_flash('ok', 'Your JVZoo secret key was saved.');
 			p202_account_redirect('202-account/api-integrations.php#jvzoo');
@@ -548,7 +544,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			p202_account_redirect('202-account/api-integrations.php#shopify');
 		}
 		if ($shopifySecret !== null) {
-			sendSlackNotification($slack, 'shopify_webhook_secret_updated', $username, $shopifyOld, $shopifySecret);
+			sendSlackNotification($slack, Registry::get('shopify')->secret->changedEvent(), $username, $shopifyOld, $shopifySecret);
 			p202_account_flash('ok', $shopifyRotated
 				? 'Your Shopify webhook secret was saved. The old one keeps verifying webhooks for '
 					. (ShopifyWebhookSecret::OVERLAP_SECONDS / 86400) . ' days, while your store moves to the new one.'
@@ -588,7 +584,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		if ($pkKeys !== null) {
 			$pkBefore = PayKickstartKeys::serialize($pkOld);
 			$pkAfter = PayKickstartKeys::serialize($pkKeys);
-			sendSlackNotification($slack, 'paykickstart_ipn_keys_updated', $username, $pkBefore, $pkAfter);
+			sendSlackNotification($slack, Registry::get('paykickstart')->secret->changedEvent(), $username, $pkBefore, $pkAfter);
 			if ($pkAction === 'add') {
 				Analytics::event('integration_configured', ['via' => 'ui', 'integration' => 'paykickstart'], 'analytics');
 			}
@@ -752,7 +748,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		$dniDeleted = _mysqli_query($db, "DELETE FROM 202_dni_networks WHERE id = '" . $mysql['deleteDniNetworkId'] . "' AND user_id = '" . $mysql['user_id'] . "'");
 		if ($dniDeleted === false) {
 			p202_account_flash('bad', 'The network could not be removed; try again.');
-		} elseif ($db->affected_rows > 0) {
+		} elseif (\Prosper202\Audit\AuditedMysqli::affectedRowsOf($db) > 0) {
 			// Only the network this user owned: the classic query retired
 			// the category of whatever id it was handed.
 			$sql = "UPDATE 202_aff_networks SET aff_network_deleted = '1', aff_network_time = '" . time() . "' WHERE dni_network_id = '" . $mysql['deleteDniNetworkId'] . "' AND user_id = '" . $mysql['user_id'] . "'";
@@ -846,7 +842,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 							if (!_mysqli_query($db, $sql)) {
 								throw new RuntimeException('the network: ' . $db->error);
 							}
-							$categorySql = "INSERT INTO 202_aff_networks SET dni_network_id = '" . (int) $db->insert_id . "', user_id = '" . $mysql['user_id'] . "', aff_network_name = '" . $mysql['dniNetworkName'] . " (DNI)" . "', aff_network_time = '" . time() . "'";
+							$categorySql = "INSERT INTO 202_aff_networks SET dni_network_id = '" . \Prosper202\Audit\AuditedMysqli::insertIdOf($db) . "', user_id = '" . $mysql['user_id'] . "', aff_network_name = '" . $mysql['dniNetworkName'] . " (DNI)" . "', aff_network_time = '" . time() . "'";
 							if (!_mysqli_query($db, $categorySql)) {
 								throw new RuntimeException('its category: ' . $db->error);
 							}
@@ -878,7 +874,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 							if (!_mysqli_query($db, $sql)) {
 								throw new RuntimeException('the network: ' . $db->error);
 							}
-							if ($db->affected_rows < 1) {
+							if (\Prosper202\Audit\AuditedMysqli::affectedRowsOf($db) < 1) {
 								$dniFound = false;
 								return;
 							}
@@ -937,6 +933,11 @@ $endpoint = static function (string $label, string $url) use ($e): string {
 };
 // On the base the tracking links use, the saved scheme included.
 $trackingBase = p202TrackingBaseForResponse();
+/** The URL an integration is given to notify, by the key GET /system/integrations lists it under, with Copy. */
+$notifyUrl = static function (string $id, ?string $key = null) use ($endpoint, $trackingBase): string {
+	$given = Registry::get($id)->inbound?->endpoint($key ?? $id);
+	return $given === null ? '' : $endpoint($given->label, $given->url($trackingBase));
+};
 
 $flashExtra = [];
 if ($dniEditMissing) {
@@ -949,38 +950,6 @@ if (isset($_GET['lpo']) && $_GET['lpo'] === 'disconnected') {
 	$flashExtra[] = ['kind' => 'ok', 'text' => 'Landing Page Optimizer disconnected.'];
 }
 
-/** The key-based integrations, which all work the same way: one secret, one Save. */
-$keyIntegrations = [
-	'ipqs' => [
-		'title' => 'IPQualityScore', 'icon' => 'ipqs.png', 'help' => '',
-		'desc' => p202_ipqs_card_desc(),
-		'extra' => '<a href="https://202.redirexit.com/tracking202/redirect/dl.php?t202id=12608&amp;t202kw=" target="_blank" rel="noopener">Get a free API key</a>',
-		'flag' => 'change_ipqs_api_key', 'field' => 'ipqs_api_key', 'label' => 'IPQS API key', 'error' => 'ipqs_api_key_error',
-		'endpoint' => null,
-	],
-	'clickbank' => [
-		'title' => 'ClickBank', 'icon' => 'clickbank.png', 'help' => 'clickbank',
-		'desc' => 'Update conversions from ClickBank’s Instant Notifications: put tid=[[subid]] on your HopLink.',
-		'extra' => '',
-		'flag' => 'change_cb_key', 'field' => 'cb_key', 'label' => 'ClickBank secret key', 'error' => 'cb_key',
-		'endpoint' => ['INS URL', $trackingBase . 'tracking202/static/cb202.php'],
-	],
-	'zaxaa' => [
-		'title' => 'Zaxaa', 'icon' => 'zaxaa.png', 'help' => 'zaxaa',
-		'desc' => 'Update conversions from Zaxaa Payment Notification (ZPN): put custom=[[subid]] on your Zaxaa order link and paste the ZPN URL into the product’s Notification Handler URL. Use the https:// form of the ZPN URL.',
-		'extra' => '',
-		'flag' => 'change_zaxaa_api_signature', 'field' => 'zaxaa_api_signature', 'label' => 'Zaxaa API signature', 'error' => 'zaxaa_api_signature_error',
-		'endpoint' => ['ZPN URL', $trackingBase . 'tracking202/static/zpn.php'],
-	],
-	'slack' => [
-		'title' => 'Slack', 'icon' => 'slack.png', 'help' => 'slack',
-		'desc' => 'Send Prosper202 notifications into a Slack channel through a Slack incoming webhook.',
-		'extra' => '',
-		'flag' => 'change_user_slack_incoming_webhook', 'field' => 'user_slack_incoming_webhook', 'label' => 'Slack incoming webhook URL', 'error' => 'user_slack_incoming_webhook',
-		'endpoint' => null,
-	],
-];
-$cb_crypto_ok = function_exists('openssl_decrypt');
 
 // The account's postback token, minted on first view as every place that
 // hands out a postback URL mints it.
@@ -999,6 +968,13 @@ try {
 } catch (Throwable $pbReadyError) {
 	error_log('api-integrations.php: postback readiness could not be read: ' . $pbReadyError->getMessage());
 }
+// The saved postbacks, which keep their own setting when this one changes.
+$pbSavedPostbacks = null;
+try {
+	$pbSavedPostbacks = (new \Prosper202\Conversion\PostbackAuth\SavedPostbackStore(new \Prosper202\Database\Connection($db)))->all((int) $_SESSION['user_id']);
+} catch (Throwable $pbSavedError) {
+	error_log('api-integrations.php: the saved postbacks could not be read: ' . $pbSavedError->getMessage());
+}
 $ipqsSaved = SavedSecret::isSaved($user_row['ipqs_api_key'] ?? null);
 // What the payment cards say of notifications that recorded nothing lately.
 require_once dirname(__DIR__) . '/202-config/functions-payment-notices.php';
@@ -1006,6 +982,8 @@ $accountCurrency = strtoupper(trim((string) ($user_row['user_account_currency'] 
 $paymentCards = p202_payment_card_state($db, (int) $_SESSION['user_id']);
 $currencyNotice = static fn (string $source, string $provider): string => p202_currency_mismatch_notice($paymentCards['held'], $source, $provider, $accountCurrency, $base, $self . '#' . $source, p202_account_token_field(), $userObj->hasPermission('access_to_setup_section'));
 $ipqsNote = p202_ipqs_card_note($db, (int) $_SESSION['user_id'], $ipqsSaved);
+
+$apiintConnections = (new Connections($db, (int) $_SESSION['user_id'], static fn (string $p): bool => (bool) $userObj->hasPermission($p)))->list();
 
 template_top('API Integrations');
 ?>
@@ -1021,6 +999,9 @@ template_top('API Integrations');
 <?php echo p202_account_render_flashes($flashExtra); ?>
 
 <div class="row g-4">
+	<div class="col-12">
+		<?php echo p202_connections_panel($apiintConnections, $base); ?>
+	</div>
 	<div class="col-12">
 		<section class="p202-panel" id="postback-auth">
 			<div class="p202-panel__head">
@@ -1161,6 +1142,13 @@ template_top('API Integrations');
 							<?php } ?>
 						</fieldset>
 						<button class="btn btn-secondary mt-2" type="submit">Save</button>
+						<p class="form-text mb-0" id="postback-auth-saved"><?php echo $pbSavedPostbacks === null
+							? 'Your saved postbacks could not be read just now. Each has a setting of its own, which this does not change.'
+							: ($pbSavedPostbacks === []
+								? 'A postback saved for one network in <a href="' . $e($base . 'tracking202/setup/get_postback.php#saved-postbacks') . '">Setup › Postback / Pixel</a> starts with this setting.'
+								: 'This is for the URLs that name no saved postback, and what a new one starts with. Your '
+									. (count($pbSavedPostbacks) === 1 ? 'saved postback keeps its' : count($pbSavedPostbacks) . ' saved postbacks keep their')
+									. ' own setting: <a href="' . $e($base . 'tracking202/setup/get_postback.php#saved-postbacks') . '">apply this one to all of them</a>.'); ?></p>
 					</form>
 					<?php foreach ([
 						'token' => ['Token', 'p202_token, in every postback URL and pixel', (string) $pbAuth->token, $pbAuth->tokenCreatedAt, $pbAuth->previousTokenValidUntil($pbNow), 'Copy the URLs that carry it from <a href="' . $e($base . 'tracking202/setup/get_postback.php') . '">Setup › Postback / Pixel</a>.'],
@@ -1339,7 +1327,7 @@ template_top('API Integrations');
 	[$lpo_problem_kind, $lpo_problem] = $lpo_connected
 		? \Prosper202\Lpo\PairingWebhook::notice($lpo_webhook)
 		: ['', ''];
-	$lpo_revive = ($lpo_webhook['state'] ?? null) === \Prosper202\Lpo\PairingWebhook::DEAD;
+	$lpo_revive = in_array($lpo_webhook['state'] ?? null, [\Prosper202\Lpo\PairingWebhook::DEAD, \Prosper202\Lpo\PairingWebhook::OFF], true);
 	?>
 	<div class="col-12 col-lg-6">
 		<section class="p202-panel h-100" id="lpo">
@@ -1375,6 +1363,7 @@ template_top('API Integrations');
 					<?php } else { ?>
 						<p class="mb-3">The snippet for your landing pages could not be built from this install's pairing. Copy it from <a href="<?php echo $e($lpo_saas_base); ?>/api/customers/sites" target="_blank" rel="noopener">Sites</a> in the optimizer, or disconnect and connect again.</p>
 					<?php } ?>
+					<p class="mb-3">The snippet keeps a visitor id in your visitors' browsers: <a href="<?php echo $e($base . '202-account/docs.php?doc=privacy-policy#maxx-the-landing-page-optimizer'); ?>">what to say in your privacy policy</a>.</p>
 					<p class="mb-3"><span class="text-secondary">Site key:</span>
 						<span data-saved-secret><?php echo $e(SavedSecret::hint($lpo_site_key)); ?></span></p>
 					<div class="p202-toolbar">
@@ -1447,67 +1436,89 @@ template_top('API Integrations');
 	</div>
 
 	<?php foreach ($keyIntegrations as $anchor => $integration) {
+		$card = $integration->card;
+		if ($card === null) {
+			continue;
+		}
+		$secret = $integration->secret;
+		$unavailable = $card->unavailable();
 		// Only whether a secret is saved, and how a long one ends, reaches the page.
-		$saved = SavedSecret::isSaved($user_row[$integration['field']] ?? null);
-		$savedHint = SavedSecret::hint($user_row[$integration['field']] ?? null);
-		$hasError = isset($error[$integration['error']]);
-		$fieldErrors = $hasError ? [$integration['field'] => (string)$error[$integration['error']]] : [];
-		$isClickbank = $anchor === 'clickbank';
+		$keyStored = $apiintSecret($secret);
+		$savedSecret = null;
+		$keyUnreadable = false;
+		try {
+			$savedSecret = $keyStored->open($user_row);
+		} catch (\Throwable $keyUnopened) {
+			// Stored and not opened, or the store not read: never shown as none.
+			error_log(p202UncaughtLogLine('API integrations: the ' . $secret->label . ' could not be read', $keyUnopened));
+			$keyUnreadable = true;
+		}
+		$saved = SavedSecret::isSaved($savedSecret);
+		$savedHint = $keyUnreadable ? 'Could not be read' : SavedSecret::hint($savedSecret);
+		$keyShown = null;
+		try {
+			$keyShown = $keyStored->shown($user_row);
+		} catch (\Throwable $keyUnread) {
+			error_log(p202UncaughtLogLine('API integrations: the ' . $secret->label . ' could not be read', $keyUnread));
+		}
+		$hasError = isset($error[$secret->name]);
+		$fieldErrors = $hasError ? [$secret->name => (string)$error[$secret->name]] : [];
 		?>
 		<div class="col-12 col-lg-6">
 			<section class="p202-panel h-100" id="<?php echo $e($anchor); ?>">
 				<div class="p202-panel__head">
-					<img src="<?php echo $e($base . '202-img/icons/integrations/' . $integration['icon']); ?>" width="22" height="22" alt="" class="rounded-1">
-					<h2 class="p202-panel__title"><?php echo $e($integration['title']); ?></h2>
-					<?php echo $integration['help'] !== '' ? $helpLink($integration['help']) : ''; ?>
-					<?php if ($isClickbank && !$cb_crypto_ok) { ?>
+					<?php if ($card->icon !== null) { ?>
+						<img src="<?php echo $e($base . '202-img/icons/integrations/' . $card->icon); ?>" width="22" height="22" alt="" class="rounded-1">
+					<?php } ?>
+					<h2 class="p202-panel__title"><?php echo $e($integration->name); ?></h2>
+					<?php echo $helpLink($card->help); ?>
+					<?php if ($unavailable !== null) { ?>
 						<span class="p202-pill p202-pill--warn">Unavailable</span>
+					<?php } elseif ($keyUnreadable || ($saved && !$secret->usable($savedSecret))) { ?>
+						<span class="p202-pill p202-pill--warn">Secret unreadable</span>
 					<?php } elseif (!$saved) { ?>
 						<span class="p202-pill">Not connected</span>
-					<?php } elseif ($isClickbank) { ?>
+					<?php } elseif ($anchor === 'clickbank') { ?>
 						<span data-cb-status><?php echo apiint_cb_pill((bool)$cb_verified); ?></span>
 					<?php } else { ?>
 						<span class="p202-pill p202-pill--good">Connected</span>
 					<?php } ?>
 				</div>
 				<div class="p202-panel__body">
-					<p class="text-secondary"><?php echo $e($integration['desc']); ?><?php echo $integration['extra'] !== '' ? ' ' . $integration['extra'] . '.' : ''; ?></p><?php echo $anchor === 'ipqs' ? $ipqsNote : ''; ?>
-					<?php echo $anchor === 'zaxaa' ? $currencyNotice('zaxaa', 'Zaxaa') : ''; ?>
-					<?php if ($isClickbank && !$cb_crypto_ok) { ?>
-						<?php echo p202_flash('bad', 'The OpenSSL PHP extension, which decrypts ClickBank’s notifications, is required for this integration. Install it, or ask your hosting provider for assistance.'); ?>
+					<p class="text-secondary"><?php echo $e($card->description); ?><?php if ($card->link !== null) { ?> <a href="<?php echo $e($card->link[1]); ?>" target="_blank" rel="noopener"><?php echo $e($card->link[0]); ?></a>.<?php } ?></p><?php echo $anchor === 'ipqs' ? $ipqsNote : ''; ?>
+					<?php echo $integration->inbound?->holdsOtherCurrencies ? $currencyNotice($anchor, $integration->name) : ''; ?>
+					<?php if ($unavailable !== null) { ?>
+						<?php echo p202_flash('bad', $unavailable); ?>
 					<?php } else { ?>
-						<?php if ($integration['endpoint'] !== null) {
-							echo $endpoint($integration['endpoint'][0], $integration['endpoint'][1]);
+						<?php foreach ($integration->inbound->endpoints ?? [] as $given) {
+							echo $endpoint($given->label, $given->url($trackingBase));
 						} ?>
-						<p class="mb-3"><span class="text-secondary"><?php echo $e($integration['label']); ?>:</span>
+						<p class="mb-3"><span class="text-secondary"><?php echo $e($secret->label); ?>:</span>
 							<span data-saved-secret><?php echo $e($savedHint); ?></span></p>
+						<?php if ($keyShown !== null) { ?>
 						<details class="p202-disclosure"<?php echo $hasError ? ' open' : ''; ?>>
-							<summary><?php echo $saved ? 'Update' : 'Connect'; ?> <span class="p202-disclosure__hint"><?php echo $e($saved ? $integration['label'] : 'paste your ' . $integration['label']); ?></span></summary>
+							<summary><?php echo $saved ? 'Update' : 'Connect'; ?> <span class="p202-disclosure__hint"><?php echo $e($saved ? $secret->label : 'paste your ' . $secret->label); ?></span></summary>
 							<div class="p202-disclosure__body">
 								<form method="post" action="<?php echo $e($self . '#' . $anchor); ?>">
-									<input type="hidden" name="<?php echo $e($integration['flag']); ?>" value="1">
+									<input type="hidden" name="<?php echo $e('change_' . $secret->name); ?>" value="1">
 									<?php echo p202_account_token_field(); ?>
-                                    <?php
-                                    echo p202_account_shown_field(
-                                        $integration['field'],
-                                        $apiintShown($integration['field'], $user_row)
-                                    );
-                                    ?>
-									<label class="form-label" for="<?php echo $e($integration['field']); ?>"><?php echo $e(($saved ? 'New ' : '') . $integration['label']); ?></label>
+									<?php echo p202_account_shown_field($secret->name, $keyShown); ?>
+									<label class="form-label" for="<?php echo $e($secret->name); ?>"><?php echo $e(($saved ? 'New ' : '') . $secret->label); ?></label>
 									<div class="input-group">
 										<?php // Never filled in, so no secret reaches the page. ?>
-										<input type="text" class="form-control<?php echo p202_account_invalid($fieldErrors, $integration['field']); ?>" id="<?php echo $e($integration['field']); ?>" name="<?php echo $e($integration['field']); ?>"<?php echo $saved ? ' placeholder="Leave empty to keep the saved one"' : ' required'; ?> autocomplete="off" spellcheck="false" value="">
+										<input type="text" class="form-control<?php echo p202_account_invalid($fieldErrors, $secret->name); ?>" id="<?php echo $e($secret->name); ?>" name="<?php echo $e($secret->name); ?>"<?php echo $saved ? ' placeholder="Leave empty to keep the saved one"' : ' required'; ?> autocomplete="off" spellcheck="false" value="">
 										<button class="btn btn-secondary" type="submit">Save</button>
 									</div>
-									<?php echo p202_account_field_error($fieldErrors, $integration['field']); ?>
+									<?php echo p202_account_field_error($fieldErrors, $secret->name); ?>
 								</form>
-								<?php if ($isClickbank && $saved) { ?>
+								<?php if ($anchor === 'clickbank' && $saved) { ?>
 									<div class="p202-toolbar mt-2">
 										<button type="button" class="btn btn-link btn-sm p-0" data-cb-check="<?php echo $e($self . '?cb_status=1'); ?>">Check verification again</button>
 									</div>
 								<?php } ?>
 							</div>
 						</details>
+						<?php } ?>
 					<?php } ?>
 				</div>
 			</section>
@@ -1557,7 +1568,39 @@ template_top('API Integrations');
 					<li>In JVZoo, under Affiliates › Approved Products, open the product’s Integrations and
 						paste this URL into Affiliate IPN.</li>
 				</ol>
-				<?php echo $endpoint('Affiliate IPN URL', JVZooRole::AFFILIATE->url($trackingBase)); ?>
+				<?php echo $notifyUrl('jvzoo'); ?>
+				<details class="p202-disclosure mb-3" data-jvzoo-s2s>
+					<summary>Use JVZoo’s server-to-server postback instead
+						<span class="p202-disclosure__hint">one URL for every product you promote</span></summary>
+					<div class="p202-disclosure__body">
+						<p><strong>Use this or the Affiliate IPN URL for a product, not both.</strong> JVZoo’s help pages do not
+							say that the two give a sale the same transaction id. If they do not, the sale is
+							recorded twice.</p>
+						<ol class="ps-3">
+							<li>Keep <code class="text-nowrap">?tid=[[subid]]</code> on your affiliate link, as in step 1 above.</li>
+							<li>In JVZoo, open My Account › Account Details › Affiliate Settings › Manage S2S Postbacks and
+								choose Add New Postback.</li>
+							<li>Set Type to Purchase. Initiated fires when a visitor only opens the checkout, and each
+								would be recorded here as a sale.</li>
+							<li>Paste this URL, choose All Products (or the ones that do not use the Affiliate IPN URL),
+								leave “Exclude refunded transactions” off so refunds are taken back, and set it to
+								Active.</li>
+						</ol>
+						<?php if ($pbAuth === null) { ?>
+						<p class="text-danger">Your postback token could not be read just now, so this URL cannot be shown. Reload the page.</p>
+						<?php } else {
+							echo $endpoint('Affiliate postback URL', \Prosper202\Setup\PostbackCode::jvzooAffiliate($trackingBase . 'tracking202/static/', (string) $pbAuth->token));
+							if ($pbAuth->mode === \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::SIGNED) { ?>
+						<p class="text-danger" data-jvzoo-s2s-refused>Your account accepts only signed postbacks, so this URL is refused as it is:
+							JVZoo documents no way to sign one. Use the Affiliate IPN URL, or choose “Token or signature” under
+							<a href="#postback-auth">Postback authentication</a>.</p>
+						<?php }
+						} ?>
+						<p class="mb-0">JVZoo documents no signature for these postbacks: the token in the URL is what shows
+							they are yours, so keep the URL private. JVZIPN is signed with your secret key. JVZoo sends no refund
+							postback for CPA campaigns.</p>
+					</div>
+				</details>
 				<p class="mb-1"><strong>Selling your own product on JVZoo</strong></p>
 				<ol class="ps-3">
 					<li>Make the campaign’s offer URL your product’s JVZoo buy link with
@@ -1567,7 +1610,7 @@ template_top('API Integrations');
 					<li>In JVZoo, edit the product and, under Advanced Settings, choose JVZIPN v1 and paste this URL as
 						its JVZIPN URL. (Not the v2 URL: v2 does not sign the amount or the click.)</li>
 				</ol>
-				<?php echo $endpoint('Vendor JVZIPN URL', JVZooRole::VENDOR->url($trackingBase)); ?>
+				<?php echo $notifyUrl('jvzoo', 'jvzoo_vendor'); ?>
 				<p>Both are verified with your JVZIPN secret key, which JVZoo shows under My Account ›
 					Account Details › Seller Settings; store it below. A notification it does not verify is
 					refused. For a subscription, set the campaign’s “When a click converts more than once”
@@ -1678,7 +1721,7 @@ template_top('API Integrations');
 					<li>Store the IPN secret key of each PayKickstart campaign here (every campaign has its own, in
 						its settings). An IPN that no stored key verifies is refused.</li>
 				</ol>
-				<?php echo $endpoint('IPN URL', $trackingBase . 'tracking202/static/paykickstart.php'); ?>
+				<?php echo $notifyUrl('paykickstart'); ?>
 				<?php if ($pkStored) { ?>
 					<ul class="p202-list mb-3">
 						<?php foreach ($pkStored as $pkPlace => $pkKey) { ?>
@@ -1838,7 +1881,7 @@ template_top('API Integrations');
 					<li>Store the secret Shopify shows there (“Your webhooks will be signed with …”) below. A
 						webhook it does not verify is refused, and nothing is recorded until a secret is stored.</li>
 				</ol>
-				<?php echo $endpoint('Webhook URL', $trackingBase . 'tracking202/static/shopify.php'); ?>
+				<?php echo $notifyUrl('shopify'); ?>
 				<details class="p202-disclosure mb-3">
 					<summary>Theme snippet <span class="p202-disclosure__hint">for step 1</span></summary>
 					<div class="p202-disclosure__body">

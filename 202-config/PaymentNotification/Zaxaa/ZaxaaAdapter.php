@@ -203,6 +203,20 @@ final class ZaxaaAdapter implements ProviderAdapter, SignsThePaymentNotTheClick
         ];
     }
 
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest
+    {
+        [$seller, $receipt, $amount] = ['P202TEST', 'P202TEST' . $now, '1.00'];
+
+        return new InboundRequest('POST', 'application/x-www-form-urlencoded', [
+            'trans_type' => 'SALE',
+            'seller_id' => $seller,
+            'trans_receipt' => $receipt,
+            'trans_amount' => $amount,
+            'products' => [['custom' => (string) $clickId]],
+            'hash_key' => ZaxaaSignature::sign($seller, $receipt, $amount, $secret),
+        ]);
+    }
+
     /**
      * The one click every product's custom names, or null when none names one.
      *

@@ -11,9 +11,10 @@ use Prosper202\Identity\RequestSignals;
 /**
  * The same-IP fallback: when a pixel's request names no click (no subid, no
  * cookie), the pixel's account's latest click from the visitor's address in
- * the last 30 days, stored as MatchMethod::SAME_IP. A guess: behind iCloud
- * Private Relay or a carrier's NAT many visitors share one address, and the
- * latest of them takes the sale.
+ * the last 30 days, of the campaign the pixel names when it names one,
+ * stored as MatchMethod::SAME_IP. A guess: behind iCloud Private Relay or a
+ * carrier's NAT many visitors share one address, and the latest of them
+ * takes the sale.
  *
  * Three things decide whether a pixel guesses (p202SameIpFallbackClick()):
  * - whose pixel it is: the account of the campaign it names (pixelAccount(),

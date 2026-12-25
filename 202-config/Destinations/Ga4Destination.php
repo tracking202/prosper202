@@ -14,6 +14,11 @@ use Prosper202\Conversion\Ledger\Amount;
  * event it drops, so a test fire goes to /debug/mp/collect, which says what
  * is wrong and records nothing.
  *
+ * Google Analytics takes no unhashed personal data, and a link can carry
+ * some in any click field: a mapped value that looks like an email address
+ * or a phone number (PersonalValue) is left out, and the log names the
+ * parameter and why, never the value.
+ *
  * A refund recorded against a sale already sent goes as a refund event
  * under the sale's transaction id (sendCorrection()); the sale itself is
  * sent at its full value.
@@ -157,7 +162,8 @@ final class Ga4Destination implements CorrectingDestination
         } catch (DestinationInputException $e) {
             return new SendResult(false, false, null, $e->getMessage());
         }
-        $summary = self::summary($body);
+        $leftOut = self::leftOut($settings, $facts);
+        $summary = self::summary($body, $leftOut);
         if (!$test) {
             $purchase = $body['events'][0]['params'];
             $summary['ga4_purchase'] = [
@@ -173,7 +179,7 @@ final class Ga4Destination implements CorrectingDestination
             return new SendResult(false, false, null, 'not sent: the conversion is more than 72 hours old, which GA4 no longer takes', $summary);
         }
 
-        return $this->post($settings, $secret, $body, $test, $facts->beforeTransport, $summary);
+        return $this->post($settings, $secret, $body, $test, $facts->beforeTransport, $summary, $now);
     }
 
     public function correctionStyle(): string
@@ -206,7 +212,7 @@ final class Ga4Destination implements CorrectingDestination
         $refund = $body['events'][0]['params'];
         $summary['ga4_refund'] = ['units' => self::eventValueUnits($correction->refund, $correction->currency), 'currency' => $refund['currency']];
 
-        return $this->post($settings, (string) ($credentials['api_secret'] ?? ''), $body, false, $correction->beforeTransport, $summary, refund: true);
+        return $this->post($settings, (string) ($credentials['api_secret'] ?? ''), $body, false, $correction->beforeTransport, $summary, $now, refund: true);
     }
 
     /**
@@ -227,7 +233,7 @@ final class Ga4Destination implements CorrectingDestination
         if ($correction->refundTime <= $now && $now - $correction->refundTime < self::MAX_AGE_SECONDS - 3600) {
             $body['timestamp_micros'] = $correction->refundTime * 1_000_000;
         }
-        $consent = self::consent($settings);
+        $consent = $correction->consentSignals($settings);
         if ($consent !== []) {
             $body['consent'] = $consent;
         }
@@ -246,7 +252,7 @@ final class Ga4Destination implements CorrectingDestination
      * @param array<string, mixed> $body
      * @param array<string, mixed> $summary
      */
-    private function post(array $settings, string $secret, array $body, bool $test, ?\Closure $beforeTransport, array $summary, bool $refund = false): SendResult
+    private function post(array $settings, string $secret, array $body, bool $test, ?\Closure $beforeTransport, array $summary, int $now, bool $refund = false): SendResult
     {
         $json = json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
         $url = 'https://' . self::HOST . ($test ? '/debug/mp/collect' : '/mp/collect')
@@ -286,17 +292,17 @@ final class Ga4Destination implements CorrectingDestination
         if ($status < 200 || $status >= 300) {
             $snippet = trim(mb_substr((string) preg_replace('/\s+/', ' ', $sent['body']), 0, 200));
 
-            return new SendResult(
+            return (new SendResult(
                 false,
                 !$refund && ($status >= 500 || $status === 408 || $status === 429),
                 $status,
                 $redact('GA4 answered ' . $status . ($snippet !== '' ? ': ' . $snippet : '')),
                 $summary,
                 handedOff: $handedOff,
-            );
+            ))->askedToWait($sent['retry_after'], $now);
         }
         if (!$test) {
-            return new SendResult(true, false, $status, '', $summary, handedOff: $handedOff);
+            return new SendResult(true, false, $status, self::leftOutText($summary['left_out'] ?? []), $summary, handedOff: $handedOff);
         }
         $messages = self::validationMessages($sent['body']);
         if ($messages === null) {
@@ -328,10 +334,10 @@ final class Ga4Destination implements CorrectingDestination
             'value' => self::eventValue($facts->value, $facts->currency),
             'transaction_id' => $facts->transactionId,
         ];
-        $fields = ['keyword' => $facts->click['t202kw'] ?? '', 'campaign_id' => (string) $facts->campaignId, 'click_id' => (string) $facts->clickId] + $facts->click;
-        foreach ((array) ($settings['params'] ?? []) as $name => $field) {
-            $value = trim((string) ($fields[$field] ?? ''));
-            if ($value !== '') {
+        $leftOut = self::leftOut($settings, $facts);
+        foreach (self::mapped($settings, $facts) as $name => $value) {
+            $value = trim($value);
+            if ($value !== '' && !isset($leftOut[$name])) {
                 // GA4 keeps 100 characters of a parameter value.
                 $params[$name] = mb_substr($value, 0, 100);
             }
@@ -342,7 +348,7 @@ final class Ga4Destination implements CorrectingDestination
             $body['user_id'] = 'p202c.' . $facts->customerId;
         }
         $body['timestamp_micros'] = ($testTime ?? $facts->convTime) * 1_000_000;
-        $consent = self::consent($settings);
+        $consent = $facts->consentSignals($settings);
         if ($consent !== []) {
             $body['consent'] = $consent;
         }
@@ -356,12 +362,53 @@ final class Ga4Destination implements CorrectingDestination
     }
 
     /**
-     * What the log keeps of a body: everything but the identifiers' values.
+     * Each mapped parameter's value as the click holds it, uncut and untrimmed.
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, string>
+     */
+    private static function mapped(array $settings, ConversionFacts $facts): array
+    {
+        $fields = ['keyword' => $facts->click['t202kw'] ?? '', 'campaign_id' => (string) $facts->campaignId, 'click_id' => (string) $facts->clickId] + $facts->click;
+        $out = [];
+        foreach ((array) ($settings['params'] ?? []) as $name => $field) {
+            $out[$name] = (string) ($fields[$field] ?? '');
+        }
+
+        return $out;
+    }
+
+    /**
+     * The mapped parameters not sent because their value looks personal.
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, string> parameter name => PersonalValue::EMAIL or PHONE
+     */
+    public static function leftOut(array $settings, ConversionFacts $facts): array
+    {
+        return array_filter(array_map(PersonalValue::kind(...), self::mapped($settings, $facts)), 'is_string');
+    }
+
+    /** @param array<string, string> $leftOut */
+    private static function leftOutText(array $leftOut): string
+    {
+        $parts = [];
+        foreach ($leftOut as $name => $kind) {
+            $parts[] = $name . ' (it looks like ' . PersonalValue::LABELS[$kind] . ')';
+        }
+
+        return $parts === [] ? '' : 'sent without ' . implode(', ', $parts);
+    }
+
+    /**
+     * What the log keeps of a body: everything but the identifiers' values,
+     * and which mapped parameters were left out of it and why.
      *
      * @param array<string, mixed> $body
+     * @param array<string, string> $leftOut leftOut()'s answer
      * @return array<string, mixed>
      */
-    public static function summary(array $body): array
+    public static function summary(array $body, array $leftOut = []): array
     {
         $event = $body['events'][0] ?? [];
         // A mapped parameter carries whatever the link put in the field: its name is kept, not its value.
@@ -377,7 +424,7 @@ final class Ga4Destination implements CorrectingDestination
             'user_id' => isset($body['user_id']),
             'user_data' => array_keys($body['user_data'] ?? []),
             'consent' => $body['consent'] ?? null,
-        ];
+        ] + ($leftOut === [] ? [] : ['left_out' => $leftOut]);
     }
 
     /** Convert once at the currency's precision and keep the journal in ledger units. */
@@ -412,25 +459,13 @@ final class Ga4Destination implements CorrectingDestination
         if ($clientId === '') {
             throw new DestinationInputException('settings.client_id_source', 'not sent: the click has no GA client id in ' . $source);
         }
-
-        return $clientId;
-    }
-
-    /**
-     * @param array<string, mixed> $settings
-     * @return array<string, string>
-     */
-    private static function consent(array $settings): array
-    {
-        $consent = [];
-        foreach (['ad_user_data', 'ad_personalization'] as $signal) {
-            $stated = $settings['consent'][$signal] ?? null;
-            if (is_string($stated)) {
-                $consent[$signal] = strtoupper($stated);
-            }
+        $personal = $source === 'click' || !$real ? null : PersonalValue::kind((string) $click[$source]);
+        if ($personal !== null) {
+            throw new DestinationInputException('settings.client_id_source', 'not sent: ' . $source . ', which should hold the GA client id, looks like '
+                . PersonalValue::LABELS[$personal] . ', and Google Analytics takes none');
         }
 
-        return $consent;
+        return $clientId;
     }
 
     /** @return list<string>|null the debug endpoint's messages, null when its answer is not its JSON */

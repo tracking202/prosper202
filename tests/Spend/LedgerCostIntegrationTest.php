@@ -276,6 +276,22 @@ final class LedgerCostIntegrationTest extends TestCase
      * (LedgerCost::stage()); a connection that may not create one joins
      * derived tables instead, and every report answers the same.
      */
+    /** A report is read at one moment, in a transaction that still lets the ledger's figures be staged. */
+    public function testAReportStagesTheLedgerInItsOwnTransaction(): void
+    {
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00')]);
+        $db = mysqli_connect((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        (new ReportsController($db, self::USER))->summary(self::window(self::$hour, self::$hour + 7199));
+        try {
+            $made = $db->query('SELECT COUNT(*) FROM p202_ledger_sets');
+        } catch (\mysqli_sql_exception) {
+            $made = false;
+        }
+        self::assertNotFalse($made, 'the report joined derived tables: it could not make its temporary ones');
+        $db->close();
+    }
+
     public function testAConnectionWithoutTemporaryTablesAnswersTheSame(): void
     {
         self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00'), self::ledgerRow('ad_B', self::$hour + 3600, '1.10'),
@@ -307,6 +323,232 @@ final class LedgerCostIntegrationTest extends TestCase
             self::assertSame($staged->meta(self::ZONE), $fallback->meta(self::ZONE));
             self::assertSame($expected, self::reports(new ReportsController($limited, self::USER), $window));
         });
+    }
+
+    /**
+     * The app names no character set for its connections, so a bound ad id
+     * is in the server's default: on latin1 or utf8mb3, as on utf8mb4, every
+     * report reads the ledger and answers the same, on both paths.
+     */
+    public function testEveryReportAnswersTheSameWhateverTheConnectionsCharacterSet(): void
+    {
+        self::write(self::USER, [
+            self::ledgerRow('ad_A', self::$hour, '3.00'),
+            self::ledgerRow('ad_Z', self::$hour, '2.25'),
+        ]);
+        $window = self::window(self::$hour, self::$hour + 7199);
+        $before = (string) self::$db->query('SELECT @@character_set_connection')->fetch_row()[0];
+        try {
+            self::q('SET NAMES utf8mb4');
+            $expected = self::reports(new ReportsController(self::$db, self::USER), $window);
+            // Ad A's 3.00, then the five clicks the ledger has no spend for.
+            $summary = json_decode($expected['summary'], true);
+            self::assertEqualsWithDelta(3.0 + 0.5 + 0.2 + 0.3 + 0.4 + 0.6, $summary['data']['total_cost'], 1e-9);
+            foreach (['latin1', 'utf8mb3'] as $charset) {
+                self::q("SET NAMES $charset");
+                $reports = new ReportsController(self::$db, self::USER);
+                self::assertSame($expected, self::reports($reports, $window), $charset);
+            }
+        } finally {
+            self::q("SET NAMES $before");
+        }
+        self::withoutTemporaryTables(function (\mysqli $limited) use ($expected, $window): void {
+            foreach (['latin1', 'utf8mb3'] as $charset) {
+                self::assertTrue($limited->query("SET NAMES $charset"));
+                $reports = new ReportsController($limited, self::USER);
+                self::assertSame($expected, self::reports($reports, $window), "$charset, derived tables");
+            }
+        });
+    }
+
+    /**
+     * A ledger object is good for as long as it is held: what is rolled back
+     * around it takes none of the rows its join names, however the
+     * transaction ended.
+     *
+     * @testWith ["the snapshot it was made in"]
+     *           ["a caller's transaction"]
+     *           ["a savepoint of one"]
+     *           ["a commit the server refused"]
+     *           ["a transaction this class did not begin"]
+     */
+    public function testARollbackLeavesALedgerObjectTheRowsItNames(string $rolledBack): void
+    {
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00')]);
+        $db = new class ((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)) extends \mysqli {
+            public bool $refuseCommit = false;
+
+            public function commit(int $flags = 0, ?string $name = null): bool
+            {
+                return !$this->refuseCommit && parent::commit($flags, $name);
+            }
+        };
+        $conn = new Connection($db);
+        $ledger = null;
+        $make = static function () use ($conn, &$ledger): void {
+            $ledger = LedgerCost::forReport($conn, self::USER, self::$hour, self::$hour + 7199, 'USD');
+        };
+        $makeAndFail = static function () use ($make): never {
+            $make();
+            throw new \DomainException('the report failed');
+        };
+        try {
+            match ($rolledBack) {
+                'the snapshot it was made in' => $conn->atOneMoment($makeAndFail),
+                'a caller\'s transaction' => $conn->transaction($makeAndFail),
+                'a savepoint of one' => $conn->transaction(static fn () => $conn->withSavepoint($makeAndFail)),
+                'a commit the server refused' => (static function () use ($db, $conn, $make): void {
+                    $db->refuseCommit = true;
+                    $conn->atOneMoment($make);
+                })(),
+                'a transaction this class did not begin' => (static function () use ($db, $makeAndFail): void {
+                    $db->begin_transaction();
+                    try {
+                        $makeAndFail();
+                    } finally {
+                        $db->rollback();
+                    }
+                })(),
+            };
+            self::fail('nothing was rolled back');
+        } catch (\DomainException | \Prosper202\Database\Exceptions\QueryException $e) {
+            self::assertStringContainsString($rolledBack === 'a commit the server refused' ? 'Unable to commit' : 'the report failed', $e->getMessage());
+        }
+        self::assertInstanceOf(LedgerCost::class, $ledger);
+        self::assertStringContainsString('p202_ledger_sets', $ledger->join);
+        $cost = static function () use ($conn, &$ledger): float {
+            $stmt = $conn->prepareRead('SELECT SUM(' . $ledger->costSql() . ") AS cost FROM 202_dataengine de $ledger->join WHERE de.user_id = ?"
+                . ' AND de.click_time >= ? AND de.click_time <= ?');
+            $conn->bind($stmt, $ledger->types . 'iii', [...$ledger->binds, self::USER, self::$hour, self::$hour + 7199]);
+
+            return (float) $conn->fetchOne($stmt)['cost'];
+        };
+        // Ad A's 3.00, then ad B 0.5, no ad 0.2, ambiguous 0.3, campaign_id 0.4, another account's source 0.6.
+        self::assertEqualsWithDelta(5.0, $cost(), 1e-9);
+        // And they go with the object.
+        unset($cost);
+        $ledger = null;
+        self::assertSame('0', (string) $db->query('SELECT COUNT(*) FROM p202_ledger_sets')->fetch_row()[0]);
+        $db->close();
+    }
+
+    /**
+     * A server may make a table in another engine than the one asked for and
+     * only warn. Rows a rollback removes are not used: the report joins
+     * derived tables, and the log says so once for the connection.
+     */
+    public function testTablesOfAnotherEngineAreNotUsed(): void
+    {
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00')]);
+        $db = new class ((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)) extends \mysqli {
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                return parent::prepare(str_replace('ENGINE=MyISAM', 'ENGINE=InnoDB', $query));
+            }
+        };
+        $log = (string) tempnam(sys_get_temp_dir(), 'p202lc');
+        $was = ini_set('error_log', $log);
+        try {
+            for ($i = 0; $i < 2; $i++) {
+                $ledger = LedgerCost::forReport(new Connection($db), self::USER, self::$hour, self::$hour + 7199, 'USD');
+                self::assertNotNull($ledger);
+                self::assertStringNotContainsString('p202_ledger_', $ledger->join);
+            }
+            self::assertSame(1, substr_count((string) file_get_contents($log), 'an engine whose rows a rollback removes'));
+        } finally {
+            ini_set('error_log', (string) $was);
+            unlink($log);
+            $db->close();
+        }
+    }
+
+    /**
+     * A report read inside a caller's transaction that has written: its
+     * figures are right and the transaction ends as the caller ends it,
+     * whether the server takes the staged rows or refuses one (a full disk;
+     * MySQL's 1785 for a MyISAM table, with GTIDs on). A server that refuses
+     * the tables themselves there passes the first two over derived tables.
+     *
+     * @testWith ["", true]
+     *           ["", false]
+     *           ["sets", true]
+     *           ["ads", true]
+     *           ["hours", true]
+     *           ["hours", false]
+     */
+    public function testARefusedStagingWriteFailsNeitherTheReportNorTheCallersTransaction(string $refused, bool $commit): void
+    {
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00')]);
+        $db = new class ((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)) extends \mysqli {
+            public string $refused = '';
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                // A last row the server refuses as it runs the statement (1242), the rows before it written.
+                $two = '(SELECT 1 UNION SELECT 2)';
+                $row = ['sets' => "(1, 1, 1, $two)", 'ads' => "(1, 'x', $two)", 'hours' => "(1, 1, 1, 1, 1, $two)"];
+
+                return parent::prepare($query . ($this->refused !== '' && str_starts_with($query, "INSERT INTO p202_ledger_$this->refused ")
+                    ? ', ' . $row[$this->refused] : ''));
+            }
+        };
+        $conn = new Connection($db);
+        $report = static fn (): ?LedgerCost => LedgerCost::forReport($conn, self::USER, self::$hour, self::$hour + 7199, 'USD');
+        $cost = static function (LedgerCost $ledger) use ($conn): float {
+            $stmt = $conn->prepareRead('SELECT SUM(' . $ledger->costSql() . ") AS cost FROM 202_dataengine de $ledger->join WHERE de.user_id = ?"
+                . ' AND de.click_time >= ? AND de.click_time <= ?');
+            $conn->bind($stmt, $ledger->types . 'iii', [...$ledger->binds, self::USER, self::$hour, self::$hour + 7199]);
+
+            return (float) $conn->fetchOne($stmt)['cost'];
+        };
+        self::q('DROP TABLE IF EXISTS p202_lc_caller');
+        self::q('CREATE TABLE p202_lc_caller (a INT NOT NULL) ENGINE=InnoDB');
+        $log = (string) tempnam(sys_get_temp_dir(), 'p202lc');
+        $was = ini_set('error_log', $log);
+        try {
+            // The tables are made here, outside a transaction.
+            $before = $report();
+            self::assertNotNull($before);
+            self::assertStringContainsString('p202_ledger_sets', $before->join);
+            $db->refused = $refused;
+            $ended = false;
+            try {
+                $conn->transaction(static function () use ($db, $report, $cost, $before, $refused, $commit): void {
+                    self::assertTrue($db->query('INSERT INTO p202_lc_caller VALUES (1)'));
+                    foreach ([1, 2] as $_) {
+                        $ledger = $report();
+                        self::assertNotNull($ledger);
+                        if ($refused !== '') {
+                            self::assertStringNotContainsString('p202_ledger_', $ledger->join);
+                        }
+                        self::assertEqualsWithDelta(5.0, $cost($ledger), 1e-9);
+                        self::assertSame($before->meta(self::ZONE), $ledger->meta(self::ZONE));
+                        unset($ledger);
+                    }
+                    self::assertTrue($db->query('INSERT INTO p202_lc_caller VALUES (2)'));
+                    if (!$commit) {
+                        throw new \DomainException('the caller rolls back');
+                    }
+                });
+                $ended = $commit;
+            } catch (\DomainException $e) {
+                $ended = !$commit;
+            }
+            self::assertTrue($ended);
+            self::assertFalse($conn->inTransaction());
+            self::assertSame($commit ? '2' : '0', (string) self::$db->query('SELECT COUNT(*) FROM p202_lc_caller')->fetch_row()[0]);
+            // The report made before it still has its rows.
+            self::assertEqualsWithDelta(5.0, $cost($before), 1e-9);
+            if ($refused !== '') {
+                self::assertSame(1, substr_count((string) file_get_contents($log), 'Spend ledger temporary tables unavailable'));
+            }
+        } finally {
+            ini_set('error_log', (string) $was);
+            unlink($log);
+            self::q('DROP TABLE p202_lc_caller');
+            unset($before);
+            $db->close();
+        }
     }
 
     /** Runs $fn on a connection of a user that may not create temporary tables. */
@@ -379,6 +621,45 @@ final class LedgerCostIntegrationTest extends TestCase
         self::withoutTemporaryTables(function (\mysqli $limited) use ($expected, $window): void {
             self::assertSame($expected, self::reports(new ReportsController($limited, self::USER), $window));
         });
+    }
+
+    /**
+     * An ad id is the ad whatever its case, as documentation/api/29-spend-ledger.md
+     * says: the clicks carrying `AD_a` take ad_A's spend, in the reports on both
+     * paths, in the ledger's own list and in the unallocated days, and so do
+     * the hours the ledger holds under a second spelling.
+     */
+    public function testAnAdIdInAnotherCaseIsTheSameAd(): void
+    {
+        $window = self::window(self::$hour, self::$hour + 7199);
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00'), self::ledgerRow('ad_Z', self::$hour, '2.25')]);
+        $same = self::reports(new ReportsController(self::$db, self::USER), $window);
+        // Ad A's 3.00 over its two clicks, then the CPCs of the rest; ad Z is carried by none.
+        $cpc = 0.5 + 0.2 + 0.3 + 0.4 + 0.6;
+        self::assertEqualsWithDelta(3.0 + $cpc, json_decode($same['summary'], true)['data']['total_cost'], 1e-9);
+
+        self::q("UPDATE 202_custom_variables SET variable = 'AD_a' WHERE custom_variable_id = 630101");
+        self::assertSame($same, self::reports(new ReportsController(self::$db, self::USER), $window));
+        self::withoutTemporaryTables(function (\mysqli $limited) use ($same, $window): void {
+            self::assertSame($same, self::reports(new ReportsController($limited, self::USER), $window));
+        });
+        $rows = (new SpendLedger(new Connection(self::$db)))->read(self::USER, null, null, 'day', self::ZONE, 'openai_ads', 50)['rows'];
+        self::assertSame(['ad_A' => 2, 'ad_Z' => 0], array_column($rows, 'matched_clicks', 'ad_ref'));
+        self::assertSame(['ad_A' => 0.0, 'ad_Z' => 2.25], array_column($rows, 'unallocated_spend', 'ad_ref'));
+        $days = LedgerCost::unallocatedByDay(new Connection(self::$db), self::USER, self::$hour, self::$hour + 7199, 'USD', self::ZONE);
+        self::assertEqualsWithDelta(2.25, array_sum($days), 1e-9);
+
+        self::write(self::USER, [self::ledgerRow('AD_A', self::$hour, '1.00')]);
+        $both = json_decode(self::reports(new ReportsController(self::$db, self::USER), $window)['summary'], true)['data']['total_cost'];
+        self::assertEqualsWithDelta(4.0 + $cpc, $both, 1e-9);
+        self::withoutTemporaryTables(function (\mysqli $limited) use ($cpc, $window): void {
+            $cost = json_decode(self::reports(new ReportsController($limited, self::USER), $window)['summary'], true)['data']['total_cost'];
+            self::assertEqualsWithDelta(4.0 + $cpc, $cost, 1e-9);
+        });
+        $rows = (new SpendLedger(new Connection(self::$db)))->read(self::USER, null, null, 'day', self::ZONE, 'openai_ads', 50)['rows'];
+        self::assertEquals(['ad_A' => 2, 'AD_A' => 2, 'ad_Z' => 0], array_column($rows, 'matched_clicks', 'ad_ref'));
+        $days = LedgerCost::unallocatedByDay(new Connection(self::$db), self::USER, self::$hour, self::$hour + 7199, 'USD', self::ZONE);
+        self::assertEqualsWithDelta(2.25, array_sum($days), 1e-9);
     }
 
     /**

@@ -95,6 +95,9 @@ if (!function_exists('_upgrade_query_run')) {
             $error = '';
 
             try {
+                if ($conn instanceof \mysqli) {
+                    \Prosper202\Edge\ConfigChanges::beforeQuery($conn, $sql);
+                }
                 $result = $conn->query($sql);
                 if ($result !== false) {
                     return $result;
@@ -179,6 +182,71 @@ if (!function_exists('_upgrade_query')) {
                     <small>The database stayed locked after several retries, which usually means the server is busy right now. Please re-run the upgrade in a few minutes — it resumes where it left off. <a href='" . get_absolute_url() . "202-login.php'>Back to login</a></small>");
             }
         );
+    }
+}
+
+if (!function_exists('_upgrade_edge_partitions')) {
+    /**
+     * The tables partitioned by click_id get the partitions a new install
+     * gives the edge's click ids (PartitionStrategy::splitAtEdge()), cut
+     * from their last one. A table that is not partitioned, or has them, is
+     * left as it is.
+     *
+     * The split copies the rows of the last partition, and no click can be
+     * written to the table while it does: 22 s for 3 million rows of
+     * 202_clicks_advance, 18 s for 202_clicks_record, 0.05 s for an empty
+     * one (MariaDB 10.11, a loaded 4-core machine). That partition is empty until the
+     * install has given out 50 million ids; one estimated to hold more than
+     * $mostRows is left for the operator to split when
+     * clicks can wait, with the statement in the log: only an install that
+     * sets up an edge gains from it, and its edge clicks are stored in the
+     * last partition until then.
+     *
+     * @return bool false when a table could not be read or split
+     */
+    function _upgrade_edge_partitions(int $mostRows = 1000000): bool
+    {
+        $ok = true;
+        foreach (\Prosper202\Database\Schema\PartitionStrategy::getRangePartitionTables() as $config) {
+            if ($config['column'] !== 'click_id') {
+                continue;
+            }
+            $table = $config['table'];
+            // How it is partitioned is compared here: MySQL 8 refuses to compare PARTITION_METHOD with a
+            // string on a server set to utf8_unicode_ci (errno 1267).
+            $read = _upgrade_query('SELECT PARTITION_NAME AS name, PARTITION_DESCRIPTION AS below, TABLE_ROWS AS held,'
+                . ' PARTITION_METHOD AS method, PARTITION_EXPRESSION AS cut_by'
+                . ' FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'' . $table . '\''
+                . ' ORDER BY PARTITION_ORDINAL_POSITION');
+            if (!$read instanceof \mysqli_result) {
+                _upgrade_note('could not read the partitions of ' . $table . '; the 1.9.82 upgrade will retry.');
+                $ok = false;
+                continue;
+            }
+            $partitions = array_filter(
+                $read->fetch_all(MYSQLI_ASSOC),
+                static fn (array $row): bool => $row['method'] === 'RANGE' && trim((string) $row['cut_by'], '`') === 'click_id'
+            );
+            $last = array_pop($partitions);
+            $below = $partitions === [] ? '0' : (string) $partitions[count($partitions) - 1]['below'];
+            // The boundary before the last is past the edge's first id once the table is split.
+            if ($last === null || $last['below'] !== 'MAXVALUE' || \Prosper202\Click\ClickId::isEdge((int) $below)) {
+                continue;
+            }
+            $split = \Prosper202\Database\Schema\PartitionStrategy::splitAtEdge($table, (string) $last['name']);
+            if ((int) $last['held'] > $mostRows) {
+                error_log('Prosper202 upgrade: ' . $table . ' keeps one partition for the click ids past '
+                    . $below . ', about ' . (int) $last['held'] . ' rows. Splitting it copies them and holds clicks back'
+                    . ' meanwhile, so it was not done. If you set up an edge, run this when clicks can wait: ' . $split);
+                continue;
+            }
+            if (_upgrade_query($split) === false) {
+                _upgrade_note('could not give ' . $table . ' its partitions for edge clicks; the 1.9.82 upgrade will retry.');
+                $ok = false;
+            }
+        }
+
+        return $ok;
     }
 }
 
@@ -383,6 +451,32 @@ if (!function_exists('_upgrade_shopify_secret_into_store')) {
     }
 }
 
+if (!function_exists('_upgrade_drop_revcontent_credentials')) {
+    /**
+     * 1.9.82 drops the RevContent id and secret from 202_users_pref: the
+     * push that used them is gone, and nothing reads or writes them. False
+     * leaves the version, so the next run drops what is left.
+     */
+    function _upgrade_drop_revcontent_credentials(): bool
+    {
+        $columns = _upgrade_conversion_ledger_probe('SHOW COLUMNS FROM `202_users_pref`', 'Field', 'Null');
+        if ($columns === null) {
+            _upgrade_note('could not read whether 202_users_pref still holds the RevContent credentials; they are dropped on the next run.');
+            return false;
+        }
+        $left = array_intersect(['revcontent_user_id', 'revcontent_user_secret'], array_keys($columns));
+        if ($left === []) {
+            return true;
+        }
+        if (_upgrade_query('ALTER TABLE `202_users_pref` DROP COLUMN `' . implode('`, DROP COLUMN `', $left) . '`') === false) {
+            _upgrade_note('the unused RevContent credentials could not be dropped from 202_users_pref; the next run drops them.');
+            return false;
+        }
+
+        return true;
+    }
+}
+
 if (!function_exists('_upgrade_purlink_carryover')) {
     /**
      * Paid 1.9.56's pending PurLink click-outs, carried into the PurLink
@@ -521,24 +615,43 @@ if (!function_exists('_upgrade_publisher_grants')) {
      * after it is granted by making a link for it in Get Links or giving the
      * user the Publisher role. A
      * switched-off user is granted too, as reactivating them credited again.
-     * Made as UserTables declares it; a table that already holds grants is
-     * left alone, so a re-run of the rung grants nothing taken back since.
+     * Filled under another name first, so a run that stops partway leaves no
+     * empty table that a later one would take for finished. A table that
+     * already holds grants is left alone, and on a database already stamped
+     * 1.9.81 (PrereleaseRepair) so is an empty one: its grants were taken back.
      */
     function _upgrade_publisher_grants(): bool
     {
-        if (_upgrade_query(\Prosper202\Database\Tables\UserTables::publisherGrants()->createStatement) === false) {
+        $exists = _upgrade_query("SHOW TABLES LIKE '202\\_publisher\\_grants'");
+        $stored = _upgrade_query('SELECT version FROM 202_version');
+        if (!$exists instanceof \mysqli_result || !$stored instanceof \mysqli_result) {
+            _upgrade_note('could not read whether 202_publisher_grants exists; the publisher grants step will retry.');
+            return false;
+        }
+        $made = $exists->num_rows > 0;
+        $exists->free();
+        $climbing = ($stored->fetch_row()[0] ?? null) === '1.9.80';
+        $stored->free();
+        if ($made && !$climbing) {
+            return true;
+        }
+        if ($made) {
+            $held = _upgrade_query('SELECT 1 FROM `202_publisher_grants` LIMIT 1');
+            if (!$held instanceof \mysqli_result) {
+                _upgrade_note('could not read 202_publisher_grants; the publisher grants step will retry.');
+                return false;
+            }
+            $seeded = $held->num_rows > 0;
+            $held->free();
+            if ($seeded) {
+                return true;
+            }
+        }
+        $create = \Prosper202\Database\Tables\UserTables::publisherGrants()->createStatement;
+        if (_upgrade_query('DROP TABLE IF EXISTS `202_publisher_grants_new`') === false
+            || _upgrade_query(str_replace('`202_publisher_grants`', '`202_publisher_grants_new`', $create)) === false) {
             _upgrade_note('could not make 202_publisher_grants; the publisher grants step will retry.');
             return false;
-        }
-        $held = _upgrade_query('SELECT 1 FROM `202_publisher_grants` LIMIT 1');
-        if (!$held instanceof \mysqli_result) {
-            _upgrade_note('could not read 202_publisher_grants; the publisher grants step will retry.');
-            return false;
-        }
-        $seeded = $held->num_rows > 0;
-        $held->free();
-        if ($seeded) {
-            return true;
         }
         $granting = "SELECT 1 FROM `202_user_role` ur"
             . " INNER JOIN `202_role_permission` rp ON rp.`role_id` = ur.`role_id`"
@@ -547,7 +660,7 @@ if (!function_exists('_upgrade_publisher_grants')) {
             . \Prosper202\Click\PublisherCredit::GRANT_PERMISSION . "'";
         $publisher = 'SELECT 1 FROM `202_user_role` pr WHERE pr.`user_id` = p.`user_id` AND pr.`role_id` = '
             . \Prosper202\Click\PublisherCredit::PUBLISHER_ROLE_ID;
-        $seed = 'INSERT INTO `202_publisher_grants` (`user_id`, `publisher_user_id`, `granted_at`)'
+        $seed = 'INSERT INTO `202_publisher_grants_new` (`user_id`, `publisher_user_id`, `granted_at`)'
             . ' SELECT o.`user_id`, p.`user_id`, ' . time()
             . ' FROM `202_users` o INNER JOIN `202_users` p'
             . ' ON CAST(p.`install_hash` AS BINARY) = CAST(o.`install_hash` AS BINARY)'
@@ -558,6 +671,52 @@ if (!function_exists('_upgrade_publisher_grants')) {
         if (_upgrade_query($seed) === false) {
             _upgrade_note('failed to grant the publishers each account could credit before 1.9.81;'
                 . ' the step will retry.');
+            return false;
+        }
+        $placed = $made
+            ? _upgrade_query('INSERT INTO `202_publisher_grants` (`user_id`, `publisher_user_id`, `granted_at`)'
+                . ' SELECT `user_id`, `publisher_user_id`, `granted_at` FROM `202_publisher_grants_new`')
+            : _upgrade_query('RENAME TABLE `202_publisher_grants_new` TO `202_publisher_grants`');
+        if ($placed === false) {
+            _upgrade_note('could not put 202_publisher_grants in place; the publisher grants step will retry.');
+            return false;
+        }
+        if ($made && _upgrade_query('DROP TABLE `202_publisher_grants_new`') === false) {
+            _upgrade_note('the publisher grants are in; their working table 202_publisher_grants_new could not be'
+                . ' dropped and can be deleted by hand.');
+        }
+
+        return true;
+    }
+}
+
+if (!function_exists('_upgrade_retire_hide_login')) {
+    /**
+     * Personal Settings' "Hide Ads On Login Screen" (hide_login) hid nothing:
+     * the sign-in page has no signed-in user. Its rows show every ad, as
+     * show_all says; the install's setting replaces it.
+     */
+    function _upgrade_retire_hide_login(): bool
+    {
+        $rewritten = _upgrade_query("UPDATE `202_users_pref` SET `user_pref_ad_settings` = 'show_all'"
+            . " WHERE `user_pref_ad_settings` = 'hide_login'") !== false;
+        if (!$rewritten) {
+            _upgrade_note('could not rewrite the retired hide_login ad choice; the 1.9.81 upgrade will retry.');
+        }
+
+        return $rewritten;
+    }
+}
+
+if (!function_exists('_upgrade_record_step')) {
+    /** Record that this build's step finished here (PrereleaseRepair); unrecorded, the next run takes it again. */
+    function _upgrade_record_step(): bool
+    {
+        try {
+            \Prosper202\Database\PrereleaseRepair::record(DB::getInstance()->getConnection());
+        } catch (\RuntimeException $e) {
+            _upgrade_note('the finished upgrade could not be recorded, so the next run takes its last step again.', ' ' . $e->getMessage());
+
             return false;
         }
 
@@ -1106,61 +1265,58 @@ if (!function_exists('_upgrade_fill_click_ad_ids')) {
      * the last 30 days, which is as far back as a postback is matched by one
      * (ClickByAdClickId::LOOKBACK).
      *
-     * The clicks are found by their visit times, in id order: each pass
-     * starts at the lowest id visited in the window above the last pass,
-     * so an old click visited again costs one pass, not a walk of every
-     * click after it. Statements of AdClickIdIndex::BACKFILL_BATCH click ids
-     * each hold the rows they read for a moment, and the click path keeps
-     * writing between them; clicks recorded once the table exists write
-     * their own rows. A click whose transaction began before the table did
-     * wrote none, and may have committed after its ids were read, so the
-     * ids from the last batch below the highest click at the start are read
-     * again at the end. INSERT IGNORE: a re-run writes nothing twice. False
-     * on any failure.
+     * The clicks are found by their visit times. No key serves those alone,
+     * so the table is read once, for the runs of AdClickIdIndex::
+     * BACKFILL_BATCH click ids that hold a click visited in the window, and
+     * one statement fills each run: the work grows with the clicks, and an
+     * old click visited again costs one statement, not a walk of every click
+     * after it. Each statement holds the rows it reads for a moment, and the
+     * click path keeps writing between them; clicks recorded once the table
+     * exists write their own rows. A click whose transaction began before
+     * the table did wrote none, and may have committed after its ids were
+     * read, so the ids from the last batch below the highest click at the
+     * start are read again at the end. INSERT IGNORE: a re-run writes
+     * nothing twice. False on any failure.
      */
     function _upgrade_fill_click_ad_ids(): bool
     {
-        $scalar = static function (string $sql): string|false|null {
+        $column = static function (string $sql): ?array {
             $result = _upgrade_query($sql);
             if (!($result instanceof \mysqli_result)) {
-                return false;
+                return null;
             }
-            $row = $result->fetch_row();
+            $values = array_column($result->fetch_all(MYSQLI_NUM), 0);
             $result->free();
 
-            return is_array($row) && $row[0] !== null ? (string) $row[0] : null;
+            return $values;
         };
         $since = time() - \Prosper202\Click\ClickByAdClickId::LOOKBACK;
         $batch = \Prosper202\Click\AdClickIdIndex::BACKFILL_BATCH;
-        $walk = static function (int $next) use ($scalar, $since, $batch): bool {
-            for ($pass = 0; $pass < 1000000; $pass++) {
-                $first = $scalar('SELECT MIN(click_id) FROM `202_clicks` WHERE click_time >= ' . $since
-                    . ' AND click_id >= ' . $next);
-                if ($first === false) {
+        $fill = static function (int $from) use ($column, $since, $batch): bool {
+            $runs = $column('SELECT DISTINCT click_id DIV ' . $batch . ' AS run FROM `202_clicks`'
+                . ' WHERE click_time >= ' . $since . ' AND click_id >= ' . $from . ' ORDER BY run');
+            if ($runs === null) {
+                return false;
+            }
+            foreach ($runs as $run) {
+                $first = (int) $run * $batch;
+                $sql = \Prosper202\Click\AdClickIdIndex::backfillSql($first, $first + $batch - 1, $since);
+                if (_upgrade_query($sql) === false) {
                     return false;
                 }
-                if ($first === null) {
-                    return true;
-                }
-                $to = (int) $first + $batch - 1;
-                $fill = \Prosper202\Click\AdClickIdIndex::backfillSql((int) $first, $to, $since);
-                if (_upgrade_query($fill) === false) {
-                    return false;
-                }
-                $next = $to + 1;
             }
 
-            return false;
+            return true;
         };
-        $top = $scalar('SELECT MAX(click_id) FROM `202_clicks`');
-        if ($top === false) {
+        $top = $column('SELECT MAX(click_id) FROM `202_clicks`');
+        if ($top === null) {
             return false;
         }
-        if ($top === null) {
+        if (!isset($top[0])) {
             return true; // no click at all
         }
 
-        return $walk(0) && $walk(max(0, (int) $top - $batch + 1));
+        return $fill(0) && $fill(max(0, (int) $top[0] - $batch + 1));
     }
 }
 
@@ -1217,6 +1373,25 @@ if (!function_exists('_upgrade_withhold_unconsented_analytics')) {
         }
 
         return true;
+    }
+}
+
+if (!function_exists('_upgrade_repeat_visit_backfill_mark')) {
+    /** RepeatVisitBackfill's marker; none on an install with no filter reason recorded. */
+    function _upgrade_repeat_visit_backfill_mark(): bool
+    {
+        $newest = _upgrade_query(\Prosper202\Click\RepeatVisitBackfill::NEWEST_REASON_SQL);
+        $row = $newest instanceof \mysqli_result ? $newest->fetch_assoc() : null;
+        if (!is_array($row) || !array_key_exists('newest', $row)) {
+            return false;
+        }
+        $id = $row['newest'];
+        if ($id === null) {
+            return true;
+        }
+
+        return preg_match('/\A[1-9]\d*\z/', (string) $id) === 1
+            && _upgrade_query(\Prosper202\Click\RepeatVisitBackfill::markSql((int) $id)) !== false;
     }
 }
 
@@ -1516,6 +1691,47 @@ if (!function_exists('_upgrade_consent_banner')) {
                     . ' (202_users_pref.user_pref_consent_banner); the next run retries.');
                 return false;
             }
+        }
+
+        return true;
+    }
+}
+
+if (!function_exists('_upgrade_privacy_switches')) {
+    /**
+     * The privacy setting's purpose switches (Prosper202\Http\PrivacySwitches),
+     * each given what the single setting read as. Only an empty switch is
+     * filled, so a re-run keeps a choice made since.
+     */
+    function _upgrade_privacy_switches(): bool
+    {
+        $columns = _upgrade_conversion_ledger_probe('SHOW COLUMNS FROM `202_users_pref`', 'Field', 'Default');
+        if ($columns === null) {
+            _upgrade_note('could not read the columns of 202_users_pref; the privacy switches will be added on the next run.');
+            return false;
+        }
+        $add = [];
+        $after = 'user_pref_privacy';
+        foreach (\Prosper202\Http\PrivacyPurpose::columns() as $column) {
+            if (!array_key_exists($column, $columns)) {
+                $add[] = "ADD COLUMN `$column` varchar(8) DEFAULT NULL AFTER `$after`";
+            }
+            $after = $column;
+        }
+        if ($add !== [] && _upgrade_query('ALTER TABLE `202_users_pref` ' . implode(', ', $add)) === false) {
+            _upgrade_note('failed to add the privacy switches to 202_users_pref; they will be added on the next run.');
+            return false;
+        }
+        $single = \Prosper202\Http\PrivacySwitches::singleSettingSql();
+        if (_upgrade_query("UPDATE `202_users_pref` SET
+                `user_pref_privacy_masking` = CASE WHEN `user_pref_privacy_masking` IS NULL THEN $single ELSE `user_pref_privacy_masking` END,
+                `user_pref_privacy_cookies` = CASE WHEN `user_pref_privacy_cookies` IS NULL THEN $single ELSE `user_pref_privacy_cookies` END,
+                `user_pref_privacy_consent` = CASE WHEN `user_pref_privacy_consent` IS NULL THEN $single ELSE `user_pref_privacy_consent` END
+            WHERE `user_pref_privacy_masking` IS NULL OR `user_pref_privacy_cookies` IS NULL
+                OR `user_pref_privacy_consent` IS NULL") === false) {
+            _upgrade_note('could not copy the privacy setting into its three switches; the next run retries.'
+                . ' Until then each switch follows the single setting.');
+            return false;
         }
 
         return true;
@@ -1846,6 +2062,19 @@ if (!function_exists('_upgrade_measurement_tables')) {
             }
         }
 
+        // The repeat visits recorded before 1.9.82 (Prosper202\Click\RepeatVisitBackfill), the same way.
+        if ($ok) {
+            foreach ($definitions as $definition) {
+                if ($definition->tableName === \Prosper202\Database\Schema\TableRegistry::REPEAT_VISIT_BACKFILL) {
+                    if (!_upgrade_repeat_visit_backfill_mark()) {
+                        $ok = false;
+                        _upgrade_note('failed to mark the repeat visits recorded before 1.9.82 for their backfill');
+                    }
+                    break;
+                }
+            }
+        }
+
         // The clicks re-clicked before 1.9.79 (Prosper202\Click\ReClickBackfill),
         // the same way: the marker here, the walk from the cron.
         if ($ok) {
@@ -1961,6 +2190,9 @@ class UPGRADE
      */
     public static bool $lastRunBusy = false;
 
+    /** Where the last ladder ended. A step taken again leaves the stored version alone, so that cannot say. */
+    private static string $climbedTo = '';
+
     /** The first failures name the cause and the last say where the upgrade stopped, so both ends are kept. */
     private const int FIRST_FAILURES_KEPT = 20;
     private const int LAST_FAILURES_KEPT = 6;
@@ -2070,9 +2302,25 @@ class UPGRADE
     /** The ladder and what follows it, with the upgrade lock held; it releases the lock. */
     private static function underTheLock($time_from, string $lockName): bool
     {
+        // The ladder's own rewrites are not anyone's changes, and until it is done
+        // there may be no audit log: the upgrade is one line, once it is whole.
+        $connection = DB::getInstance()->getConnection();
+        $audited = $connection instanceof \Prosper202\Audit\AuditedMysqli ? $connection : null;
+        $was = (string) PROSPER202::prosper202_version();
+        $resume = $audited?->pause();
         try {
+            $before = (string) PROSPER202::prosper202_version();
+            $code = (string) PROSPER202::php_version();
+            // A newer database's version is set back by the ladder; nothing here repairs it.
+            $newer = version_compare($before, $code, '>');
+            self::$climbedTo = '';
             $laddered = self::ladder($time_from);
-            if ($laddered === true && PROSPER202::prosper202_version() === '1.9.83'
+            if ($laddered === true && $before === $code && self::$climbedTo !== $code) {
+                _upgrade_note('the ' . $code . ' step did not finish (see the messages above). The database keeps version '
+                    . $code . ', and its missing changes are made on the next run.');
+                $laddered = false;
+            }
+            if ($laddered === true && !$newer && PROSPER202::prosper202_version() === '1.9.83'
                 && PROSPER202::php_version() === '1.9.83') {
                 $laddered = \Prosper202\PaymentNotification\Shopify\SettlementSchema::repair(
                     DB::getInstance()->getConnection()
@@ -2084,17 +2332,26 @@ class UPGRADE
                     $laddered = \Prosper202\Conversion\Ledger\IngestionTime::repair(DB::getInstance()->getConnection());
                 }
                 if ($laddered) {
+                    $laddered = \Prosper202\Attribution\RollupCurrencySchema::repair(DB::getInstance()->getConnection());
+                }
+                if ($laddered) {
                     $laddered = \Prosper202\PaymentNotification\ProviderReceiptSchema::repair(DB::getInstance()->getConnection());
                 }
                 if ($laddered) {
-                    $laddered = \Prosper202\Destinations\GeoReceiptSchema::repair(DB::getInstance()->getConnection());
+                    $laddered = \Prosper202\Conversion\PostbackAuth\SavedPostbackSchema::repair(DB::getInstance()->getConnection());
                 }
                 if ($laddered && _upgrade_postback_coverage_needs_repair()) {
                     $laddered = _upgrade_schedule_postback_token();
                 }
+                if ($laddered) {
+                    $laddered = _upgrade_record_step();
+                }
             }
         } finally {
             _upgrade_query('SELECT RELEASE_LOCK(' . $lockName . ')');
+            if ($resume !== null) {
+                $resume();
+            }
         }
         if ($laddered !== true) {
             return false;
@@ -2111,6 +2368,9 @@ class UPGRADE
                 . '); see the messages above. Run the upgrade again.');
 
             return false;
+        }
+        if ($was !== $stored) {
+            $audited?->recordUpgrade($was, $stored);
         }
 
         return true;
@@ -2130,19 +2390,15 @@ class UPGRADE
 
         $partition_start = time();
         $partition_end = strtotime('+3 years', $partition_start);
-        $mysql_partitioning_fail = 0;
         $p_count = 0;
-
-        $sql = "SELECT PLUGIN_NAME as Name, PLUGIN_STATUS as Status FROM INFORMATION_SCHEMA.PLUGINS WHERE PLUGIN_TYPE='STORAGE ENGINE' AND PLUGIN_NAME='partition' AND PLUGIN_STATUS='ACTIVE'";
-        $result = _upgrade_query($sql);
-
-        if ($result->num_rows != 1) {
-            $mysql_partitioning_fail = 1;
-        }
 
         // get the old version using static methods
         $prosper202_version = PROSPER202::prosper202_version();
         $php_version = PROSPER202::php_version();
+        // Stamped by an earlier build of this version: its step runs again.
+        if (\Prosper202\Database\PrereleaseRepair::needed(DB::getInstance()->getConnection(), (string) $prosper202_version)) {
+            $prosper202_version = \Prosper202\Database\PrereleaseRepair::REPLAY_FROM;
+        }
 
         // if the mysql is 1.0.2, upgrade to 1.0.3
         if ($prosper202_version == '1.0.2') {
@@ -3288,7 +3544,7 @@ class UPGRADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;";
             $result = _upgrade_query($sql);
 
-            if (!$mysql_partitioning_fail) {
+            if (\Prosper202\Database\Schema\PartitionStrategy::isSupported(DB::getInstance()->getConnection())) {
                 $partition_time = $partition_start;
                 $sql = "/*!50100 ALTER TABLE `202_dataengine` PARTITION BY RANGE (click_time) (";
                 for ($i = 0; $partition_time <= $partition_end; $i++) {
@@ -3759,7 +4015,7 @@ class UPGRADE
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;";
             $result = _upgrade_query($sql);
 
-            if (!$mysql_partitioning_fail) {
+            if (\Prosper202\Database\Schema\PartitionStrategy::isSupported(DB::getInstance()->getConnection())) {
                 $partition_time = $partition_start;
                 $sql = "/*!50100 ALTER TABLE `202_dataengine_new` PARTITION BY RANGE (click_time) (";
                 for ($i = 0; $partition_time <= $partition_end; $i++) {
@@ -6003,7 +6259,9 @@ class UPGRADE
         if ($prosper202_version == '1.9.80') {
 
             // A schema change for 1.9.81 belongs in this block, reconciled
-            // before the version is written.
+            // before the version is written. A database an earlier 1.9.81
+            // build stamped takes the block again, so everything in it is safe
+            // to repeat; name a data step in PrereleaseRepair::DATA_STEPS.
             //
             // The Shopify refund tables, which a database upgraded by an
             // early 1.9.80 build can lack (Prosper202\PaymentNotification\
@@ -6054,20 +6312,18 @@ class UPGRADE
             if (!$receipt_index_ok) {
                 _upgrade_note('could not index historical provider receipts. The 1.9.81 upgrade will retry.');
             }
-            // Personal Settings' "Hide Ads On Login Screen" (hide_login) hid
-            // nothing: the sign-in page has no signed-in user. Its rows show
-            // every ad, as show_all says; the install's setting replaces it.
-            $hide_login_ok = _upgrade_query("UPDATE `202_users_pref` SET `user_pref_ad_settings` = 'show_all'"
-                . " WHERE `user_pref_ad_settings` = 'hide_login'") !== false;
-            if (!$hide_login_ok) {
-                _upgrade_note('could not rewrite the retired hide_login ad choice; the 1.9.81 upgrade will retry.');
-            }
+            $hide_login_ok = _upgrade_retire_hide_login();
             // Accounts still at postback authentication off start requiring the
             // token SWITCH_DAYS from now, announced on Home (_upgrade_schedule_postback_token()).
             $switch_ok = _upgrade_schedule_postback_token();
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok
+            // Saved postbacks, each with its own mode, and which one a request in
+            // the Inbound Log named (PB8S).
+            $saved_postbacks_ok = \Prosper202\Conversion\PostbackAuth\SavedPostbackSchema::repair(DB::getInstance()->getConnection());
+            $moved_ok = $saved_postbacks_ok && $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok
                 && $reversal_cap_ok && $reversal_requested_ok && $ingestion_time_ok && $hide_login_ok && $paid_confirmation_ok && $receipt_index_ok && $switch_ok;
             $step_ok = _upgrade_measurement_tables([
+                // Which build's step last finished here (Prosper202\Database\PrereleaseRepair).
+                \Prosper202\Database\Tables\CoreTables::schemaRepairs(),
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
                 \Prosper202\Database\Tables\ConversionTables::providerReceiptClaims(),
                 \Prosper202\Database\Tables\ConversionTables::providerPaymentAliases(),
@@ -6078,6 +6334,9 @@ class UPGRADE
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
                 \Prosper202\Database\Tables\ConversionTables::conversionUploads(),
                 \Prosper202\Database\Tables\UserTables::publisherGrants(),
+                // An AI connection's key gains the address it was approved at
+                // (connect_install), NULL on the keys already there.
+                \Prosper202\Database\Tables\UserTables::apiKeys(),
                 // 202_ppc_network_variables.ppc_network_id unsigned, as wide
                 // as the source id it names (_upgrade_ppc_variable_network_width()).
                 \Prosper202\Database\Tables\TrackingTables::ppcNetworkVariables(),
@@ -6110,6 +6369,9 @@ class UPGRADE
                 // script writes into the click's C4 (Prosper202\Setup\
                 // LandingPageSplitTest).
                 \Prosper202\Database\Tables\CampaignTables::landingPageSplitTests(),
+                // What each landing page asks and says to visitors from an AI
+                // ad (Prosper202\Setup\LandingPageAiStep).
+                \Prosper202\Database\Tables\CampaignTables::landingPageAiSteps(),
                 \Prosper202\Database\Tables\ClickTables::clickOpenAiRefs(),
                 // The request headers bot checks read (Prosper202\Click\RequestHeaderFlags).
                 \Prosper202\Database\Tables\ClickTables::clickRequestFlags(),
@@ -6159,7 +6421,8 @@ class UPGRADE
                 _upgrade_trim_rotator_criteria();
             }
             if ($step_ok) {
-                if (_upgrade_query("UPDATE 202_version SET version='1.9.81'") !== false) {
+                // Taken again on a database stored at a later version, it leaves that one.
+                if (_upgrade_query("UPDATE 202_version SET version='1.9.81' WHERE version='1.9.80'") !== false) {
                     $prosper202_version = '1.9.81';
                 } else {
                     _upgrade_note('failed to persist version 1.9.81; leaving version at 1.9.80 so the next run retries.');
@@ -6167,44 +6430,153 @@ class UPGRADE
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
                     . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
-                    . ' each account could credit not granted, or the postback token switch not dated;'
+                    . ' each account could credit not granted, the saved postbacks made, or the postback token switch not dated;'
                     . ' leaving version at 1.9.80 so the next run retries.');
             }
         }
 
         if ($prosper202_version == '1.9.81') {
+            $dropped_ok = _upgrade_drop_revcontent_credentials();
+            $partitions_ok = _upgrade_edge_partitions();
+            // Before the tables below, which would number it from 1.
+            $outbox_ok = \Prosper202\Delivery\OutboxSchema::repair(DB::getInstance()->getConnection());
             // Reconcile all 1.9.82 tables before advancing the stored version.
+            // Everything here is safe to repeat, as in the 1.9.81 step.
             $step_ok = _upgrade_measurement_tables([
+                // The database backups: their settings and their record.
+                \Prosper202\Database\Tables\SecretTables::backupSettings(),
+                \Prosper202\Database\Tables\SecretTables::backupRuns(),
                 // The company-linking probe's index (user_company_string), so an
                 // account with nothing to link does not read every customer.
                 \Prosper202\Database\Tables\LtvTables::customers(),
                 // Ledger lookup and reconciliation receipts.
                 \Prosper202\Database\Tables\LtvTables::revenueEvents(),
                 \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
+                // Notices of changes waiting for approval.
+                \Prosper202\Database\Tables\UserTables::proposalNotices(),
+                // References filled on events recorded without them (RevenueReferenceRepair).
+                \Prosper202\Database\Tables\LtvTables::revenueReferenceRepairs(),
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
+                // The AI agent a click came from (Prosper202\Click\ClickAgent).
+                // Starts empty: no old click names one.
+                \Prosper202\Database\Tables\ClickTables::clickAgents(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),
+                // The hosting survey's answer, not answered on an upgraded install (Prosper202\HostSurvey).
+                \Prosper202\Database\Tables\SecretTables::hostSurvey(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
+                // Where the outcomes of a repeat visit count in the real-only
+                // reports, and the cron job's walk over the ones already there.
+                \Prosper202\Database\Tables\ClickTables::repeatVisitOutcomes(),
+                \Prosper202\Database\Tables\ClickTables::repeatVisitSuperseded(),
+                \Prosper202\Database\Tables\ClickTables::repeatVisitBackfill(),
+                // What each account's tracking checks found.
+                \Prosper202\Database\Tables\MiscTables::setupChecks(),
+                // What each API key read, wrote and proposed, by area.
+                \Prosper202\Database\Tables\UserTables::apiKeyActivity(),
+                // What is kept of a revoked key for 30 days.
+                \Prosper202\Database\Tables\UserTables::apiKeyRevocations(),
+                // What proved each conversion's report (confirmed_by,
+                // Ledger\ConfirmedBy); every row already there is '', not recorded.
+                \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
+                // When a rule's split was last set, and an account's rules, their criteria and destinations by index.
+                \Prosper202\Database\Tables\RotatorTables::rotators(),
+                \Prosper202\Database\Tables\RotatorTables::rotatorRules(),
+                \Prosper202\Database\Tables\RotatorTables::rotatorRulesCriteria(),
+                \Prosper202\Database\Tables\RotatorTables::rotatorRulesRedirects(),
+                \Prosper202\Database\Tables\GoalTables::goalEvents(),
+                \Prosper202\Database\Tables\EdgeTables::edgeKeys(),
+                \Prosper202\Database\Tables\EdgeTables::edgeClicks(),
+                \Prosper202\Database\Tables\EdgeTables::edgeState(),
+                \Prosper202\Database\Tables\EdgeTables::edgeRefusals(),
+                \Prosper202\Database\Tables\EdgeTables::edgeDeliveries(),
+                \Prosper202\Database\Tables\EdgeTables::edgeConfig(),
+                \Prosper202\Database\Tables\EdgeTables::edgeConfigChanges(),
+                // late_from: the clicks an edge sent late, for fraud scoring.
+                \Prosper202\Database\Tables\UserTables::ipqsProgress(),
+                // The report rollup's sum for each currency; its place in the
+                // key is RollupCurrencySchema::repair()'s, after the ladder.
+                \Prosper202\Database\Tables\AttributionTables::attributionRollup(),
+                \Prosper202\Database\Tables\AttributionTables::attributionRollupState(),
+                // Its user_currency key, with 202_revenue_events' above, tells an
+                // account with one currency from one with more (LtvCurrencies).
+                \Prosper202\Database\Tables\LtvTables::subscriptions(),
                 // Added to the 1.9.81 step after some installs had passed it.
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
-            ]);
+                // device_name, on the keys apps sign in for (AppSignIn).
+                \Prosper202\Database\Tables\UserTables::apiKeys(),
+                // The delivery queue, how its receivers answer, and the indexes the older queues are read by.
+                \Prosper202\Database\Tables\MiscTables::outbox(),
+                \Prosper202\Database\Tables\MiscTables::deliveryReceivers(),
+                \Prosper202\Database\Tables\ConversionTables::destinationDeliveries(),
+                \Prosper202\Database\Tables\ConversionTables::notificationPending(),
+            ]) && $dropped_ok && $partitions_ok && $outbox_ok;
             if ($step_ok) {
-                if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
+                if (_upgrade_query("UPDATE 202_version SET version='1.9.82' WHERE version='1.9.81'") !== false) {
                     $prosper202_version = '1.9.82';
                 } else {
                     _upgrade_note('failed to persist version 1.9.82; leaving version at 1.9.81 so the next run retries.');
                 }
             } else {
-                _upgrade_note('a table of the 1.9.82 step could not be reconciled (the list above);'
-                    . ' leaving version at 1.9.81 so the next run retries.');
+                _upgrade_note('a table of the 1.9.82 step could not be reconciled or split for edge clicks, or a dropped column is still there'
+                    . ' (the list above); leaving version at 1.9.81 so the next run retries.');
             }
         }
 
         if ($prosper202_version == '1.9.82') {
-            // Reconcile schema changes for 1.9.83 here before recording the new version.
-            if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {
-                $prosper202_version = '1.9.83';
+            // Reconcile all 1.9.83 tables before advancing the stored version.
+            // Everything here is safe to repeat, as in the 1.9.81 step.
+            $switches_ok = _upgrade_privacy_switches();
+            $step_ok = _upgrade_measurement_tables([
+                // The signed licence this install holds, and the withdrawn
+                // ones (Prosper202\License\Entitlement). Empty until a licence
+                // is taken: the licence answers above go on deciding.
+                \Prosper202\Database\Tables\SecretTables::licenceEntitlement(),
+                \Prosper202\Database\Tables\SecretTables::licenceRevocations(),
+                // Extensions, and the keys and webhooks that belong to one.
+                ...\Prosper202\Database\Tables\ExtensionTables::getDefinitions(),
+                \Prosper202\Database\Tables\UserTables::apiKeys(),
+                \Prosper202\Database\Tables\LtvTables::ltvWebhooks(),
+                // The append-only audit log (Prosper202\Audit).
+                ...array_values(\Prosper202\Database\Tables\AuditLogTables::getDefinitions()),
+                // Postbacks answered before they are recorded.
+                \Prosper202\Database\Tables\ConversionTables::postbackQueue(),
+                // Sales of visitors who refused, counted without them (Conversion\RefusedSales).
+                \Prosper202\Database\Tables\ConversionTables::refusedSales(),
+                // The privacy setting split by purpose, the consent cookies' reading (NULL, so it
+                // follows the consent tools switch) and the visitor cookie's lifetime (PrivacyRules). Also the
+                // switch for postbacks answered at once.
+                \Prosper202\Database\Tables\UserTables::usersPref(),
+                // The hashing key's rotation (IdentityKeys::rotateDue()).
+                \Prosper202\Database\Tables\IdentityTables::identityKeys(),
+                // A withdrawn visitor's signals are marked, and recent refusals found by time (VisitorWithdrawal).
+                \Prosper202\Database\Tables\IdentityTables::identitySignals(),
+                \Prosper202\Database\Tables\ClickTables::clickConsentRefusals(),
+                // The consent captured at the click, and as its conversions carry it (ConsentState).
+                \Prosper202\Database\Tables\ClickTables::clickConsentStates(),
+                // Each account's retention windows (their columns are in usersPref()): AccountRetention.
+                \Prosper202\Database\Tables\ClickTables::ipRetention(),
+                \Prosper202\Database\Tables\IdentityTables::clicksVisitor(),
+                \Prosper202\Database\Tables\ConversionTables::conversionLogs(),
+                // Requests to export or delete one person's data (PrivacyRequests).
+                \Prosper202\Database\Tables\IdentityTables::privacyRequests(),
+                // Referral signing keys and the signed event ledger (Prosper202\Referral).
+                ...\Prosper202\Database\Tables\ReferralTables::getDefinitions(),
+                \Prosper202\Database\Tables\MiscTables::agentJournal(),
+                // What the agent limits' kill switch pauses (AgentGuard\TouchedStore), and that it has some to list.
+                \Prosper202\Database\Tables\MiscTables::agentGuard(),
+                \Prosper202\Database\Tables\MiscTables::agentGuardPauses(),
+                // What the Facebook Pixel Assistant's outbound clicks are worth (Click\FacebookPixelValues).
+                \Prosper202\Database\Tables\MiscTables::bot202FacebookPixelValues(),
+            ]) && $switches_ok;
+            if ($step_ok) {
+                if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {
+                    $prosper202_version = '1.9.83';
+                } else {
+                    _upgrade_note('failed to persist version 1.9.83; leaving version at 1.9.82 so the next run retries.');
+                }
             } else {
-                _upgrade_note('failed to persist version 1.9.83; leaving version at 1.9.82 so the next run retries.');
+                _upgrade_note('a change of the 1.9.83 step could not be made (the list above);'
+                    . ' leaving version at 1.9.82 so the next run retries.');
             }
         }
 
@@ -6215,6 +6587,7 @@ class UPGRADE
             $sql = "UPDATE 202_version SET version='" . $prosper202_version . "'";
             $result = _upgrade_query($sql);
         }
+        self::$climbedTo = (string) $prosper202_version;
 
         return true;
     }

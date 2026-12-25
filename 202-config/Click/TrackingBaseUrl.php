@@ -52,11 +52,245 @@ use Prosper202\Http\RequestHost;
  * the web server's own (the Docker image maps the proxy's header to HTTPS
  * itself). The host is never taken from a forwarded header (no
  * X-Forwarded-Host).
+ *
+ * The path is the configured one (configuredPath(): path mode, the install
+ * served at brand.com/t/ by the brand's own web server or CDN), or with none
+ * the install's directory under the document root. Every root-absolute URL
+ * starts with it, get_absolute_url()'s included. A proxy may pass the prefix
+ * through or strip it: what a request asks for is read by pathInInstall(),
+ * and the URL a browser sees is written by requestTarget(), which take both.
+ * No forwarded header names it (no X-Forwarded-Prefix).
  */
 final class TrackingBaseUrl
 {
+    /** The environment variable that names the base path; it wins over PATH_FILE. */
+    public const PATH_ENV = 'P202_BASE_PATH';
+
+    /** The file the install wizard keeps the base path in, under 202-config/. */
+    public const PATH_FILE = 'base-path.php';
+
+    private const PATH_MAX = 200;
+
+    /** @var array<string, array{path: ?string, problem: ?string}> what each raw setting was read as */
+    private static array $configured = [];
+
     private function __construct()
     {
+    }
+
+    /**
+     * A base path as it is written into URLs: '/' for the root of the
+     * domain, else one slash at each end.
+     *
+     * @throws \InvalidArgumentException naming what is wrong with it
+     */
+    public static function parsePath(string $value): string
+    {
+        $trimmed = trim(trim($value), '/');
+        if ($trimmed === '') {
+            return '/';
+        }
+        if (strlen($trimmed) > self::PATH_MAX) {
+            throw new \InvalidArgumentException('The base path may be at most ' . self::PATH_MAX . ' characters.');
+        }
+        $segments = explode('/', $trimmed);
+        foreach ($segments as $segment) {
+            if (preg_match('/^[A-Za-z0-9_~-][A-Za-z0-9._~-]*$/D', $segment) !== 1) {
+                throw new \InvalidArgumentException('The base path must be a path such as /t/: letters, digits,'
+                    . ' ".", "_", "~" and "-" between single slashes, and no part may start with a dot.');
+            }
+        }
+        // `/api/v3/…` with the prefix stripped would read as the prefix passed through.
+        if (preg_match('/^(?:api|tracking202|202-.*|index\.php|vendor)$/Di', $segments[0]) === 1) {
+            throw new \InvalidArgumentException('The base path may not start with /' . $segments[0]
+                . '/: Prosper202 has a directory of its own by that name. Choose another, such as /t/.');
+        }
+
+        return '/' . $trimmed . '/';
+    }
+
+    /**
+     * The base path this install is configured to be served at, or null when
+     * none is. One that cannot be read is null too, and said (pathProblem()):
+     * the links are then what they were before it was set.
+     */
+    public static function configuredPath(): ?string
+    {
+        return self::pathSetting()['path'];
+    }
+
+    /** Why the configured base path is not used, for Settings; null when nothing is wrong. */
+    public static function pathProblem(): ?string
+    {
+        return self::pathSetting()['problem'];
+    }
+
+    /** What Settings says about where the install is served. */
+    public static function pathSummary(): string
+    {
+        if (self::pathProblem() !== null) {
+            return 'the setting cannot be used';
+        }
+        $path = self::configuredPath();
+        if ($path === null) {
+            return 'not set: read from the web server';
+        }
+
+        return $path . ' (set in ' . (self::pathIsFromEnvironment() ? self::PATH_ENV : '202-config/' . self::PATH_FILE) . ')';
+    }
+
+    /** Whether the environment decides the path, so that saving PATH_FILE changes nothing. */
+    public static function pathIsFromEnvironment(): bool
+    {
+        $env = getenv(self::PATH_ENV);
+
+        // PHP-FPM and compose hand an unset variable on as an empty one.
+        return is_string($env) && trim($env) !== '';
+    }
+
+    /** @return array{path: ?string, problem: ?string} */
+    private static function pathSetting(): array
+    {
+        $file = dirname(__DIR__) . '/' . self::PATH_FILE;
+        if (self::pathIsFromEnvironment()) {
+            $source = self::PATH_ENV;
+            $raw = trim((string) getenv(self::PATH_ENV));
+        } else {
+            $source = $file;
+            $raw = null;
+        }
+        $key = $source . "\0" . $raw;
+        if (isset(self::$configured[$key])) {
+            return self::$configured[$key];
+        }
+        $answer = ['path' => null, 'problem' => null];
+        try {
+            if ($raw === null && is_file($file)) {
+                $raw = include $file;
+                if (!is_string($raw)) {
+                    throw new \InvalidArgumentException('The file must return the path as text.');
+                }
+            }
+            $answer['path'] = $raw === null ? null : self::parsePath($raw);
+        } catch (\InvalidArgumentException | \ParseError $e) {
+            $answer['problem'] = 'The base path in ' . $source . ' is not used: ' . $e->getMessage();
+            // Not once per click: the pages, the API and cron say it.
+            if (!defined('P202_CLICK_PATH')) {
+                error_log('Prosper202: ' . $answer['problem']);
+            }
+        }
+
+        return self::$configured[$key] = $answer;
+    }
+
+    /**
+     * Keep $path in PATH_FILE, in one rename. False when it cannot be written.
+     *
+     * @throws \InvalidArgumentException when it is no base path
+     */
+    public static function savePath(string $path, ?string $configDir = null): bool
+    {
+        $content = "<?php\n// Where Prosper202 is served on its domain; " . self::PATH_ENV
+            . " in the environment overrides it.\nreturn " . var_export(self::parsePath($path), true) . ";\n";
+        $file = ($configDir ?? dirname(__DIR__)) . '/' . self::PATH_FILE;
+        $temp = $file . '.' . bin2hex(random_bytes(8)) . '.tmp.php';
+        if (@file_put_contents($temp, $content) !== strlen($content) || !@rename($temp, $file)) {
+            @unlink($temp);
+
+            return false;
+        }
+        if (function_exists('opcache_invalidate')) {
+            @opcache_invalidate($file, true);
+        }
+        self::$configured = [];
+
+        return true;
+    }
+
+    /** Drop PATH_FILE, so the web server's own directory decides again. False when it is still there. */
+    public static function forgetPath(?string $configDir = null): bool
+    {
+        $file = ($configDir ?? dirname(__DIR__)) . '/' . self::PATH_FILE;
+        if (is_file($file) && !@unlink($file)) {
+            return false;
+        }
+        if (function_exists('opcache_invalidate')) {
+            @opcache_invalidate($file, true);
+        }
+        self::$configured = [];
+
+        return true;
+    }
+
+    /** The Path of a cookie only this install's own pages read (the sign-in's). */
+    public static function cookiePath(): string
+    {
+        return self::configuredPath() ?? '/';
+    }
+
+    /**
+     * What the request asks for, from the install's own root: `/api/v3/…`
+     * whether it arrived as that (a proxy that strips the prefix), as
+     * `/t/api/v3/…` (one that passes it through) or under the install's
+     * directory. The query string is kept.
+     *
+     * @param array<string, mixed> $server normally $_SERVER
+     */
+    public static function pathInInstall(array $server, ?string $installRoot = null): string
+    {
+        $target = is_string($server['REQUEST_URI'] ?? null) ? $server['REQUEST_URI'] : '';
+        foreach ([self::configuredPath() ?? '/', self::directoryPath($server, $installRoot ?? dirname(__DIR__, 2))] as $prefix) {
+            if ($prefix !== '/' && self::isUnder($target, $prefix)) {
+                return '/' . ltrim(substr($target, strlen(rtrim($prefix, '/'))), '/');
+            }
+        }
+
+        return $target;
+    }
+
+    /**
+     * The request's path and query as the browser sees them: with the
+     * configured base path in front when a proxy stripped it.
+     *
+     * @param array<string, mixed> $server normally $_SERVER
+     */
+    public static function requestTarget(array $server, ?string $installRoot = null): string
+    {
+        $target = is_string($server['REQUEST_URI'] ?? null) ? $server['REQUEST_URI'] : '';
+        if (!str_starts_with($target, '/')) {
+            return '/';
+        }
+        $configured = self::configuredPath();
+        if ($configured === null || $configured === '/' || self::isUnder($target, $configured)) {
+            return $target;
+        }
+
+        return rtrim($configured, '/') . self::pathInInstall($server, $installRoot);
+    }
+
+    /**
+     * The path this request's own listener serves the install at, for a call
+     * straight back to it: a proxy that strips the prefix is not in between.
+     *
+     * @param array<string, mixed> $server normally $_SERVER
+     */
+    public static function listenerPath(array $server, string $installRoot): string
+    {
+        $target = is_string($server['REQUEST_URI'] ?? null) ? $server['REQUEST_URI'] : '';
+        $configured = self::configuredPath();
+
+        return $configured !== null && $configured !== '/' && self::isUnder($target, $configured)
+            ? $configured
+            : self::directoryPath($server, $installRoot);
+    }
+
+    /** Whether a request target is $prefix (`/t/`) or below it; `/t?x` is, `/tx` is not. */
+    private static function isUnder(string $target, string $prefix): bool
+    {
+        $bare = rtrim($prefix, '/');
+
+        return str_starts_with($target, $bare)
+            && in_array(substr($target, strlen($bare), 1), ['', '/', '?'], true);
     }
 
     /**
@@ -165,9 +399,7 @@ final class TrackingBaseUrl
      */
     public static function requestUrl(array $server): string
     {
-        $target = is_string($server['REQUEST_URI'] ?? null) ? $server['REQUEST_URI'] : '';
-
-        return self::requestOrigin($server) . (str_starts_with($target, '/') ? $target : '/');
+        return self::requestOrigin($server) . self::requestTarget($server);
     }
 
     /**
@@ -215,12 +447,19 @@ final class TrackingBaseUrl
     }
 
     /**
-     * get_absolute_url(): the install directory relative to the document
+     * The path every URL of this install starts with: the configured base
+     * path, or with none the install directory relative to the document
      * root, with a slash at each end; '/' when it cannot be told.
      *
      * @param array<string, mixed> $server
      */
     public static function installPath(array $server, string $installRoot): string
+    {
+        return self::configuredPath() ?? self::directoryPath($server, $installRoot);
+    }
+
+    /** @param array<string, mixed> $server */
+    private static function directoryPath(array $server, string $installRoot): string
     {
         $docRoot = is_scalar($server['DOCUMENT_ROOT'] ?? null) ? realpath((string) $server['DOCUMENT_ROOT']) : false;
         $root = realpath($installRoot);

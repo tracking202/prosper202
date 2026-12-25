@@ -1,0 +1,317 @@
+{
+  "warning": "TEST VECTORS ONLY. Every private key below is public. An install that trusts any of them can be licensed by anyone.",
+  "keys": {
+    "root": {
+      "seed_text": "p202 TEST root key - never trust",
+      "seed_hex": "f591286b737ea0c285662c84e91ecc92fe3012cd475320f24da76723e25facc3",
+      "x": "rK4SnU1CPcGuvUCkuiW2mVqQQH6FukkqrNKHQDtL_TI",
+      "kid": "0c3572d33d5ad88d"
+    },
+    "other_root": {
+      "seed_text": "p202 TEST other root key - never trust",
+      "seed_hex": "9b18476084442e8a8178f25979f5d7d2eb888f4aeacdc78cb2ddcfcaef7755ec",
+      "x": "anz8WUKyO5ezXYeqYhW3UnZTNWvVGVquR3E9sl1BC8Q",
+      "kid": "498a4c0d4a96003a"
+    },
+    "licence_1": {
+      "seed_text": "p202 TEST licence key 1 - never trust",
+      "seed_hex": "06b4a2e36cb1e553c73aba5e4a6c3680d3b6495d3c7fb3119c8bd09ff8e0ff1f",
+      "x": "cguTxlJxOWu7OEUiW5RAlrLLNzpYlM_t7q5ugpVqbss",
+      "kid": "de6aa074d4085c1a"
+    },
+    "licence_2": {
+      "seed_text": "p202 TEST licence key 2 - never trust",
+      "seed_hex": "e960b4293d6d17efdd66df67689f348d4306b70b0cdcb7ecaef10ca8b2bf0755",
+      "x": "n_3RbZD9-W14AQBkoi3vegOmJyprRHk4n8-I8faAyd4",
+      "kid": "e820f0aae10a5dec"
+    },
+    "partner_1": {
+      "seed_text": "p202 TEST partner key 1 - never trust",
+      "seed_hex": "f3202b39fd36e67c14e271a3502ab7a3716dcc9d6578eff63cb3346a5ada6f55",
+      "x": "LmbZIf5gkmGzg7CMqCU5Uw6tX-APLOnIaGvQAdJ9O2E",
+      "kid": "2bb12b11674e3dc7"
+    },
+    "unlisted": {
+      "seed_text": "p202 TEST unlisted key - never trust",
+      "seed_hex": "632c87f8eed75718be594d50df599deb166d0837508a69b57fda75856646b920",
+      "x": "mVd3N5VDQkULtBv3Vm1njsYWYIZLHhBaaQGs93EhbKE",
+      "kid": "7696d7d19010d31c"
+    }
+  },
+  "install": {
+    "install_id_secret": "abababababababababababababababababababababababababababababababab",
+    "sub": "ins_d464e6b8537b7c3d238ebad1cddc23aa",
+    "tracking_domain": "track.example.com"
+  },
+  "signing_input": {
+    "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"p202-entitlement+jws\",\"kid\":\"de6aa074d4085c1a\"}",
+    "payload_json": "{\"iss\":\"https://my.tracking202.com\",\"jti\":\"ent_11111111111111111111111111111111\",\"sub\":\"ins_d464e6b8537b7c3d238ebad1cddc23aa\",\"tracking_domain\":\"track.example.com\",\"license_class\":\"clickserver_pro\",\"iat\":1798000000,\"exp\":1801024000,\"grace_until\":1801024000}",
+    "signed_bytes": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0",
+    "signature_hex": "1c161dcad1cc5e02e345598d8e5c1cc68b872ae8fbf66fdbdce3a20ee0f08ce9f0fe4055b9f16e640ca56b06274b274e614af67bda4756930621960058862c0e"
+  },
+  "key_documents": {
+    "current": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDIta2V5LWRvY3VtZW50K2p3cyIsImtpZCI6IjBjMzU3MmQzM2Q1YWQ4OGQifQ.eyJ2ZXJzaW9uIjoyLCJpYXQiOjE3OTc5MTM2MDAsImtleXMiOlt7ImtpZCI6ImRlNmFhMDc0ZDQwODVjMWEiLCJrdHkiOiJPS1AiLCJjcnYiOiJFZDI1NTE5IiwieCI6ImNndVR4bEp4T1d1N09FVWlXNVJBbHJMTE56cFlsTV90N3E1dWdwVnFic3MiLCJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImNsYXNzZXMiOlsiY2xpY2tzZXJ2ZXIiLCJjbGlja3NlcnZlcl9wcm8iXSwibm90X2JlZm9yZSI6MTc4OTM2MDAwMCwibm90X2FmdGVyIjpudWxsfSx7ImtpZCI6IjJiYjEyYjExNjc0ZTNkYzciLCJrdHkiOiJPS1AiLCJjcnYiOiJFZDI1NTE5IiwieCI6IkxtYlpJZjVna21Hemc3Q01xQ1U1VXc2dFgtQVBMT25JYUd2UUFkSjlPMkUiLCJpc3MiOiJodHRwczovL3BhcnRuZXJzLmV4YW1wbGUudGVzdCIsImNsYXNzZXMiOlsiY3VzdG9tZXIiLCJhZ2VuY3kiXSwibm90X2JlZm9yZSI6MTc4OTM2MDAwMCwibm90X2FmdGVyIjpudWxsfSx7ImtpZCI6IjAxMjM0NTY3ODlhYmNkZWYiLCJrdHkiOiJBS1AiLCJhbGciOiJNTC1EU0EtNDQiLCJwdWIiOiJhIGtpbmQgb2Yga2V5IGFkZGVkIGxhdGVyLCBwYXNzZWQgb3ZlciJ9XX0.e8VxArd_QcLFu1lhtuvUn1QZAYxi_BtIe-B2U8ZhlfGXbEYZd39SUdBfrGYqGtcjX30hCTViUlBMHfzd-9yHDw",
+    "after_rotation": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDIta2V5LWRvY3VtZW50K2p3cyIsImtpZCI6IjBjMzU3MmQzM2Q1YWQ4OGQifQ.eyJ2ZXJzaW9uIjozLCJpYXQiOjE3OTgwODY0MDAsImtleXMiOlt7ImtpZCI6ImRlNmFhMDc0ZDQwODVjMWEiLCJrdHkiOiJPS1AiLCJjcnYiOiJFZDI1NTE5IiwieCI6ImNndVR4bEp4T1d1N09FVWlXNVJBbHJMTE56cFlsTV90N3E1dWdwVnFic3MiLCJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImNsYXNzZXMiOlsiY2xpY2tzZXJ2ZXIiLCJjbGlja3NlcnZlcl9wcm8iXSwibm90X2JlZm9yZSI6MTc4OTM2MDAwMCwibm90X2FmdGVyIjoxNzk4MDg2NDAwfSx7ImtpZCI6ImU4MjBmMGFhZTEwYTVkZWMiLCJrdHkiOiJPS1AiLCJjcnYiOiJFZDI1NTE5IiwieCI6Im5fM1JiWkQ5LVcxNEFRQmtvaTN2ZWdPbUp5cHJSSGs0bjgtSThmYUF5ZDQiLCJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImNsYXNzZXMiOlsiY2xpY2tzZXJ2ZXIiLCJjbGlja3NlcnZlcl9wcm8iXSwibm90X2JlZm9yZSI6MTc5ODA4NjQwMCwibm90X2FmdGVyIjpudWxsfSx7ImtpZCI6IjJiYjEyYjExNjc0ZTNkYzciLCJrdHkiOiJPS1AiLCJjcnYiOiJFZDI1NTE5IiwieCI6IkxtYlpJZjVna21Hemc3Q01xQ1U1VXc2dFgtQVBMT25JYUd2UUFkSjlPMkUiLCJpc3MiOiJodHRwczovL3BhcnRuZXJzLmV4YW1wbGUudGVzdCIsImNsYXNzZXMiOlsiY3VzdG9tZXIiLCJhZ2VuY3kiXSwibm90X2JlZm9yZSI6MTc4OTM2MDAwMCwibm90X2FmdGVyIjpudWxsfV19.XZVZdxc_IdGCDPmmDFBgQaMgPrWtNDJ8gIzFX5t2C__rSjvlWKkj5-RZBgekdOE11kNIO2QyT68_FeGrh8gbCw",
+    "after_compromise": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDIta2V5LWRvY3VtZW50K2p3cyIsImtpZCI6IjBjMzU3MmQzM2Q1YWQ4OGQifQ.eyJ2ZXJzaW9uIjo0LCJpYXQiOjE3OTgxNzI4MDAsImtleXMiOlt7ImtpZCI6ImU4MjBmMGFhZTEwYTVkZWMiLCJrdHkiOiJPS1AiLCJjcnYiOiJFZDI1NTE5IiwieCI6Im5fM1JiWkQ5LVcxNEFRQmtvaTN2ZWdPbUp5cHJSSGs0bjgtSThmYUF5ZDQiLCJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImNsYXNzZXMiOlsiY2xpY2tzZXJ2ZXIiLCJjbGlja3NlcnZlcl9wcm8iXSwibm90X2JlZm9yZSI6MTc5ODA4NjQwMCwibm90X2FmdGVyIjpudWxsfSx7ImtpZCI6IjJiYjEyYjExNjc0ZTNkYzciLCJrdHkiOiJPS1AiLCJjcnYiOiJFZDI1NTE5IiwieCI6IkxtYlpJZjVna21Hemc3Q01xQ1U1VXc2dFgtQVBMT25JYUd2UUFkSjlPMkUiLCJpc3MiOiJodHRwczovL3BhcnRuZXJzLmV4YW1wbGUudGVzdCIsImNsYXNzZXMiOlsiY3VzdG9tZXIiLCJhZ2VuY3kiXSwibm90X2JlZm9yZSI6MTc4OTM2MDAwMCwibm90X2FmdGVyIjpudWxsfV19.X1T8-8xuCQVp9UmAcdNRrNEGxn_pk76rBULDll2m9rys3da8V9D7ikCtxUgUZ3HVEMHTGWFPd6g9fzuEE-E4CA",
+    "wrong_root": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDIta2V5LWRvY3VtZW50K2p3cyIsImtpZCI6IjQ5OGE0YzBkNGE5NjAwM2EifQ.eyJ2ZXJzaW9uIjo5OSwiaWF0IjoxNzk3OTEzNjAwLCJrZXlzIjpbeyJraWQiOiJkZTZhYTA3NGQ0MDg1YzFhIiwia3R5IjoiT0tQIiwiY3J2IjoiRWQyNTUxOSIsIngiOiJjZ3VUeGxKeE9XdTdPRVVpVzVSQWxyTExOenBZbE1fdDdxNXVncFZxYnNzIiwiaXNzIjoiaHR0cHM6Ly9teS50cmFja2luZzIwMi5jb20iLCJjbGFzc2VzIjpbImNsaWNrc2VydmVyIiwiY2xpY2tzZXJ2ZXJfcHJvIl0sIm5vdF9iZWZvcmUiOjE3ODkzNjAwMDAsIm5vdF9hZnRlciI6bnVsbH0seyJraWQiOiIyYmIxMmIxMTY3NGUzZGM3Iiwia3R5IjoiT0tQIiwiY3J2IjoiRWQyNTUxOSIsIngiOiJMbWJaSWY1Z2ttR3pnN0NNcUNVNVV3NnRYLUFQTE9uSWFHdlFBZEo5TzJFIiwiaXNzIjoiaHR0cHM6Ly9wYXJ0bmVycy5leGFtcGxlLnRlc3QiLCJjbGFzc2VzIjpbImN1c3RvbWVyIiwiYWdlbmN5Il0sIm5vdF9iZWZvcmUiOjE3ODkzNjAwMDAsIm5vdF9hZnRlciI6bnVsbH0seyJraWQiOiIwMTIzNDU2Nzg5YWJjZGVmIiwia3R5IjoiQUtQIiwiYWxnIjoiTUwtRFNBLTQ0IiwicHViIjoiYSBraW5kIG9mIGtleSBhZGRlZCBsYXRlciwgcGFzc2VkIG92ZXIifV19.SyJMkhXGiUAyTU2RSrzxwu6NCIkBXa_C8pMLoaWZN3hOFdk2-SWk7FxHg25T3FKo7BIVfMVcMA3R7Fv8BLrEBA"
+  },
+  "revocations": {
+    "list": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItcmV2b2NhdGlvbnMrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImlhdCI6MTc5ODA4NjQwMCwicmV2b2tlZCI6WyJlbnRfMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJlbnRfOTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTkiXX0.4Vzqp8636c4YfiJGM3dUjvdRtMrz6Y8t5Z33O8KSlP30U0LcqS-wDpuSfi84PVhmMOYKI35DhtRtPFweHjcWDA",
+    "empty": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItcmV2b2NhdGlvbnMrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImlhdCI6MTc5ODAwMDAwMCwicmV2b2tlZCI6W119.TaztFrc5kGeyN3H-omXME38TScsaMS-bMdb5uXPreAdQ4ZTPpPTaVf9QHrsuVsc6X1LzIQ_8LeKiPrGHeolqAw"
+  },
+  "entitlements": [
+    {
+      "name": "pro install",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.HBYdytHMXgLjRVmNjlwcxouHKuj79m_b3OOiDuDwjOnw_kBVufFuZAylawYnSydOYUr2e9pHVpMGIZYAWIYsDg",
+      "claims": {
+        "iss": "https://my.tracking202.com",
+        "jti": "ent_11111111111111111111111111111111",
+        "sub": "ins_d464e6b8537b7c3d238ebad1cddc23aa",
+        "tracking_domain": "track.example.com",
+        "license_class": "clickserver_pro",
+        "iat": 1798000000,
+        "exp": 1801024000,
+        "grace_until": 1801024000
+      }
+    },
+    {
+      "name": "free install",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8zMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMyIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyIiwiaWF0IjoxNzk4MDAwMDAwLCJleHAiOjE4MDEwMjQwMDAsImdyYWNlX3VudGlsIjoxODAxMDI0MDAwfQ.FoFX0De7AJaVG5lbZMyxFHpNY8OVN_mMOJbgLWrdf7BMP2LiSFHFMwcHG3i2VkwgwS3cSc2hDzWAwHCgVQAiCw"
+    },
+    {
+      "name": "pro, cancelled, paid until day 10",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF80NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NCIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxNzk4ODY0MDAwLCJncmFjZV91bnRpbCI6MTc5ODg2NDAwMCwicGFpZF90aHJvdWdoIjoxNzk4ODY0MDAwfQ.oSD2glZtIzqsnig2uQFETa987z0usrqqOI0vh6zVRD9KSancMBnn2YbJDR9p5Vf-Ef4jO_xFRdrsJE-ULJvwBA"
+    },
+    {
+      "name": "partner tenant with 30 days of grace",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiMmJiMTJiMTE2NzRlM2RjNyJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXJzLmV4YW1wbGUudGVzdCIsImp0aSI6ImVudF8yMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiIsInN1YiI6InRlbl9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImRlcGxveW1lbnRfaWQiOiJkZXBfYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0cmFja2luZ19kb21haW4iOiJnby5leGFtcGxlLm5ldCIsImxpY2Vuc2VfY2xhc3MiOiJjdXN0b21lciIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMzYxNjAwMH0.DX1XRM2w0W8D0ZoiDjXTvmPHhtMZ0YvajSn1EoCvBjwX96u5Pg1GKBT2on5b8H7Qk8dMGQBdV3M5NcPu9X7fBg",
+      "claims": {
+        "iss": "https://partners.example.test",
+        "jti": "ent_22222222222222222222222222222222",
+        "sub": "ten_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deployment_id": "dep_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "tracking_domain": "go.example.net",
+        "license_class": "customer",
+        "iat": 1798000000,
+        "exp": 1801024000,
+        "grace_until": 1803616000
+      }
+    },
+    {
+      "name": "a retired key's token is good until it runs out",
+      "document": "after_rotation",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.HBYdytHMXgLjRVmNjlwcxouHKuj79m_b3OOiDuDwjOnw_kBVufFuZAylawYnSydOYUr2e9pHVpMGIZYAWIYsDg"
+    },
+    {
+      "name": "a new key's token",
+      "document": "after_rotation",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZTgyMGYwYWFlMTBhNWRlYyJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF81NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODE3MjgwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0._c7XsNQgLosBmgRSycEOvKk3bX_BsUj-SAlu49d7uTcOlVInZcwO1BKeRDhkJMtdCR_Ob0e0kik9g0milqF3Dg"
+    },
+    {
+      "name": "no grace_until",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwfQ.MfpLqLxL_adbHMOfxQQ_ieODR6iikSd8wWqFI6qokb2fFAJA_ijYwHnvql6ibEq1BZR2akzuNde9GvnDUtTwCA"
+    },
+    {
+      "name": "a claim added later, passed over",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMCwic2VhdHMiOjV9.FIoKJ9FBsIqQSMM9ZGlevqDrgfbQ7w11owPIoJZN_t12E33ZrhSi5ThHbJVm_kblRiaDIlki88V3oRuLhDyxBA"
+    },
+    {
+      "name": "a compromised key's token, once the key is dropped",
+      "document": "after_compromise",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.HBYdytHMXgLjRVmNjlwcxouHKuj79m_b3OOiDuDwjOnw_kBVufFuZAylawYnSydOYUr2e9pHVpMGIZYAWIYsDg",
+      "refused": "unknown_key"
+    },
+    {
+      "name": "a retired key signing after it was retired",
+      "document": "after_rotation",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODE3MjgwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.OIJU6ym1zCVvuAbzMZZ74_LM8AsnWvT3c7Cf9pABNmyDvfvGaHsb3kuQGfpK25XSt3JvhRJy3PqSzaxZbBfDAw",
+      "refused": "key_not_current"
+    },
+    {
+      "name": "a new key signing before its time",
+      "document": "after_rotation",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZTgyMGYwYWFlMTBhNWRlYyJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.LX2psG1SpieKHKDJtO2PMMvSivvNowfjcgrmaDh6ok-ApYiUrZ6cxRSoxNmc6j_N-IjrE_Owrj6C5RPmA0fgDA",
+      "refused": "key_not_current"
+    },
+    {
+      "name": "a key that is not listed",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiNzY5NmQ3ZDE5MDEwZDMxYyJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.CcUYKGtfNPUHDqBw2wua3j9eZgRh-4x6d4mgPeX4FFM3oiCpLNYSJ-n3Q2UybOCzybTfDH3qmNbXKEbdrZhQBA",
+      "refused": "unknown_key"
+    },
+    {
+      "name": "signed by the root",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiMGMzNTcyZDMzZDVhZDg4ZCJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.B3woBdGJvYLOLZhGOwywwtS-lsI_Ves0wA86MCZGmO7dvwHGYrjvyeO15Rg1MYdV7v-3_-CNw1F71os8I8uCDg",
+      "refused": "unknown_key"
+    },
+    {
+      "name": "a partner's key claiming our issuer",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiMmJiMTJiMTE2NzRlM2RjNyJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8yMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiIsInN1YiI6InRlbl9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImRlcGxveW1lbnRfaWQiOiJkZXBfYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0cmFja2luZ19kb21haW4iOiJnby5leGFtcGxlLm5ldCIsImxpY2Vuc2VfY2xhc3MiOiJjdXN0b21lciIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMzYxNjAwMH0._7dyjvOmiZbYIXRHte9Fi1SuL8-LtfgcXLzkm2pCENnfW5sMWyK1rsXMS4W1udLdm8tMCpzRmvngCdgdSRu0CA",
+      "refused": "wrong_issuer"
+    },
+    {
+      "name": "a partner's key signing a Pro licence",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiMmJiMTJiMTE2NzRlM2RjNyJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXJzLmV4YW1wbGUudGVzdCIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.hA8schtdfnuOr_mWz4z6IibvtM_zreXKYX4r4NjHmC6afmORaNm2suJj5luCy63jYy2pBdH1zi99oo4LoQg3Cg",
+      "refused": "class_not_allowed"
+    },
+    {
+      "name": "payload changed",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMTEwNDAwLCJncmFjZV91bnRpbCI6MTgwMTExMDQwMH0.HBYdytHMXgLjRVmNjlwcxouHKuj79m_b3OOiDuDwjOnw_kBVufFuZAylawYnSydOYUr2e9pHVpMGIZYAWIYsDg",
+      "refused": "bad_signature"
+    },
+    {
+      "name": "signature cut short",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.HBYdytHMXgLjRVmNjlwcxouHKuj79m_b3OOiDuDwjOnw_kBVufFuZAylawYnSydOYUr2e9pHVpMGIZYAWIYs",
+      "refused": "bad_signature"
+    },
+    {
+      "name": "alg none",
+      "document": "current",
+      "token": "eyJhbGciOiJub25lIiwidHlwIjoicDIwMi1lbnRpdGxlbWVudCtqd3MiLCJraWQiOiJkZTZhYTA3NGQ0MDg1YzFhIn0.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.HBYdytHMXgLjRVmNjlwcxouHKuj79m_b3OOiDuDwjOnw_kBVufFuZAylawYnSydOYUr2e9pHVpMGIZYAWIYsDg",
+      "refused": "malformed"
+    },
+    {
+      "name": "a header key we do not write",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSIsImp3ayI6e319.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.HBYdytHMXgLjRVmNjlwcxouHKuj79m_b3OOiDuDwjOnw_kBVufFuZAylawYnSydOYUr2e9pHVpMGIZYAWIYsDg",
+      "refused": "malformed"
+    },
+    {
+      "name": "padded base64",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxMDI0MDAwLCJncmFjZV91bnRpbCI6MTgwMTAyNDAwMH0.HBYdytHMXgLjRVmNjlwcxouHKuj79m_b3OOiDuDwjOnw_kBVufFuZAylawYnSydOYUr2e9pHVpMGIZYAWIYsDg==",
+      "refused": "malformed"
+    },
+    {
+      "name": "a revocation list given as an entitlement",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItcmV2b2NhdGlvbnMrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImlhdCI6MTc5ODA4NjQwMCwicmV2b2tlZCI6WyJlbnRfMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJlbnRfOTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTkiXX0.4Vzqp8636c4YfiJGM3dUjvdRtMrz6Y8t5Z33O8KSlP30U0LcqS-wDpuSfi84PVhmMOYKI35DhtRtPFweHjcWDA",
+      "refused": "wrong_type"
+    },
+    {
+      "name": "no iat",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImV4cCI6MTgwMTAyNDAwMCwiZ3JhY2VfdW50aWwiOjE4MDEwMjQwMDB9.wuwt5epY8EBfPmrLreuZ-4xNi8ObkNgsOfVTBHPPaGzp6Eze_oFPbnHGicOquV1AGTe_7ATsaZ8mCzWkgLFtBA",
+      "refused": "bad_claim"
+    },
+    {
+      "name": "a life of 41 days",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoxODAxNTQyNDAwLCJncmFjZV91bnRpbCI6MTgwMTU0MjQwMH0.dMcQ_hcruE6vEyNXaVhQiI-J9F1NxkD679DTFkKRY3lKFxLJNLhiG52soHrnnpuWAgJUSc5DZJS1-6xpzEDlAw",
+      "refused": "bad_claim"
+    },
+    {
+      "name": "a time that is text",
+      "document": "current",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiZGU2YWEwNzRkNDA4NWMxYSJ9.eyJpc3MiOiJodHRwczovL215LnRyYWNraW5nMjAyLmNvbSIsImp0aSI6ImVudF8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInN1YiI6Imluc19kNDY0ZTZiODUzN2I3YzNkMjM4ZWJhZDFjZGRjMjNhYSIsInRyYWNraW5nX2RvbWFpbiI6InRyYWNrLmV4YW1wbGUuY29tIiwibGljZW5zZV9jbGFzcyI6ImNsaWNrc2VydmVyX3BybyIsImlhdCI6MTc5ODAwMDAwMCwiZXhwIjoiMTgwMTAyNDAwMCIsImdyYWNlX3VudGlsIjoxODAxMDI0MDAwfQ.7u6G9A8X932z7MYtWwFpWs7KZ9N-RBsW_ctFuFKin4kl3v8wEHYMi7NO-YymTTUiRYl2umiGbqZP45mdu-9PAg",
+      "refused": "bad_claim"
+    }
+  ],
+  "standings": [
+    {
+      "of": "pro install",
+      "sub": "ins_d464e6b8537b7c3d238ebad1cddc23aa",
+      "domain": "track.example.com",
+      "now": 1798000000,
+      "is": "licensed"
+    },
+    {
+      "of": "pro install",
+      "sub": "ins_d464e6b8537b7c3d238ebad1cddc23aa",
+      "domain": "track.example.com",
+      "now": 1801023999,
+      "is": "licensed"
+    },
+    {
+      "of": "pro install",
+      "sub": "ins_d464e6b8537b7c3d238ebad1cddc23aa",
+      "domain": "track.example.com",
+      "now": 1801024000,
+      "is": "expired"
+    },
+    {
+      "of": "no grace_until",
+      "sub": "ins_d464e6b8537b7c3d238ebad1cddc23aa",
+      "domain": "track.example.com",
+      "now": 1801024000,
+      "is": "expired"
+    },
+    {
+      "of": "pro, cancelled, paid until day 10",
+      "sub": "ins_d464e6b8537b7c3d238ebad1cddc23aa",
+      "domain": "track.example.com",
+      "now": 1798864000,
+      "is": "expired"
+    },
+    {
+      "of": "pro install",
+      "sub": "ins_d464e6b8537b7c3d238ebad1cddc23aa",
+      "domain": "track.example.com",
+      "now": 1798000000,
+      "revocations": "list",
+      "is": "revoked"
+    },
+    {
+      "of": "free install",
+      "sub": "ins_d464e6b8537b7c3d238ebad1cddc23aa",
+      "domain": "track.example.com",
+      "now": 1798000000,
+      "revocations": "list",
+      "is": "licensed"
+    },
+    {
+      "of": "pro install",
+      "sub": "ins_d464e6b8537b7c3d238ebad1cddc23aa",
+      "domain": "track.example.com",
+      "now": 1798000000,
+      "revocations": "empty",
+      "is": "licensed"
+    },
+    {
+      "of": "pro install",
+      "sub": "ins_cccccccccccccccccccccccccccccccc",
+      "domain": "track.example.com",
+      "now": 1798000000,
+      "is": "not_this_install"
+    },
+    {
+      "of": "pro install",
+      "sub": "ins_d464e6b8537b7c3d238ebad1cddc23aa",
+      "domain": "other.example.com",
+      "now": 1798000000,
+      "is": "not_this_install"
+    },
+    {
+      "of": "partner tenant with 30 days of grace",
+      "sub": "ten_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "domain": "go.example.net",
+      "now": 1801024000,
+      "is": "grace"
+    },
+    {
+      "of": "partner tenant with 30 days of grace",
+      "sub": "ten_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "domain": "go.example.net",
+      "now": 1803615999,
+      "is": "grace"
+    },
+    {
+      "of": "partner tenant with 30 days of grace",
+      "sub": "ten_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "domain": "go.example.net",
+      "now": 1803616000,
+      "is": "expired"
+    }
+  ]
+}

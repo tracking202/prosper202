@@ -686,7 +686,44 @@ final class MysqlLookupRepositoriesIntegrationTest extends TestCase
         self::assertSame(1, self::rowsIn('202_site_urls'));
     }
 
+    /**
+     * MySQL 8 answers errno 3988 to a lookup by such a byte.
+     *
+     * @dataProvider modes
+     */
+    public function testAUrlWithAByteThatIsNoUtf8IsStoredAsAUrlSpellsItAndFoundAgain(string $mode): void
+    {
+        $repo = $this->location($mode);
+        $url = "http://ex\xFFample.com/caf\xE9?q=\xC3\xA9\xFF\xFE&n=\xE2\x82";
+
+        $id = $repo->findOrCreateSiteUrl($url);
+        self::assertSame($id, $repo->findOrCreateSiteUrl($url));
+        self::assertSame($id, $repo->findOrCreateClickSiteUrl($url));
+        self::assertSame(
+            "http://ex%FFample.com/caf%E9?q=\xC3\xA9%FF%FE&n=%E2%82",
+            self::value('SELECT site_url_address FROM 202_site_urls WHERE site_url_id = ' . $id)
+        );
+        $domain = $repo->findOrCreateSiteDomain($url);
+        self::assertSame(
+            'ex%FFample.com',
+            self::value('SELECT site_domain_host FROM 202_site_domains WHERE site_domain_id = ' . $domain)
+        );
+        self::assertSame(1, self::rowsIn('202_site_urls'));
+        self::assertSame(1, self::rowsIn('202_site_domains'));
+    }
+
     // ── Device ──────────────────────────────────────────────────────
+
+    /** @dataProvider modes */
+    public function testADeviceNameWithAByteThatIsNoUtf8IsStoredAndFoundAgain(string $mode): void
+    {
+        $repo = new MysqlDeviceRepository($this->connection($mode));
+
+        $id = $repo->findOrCreateDevice("Pix\xFFel 4", DeviceType::Mobile);
+        self::assertSame($id, $repo->findOrCreateDevice("Pix\xFFel 4", DeviceType::Mobile));
+        self::assertSame('Pix?el 4', self::value('SELECT device_name FROM 202_device_models WHERE device_id = ' . $id));
+        self::assertSame(1, self::rowsIn('202_device_models'));
+    }
 
     /** @dataProvider modes */
     public function testDeviceNamesAreStoredAsSentAndFoundAgain(string $mode): void
@@ -886,7 +923,7 @@ final class MysqlLookupRepositoriesIntegrationTest extends TestCase
     }
 
     /**
-     * connect2.php's PLATFORMS takes its ids from the factory's repository,
+     * functions-click-visitor.php's PLATFORMS takes its ids from the factory's repository,
      * on the click path's own connection: a phone and a tablet that name one
      * model are each their type, and a model name past its column is one
      * row, where it was a new row on every click.
@@ -899,7 +936,7 @@ final class MysqlLookupRepositoriesIntegrationTest extends TestCase
         $root = dirname(__DIR__, 2);
         require_once $root . '/202-config/DeviceDetect.php';
         require_once $root . '/tests/Config/fixtures/lift-function.php';
-        eval('use UAParser\Parser; ' . lift_class($root . '/202-config/connect2.php', 'PLATFORMS'));
+        eval('use UAParser\Parser; ' . lift_class($root . '/202-config/functions-click-visitor.php', 'PLATFORMS'));
         self::q("SET SESSION sql_mode = ''");
         $agent = static fn (string $model, string $mobile): string => 'Mozilla/5.0 (Linux; Android 10; ' . $model
             . ') AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 ' . $mobile . 'Safari/537.36';

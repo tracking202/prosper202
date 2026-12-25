@@ -17,6 +17,8 @@ require_once __DIR__ . '/_includes/destination_panels.php';
 require_once __DIR__ . '/_includes/ad_connection_panel.php';
 require_once __DIR__ . '/_includes/ad_campaigns_panel.php';
 
+use Api\V3\Exception\ConflictException;
+use Api\V3\Support\AgentGuardGate;
 use Prosper202\AdPlatforms\AdConnectionInputException;
 use Prosper202\AdPlatforms\AdConnectionStore;
 use Prosper202\AdPlatforms\AdPlatformUnavailable;
@@ -138,9 +140,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $level = is_string($_POST['level'] ?? null) ? $_POST['level'] : '';
                 $objectId = is_string($_POST['object_id'] ?? null) ? $_POST['object_id'] : '';
                 OpenAiAdsCampaigns::path($level);
+                // With the agents' kill switch on, what a person turns on here is not paused later.
+                $turnOn = static fn (): ?array => AgentGuardGate::forRequest($db, '', $userId, true)->run(
+                    $userId,
+                    "/ad-connections/$connectionId/$level/" . rawurlencode($objectId) . '/activate',
+                    [],
+                    static fn (): ?array => $adCampaigns()->setStatus($userId, $connectionId, $level, $objectId, 'activate', false)
+                );
                 $done = match ($action) {
                     'ad_campaign_pause' => $adCampaigns()->setStatus($userId, $connectionId, $level, $objectId, 'pause', false),
-                    'ad_campaign_activate' => $adCampaigns()->setStatus($userId, $connectionId, $level, $objectId, 'activate', false),
+                    'ad_campaign_activate' => $turnOn(),
                     'ad_campaign_template' => $adCampaigns()->setTemplate($userId, $connectionId, $level, $objectId, null, false),
                     default => $adCampaigns()->attachEventSettings($userId, $connectionId, $objectId, [], false),
                 };
@@ -351,7 +360,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($action === 'resend' && $deliveryId === null) {
                     $errors['delivery'] = 'The form did not name a delivery; nothing was changed.';
                 } else {
-                    $again = (new DestinationQueue($conn, $store))->resend($userId, $id, $deliveryId, $status, time());
+                    // The log's own button on a conversion held back because its click looks like a bot (BotHold).
+                    $realSale = $action === 'resend' && ($_POST['real_sale'] ?? null) === '1';
+                    $again = (new DestinationQueue($conn, $store))->resend($userId, $id, $deliveryId, $status, time(), $realSale);
                     if ($again === null) {
                         $errors['destination'] = 'That destination is not one of yours, or was deleted.';
                     } elseif ($again['queued'] === 0) {
@@ -384,6 +395,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (AdPlatformUnavailable $e) {
             // OpenAI was not reached, or is limiting requests: its own sentence, which is not about the key.
             $errors['openai'] = $e->getMessage();
+        } catch (ConflictException $e) {
+            // The agents' kill switch is at work on this account: nothing was sent.
+            $errors['action'] = $e->getMessage();
         } catch (\Throwable $e) {
             error_log(p202UncaughtLogLine('Setup › Destinations: ' . $action . ' failed', $e));
             $errors['action'] = 'That could not be done. Try again; if it keeps failing, the server\'s error log says why.';
@@ -431,7 +445,7 @@ $googleAccounts = new GoogleAdsAccounts();
 $now = time();
 $queue = new DestinationQueue($conn, $store);
 $health = $queue->health($userId, array_map(static fn (array $d): int => (int) $d['destination_id'], $destinations), $now - 7 * 86400, $now);
-$privacy = \Prosper202\Http\PrivacySetting::forAccount($conn, $userId);
+$privacy = \Prosper202\Http\PrivacySetting::forPurpose($conn, $userId, \Prosper202\Http\PrivacyPurpose::Consent);
 $campaignLabels = [];
 foreach (p202_setup_campaign_options($db, $userId) as $group) {
     foreach ($group['options'] as $campaignId => $option) {
@@ -514,6 +528,9 @@ template_top('Destinations');
     <div class="p202-page-header__text">
         <h1 class="p202-page-header__title">Destinations</h1>
         <p class="p202-page-header__desc">Send each conversion to your ad platforms from this server, as it is recorded. Personal data leaves only if you turn on hashed user data: then a SHA-256 hash of a customer's email or phone goes, and to the platforms that take them the visitor's IP address (whole, cut to its network, or not at all, as you set) and browser.</p>
+    </div>
+    <div class="p202-page-header__actions">
+        <a class="btn btn-secondary" href="<?php echo p202_setup_e($base . '202-account/docs.php?doc=privacy-policy'); ?>"><i class="bi bi-book"></i> Privacy policy guide</a>
     </div>
 </div>
 
@@ -752,7 +769,7 @@ if ($logDestination !== null) {
                     <?php } ?>
                 </div>
                 <?php } ?>
-                <div class="form-text">Google Ads takes a conversion 6 hours after its click, so those wait until then, uncounted as tries. Conversions go out within a minute or two, sent by the minutely cron job and retried with backoff (8 tries over about a day). A conversion whose click was guessed is never sent (withheld). <?php echo p202_setup_e(p202_destination_privacy_sentence($privacy)); ?> Change the setting in <?php echo p202_destination_privacy_link($base); ?>. The same from a script: <code>p202 destination</code> or <code>/api/v3/destinations</code>.</div>
+                <div class="form-text">Google Ads takes a conversion 6 hours after its click, so those wait until then, uncounted as tries. Conversions go out within a minute or two, sent by the minutely cron job and retried with backoff (<?php echo \Prosper202\Delivery\RetryPolicy::MAX_ATTEMPTS; ?> tries over about three days). A conversion whose click was guessed is never sent (withheld). <?php echo p202_setup_e(p202_destination_privacy_sentence($privacy)); ?> Change the setting in <?php echo p202_destination_privacy_link($base); ?>. The same from a script: <code>p202 destination</code> or <code>/api/v3/destinations</code>.</div>
             </div>
         </section>
     </div>
@@ -781,7 +798,8 @@ if ($logDestination !== null) {
                     <select class="form-select<?php echo p202_setup_invalid($ga4Errors, 'settings.client_id_source'); ?>" id="ga4_client_id_source" name="client_id_source">
                         <?php echo p202_setup_options(['click' => 'Made from the click (p202.<click id>)', 'c1' => 'In c1', 'c2' => 'In c2', 'c3' => 'In c3', 'c4' => 'In c4'], $value('client_id_source', 'click')); ?>
                     </select>
-                    <div class="form-text">GA4 ties an event to a browser session only by its _ga client id. If your landing page passes it on a c variable, pick that one.</div>
+                    <div class="form-text">GA4 ties an event to a browser session only by its _ga client id. If your landing page passes it on a c variable, pick that one. A click whose variable looks like an email address or a phone number is not sent.</div>
+                    <div class="form-text">After adding it, Edit maps c1-c4, the keyword and UTM values to event parameters. A value that looks like an email address or a phone number is left out, since Google Analytics takes neither; the log names the parameter.</div>
                 </div>
                 <div class="form-check mb-3">
                     <input class="form-check-input" type="checkbox" id="ga4_send_user_data" name="send_user_data" value="1"<?php echo $value('send_user_data') === '1' ? ' checked' : ''; ?>>
@@ -795,7 +813,7 @@ if ($logDestination !== null) {
                     </select>
                 </div>
                 <?php } ?>
-                <div class="form-text mb-3">Prosper202 does not record a visitor's consent: state what your consent banner collected, or leave it unstated. <?php echo p202_setup_e(p202_destination_privacy_sentence($privacy)); ?></div>
+                <div class="form-text mb-3">State what your consent banner collected from visitors outside Europe, or leave it unstated. <?php echo p202_setup_e(p202_destination_privacy_sentence($privacy)); ?></div>
                 <div class="p202-form-actions">
                     <button type="submit" class="btn btn-primary">Add destination</button>
                 </div>

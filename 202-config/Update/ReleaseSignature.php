@@ -6,7 +6,7 @@ namespace Prosper202\Update;
 
 /**
  * The 1-click upgraders install only a zip signed by Tracking202's release key
- * (Ed25519, detached), downloaded over HTTPS from my.tracking202.com.
+ * (Ed25519, detached), downloaded over HTTPS from my.prosper202.com.
  */
 final class ReleaseSignature
 {
@@ -16,7 +16,9 @@ final class ReleaseSignature
      */
     public const string PUBLIC_KEY = 'PLACEHOLDER-SET-THE-RELEASE-PUBLIC-KEY';
 
-    public const string HOST = 'my.tracking202.com';
+    public const string HOST = 'my.prosper202.com';
+    /** The same server's name before 1.9.83, which its feeds may still give. */
+    private const string FORMER_HOST = 'my.tracking202.com';
     public const int MAX_REDIRECTS = 3;
     public const int MAX_BYTES = 400_000_000;
     private const string NO_KEY =
@@ -147,7 +149,8 @@ final class ReleaseSignature
     }
 
     /**
-     * $url when it is https://my.tracking202.com at the default port with no credentials; else null.
+     * $url when it is https on my.prosper202.com, or on its former name, at the default port with no
+     * credentials; else null.
      *
      * @return non-empty-string|null
      */
@@ -160,7 +163,7 @@ final class ReleaseSignature
         if (
             !is_array($parts)
             || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
-            || strtolower((string)($parts['host'] ?? '')) !== self::HOST
+            || !in_array(strtolower((string)($parts['host'] ?? '')), [self::HOST, self::FORMER_HOST], true)
             || isset($parts['port']) || isset($parts['user']) || isset($parts['pass'])
         ) {
             return null;

@@ -6,6 +6,7 @@ namespace Tests\Api\V3;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\DataSeeder;
+use Prosper202\Database\PrereleaseRepair;
 use Prosper202\Database\Tables\ClickTables;
 
 /**
@@ -19,8 +20,10 @@ use Prosper202\Database\Tables\ClickTables;
  * no cause, and a read that works is untouched. So does every 5xx answered
  * outside the dispatcher's last catch: the key's roles (an AuthException),
  * the Android install intake (pre-auth, its own catch), the Apple postback
- * receiver (its own entry point) and an offline conversion fetch URL
- * (pre-auth, its own catch).
+ * receiver (its own entry point), an offline conversion fetch URL
+ * (pre-auth, its own catch) and the referral key document (its own entry
+ * point). A database an earlier build of the code's version stamped
+ * (PrereleaseRepair) is behind too.
  *
  * @group integration
  */
@@ -31,7 +34,7 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
     private const USER = 3962;
     private const BEHIND = '1.9.55';
     /** The tables the failures below take away, each for one request. */
-    private const BROKEN = ['202_roles', '202_app_registrations', '202_offline_conversion_feeds'];
+    private const BROKEN = ['202_roles', '202_app_registrations', '202_offline_conversion_feeds', '202_referral_keys'];
     /** Stands for the seeded API key in a header a data provider writes. */
     private const KEY = '{key}';
 
@@ -232,6 +235,8 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
             'an offline conversion fetch URL' => [
                 '202_offline_conversion_feeds', 'GET', '/api/v3/offline-conversions/' . str_repeat('k', 43) . '?file=conversions.csv',
                 [], '', ['strict' => $feed, 'off' => $feed]],
+            'the referral key document' => ['202_referral_keys', 'GET', '/.well-known/referral-keys/index.php', [], '',
+                ['strict' => 'Internal server error', 'off' => 'Internal server error']],
         ];
         $out = [];
         foreach ($cases as $name => [$table, $method, $path, $headers, $body, $messages]) {
@@ -301,6 +306,32 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
         self::assertSame(200, $status, 'a read the schema does not decide still answers');
     }
 
+    /** An install stamped this version before the delivery queue had its last column: the upgrade page mends it, and the answer says so. */
+    public function testAQueueShortOfAColumnNamesTheUpgrade(): void
+    {
+        self::requireScratch();
+        self::q('UPDATE 202_version SET version = ' . self::str(PROSPER202_VERSION));
+        self::q("INSERT INTO 202_attribution_exports SET user_id = " . self::USER . ", model_id = 1, group_by = 'campaign', range_start = 1, range_end = 2,
+            status = 'completed', queued_at = 1, created_at = 1, updated_at = 1");
+        $export = (int) self::requireScratch()->insert_id;
+        $paths = ['/api/v3/deliveries', '/api/v3/attribution/exports', '/api/v3/attribution/exports/' . $export];
+        self::q('ALTER TABLE 202_outbox DROP COLUMN first_failed_at');
+        self::q('DELETE FROM 202_schema_repairs');
+        try {
+            $answers = array_map(self::get(...), $paths);
+        } finally {
+            PrereleaseRepair::record(self::requireScratch());
+            self::q("ALTER TABLE 202_outbox ADD COLUMN first_failed_at int(10) unsigned NOT NULL DEFAULT '0' AFTER replayed_at");
+        }
+        foreach ($answers as $i => [$status, $body]) {
+            self::assertSame([503, 'upgrade_pending'], [$status, $body['code'] ?? null], $paths[$i]);
+            self::assertStringContainsString('an earlier build of version ' . PROSPER202_VERSION, $body['message'] ?? '');
+            self::assertStringContainsString('Open 202-config/upgrade.php', $body['message'] ?? '');
+        }
+        self::assertSame([200, 200, 200], array_column(array_map(self::get(...), $paths), 0));
+        self::q("DELETE FROM 202_attribution_exports WHERE export_id = $export");
+    }
+
     /**
      * @dataProvider failuresOutsideTheDispatcher
      * @param list<string> $headers
@@ -335,6 +366,57 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
             [500, $message, 'server_error'],
             [$status, $answer['message'] ?? null, $answer['code'] ?? null]
         );
+    }
+
+    public function testAFailureOnADatabaseAnEarlierBuildStampedNamesTheUpgrade(): void
+    {
+        $db = self::requireScratch();
+        self::deployedOver(PROSPER202_VERSION);
+        $failing = '/api/v3/ltv/breakdown?by=campaign';
+        self::assertStringStartsWith('302 ', self::upgradePage(), 'nothing to do');
+        self::assertSame([false, PROSPER202_VERSION], self::systemInfo());
+        self::q('DELETE FROM 202_schema_repairs');
+        try {
+            $sentence = 'the database needs an upgrade: an earlier build of version ' . PROSPER202_VERSION . ' set it up, and the version'
+                . ' has changed its schema since. Open 202-config/upgrade.php on the site (signed in) to finish it.';
+            [$status, $body] = self::get($failing);
+            self::assertSame([503, $sentence, 'upgrade_pending'], [$status, $body['message'] ?? null, $body['code'] ?? null]);
+            [$status, $body] = self::legacyReport();
+            self::assertSame([503, $sentence], [$status, $body['msg'] ?? null]);
+            [$status, $body] = self::without('strict', '202_offline_conversion_feeds', 'GET',
+                '/api/v3/offline-conversions/' . str_repeat('k', 43) . '?file=conversions.csv', [], '');
+            self::assertSame([503, $sentence, 'upgrade_pending'], [$status, $body['message'] ?? null, $body['code'] ?? null]);
+            [$status] = self::get('/api/v3/campaigns');
+            self::assertSame(200, $status, 'a read the schema does not decide still answers');
+            self::assertSame([true, PROSPER202_VERSION], self::systemInfo());
+            self::assertStringStartsWith('200 ', $page = self::upgradePage());
+            self::assertStringContainsString('name="token"', $page, 'the page the answer names offers the upgrade');
+        } finally {
+            PrereleaseRepair::record($db);
+        }
+        [$status] = self::get($failing);
+        self::assertSame(500, $status);
+    }
+
+    /** @return array{mixed, mixed} whether GET /system/info says the upgrade is needed, and the schema's version */
+    private static function systemInfo(): array
+    {
+        [$status, $body] = self::get('/api/v3/system/info');
+        self::assertSame(200, $status, (string) json_encode($body));
+
+        return [$body['data']['database_upgrade_needed'] ?? null, $body['data']['schema_version'] ?? null];
+    }
+
+    /** 202-config/upgrade.php's status and page. */
+    private static function upgradePage(): string
+    {
+        $ch = curl_init(self::$base['strict'] . '/202-config/upgrade.php');
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20]);
+        $page = (string) curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+
+        return $status . ' ' . $page;
     }
 
     /** @return iterable<string, array{string}> */

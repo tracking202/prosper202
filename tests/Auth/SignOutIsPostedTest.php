@@ -12,7 +12,7 @@ use Tests\Support\SourceScan;
  * GET signed out, so a link or an image on any other site could sign a person
  * out. The page is reached only through p202_signout_form(), so nothing in the
  * served tree names it but that helper: no link, no redirect, no script that
- * opens it by GET (clickservers.php submits the chrome's form).
+ * opens it by GET.
  *
  * The scan reads the page's file name as written, outside comments. A name
  * assembled from parts ('signout' . '.php') is not seen. What the page does
@@ -69,7 +69,7 @@ final class SignOutIsPostedTest extends TestCase
         self::assertSame('post', strtolower($form->getAttribute('method')));
         self::assertSame('https://t.example/202-account/signout.php', $form->getAttribute('action'));
         self::assertSame('p202c-signout', $form->getAttribute('class'));
-        self::assertTrue($form->hasAttribute('data-p202-signout'), 'the mark clickservers.php submits by');
+        self::assertTrue($form->hasAttribute('data-p202-signout'), 'the mark a script submits it by');
 
         $inputs = $form->getElementsByTagName('input');
         self::assertSame(1, $inputs->length);

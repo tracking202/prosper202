@@ -11,6 +11,7 @@ final class TableRegistry
 {
     // Core tables
     public const string VERSION = '202_version';
+    public const string SCHEMA_REPAIRS = '202_schema_repairs';
     public const string SESSIONS = '202_sessions';
     public const string CRONJOBS = '202_cronjobs';
     public const string CRONJOB_LOGS = '202_cronjob_logs';
@@ -24,6 +25,11 @@ final class TableRegistry
     public const string CHANGE_LOG = '202_change_log';
     public const string DELETED_LOG = '202_deleted_log';
     public const string SYNC_AUDIT = '202_sync_audit';
+
+    // The append-only audit log (Prosper202\Audit)
+    public const string AUDIT_LOG = '202_audit_log';
+    public const string AUDIT_CHAIN = '202_audit_chain';
+    public const string AUDIT_STATE = '202_audit_state';
 
     // Product analytics for the portal (202-config/Messaging/MessagingService.class.php)
     public const string MESSAGING_SYNC = '202_messaging_sync';
@@ -45,7 +51,10 @@ final class TableRegistry
     public const string CLICK_FILTER_ENTRIES = '202_click_filter_entries';
     public const string IPQS_SCORES = '202_ipqs_scores';
     public const string IPQS_PROGRESS = '202_ipqs_progress';
+    public const string API_KEY_ACTIVITY = '202_api_key_activity';
+    public const string API_KEY_REVOCATIONS = '202_api_key_revocations';
     public const string ALERT_SETTINGS = '202_alert_settings';
+    public const string PROPOSAL_NOTICES = '202_proposal_notices';
     public const string ALERT_STATE = '202_alert_state';
     public const string ALERT_LOG = '202_alert_log';
     public const string CURRENCY_CHANGES = '202_currency_changes';
@@ -64,14 +73,21 @@ final class TableRegistry
     public const string CLICKS_TOTAL = '202_clicks_total';
     public const string CLICK_LATEST_VISITS = '202_click_latest_visits';
     public const string CLICK_CONSENT_REFUSALS = '202_click_consent_refusals';
+    public const string CLICK_CONSENT_STATES = '202_click_consent_states';
+    public const string IP_RETENTION = '202_ip_retention';
+    public const string PRIVACY_REQUESTS = '202_privacy_requests';
     public const string CLICK_OPENAI_REFS = '202_click_openai_refs';
     public const string CLICK_REQUEST_FLAGS = '202_click_request_flags';
+    public const string CLICK_AGENTS = '202_click_agents';
     public const string CONSENT_RECORDS = '202_consent_records';
     public const string CONSENT_NOTICES = '202_consent_notices';
     public const string PURLINK_EXIT_ORDER = '202_purlink_exit_order';
     public const string PURLINK_PIXEL_FIRES = '202_purlink_pixel_fires';
     public const string RECLICK_BACKFILL = '202_reclick_backfill';
     public const string CLICKS_FILTER_REASON = '202_clicks_filter_reason';
+    public const string REPEAT_VISIT_OUTCOMES = '202_repeat_visit_outcomes';
+    public const string REPEAT_VISIT_SUPERSEDED = '202_repeat_visit_superseded';
+    public const string REPEAT_VISIT_BACKFILL = '202_repeat_visit_backfill';
     public const string CLICKS_PUBLISHER = '202_clicks_publisher';
     public const string CLICKS_AD_IDS = '202_clicks_ad_ids';
 
@@ -106,6 +122,7 @@ final class TableRegistry
     public const string LANDING_PAGE_CHECKS = '202_landing_page_checks';
     public const string LANDING_PAGE_LAST_SEEN = '202_landing_page_last_seen';
     public const string LANDING_PAGE_SPLIT_TESTS = '202_landing_page_split_tests';
+    public const string LANDING_PAGE_AI_STEPS = '202_landing_page_ai_steps';
     public const string TEXT_ADS = '202_text_ads';
     public const string CAMPAIGN_ECONOMICS = '202_campaign_economics';
 
@@ -132,17 +149,23 @@ final class TableRegistry
     public const string NOTIFICATION_PENDING = '202_notification_pending';
     public const string NOTIFICATION_ACK_COUNTERS = '202_notification_ack_counters';
     public const string NOTIFICATION_CORRECTION_URLS = '202_notification_correction_urls';
+    public const string OUTBOX = '202_outbox';
+    public const string DELIVERY_RECEIVERS = '202_delivery_receivers';
     public const string SLACK_NOTICES = '202_slack_notices';
     public const string OFFLINE_CONVERSION_FEEDS = '202_offline_conversion_feeds';
     public const string OFFLINE_CONVERSION_NAMES = '202_offline_conversion_names';
     public const string LEGACY_GOOGLE_FEED_FETCHES = '202_legacy_google_feed_fetches';
     public const string POSTBACK_AUTH = '202_postback_auth';
+    public const string SAVED_POSTBACKS = '202_saved_postbacks';
+    public const string REFUSED_SALES = '202_refused_sales';
     public const string DESTINATIONS = '202_destinations';
     public const string GOOGLE_ADS_GEO_RECEIPTS = '202_google_ads_geo_receipts';
     public const string DESTINATION_DELIVERIES = '202_destination_deliveries';
     public const string AD_CONNECTIONS = '202_ad_connections';
     public const string INBOUND_LOG = '202_inbound_log';
     public const string INBOUND_LOG_PRUNE = '202_inbound_log_prune';
+    // Server postbacks answered before they were recorded (Prosper202\Conversion\PostbackQueue)
+    public const string POSTBACK_QUEUE = '202_postback_queue';
     public const string HELD_PAYMENT_NOTIFICATIONS = '202_held_payment_notifications';
     public const string SHOPIFY_PENDING_REFUNDS = '202_shopify_pending_refunds';
     public const string SHOPIFY_REFUND_TRANSACTIONS = '202_shopify_refund_transactions';
@@ -153,11 +176,21 @@ final class TableRegistry
     public const string DEPLOYMENT_SECRETS = '202_deployment_secrets';
     public const string GEOIP_REFRESH = '202_geoip_refresh';
     public const string LICENCE_ANSWERS = '202_licence_answers';
+    public const string HOST_SURVEY = '202_host_survey';
+    public const string LICENCE_ENTITLEMENT = '202_licence_entitlement';
+    public const string LICENCE_REVOCATIONS = '202_licence_revocations';
     public const string EGRESS_PROXY = '202_egress_proxy';
     public const string SIGN_IN_PAGE = '202_sign_in_page';
+    public const string BACKUP_SETTINGS = '202_backup_settings';
+    public const string BACKUP_RUNS = '202_backup_runs';
     // Each account's integration secrets, sealed (Prosper202\Security\IntegrationSecretStore), and their changes
     public const string INTEGRATION_SECRETS = '202_integration_secrets';
     public const string INTEGRATION_SECRET_EVENTS = '202_integration_secret_events';
+
+    // Extensions (ExtensionTables)
+    public const string EXTENSIONS = '202_extensions';
+    public const string EXTENSION_VERSIONS = '202_extension_versions';
+    public const string EXTENSION_EVENTS = '202_extension_events';
 
     // Identity graph (IdentityTables)
     public const string IDENTITY_KEYS = '202_identity_keys';
@@ -173,6 +206,7 @@ final class TableRegistry
     public const string CUSTOMER_FIELDS = '202_customer_fields';
     public const string CUSTOMER_FIELD_VALUES = '202_customer_field_values';
     public const string REVENUE_RECEIPTS = '202_revenue_receipts';
+    public const string REVENUE_REFERENCE_REPAIRS = '202_revenue_reference_repairs';
     public const string REVENUE_EVENTS = '202_revenue_events';
     public const string REVENUE_LINE_ITEMS = '202_revenue_line_items';
     public const string PRODUCTS = '202_products';
@@ -240,6 +274,9 @@ final class TableRegistry
     // Forecast tables
     public const string FORECAST_EVENTS = '202_forecast_events';
 
+    // Tracking checks (Prosper202\Setup\TrackingCheck): what each account's own test click and postback found
+    public const string SETUP_CHECKS = '202_setup_checks';
+
     // Review plans: saved checks of chosen reports, run on a schedule
     public const string REVIEW_PLANS = '202_review_plans';
     public const string REVIEW_PLAN_CHECKS = '202_review_plan_checks';
@@ -296,6 +333,8 @@ final class TableRegistry
     public const string BOT202_FACEBOOK_PIXEL_ASSISTANT = '202_bot202_facebook_pixel_assistant';
     public const string BOT202_FACEBOOK_PIXEL_CONTENT_TYPE = '202_bot202_facebook_pixel_content_type';
     public const string BOT202_FACEBOOK_PIXEL_CLICK_EVENTS = '202_bot202_facebook_pixel_click_events';
+    // What each traffic source's outbound click is worth, from the cron job (Prosper202\Click\FacebookPixelValues)
+    public const string BOT202_FACEBOOK_PIXEL_VALUES = '202_bot202_facebook_pixel_values';
 
     // Shared benchmarks (BenchmarkTables): each account's switches, group and what it sent
     public const string BENCHMARK_SETTINGS = '202_benchmark_settings';
@@ -310,6 +349,32 @@ final class TableRegistry
     // What an AI agent acting through the API may change or spend, and its decisions
     public const string AGENT_GUARD = '202_agent_guard';
     public const string AGENT_GUARD_LOG = '202_agent_guard_log';
+
+    // Referral signing keys and the signed event ledger (ReferralTables)
+    public const string REFERRAL_KEYS = '202_referral_keys';
+    public const string LEDGER_STATE = '202_ledger_state';
+    public const string LEDGER_RECORDS = '202_ledger_records';
+    public const string LEDGER_ENTRIES = '202_ledger_entries';
+    public const string LEDGER_CHECKPOINTS = '202_ledger_checkpoints';
+    public const string REFERRAL_SETTINGS = '202_referral_settings';
+    public const string REFERRAL_INSTALL = '202_referral_install';
+    public const string REFERRAL_CLAIMS = '202_referral_claims';
+    public const string REFERRAL_DOCUMENTS = '202_referral_documents';
+    public const string REFERRAL_MERCHANT_KEYS = '202_referral_merchant_keys';
+    public const string REFERRAL_REGISTRY = '202_referral_registry';
+
+    // What an AI agent proposed, changed and tried on an account (Prosper202\Agent\Journal)
+    public const string AGENT_JOURNAL = '202_agent_journal';
+    public const string AGENT_GUARD_PAUSES = '202_agent_guard_pauses';
+
+    // An edge in front of the install (Prosper202\Edge)
+    public const string EDGE_KEYS = '202_edge_keys';
+    public const string EDGE_CLICKS = '202_edge_clicks';
+    public const string EDGE_STATE = '202_edge_state';
+    public const string EDGE_REFUSALS = '202_edge_refusals';
+    public const string EDGE_DELIVERIES = '202_edge_deliveries';
+    public const string EDGE_CONFIG = '202_edge_config';
+    public const string EDGE_CONFIG_CHANGES = '202_edge_config_changes';
 
     /**
      * Get all table names as an array.

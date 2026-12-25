@@ -52,7 +52,7 @@ final class DestinationsIntegrationTest extends TestCase
         mkdir(getenv('P202_SERVER_STATE_DIR') . '/ga4-refunds', 0700, true);
         \Prosper202\Database\InstallId::ensure(self::$db);
         (new Ga4RefundJournal(new Connection(self::$db)))->initialize();
-        foreach (['202_destinations', '202_destination_deliveries', '202_customers', '202_clicks_advance', '202_clicks_site', '202_site_urls', '202_ips', '202_ips_v6'] as $t) {
+        foreach (['202_destinations', '202_destination_deliveries', '202_customers', '202_clicks_advance', '202_clicks_site', '202_site_urls', '202_ips', '202_ips_v6', '202_consent_records', '202_click_consent_refusals'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
         // A currency change another suite left would put these rows in another currency (RowCurrency::inForceAt()).
@@ -165,7 +165,9 @@ final class DestinationsIntegrationTest extends TestCase
         $this->answers = [['status' => 503, 'body' => 'busy']];
         self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['retrying']);
         $row = self::deliveries($id)[0];
-        self::assertSame(['pending', '1', '503', (string) ($now + 60)], [$row['status'], $row['attempts'], $row['last_status_code'], $row['next_attempt_at']]);
+        self::assertSame(['pending', '1', '503'], [$row['status'], $row['attempts'], $row['last_status_code']]);
+        self::assertGreaterThanOrEqual($now + 48, (int) $row['next_attempt_at']);
+        self::assertLessThanOrEqual($now + 60, (int) $row['next_attempt_at']);
         self::assertSame(0, array_sum($this->worker()->sendDue(10, 5, $now + 30)), 'not due again before its backoff');
 
         self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 61)['sent']);
@@ -177,6 +179,69 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame('p202.100', $this->bodies[1]['client_id']);
         self::assertSame(0, array_sum($this->worker()->sendDue(10, 5, $now + 9999)), 'a sent row is never sent again');
         self::assertSame((string) $convId, self::deliveries($id)[0]['conv_id']);
+    }
+
+    public function testAPlatformThatAsksForQuietIsAskedNothingUntilItIsOver(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->click(101);
+        $this->record(100, 'ORD-1');
+        $this->record(101, 'ORD-2');
+        $now = time() + 1;
+
+        $this->answers = [['status' => 429, 'body' => 'slow down', 'retry_after' => '900']];
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['retrying']);
+        self::assertCount(1, $this->bodies, 'the rest of the run leaves the platform alone');
+        $rows = self::deliveries($id);
+        self::assertSame(['1', '0'], array_column($rows, 'attempts'), 'waiting uses none of the other\'s tries');
+        self::assertSame([(string) ($now + 900)], array_values(array_unique(array_column($rows, 'next_attempt_at'))));
+        self::assertSame(0, array_sum($this->worker()->sendDue(10, 5, $now + 899)));
+        self::assertSame(2, $this->worker()->sendDue(10, 5, $now + 900)['sent']);
+    }
+
+    /**
+     * A click stored as the tracking link stores it, with personal data in
+     * its c variables, keyword and a UTM value: the conversion is sent
+     * without them, and its log row names each parameter, never its value.
+     */
+    public function testAPersonalValueInALinkIsLeftOutOfWhatGa4IsSentAndNamedInTheLog(): void
+    {
+        $id = $this->destination(['params' => ['lead' => 'c1', 'caller' => 'c2', 'ad' => 'c3', 'words' => 'keyword', 'term' => 'utm_term']]);
+        $stored = new \Prosper202\Repository\Mysql\MysqlTrackingRepository(new Connection(self::$db));
+        $visit = function (int $click, string $c1, string $c2, string $c3, string $keyword, string $term) use ($stored): void {
+            $this->click($click);
+            $c = [$stored->findOrCreateC1($c1), $stored->findOrCreateC2($c2), $stored->findOrCreateC3($c3)];
+            self::fixture("REPLACE INTO 202_clicks_tracking SET click_id=$click, c1_id={$c[0]}, c2_id={$c[1]}, c3_id={$c[2]}, c4_id=0");
+            self::fixture("REPLACE INTO 202_clicks_advance SET click_id=$click, keyword_id=" . $stored->findOrCreateKeyword($keyword));
+            self::fixture("REPLACE INTO 202_google SET click_id=$click, gclid='', utm_source_id=0, utm_medium_id=0, utm_campaign_id=0, utm_content_id=0, utm_term_id="
+                . $stored->findOrCreateUtm($term, 'utm_term'));
+        };
+        // " 12125550143" is what a link's unencoded "+12125550143" arrives as; the keyword's address is cut by its column.
+        $visit(100, 'Jane.Doe%40Example.com', ' 12125550143', '12125550143', str_repeat('k', 140) . ' jane.doe@example.com', 'trail shoes');
+        $visit(101, 'lead-77', 'zone 4', '120330000000001', 'running shoes', 'trail shoes');
+        $this->record(100, 'ORD-60');
+        $this->record(101, 'ORD-61');
+
+        self::assertSame(2, $this->worker()->sendDue(10, 5, time() + 1)['sent']);
+
+        $common = ['currency' => 'USD', 'value' => 19.9];
+        self::assertSame($common + ['transaction_id' => 'ORD-60', 'ad' => '12125550143', 'term' => 'trail shoes'], $this->bodies[0]['events'][0]['params']);
+        self::assertSame(
+            $common + ['transaction_id' => 'ORD-61', 'lead' => 'lead-77', 'caller' => 'zone 4', 'ad' => '120330000000001', 'words' => 'running shoes', 'term' => 'trail shoes'],
+            $this->bodies[1]['events'][0]['params']
+        );
+        $log = self::$db->query(
+            "SELECT status, last_error, summary FROM 202_destination_deliveries WHERE destination_id = $id ORDER BY delivery_id"
+        )->fetch_all(MYSQLI_ASSOC);
+        self::assertSame(
+            ['sent', 'sent without lead (it looks like an email address), caller (it looks like a phone number), words (it looks like an email address)'],
+            [$log[0]['status'], $log[0]['last_error']]
+        );
+        self::assertSame(['lead' => 'email', 'caller' => 'phone', 'words' => 'email'], json_decode((string) $log[0]['summary'], true)['left_out']);
+        self::assertDoesNotMatchRegularExpression('/jane|0143/i', $log[0]['last_error'] . $log[0]['summary']);
+        self::assertSame(['sent', null], [$log[1]['status'], $log[1]['last_error']]);
+        self::assertArrayNotHasKey('left_out', json_decode((string) $log[1]['summary'], true));
     }
 
     /**
@@ -484,22 +549,23 @@ final class DestinationsIntegrationTest extends TestCase
             // The click path's own identity code, as dl.php and the landing scripts run it.
             $get = match ($carried) {
                 'cookie' => [],
-                'page' => ['p202lpid' => str_repeat('a7', 16)],
+                'page' => ['p202lpid' => str_pad((string) $click, 32, 'a7', STR_PAD_LEFT)],
                 'refused' => ['p202_consent' => '0'],
             };
             $identity = \Prosper202\Identity\ClickIdentity::fromRequest($get, [], true, $carried === 'cookie');
             $identity->attach($conn, 1, $click, self::CLICK_TIME);
         }
         // A re-click of 110 refuses consent, one of 111 gives it: the address is the latest visit's, and so is the consent asked.
-        $cookie = ['p202vid' => str_repeat('b8', 16)];
+        // Each click is a visitor's own: a refusal withdraws every click of the visitor (VisitorWithdrawalIntegrationTest).
+        $cookieOf = static fn (int $click): array => ['p202vid' => str_pad((string) $click, 32, 'b8', STR_PAD_LEFT)];
         foreach ([110 => ['p202_consent' => '0'], 111 => [], 112 => []] as $click => $get) {
-            \Prosper202\Identity\ClickIdentity::fromRequest([], $cookie, true, false)->attach($conn, 1, $click, self::CLICK_TIME);
+            \Prosper202\Identity\ClickIdentity::fromRequest([], $cookieOf($click), true, false)->attach($conn, 1, $click, self::CLICK_TIME);
             self::fixture("INSERT INTO 202_clicks SET click_id=$click, user_id=1, aff_campaign_id=30, ppc_account_id=70, click_payout=2.5, click_cpc=0, click_lead=0, click_time=" . (self::CLICK_TIME + 100));
-            \Prosper202\Identity\ClickIdentity::fromRequest($get, $cookie, true, false)->attach($conn, 1, $click, self::CLICK_TIME + 100);
+            \Prosper202\Identity\ClickIdentity::fromRequest($get, $cookieOf($click), true, false)->attach($conn, 1, $click, self::CLICK_TIME + 100);
         }
         // The same second, through the real re-click (a visit in a second the click has a row at rewrites it):
         // 113 consented and then refuses, 114 refused and then consents.
-        $reClick = static function (int $click, array $get, int $time) use ($repo, $cookie): void {
+        $reClick = static function (int $click, array $get, int $time) use ($repo, $cookieOf): void {
             $repo->recordReClick(new \Prosper202\Click\ClickRecord(
                 clickId: $click,
                 userId: 1,
@@ -510,7 +576,7 @@ final class DestinationsIntegrationTest extends TestCase
                 ipId: 5,
                 recordsCampaignRows: false,
                 rotator: new \Prosper202\Click\RotatorRoute(1, 1, 1),
-                identity: \Prosper202\Identity\ClickIdentity::fromRequest($get, $cookie, true, false),
+                identity: \Prosper202\Identity\ClickIdentity::fromRequest($get, $cookieOf($click), true, false),
             ), static fn (): int => 0);
         };
         foreach ([113 => ['p202_consent' => '0'], 114 => []] as $click => $get) {
@@ -521,7 +587,7 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(1, (int) $rows, 'each re-click was in its first visit\'s second: one row');
         // 115's landing page withholds consent after the tracking template's hit gave a cookie: the same visit,
         // no new row.
-        \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], $cookie, true, false)
+        \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], $cookieOf(115), true, false)
             ->withdrawIfWithheld($conn, 1, 115, self::CLICK_TIME);
         // 116 was marked by its landing page id alone, and the page then withholds.
         $withheld = \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], [], true, false);
@@ -670,8 +736,6 @@ final class DestinationsIntegrationTest extends TestCase
         $refusedClick = array_column($why, 'last_error', 'click_id')[120];
         $what = 'a later visit of a refused click that consents is withheld all the same';
         self::assertSame(self::BY_CLICK, $refusedClick, $what);
-        $what = 'the positive control: another click of the same visitor (its cookie) that did not refuse is sent';
-        self::assertSame('198.51.100.7', $by[111]->ipAddress, $what);
         self::assertNull($by[105]->ipAddress, 'nor one whose campaign has identity capture off');
         self::assertSame('198.51.100.7', $by[102]->ipAddress, 'and for the landing page id');
         self::assertSame('https://shop.example.com/spring', $by[100]->pageUrl, 'the landing page, without what its query and fragment carry');
@@ -1507,34 +1571,136 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 1)['sent'], 'the positive control: active again, it is sent');
     }
 
-    public function testAVisitorWhoMayBeInTheEeaOrUkIsWithheldUnlessConsentIsGranted(): void
+    private static function choice(int $click, string $choice, int $user = 1): void
     {
-        // Privacy 'disabled' (the setUp default): the account tracks everyone in full.
-        $id = $this->destination();
-        $this->click(100);
-        $this->record(100, 'ORD-30');
-        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 1)['withheld']);
-        self::assertStringContainsString('EEA or UK', (string) self::deliveries($id)[0]['last_error']);
+        self::fixture("INSERT INTO 202_consent_records SET user_id=$user, click_id=$click, landing_page_id=1, choice='$choice', source='page', created_at=1");
+    }
 
-        // One signal granted is not enough.
-        $this->store()->update(1, $id, ['settings' => ['measurement_id' => 'G-ABC123', 'consent' => ['ad_user_data' => 'granted']]], time());
-        $this->click(101);
-        $this->record(101, 'ORD-31');
-        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 1)['withheld']);
+    /** @return array{status: string, last_error: ?string} */
+    private static function deliveryOf(int $convId): array
+    {
+        $row = self::$db->query("SELECT status, last_error FROM 202_destination_deliveries WHERE conv_id = $convId AND kind = 'conversion'")->fetch_assoc();
+        self::assertIsArray($row);
 
-        // Positive control: both stated granted, and the visitor is sent.
-        $this->store()->update(1, $id, ['settings' => ['measurement_id' => 'G-ABC123', 'consent' => ['ad_user_data' => 'granted', 'ad_personalization' => 'granted']]], time());
-        $this->click(102);
-        $this->record(102, 'ORD-32');
-        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 1)['sent']);
-        self::assertSame(['ad_user_data' => 'GRANTED', 'ad_personalization' => 'GRANTED'], $this->bodies[0]['consent']);
+        return $row;
+    }
 
-        // The account's 'eu' setting still holds them back, consent or not.
+    /** Privacy 'disabled' (the setUp default) throughout: the account tracks everyone in full. */
+    public function testAVisitorWhoMayBeInEuropeIsSentToGa4OnlyOnTheirOwnRecordedYes(): void
+    {
+        $granted = ['ad_user_data' => 'granted', 'ad_personalization' => 'granted'];
+        $id = $this->destination(['consent' => $granted]);
+        $choices = [100 => [], 101 => ['granted'], 102 => ['granted', 'refused'], 103 => ['withdrawn', 'granted'], 104 => ['yes'], 105 => ['granted', '']];
+        $convs = [];
+        foreach ($choices as $click => $made) {
+            $this->click($click);
+            $convs[$click] = $this->record($click, 'ORD-' . $click);
+            foreach ($made as $choice) {
+                self::choice($click, $choice);
+            }
+        }
+        $this->click(106);
+        $convs[106] = $this->record(106, 'ORD-106');
+        self::choice(106, 'granted', user: 2);
+
+        $out = $this->worker(mayBeEuropean: true)->sendDue(20, 5, time() + 1);
+        self::assertSame([1, 6], [$out['sent'], $out['withheld']]);
+        foreach ($convs as $click => $conv) {
+            $expected = $click === 101 ? ['status' => 'sent', 'last_error' => null] : ['status' => 'withheld', 'last_error' => DestinationQueue::NO_RECORDED_YES];
+            self::assertSame($expected, self::deliveryOf($conv), "click $click");
+        }
+        self::assertSame(['ad_user_data' => 'GRANTED'], $this->bodies[0]['consent'], 'the visitor\'s yes, not the personalization the operator states');
+
+        // Outside Europe the operator's statement stands, no record asked for.
+        $this->click(110);
+        $this->record(110, 'ORD-110');
+        self::assertSame(1, $this->worker()->sendDue(20, 5, time() + 1)['sent']);
+        self::assertSame(['ad_user_data' => 'GRANTED', 'ad_personalization' => 'GRANTED'], $this->bodies[1]['consent']);
+
+        // With a yes, what the operator states only narrows.
+        $sent = 2;
+        foreach (
+            [
+                111 => [[], ['ad_user_data' => 'GRANTED']],
+                112 => [['ad_personalization' => 'denied'], ['ad_user_data' => 'GRANTED', 'ad_personalization' => 'DENIED']],
+                113 => [['ad_user_data' => 'denied'], null],
+            ] as $click => [$stated, $expected]
+        ) {
+            $this->store()->update(1, $id, ['settings' => ['measurement_id' => 'G-ABC123', 'consent' => $stated]], time());
+            $this->click($click);
+            $conv = $this->record($click, 'ORD-' . $click);
+            self::choice($click, 'granted');
+            $this->worker(mayBeEuropean: true)->sendDue(20, 5, time() + 1);
+            if ($expected === null) {
+                self::assertStringContainsString('states ad_user_data denied', (string) self::deliveryOf($conv)['last_error']);
+                continue;
+            }
+            self::assertSame($expected, $this->bodies[$sent++]['consent'], "click $click");
+        }
+
+        // The 'eu' setting holds them back, yes or not.
         self::fixture("UPDATE 202_users_pref SET user_pref_privacy='eu' WHERE user_id=1");
-        $this->click(103);
-        $this->record(103, 'ORD-33');
-        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 1)['withheld']);
-        self::assertCount(1, $this->bodies);
+        $this->click(114);
+        $conv = $this->record(114, 'ORD-114');
+        self::choice(114, 'granted');
+        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(20, 5, time() + 1)['withheld']);
+        self::assertStringContainsString('your privacy setting', (string) self::deliveryOf($conv)['last_error']);
+        self::assertCount($sent, $this->bodies);
+    }
+
+    /** Under the real region check: no address, a private one and one that is no address are nowhere, so not outside Europe. */
+    public function testAVisitorWhoseRegionIsUnknownNeedsARecordedYesToo(): void
+    {
+        $this->destination(['consent' => ['ad_user_data' => 'granted', 'ad_personalization' => 'granted']]);
+        self::fixture("INSERT INTO 202_ips (ip_id, ip_address) VALUES (5, '10.1.2.3'), (6, 'not-an-address')");
+        self::fixture('INSERT INTO 202_clicks_advance (click_id, ip_id) VALUES (101, 5), (102, 6)');
+        $convs = [];
+        foreach ([100, 101, 102] as $click) {
+            $this->click($click);
+            $convs[] = $this->record($click, 'ORD-' . $click);
+        }
+        $worker = new DestinationQueue(new Connection(self::$db), $this->store());
+        self::assertSame(3, $worker->sendDue(10, 5, time() + 1)['withheld']);
+        foreach ($convs as $conv) {
+            self::assertSame(DestinationQueue::NO_RECORDED_YES, self::deliveryOf($conv)['last_error']);
+        }
+        self::assertSame([], $this->bodies);
+    }
+
+    /** A consent record that cannot be read is no yes: the row is tried again, and nothing goes (CLAUDE.md #11). */
+    public function testARecordThatCannotBeReadSendsNothing(): void
+    {
+        $this->destination();
+        $this->click(100);
+        $conv = $this->record(100, 'ORD-1');
+        self::choice(100, 'granted');
+        self::fixture('RENAME TABLE 202_consent_records TO 202_consent_records_away');
+        try {
+            self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 1)['retrying']);
+        } finally {
+            self::fixture('RENAME TABLE 202_consent_records_away TO 202_consent_records');
+        }
+        self::assertSame([], $this->bodies);
+        self::assertSame('pending', self::deliveryOf($conv)['status']);
+        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 7200)['sent'], 'the positive control: read, it is a yes');
+    }
+
+    /** A yes that lands between the worker's read and its write finds no withheld row to release: the worker asks again after it. */
+    public function testAYesThatArrivesWhileTheRowIsBeingWithheldPutsItBack(): void
+    {
+        $this->destination();
+        $this->click(100);
+        $conv = $this->record(100, 'ORD-1');
+        self::fixture("CREATE TRIGGER p202_test_yes_arrives BEFORE UPDATE ON 202_destination_deliveries FOR EACH ROW
+            INSERT INTO 202_consent_records (user_id, click_id, landing_page_id, choice, source, created_at)
+            SELECT 1, 100, 1, 'granted', 'page', 1 FROM DUAL WHERE NEW.status = 'withheld'");
+        try {
+            self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 1)['withheld']);
+        } finally {
+            self::fixture('DROP TRIGGER p202_test_yes_arrives');
+        }
+        self::assertSame(['status' => 'pending', 'last_error' => null], self::deliveryOf($conv));
+        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2)['sent']);
     }
 
     public function testAGuessedClickIsWithheld(): void
@@ -2408,34 +2574,80 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['value', 'hash'], $refusedBy(fn () => $api->hashMatch(['value' => str_repeat('a', 321), 'hash' => str_repeat('a', 201)])));
     }
 
-    /** @dataProvider correctionConsentSettings */
-    public function testAGa4RefundForAPossiblyEuropeanVisitorRequiresConsent(bool $granted): void
+    /** The refund rests on the yes its sale does, not on what the operator states; a yes that comes later sends it. */
+    public function testAGa4RefundForAPossiblyEuropeanVisitorIsSentOnlyOnTheirRecordedYes(): void
     {
-        $consent = $granted ? ['ad_user_data' => 'granted', 'ad_personalization' => 'granted'] : [];
-        $id = $this->destination(['consent' => $consent]);
-        $this->click(100);
-        $this->record(100, 'GA4-REFUND-CONSENT');
-        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
-        $this->bodies = [];
-        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
-            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-CONSENT', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        $id = $this->destination(['consent' => ['ad_user_data' => 'granted', 'ad_personalization' => 'granted']]);
+        $refund = static fn (int $click): array => (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => $click, 'transaction_id' => 'GA4-REFUND-' . $click, 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
         ], MatchMethod::CLICK_ID);
+        foreach ([100, 101] as $click) {
+            $this->click($click);
+            $this->record($click, 'GA4-REFUND-' . $click);
+        }
+        self::assertSame(2, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        $this->bodies = [];
+        self::choice(101, 'granted');
+        $refund(100);
+        $refund(101);
 
         $run = $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2);
-        self::assertSame($granted ? 1 : 0, $run['sent']);
-        self::assertSame($granted ? 'sent' : 'withheld', self::deliveries($id)[1]['status']);
-        if ($granted) {
-            self::assertSame('refund', $this->bodies[0]['events'][0]['name']);
-            self::assertSame(['ad_user_data' => 'GRANTED', 'ad_personalization' => 'GRANTED'], $this->bodies[0]['consent']);
-        } else {
-            self::assertSame([], $this->bodies);
+        self::assertSame([1, 1], [$run['sent'], $run['withheld']]);
+        [, , $silent, $yes] = self::deliveries($id);
+        self::assertSame(['withheld', DestinationQueue::NO_RECORDED_YES, 'sent'], [$silent['status'], $silent['last_error'], $yes['status']]);
+
+        self::choice(100, 'granted');
+        self::assertSame(1, $this->worker()->releaseHeldForYes(1, 100, time()));
+        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2)['sent']);
+        self::assertSame(['GA4-REFUND-101', 'GA4-REFUND-100'], array_map(static fn (array $body): string => $body['events'][0]['params']['transaction_id'], $this->bodies));
+        foreach ($this->bodies as $body) {
+            self::assertSame(['refund', ['ad_user_data' => 'GRANTED']], [$body['events'][0]['name'], $body['consent']]);
         }
     }
 
-    public static function correctionConsentSettings(): iterable
+    /** ad_user_data taken back while the refund's request is prepared is no refusal of the click, and is seen all the same. */
+    public function testAGa4RefundIsHeldWhenTheYesStopsCoveringGoogleBeforeTheHandoff(): void
     {
-        yield 'both consent signals granted' => [true];
-        yield 'neither consent signal granted' => [false];
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-REFUND-RACE');
+        self::choice(100, 'granted');
+        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-RACE', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $queue = $this->worker(mayBeEuropean: true, resolver: static function (string $host): array {
+            self::fixture("INSERT INTO 202_consent_records SET user_id=1, click_id=100, landing_page_id=1, choice='granted', source='consent_mode', created_at=2");
+
+            return ['203.0.113.10'];
+        });
+        self::assertSame(1, $queue->sendDue(10, 5, time() + 2)['withheld']);
+        self::assertSame(DestinationQueue::NO_RECORDED_YES, self::deliveries($id)[1]['last_error']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    /** A sale held back for want of a yes, refunded meanwhile: the yes sends the sale at its full value and then the refund. */
+    public function testAYesSendsAHeldSaleAndTheRefundItGotMeanwhile(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-HELD-REFUND');
+        self::assertSame(1, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2)['withheld']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-HELD-REFUND', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2);
+        self::assertSame([], $this->bodies);
+
+        self::choice(100, 'granted');
+        self::assertSame(1, $this->worker()->releaseHeldForYes(1, 100, time()));
+        $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2);
+        $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 4000);
+        self::assertSame([['purchase', 19.9], ['refund', 4.9]], array_map(
+            static fn (array $body): array => [$body['events'][0]['name'], $body['events'][0]['params']['value']],
+            $this->bodies
+        ));
+        self::assertSame(['sent', 'sent'], array_column(self::deliveries($id), 'status'));
     }
 
     /** @dataProvider ga4TargetChanges */

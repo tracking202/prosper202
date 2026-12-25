@@ -67,12 +67,68 @@ A key can be named when it is created, for what will use it: `"label"` in the bo
 
 From 1.9.80 each key in the list also carries `last_used_at` (when it last authenticated a request, to within five minutes; `null` when no use is recorded), `last_used_api` (`v1`, `v2` or `v3`), `last_used_client` (the `User-Agent` that request sent, as the client named itself) and `ends_at`. `ends_at` is set on a key that was replaced, in My Account › Personal Settings › API keys, with `POST /users/{id}/api-keys/replace` (body `{"api_key": "<the old key>"}`) or with `p202 user apikey rotate`: the replaced key keeps working for 24 hours and is refused with `401` from then on, with a message saying it was replaced. It stays in the list for seven days after it ends and is then removed. To end a key at once, delete it. Replace answers `409` for a key already replaced and for an AI app's key (connect the app again), and `403` to a scoped caller for a key broader than its own.
 
+From 1.9.82 each key also carries `device_name`: the device an app signed in on ([Signing an app in](35-app-sign-in.md)), or `null` for any other key. Such a key is ended with **Sign out this device** in My Account, by the app itself (`POST /connect/revoke`) or with `DELETE`; replacing it answers `409`.
+
+### What a key did
+
+From 1.9.82, Account › **Key activity** lists each API key and AI connection of yours with the areas it read, changed and proposed in and when, its latest single changes and proposals, and a Revoke button that ends it as API keys' own does. An admin can pick another user they may manage.
+
+- A read or a proposal counts when the API answered it. A change counts when it was made or may have been made: the client hung up, the answer was an error after the write, or an ad platform did not confirm it. A refused request (4xx) does not count.
+- A repeat answered from an earlier request (`idempotent_replay` or `duplicate`) does not count: it changed nothing. Applying a staged change counts as a change by the key that applied it. A `dry_run` counts as a read.
+- A change that reached a second area shows there too when the change feed holds it. `POST /ppc-networks/chatgpt-ads`, for one, also makes a traffic source account.
+- Times are right to within five minutes: a key's further use of the same area inside five minutes is not written, so a busy key costs one write per area in that time.
+- The record is made as the request ends, after the answer is sent. Under PHP-FPM the client does not wait for it. Under other servers the client can wait for it, for about a second at most when another request holds the row. A record that cannot be made is logged. A PHP process that is killed outright records nothing.
+- Single changes come from the change feed: the newest 5,000 each of campaigns, categories, traffic sources, traffic source accounts, landing pages, text ads and tracking links, across the install. For other areas the page has only the time. A part of the feed, or the proposals, that cannot be read is named on the page.
+- Not there: changes made on the web pages (a person made them, not a key), anything before 1.9.82, and API v1 and v2 calls beyond the key's last use.
+- A revoked key stays on the page for 30 days, marked **Revoked**, with who revoked it and when, and what it did up to then. Kept of the key itself are its name and its first four characters: no key, no hash. The hourly cron job removes the record after 30 days. A request still running when its key is revoked may not be in it. A key that was replaced leaves the page a week after it ends, and is not kept.
+- Revoking a key leaves its proposed changes waiting. The page says how many still wait and links to Proposed changes.
+- A proposed delete is answered with the record it would delete, and it counts as a proposal, not as a read.
+
 ## Preference Endpoints
 
 | Method | Path | Auth | Description |
 | ------ | ---- | ---- | ----------- |
 | `GET` | `/users/{id}/preferences` | Self with `access_to_personal_settings`, or a user you may manage | Get user preferences (an integration secret only as whether one is stored, never the secret) |
 | `PUT` | `/users/{id}/preferences` | Self with `access_to_personal_settings`, or a user you may manage | Update preferences |
+
+## Money-loss Alert Endpoints
+
+Personal settings › **Money-loss alerts**
+([what is alerted](../features/money-loss-alerts.md)). The page and these
+routes check every value with the same rule and read the same list. Every
+route asks what the preferences ask: your own with
+`access_to_personal_settings`, or a user you may manage. The `PUT` can be
+staged (`?staged=1`).
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| `GET` | `/users/{id}/alert-settings` | The settings, where the alerts can go (`delivers_to`) and `limits` |
+| `PUT` | `/users/{id}/alert-settings` | Change any of the settings below |
+| `GET` | `/users/{id}/alerts?days=30&limit=20` | The alerts raised, the latest seen first; `days` up to 90, `limit` up to 200 |
+
+| Field | Value | Default |
+| ----- | ----- | ------- |
+| `enabled` | raise alerts at all | on |
+| `notify_email`, `notify_slack`, `notify_webhook` | send them there | on |
+| `gap_multiple` | 2 to 20: how many times its usual gap a campaign may go without a conversion | 5 |
+| `min_conversions` | 3 to 1000: the converting hours in 7 days that make a campaign steady | 10 |
+| `daily_cost_cap` | 0 to 9999999.99: a day's cost with no conversion that is an alert; 0 is no cap | 0 |
+
+A field left out keeps its value; an unknown field or a value out of range is
+a 422 naming it. `delivers_to` has the email address and whether a Slack
+webhook is set, never the webhook's address.
+
+```bash
+curl -s -X PUT "$P202/api/v3/users/1/alert-settings" -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" -d '{"daily_cost_cap": 150, "notify_slack": false}'
+```
+
+Each alert has its `kind`, `message`, the `page` that shows the problem,
+whether it is still going on (`active`), how it was sent (`delivery`:
+`sent`, `failed`, `nowhere` or `not_tried`, with `sent_by` and
+`delivery_note`) and whether it was `dismissed`. `truncated` says there are
+more than `limit`. To show and dismiss what needs attention, alerts and the
+rest, use [`GET /dashboard/attention`](34-attention.md).
 
 ## Click Filter Endpoints
 
@@ -175,10 +231,9 @@ the rule of the settings page that owns it, before anything is written; a key
 not in this table is refused with `422` naming it rather than dropped, and a
 free-text value given as `""` clears it. `GET` returns the whole preferences
 row, and never an integration secret: each one is answered as whether one is
-stored, `"cb_key": {"stored": true}` (or `false`). Those are the ClickBank,
-JVZoo, Zaxaa and IPQS keys, the Slack webhook, the RevContent id and secret,
-the Landing Page Optimizer's `lpo_site_key` and `lpo_bridge_config`, and the
-PayKickstart IPN secret keys (`GET /system/integrations` says how many). A
+stored, `"cb_key": {"stored": true}` (or `false`). Those are the fields set on
+Integrations below (`GET /system/integrations` says how many PayKickstart keys),
+and the Landing Page Optimizer's `lpo_site_key` and `lpo_bridge_config`. A
 column is served as stored only once it is on the list of columns that hold
 no credential (`Prosper202\User\ServedPreferences`), so a new one is a secret
 until someone decides otherwise.
@@ -198,12 +253,17 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_keyword_searched_or_bidded` | `searched`, `bidded` | Personal settings |
 | `user_pref_referer_data` | `browser`, `t202ref` | Personal settings |
 | `user_pref_dynamic_bid` | `0` (cost from the tracker), `1` (from the `t202b` parameter: a bid from 0 to 99.99, or the tracker's CPC for any other) | Personal settings |
-| `user_pref_privacy` | `disabled`, `eu`, `all` (see [Privacy](#privacy-user_pref_privacy) below) | Personal settings |
+| `user_pref_privacy` | `disabled`, `eu`, `all`: the three switches below at once (see [Privacy](#privacy-user_pref_privacy) below) | Personal settings |
+| `user_pref_privacy_masking`, `user_pref_privacy_cookies`, `user_pref_privacy_consent` | `disabled`, `eu`, `all`, each for one purpose; one you do not send keeps its setting | Personal settings |
 | `user_pref_consent_banner` | `1` (landing pages show the consent banner to a visitor the privacy setting holds back, unless the page has a consent tool of its own), `0` (none); see [Visitor consent](#visitor-consent) below | Personal settings |
 | `user_pref_consent_tools` | `1` (landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool), `0` (only `p202.consent()` and the banner count) | Personal settings |
+| `user_pref_consent_signals` | `off`, `restricted`, `all`: what clicks do with a visitor's consent cookies (see [Consent cookies](../features/consent.md#consent-cookies-on-clicks)) | Personal settings |
+| `user_pref_visitor_cookie_days` | `1` to `395`: days the `p202vid` cookie lasts, `180` unless set | Personal settings |
+| `user_retention_clicks_days`, `user_retention_conversions_days`, `user_retention_ips_days`, `user_retention_identity_days`, `user_retention_deliveries_days` | days this account's records are kept, `0` (the default) to keep them: [Retention](#retention) | Personal settings |
 | `user_consent_title`, `user_consent_text`, `user_consent_accept`, `user_consent_reject`, `user_consent_link` | the banner's wording: at most 80, 600, 40, 40 and 40 characters of text with no control characters, or `""` for the default wording | Personal settings |
 | `user_consent_policy_url` | the privacy policy the banner links to: an `http://` or `https://` address of at most 255 characters, or `""` for no link | Personal settings |
 | `user_pref_same_ip_fallback` | `1` (a pixel that names no click credits your latest click from the visitor's IP address), `0` (it credits none); see [Same-IP fallback](#same-ip-fallback-user_pref_same_ip_fallback) below | Personal settings |
+| `user_pref_fast_postbacks` | `1` (a server postback is answered once it is checked and kept, and recorded right after), `0` (it is recorded, then answered; the default); see [Answer postbacks at once](10-conversions.md#answer-postbacks-at-once-user_pref_fast_postbacks) | Personal settings |
 | `user_pref_click_id_params` | the postback parameters your networks send an ad click id back in, comma-separated (`aff_sub3`), or `""` for none; see [Ad click id parameters](#ad-click-id-parameters-user_pref_click_id_params) below | Personal settings |
 | `user_pref_cloak_referer` | `origin`, `never` | Personal settings |
 | `user_pref_ad_settings` | `show_all`, `hide_all` (the offers panel). `hide_login` was removed in 1.9.81 and is refused naming its replacement: an admin of a paid install hides the sign-in page's ad on Account › Settings › Sign-in page ad | Personal settings |
@@ -212,11 +272,13 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_pref_limit` | `10`, `25`, `50`, `75`, `100`, `150`, `200` | report pages |
 | `user_cpc_or_cpv` | `cpc`, `cpv` | report pages |
 | `chart_time_range` | `hours`, `days` | Overview chart (kept in `202_charts`, where the chart reads it) |
-| `user_slack_incoming_webhook` | an `https://` URL at a public address, or `""`: the URL Integrations saves, refused when it names a private, loopback, link-local or metadata address, a local name, a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in `202-config.php` admits the operator's own network). Each notice is checked again when it is sent and gives up after 2 seconds | Integrations |
-| `ipqs_api_key`, `cb_key`, `zaxaa_api_signature` | up to 250 characters, or `""`; changing `cb_key` resets `cb_verified` | Integrations |
-| `jvzoo_ipn_secret_key` | the JVZIPN secret key both JVZoo URLs are verified with, stored trimmed: up to 250 characters of text (a line break, a control character or bytes that are not UTF-8 are refused, since no notification would verify with them), or `""` | Integrations |
-| `paykickstart_ipn_secret_keys` | the keys PayKickstart's product IPN is verified with, one for each PayKickstart campaign, separated by commas, spaces or new lines: at most 20, each 8 to 128 letters, digits and punctuation other than the comma. The list **replaces** every stored key (none can be read back), so send them all; `""` removes them. A key that is not one is refused by its place in the list (`Key 2 is 5 characters long; …`), never by its text | Integrations |
-| `shopify_webhook_secret` | the secret Shopify signs the store's webhooks with (Settings › Notifications › Webhooks, or a custom app's client secret), which `tracking202/static/shopify.php` verifies `X-Shopify-Hmac-Sha256` with, stored trimmed and sealed (it replaces the stored one at once, with no overlap; `documentation/features/integration-secrets.md`): 16 to 250 letters, digits and punctuation, or `""` | Integrations |
+| `cb_key` | at most 250 characters (changing it resets `cb_verified`). `""` removes it | Integrations |
+| `ipqs_api_key` | at most 250 characters. `""` removes it | Integrations |
+| `jvzoo_ipn_secret_key` | the JVZIPN secret key (JVZoo, My Account › Account Details › Seller Settings) both JVZoo URLs are verified with, stored trimmed: at most 250 characters of text (a line break, a control character or bytes that are not UTF-8 are refused, since no notification would verify with them). `""` removes it | Integrations |
+| `paykickstart_ipn_secret_keys` | the keys PayKickstart's product IPN is verified with, one for each PayKickstart campaign, separated by commas, spaces or new lines: at most 20, each 8 to 128 letters, digits and punctuation other than the comma. The list **replaces** every stored key (none can be read back), so send them all. A key that is not one is refused by its place in the list, never by its text. `""` removes it | Integrations |
+| `shopify_webhook_secret` | the secret Shopify signs the store's webhooks with (Settings › Notifications › Webhooks, or a custom app's client secret), which `tracking202/static/shopify.php` verifies `X-Shopify-Hmac-Sha256` with, stored trimmed and sealed (it replaces the stored one at once, with no overlap; `documentation/features/integration-secrets.md`): 16 to 250 letters, digits and punctuation. `""` removes it | Integrations |
+| `user_slack_incoming_webhook` | an `https://` URL at a public address: refused when it names a private, loopback, link-local or metadata address, a local name, a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in `202-config.php` admits the operator's own network). Each notice is checked again when it is sent, and one that fails is tried again for about three days. `""` removes it | Integrations |
+| `zaxaa_api_signature` | at most 250 characters, none a line break or a control character. `""` removes it | Integrations |
 | `user_ltv_customer_cparam` | `0` (off), `1`-`4` (c1-c4) | LTV › Settings |
 | `user_ltv_personalization_fields` | comma list of `first_name`, `last_name`, `company`, `city`, `country`, `cf:<field_key>`, `rec:next_offer` | LTV › Settings |
 | `user_ltv_score_weights` | `volume:N,time:N,scroll:N,video:N,recency:N` summing to 100, or `""` for the defaults | LTV › Settings |
@@ -229,6 +291,27 @@ written. The value `GET` gave, sent back, is no change and passes whatever the
 role (`principal.ltv.settings_write` on [`/capabilities`](17-capabilities.md)).
 
 ### Privacy (`user_pref_privacy`)
+
+From 1.9.83 the setting is three switches, each `disabled`, `eu` or `all`:
+
+| Switch | For a visitor it holds back |
+| ------ | --------------------------- |
+| `user_pref_privacy_masking` | the stored address is masked, and the user agent a conversion keeps is reduced to browser, system and major versions |
+| `user_pref_privacy_cookies` | no tracking cookie is set or read, even after a yes |
+| `user_pref_privacy_consent` | no cookie, and nothing that links the visit to another, until they say yes; a destination is sent nothing about them, even after a yes |
+
+The upgrade gives all three the value the account had, so nothing changes
+until you change one. To ask first and set cookies after a yes, set
+`user_pref_privacy_consent` to `eu` and `user_pref_privacy_cookies` to
+`disabled`. An address is sent to IPQualityScore only when neither the masking
+nor the consent switch is `all`.
+
+`user_pref_privacy` is the strictest of the three. Sent alone it sets all
+three. Sent with a switch it must be the value `GET` gave (a body sent back)
+or the strictest the switches come to; anything else is `422`. When something
+that knows only `user_pref_privacy` has changed it (an older version, after a
+rollback), its value applies to all three. The rest of this section describes
+a visitor all three hold back.
 
 A visitor the setting holds back is also asked before anything links them:
 until they say yes on the landing page, the page keeps and sends no
@@ -296,7 +379,9 @@ no click and no cookie (always the case for a visitor held back, who has
 none) falls back to the visitor's last click by address; under privacy that
 address names a /24, so a click is taken only when it is the one click from
 that block in the look-back window, and with two or more none is, and the
-miss is logged, rather than taking whichever neighbour clicked last. A
+miss is logged, rather than taking whichever neighbour clicked last. It
+makes no guess for a visitor who refuses, nor by a full address (masking
+`disabled`) for one who is set no cookie. A
 conversion pixel makes no guess by address for a visitor held back (the
 [same-IP fallback](#same-ip-fallback-user_pref_same_ip_fallback) below):
 pass the subid in the pixel to credit every one. Rate limits on the public
@@ -319,6 +404,27 @@ as every kind of ad click id, among this account's clicks only. `""` lists
 none, the default. The six names above and the parameters a postback already
 reads (`subid`, `amount`, `txid`, `p202_token` and the like) are refused.
 
+### Retention
+
+Each account sets its own limits, in days, up to `3650`. `0` keeps the
+records, and is what every account has until it chooses, upgraded ones
+included. The hourly cron deletes what is past a limit; it cannot be undone.
+
+| Setting | Least | What happens after it |
+| ------- | ----- | --------------------- |
+| `user_retention_clicks_days` | 30 | the click goes, from every click table and report |
+| `user_retention_conversions_days` | 30 | the conversion goes, with its attribution, goal rows, postbacks and destination deliveries. Clicks that old go too, so a report never counts a click whose conversions are missing. The customer and their revenue in LTV stay. A sale with a newer refund waits for the refund |
+| `user_retention_ips_days` | 1 | the address on a click and a conversion is shortened (a /24, or a /48 for IPv6) and the conversion's user agent is removed |
+| `user_retention_identity_days` | 7 | the identity graph's rows for the click go: its signals' hashes and its link to other visits |
+| `user_retention_deliveries_days` | 7 | delivered and failed LTV webhook deliveries go, payload included; waiting ones stay |
+
+An admin's *Auto-delete click data* (Account › Settings) covers every
+account's clicks besides; the shorter of the two decides. An address is stored
+once for the whole install and named by each click: after the limit no click
+of yours names the full one, but the install's list of addresses still holds
+it. App installs and postbacks have
+[their own windows](19-app-measurement.md#retention).
+
 ### Visitor consent
 
 How a landing page asks the visitors the privacy setting holds back
@@ -335,7 +441,7 @@ How a landing page asks the visitors the privacy setting holds back
   update). A tool on the page keeps the banner away whatever this says.
 
 Each choice made on a page is recorded with the click, its source (`banner`,
-`page`, `tcf` or `consent_mode`) and, for the banner, the wording it was made
+`page`, `tcf`, `consent_mode` or `consent_mode_ads`) and, for the banner, the wording it was made
 under. Global Privacy Control (`Sec-GPC: 1`, `navigator.globalPrivacyControl`)
 is a refusal under every setting, `disabled` included, and a yes does not
 override it.
@@ -362,6 +468,14 @@ so `GET /conversions?match_method=same_ip` lists them.
   privacy setting holds back, one whose pixel request carries a
   `p202_consent` other than `1`, and one on a campaign whose
   `identity_signals` is `0`.
+- **Not from an address a visitor refused at.** When a click of the account's
+  from that address refused consent in the last 30 days, or was made in them
+  and refused, nothing is guessed for the address: the pixel may be that
+  visitor's, and it does not say so.
+- **Of the same campaign.** A pixel that names a campaign is credited only with
+  a click of that campaign: a visitor who clicked another of your offers last
+  does not hand this sale to it. With no campaign named, the latest click of
+  the account.
 - **Whose clicks.** The account whose campaign the pixel names: `px.php`'s
   `acip`, and `cid` on `gpx.php` and `upx.php` (the advanced pixel). A
   `gpx.php` or `upx.php` request with no `cid` (the simple pixel, and the

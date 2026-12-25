@@ -6,6 +6,7 @@ namespace Tests\Release;
 
 use P202Build\ReleaseTree;
 use Tests\Support\ScratchDir;
+use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
@@ -360,6 +361,53 @@ final class ReleaseTreeTest extends TestCase
         self::assertSame([], array_values(preg_grep('/writable/', $tree->verify($stage))));
     }
 
+    /**
+     * The pull request's half of verify()'s reference check: a wrong import
+     * in a file that ships is named, a class only an unshipped file declares
+     * does not resolve, and what does not ship is not read.
+     */
+    public function testCheckReferencesReadsACheckoutAsTheReleaseItWouldMake(): void
+    {
+        $classLoader = realpath(self::REPO . '/vendor/composer/ClassLoader.php');
+        if ($classLoader === false) {
+            self::markTestSkipped('vendor/composer/ClassLoader.php is not installed');
+        }
+        $files = [
+            'app/Http/Refused.php' => "<?php\nnamespace App\\Http;\nclass Refused extends \\Exception {}\n",
+            'app/right.php' => "<?php\nuse App\\Http\\Refused;\nuse Lib\\Thing;\n",
+            'app/wrong.php' => "<?php\nuse App\\Errors\\Refused;\ntry {} catch (Refused) {}\n",
+            'app/dev.php' => "<?php\nuse App\\Dev\\Tool;\n",
+            'app/Dev/Tool.php' => "<?php\nnamespace App\\Dev;\nfinal class Tool {}\n",
+            'tests/T.php' => "<?php\nuse Nowhere\\AtAll;\n",
+        ];
+        $root = $this->tree($files + [
+            'vendor/lib/Thing.php' => "<?php\nnamespace Lib;\nfinal class Thing {}\n",
+            'vendor/autoload.php' => "<?php\n"
+                . "if (!class_exists(\\Composer\\Autoload\\ClassLoader::class, false)) {\n"
+                . '    require ' . var_export($classLoader, true) . ";\n}\n"
+                . "\$loader = new \\Composer\\Autoload\\ClassLoader();\n"
+                . "\$loader->setPsr4('App\\\\', dirname(__DIR__) . '/app');\n"
+                . "\$loader->setPsr4('Lib\\\\', __DIR__ . '/lib');\n"
+                . "return \$loader;\n",
+        ]);
+        $tree = new ReleaseTree($this->manifest(ship: ['app', 'vendor'], exclude: ['tests'], excludeNested: ['app/Dev']));
+
+        $problems = $tree->checkReferences($root, array_keys($files));
+
+        $named = [];
+        foreach ($problems as $problem) {
+            self::assertSame(1, preg_match("/^'([^']+)' \\(referenced at ([^)]+)\\)/", $problem, $m), $problem);
+            $named[$m[1]] = $m[2];
+        }
+        self::assertSame(['App\\Dev\\Tool' => 'app/dev.php:2', 'App\\Errors\\Refused' => 'app/wrong.php:2'], $named);
+
+        self::assertTrue(unlink("{$root}/vendor/autoload.php"));
+        self::assertSame(
+            ['vendor/autoload.php is missing; run composer install --no-dev first'],
+            $tree->checkReferences($root, array_keys($files))
+        );
+    }
+
     public function testShipsFollowsTheSameRulesAsPrune(): void
     {
         $tree = new ReleaseTree($this->manifest(
@@ -704,6 +752,73 @@ final class ReleaseTreeTest extends TestCase
         sort($files);
 
         return $files;
+    }
+
+    /**
+     * verify() runs when a release is built, after the tag: a class name that
+     * resolves to nothing passed every pull request (PHPStan ignores
+     * class.notFound) and stopped the build. This asks it of the app's own
+     * classes; a vendor class still waits for the build.
+     */
+    public function testTheAppsOwnClassNamesResolve(): void
+    {
+        $code = [];
+        foreach (['202-account', '202-config', '202-cronjobs', 'api', 'cli', 'tracking202'] as $dir) {
+            $files = new \RecursiveIteratorIterator(SourceScan::tree(self::REPO . '/' . $dir));
+            foreach ($files as $file) {
+                if ($file->getExtension() === 'php') {
+                    $code[substr($file->getPathname(), strlen(self::REPO) + 1)] = (string) file_get_contents($file->getPathname());
+                }
+            }
+        }
+        self::assertGreaterThan(800, count($code));
+
+        self::assertSame([], self::unresolvedOwnNames($code));
+
+        // The spellings it refuses, and the namespace import it allows.
+        $class = "<?php\nnamespace Api\\V3;\nclass HttpException {}\n";
+        $spellings = [
+            "use Api\\V3\\Exception\\HttpException;" => 'Api\V3\Exception\HttpException',
+            "try { f(); } catch (\\Api\\V3\\Nope \$e) {}" => 'Api\V3\Nope',
+            "new \\Prosper202\\Gone();" => 'Prosper202\Gone',
+            "use Api\\V3\\HttpException; use Api\\V3; use Vendor\\Thing;" => null,
+        ];
+        foreach ($spellings as $line => $name) {
+            $found = self::unresolvedOwnNames(['a.php' => $class, 'b.php' => "<?php\n$line\n"]);
+            self::assertSame($name === null ? [] : [$name], array_keys($found), $line);
+        }
+    }
+
+    /**
+     * @param array<string, string> $code path => source
+     * @return array<string, string> name => first site
+     */
+    private static function unresolvedOwnNames(array $code): array
+    {
+        $known = [];
+        foreach ($code as $source) {
+            foreach (ReleaseTree::declarationsIn($source) as $name) {
+                $parts = explode('\\', strtolower($name));
+                $known[implode('\\', $parts)] = 'class';
+                while (array_pop($parts) !== null && $parts !== []) {
+                    $known[implode('\\', $parts)] ??= 'namespace';
+                }
+            }
+        }
+        $unresolved = [];
+        foreach ($code as $path => $source) {
+            foreach (ReleaseTree::referencesIn($source) as [$name, $kind, $line]) {
+                if (!preg_match('/^(Api|Prosper202)\\\\/', $name) || $kind === 'function' || $kind === 'const') {
+                    continue;
+                }
+                $is = $known[strtolower($name)] ?? null;
+                if ($is === null || ($is === 'namespace' && $kind !== 'import')) {
+                    $unresolved[$name] ??= "$path:$line";
+                }
+            }
+        }
+
+        return $unresolved;
     }
 
     private function removeTree(string $path): void

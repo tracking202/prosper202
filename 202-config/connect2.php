@@ -1,7 +1,5 @@
 <?php
 
-use UAParser\Parser;
-use GeoIp2\Database\Reader;
 
 // Load centralized version configuration
 if (!file_exists(__DIR__ . '/version.php')) {
@@ -13,6 +11,7 @@ require_once(__DIR__ . '/version.php');
 define('P202_CLICK_PATH', true);
 require_once(__DIR__ . '/mysql-error-args.php');
 require_once(__DIR__ . '/functions-shared.php');
+require_once(__DIR__ . '/functions-click-visitor.php');
 
 /**
  * What the click path answers for a throw nothing caught: a 500, unless a
@@ -96,16 +95,24 @@ if ($p202ConnectError !== null) {
 function p202ClickPathPrimaryOnly(string $why): ?\mysqli
 {
     global $dbhost, $dbuser, $dbpass, $dbname;
-    try {
-        $primary = new \mysqli((string) $dbhost, (string) $dbuser, (string) $dbpass, (string) $dbname);
-        if ($primary->connect_errno !== 0) {
-            throw new \RuntimeException((string) $primary->connect_error);
-        }
-    } catch (\Throwable $e) {
-        error_log('The click path could not connect to the database: ' . $why
-            . '; the primary alone: ' . $e->getMessage());
+    for ($try = 1;; $try++) {
+        try {
+            $primary = new \mysqli((string) $dbhost, (string) $dbuser, (string) $dbpass, (string) $dbname);
+            if ($primary->connect_errno !== 0) {
+                throw new \RuntimeException((string) $primary->connect_error, $primary->connect_errno);
+            }
+            break;
+        } catch (\Throwable $e) {
+            // Too many connections: the class's own, just closed, may still count for a moment.
+            if ($try < 4 && in_array($e->getCode(), [1040, 1203, 1226], true)) {
+                usleep(25000 * $try);
+                continue;
+            }
+            error_log('The click path could not connect to the database: ' . $why
+                . '; the primary alone: ' . $e->getMessage());
 
-        return null;
+            return null;
+        }
     }
     require_once __DIR__ . '/Database/ConnectionFactory.php';
     if (!class_exists('DB', false) || !\Prosper202\Database\ConnectionFactory::adoptPrimary('DB', $primary)) {
@@ -128,11 +135,7 @@ function p202ClickPathPrimaryOnly(string $why): ?\mysqli
 // (the URL kept for one, or the 503 page), so nothing is written under
 // another mode.
 if ($db instanceof \mysqli) {
-    // Strict when P202_SQL_STRICT is defined and truthy in config; permissive
-    // by default, for existing installs.
-    $user_sql = defined('P202_SQL_STRICT') && P202_SQL_STRICT
-        ? "SET session sql_mode= 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'"
-        : "SET session sql_mode= ''";
+    $user_sql = p202ClickSqlMode();
     if ($db->query($user_sql) === false) {
         p202LogFailedQuery($db, $user_sql, ['file' => __FILE__, 'line' => __LINE__]);
         $db = null;
@@ -209,7 +212,6 @@ if (extension_loaded('memcache') && class_exists('Memcache')) {
 }
 
 
-
 include_once(CONFIG_PATH . '/functions-auth.php');
 include_once(CONFIG_PATH . '/DeviceDetect.php');
 require ROOT_PATH . 'vendor/autoload.php';
@@ -243,7 +245,9 @@ if (!isset($tid)) {
 // user 1's key, read a value the API's preference update never refreshes.
 if (!isset($_SESSION['privacy'])) {
 
-    $user_sql = "	SELECT 	user_pref_privacy
+    // The whole row: the purpose switches are not there before the 1.9.83
+    // upgrade, and a read that names them would fail and hold everyone back.
+    $user_sql = "	SELECT 	*
 				 FROM   	`202_users_pref`
 				 WHERE  	`202_users_pref`.`user_id`='1'";
 
@@ -267,9 +271,8 @@ if (!isset($_SESSION['privacy'])) {
         // A stored value that is not a setting holds back rather than
         // tracking in full (CLAUDE.md #11), as the app intakes read it
         // (PrivacySetting).
-        $_SESSION['privacy'] = in_array($privacy['user_pref_privacy'], \Prosper202\Http\PrivacySetting::SETTINGS, true)
-            ? $privacy['user_pref_privacy']
-            : 'all';
+        $GLOBALS['p202InstallPrivacy'] = \Prosper202\Http\PrivacySwitches::fromRow($privacy);
+        $_SESSION['privacy'] = $GLOBALS['p202InstallPrivacy']->overall();
     } else {
         // No preferences row: nothing was set, 'disabled' as before 1.9.79,
         // though a new account's row now starts at 'eu' (PrivacySetting).
@@ -289,19 +292,44 @@ if (!isset($_SESSION['privacy'])) {
 // does not move across.
 $ip_address = ipAddress(
     \Prosper202\Http\VisitorIp::fromServer($_SERVER),
-    !\Prosper202\Http\PrivacyMode::tracksInFull($_SESSION['privacy'], p202VisitorMayBeInEu(...))
+    p202InstallPrivacy()->holdsBack(\Prosper202\Http\PrivacyPurpose::Masking, p202VisitorMayBeInEu(...))
 );
 // Forwarding headers from a proxy nobody listed, for Settings' warning.
 \Prosper202\Http\UnlistedProxySighting::record(ROOT_PATH, $_SERVER);
 
 /**
+ * The install's privacy switches as the bootstrap read them; its single
+ * setting for every purpose where only that was read, 'all' where nothing was.
+ */
+function p202InstallPrivacy(): \Prosper202\Http\PrivacySwitches
+{
+    $install = $GLOBALS['p202InstallPrivacy'] ?? null;
+
+    return $install instanceof \Prosper202\Http\PrivacySwitches
+        ? $install
+        : \Prosper202\Http\PrivacySwitches::uniform($_SESSION['privacy'] ?? 'all');
+}
+
+/**
  * The visitor's address as every click-path row stores it (StoredVisitorIp):
- * masked when trackingEnabled() is false. The pixels' "this address's last
+ * masked when p202AddressMasked() says so. The pixels' "this address's last
  * click" lookups take it too, so they compare like with like.
  */
 function p202StoredVisitorIp(): string
 {
-    return \Prosper202\Http\StoredVisitorIp::fromServer($_SERVER, !trackingEnabled());
+    return \Prosper202\Http\StoredVisitorIp::fromServer($_SERVER, p202AddressMasked());
+}
+
+/** The visitor's user agent as a conversion stores it, reduced under the same switch (StoredUserAgent). */
+function p202StoredUserAgent(): string
+{
+    return \Prosper202\Http\StoredUserAgent::fromServer($_SERVER, p202AddressMasked());
+}
+
+/** Whether the masking switch in force shortens this visitor's address. */
+function p202AddressMasked(): bool
+{
+    return p202PrivacySwitches()->holdsBack(\Prosper202\Http\PrivacyPurpose::Masking, p202VisitorMayBeInEu(...));
 }
 
 /**
@@ -331,7 +359,8 @@ function p202ApplyOwnerPrivacy(mixed $ownerId, ?\Prosper202\Database\Connection 
     $owner = is_int($ownerId) ? $ownerId : (is_string($ownerId) && ctype_digit($ownerId) ? (int) $ownerId : 0);
     if ($owner <= 0) {
         error_log('p202 privacy: the click names no account (' . var_export($ownerId, true) . '); holding back');
-        $GLOBALS['p202PrivacyInForce'] = 'all';
+        $GLOBALS['p202PrivacyInForce'] = \Prosper202\Http\PrivacySwitches::uniform('all');
+        $GLOBALS['p202PrivacyRules'] = \Prosper202\Http\PrivacyRules::unreadable();
 
         return;
     }
@@ -339,20 +368,66 @@ function p202ApplyOwnerPrivacy(mixed $ownerId, ?\Prosper202\Database\Connection 
         $db = $GLOBALS['db'] ?? null;
         if (!$db instanceof \mysqli) {
             error_log('p202 privacy: no database to read user ' . $owner . '\'s setting from; holding back');
-            $GLOBALS['p202PrivacyInForce'] = 'all';
+            $GLOBALS['p202PrivacyInForce'] = \Prosper202\Http\PrivacySwitches::uniform('all');
+            $GLOBALS['p202PrivacyRules'] = \Prosper202\Http\PrivacyRules::unreadable();
 
             return;
         }
         $conn = new \Prosper202\Database\Connection($db);
     }
-    $GLOBALS['p202PrivacyInForce'] = \Prosper202\Http\PrivacySetting::strictest(
-        $_SESSION['privacy'] ?? 'all',
-        \Prosper202\Http\PrivacySetting::forAccount($conn, $owner)
+    $rules = \Prosper202\Http\PrivacySetting::rules($conn, $owner);
+    $GLOBALS['p202PrivacyInForce'] = p202InstallPrivacy()->with($rules->switches);
+    $GLOBALS['p202PrivacyRules'] = $rules;
+    $GLOBALS['p202PrivacyOwner'] = [$owner, $conn];
+    // From here on every consent reader takes this request's answer from
+    // p202_consent, the consent cookies' included.
+    $param = \Prosper202\Identity\RequestSignals::CONSENT_PARAM;
+    $sent = $GLOBALS['p202ConsentAsSent'] ??= array_intersect_key($_GET, [$param => true]);
+    if ($sent === []) {
+        unset($_GET[$param]); // an earlier owner's rules may have answered
+    } else {
+        $_GET[$param] = $sent[$param];
+    }
+    $_GET = p202WithConsentCookies($_GET);
+}
+
+/**
+ * $get with the answer the visitor's consent cookies give under the rules in
+ * force (SignalPolicy). For a copy of the query taken before
+ * p202ApplyOwnerPrivacy(), which does it to $_GET.
+ *
+ * @param array<array-key, mixed> $get
+ * @return array<array-key, mixed>
+ */
+function p202WithConsentCookies(array $get): array
+{
+    $rules = $GLOBALS['p202PrivacyRules'] ?? null;
+    if (!$rules instanceof \Prosper202\Http\PrivacyRules) {
+        return $get;
+    }
+
+    return \Prosper202\Consent\Signals\SignalPolicy::apply(
+        $get,
+        \Prosper202\Consent\Signals\ConsentSignals::fromCookies($_COOKIE),
+        $rules->signals,
+        static fn (): bool => p202PrivacySwitches()->holdsBack(
+            \Prosper202\Http\PrivacyPurpose::Consent,
+            p202VisitorMayBeInEu(...)
+        )
     );
 }
 
 /**
- * The privacy setting in force for this request's visitor: what
+ * The strictest privacy setting in force for this request's visitor, over
+ * every purpose; p202PrivacySwitches() has each.
+ */
+function p202PrivacyInForce(): string
+{
+    return p202PrivacySwitches()->overall();
+}
+
+/**
+ * The privacy switches in force for this request's visitor: what
  * p202ApplyOwnerPrivacy() put in force, or 'all' before any endpoint has
  * said whose click this is. Nothing should ask before then — an error logged
  * that early (record_mysql_error()) is the one place that may — so the first
@@ -361,10 +436,10 @@ function p202ApplyOwnerPrivacy(mixed $ownerId, ?\Prosper202\Database\Connection 
  * the address and sets nothing, rather than tracking in full under a
  * setting that may not be the owner's.
  */
-function p202PrivacyInForce(): string
+function p202PrivacySwitches(): \Prosper202\Http\PrivacySwitches
 {
     $inForce = $GLOBALS['p202PrivacyInForce'] ?? null;
-    if (is_string($inForce)) {
+    if ($inForce instanceof \Prosper202\Http\PrivacySwitches) {
         return $inForce;
     }
     static $logged = false;
@@ -374,12 +449,30 @@ function p202PrivacyInForce(): string
             . (is_string($_SERVER['SCRIPT_NAME'] ?? null) ? $_SERVER['SCRIPT_NAME'] : '?') . '); holding back');
     }
 
-    return 'all';
+    return \Prosper202\Http\PrivacySwitches::uniform('all');
 }
 
 /**
- * Whether this visitor may be tracked in full: cookies set, the address
- * stored as it arrived. False under the privacy setting in force
+ * Whether this visitor may be set a click cookie and recognised by it: the
+ * cookie switch allows it and, where the consent switch asks first, this
+ * request carries their yes and no Global Privacy Control.
+ *
+ * @param array<string, mixed> $get
+ */
+function p202CookiesAllowed(array $get): bool
+{
+    return p202PrivacySwitches()->mayRecognise(
+        \Prosper202\Identity\RequestSignals::consentSaidYes(
+            \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER)
+        ),
+        p202VisitorMayBeInEu(...)
+    );
+}
+
+/**
+ * Whether no privacy switch holds this visitor back: tracked in full. A
+ * decision about one purpose asks for that one (p202AddressMasked(),
+ * p202CookiesAllowed()). False under the privacy setting in force
  * (p202PrivacyInForce(): the stricter of the install's and the link owner's)
  * — 'all', or 'eu' for a visitor who may be in the European Union
  * (p202VisitorMayBeInEu()).
@@ -428,8 +521,8 @@ function p202ClickOwner(int $clickId): ?array
  * Whether this request's visitor may be recognised from one request to the
  * next: given the p202vid cookie (p202ClickIdentity()), and matched to an
  * earlier click by address when a pixel names none
- * (p202SameIpFallbackClick()). Not under the privacy setting in force
- * (trackingEnabled()), with consent withheld (a p202_consent other than 1)
+ * (p202SameIpFallbackClick()). Not under the privacy switches in force
+ * (p202CookiesAllowed()), with consent withheld (a p202_consent other than 1)
  * or for a campaign whose identity capture is off
  * (RequestSignals::consentGiven()).
  * One decision for both: a visitor held back from the cookie was still
@@ -441,10 +534,48 @@ function p202ClickOwner(int $clickId): ?array
  */
 function p202MayRecogniseVisitor(array $get, bool $campaignAllows): bool
 {
-    return trackingEnabled() && \Prosper202\Identity\RequestSignals::consentGiven(
+    return p202CookiesAllowed($get) && \Prosper202\Identity\RequestSignals::consentGiven(
         \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
         $campaignAllows
     );
+}
+
+/**
+ * Whether a redirect whose request names no click (off.php, rtr.php's ?lpr=)
+ * may take the last one from the visitor's address. Never for a visitor who
+ * refuses. For one given no click cookie, only by a masked address, which
+ * answers when a single click matches it (LastClickFromAddress): they all
+ * come here, and by a full address the last click may be a colleague's.
+ *
+ * @param array<string, mixed> $get
+ */
+function p202MayGuessClickByAddress(array $get): bool
+{
+    return \Prosper202\Identity\RequestSignals::consentGiven(
+        \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER)
+    ) && (p202CookiesAllowed($get) || p202AddressMasked());
+}
+
+/**
+ * This request's query with p202_consent as the link sent it, for passing on:
+ * p202ApplyOwnerPrivacy() puts a consent cookie's answer in $_GET, and in a
+ * URL that would outrank what the visitor says on the page.
+ *
+ * @return array<array-key, mixed>
+ */
+function p202QueryAsSent(): array
+{
+    $param = \Prosper202\Identity\RequestSignals::CONSENT_PARAM;
+    $sent = $GLOBALS['p202ConsentAsSent'] ?? null;
+
+    $query = $_GET;
+    if ($sent === []) {
+        unset($query[$param]);
+    } elseif ($sent !== null) {
+        $query[$param] = $sent[$param];
+    }
+
+    return $query;
 }
 
 /**
@@ -461,14 +592,42 @@ function p202MayRecogniseVisitor(array $get, bool $campaignAllows): bool
 function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = true): \Prosper202\Identity\ClickIdentity
 {
     $recognised = p202MayRecogniseVisitor($get, $campaignAllows);
+    $held = \Prosper202\Identity\RequestSignals::visitorCookie($_COOKIE);
+    // Null when it could not be read: the cookie is neither used nor taken back.
+    $withdrew = $recognised && $held !== null ? p202VisitorWithdrew($held) : false;
+    $yes = \Prosper202\Identity\RequestSignals::consentSaidYes($get);
 
-    return \Prosper202\Identity\ClickIdentity::fromRequest(
+    $identity = \Prosper202\Identity\ClickIdentity::fromRequest(
         \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
-        $recognised ? $_COOKIE : [],
+        $recognised && $withdrew === false ? $_COOKIE : [],
         $campaignAllows,
-        $mayMint && $recognised,
-        !trackingEnabled()
+        $mayMint && $recognised && $withdrew !== null,
+        !p202CookiesAllowed([]),
+        ($GLOBALS['p202PrivacyRules'] ?? null)?->cookieDays ?? \Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS,
+        $held
     );
+
+    // Someone who withdrew gets a new id only by saying yes.
+    return $withdrew === true && !$yes ? $identity->withoutWithdrawnVisitor($held) : $identity;
+}
+
+/**
+ * Whether the visitor behind this p202vid withdrew consent from the account
+ * whose rules are in force (VisitorWithdrawal), or null when that cannot be read.
+ */
+function p202VisitorWithdrew(#[\SensitiveParameter] string $visitorId): ?bool
+{
+    if (!isset($GLOBALS['p202PrivacyOwner'])) {
+        return null;
+    }
+    [$owner, $conn] = $GLOBALS['p202PrivacyOwner'];
+    try {
+        return (new \Prosper202\Identity\VisitorWithdrawal($conn))->isWithdrawn($owner, $visitorId);
+    } catch (\Throwable $e) {
+        error_log('p202 consent: whether a visitor withdrew could not be read, so their cookie is not used: ' . $e->getMessage());
+
+        return null;
+    }
 }
 
 /**
@@ -548,7 +707,7 @@ function p202DcsClickJs(
 ): string {
     return \Prosper202\Click\PageUpdate::clickScript(
         $get,
-        trackingEnabled(),
+        p202MayRecogniseVisitor($get, true),
         $clickId,
         $landingPageId,
         $userId,
@@ -684,12 +843,9 @@ class FILTER
 }
 
 
-
 /**
  * Whether a rotator rule's redirect row can take a click, in rtr.php and
- * offrtr.php alike. One naming a campaign or landing page that the joins,
- * tied to the account, did not find (deleted, or another account's: CLAUDE.md
- * #27) names nothing, and so does a row with no destination at all.
+ * offrtr.php alike (RuleDestination::isUsable()).
  *
  * @param array<string, mixed> $redirect a redirect row and its joins
  *
@@ -697,15 +853,7 @@ class FILTER
  */
 function p202RuleRedirectIsUsable(array $redirect): bool
 {
-    if (!empty($redirect['redirect_campaign'])) {
-        return !empty($redirect['aff_campaign_id']);
-    }
-    if (!empty($redirect['redirect_lp'])) {
-        return !empty($redirect['landing_page_id']);
-    }
-
-    return !empty($redirect['redirect_url'])
-        || ($redirect['auto_monetizer'] ?? null) != null;
+    return \Prosper202\Rotator\RuleDestination::isUsable($redirect);
 }
 
 /**
@@ -744,7 +892,7 @@ function p202RotatorVisitor(
         static function () use ($db, $userId, $ip, $geo): ?bool {
             try {
                 $conn = \Prosper202\Repository\LookupRepositoryFactory::connection($db);
-                if (\Prosper202\Http\PrivacySetting::forAccount($conn, $userId) === 'all') {
+                if (\Prosper202\Http\PrivacySetting::switches($conn, $userId)->addressSharing() === 'all') {
                     return null; // the account holds every visitor back: nothing is sent
                 }
                 $key = \Prosper202\Rotator\FraudScore::accountKey($conn, $userId);
@@ -846,6 +994,8 @@ function p202ClickUrlTokens(string $clickId, array $click): array
 
     return [
         'subid' => $clickId,
+        // The referral token is placed before this (LinkTokens); a click with none sends its bare id.
+        't202ref' => $clickId,
         't202kw' => $text('keyword'),
         't202pubid' => $text('t202pubid'),
         'c1' => $text('c1'),
@@ -891,6 +1041,19 @@ function replaceClickPlaceholders($url, string $clickId, array $click): string
     return replaceTokens($url, p202ClickUrlTokens($clickId, $click), 1);
 }
 
+/** The URL with the click's referral token wherever the account's links carry one (LinkTokens). */
+function p202FillReferralToken(mysqli $db, string $url, string $clickId, int $ownerId): string
+{
+    $id = \Prosper202\Click\ClickId::parse($clickId);
+
+    return $id === null ? $url : \Prosper202\Referral\LinkTokens::forStoredClick(
+        \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+        $url,
+        $ownerId,
+        $id
+    );
+}
+
 /**
  * Fill a URL's [[tokens]] from the click's rows, read back by its id: for an
  * endpoint that has written them (rtr.php inside its writer, a landing page's
@@ -904,11 +1067,12 @@ function replaceClickPlaceholders($url, string $clickId, array $click): string
  */
 function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
 {
+    $url = p202FillReferralToken($db, (string) $url, (string) $click_id, $ownerId);
     // The tokens no click row is needed for first, so a URL that asks for
     // nothing else (the common [[subid]]) is filled without the read below.
     $url = replaceTokens($url, array_intersect_key(
         p202ClickUrlTokens((string) $click_id, []),
-        array_flip(['subid', 'timestamp', 'random', 'referer'])
+        array_flip(['subid', 't202ref', 'timestamp', 'random', 'referer'])
     ));
     if (!preg_match('/\[\[(.*)\]\]/', (string) $url)) {
         return $url;
@@ -920,7 +1084,6 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
     if ($tokenClickId === null) {
         return replaceClickPlaceholders($url, (string) $click_id, []);
     }
-    $mysql['click_id'] = (string) $tokenClickId;
     // The click's latest visit: a re-click adds a row. Named in the statement
     // itself, so SingleClickReadsNameTheirVisitTest can see it.
     $click_sql = "
@@ -944,7 +1107,7 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
 		        2lc.country_code,
 		        2lr.region_name,
                 2u.user_public_publisher_id,
-		        2lc2.city_name FROM " . \Prosper202\Click\LatestVisit::of($mysql['click_id']) . " AS 2c 
+		        2lc2.city_name FROM " . \Prosper202\Click\LatestVisit::of('?') . " AS 2c 
             	LEFT JOIN `202_clicks_advance` AS 2ca USING (`click_id`) 
             	LEFT OUTER JOIN 202_clicks_tracking AS 2ct ON (2ct.click_id = 2c.click_id) 
             	LEFT OUTER JOIN 202_tracking_c1 AS 2tc1 ON (2ct.c1_id = 2tc1.c1_id) 
@@ -966,23 +1129,17 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
 		        LEFT JOIN `202_locations_city` AS 2lc2 ON (2ca.`city_id` = 2lc2.`city_id`)
                 LEFT JOIN `202_users` AS 2u ON (2u.`user_id` = 2c.`user_id`)
 		    WHERE
-				2c.click_id='" . $mysql['click_id'] . "'
-                AND 2c.user_id='" . $ownerId . "'
+				2c.click_id = ?
+                AND 2c.user_id = ?
 		";
-    // _mysqli_query() answers false for a failed statement, and the fetch
-    // false for a failed read: either is recorded, and the error page.
-    $failed = 'Reading click ' . $mysql['click_id'] . ' for its URL tokens failed';
-    $click_result = _mysqli_query($db, $click_sql);
-    if ($click_result === false) {
-        record_mysql_error($db, $click_sql, $failed);
+    // A failed read is recorded, and the error page. No such click (a page
+    // reading an earlier one by a subid it was sent): its tokens are blank,
+    // as they always were.
+    try {
+        $click_row = p202PreparedRow($db, $click_sql, [$tokenClickId, $tokenClickId, $ownerId], 0) ?? [];
+    } catch (\Prosper202\Database\Exceptions\QueryException) {
+        record_mysql_error($db, $click_sql, 'Reading click ' . $tokenClickId . ' for its URL tokens failed');
     }
-    $click_row = $click_result->fetch_assoc();
-    if ($click_row === false) {
-        record_mysql_error($db, $click_sql, $failed);
-    }
-    // No such click (a page reading an earlier one by a subid it was sent):
-    // its tokens are blank, as they always were.
-    $click_row ??= [];
     // The ids 1.9.79 and 1.9.80 added, read apart (AdClickIdColumns::of()) and only for
     // a URL that asks for one, from a click the read above found the owner's.
     // The msclkid and fbclid among them: 202_bing and 202_facebook, read here
@@ -1037,9 +1194,96 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
     ]);
 }
 
+/**
+ * Whether the visitor of click $clickId refused, whatever the privacy
+ * setting: in this request ($request; p202_consent, Global Privacy Control),
+ * or in an earlier one that stored it, as a landing page's click-out carries
+ * only the click id. A stored refusal that cannot be read is one. Click 0 is
+ * no click: the request alone answers.
+ *
+ * @param array<string, mixed> $request the request's own query
+ */
+function p202VisitorRefused(int|string $clickId, array $request): bool
+{
+    if (\Prosper202\Identity\RequestSignals::refused($_SERVER, $request)) {
+        return true;
+    }
+    if ((int) $clickId <= 0 || \Prosper202\Click\RecordedClicks::has($clickId)) {
+        return false;
+    }
+    $db = $GLOBALS['db'] ?? null;
+    if (!$db instanceof \mysqli) {
+        return true;
+    }
+    try {
+        return \Prosper202\Identity\ConsentRefusal::stands(new \Prosper202\Database\Connection($db), (int) $clickId);
+    } catch (\Throwable $e) {
+        error_log('p202VisitorRefused: whether click ' . (int) $clickId . ' was refused could not be read: ' . $e->getMessage());
+
+        return true;
+    }
+}
+
+/**
+ * For a link that sets no click cookie of its own: after a refusal it
+ * removes the ones there, as setClickIdCookie() does.
+ *
+ * @param array<string, mixed> $request the request's own query
+ */
+function p202ForgetClickCookiesIfRefused(int|string $clickId, int|string $campaignId, array $request): void
+{
+    if (p202VisitorRefused($clickId, $request)) {
+        p202ForgetClickCookies($campaignId);
+    }
+}
+
+/**
+ * Removes every click cookie the browser sent, of any campaign, for a visitor
+ * who refused: left alone they name an earlier click, and a pixel that carries
+ * no subid would credit that one with this visit's conversion. A browser
+ * removes a cookie only by the Domain it was set with: this host's, one above
+ * it, or none (landing.php's createCookie() on a page of this host).
+ *
+ * At most 16 removals an answer: nginx answers 502 when the head outgrows its
+ * buffer (4 KB by default). The general cookies and $campaignId's go first on
+ * this host, then name by name under every Domain, so that each answer leaves
+ * the next one fewer; the install proofs last, as no pixel reads them.
+ */
+function p202ForgetClickCookies(int|string $campaignId): void
+{
+    $proof = \Api\V3\Apps\Android\InstallTokenGrant::PROOF_COOKIE;
+    $names = preg_grep('/^(?:tracking202subid(?:_a_\d*)?(?:-legacy)?|' . $proof . '(?:_a_\d*)?)$/D', array_map('strval', array_keys($_COOKIE))) ?: [];
+    $own = '/_a_' . (int) $campaignId . '(?:-legacy)?$/D';
+    $rank = static fn (string $name): int => !str_contains($name, '_a_') ? 0 : (preg_match($own, $name) === 1 ? 1 : 2);
+    usort($names, static fn (string $a, string $b): int => $rank($a) <=> $rank($b));
+    $first = $then = [];
+    foreach ($names as $name) {
+        for ($up = 0; \Prosper202\Http\CookieDomain::above($_SERVER, $up) !== null; $up++) {
+            if ($up === 0 && $rank($name) < 2) {
+                $first[] = [$name, $up];
+            } else {
+                $then[] = [$name, $up];
+            }
+        }
+    }
+    usort($then, static fn (array $a, array $b): int => str_starts_with($a[0], $proof) <=> str_starts_with($b[0], $proof));
+    $most = 16;
+    if (in_array('tracking202subid', $names, true)) {
+        $most--;
+        setcookie('tracking202subid', '', ['expires' => 1, 'path' => '/']);
+    }
+    foreach (array_slice([...$first, ...$then], 0, $most) as [$name, $up]) {
+        $legacy = str_ends_with($name, '-legacy');
+        setcookie($name, '', ['expires' => 1, 'path' => '/', 'domain' => \Prosper202\Http\CookieDomain::above($_SERVER, $up), 'secure' => !$legacy, 'httponly' => str_starts_with($name, $proof), 'samesite' => $legacy ? '' : 'None']);
+    }
+}
+
 function setClickIdCookie($click_id, $campaign_id = 0)
 {
-    if (trackingEnabled()) {
+    if (p202VisitorRefused($click_id, $_GET)) {
+        p202ForgetClickCookies($campaign_id);
+    } elseif (p202MayRecogniseVisitor($_GET, true)) {
+        // A privacy setting alone gives no new cookie and leaves the ones there.
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = time() + (60 *  60 * 24 * 30);
         $expire_header = 60 *  60 * 24 * 30;
@@ -1078,236 +1322,6 @@ function setClickIdCookie($click_id, $campaign_id = 0)
     }
 }
 
-class PLATFORMS
-{
-
-    /**
-     * The device for this click: the user agent's parse, cached per agent,
-     * then this request's address verdict. botCheck() judges the address, so
-     * its answer must stay out of an entry keyed by the agent, or the first
-     * click from a listed range marks every later visitor with that agent as
-     * a bot for as long as the entry lives.
-     */
-    public static function get_device_info($db, $detect, $ua_string = '')
-    {
-        global $memcacheWorking, $memcache;
-        if (!$detect instanceof DeviceDetect) {
-            $detect = new DeviceDetect();
-        }
-
-        if ($ua_string != '') {
-            $detect->setUserAgent($ua_string);
-        }
-        $ua = $detect->getUserAgent();
-
-        if ($memcacheWorking) {
-            // Not "user-agent": entries under that subject name a device
-            // model found by its name alone, of whatever type clicked first.
-            // The code's version is in the namespace: the parse that makes
-            // the entry is this code's, and it lives 30 days.
-            $key = md5("user-agent-typed" . $ua . \Prosper202\Repository\LookupRepositoryFactory::cacheNamespace());
-            $device_info = $memcache->get($key);
-
-            // A miss as well: an entry without ua_device_family
-            // (ClickBotDetector would parse the agent again), or without
-            // ua_only, the mark of a parse with no address verdict in it
-            // (another visitor's type 4).
-            if (! is_array($device_info)
-                || ! array_key_exists('ua_device_family', $device_info)
-                || ! array_key_exists('ua_only', $device_info)
-            ) {
-                $device_info = PLATFORMS::parseUserAgentInfo($db, $detect);
-                setCache($key, $device_info);
-            }
-        } else {
-            $device_info = PLATFORMS::parseUserAgentInfo($db, $detect);
-        }
-
-        return PLATFORMS::applyAddressVerdict($db, $device_info, (string) $ua);
-    }
-
-    /**
-     * What this request's address says: type 4 and the "Bot" device model
-     * when it is in a range botCheck() lists, and, when $ua names an
-     * assistant, whether the address is one its operator publishes
-     * ('assistant', Prosper202\Click\AssistantClaim); the user agent's
-     * parse unchanged otherwise.
-     */
-    public static function applyAddressVerdict($db, array $device_info, string $ua = ''): array
-    {
-        global $ip_address;
-
-        if (!isset($ip_address)) {
-            $ip_address = \Prosper202\Http\VisitorIp::fromServer($_SERVER);
-        }
-        if (\Prosper202\Click\ClickBotDetector::isAgentForPerson($ua)) {
-            // The address as the request gave it, not $ip_address, which the
-            // privacy setting may have masked to a /24 or /48. With no
-            // connection the lists cannot be read, so the claim is unknown.
-            $device_info['assistant'] = ($db instanceof \mysqli
-                ? \Prosper202\Click\AssistantClaim::forClick(
-                    $db,
-                    $ua,
-                    \Prosper202\Http\VisitorIp::fromServer($_SERVER),
-                    time()
-                )
-                : null) ?? \Prosper202\Click\AssistantClaim::UNKNOWN;
-        }
-        if (!$ip_address || !PLATFORMS::botCheck($ip_address)) {
-            return $device_info;
-        }
-
-        $bot = \Prosper202\Repository\DeviceType::Bot;
-        $device_info['device'] = \Prosper202\Repository\LookupRepositoryFactory::device($db)
-            ->findOrCreateDevice('Bot', $bot);
-        $device_info['type'] = (string) $bot->value;
-
-        return $device_info;
-    }
-
-    /**
-     * What the user agent alone says, as get_device_info() caches it per
-     * agent: nothing here may depend on the request's address.
-     */
-    public static function parseUserAgentInfo($db, $detect)
-    {
-        $parser = Parser::create();
-        $userAgent = $detect->getUserAgent() ?: '';
-        $result = $parser->parse($userAgent);
-        // Before the rewrite to Desktop/Bot below; ClickBotDetector reads it.
-        $uaDeviceFamily = (string) $result->device->family;
-
-        $device = $uaDeviceFamily;
-        if ($detect->isTablet()) {
-            $type = \Prosper202\Repository\DeviceType::Tablet;
-        } elseif ($detect->isMobile()) {
-            $type = \Prosper202\Repository\DeviceType::Mobile;
-        } elseif ($uaDeviceFamily === 'Bot') {
-            $type = \Prosper202\Repository\DeviceType::Bot;
-        } else {
-            $type = \Prosper202\Repository\DeviceType::Desktop;
-            $device = 'Desktop';
-        }
-
-        $devices = \Prosper202\Repository\LookupRepositoryFactory::device($db);
-
-        return [
-            'browser' => $devices->findOrCreateBrowser((string) $result->ua->family),
-            'platform' => $devices->findOrCreatePlatform((string) $result->os->family),
-            'device' => $devices->findOrCreateDevice($device, $type),
-            'type' => (string) $type->value,
-            'ua_device_family' => $uaDeviceFamily,
-            // Marks an entry with no address verdict in it; get_device_info()
-            // treats a cached entry without it as a miss.
-            'ua_only' => true,
-        ];
-    }
-
-    /**
-     * Whether the address is in a listed bot range. Takes the address as
-     * ipAddress() returns it (an object with ->address) or as the plain string
-     * VisitorIp::fromServer() returns, which rtr.php keeps in $ip_address: read
-     * only as an object, a string answered "not a bot" on every rotator click.
-     */
-    public static function botCheck($ip)
-    {
-        global $memcacheWorking, $memcache;
-
-        if (is_string($ip)) {
-            $address = $ip;
-            $ip = new stdClass();
-            $ip->address = $address;
-        }
-
-        // The ranges below are this code's: its version is in the namespace.
-        $ipBotKey = $ip && isset($ip->address)
-            ? md5("ip-bot" . $ip->address . \Prosper202\Repository\LookupRepositoryFactory::cacheNamespace())
-            : null;
-        if ($memcacheWorking && $ipBotKey !== null) {
-            $getFromCache = $memcache->get($ipBotKey);
-        } else {
-            $getFromCache = false;
-        }
-
-        if (!$getFromCache) {
-
-            $ranges = [
-                '199.60.28.0/24',
-                '199.103.122.0/24',
-                '192.197.157.0/24',
-                '207.68.128.0/18',
-                '157.54.0.0/15',
-                '157.56.0.0/14',
-                '157.60.0.0/16',
-                '70.32.128.0/19',
-                '172.253.0.0/16',
-                '173.194.0.0/16',
-                '209.85.128.0/17',
-                '72.14.192.0/18',
-                '66.249.64.0/19',
-                '108.177.0.0/17',
-                '64.233.160.0/19',
-                '66.102.0.0/20',
-                '216.239.32.0/19',
-                '203.208.60.0/24',
-                '66.249.64.0/19',
-                '72.14.199.0/24',
-                '209.85.238.0/24',
-                '204.236.235.245',
-                '75.101.186.145',
-                '31.13.97.0/24',
-                '31.13.99.0/24',
-                '31.13.100.0/24',
-                '66.220.144.0/20',
-                '69.63.189.0/24',
-                '69.63.190.0/24',
-                '69.171.224.0/20',
-                '69.171.240.0/21',
-                '69.171.248.0/24',
-                '173.252.73.0/24',
-                '173.252.74.0/24',
-                '173.252.77.0/24',
-                '173.252.100.0/22',
-                '173.252.104.0/21',
-                '173.252.112.0/24',
-                '17.0.0.0/8',
-                '157.55.39.0/24'
-            ];
-
-            foreach ($ranges as $value) {
-                if (PLATFORMS::check_ip_range($ip, $value)) {
-                    if ($memcacheWorking && $ipBotKey !== null) {
-                        setCache($ipBotKey, true);
-                    }
-
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        return true;
-    }
-
-    public static function check_ip_range($ip, $range)
-    {
-        // Check if IP object and address property exist
-        if (!$ip || !isset($ip->address) || empty($ip->address)) {
-            return false;
-        }
-        
-        if (!str_contains((string) $range, '/')) {
-            $range .= '/32';
-        }
-        [$range, $netmask] = explode('/', (string) $range, 2);
-        $range_decimal = ip2long($range);
-        $ip_decimal = ip2long($ip->address);
-        $wildcard_decimal = 2 ** (32 - (int)$netmask) - 1;
-        $netmask_decimal = ~$wildcard_decimal;
-        return (($ip_decimal & $netmask_decimal) == ($range_decimal & $netmask_decimal));
-    }
-}
 
 /**
  * The installation's install-token key: 32 bytes, null when none was minted.
@@ -1331,6 +1345,18 @@ function p202InstallTokenKey(): ?string
     }
 
     return $key;
+}
+
+/**
+ * The key an edge in front of this install signs its clicks' proof cookies
+ * with; null with no edge. Read only for an edge click whose proof the
+ * install did not sign (InstallTokenGrant).
+ */
+function p202EdgeInstallTokenKey(): ?string
+{
+    return \Api\V3\Apps\Android\InstallTokenKey::loadEdge(
+        new \Prosper202\Database\Connection($GLOBALS['db'] ?? throw new \RuntimeException('no database connection'))
+    );
 }
 
 /**
@@ -1359,7 +1385,8 @@ function p202ProvenInstallToken($clickId): string
         $clickId,
         \Prosper202\Click\RecordedClicks::has($clickId),
         $_COOKIE,
-        'p202InstallTokenKey'
+        'p202InstallTokenKey',
+        'p202EdgeInstallTokenKey'
     );
 }
 
@@ -1385,160 +1412,12 @@ function replaceTokens($url, $tokens = [], $fillblanks = 0)
     return \Prosper202\Conversion\TrafficSourcePixels::replaceTokens($url, $tokens, $fillblanks ? 1 : 0);
 }
 
-function getGeoData($ip)
-{
-    // Handle both string and object input
-    if (is_string($ip)) {
-        $ip_address = $ip;
-    } else {
-        $ip_address = $ip->address ?? '';
-    }
 
-    // Check if GeoIP2 Reader class exists
-    if (!class_exists(\GeoIp2\Database\Reader::class)) {
-        // Fallback to legacy method
-        return [
-            'country' => '',
-            'country_code' => '',
-            'is_european_union' => false,
-            'continent' => '',
-            'city' => '',
-            'region' => '',
-            'region_code' => '',
-            // The key every other answer carries (landing.php reads it): this
-            // one said 'postal', so without the GeoIP library every landing
-            // page script warned "Undefined array key".
-            'postal_code' => ''
-        ];
-    }
-
-    // Opened per lookup, so the lookup after a refresh's rename reads the new
-    // file. One that will not open places nobody and the click goes on; the
-    // log, Settings and the health probes say why.
-    $reader = null;
-    try {
-        try {
-            $reader = new Reader(\Prosper202\GeoIp\CityDatabase::PATH);
-        } catch (\Exception $e) {
-            error_log('getGeoData: the GeoIP database could not be opened (' . $e->getMessage()
-                . '); this visitor is not placed');
-            throw $e;
-        }
-        $record = $reader->city($ip_address);
-        $country = $record->country->name;
-        $country_code = $record->country->isoCode;
-        $is_european_union = $record->country->isInEuropeanUnion;
-        $continent = $record->continent->name;
-        $city = $record->city->name;
-        $region = $record->mostSpecificSubdivision->name;
-        $region_code = $record->mostSpecificSubdivision->isoCode;
-        $postal = $record->postal->code;
-    } catch (\Exception) {
-        $record = '';
-        $country = '';
-        $country_code = '';
-        $is_european_union = false;
-        $continent = '';
-        $city = '';
-        $region = '';
-        $region_code = '';
-        $postal = '';
-    }
-
-
-
-    if ($record != "null") {
-        if ($country == null) {
-            $country = "Unknown country";
-            $country_code = "non";
-        }
-
-        if ($is_european_union == null) {
-            $is_european_union = "Unknown";
-
-            //sometime continent is known as not Europe but EU status is still set as unknown
-            if ($continent != null && $continent != 'Europe') {
-                $is_european_union = false;
-            }
-        }
-
-        if ($continent == null) {
-            $continent = "Unknown continent";
-        }
-
-        if ($city == null) {
-            $city = "Unknown city";
-        }
-
-        if ($region == null) {
-            $region = "Unknown region";
-            $region_code = 'non';
-        }
-
-        if ($postal == null) {
-            $postal = "Unknown postal code";
-        }
-    }
-
-    $geoData = [
-        'country' => $country,
-        'country_code' => $country_code,
-        'is_european_union' => $is_european_union,
-        'continent' => $continent,
-        'region' => $region,
-        'region_code' => $region_code,
-        'city' => $city,
-        'postal_code' => $postal
-    ];
-
-    $reader?->close();
-
-    return $geoData;
-}
-
-function getIspData($ip)
-{
-    $ip_address = is_string($ip) ? $ip : ($ip->address ?? '');
-
-    if ($ip_address === '') {
-        return "Unknown ISP/Carrier";
-    }
-
-    // The ISP databases are user-uploaded (not shipped with the repo), so on
-    // immutable container deployments P202_GEO_DIR points them at a persistent
-    // volume instead of the ephemeral docroot. The shipped GeoLite2-City.mmdb
-    // stays under CONFIG_PATH on purpose — it updates with the image.
-    $geo_dir = getenv('P202_GEO_DIR') ?: CONFIG_PATH . '/geo';
-
-    // Try GeoIP2 ISP database (.mmdb) first
-    $mmdb_file = $geo_dir . '/GeoIP2-ISP.mmdb';
-    if (file_exists($mmdb_file)) {
-        try {
-            $reader = new Reader($mmdb_file);
-            $record = $reader->isp($ip_address);
-            $isp = $record->isp ?: ($record->organization ?: 'Unknown ISP/Carrier');
-            $reader->close();
-            return $isp;
-        } catch (\Exception) {
-            // Fall through to legacy .dat fallback
-        }
-    }
-
-    // Legacy GeoIPISP.dat fallback via PHP geoip extension
-    $dat_file = $geo_dir . '/GeoIPISP.dat';
-    if (file_exists($dat_file) && function_exists('geoip_org_by_name')) {
-        $isp = @geoip_org_by_name($ip_address);
-        if ($isp) {
-            return $isp;
-        }
-    }
-
-    return "Unknown ISP/Carrier";
-}
-
+// Set after a refusal too, as the outbound cookie is: it names the page's own
+// click to its links, so the sale is withheld with that click (RefusedVisitClick).
 function setPCIdCookie($click_id_public)
 {
-    if (trackingEnabled()) {
+    if (p202CookiesAllowed($_GET)) {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = 0;
         $expire_header = 0;
@@ -1556,7 +1435,7 @@ function setPCIdCookie($click_id_public)
 
 function setOutboundCookie($outbound_site_url)
 {
-    if (trackingEnabled()) {
+    if (p202CookiesAllowed($_GET)) {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = 0;
         $expire_header = 0;
@@ -1574,7 +1453,8 @@ function setOutboundCookie($outbound_site_url)
 
 /**
  * The query string a redirect passes on to its destination: every incoming
- * parameter except the tracker's own.
+ * parameter except the tracker's own, names and values percent-encoded here
+ * and nowhere else, so an `&`, a `#` or a line break arrives in its value.
  *
  * Identity parameters are the tracker's too, with one distinction. The
  * landing page's first-party id (p202lpid) never leaves. The customer id (every
@@ -1625,7 +1505,7 @@ function getPrePopVars($vars, bool $toOwnLandingPage = false)
     foreach ($vars as $key => $value) {
         // A list (x[]=1) has no one value to pass on: it went as x=Array.
         if (! in_array($key, $stoplist) && is_string($value)) {
-            $urlvars .= $key . "=" . $value . "&";
+            $urlvars .= rawurlencode((string) $key) . "=" . rawurlencode($value) . "&";
         }
     }
 
@@ -1648,7 +1528,8 @@ function setPrePopVars($urlvars, $redirect_site_url, $b64 = false)
         // remove & at the end of the string
         $urlvars = rtrim((string) $urlvars, '&');
         if ($b64) {
-            $urlvars = "202vars=" . base64_encode($urlvars);
+            // Encoded: base64's '+' would be read back as a space.
+            $urlvars = "202vars=" . rawurlencode(base64_encode($urlvars));
         }
         if (! parse_url((string) $redirect_site_url, PHP_URL_QUERY)) {
 
@@ -1810,7 +1691,8 @@ function p202LogRedirectHit(string $endpoint, string $decision): void
         'sf_site=' . $h('HTTP_SEC_FETCH_SITE'),
         'sf_user=' . $h('HTTP_SEC_FETCH_USER'),
         'ua=' . $h('HTTP_USER_AGENT'),
-        'uri=' . $h('REQUEST_URI'),
+        // The address without the ids that name a person: a tracer needs none.
+        'uri=' . preg_replace('/([?&](?:p202lpid|cust|cust_sig|customer_ref)=)[^&]*/i', '$1-', $h('REQUEST_URI')),
     ]);
 
     $logFile = sys_get_temp_dir() . '/p202-click-debug.log';

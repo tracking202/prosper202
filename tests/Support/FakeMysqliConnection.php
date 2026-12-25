@@ -142,11 +142,15 @@ final class FakeMysqliConnection extends mysqli
     /**
      * A plain query registered with whenQueryContainsReturnRows() answers its
      * rows; any other is mysqli's own query() on this unconnected fake, which
-     * throws, as every query() here did before.
+     * throws, as every query() here did before. Configuring a transaction, whose
+     * begin and commit this answers, succeeds.
      */
     #[\ReturnTypeWillChange]
     public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): mysqli_result|bool
     {
+        if (str_starts_with($query, 'SET TRANSACTION ') || str_starts_with($query, 'ROLLBACK TO SAVEPOINT ')) {
+            return true;
+        }
         $rows = $this->resolveRows($query);
         if ($rows === null) {
             return parent::query($query, $result_mode);
@@ -159,6 +163,16 @@ final class FakeMysqliConnection extends mysqli
     {
         $this->beginTransactionCalled = true;
 
+        return true;
+    }
+
+    public function savepoint(string $name): bool
+    {
+        return true;
+    }
+
+    public function release_savepoint(string $name): bool
+    {
         return true;
     }
 

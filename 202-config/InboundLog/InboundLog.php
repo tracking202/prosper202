@@ -7,6 +7,8 @@ namespace Prosper202\InboundLog;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthGate;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\Edge\EdgeDelivery;
+use Prosper202\Integrations\Registry;
 
 /**
  * The postbacks, pixels and payment notifications this install answered
@@ -43,14 +45,14 @@ final class InboundLog
     public const PRUNE_BATCH = 5000;
 
     /** Outcomes that leave nothing to fix; every other one is listed as refused. */
-    public const ACCEPTED_OUTCOMES = ['recorded', 'reversed', 'duplicate', 'test', 'ignored', 'event_recorded'];
+    public const ACCEPTED_OUTCOMES = ['queued', 'recorded', 'reversed', 'duplicate', 'test', 'ignored', 'event_recorded', 'counted'];
 
     /**
-     * Accepted outcomes that wrote a conversion or event (the accepted column
-     * is 1). The others, a replayed transaction id included, wrote nothing and
+     * Accepted outcomes that wrote a conversion or event, or a receipt that is
+     * to become one (the accepted column is 1). The others, a replayed transaction id included, wrote nothing and
      * can be sent at any rate, so they are capped and pruned with the refusals.
      */
-    public const BACKED_OUTCOMES = ['recorded', 'reversed', 'event_recorded'];
+    public const BACKED_OUTCOMES = ['queued', 'recorded', 'reversed', 'event_recorded'];
 
     /**
      * Refusals of a conversion that named no click of the account: an unknown
@@ -69,20 +71,33 @@ final class InboundLog
     ];
     public const MAX_SEARCH = 255;
 
+    /** The seconds whose undelivered conversions are said to be all listed, or not. */
+    public const UNDELIVERED_WINDOW = 7 * 86400;
+
     /** How long a "record it now" in progress keeps another from starting on the same row. */
     public const REPLAY_CLAIM_SECONDS = 120;
 
     private const COLUMNS = 'inbound_id, user_id, received_at, endpoint, method, http_status, outcome, reason,'
-        . ' click_id, conversion_id, transaction_id, fields, auth, replayed_at, replay_done, match_method';
-
-    public const ENDPOINTS = ['pb', 'gpb', 'px', 'gpx', 'upx', 'clickbank', 'jvzoo', 'paykickstart', 'shopify', 'zaxaa'];
+        . ' click_id, conversion_id, transaction_id, fields, auth, replayed_at, replay_done, match_method, postback_id';
 
     public function __construct(private readonly \mysqli $db)
     {
     }
 
+    /** @return list<string> the endpoints a row can name: the postbacks and pixels, then the integrations' */
+    public static function endpoints(): array
+    {
+        return [...self::POSTBACK_ENDPOINTS, ...array_keys(Registry::inbound())];
+    }
+
     /** Answers whether the row was written. */
     public function append(Entry $entry, ?int $now = null): bool
+    {
+        return $this->insert($entry, $now) !== null;
+    }
+
+    /** The row's id, or null when it was not written. */
+    public function insert(Entry $entry, ?int $now = null): ?int
     {
         try {
             $now ??= time();
@@ -91,15 +106,18 @@ final class InboundLog
             $accepted = $userId > 0 && in_array($entry->outcome, self::BACKED_OUTCOMES, true);
             if (!$accepted && $this->unbackedCapReached($conn, $userId, $now)) {
                 if ($userId === 0 || $this->canOmitCappedReceipt($conn, $userId, $now)) {
-                    return false;
+                    return null;
                 }
             }
+            // Named only when there is one: until the 1.9.81 upgrade has made the column, no request can name one.
+            $onPostback = $entry->postbackId !== null;
             $stmt = $conn->prepareWrite(
                 'INSERT INTO ' . TableRegistry::INBOUND_LOG
-                . ' (user_id, received_at, endpoint, method, http_status, outcome, accepted, reason, click_id, conversion_id, transaction_id, fields, auth, match_method)'
-                . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                . ' (user_id, received_at, endpoint, method, http_status, outcome, accepted, reason, click_id, conversion_id, transaction_id, fields, auth, match_method'
+                . ($onPostback ? ', postback_id' : '') . ')'
+                . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?' . ($onPostback ? ', ?' : '') . ')'
             );
-            $conn->bind($stmt, 'iissisisiissss', [
+            $conn->bind($stmt, 'iissisisiissss' . ($onPostback ? 'i' : ''), [
                 $userId,
                 $now,
                 substr($entry->endpoint, 0, 24),
@@ -107,22 +125,86 @@ final class InboundLog
                 $entry->httpStatus,
                 substr($entry->outcome, 0, 32),
                 $accepted ? 1 : 0,
-                mb_substr($entry->reason, 0, 500, 'UTF-8'),
+                mb_substr(Redactor::sentence($entry->reason), 0, 500, 'UTF-8'),
                 $entry->clickId,
                 $entry->conversionId,
                 $entry->transactionId === null ? null : mb_substr(Redactor::scalar($entry->transactionId), 0, 255, 'UTF-8'),
                 Redactor::encode($entry->fields),
                 in_array($entry->auth, PostbackAuthGate::PRESENTED, true) ? $entry->auth : '',
                 $entry->matchMethod === null ? null : substr($entry->matchMethod, 0, 16),
+                ...($onPostback ? [$entry->postbackId] : []),
             ]);
-            $conn->executeInsert($stmt);
-
-            return true;
+            $inboundId = $conn->executeInsert($stmt);
         } catch (\Throwable $e) {
             error_log('Inbound log: the ' . $entry->endpoint . ' request could not be logged: ' . $e->getMessage());
 
-            return false;
+            return null;
         }
+        try {
+            EdgeDelivery::ofRequest($_SERVER, $conn, $now)?->note($conn, $inboundId, self::settles($entry->outcome));
+        } catch (\Throwable $e) {
+            error_log('Inbound log: request ' . $inboundId . ' could not be noted as one the edge passed on: ' . $e->getMessage());
+        }
+
+        return $inboundId;
+    }
+
+    /** Whether the outcome leaves an edge's delivery nothing to report: a duplicate recorded nothing for it. */
+    private static function settles(string $outcome): bool
+    {
+        return $outcome !== 'duplicate' && in_array($outcome, self::ACCEPTED_OUTCOMES, true);
+    }
+
+    /**
+     * The conversions an edge accepted from the network and this install did
+     * not record, newest first: rows of list() an edge passed on whose latest
+     * answer recorded nothing, a sale already on file included, and that
+     * neither an earlier answer nor "record it now" has settled. `complete`
+     * is false when the log may have dropped one of the last
+     * UNDELIVERED_WINDOW (its cap a minute, or its prune).
+     *
+     * @return array{rows: list<array<string, mixed>>, complete: bool} each row with edge: {delivery_id, accepted_at}
+     */
+    public function undelivered(int $userId, bool $withUnattributed, int $limit, int $now, ?int $before = null): array
+    {
+        $conn = new Connection($this->db);
+        $columns = 'l.' . implode(', l.', explode(', ', self::COLUMNS));
+        $stmt = $conn->prepareRead(
+            'SELECT ' . $columns . ', d.delivery_id, d.accepted_at FROM 202_inbound_log AS l'
+            . ' JOIN 202_edge_deliveries AS d ON d.inbound_id = l.inbound_id'
+            . ' WHERE ' . ($withUnattributed ? '(l.user_id = ? OR l.user_id = 0)' : 'l.user_id = ?')
+            . ' AND d.settled = 0 AND l.replay_done = 0 AND d.inbound_id < ? ORDER BY d.inbound_id DESC LIMIT ?'
+        );
+        $conn->bind($stmt, 'iii', [$userId, $before ?? PHP_INT_MAX, $limit]);
+
+        $stored = $conn->fetchAll($stmt);
+        $names = self::postbackNames($conn, $userId, $stored);
+
+        return [
+            'rows' => array_map(static fn (array $row): array => self::row($row, $names) + [
+                'edge' => ['delivery_id' => (string) $row['delivery_id'], 'accepted_at' => (int) $row['accepted_at']],
+            ], $stored),
+            'complete' => $this->keptEveryUnbacked($conn, $userId, $now - self::UNDELIVERED_WINDOW, null),
+        ];
+    }
+
+    /** What became of a request logged as `queued` (PostbackWorker). */
+    public function complete(int $userId, int $inboundId, string $outcome, ?int $conversionId, string $reason): void
+    {
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareWrite(
+            'UPDATE ' . TableRegistry::INBOUND_LOG . ' SET outcome = ?, accepted = ?, conversion_id = ?, reason = ?'
+            . " WHERE inbound_id = ? AND user_id = ? AND outcome IN ('queued', 'failed')"
+        );
+        $conn->bind($stmt, 'siisii', [
+            $outcome,
+            in_array($outcome, self::BACKED_OUTCOMES, true) ? 1 : 0,
+            $conversionId,
+            mb_substr($reason, 0, 500, 'UTF-8'),
+            $inboundId,
+            $userId,
+        ]);
+        $conn->executeUpdate($stmt);
     }
 
     /**
@@ -162,6 +244,15 @@ final class InboundLog
     public static function retainedSince(Connection $conn, int $userId, int $from): int
     {
         return self::retentionStart(self::retentionBuckets($conn, $userId), $from);
+    }
+
+    /**
+     * completeForAuthReadiness() for a saved postback, no request of which can
+     * predate $createdAt: the log is whole from the later of the two.
+     */
+    public static function completeForPostbackReadiness(Connection $conn, int $userId, int $from, int $to, int $createdAt): bool
+    {
+        return self::hasAuthenticationLogCoverage($conn, $userId, max($from, $createdAt), $to, current: false);
     }
 
     /**
@@ -421,10 +512,11 @@ final class InboundLog
      * the values those rows withhold, never runs over them: a search lists
      * only the account's own rows, or an admin's whole view.
      *
-     * @param array{outcome?: string, endpoint?: string, before?: int, search?: string, click_id?: int} $filters
+     * @param array{outcome?: string, endpoint?: string|non-empty-list<string>, before?: int, search?: string, click_id?: int, postback_id?: int} $filters
      *        outcome: 'refused' (anything not in ACCEPTED_OUTCOMES), 'accepted', or one outcome name;
      *        search: a subid (click id), conversion id or transaction id, matched whole;
-     *        click_id: only the requests the endpoint found that click for
+     *        click_id: only the requests the endpoint found that click for;
+     *        postback_id: only the requests whose URL named that saved postback
      * @return list<array<string, mixed>>
      */
     public function list(
@@ -453,9 +545,10 @@ final class InboundLog
             $values[] = $outcome;
         }
         if (isset($filters['endpoint'])) {
-            $where .= ' AND endpoint = ?';
-            $types .= 's';
-            $values[] = $filters['endpoint'];
+            $endpoints = (array) $filters['endpoint'];
+            $where .= ' AND endpoint IN (' . implode(', ', array_fill(0, count($endpoints), '?')) . ')';
+            $types .= str_repeat('s', count($endpoints));
+            array_push($values, ...$endpoints);
         }
         if (isset($filters['search']) && $filters['search'] !== '') {
             [$clause, $searchTypes, $searchValues] = self::searchClause($filters['search']);
@@ -467,6 +560,11 @@ final class InboundLog
             $where .= ' AND click_id = ?';
             $types .= 'i';
             $values[] = $filters['click_id'];
+        }
+        if (isset($filters['postback_id'])) {
+            $where .= ' AND postback_id = ?';
+            $types .= 'i';
+            $values[] = $filters['postback_id'];
         }
         if (isset($filters['before'])) {
             $where .= ' AND inbound_id < ?';
@@ -483,7 +581,9 @@ final class InboundLog
         );
         $conn->bind($stmt, $types, $values);
 
-        $rows = array_map(self::row(...), $conn->fetchAll($stmt));
+        $stored = $conn->fetchAll($stmt);
+        $names = self::postbackNames($conn, $userId, $stored);
+        $rows = array_map(static fn (array $row): array => self::row($row, $names), $stored);
         if (!$withUnattributed) {
             foreach ($rows as $i => $row) {
                 if ($row['user_id'] === null) {
@@ -494,6 +594,38 @@ final class InboundLog
         }
 
         return $rows;
+    }
+
+    /**
+     * The account's newest $rows requests, newest first, without what they
+     * carried: what a connection's health is counted from.
+     *
+     * @return list<array{inbound_id: int, received_at: int, endpoint: string, outcome: string}>
+     */
+    public function newest(int $userId, int $rows): array
+    {
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareRead('SELECT inbound_id, received_at, endpoint, outcome FROM ' . TableRegistry::INBOUND_LOG
+            . ' FORCE INDEX (user_recent) WHERE user_id = ? ORDER BY inbound_id DESC LIMIT ?');
+        $conn->bind($stmt, 'ii', [$userId, $rows]);
+
+        return array_map(static fn (array $row): array => [
+            'inbound_id' => (int) $row['inbound_id'],
+            'received_at' => (int) $row['received_at'],
+            'endpoint' => (string) $row['endpoint'],
+            'outcome' => (string) $row['outcome'],
+        ], $conn->fetchAll($stmt));
+    }
+
+    /** Why one of the account's requests was answered as it was, or null when it is no longer kept. */
+    public function reasonOf(int $userId, int $inboundId): ?string
+    {
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareRead('SELECT reason FROM ' . TableRegistry::INBOUND_LOG . ' WHERE inbound_id = ? AND user_id = ?');
+        $conn->bind($stmt, 'ii', [$inboundId, $userId]);
+        $row = $conn->fetchOne($stmt);
+
+        return $row === null ? null : (string) $row['reason'];
     }
 
     /**
@@ -550,7 +682,31 @@ final class InboundLog
         $conn->bind($stmt, 'ii', [$inboundId, $userId]);
         $row = $conn->fetchOne($stmt);
 
-        return $row === null ? null : self::row($row);
+        return $row === null ? null : self::row($row, self::postbackNames($conn, $userId, [$row]));
+    }
+
+    /**
+     * The names of the saved postbacks the rows came in on, deleted ones
+     * included, by id: the account's own only.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return array<int, array{name: string, deleted: bool}>
+     */
+    private static function postbackNames(Connection $conn, int $userId, array $rows): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map(static fn (array $row): int => (int) ($row['postback_id'] ?? 0), $rows))));
+        if ($ids === []) {
+            return [];
+        }
+        $stmt = $conn->prepareRead('SELECT postback_id, name, deleted_at FROM ' . TableRegistry::SAVED_POSTBACKS
+            . ' WHERE user_id = ? AND postback_id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')');
+        $conn->bind($stmt, str_repeat('i', count($ids) + 1), [$userId, ...$ids]);
+        $names = [];
+        foreach ($conn->fetchAll($stmt) as $row) {
+            $names[(int) $row['postback_id']] = ['name' => (string) $row['name'], 'deleted' => $row['deleted_at'] !== null];
+        }
+
+        return $names;
     }
 
     /**
@@ -610,6 +766,12 @@ final class InboundLog
         $conn = new Connection($this->db);
         $deadline = microtime(true) + $seconds;
         $deleted = 0;
+        // First: what an earlier hour's prune left, however little time this one has.
+        try {
+            EdgeDelivery::prune($conn);
+        } catch (\Throwable $e) {
+            error_log('Inbound log: the notes of what the edge passed on could not be pruned: ' . $e->getMessage());
+        }
         do {
             $behind = false;
             $over = $conn->prepareWrite(
@@ -692,9 +854,10 @@ final class InboundLog
 
     /**
      * @param array<string, mixed> $row
+     * @param array<int, array{name: string, deleted: bool}> $postbacks the account's saved postbacks the rows name
      * @return array<string, mixed>
      */
-    private static function row(array $row): array
+    private static function row(array $row, array $postbacks): array
     {
         $fields = null;
         if (is_string($row['fields'] ?? null) && $row['fields'] !== '') {
@@ -706,7 +869,7 @@ final class InboundLog
         $replayedAt = ($row['replayed_at'] ?? null) === null ? null : (int) $row['replayed_at'];
         $auth = (string) ($row['auth'] ?? '');
         $done = (int) ($row['replay_done'] ?? 0) === 1;
-        $shaped = self::shape($row, $fields, $userId, $conversionId, $replayedAt, $auth, $done);
+        $shaped = self::shape($row, $fields, $userId, $conversionId, $replayedAt, $auth, $done, $postbacks);
 
         return $shaped + [
             'fix' => InboundFix::of($shaped),
@@ -717,6 +880,7 @@ final class InboundLog
     /**
      * @param array<string, mixed> $row
      * @param array<array-key, mixed>|null $fields
+     * @param array<int, array{name: string, deleted: bool}> $postbacks
      * @return array<string, mixed>
      */
     private static function shape(
@@ -727,8 +891,10 @@ final class InboundLog
         ?int $replayedAt,
         string $auth,
         bool $done,
+        array $postbacks,
     ): array {
         $status = (int) $row['http_status'];
+        $postbackId = ($row['postback_id'] ?? null) === null ? null : (int) $row['postback_id'];
 
         return [
             'inbound_id' => (int) $row['inbound_id'],
@@ -751,6 +917,12 @@ final class InboundLog
             'record_started_at' => $done ? null : $replayedAt,
             // How the endpoint found the click (a MatchMethod value), where it said before answering.
             'match_method' => ($row['match_method'] ?? null) === null ? null : (string) $row['match_method'],
+            // The saved postback the URL named; null when it named none, an id of null when that is none of the account's.
+            'postback' => $postbackId === null ? null : [
+                'postback_id' => isset($postbacks[$postbackId]) ? $postbackId : null,
+                'name' => $postbacks[$postbackId]['name'] ?? null,
+                'deleted' => $postbacks[$postbackId]['deleted'] ?? false,
+            ],
         ];
     }
 }

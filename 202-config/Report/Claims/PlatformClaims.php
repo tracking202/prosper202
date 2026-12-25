@@ -31,7 +31,7 @@ final class PlatformClaims
 
     /**
      * @param list<array{id: int, conversions: float, revenue: ?float, view_through: ?float}> $claims
-     * @param array<int, array{name: string, conversions: int, revenue: float, refunds?: float, cost: float}> $tracked
+     * @param array<int, array{name: string, conversions: int, revenue: float, refunds?: float, cost: float, other_currency?: bool}> $tracked
      *     Prosper202's figures for each claimed source (a source with no
      *     traffic in the window is 0s, never missing): revenue after
      *     refunds, and what the refunds took back
@@ -91,6 +91,9 @@ final class PlatformClaims
             }
             $sc = $r['sc'];
             $gross = $source['revenue'] + ($source['refunds'] ?? 0.0);
+            // Part of what the source earned is in another currency, which
+            // nothing converts: the tracked revenue is not all of it.
+            $oneCurrency = ($source['other_currency'] ?? false) === false;
             $data[] = [
                 'ppc_network_id' => $claim['id'],
                 'name' => $source['name'],
@@ -111,12 +114,12 @@ final class PlatformClaims
                 'tracked_revenue' => self::money($source['revenue']),
                 'tracked_revenue_before_refunds' => self::money($gross),
                 'refunded' => self::money($source['refunds'] ?? 0.0),
-                'revenue_over_claim' => $r['revC'] !== null && $gross > 0 ? self::ratio($r['revC'] / $gross) : null,
+                'revenue_over_claim' => $oneCurrency && $r['revC'] !== null && $gross > 0 ? self::ratio($r['revC'] / $gross) : null,
                 'cost' => self::money($source['cost']),
                 'cpa_claimed' => $source['cost'] > 0 && $counted > 0 ? self::money($source['cost'] / $counted) : null,
                 'cpa_tracked' => $source['cost'] > 0 && $source['conversions'] > 0 ? self::money($source['cost'] / $source['conversions']) : null,
                 'roas_claimed' => $source['cost'] > 0 && $r['revC'] !== null ? self::ratio($r['revC'] / $source['cost']) : null,
-                'roas_tracked' => $source['cost'] > 0 ? self::ratio($source['revenue'] / $source['cost']) : null,
+                'roas_tracked' => $oneCurrency && $source['cost'] > 0 ? self::ratio($source['revenue'] / $source['cost']) : null,
                 'view_share' => $r['viewShare'] === null ? null : self::ratio($r['viewShare']),
             ];
         }

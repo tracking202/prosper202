@@ -14,7 +14,7 @@ namespace Prosper202\User;
  */
 final class ExchangeRates
 {
-    private const ENDPOINT = 'https://my.tracking202.com/api/v2/get-foreign-payout';
+    private const ENDPOINT = 'https://my.prosper202.com/api/v2/get-foreign-payout';
 
     /** The cron job's refresh of the kept rates gives each request this long, and all of them this long. */
     public const REFRESH_REQUEST_SECONDS = 10;
@@ -113,8 +113,8 @@ final class ExchangeRates
 
     /**
      * The cron job's refresh of the rates postback amounts are converted
-     * with (Conversion\Ledger\ExchangeRateCache): each pair a campaign needs
-     * whose kept rate is missing or a day old is asked for, each request
+     * with (Conversion\Ledger\ExchangeRateCache): each pair it needs
+     * (duePairs()) whose kept rate is missing or a day old is asked for, each request
      * given REFRESH_REQUEST_SECONDS and the run REFRESH_BUDGET_SECONDS, so a
      * service that does not answer costs the cron job that long and no
      * more. A pair with no usable answer keeps the rate it has and is asked

@@ -47,7 +47,8 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
         $db = self::requireScratch();
         self::version('1.9.81');
         self::q('DROP TABLE 202_revenue_receipts');
-        self::q('ALTER TABLE 202_revenue_events DROP INDEX user_transaction, DROP INDEX user_customer_event');
+        self::q('ALTER TABLE 202_revenue_events DROP INDEX user_transaction, DROP INDEX user_customer_event, DROP INDEX user_currency');
+        self::q('ALTER TABLE 202_subscriptions DROP INDEX user_currency');
         self::q("INSERT INTO 202_revenue_events SET user_id=97082, customer_id=982, event_type='purchase',
             amount=24.50, occurred_at=1, source='api', transaction_id='order-982', created_at=1");
         $id = (int) $db->insert_id;
@@ -59,6 +60,8 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
             $keys = $db->query('SHOW INDEX FROM 202_revenue_events')->fetch_all(MYSQLI_ASSOC);
             self::assertContains('user_transaction', array_column($keys, 'Key_name'));
             self::assertContains('user_customer_event', array_column($keys, 'Key_name'));
+            self::assertContains('user_currency', array_column($keys, 'Key_name'));
+            self::assertSame(2, $db->query("SHOW INDEX FROM 202_subscriptions WHERE Key_name = 'user_currency'")->num_rows);
             self::q("INSERT INTO 202_revenue_receipts SET user_id=97082, batch_hash=REPEAT('b', 64),
                 export_hash=REPEAT('e', 64), receipt='{}', updated_at=1");
 
@@ -106,6 +109,48 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
         } finally {
             self::q('DELETE FROM 202_offer_exposures WHERE user_id=97082');
         }
+    }
+
+    /** The RevContent credentials nothing uses go, whichever of the two is there, and the account's row stays. */
+    public function test1981RevContentCredentialsAreDroppedAsTheInstallerHasThem(): void
+    {
+        $db = self::requireScratch();
+        $installed = self::prefColumns();
+        self::assertSame([], preg_grep('/^revcontent/', array_column($installed, 'Field')), 'a fresh install has neither');
+        self::q("INSERT INTO 202_users_pref SET user_id = 97083, user_pref_limit = 37, ipqs_api_key = 'kept'");
+        $id = 'ADD COLUMN revcontent_user_id varchar(250) DEFAULT NULL AFTER ipqs_api_key';
+        $secret = 'ADD COLUMN revcontent_user_secret varchar(250) DEFAULT NULL';
+        try {
+            foreach (["$id, $secret", $secret, null] as $left) {
+                self::version('1.9.81');
+                if ($left !== null) {
+                    self::q("ALTER TABLE 202_users_pref $left");
+                    self::q("UPDATE 202_users_pref SET revcontent_user_secret = 'rc-stored' WHERE user_id = 97083");
+                }
+                [$out, $err] = self::upgrade();
+                self::assertSame('RETURNED true', $out, $err);
+                self::assertSame('1.9.83', self::storedVersion());
+                self::assertSame($installed, self::prefColumns(), 'the upgraded table is the installed one');
+                self::assertSame(
+                    [['37', 'kept']],
+                    $db->query('SELECT user_pref_limit, ipqs_api_key FROM 202_users_pref WHERE user_id = 97083')->fetch_all()
+                );
+            }
+        } finally {
+            foreach (preg_grep('/^revcontent/', array_column(self::prefColumns(), 'Field')) as $column) {
+                self::q("ALTER TABLE 202_users_pref DROP COLUMN `$column`");
+            }
+            self::q('DELETE FROM 202_users_pref WHERE user_id = 97083');
+        }
+    }
+
+    /** @return list<array<string, ?string>> */
+    private static function prefColumns(): array
+    {
+        $found = self::$db->query('SHOW COLUMNS FROM 202_users_pref');
+        self::assertInstanceOf(\mysqli_result::class, $found);
+
+        return $found->fetch_all(MYSQLI_ASSOC);
     }
 
     private static function version(string $version): void

@@ -21,6 +21,8 @@ func TestSystemReadsSendTheirRequest(t *testing.T) {
 		path, query string
 	}{
 		{[]string{"system", "info"}, "/system/info", ""},
+		{[]string{"system", "release-notes"}, "/system/release-notes", ""},
+		{[]string{"system", "release-notes", "--since", "1.9.76"}, "/system/release-notes", "since=1.9.76"},
 		{[]string{"system", "login-log"}, "/system/login-log", ""},
 		{[]string{"system", "login-log", "--limit", "200"}, "/system/login-log", "limit=200"},
 		{[]string{"system", "login-log", "--status", "not_completed"}, "/system/login-log", "status=not_completed"},
@@ -29,7 +31,12 @@ func TestSystemReadsSendTheirRequest(t *testing.T) {
 		{[]string{"system", "metrics"}, "/system/metrics", ""},
 		{[]string{"system", "retention", "show"}, "/system/retention", ""},
 		{[]string{"system", "isp-lookup", "show"}, "/system/isp-lookup", ""},
+		{[]string{"system", "host-survey", "show"}, "/system/host-survey", ""},
 		{[]string{"system", "integrations"}, "/system/integrations", ""},
+		{[]string{"system", "licence", "show"}, "/system/licence", ""},
+		{[]string{"system", "edge", "show"}, "/system/edge", ""},
+		{[]string{"system", "edge", "refusals"}, "/system/edge/refusals", ""},
+		{[]string{"system", "edge", "refusals", "--limit", "500", "--offset", "0"}, "/system/edge/refusals", "limit=500&offset=0"},
 	} {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
 			seen := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })
@@ -40,6 +47,17 @@ func TestSystemReadsSendTheirRequest(t *testing.T) {
 				t.Errorf("requests = %+v, want GET %s?%s", *seen, c.path, c.query)
 			}
 		})
+	}
+}
+
+func TestSystemReleaseNotesRefusesABadVersionBeforeAnyRequest(t *testing.T) {
+	for _, v := range []string{"v1.9.76", "1.9", "latest", "1.9.76 ", "1.2.3.4.5"} {
+		seen := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })
+		_, _, err := executeCommand("system", "release-notes", "--since", v)
+		assertValidationError(t, err)
+		if !strings.Contains(hintFor(err), "--since 1.9.76") || len(*seen) != 0 {
+			t.Errorf("--since %q: hint %q, sent %+v", v, hintFor(err), *seen)
+		}
 	}
 }
 
@@ -422,7 +440,13 @@ func TestSystemWritesRefuseStagedBeforeAnyRequest(t *testing.T) {
 		{"--staged", "system", "retention", "delete-before", "--date", "2026-01-01", "--dry-run"},
 		{"--staged", "system", "isp-lookup", "enable"},
 		{"--staged", "system", "isp-lookup", "disable"},
+		{"--staged", "system", "host-survey", "share", "--force"},
+		{"--staged", "system", "host-survey", "decline"},
 		{"--staged", "system", "integrations", "record-held", "shopify"},
+		{"--staged", "system", "licence", "install", "--file", "licence.json"},
+		{"--staged", "system", "licence", "renew"},
+		{"--staged", "system", "edge", "key", "create"},
+		{"--staged", "system", "edge", "key", "revoke", "--force"},
 	} {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
 			seen := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })

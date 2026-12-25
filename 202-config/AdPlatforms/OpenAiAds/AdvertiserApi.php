@@ -187,16 +187,7 @@ final class AdvertiserApi
      */
     public static function retryAfterSeconds(?string $header, float $now): ?int
     {
-        $header = trim((string) $header);
-        if (preg_match('/^[0-9]{1,10}$/D', $header) === 1) {
-            return (int) $header;
-        }
-        $date = \DateTimeImmutable::createFromFormat('!D, d M Y H:i:s \G\M\T', $header, new \DateTimeZone('UTC'));
-        if ($date === false || $date->format('D, d M Y H:i:s \G\M\T') !== $header) {
-            return null;
-        }
-
-        return max(0, $date->getTimestamp() - (int) floor($now));
+        return \Prosper202\Http\RetryAfter::seconds($header, $now);
     }
 
     /** OpenAI's own words from an error body, cut short; '' when it has none. */
@@ -246,7 +237,8 @@ final class AdvertiserApi
             return $failed(AdvertiserAnswer::UNAVAILABLE, 0, 'not sent: ' . $sent['refused']);
         }
         if ($sent['strayed'] !== null) {
-            return $failed(AdvertiserAnswer::UNAVAILABLE, 0, 'not sent: the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned']);
+            // Seen once the request had gone out, so a write may have been taken there.
+            return $failed(AdvertiserAnswer::UNAVAILABLE, 0, 'the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned'] . ', so its answer is not used');
         }
         $status = $sent['status'];
         if ($status === 0) {

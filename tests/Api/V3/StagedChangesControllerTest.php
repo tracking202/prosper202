@@ -273,6 +273,31 @@ final class StagedChangesControllerTest extends TestCase
         $this->assertSame(42, $out['data']['result']['aff_campaign_id']);
     }
 
+    /** Who proposed it reaches the dispatcher, which the agents' kill switch needs; a proposal from before it was kept says "an agent". */
+    public function testApplyTellsTheDispatcherWhichAgentProposedIt(): void
+    {
+        $controller = $this->controller($this->authFor(5));
+        $agentOf = function (?string $agent, ?\Closure $older = null) use ($controller): ?string {
+            $id = $controller->stage('PUT', '/campaigns/42', ['aff_campaign_payout' => '9.50'], null, $agent)['data']['change_id'];
+            if ($older !== null) {
+                $this->store->updateStagedChange(5, $id, $older);
+            }
+            $told = 'not dispatched';
+            $controller->apply($id, function (string $m, string $p, array $body, int $proposer, ?string $by) use (&$told): array {
+                $told = $by;
+
+                return ['data' => []];
+            });
+
+            return $told;
+        };
+        $this->assertSame('AI: Claude', $agentOf('AI: Claude'));
+        $this->assertNull($agentOf(null));
+        $older = static fn (string $keyRef): \Closure => static fn (array $change): array => ['staged_by_key_ref' => $keyRef] + array_diff_key($change, ['agent' => 1]);
+        $this->assertSame('an API key, before 1.9.83', $agentOf(null, $older('0123456789abcdef')));
+        $this->assertNull($agentOf(null, $older('')), 'proposed by a person signed in');
+    }
+
     public function testApplyRequiresTheUnderlyingWriteScope(): void
     {
         $proposer = $this->controller($this->authFor(5, 'read,stage'));
@@ -690,6 +715,27 @@ final class StagedChangesControllerTest extends TestCase
         $stored = $this->store->getStagedChangeForUser(5, $id);
         $this->assertSame(StagedChangesController::STATUS_STAGED, $stored['status']);
         $this->assertStringContainsString('aff_campaign_name', $stored['last_error']);
+    }
+
+    /** A refusal that says what the applier's role may read is kept in the words the proposer's may. */
+    public function testWhatIsKeptOfARefusalIsItsTextForTheRecord(): void
+    {
+        $auth = $this->authFor(5);
+        foreach ([
+            StagedChangesController::STATUS_STAGED => new ConflictException('a.example earned 40.00 more'),
+            StagedChangesController::STATUS_APPLY_INTERRUPTED => new WriteCommittedException('rule', new \RuntimeException('a.example earned 40.00 more')),
+        ] as $status => $refusal) {
+            $id = $this->controller($auth)->stage('POST', '/campaigns', ['a' => 1], null)['data']['change_id'];
+            $refusal->recordedAs('another version earned more');
+            try {
+                $this->controller($auth)->apply($id, static fn () => throw $refusal);
+                $this->fail('the refusal must propagate');
+            } catch (ConflictException | WriteCommittedException $e) {
+                $this->assertSame($refusal, $e);
+            }
+            $stored = $this->store->getStagedChangeForUser(5, $id);
+            $this->assertSame([$status, 'another version earned more'], [$stored['status'], $stored['last_error']]);
+        }
     }
 
     /**

@@ -58,6 +58,27 @@ The versions every change is tested against in CI. Versions between the minimum 
 | MySQL | 8.0, 8.4 LTS | 8.0 | MySQL 8.0 reached end of life in April 2026; use 8.4 LTS for new installs |
 | MariaDB | 11.4 LTS | 10.6 | |
 
+### Check a server first
+
+`bin/p202-preflight` says whether a server is ready, before or after the
+install: PHP and its extensions, the database version, writable directories,
+disk and memory, and, given an address, DNS, the HTTPS certificate and whether
+the domain is served from this directory. Run it as the web server's user:
+
+```bash
+sudo -u www-data P202_PREFLIGHT_DB_PASS=... bin/p202-preflight \
+  --db-host=127.0.0.1 --db-user=prosper202 --url=https://your-domain.com
+```
+
+`--json` prints the report for a program: a `verdict` of `ready`, `not_ready`
+or `incomplete`, and one entry per check with its `id`, `required`, `status`
+(`pass`, `warn`, `fail` or `not_run`), what was `observed`, what is `expected`
+and a `message`. A check that could not run is `not_run`, and a required one
+makes the report `incomplete`, never `ready`. Exit status: 0 ready, 1 not
+ready, 3 incomplete, 2 wrong usage. The installer's first page shows the same
+checks, and until an account exists `202-config/preflight.php` answers the same
+JSON, with HTTP 200 only when ready.
+
 ## Installation
 
 There are two tracks. Pick by what you have access to:
@@ -81,9 +102,45 @@ zip**, not a `git clone` — the release already bundles all PHP dependencies
 3. Browse to your site. The setup wizard runs automatically and walks you through
    every step — it checks requirements, **creates the database for you**, validates
    your API key, and creates your admin account. No config file editing, no terminal.
+   If your database is on another server or has no password, it also asks for a code
+   from `202-set-up-code.php`, a small file it makes beside `202-config-sample.php`,
+   to check that the server is yours.
 
 > Maintainers build this zip with `build/scripts/package-release.sh` (see
 > [Building a release](#building-a-release)).
+
+#### Verify a download
+
+Optional, and worth doing for a zip that reached you any other way than the
+Releases page. From 1.9.82 each release is signed with
+[Sigstore](https://www.sigstore.dev/) by the workflow that built it, and lists
+its contents in an SBOM (`prosper202-<version>.cdx.json`, CycloneDX).
+
+The signature says who built the file. With
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+installed, download the zip and the `.sigstore.json` file of the same name, then:
+
+```bash
+version=1.9.82
+cosign verify-blob "prosper202-${version}.zip" \
+  --bundle "prosper202-${version}.zip.sigstore.json" \
+  --certificate-identity "https://github.com/tracking202/prosper202/.github/workflows/release.yml@refs/tags/v${version}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+It prints `Verified OK`. Anything else means the zip is not the one that
+version's release built: do not install it.
+
+Without cosign, the checksum says the download is complete and unchanged from
+the one on the Releases page. Download `SHA256SUMS` beside the zip:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS     # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
+```
+
+The container image is signed the same way: `cosign verify
+ghcr.io/tracking202/prosper202:<version>` with the same two `--certificate-…`
+options.
 
 > **Coming soon:** a one-click install via Softaculous/Installatron, so you can
 > install Prosper202 straight from your hosting control panel with no upload step.
@@ -103,8 +160,11 @@ cd prosper202
 The install script will:
 - Check for PHP and Composer (installs Composer if missing)
 - Install PHP dependencies
-- Create config file from sample
-- Test/create the database and print the cron line to add
+- Make the database, `202-config.php` and the tables
+- Print a one-time link that creates your account, and how to add the cron job
+
+It runs `bin/p202-install`, which also installs without questions, from a script
+or an agent: [Installing from a terminal](documentation/installing-from-a-terminal.md).
 
 #### Docker
 
@@ -115,7 +175,7 @@ echo "MYSQL_ROOT_PASSWORD=$(openssl rand -hex 16)" > .env
 docker compose up -d
 ```
 
-Dependencies are automatically installed on container startup. Alternatively, run `./install.sh` and pick the Docker option — it generates the `.env` for you.
+Dependencies are automatically installed on container startup. Alternatively, run `./install.sh` and pick the Docker option — it generates the `.env` for you. The link that creates your account is in the web container's log: `docker compose logs web | grep claim.php`.
 
 - Application: `http://localhost:8000`
 - phpMyAdmin (optional): `docker compose --profile debug up -d`, then `http://127.0.0.1:8080` (user `root`, password from your `.env`)
@@ -142,7 +202,7 @@ Because anyone can deploy this compose file as-is, it ships with no known creden
 - MySQL and memcached are not published on any host port — they are reachable only from the other containers.
 - phpMyAdmin does not start by default. It requires the `debug` profile and binds to `127.0.0.1` only, so it is never reachable from another machine.
 - The web container denies all dotfile requests (keeping `/.well-known/` for ACME), so `.env` and `.git` in the bind-mounted document root are not servable over port 8000.
-- The application itself is published on port 8000 with **no account until you finish the install wizard** — anyone who can reach the port before you do can claim the install. Complete the wizard immediately after `docker compose up`, especially on a machine with a public address.
+- The application itself is published on port 8000 with **no account until you open the link in the web container's log** and finish the install. Nobody without that link, or the database password, can create the account.
 
 This stack is a development configuration (PHP `display_errors` is on). For production click servers, use the Manual Installation below with the tuned Nginx or Apache configs.
 
@@ -161,7 +221,9 @@ This stack is a development configuration (PHP `display_errors` is on). For prod
    # Edit 202-config.php with your database credentials
    ```
 
-3. Configure nginx to point to the project root. Example site configuration, tuned for click traffic (many small concurrent requests):
+3. To serve Prosper202 under a path of a site you already have (`https://www.example.com/t/`), follow [path mode](documentation/features/path-mode.md) instead of this step: it has the configs for nginx, Cloudflare, Fastly and AWS CloudFront.
+
+   For a domain of its own, the older setup, configure nginx to point to the project root. Example site configuration, tuned for click traffic (many small concurrent requests):
    ```nginx
    # Reuse FastCGI connections to PHP-FPM instead of opening one per request
    upstream php_fpm {
@@ -343,6 +405,10 @@ sudo a2enconf php8.3-fpm
 sudo systemctl restart apache2
 ```
 
+The production Docker image (the Dockerfile's default stage, which the Coolify
+stack builds) ships this configuration, with buffered access logs
+(`BufferedLogs On`); see `build/docker/`.
+
 As with Nginx, throughput is ultimately capped by PHP-FPM, so size `pm.max_children` in your FPM pool to your traffic; raise `MaxRequestWorkers` in `mpm_event.conf` alongside it.
 
 ### Upgrading
@@ -357,8 +423,11 @@ stops taking traffic, then upgrade — through `202-config/upgrade.php`, or the
 pages say the same above their button. From 1.9.55, the 1-click page replaces
 the files and then sends you to the upgrade page for the database step, which
 checks the database server's version before it changes anything.
+From 1.9.82 the 1-click page also makes an encrypted backup of its own before it
+changes anything, and stops if that fails; daily backups are on Account ›
+Settings ([Database backups](documentation/features/backups.md)).
 The 1-click upgrade installs only a release signed by Tracking202: it downloads
-over HTTPS from my.tracking202.com, checks the zip's signature before writing
+over HTTPS from my.prosper202.com, checks the zip's signature before writing
 anything, and refuses a download that does not verify, saying why. It needs
 PHP's sodium extension.
 
@@ -367,7 +436,7 @@ conversions takes one to two minutes). The upgrade keeps running on the server:
 wait a few minutes and reload the page, which sends you to sign in once it has
 finished. What changed in each release is in [`changelogs.txt`](changelogs.txt);
 the step-by-step guide is
-[Upgrading Prosper202](https://prosper.tracking202.com/documentation/tutorials-and-guides/upgrading).
+[Upgrading Prosper202](https://prosper202.com/documentation/tutorials-and-guides/upgrading).
 
 ## API v3
 
@@ -412,16 +481,19 @@ bin/p202 rotator:create --name "My Rotator"
 
 A single static binary for humans and AI agents. Every command has a table
 view for people and `--json` / `--csv` / `--ndjson` for scripts. Command
-reference: [p202 CLI reference](https://prosper.tracking202.com/documentation/cli/); guide: [Go CLI (p202)](documentation/cli/10-go-cli.md).
+reference: [p202 CLI reference](https://prosper202.com/documentation/cli/); guide: [Go CLI (p202)](documentation/cli/10-go-cli.md).
 
 <img src="documentation/images/readme/cli-report-summary.png" alt="Terminal running p202 report summary --period last30 --table: clicks, leads, cost, income, net, EPC and ROI for the last 30 days" width="640">
 
 **1. Set up once**
 
+A release zip has the binary built, under `go-cli/dist/<os>-<arch>/`; from 1.9.83 each
+release also attaches it on its own ([Installation](docs/cli.md#installation)). From a
+checkout, `cd go-cli && make build` writes `./p202`.
+
 ```bash
-cd go-cli && make build
 ./p202 config set-url https://your-server
-./p202 config set-key <api-key>
+echo "$KEY" | ./p202 config set-key    # or run it alone to type the key
 ./p202 config test            # verifies URL + key against the instance
 ```
 
@@ -539,10 +611,10 @@ walked through with real output in the
 
 Your AI app works on your own install. The clicks, conversions and customer records it reads are in your database, and you decide what it may change:
 
-- **Proposals, not changes:** with `p202 mcp install` (its default), `--staged`, or "propose changes" on the hosted connector, every write becomes a proposal with a change id. Nothing changes until a person applies it with `p202 change apply`, which re-runs the write under that person's own key; a propose-only key cannot make the writes it proposes.
+- **Proposals, not changes:** with `p202 mcp install` (its default), `--staged`, or "propose changes" on the hosted connector, every write becomes a proposal with a change id. Nothing changes until a person approves it on Account › Proposed changes or with `p202 change apply`; either way the write runs with that person's own permissions, in the account it was proposed for; a propose-only key cannot make the writes it proposes.
 - **Keys limited to the job:** an API key can be held to reading, proposing or writing, per area, and cannot make a broader key. A hosted connection never gets users, system settings or sync, and reads customer records only when you tick "Also read my customers' records" ([scopes](documentation/api/00-api-integrations.md#api-key-scopes)).
 - **Spend limits for AI agents:** Account › AI agent limits can hold an AI connection's writes to daily, monthly and per-campaign caps, step limits on budgets and bids, approval rules and a kill switch, with a log of every decision ([AI agent limits](documentation/api/32-agent-guard.md)).
-- **What leaves your server:** `p202 mcp` on your computer talks to your install directly and records nothing; the install itself checks its licence key with my.tracking202.com. Through the hosted connector, answers pass via Tracking202's server to your AI app; it records which tools were called and whether they worked, not what they returned (details below).
+- **What leaves your server:** `p202 mcp` on your computer talks to your install directly and records nothing; the install itself checks its licence key with my.prosper202.com. Through the hosted connector, answers pass via Tracking202's server to your AI app; it records which tools were called and whether they worked, not what they returned (details below).
 
 **On your computer**, `p202 mcp` serves the Go CLI's commands as MCP tools over stdin/stdout. Tools carry read/write hints, but approval prompts depend on the app's settings. Without `--read-only` or `--staged`, a write can run as soon as the app calls its tool; do not enable automatic approval for destructive tools:
 
@@ -561,9 +633,9 @@ p202 mcp install --client claude-code --access read-only  # reads only
 
 It also takes `--client cursor` and `--client codex`, and `--access full` for reads and writes.
 
-**Hosted AI apps** (claude.ai and others) add `https://mcp.tracking202.com/mcp` as a connector, then sign in and approve the connection on your own install (1.9.78 or later, served over HTTPS), choosing read only, propose changes, or read and change. The connection is an API key under My Account › Personal Settings › API keys; remove it there to disconnect. From 1.9.80 your install approves the connection with an active free ClickServer licence (your my.tracking202.com key, confirmed by Tracking202; no paid subscription), as `p202` and `p202 mcp` need; the hosted connector needs the same active free licence, and no paid subscription.
+**Hosted AI apps** (claude.ai and others) add `https://mcp.prosper202.com/mcp` as a connector, then sign in and approve the connection on your own install (1.9.78 or later, served over HTTPS), choosing read only, propose changes, or read and change. The connection is an API key under My Account › Personal Settings › API keys; remove it there to disconnect. From 1.9.80 your install approves the connection with an active free ClickServer licence (your my.prosper202.com key, confirmed by Tracking202; no paid subscription), as `p202` and `p202 mcp` need; the hosted connector needs the same active free licence, and no paid subscription.
 
-Overview: [Prosper202 for AI assistants](https://prosper.tracking202.com/ai/); command reference: [p202 mcp](https://prosper.tracking202.com/documentation/cli/mcp); tools, limits and what the hosted connector records: [MCP Server](documentation/cli/10-go-cli.md#mcp-server-ai-assistants).
+Overview: [Prosper202 for AI assistants](https://prosper202.com/ai/); command reference: [p202 mcp](https://prosper202.com/documentation/cli/mcp); tools, limits and what the hosted connector records: [MCP Server](documentation/cli/10-go-cli.md#mcp-server-ai-assistants).
 
 ## Development Setup
 
@@ -603,7 +675,7 @@ bundled CLI and SDKs point at ship with them):
 
 ```bash
 build/scripts/package-release.sh
-# -> dist/prosper202-<version>.zip  (+ printed SHA256)
+# -> dist/prosper202-<version>.zip, its -upgrade.zip, the SBOM and SHA256SUMS
 ```
 
 The version comes from `202-config/version.php`, the single source of truth, and is
@@ -638,10 +710,10 @@ process — versioning, tagging, CI, local builds, and troubleshooting — see
 
 ## Documentation and support
 
-- Website: [prosper.tracking202.com](https://prosper.tracking202.com/)
-- User, API and CLI guides: [Documentation](https://prosper.tracking202.com/documentation/) ([introduction](https://prosper.tracking202.com/documentation/introduction)); source in [`documentation/`](documentation/)
+- Website: [prosper202.com](https://prosper202.com/)
+- User, API and CLI guides: [Documentation](https://prosper202.com/documentation/) ([introduction](https://prosper202.com/documentation/introduction)); source in [`documentation/`](documentation/)
 - API reference: [`docs/openapi.yaml`](docs/openapi.yaml); CLI references: [`docs/cli.md`](docs/cli.md), [`docs/cli-agent.md`](docs/cli-agent.md)
-- Help and paid support plans: [Help and Support](https://prosper.tracking202.com/documentation/tutorials-and-guides/help-and-support)
+- Help and paid support plans: [Help and Support](https://prosper202.com/documentation/tutorials-and-guides/help-and-support)
 - Security vulnerabilities: report them privately, as [SECURITY.md](SECURITY.md) says, not in a public issue
 
 ## License

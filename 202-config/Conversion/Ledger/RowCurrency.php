@@ -6,6 +6,7 @@ namespace Prosper202\Conversion\Ledger;
 
 use Api\V3\Controllers\UsersController;
 use Prosper202\Database\Connection;
+use Prosper202\Report\RollupDirty;
 
 /**
  * The currency a ledger row's amount is in (202_conversion_logs.currency).
@@ -194,28 +195,56 @@ final class RowCurrency
             }
         });
 
+        // Each batch locks its rows first: a row the ledger gives a currency
+        // of its own meanwhile is not written over.
         $stamped = 0;
         for ($batch = 0; $batch < $maxBatches; $batch++) {
-            // 3 stays 3 (BASIS_BY_CLICK), every other row becomes 2 (BASIS_OWNER).
-            $stmt = $conn->prepareWrite('UPDATE 202_conversion_logs SET currency = ?, currency_basis = IF(currency_basis = 3, 3, 2)'
-                . $where . ' LIMIT ' . self::BATCH);
-            $conn->bind($stmt, 's' . $types, [$currency, ...$values]);
-            $changed = $conn->executeUpdate($stmt);
+            $changed = $conn->transaction(static function () use ($conn, $userId, $currency, $where, $types, $values): int {
+                $rows = $conn->prepareWrite('SELECT conv_id, conv_time FROM 202_conversion_logs' . $where . ' LIMIT ' . self::BATCH . ' FOR UPDATE');
+                $conn->bind($rows, $types, $values);
+                $times = array_map(static fn (array $r): int => (int) $r['conv_time'], array_column($conn->fetchAll($rows), null, 'conv_id'));
+                if ($times === []) {
+                    return 0;
+                }
+                RollupDirty::conversionCurrencies($conn, $userId, $times);
+                // By their primary key: any other plan also asks for rows a
+                // sale is inserting, which waits for the gaps read above, and
+                // one of the two ends in a deadlock.
+                // 3 stays 3 (BASIS_BY_CLICK), every other row becomes 2 (BASIS_OWNER).
+                $stmt = $conn->prepareWrite('UPDATE 202_conversion_logs FORCE INDEX (PRIMARY) SET currency = ?, currency_basis = IF(currency_basis = 3, 3, 2)'
+                    . ' WHERE user_id = ? AND conv_id IN (' . implode(',', array_keys($times)) . ')');
+                $conn->bind($stmt, 'si', [$currency, $userId]);
+
+                return $conn->executeUpdate($stmt);
+            });
             $stamped += $changed;
             if ($changed < self::BATCH) {
                 break;
             }
         }
 
-        $follow = $conn->prepareWrite(
-            'UPDATE 202_conversion_logs r JOIN 202_conversion_logs s'
-            . ' ON s.conv_id = r.reverses_conv_id AND s.user_id = r.user_id'
-            . ' SET r.currency = s.currency'
-            . ' WHERE r.user_id = ? AND s.currency_basis IN (' . self::BASIS_OWNER . ', ' . self::BASIS_BY_CLICK . ')'
-            . ' AND r.currency <> s.currency'
-        );
-        $conn->bind($follow, 'i', [$userId]);
-        $stamped += $conn->executeUpdate($follow);
+        $stamped += $conn->transaction(static function () use ($conn, $userId): int {
+            $pairs = ' FROM 202_conversion_logs r JOIN 202_conversion_logs s'
+                . ' ON s.conv_id = r.reverses_conv_id AND s.user_id = r.user_id'
+                . ' WHERE r.user_id = ? AND s.currency_basis IN (' . self::BASIS_OWNER . ', ' . self::BASIS_BY_CLICK . ')'
+                . ' AND r.currency <> s.currency';
+            $rows = $conn->prepareWrite('SELECT r.conv_id, r.conv_time' . $pairs . ' FOR UPDATE');
+            $conn->bind($rows, 'i', [$userId]);
+            $times = array_map(static fn (array $r): int => (int) $r['conv_time'], array_column($conn->fetchAll($rows), null, 'conv_id'));
+            if ($times === []) {
+                return 0;
+            }
+            RollupDirty::conversionCurrencies($conn, $userId, $times);
+            $follow = $conn->prepareWrite(
+                'UPDATE 202_conversion_logs r JOIN 202_conversion_logs s'
+                . ' ON s.conv_id = r.reverses_conv_id AND s.user_id = r.user_id'
+                . ' SET r.currency = s.currency'
+                . ' WHERE r.user_id = ? AND r.conv_id IN (' . implode(',', array_keys($times)) . ')'
+            );
+            $conn->bind($follow, 'i', [$userId]);
+
+            return $conn->executeUpdate($follow);
+        });
 
         $left = $conn->prepareWrite('SELECT COUNT(*) AS n FROM 202_conversion_logs' . $where);
         $conn->bind($left, $types, $values);
@@ -262,6 +291,63 @@ final class RowCurrency
         return [$currency, (string) $row['kind'] === 'change'
             ? self::BASIS_WRITTEN
             : ($byClick ? self::BASIS_BY_CLICK : self::BASIS_UPGRADE)];
+    }
+
+    /**
+     * inForceAt() over [$from, $to] (inclusive, null for no bound), as spans
+     * in order. What is after the last entry of the account's history is in
+     * its currency now, and is left out.
+     *
+     * @return list<array{from: ?int, to: ?int, currency: string}>
+     */
+    public static function inForceDuring(Connection $conn, int $userId, ?int $from, ?int $to): array
+    {
+        try {
+            $stmt = $conn->prepareRead(
+                'SELECT changed_at, from_currency FROM 202_currency_changes WHERE user_id = ? AND changed_at > ?'
+                . " ORDER BY changed_at, CASE kind WHEN 'change' THEN 0 WHEN 'owner' THEN 1 ELSE 2 END, change_id"
+            );
+        } catch (\RuntimeException $e) {
+            if (!self::historyMissing($e)) {
+                throw $e;
+            }
+
+            return [];
+        }
+        $conn->bind($stmt, 'ii', [$userId, $from ?? -1]);
+        $spans = [];
+        $start = $from;
+        $last = null;
+        foreach ($conn->fetchAll($stmt) as $row) {
+            $until = (int) $row['changed_at'];
+            if ($until === $last) {
+                continue;
+            }
+            $last = $until;
+            $spans[] = ['from' => $start, 'to' => $to === null ? $until - 1 : min($to, $until - 1),
+                'currency' => UsersController::normalizeCurrency($row['from_currency'] ?? null)];
+            if ($to !== null && $until > $to) {
+                break;
+            }
+            $start = $until;
+        }
+
+        return $spans;
+    }
+
+    /**
+     * Every value the account's ledger rows hold in `currency`, '' for none
+     * recorded among them.
+     *
+     * @return list<string>
+     */
+    public static function recorded(Connection $conn, int $userId): array
+    {
+        // Grouped by the key's own columns, so it reads one index entry a currency.
+        $stmt = $conn->prepareRead('SELECT currency FROM 202_conversion_logs WHERE user_id = ? GROUP BY user_id, currency');
+        $conn->bind($stmt, 'i', [$userId]);
+
+        return array_map(static fn (array $row): string => (string) ($row['currency'] ?? ''), $conn->fetchAll($stmt));
     }
 
     /**

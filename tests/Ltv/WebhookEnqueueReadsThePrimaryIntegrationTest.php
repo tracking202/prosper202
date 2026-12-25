@@ -88,7 +88,7 @@ final class WebhookEnqueueReadsThePrimaryIntegrationTest extends TestCase
     private static function clean(): void
     {
         self::assertNotNull(self::$db);
-        self::$db->query('DELETE FROM 202_ltv_webhook_deliveries WHERE user_id = ' . self::USER);
+        self::$db->query('DELETE FROM 202_outbox WHERE user_id = ' . self::USER);
         self::$db->query('DELETE FROM 202_ltv_webhooks WHERE user_id = ' . self::USER);
     }
 
@@ -103,7 +103,7 @@ final class WebhookEnqueueReadsThePrimaryIntegrationTest extends TestCase
     private static function queued(): int
     {
         self::assertNotNull(self::$db);
-        $result = self::$db->query('SELECT COUNT(*) FROM 202_ltv_webhook_deliveries WHERE user_id = ' . self::USER);
+        $result = self::$db->query('SELECT COUNT(*) FROM 202_outbox WHERE user_id = ' . self::USER);
         self::assertInstanceOf(\mysqli_result::class, $result);
 
         return (int) $result->fetch_row()[0];

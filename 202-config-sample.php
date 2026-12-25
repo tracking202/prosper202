@@ -42,6 +42,13 @@ $mchost = 'localhostmemcache'; // this is the memcache server host, if you don't
 //
 // define('P202_SECRETS_KEY_FILE', '/etc/prosper202/secrets.key');
 
+// ** Optional: the backup key ** //
+// The key the database backups are encrypted with (documentation/features/backups.md): a file
+// holding 64 hexadecimal characters (openssl rand -hex 32). Unset, one is made beside this file,
+// in 202-config-backup-key.php. Keep a copy off this server: without it no backup opens.
+//
+// define('P202_BACKUP_KEY_FILE', '/etc/prosper202/backup.key');
+
 /*---DONT EDIT ANYTHING BELOW THIS LINE!---*/
 
 //Database connection class
@@ -71,7 +78,9 @@ class DB {
                 global $dbpass;
                 global $dbname;
 
-                $this->_connection = new mysqli($dbhost, $dbuser, $dbpass, $dbname);
+                // The pages and the API ask for a connection that keeps the audit log.
+                $class = defined('P202_DB_CLASS') ? P202_DB_CLASS : mysqli::class;
+                $this->_connection = new $class($dbhost, $dbuser, $dbpass, $dbname);
         }
 
         // Magic method clone is empty to prevent duplication of connection

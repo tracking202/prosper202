@@ -13,51 +13,69 @@ on:
       - '[0-9]+.[0-9]+.[0-9]+'
     paths:
       - 'go-cli/**'
+      - 'tests/model-eval/**'
       - '.github/workflows/go-cli.yml'
       # Files outside the module that tests hold the CLI to (repoPath in
       # go-cli/cmd/repo_paths_test.go, which fails when one is not here).
-      - 'api/v3/index.php'
-      - 'api/v3/Controllers/**'
-      - 'api/v3/Support/CampaignFigures.php'
-      - 'api/v3/Support/AiConnect.php'
+      - 'api/v3/**'
       - '202-config/Goals/GoalDefinition.php'
       - '202-config/Click/TrackingLinkVariables.php'
+      - '202-config/Click/ClickRecord.php'
+      - '202-config/Attribution/AttributionReports.php'
+      - '202-config/Report/ReviewPlan/PlanCatalog.php'
+      - '202-config/Conversion/Ledger/ClickBreakdown.php'
       - '202-config/User/PreferenceRules.php'
       - '202-config/Click/Filter/**'
+      - '202-config/Delivery/DeliveryLog.php'
+      - '202-config/Integrations/Health.php'
       - 'docs/cli-agent.md'
+      - '.claude/skills/onboard-prosper202/SKILL.md'
+      - 'docs/openapi.yaml'
       - 'tracking202/_config/sub-menu.php'
       - 'tracking202/_config/top.php'
       - '202-config/template.php'
       - 'tests/fixtures/agent-eval/cases/**'
+      - 'tests/fixtures/agent-eval/discovery/**'
       - 'tests/fixtures/summary-totals/**'
       - '202-config/Database/Tables/MiscTables.php'
       - 'tests/fixtures/rotator-criterion-values.json'
+      - 'tests/fixtures/app-sdk-contract/customer-id.json'
       - 'documentation/tools--resources/999-common-network-subid-parameters.md'
       - '202-config/Skills/skills.json'
+      - '.claude/skills/install-prosper202/SKILL.md'
   pull_request:
     paths:
       - 'go-cli/**'
+      - 'tests/model-eval/**'
       - '.github/workflows/go-cli.yml'
       # Files outside the module that tests hold the CLI to (repoPath in
       # go-cli/cmd/repo_paths_test.go, which fails when one is not here).
-      - 'api/v3/index.php'
-      - 'api/v3/Controllers/**'
-      - 'api/v3/Support/CampaignFigures.php'
-      - 'api/v3/Support/AiConnect.php'
+      - 'api/v3/**'
       - '202-config/Goals/GoalDefinition.php'
       - '202-config/Click/TrackingLinkVariables.php'
+      - '202-config/Click/ClickRecord.php'
+      - '202-config/Attribution/AttributionReports.php'
+      - '202-config/Report/ReviewPlan/PlanCatalog.php'
+      - '202-config/Conversion/Ledger/ClickBreakdown.php'
       - '202-config/User/PreferenceRules.php'
       - '202-config/Click/Filter/**'
+      - '202-config/Delivery/DeliveryLog.php'
+      - '202-config/Integrations/Health.php'
       - 'docs/cli-agent.md'
+      - '.claude/skills/onboard-prosper202/SKILL.md'
+      - 'docs/openapi.yaml'
       - 'tracking202/_config/sub-menu.php'
       - 'tracking202/_config/top.php'
       - '202-config/template.php'
       - 'tests/fixtures/agent-eval/cases/**'
+      - 'tests/fixtures/agent-eval/discovery/**'
       - 'tests/fixtures/summary-totals/**'
       - '202-config/Database/Tables/MiscTables.php'
       - 'tests/fixtures/rotator-criterion-values.json'
+      - 'tests/fixtures/app-sdk-contract/customer-id.json'
       - 'documentation/tools--resources/999-common-network-subid-parameters.md'
       - '202-config/Skills/skills.json'
+      - '.claude/skills/install-prosper202/SKILL.md'
 
 # A new push to a pull request cancels that PR's older run, which no longer
 # describes its head and would hold runners the newer run is queued for.
@@ -110,7 +128,7 @@ jobs:
           GOOS=js GOARCH=wasm go vet ./...
           GOOS=js GOARCH=wasm go test -count=1 \
             -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" \
-            -run 'TestHostedRunTakesToolCallsOnly|TestHostedEngineOmitsEveryPage|TestHostedEngineBoundsWhatACallDecodes|TestHostedSearchAnswersCompactJSON|TestHostedSearchErrorsReachTheRelayAsJSON|TestHostedWebsitePlan|TestHostedOfferComparison|TestHostedScopeRefusalSaysConnectAgain|TestHostedWriteRunsAfterAReadOnlyCall|TestHostedTaskTargetAfterReconnect|TestMCPToolArgv|TestMCPCatalogBuilds|TestMCPToolPositionalsMatchCommands' ./cmd/
+            -run 'TestHostedRunTakesToolCallsOnly|TestHostedEngineOmitsEveryPage|TestHostedEngineBoundsWhatACallDecodes|TestHostedSearchAnswersCompactJSON|TestHostedSearchErrorsReachTheRelayAsJSON|TestHostedAnswerFencesVisitorText|TestHostedWebsitePlan|TestHostedOfferComparison|TestHostedScopeRefusalSaysConnectAgain|TestHostedWriteRunsAfterAReadOnlyCall|TestHostedTaskTargetAfterReconnect|TestMCPToolArgv|TestMCPCatalogBuilds|TestMCPToolPositionalsMatchCommands' ./cmd/
           GOOS=js GOARCH=wasm go test -count=1 \
             -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" \
             -run 'TestHostedRequestsRefuseRedirectsAndWaitLess|TestJSONValuesOver|FuzzJSONValuesOverBoundsEveryDecoder|TestAnswerBound|TestAnswerTooManyValuesReadsTheWholeChain|TestBound|TestAnswerBodiesAreReadOnlyByReadAnswer' ./internal/api/
@@ -141,3 +159,37 @@ jobs:
           # an older Go cannot read go1.27 export data.
           install-mode: goinstall
           working-directory: go-cli
+
+  # The harness that puts the discovery cases to real models
+  # (discovery-eval.yml), against a fake of the two model APIs. No key, and no
+  # request leaves the machine.
+  model-eval:
+    name: Discovery eval harness
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tests/model-eval
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'   # matches go-cli/go.mod
+          cache-dependency-path: |
+            go-cli/go.sum
+            tests/model-eval/go.sum
+
+      - name: Formatting, vet and tests
+        run: |
+          test -z "$(gofmt -l . | tee /dev/stderr)"
+          go vet ./...
+          go test ./... -count=1
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          install-mode: goinstall   # as in the lint job
+          working-directory: tests/model-eval
+          args: --config ../../go-cli/.golangci.yml

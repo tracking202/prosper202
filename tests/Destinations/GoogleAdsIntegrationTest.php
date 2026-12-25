@@ -7,6 +7,8 @@ namespace Tests\Destinations;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
+use Prosper202\Conversion\BotHold;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\SupersededReason;
@@ -50,7 +52,7 @@ final class GoogleAdsIntegrationTest extends TestCase
     protected function setUp(): void
     {
         $this->databaseSetUp();
-        foreach (['202_destinations', '202_destination_deliveries', '202_customers', '202_clicks_advance', '202_ips', '202_google'] as $t) {
+        foreach (['202_destinations', '202_destination_deliveries', '202_customers', '202_clicks_advance', '202_ips', '202_google', '202_consent_records', '202_click_consent_refusals'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
         self::fixture('DELETE FROM 202_users WHERE user_id IN (1, 2)');
@@ -351,6 +353,46 @@ final class GoogleAdsIntegrationTest extends TestCase
         // The positive control: once Google takes it, it is sent.
         self::assertSame(1, $this->worker()->sendDue(10, 5, $clickTime + GoogleAdsDestination::CLICK_HOLD)['sent']);
         self::assertCount(1, $this->uploads());
+    }
+
+    public function testAPossiblyEuropeanVisitorsUploadStatesTheirRecordedYesAndNotTheOperators(): void
+    {
+        $id = $this->destination(['consent' => ['ad_user_data' => 'granted', 'ad_personalization' => 'granted']]);
+        $this->store()->authorise(1, $id, self::REFRESH, time());
+        foreach ([100, 101] as $click) {
+            $this->adsClick($click, time() - 7 * 3600);
+            $this->record($click, 'ORD-' . $click);
+        }
+        self::fixture("INSERT INTO 202_consent_records SET user_id=1, click_id=101, landing_page_id=1, choice='granted', source='tcf', created_at=1");
+        $out = $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 1);
+        self::assertSame([1, 1], [$out['withheld'], $out['sent']]);
+        self::assertSame(DestinationQueue::NO_RECORDED_YES, self::deliveries($id)[0]['last_error']);
+        self::assertSame(['ORD-101'], array_column($this->uploads(), 'orderId'));
+        self::assertSame(['adUserData' => 'GRANTED'], $this->uploads()[0]['consent']);
+
+        $this->adsClick(102, time() - 7 * 3600);
+        $this->record(102, 'ORD-102');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 1)['sent'], 'outside Europe no record is asked for');
+        self::assertSame(['adUserData' => 'GRANTED', 'adPersonalization' => 'GRANTED'], $this->uploads()[1]['consent']);
+    }
+
+    /** Queued on a yes and waiting for Google's 6 hours, a conversion whose visitor withdraws is not sent. */
+    public function testAYesWithdrawnWhileTheConversionWaitsIsNotSent(): void
+    {
+        $id = $this->destination();
+        $this->store()->authorise(1, $id, self::REFRESH, time());
+        $clickTime = time() - 3600;
+        foreach ([100, 101] as $click) {
+            $this->adsClick($click, $clickTime);
+            $this->record($click, 'ORD-' . $click);
+            self::fixture("INSERT INTO 202_consent_records SET user_id=1, click_id=$click, landing_page_id=1, choice='granted', source='page', created_at=1");
+        }
+        self::assertSame(2, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 1)['retrying']);
+        self::fixture("INSERT INTO 202_consent_records SET user_id=1, click_id=100, landing_page_id=1, choice='withdrawn', source='page', created_at=2");
+
+        $out = $this->worker(mayBeEuropean: true)->sendDue(10, 5, $clickTime + GoogleAdsDestination::CLICK_HOLD);
+        self::assertSame([1, 1], [$out['withheld'], $out['sent']]);
+        self::assertSame(['ORD-101'], array_column($this->uploads(), 'orderId'), 'the positive control: the yes that stands');
     }
 
     public function testAConversionGoogleCannotMatchIsWithheld(): void
@@ -922,6 +964,55 @@ final class GoogleAdsIntegrationTest extends TestCase
         self::assertSame('withheld', $conversions[$replacement['convId']]['status']);
         self::assertSame('withheld', $corrections[$original['convId']]['status']);
         self::assertStringContainsString($method->label(), $corrections[$original['convId']]['last_error']);
+    }
+
+    public function testABotClicksUnconfirmedReplacementDoesNotRestateTheOrderUntilTheOperatorSaysItIsReal(): void
+    {
+        $now = time();
+        $this->campaign(32, null, 'replace');
+        $id = $this->destination();
+        $this->store()->authorise(1, $id, self::REFRESH, $now);
+        $this->click(159, 32, time: $now - 7 * 3600);
+        self::fixture('UPDATE 202_clicks SET click_bot = 1, click_filtered = 1 WHERE click_id = 159');
+        self::fixture("INSERT INTO 202_google SET click_id=159, gclid='Cj0KCQ-test', utm_source_id=0, utm_medium_id=0, utm_campaign_id=0, utm_content_id=0");
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $original = $repo->record(1, ['click_id' => 159, 'payout' => '10', 'transaction_id' => 'ORIGINAL', 'confirmed_by' => ConfirmedBy::ACCOUNT], MatchMethod::CLICK_ID);
+        $uploadedAt = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 15, $uploadedAt)['sent']);
+        $this->requests = [];
+
+        $replacement = $repo->record(1, [
+            'click_id' => 159, 'payout' => '5000', 'transaction_id' => 'FORGED', 'source' => 'pixel', 'confirmed_by' => ConfirmedBy::NOTHING,
+        ], MatchMethod::CLICK_ID);
+        self::fixture('UPDATE 202_destination_deliveries SET created_at=' . ($uploadedAt + 1) . " WHERE destination_id=$id AND kind='correction'");
+        $later = $uploadedAt + GoogleAdsDestination::ADJUSTMENT_HOLD + 60;
+        $this->worker()->sendDue(10, 15, $later);
+        self::assertSame([], $this->requests, 'neither the sale nor its value under the earlier order goes');
+        $corrections = array_column(self::corrections($id), null, 'conv_id');
+        self::assertSame('withheld', $corrections[$original['convId']]['status']);
+        self::assertStringStartsWith(BotHold::HELD, $corrections[$original['convId']]['last_error']);
+        $held = array_column(self::$db->query("SELECT delivery_id, conv_id, status, last_error FROM 202_destination_deliveries
+            WHERE destination_id = $id AND kind = 'conversion'")->fetch_all(MYSQLI_ASSOC), null, 'conv_id')[$replacement['convId']];
+        self::assertSame('withheld', $held['status']);
+        self::assertStringStartsWith(BotHold::HELD, $held['last_error']);
+
+        self::assertSame(1, $this->worker()->resend(1, $id, (int) $held['delivery_id'], '', $later, true)['queued'] ?? null);
+        $this->worker()->sendDue(10, 15, $later + 60);
+        self::assertSame([['ORIGINAL', 'RESTATEMENT', 5000]], array_map(
+            static fn (array $a): array => [$a['orderId'], $a['adjustmentType'], $a['restatementValue']['adjustedValue']],
+            $this->adjustments()
+        ));
+    }
+
+    public function testARefundOfASaleSentBeforeTheBotCheckStillRestatesIt(): void
+    {
+        $now = time();
+        $id = $this->sentSale(160, 'ORD-160', $now);
+        self::fixture('UPDATE 202_clicks SET click_bot = 1, click_filtered = 1 WHERE click_id = 160');
+        self::fixture("UPDATE 202_conversion_logs SET confirmed_by = '' WHERE click_id = 160");
+        $this->refund(160, 'ORD-160', '-4.90');
+        self::assertSame(1, $this->worker()->sendDue(10, 15, $now + GoogleAdsDestination::ADJUSTMENT_HOLD + 60)['sent'], (string) self::corrections($id)[0]['last_error']);
+        self::assertSame(15.0, (float) $this->adjustments()[0]['restatementValue']['adjustedValue']);
     }
 
     public static function replacementCurrencies(): iterable
