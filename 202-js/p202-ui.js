@@ -420,7 +420,11 @@
         }
         var ticket = ++sequence;
         input.setAttribute('data-p202-suggest-ticket', String(ticket));
-        fetch(template.replace('%QUERY', encodeURIComponent(term)), { credentials: 'same-origin' })
+        // X-Requested-With: the session is not held while a hosted list answers.
+        fetch(template.replace('%QUERY', encodeURIComponent(term)), {
+            credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        })
             .then(function (response) { return response.ok ? response.text() : ''; })
             .then(function (text) {
                 if (input.getAttribute('data-p202-suggest-ticket') !== String(ticket)) {

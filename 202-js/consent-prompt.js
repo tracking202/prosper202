@@ -87,7 +87,7 @@
         fetch(base + '202-account/ajax/messaging/consent.php', {
             method: 'POST',
             credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
             body: params.toString()
         }).then(function (response) {
             if (!response.ok) { throw new Error('Could not save choice'); }
