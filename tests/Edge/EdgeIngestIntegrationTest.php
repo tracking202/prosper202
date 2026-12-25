@@ -479,7 +479,8 @@ final class EdgeIngestIntegrationTest extends TestCase
     /** A repeat visit's outcomes count on the real click before it, which may be the one that comes last. */
     public function testALateClickIsTheRealClickOfARepeatVisitAlreadyCounted(): void
     {
-        $at = time() - 5 * 86400;
+        // The start of an hour: the clicks 7200 and 7300 seconds on are in one.
+        $at = intdiv(time(), 3600) * 3600 - 5 * 86400;
         $visitor = str_repeat('8b', 16);
         $repeat = self::click(['at' => $at + 7200, 'visitor_id' => $visitor, 'ip' => '81.2.69.161']);
         self::statuses([$repeat]);
