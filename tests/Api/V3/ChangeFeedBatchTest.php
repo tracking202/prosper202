@@ -14,6 +14,9 @@ use Tests\Support\ScratchDir;
  * feed as the same changes recorded one by one: their order, their sequence,
  * what the retention drops. And a batch is written whole or not at all, which
  * is what lets bulk-upsert record them one by one after a batch that threw.
+ *
+ * The feed is kept in two files, the newest records in the one a change
+ * rewrites, and reads as the one list it was.
  */
 final class ChangeFeedBatchTest extends TestCase
 {
@@ -95,6 +98,116 @@ final class ChangeFeedBatchTest extends TestCase
 
         $store->recordChange('campaigns', 'create', ['aff_campaign_id' => 2], 9);
         self::assertSame([1, 2], array_column(self::feed($store), 'seq'), 'and no number was taken by it');
+    }
+
+    public function testTheFeedReadsAsOneListWhicheverFileHoldsARecord(): void
+    {
+        mt_srand(202);
+        $store = $this->store();
+        $list = [];
+        while (count($list) < self::RETENTION + 700) {
+            $batch = self::changes(count($list) + 1, count($list) + mt_rand(1, 260));
+            foreach ($batch as $i => [$operation, $record]) {
+                $batch[$i][0] = $operation = mt_rand(1, 40) === 1 ? 'delete' : $operation;
+                $list[] = [count($list) + 1, $operation, $record['aff_campaign_id']];
+            }
+            $store->recordChanges('campaigns', $batch, 9);
+
+            $kept = array_slice($list, -self::RETENTION);
+            $cursor = null;
+            $from = 1;
+            foreach ([mt_rand(1, 400), mt_rand(1, 6000), 50] as $limit) {
+                $deletes = mt_rand(1, 3) === 1;
+                $answer = $store->listChanges('campaigns', $cursor, $limit, 60, null, $deletes ? 0 : null);
+                $expected = array_values(array_filter(
+                    $kept,
+                    static fn (array $c): bool => $c[0] >= $from && (!$deletes || $c[1] === 'delete')
+                ));
+                self::assertSame(array_slice($expected, 0, $limit), array_map(
+                    static fn (array $c): array => [$c['seq'], $c['operation'], $c['record']['aff_campaign_id']],
+                    $answer['data']
+                ));
+                self::assertSame(count($expected) > $limit, $answer['cursor'] !== null);
+                if ($answer['cursor'] === null) {
+                    break;
+                }
+                $cursor = $answer['cursor'];
+                $from = $expected[$limit - 1][0] + 1;
+            }
+        }
+    }
+
+    public function testAChangeOfAFullFeedRewritesItsRecentRecordsOnly(): void
+    {
+        $store = $this->store();
+        $store->recordChanges('campaigns', self::changes(1, self::RETENTION), 9);
+        $older = end($this->dirs) . '/changes/campaigns.older.json';
+        $held = [fileinode($older), sha1_file($older)];
+
+        $store->recordChange('campaigns', 'update', ['aff_campaign_id' => 1], 9);
+
+        clearstatcache();
+        self::assertSame($held, [fileinode($older), sha1_file($older)], 'the file of the older records was written');
+        $recent = json_decode((string) file_get_contents(end($this->dirs) . '/changes/campaigns.json'), true);
+        self::assertLessThanOrEqual(200, count($recent['items']));
+        self::assertSame(range(2, self::RETENTION + 1), array_column(self::feed($store), 'seq'));
+    }
+
+    public function testAFeedKeptInOneFileIsReadAndContinued(): void
+    {
+        $store = $this->store();
+        $items = array_map(static fn (int $seq): array => [
+            'seq' => $seq,
+            'entity' => 'campaigns',
+            'operation' => 'create',
+            'changed_at' => gmdate('c'),
+            'changed_at_epoch' => time(),
+            'actor_user_id' => 9,
+            'natural_key_digest' => '',
+            'record' => ['aff_campaign_id' => $seq],
+        ], range(11, self::RETENTION + 10));
+        file_put_contents(
+            end($this->dirs) . '/changes/campaigns.json',
+            json_encode(['next_seq' => self::RETENTION + 11, 'items' => $items])
+        );
+        self::assertSame(range(11, self::RETENTION + 10), array_column(self::feed($store), 'seq'));
+
+        $store->recordChange('campaigns', 'create', ['aff_campaign_id' => 1], 9);
+
+        self::assertSame(range(12, self::RETENTION + 11), array_column(self::feed($store), 'seq'));
+    }
+
+    public function testAWriteThatStoppedBetweenTheFilesLeavesEachRecordOnce(): void
+    {
+        $store = $this->store();
+        $store->recordChanges('campaigns', self::changes(1, 200), 9);
+        $recent = end($this->dirs) . '/changes/campaigns.json';
+        $before = (string) file_get_contents($recent);
+        $store->recordChange('campaigns', 'create', ['aff_campaign_id' => 201], 9);
+        self::assertFileExists(end($this->dirs) . '/changes/campaigns.older.json');
+
+        file_put_contents($recent, $before); // the older file was written, this one was not
+
+        self::assertSame(range(1, 200), array_column(self::feed($store), 'seq'));
+        $store->recordChange('campaigns', 'create', ['aff_campaign_id' => 202], 9);
+        self::assertSame(range(1, 201), array_column(self::feed($store), 'seq'));
+        self::assertSame(202, self::feed($store)[200]['record']['aff_campaign_id']);
+    }
+
+    public function testABatchThatCannotBeStoredDropsNothingFromAFullFeed(): void
+    {
+        $store = $this->store();
+        $store->recordChanges('campaigns', self::changes(1, self::RETENTION), 9);
+        $before = self::feed($store);
+        try {
+            $store->recordChanges('campaigns', [
+                ...self::changes(5001, 5300),
+                ['create', ['aff_campaign_name' => "caf\xE9"]],
+            ], 9);
+            self::fail('a record that is not UTF-8 was stored');
+        } catch (DatabaseException) {
+        }
+        self::assertSame($before, self::feed($store));
     }
 
     public function testNoChangesWriteNothing(): void
