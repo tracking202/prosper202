@@ -89,7 +89,7 @@ func TestLongHelpNamesTheOutput(t *testing.T) {
 		"p202 attribution breakdown": "Output: data[] with key, name, clicks,",
 		"p202 attribution journeys":  "length_distribution (touches, conversions), time_to_convert,",
 		"p202 attribution journey":   "credits (model_id, model_name, model_type, touches (position, click_id, credit, revenue)), pending (",
-		"p202 report losers":         "bucket, reason, payout, payout_net, sales, assisted_conversions, first_touch_roi, attribution_checked, sure_over_target.",
+		"p202 report losers":         "bucket, reason, payout, payout_net, sales, assisted_conversions, first_touch_roi, first_touch_roi_at_least, attribution_checked, sure_over_target.",
 		"p202 report winners":        "Beside it: truncated. `p202 commands --json report winners` says",
 		"p202 user apikey create":    "Output: data with user_id, api_key, scope, label, created_at.",
 	} {
@@ -148,12 +148,17 @@ func TestComputedOutputFieldsAreListed(t *testing.T) {
 		{"key":"21","cost":"500.00","attributed_conversions":"1.00000000","roi":-88.0,"assisted_conversions":2,"compare_attributed_conversions":"2.00000000"},
 		{"key":"22","cost":"500.00","attributed_conversions":"30.00000000","roi":120.0,"assisted_conversions":4,"compare_attributed_conversions":"31.00000000"}],
 		"totals":{},"meta":{"groups":2,"backfill":null,"cohort":"click"}}`
+	// Each row earned more than its cost in USD, and something in EUR.
+	mixed := strings.NewReplacer(`"roi":-88.0`, `"attributed_revenue":"600.00000","roi":null,"currency":"USD","other_currencies":[{"currency":"EUR","attributed_conversions":"1.00000000","attributed_revenue":"5.00000"}]`,
+		`"roi":120.0`, `"attributed_revenue":"900.00000","roi":null,"currency":"USD","other_currencies":[{"currency":"EUR","attributed_conversions":"1.00000000","attributed_revenue":"5.00000"}]`).Replace(both)
 
 	printed := map[string]map[string]bool{}
 	for _, tc := range []struct{ command, attribution, args string }{
 		{"p202 report losers", both, "--breakdown ppc_account --payout 60 --min-sure 0"},
 		{"p202 report losers", "", "--breakdown ppc_account --payout 60 --min-sure 0"},
+		{"p202 report losers", mixed, "--breakdown ppc_account --max-cpc 1"},
 		{"p202 report winners", both, "--breakdown ppc_account --payout 60"},
+		{"p202 report winners", mixed, "--breakdown ppc_account"},
 		{"p202 report winners", "", "--breakdown ppc_account --payout 60"},
 		{"p202 report breakeven", both, "--breakdown ppc_account --aff-campaign-id 1"},
 		{"p202 report crosstab", both, "--rows campaign --cols country --metric total_cost"},
