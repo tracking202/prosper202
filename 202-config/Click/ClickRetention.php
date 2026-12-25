@@ -107,6 +107,14 @@ final class ClickRetention
         '202_clicks',
     ];
 
+    /** The index deleteSql() finds a click's rows by, where it is not the primary key. */
+    public const CLICK_INDEX = [
+        '202_clicks' => 'click_id',
+        '202_clicks_spy' => 'click_id',
+        '202_clicks_variable' => 'click_id',
+        '202_purlink_pixel_fires' => 'click_id',
+    ];
+
     /**
      * Every other table with a column that holds a click id, and why its rows
      * stay when the click goes. ClickRetentionCoversEveryClickTableTest holds
@@ -350,21 +358,36 @@ final class ClickRetention
         if ($ids === []) {
             return [];
         }
-        $in = implode(',', array_fill(0, count($ids), '?'));
-        $types = str_repeat('i', count($ids));
+        $list = json_encode($ids, JSON_THROW_ON_ERROR);
 
-        return $this->conn->transaction(function () use ($ids, $in, $types): array {
+        return $this->conn->transaction(function () use ($ids, $list): array {
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
             foreach (self::TABLES as $table) {
-                $stmt = $this->conn->prepareWrite('DELETE FROM `' . $table . '` WHERE click_id IN (' . $in . ')');
-                $this->conn->bind($stmt, $types, $ids);
+                $stmt = $this->conn->prepareWrite(self::deleteSql($table));
+                $this->conn->bind($stmt, 's', [$list]);
                 $rows[$table] = $this->conn->executeUpdate($stmt);
             }
 
             return $rows;
         });
+    }
+
+    /**
+     * The delete of a batch's rows from one table; binds the ids as a JSON
+     * list. Joined from the list, in that order: given `click_id IN (…)`, the
+     * server read the whole of 202_clicks for a batch, and of any table
+     * smaller than one, whatever index was named. A DELETE locks every row it
+     * reads and the gap after the last, where a new click's row goes, so no
+     * click was recorded until the batch committed.
+     */
+    public static function deleteSql(string $table): string
+    {
+        return 'DELETE FROM `' . $table
+            . "` USING JSON_TABLE(?, '$[*]' COLUMNS (click_id BIGINT UNSIGNED PATH '$')) AS ids"
+            . ' STRAIGHT_JOIN `' . $table . '` FORCE INDEX (' . (self::CLICK_INDEX[$table] ?? 'PRIMARY') . ')'
+            . ' ON (`' . $table . '`.click_id = ids.click_id)';
     }
 
     /**

@@ -72,6 +72,20 @@ final class ClickRetentionIntegrationTest extends TestCase
         '202_customers' => 'user_id = {u}, first_click_id = {id}',
     ];
 
+    private static function connect(string $host): \mysqli
+    {
+        $db = mysqli_connect(
+            $host,
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        $db->query("SET SESSION sql_mode=''");
+
+        return $db;
+    }
+
     public static function setUpBeforeClass(): void
     {
         $host = getenv('P202_TEST_DB_HOST');
@@ -83,20 +97,10 @@ final class ClickRetentionIntegrationTest extends TestCase
         }
         mysqli_report(MYSQLI_REPORT_STRICT);
         try {
-            $db = @mysqli_connect(
-                $host,
-                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
-                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
-                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
-                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
-            );
+            $db = @self::connect($host);
         } catch (\Throwable) {
             return;
         }
-        if (!$db) {
-            return;
-        }
-        $db->query("SET SESSION sql_mode=''");
         (new SchemaInstaller($db))->install();
         self::$db = $db;
     }
@@ -432,6 +436,52 @@ final class ClickRetentionIntegrationTest extends TestCase
         $again = $this->retention(2)->runScheduled(PHP_INT_MAX);
         self::assertSame(0, $again['batches'], 'a finished deletion deletes nothing more');
         self::assertTrue($again['complete']);
+    }
+
+    /**
+     * A click that arrives while a batch is being deleted stores its rows at
+     * once. A delete that reads its whole table locks the gap a new row goes
+     * in until the batch commits, and the server reads the whole of a table
+     * this small unless the statement leaves it no choice.
+     */
+    public function testANewClickIsStoredWhileABatchIsStillBeingDeleted(): void
+    {
+        $cutoff = ClickRetention::cutoff(self::DAYS, self::NOW);
+        $expired = range(100, 139);
+        foreach ($expired as $id) {
+            self::click($id, $cutoff - 86400 + $id);
+        }
+        foreach ([200, 201, 202] as $id) {
+            self::click($id, $cutoff + $id);
+        }
+
+        $visitor = self::connect((string) getenv('P202_TEST_DB_HOST'));
+        $visitor->query('SET SESSION innodb_lock_wait_timeout = 1');
+        self::$db->begin_transaction();
+        try {
+            $waited = [];
+            foreach (ClickRetention::TABLES as $table) {
+                $stmt = $this->conn->prepareWrite(ClickRetention::deleteSql($table));
+                $this->conn->bind($stmt, 's', [json_encode($expired, JSON_THROW_ON_ERROR)]);
+                self::assertSame(count($expired), $this->conn->executeUpdate($stmt), "$table: the batch's rows went");
+
+                $set = strtr(self::ROW[$table], ['{u}' => '1', '{t}' => (string) self::NOW, '{id}' => '300']);
+                try {
+                    $stored = $visitor->query("INSERT INTO $table SET click_id = 300" . ($set === '' ? '' : ", $set"));
+                    $errno = $stored === true ? 0 : $visitor->errno;
+                } catch (\mysqli_sql_exception $e) {
+                    $errno = $e->getCode();
+                }
+                if ($errno !== 0) {
+                    $waited[$table] = $errno;
+                }
+            }
+            self::assertSame([], $waited, 'tables where a new click waited for the deletion (errno 1205: a lock wait)');
+        } finally {
+            self::$db->rollback();
+            $visitor->close();
+        }
+        self::assertEveryTableHolds(array_merge($expired, [200, 201, 202, 300]), 'after the batch was rolled back');
     }
 
     public function testOffDeletesNothing(): void
