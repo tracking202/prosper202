@@ -117,8 +117,9 @@ template_top('Analyze Your Keywords', ['meta_description' => '…', 'body_class'
 
 It loads Bootstrap 5.3, Bootstrap Icons, the theme and component files, jQuery
 3.7 (for first-party glue that has not been rewritten) and, under
-`tracking202/`, the pinned Highcharts. The standalone pages (`info_top()`) load
-the same list without the chrome.
+`tracking202/`, `chart.theme.js`, which loads the pinned Highcharts when a page
+draws a chart. The standalone pages (`info_top()`) load the same list without
+the chrome.
 
 Until U8 a second, classic shell existed (Bootstrap 3, Flat UI Pro, jQuery 1.11
 and their plugins), and a page chose with a `ui` option: `['ui' => 'v2']`. That
@@ -154,7 +155,7 @@ inside a PHP string, with escaped quotes — and the ways a script names a class
 ## Page scripts on v2: deferred, and DOM work waits for the document
 
 The shell prints its page scripts (`js_page` in `p202_shell_assets()`:
-Highcharts, `chart.theme.js`, `tablesort.js`, `p202-ui.js`, `p202-chrome.js`)
+`chart.theme.js`, `tablesort.js`, `p202-ui.js`, `p202-chrome.js`)
 in `<head>` with `defer`, so they run after the body is parsed, in the order
 listed, before `DOMContentLoaded`. jQuery and Bootstrap (`js_head`) still
 block, because inline scripts in a page call them as they are parsed.
@@ -163,13 +164,20 @@ rendering probe that `template_top()` emits them that way.
 
 **The porting rule.** A script moved to a v2 page does its DOM work under
 `DOMContentLoaded` (or later), never as it is parsed. An inline script in the
-page that needs a `js_page` library — `Highcharts`, `Tablesort`,
-`window.p202ui` — calls it from a `DOMContentLoaded` handler, because at parse
-time the deferred library has not run yet:
+page that needs a `js_page` library — `Tablesort`, `window.p202ui`,
+`window.p202charts` — calls it from a `DOMContentLoaded` handler, because at
+parse time the deferred library has not run yet.
+
+Highcharts is on its vendor's host, and a script deferred after it waits for
+that host, so no page loads it by a tag. `window.p202charts()` loads it the
+first time it is called and answers a promise of the themed library, which a
+page must also be ready to lose:
 
 ```js
 document.addEventListener('DOMContentLoaded', function () {
-    Highcharts.chart('chart', { /* ... */ });
+    window.p202charts().then(function (Highcharts) {
+        Highcharts.chart('chart', { /* ... */ });
+    }, function () { /* say that the chart could not be drawn */ });
 });
 ```
 
