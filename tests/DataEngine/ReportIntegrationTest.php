@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\DataEngine;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\DataEngine\GroupedReportRegistry;
+use Prosper202\DataEngine\MetricsSql;
 
 /**
  * End-to-end coverage for the report pipeline: seeds 202_dataengine and runs
@@ -26,9 +28,17 @@ final class ReportIntegrationTest extends TestCase
     /** Sentinel user id, high enough not to collide with real accounts. */
     private const TEST_USER_ID = 990001;
 
+    /** Another, whose clicks name what a report shows, at a time of their own (seedNamedClicks()). */
+    private const NAMED_USER_ID = 990002;
+    private const NAMED_CLICKS = 84;
+    private const NAMED_AT = 1767225600;
+
     private static ?\mysqli $db = null;
     private static int $from = 0;
     private static int $to = 0;
+
+    /** @var list<array{string, string, int}> the names seeded: table, id column, id */
+    private static array $names = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -112,15 +122,107 @@ final class ReportIntegrationTest extends TestCase
         self::$to = time() + 3600;
         self::$from = time() - 3600;
         self::seedFixture();
+        self::seedNamedClicks();
     }
 
     public static function tearDownAfterClass(): void
     {
         if (self::$db instanceof \mysqli) {
-            self::$db->query('DELETE FROM 202_dataengine WHERE user_id = ' . self::TEST_USER_ID);
-            self::$db->query('DELETE FROM 202_users_pref WHERE user_id = ' . self::TEST_USER_ID);
+            self::removeClicks(self::TEST_USER_ID);
+            self::removeClicks(self::NAMED_USER_ID);
+            foreach (self::$names as [$table, $column, $id]) {
+                self::$db->query("DELETE FROM $table WHERE $column = $id");
+            }
         }
+        self::$names = [];
         self::$db = null;
+    }
+
+    private static function removeClicks(int $user): void
+    {
+        self::$db->query('DELETE FROM 202_dataengine WHERE user_id = ' . $user);
+        self::$db->query('DELETE FROM 202_users_pref WHERE user_id = ' . $user);
+    }
+
+    private static function insert(string $table, string $set): int
+    {
+        if (self::$db->query("INSERT INTO $table SET $set") === false) {
+            throw new \RuntimeException(self::$db->error . " in $table SET $set");
+        }
+
+        return (int) self::$db->insert_id;
+    }
+
+    /**
+     * Clicks that name what each report shows: a name stored under two ids,
+     * names stored once, and the ways a click names nothing (0, NULL, an id
+     * that is not there; for a text ad or a landing page, another account's).
+     */
+    private static function seedNamedClicks(): void
+    {
+        $name = static function (string $table, string $column, string $set): int {
+            $id = self::insert($table, $set);
+            self::$names[] = [$table, $column, $id];
+
+            return $id;
+        };
+        $user = self::NAMED_USER_ID;
+        $country = $name('202_locations_country', 'country_id', "country_name = 'ri twice', country_code = 'RI'");
+        $ids = [];
+        foreach (['ri twice', 'ri twice', 'ri once', 'ri other'] as $text) {
+            $plain = [
+                'keyword_id' => ['202_keywords', 'keyword'], 'isp_id' => ['202_locations_isp', 'isp_name'],
+                'browser_id' => ['202_browsers', 'browser_name'], 'platform_id' => ['202_platforms', 'platform_name'],
+                'device_id' => ['202_device_models', 'device_name'],
+                'country_id' => ['202_locations_country', "country_code = 'RI', country_name"],
+                'region_id' => ['202_locations_region', "main_country_id = $country, region_name"],
+                'city_id' => ['202_locations_city', "main_country_id = $country, city_name"],
+                'text_ad_id' => ['202_text_ads', "user_id = $user, text_ad_name"],
+                'landing_page_id' => ['202_landing_pages', "user_id = $user, landing_page_nickname"],
+            ];
+            foreach ($plain as $column => [$table, $label]) {
+                $ids[$column][] = $name($table, $column, "$label = '$text'");
+            }
+            $domain = $name('202_site_domains', 'site_domain_id', "site_domain_host = '$text'");
+            $url = "site_domain_id = $domain, site_url_address = '$text'";
+            $ids['click_referer_site_url_id'][] = $name('202_site_urls', 'site_url_id', $url);
+        }
+        $v6 = $name('202_ips_v6', 'ip_id', "ip_address = INET6_ATON('2001:db8::2')");
+        foreach (['198.51.100.2', '198.51.100.2', '198.51.100.3', $v6] as $address) {
+            $ids['ip_id'][] = $name('202_ips', 'ip_id', "ip_address = '$address'");
+        }
+        $other = self::TEST_USER_ID;
+        foreach ($ids as $column => $_) {
+            array_push($ids[$column], 0, 16000001);
+            if ($column === 'text_ad_id') {
+                $ids[$column][] = $name('202_text_ads', $column, "user_id = $other, text_ad_name = 'ri theirs'");
+            } elseif ($column === 'landing_page_id') {
+                $page = "user_id = $other, landing_page_nickname = 'ri theirs'";
+                $ids[$column][] = $name('202_landing_pages', $column, $page);
+            } else {
+                $ids[$column][] = null;
+            }
+        }
+
+        self::removeClicks($user);
+        self::insert('202_users_pref', "user_id = $user, user_pref_show = 'all', user_pref_limit = 2");
+        for ($n = 0; $n < self::NAMED_CLICKS; $n++) {
+            // The second id of a name is first clicked after every other.
+            $at = self::NAMED_AT + $n + ($n % 7 === 1 ? 200 : 0);
+            $set = ["user_id = $user", 'click_id = ' . (9900100 + $n), "click_time = $at"];
+            // Seven ids a column, taken in turn.
+            foreach ($ids as $column => $seven) {
+                $set[] = $column . ' = ' . ($seven[$n % 7] ?? 'NULL');
+            }
+            $lead = (int) ($n % 5 === 0);
+            $set[] = "ppc_account_id = 0, clicks = 1, click_lead = $lead, leads = $lead, payout = 0";
+            // The clicks of one name hold no click-through or cost at all.
+            $null = $n % 7 === 3;
+            $set[] = 'click_out = ' . ($null || $n % 3 === 0 ? 'NULL' : 1);
+            $set[] = 'cost = ' . ($null || $n % 4 === 0 ? 'NULL' : 0.12345 + $n / 100);
+            $set[] = 'income = ' . $lead * (1.25 + $n);
+            self::insert('202_dataengine', implode(', ', $set));
+        }
     }
 
     /**
@@ -139,8 +241,7 @@ final class ReportIntegrationTest extends TestCase
     {
         $uid = self::TEST_USER_ID;
         $t = time();
-        self::$db->query('DELETE FROM 202_dataengine WHERE user_id = ' . $uid);
-        self::$db->query('DELETE FROM 202_users_pref WHERE user_id = ' . $uid);
+        self::removeClicks($uid);
         self::$db->query(
             "INSERT INTO 202_users_pref SET user_id = $uid, user_pref_show = 'all', user_pref_limit = 50"
         );
@@ -267,6 +368,63 @@ final class ReportIntegrationTest extends TestCase
             "$reportType must return one group plus the totals row for three unresolvable ids"
         );
         self::assertSame(1, $de->foundRows(), "$reportType must count exactly one group");
+    }
+
+    /**
+     * The engine sums the clicks by id and reads the names of the sums. What
+     * it answers, page by page and past the last, is what the same grouping
+     * answers over the clicks with their names joined to each.
+     *
+     * @dataProvider groupedReportProvider
+     */
+    public function testEachReportAnswersWhatItsNamedClicksDo(string $reportType): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $_SESSION['ipv6'] = true;
+        $definition = GroupedReportRegistry::definition($reportType, 'inet6_ntoa');
+        $perClick = 'SELECT ' . $definition->labelSelect . ',' . MetricsSql::GROUPED_SELECT
+            . ' FROM 202_dataengine AS 2st ' . $definition->joins
+            . ' WHERE 2st.user_id = ' . self::NAMED_USER_ID . ' GROUP BY ' . $definition->groupBy;
+        $engine = new \DataEngine();
+        $sorts = ['', 'sort_breakdown_epc asc', 'sort_breakdown_su_ratio desc', 'sort_breakdown_time_order desc'];
+        foreach ($sorts as $order) {
+            $result = self::$db->query($perClick . $engine->sortOrder($order) . ', ' . $definition->groupBy);
+            self::assertNotFalse($result, self::$db->error);
+            $expected = array_map(
+                static fn (array $row): array => $engine->htmlFormat($row, false),
+                $result->fetch_all(MYSQLI_ASSOC)
+            );
+            self::assertCount(4, $expected, 'the name of two ids, two more, and the clicks that name nothing');
+            for ($page = 0; $page < 3; $page++) {
+                $_POST = ['offset' => (string) $page, 'order' => $order];
+                $rows = $engine->getReportData($reportType, self::NAMED_AT, self::NAMED_AT + 3600, false);
+                array_pop($rows);
+                self::assertSame(array_slice($expected, $page * 2, 2), $rows, "page $page by '$order'");
+                self::assertSame(4, $engine->foundRows(), "the names there are, on page $page by '$order'");
+            }
+        }
+    }
+
+    /**
+     * The reports that can have as many rows as clicks.
+     *
+     * @testWith ["keyword"]
+     *           ["referer"]
+     *           ["ip"]
+     */
+    public function testAReportReadsNamesForItsIdsNotForEachClick(string $reportType): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $lookups = static function (): int {
+            $row = self::$db->query("SHOW SESSION STATUS LIKE 'Handler_read_key'")->fetch_assoc();
+
+            return (int) $row['Value'];
+        };
+        $before = $lookups();
+        (new \DataEngine())->getReportData($reportType, self::NAMED_AT, self::NAMED_AT + 3600, false);
+        self::assertLessThan(self::NAMED_CLICKS, $lookups() - $before);
     }
 
     public function testTimeBreakdownReportsExecute(): void

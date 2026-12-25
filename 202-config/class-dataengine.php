@@ -280,14 +280,20 @@ class DataEngine
             . ' AND click_time <= ' . $to
             . $filters['filter'];
         $clicks = $this->clickTable($from, $to);
+        $many = $definition->manyGroups;
         if ($definition->aggregateBy !== [] && $filters['join'] === '') {
-            return ReportAggregation::byDimensions('2st', $definition->aggregateBy, $where, table: $clicks)
+            $ids = $definition->aggregateBy;
+            $source = ReportAggregation::byDimensions('2st', $ids, $where, table: $clicks, manyGroups: $many)
                 . $definition->joins;
+        } else {
+            $source = ' FROM ' . $clicks . ' as 2st '
+                . ($definition->includeFilterJoin ? $filters['join'] : '')
+                . $definition->joins . $where;
         }
 
-        return ' FROM ' . $clicks . ' as 2st '
-            . ($definition->includeFilterJoin ? $filters['join'] : '')
-            . $definition->joins . $where;
+        return $many
+            ? ReportAggregation::byLabel($definition->labelSelect, $definition->groupBy, $source)
+            : $source;
     }
 
     /**
@@ -311,9 +317,9 @@ class DataEngine
         }
 
         // The inner SELECT is the report's labelSelect so that a groupBy naming a SELECT
-        // alias (the ip and referer reports) still resolves.
+        // alias still resolves (byLabel() has read the label of the reports it serves).
         $countSql = 'SELECT COUNT(*) AS cnt FROM ('
-            . ' SELECT ' . $definition->labelSelect
+            . ' SELECT ' . ($definition->manyGroups ? $definition->groupBy : $definition->labelSelect)
             . $this->groupedReportFrom($definition, $from, $to, $filters)
             . ' GROUP BY ' . $definition->groupBy
             . ') AS report_groups';
@@ -463,11 +469,19 @@ class DataEngine
         // runs of the same query, which moved rows between pages of a
         // paginated report (one row on two pages, another on none) and made
         // two downloads of the same report disagree.
-        $sql = 'SELECT ' . $definition->labelSelect . ', COUNT(*) OVER () AS report_group_count,'
-            . MetricsSql::GROUPED_SELECT
+        $order = $this->sortOrder();
+        if ($definition->manyGroups) {
+            // The source holds each group once: nothing is left to sum.
+            $select = $definition->groupBy . ', report_group_count,' . MetricsSql::ofSums();
+            $order = str_replace('MIN(click_time)', 'click_time', $order);
+        } else {
+            $select = $definition->labelSelect . ', COUNT(*) OVER () AS report_group_count,'
+                . MetricsSql::GROUPED_SELECT;
+            $order = ' group by ' . $definition->groupBy . $order;
+        }
+        $sql = 'SELECT ' . $select
             . $this->groupedReportFrom($definition, (string) $clickFrom, (string) $clickTo, $filters)
-            . ' group by ' . $definition->groupBy
-            . $this->sortOrder() . ', ' . $definition->groupBy
+            . $order . ', ' . $definition->groupBy
             . $filters['limit'];
 
         $data = $this->collectRows($sql, $cpv, '', true);

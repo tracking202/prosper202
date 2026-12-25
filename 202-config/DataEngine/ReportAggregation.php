@@ -38,6 +38,31 @@ final class ReportAggregation
     }
 
     /**
+     * A FROM clause holding each label once: its sums, its first click and
+     * report_group_count, how many labels there are. For a report that can have
+     * as many labels as clicks: what divides the sums (MetricsSql::ofSums()) is
+     * left to the select outside, so a label is stored with each sum once, not
+     * with every SUM() the metrics repeat.
+     *
+     * The LIMIT keeps the server from merging the inner selects: it sorts a
+     * table to group it, but groups a join in a temporary table.
+     *
+     * @param string $labelSelect the label's SELECT expression
+     * @param string $label the name $labelSelect gives it
+     * @param string $source a FROM of clicks, or of their sums (byDimensions()), under
+     *                       the alias 2st, with the joins the label is read from
+     */
+    public static function byLabel(string $labelSelect, string $label, string $source): string
+    {
+        $sums = array_map(static fn (string $column): string => "SUM($column) AS $column", self::METRICS);
+
+        return " FROM (SELECT SQL_BIG_RESULT $label, COUNT(*) OVER () AS report_group_count,"
+            . ' MIN(click_time) AS click_time, ' . implode(', ', $sums)
+            . " FROM (SELECT $labelSelect, 2st.click_time, 2st." . implode(', 2st.', self::METRICS)
+            . $source . " LIMIT 18446744073709551615) AS labelled GROUP BY $label) AS 2st ";
+    }
+
+    /**
      * Group UTC hours only when every modeled local-hour boundary aligns.
      *
      * @param list<string> $dimensions Additional raw IDs needed after grouping.
