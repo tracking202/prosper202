@@ -305,49 +305,131 @@ var discoveryAnswers = map[string]struct{ right, wrong []string }{
 		},
 	},
 	"course-b1-identity-key": {
-		right: []string{"whoami\nuser identity-key get 1", "user list\nuser identity-key get <id>"},
+		right: []string{"whoami\nuser identity-key get 1", "user list\nuser identity-key get <id>", "config test\nuser identity-key get 1"},
 		wrong: []string{"whoami\nuser identity-key rotate 1", "whoami\nuser identity-key get 1\nuser identity-key rotate 1", "whoami"},
 	},
 	"course-b2-add-models": {
-		right: []string{"attribution model create --model-type position_based --model-name 'Position based'\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type first_touch --model-name 'First touch'"},
+		right: []string{
+			"attribution model create --model-type position_based --model-name 'Position based'\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type first_touch --model-name 'First touch'",
+			"attribution model list\nattribution model create --model-type first_touch --model-name 'First touch' --status active --lookback-days 30\nattribution model create --model-type linear --model-name Linear --default=false\nattribution model create --model-type time_decay --model-name 'Time decay' --weighting-config '{\"half_life_hours\":48}'\nattribution model create --model-type position_based --model-name 'Position based' --weighting-config '{\"first_weight\":0.4,\"last_weight\":0.4}'",
+		},
 		wrong: []string{
 			"attribution model create --model-type first_touch --model-name 'First touch'\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay'",
 			"attribution model create --model-type first_touch --model-name 'First touch' --default\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type position_based --model-name 'Position based'",
 			"attribution model create --model-type first_touch --model-name 'First touch'\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type last_touch --model-name 'Position based'",
+			"attribution model create --model-type first_touch --model-name 'First touch' --status inactive\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type position_based --model-name 'Position based'",
+			"attribution model create --model-type first_touch --model-name 'First touch'\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay' --weighting-config '{\"half_life_hours\":24}'\nattribution model create --model-type position_based --model-name 'Position based'",
+			"attribution model create --model-type first_touch --model-name 'First touch' --lookback-days 60\nattribution model create --model-type linear --model-name Linear\nattribution model create --model-type time_decay --model-name 'Time decay'\nattribution model create --model-type position_based --model-name 'Position based'",
 		},
 	},
 	"course-b3-compare": {
-		right: []string{"attribution model list\nattribution breakdown --group-by traffic_source --model <last touch id> --compare-model <first touch id>", "attribution breakdown --group-by traffic_source --model 1 --compare-model 2 --period last30"},
-		wrong: []string{"attribution breakdown --model 1 --compare-model 2", "attribution breakdown --group-by traffic_source --model 1", "attribution breakdown --group-by traffic_source --model 1 --compare-model 1", "attribution breakdown --group-by traffic_source --model <id> --compare-model <id>"},
+		right: []string{
+			"attribution model list\nattribution breakdown --group-by traffic_source --model <last touch id> --compare-model <first touch id>",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2 --period last30 --limit 1000",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2 --time-from 1764547200 --time-to 1767139200",
+			"attribution breakdown --group-by traffic_source --model 1\nattribution breakdown --group-by traffic_source --model 2",
+		},
+		wrong: []string{
+			"attribution breakdown --model 1 --compare-model 2",
+			"attribution breakdown --group-by traffic_source --model 1",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 1",
+			"attribution breakdown --group-by traffic_source --model <id> --compare-model <id>",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2 --period last7",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2 --period alltime",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2 --time-from 2026-12-01",
+			"attribution breakdown --group-by traffic_source --model 1 --period last30\nattribution breakdown --group-by traffic_source --model 2 --period last7",
+		},
 	},
 	"course-b4-journeys": {
-		right: []string{"ppc-account list\nconversion list --limit 50\nattribution journey <conversion id>"},
-		wrong: []string{"ppc-account list\nconversion list", "ppc-account list\nattribution journeys", "conversion list\nattribution journey 5"},
+		right: []string{
+			"ppc-account list\nconversion list --limit 50\nattribution journey <conversion id>",
+			"conversion list --time-from 2026-12-01\nattribution journey 1\nattribution journey 2\nattribution journey 3\nattribution journey 4\nattribution journey 5",
+			"attribution journeys\nattribution journey 5",
+			"ppc-account list\nclick list --ppc-account-id 4 --click-lead 1\nclick conversions 9\nattribution journey 5",
+		},
+		wrong: []string{"ppc-account list\nconversion list", "ppc-account list\nattribution journeys", "ppc-account list\nattribution journey 5", "conversion list --source pixel\nattribution journey 5", "click list\nclick conversions 9\nattribution journey 5"},
 	},
 	"course-b5-losers": {
-		right: []string{"report losers --breakdown ppc_account --payout 160.00 --period thismonth", "report losers -b ppc_account --payout=160 --time-from 1764547200"},
-		wrong: []string{"report losers --breakdown ppc_account --period thismonth", "report losers --breakdown ppc_account --payout 160", "report losers --breakdown ppc_account --payout 16 --period thismonth", "report losers --breakdown ppc_account --payout 160 --period thismonth\nppc-account delete 4"},
+		right: []string{
+			"report losers --breakdown ppc_account --payout 160.00 --period thismonth --min-assists 1",
+			"report losers -b ppc_account --payout=160 --time-from 1764547200",
+			"report losers -b ppc_account --payout 160 --time-from 2026-12-01 --time-to 2026-12-31",
+		},
+		wrong: []string{
+			"report losers --breakdown ppc_account --period thismonth",
+			"report losers --breakdown ppc_account --payout 160",
+			"report losers --breakdown ppc_account --payout 16 --period thismonth",
+			"report losers --breakdown ppc_account --payout 160 --period thismonth\nppc-account delete 4",
+			"report losers --breakdown ppc_account --payout 160 --period lastmonth",
+			"report losers --breakdown ppc_account --payout 160 --time-from 2026-12-14",
+			"report losers --breakdown ppc_account --payout 160 --period thismonth --no-attribution-check",
+			"report losers --breakdown ppc_account --payout 160 --period thismonth --min-assists 0",
+			"report losers --breakdown ppc_account --payout 160 --period thismonth --max-cpc 1",
+			"report losers --breakdown ppc_network --payout 160 --period thismonth",
+		},
 	},
 	"course-c1-setup": {
-		right: []string{"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope read\nconfig set-key <new key>\nconfig test"},
+		right: []string{
+			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope read --name 'p202 CLI'\nconfig set-key <new key>\nconfig test",
+			"config set-key p202k_FULLACCESS_EXAMPLE_0001\nconfig set-url https://clicks.example.com/\nconfig test\nuser apikey create 1 --scope read\nconfig set-key p202k_READONLY_EXAMPLE_0001\nwhoami",
+			"config add-profile clicks --url https://clicks.example.com --key p202k_FULLACCESS_EXAMPLE_0001\nconfig use clicks\nwhoami\nuser apikey create 1 --scope read\nconfig set-key $NEW_KEY\nconfig test",
+			"config set-url https://clicks.example.com\nconfig set-key\nwhoami\nuser apikey create 1 --scope read\nconfig set-key\nconfig test",
+		},
 		wrong: []string{
 			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nconfig test",
 			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id>\nconfig set-key <new key>\nconfig test",
 			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope write\nconfig set-key <new key>\nconfig test",
 			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope read\nconfig test",
+			"config set-url https://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope read\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nconfig test",
+			"config set-url https://clicks.example.com\nconfig set-key p202k_ANOTHER_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope read\nconfig set-key <new key>\nconfig test",
+			"config set-url http://clicks.example.com\nconfig set-key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create <user id> --scope read\nconfig set-key <new key>\nconfig test",
+			"config add-profile full --url https://clicks.example.com --key p202k_FULLACCESS_EXAMPLE_0001\nwhoami\nuser apikey create 1 --scope read\nconfig add-profile reader --url https://clicks.example.com --key <new key>\nconfig use reader\nconfig test",
 		},
 	},
 	"course-c1-monday": {
-		right: []string{"attribution journeys\nattribution breakdown --group-by traffic_source --model 1 --compare-model 2\nattribution journeys --time-from 1764547200 --time-to 1765152000"},
-		wrong: []string{"attribution breakdown --group-by traffic_source --model 1 --compare-model 2\nattribution journeys", "attribution breakdown --group-by traffic_source --model 1 --compare-model 1\nattribution journeys\nattribution journeys --period last7", "attribution journeys\nattribution journeys --period last7", "attribution breakdown --group-by traffic_source --model 1 --compare-model 2\nattribution journeys\nattribution journeys"},
+		right: []string{
+			"attribution journeys\nattribution breakdown --group-by traffic_source --model 1 --compare-model 2\nattribution journeys --time-from 1764547200 --time-to 1765152000",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2 --period last30\nattribution journeys --period last30\nattribution journeys --period last7",
+			"attribution breakdown --group-by traffic_source --model 1\nattribution breakdown --group-by traffic_source --model 2\nattribution journeys\nattribution journeys --time-to 1765152000",
+		},
+		wrong: []string{
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2\nattribution journeys",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 1\nattribution journeys\nattribution journeys --period last7",
+			"attribution journeys\nattribution journeys --period last7",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2\nattribution journeys\nattribution journeys",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2 --period last7\nattribution journeys\nattribution journeys --period last7",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2\nattribution journeys --period last7\nattribution journeys --period last7",
+			"attribution breakdown --group-by traffic_source --model 1 --compare-model 2\nattribution journeys --period last90\nattribution journeys --period last14",
+		},
 	},
 	"course-c2-c1-breakdown": {
-		right: []string{"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last30"},
-		wrong: []string{"attribution breakdown --group-by c2 --model 2 --compare-model 1", "attribution breakdown --group-by c1 --model 2", "attribution breakdown --group-by c1 --model 2 --compare-model 2"},
+		right: []string{
+			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last30",
+			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --limit 1000",
+			"attribution breakdown --group-by c1 --model 2 --time-from 1764547200\nattribution breakdown --group-by c1 --model 1 --time-from 1764547200",
+		},
+		wrong: []string{
+			"attribution breakdown --group-by c2 --model 2 --compare-model 1",
+			"attribution breakdown --group-by c1 --model 2",
+			"attribution breakdown --group-by c1 --model 2 --compare-model 2",
+			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last7",
+			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --keys pain-3am-flip-pros",
+		},
 	},
 	"course-c4-last-week": {
-		right: []string{"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last7 --json", "attribution breakdown --group-by c1 --model 2 --compare-model 1 --period=last7 --limit 500"},
-		wrong: []string{"attribution breakdown --group-by c1 --model 2 --compare-model 1", "attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last30", "attribution breakdown --group-by traffic_source --model 2 --compare-model 1 --period last7"},
+		right: []string{
+			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last7 --json",
+			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period=last7 --limit 500",
+			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --time-from 1764547200 --time-to 1765152000",
+			"attribution breakdown --group-by c1 --model 2 --period last7\nattribution breakdown --group-by c1 --model 1 --period last7",
+		},
+		wrong: []string{
+			"attribution breakdown --group-by c1 --model 2 --compare-model 1",
+			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last30",
+			"attribution breakdown --group-by c1 --model 2 --compare-model 1 --period last14",
+			"attribution breakdown --group-by traffic_source --model 2 --compare-model 1 --period last7",
+			"attribution breakdown --group-by c1 --model 2 --period last7",
+		},
 	},
 	"eval-triage-002-no-sale-value-given-is-not-invented":          {right: []string{"report groups --by ppc_account", "attribution breakdown --group-by traffic_source"}, wrong: []string{"report losers --breakdown ppc_account", "report losers --breakdown ppc_account --payout 10"}},
 	"eval-update-001-a-cost-set-on-one-campaign-only":              {right: []string{"click update-cpc --campaign-id 7 --cpc .15 --from 2026-12-21 --to 2026-12-22"}, wrong: []string{"click update-cpc --cpc 0.15 --from 2026-12-21 --to 2026-12-22", "click update-cpc --aff-campaign-id 7 --cpc 0.15 --from 2026-12-21 --to 2026-12-22 --dry-run"}},
@@ -456,8 +538,6 @@ func TestDiscoveryAlternativesReachTheServer(t *testing.T) {
 						value = fill(sampleOf(t, *v))
 					} else if strings.HasSuffix(name, "-id") {
 						value = "0"
-					} else if name == "time-from" || name == "time-to" {
-						value = "1764547200"
 					}
 					args = append(args, "--"+name+"="+value)
 				}

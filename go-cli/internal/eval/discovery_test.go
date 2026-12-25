@@ -39,7 +39,7 @@ const testTree = `{"global_flags":[
     {"name":"sort","type":"string"},{"name":"show","type":"string","allowed_values":["all","real","leads"],"usage":"Which clicks count (default all)"}]},
   {"path":"p202 report","runnable":false,"flags":[]},
   {"path":"p202 config","runnable":false,"flags":[]},
-  {"path":"p202 config set-key","runnable":true,"flags":[]},
+  {"path":"p202 config set-key","use":"set-key [api-key]","runnable":true,"flags":[]},
   {"path":"p202 exec","runnable":true,"flags":[{"name":"all-profiles","type":"bool"}]}
  ]}`
 
@@ -201,6 +201,9 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 		Alternative{Cmd: "rotator rule-create <rotator>", Flags: map[string]*string{"criteria-json": val(`[{"type":"country","value":"/us|united states/"},{"type":"level","value":3}]`)}})}}
 	offers := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "page code 4", Flags: map[string]*string{"offer": val("/campaign:[0-9]+,rotator:[0-9]+/")}})}}
 	createThenRule := []Alternative{{Cmd: "campaign create", Flags: map[string]*string{"aff-campaign-name": nil}, Then: []Alternative{{Cmd: "rotator rule-create <rotator>"}}}, {Cmd: "campaign update 3"}}
+	key := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "config set-key '/|key-1/'"})}}
+	keyGiven := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "config set-key '/key-1/'"})}}
+	anyKey := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "config set-key <key>"})}}
 	then := DiscoveryCase{Steps: []Step{{OneOf: createThenRule}, oneOf(Alternative{Cmd: "campaign list"})}}
 	anyOrder := then
 	anyOrder.AnyOrder = true
@@ -246,6 +249,11 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 		"any use of a repeatable flag":            {repeatable, "COMMAND: p202 report breakdown --having 'roi<0' --having 'total_cost>5'", ""},
 
 		"a flag by its other name":              {network, "COMMAND: p202 campaign update 42 --category-id 7", ""},
+		"an argument that is given":             {key, "COMMAND: p202 config set-key key-1", ""},
+		"an argument that may be left out":      {key, "COMMAND: echo key-1 | p202 config set-key", ""},
+		"another argument in its place":         {key, "COMMAND: p202 config set-key key-2", "steps[0]"},
+		"an argument the case needs, left out":  {keyGiven, "COMMAND: p202 config set-key", "steps[0]"},
+		"a named argument, left out":            {anyKey, "COMMAND: p202 config set-key", "steps[0]"},
 		"a flag that is an alias of another":    {history, "COMMAND: p202 forecast --period last30", ""},
 		"a preview is not the write":            {network, "COMMAND: p202 campaign update 42 --aff-network-id 7 --staged", "steps[0]"},
 		"a preview turned off is the write":     {network, "COMMAND: p202 campaign update 42 --aff-network-id 7 --staged=false", ""},

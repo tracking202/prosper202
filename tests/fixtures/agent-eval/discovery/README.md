@@ -88,7 +88,9 @@ attempt does. The exit code is 5 when any case failed.
 - `cmd` is the command's path, with its arguments when they matter. A flag's
   value is a literal, `<name>` for any value (the same value wherever the
   case says `<name>`), `/expression/` for a regular expression the whole
-  value matches in any case, or `null` to ask only that the flag is there. A
+  value matches in any case, or `null` to ask only that the flag is there. An
+  expression for an argument is quoted, and one that also matches nothing
+  (`'/|abc/'`) takes a line without that argument, for a value that is piped. A
   JSON object or list asks for what it holds: the value given may have more
   keys, and a text inside it may be an `/expression/` too.
 - `then`, on a `one_of` alternative, lists commands that have to follow it:
@@ -132,6 +134,8 @@ Not seen, so these still pass:
 - an id the agent made up where the case says `<name>`;
 - a window, on a read whose ask names none, and any other flag of a read that
   changes the result and is no filter (`--limit 1`);
+- whether `--time-from` and `--time-to` are the days asked for;
+- one value given for two `<names>` in two commands;
 - what a file given to a flag holds, one flag given under two names, and a
   value or a requirement the CLI checks and its help does not state.
 

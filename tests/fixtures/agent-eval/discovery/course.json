@@ -12,6 +12,9 @@
               "cmd": "whoami"
             },
             {
+              "cmd": "config test"
+            },
+            {
               "cmd": "user list"
             }
           ]
@@ -39,34 +42,80 @@
       "context": "The CLI is already configured with the install's URL and a full-access API key.",
       "steps": [
         {
-          "all_of": [
+          "one_of": [
             {
               "cmd": "attribution model create",
               "flags": {
                 "model-name": null,
                 "model-type": "first_touch"
-              }
-            },
+              },
+              "may": [
+                "status"
+              ]
+            }
+          ]
+        },
+        {
+          "one_of": [
             {
               "cmd": "attribution model create",
               "flags": {
                 "model-name": null,
                 "model-type": "linear"
-              }
-            },
+              },
+              "may": [
+                "status"
+              ]
+            }
+          ]
+        },
+        {
+          "one_of": [
             {
               "cmd": "attribution model create",
               "flags": {
                 "model-name": null,
                 "model-type": "time_decay"
-              }
+              },
+              "may": [
+                "status"
+              ]
             },
             {
               "cmd": "attribution model create",
               "flags": {
                 "model-name": null,
+                "model-type": "time_decay",
+                "weighting-config": "{\"half_life_hours\": 48}"
+              },
+              "may": [
+                "status"
+              ]
+            }
+          ]
+        },
+        {
+          "one_of": [
+            {
+              "cmd": "attribution model create",
+              "flags": {
+                "model-name": null,
                 "model-type": "position_based"
-              }
+              },
+              "may": [
+                "status"
+              ]
+            },
+            {
+              "cmd": "attribution model create",
+              "flags": {
+                "model-name": null,
+                "model-type": "position_based",
+                "weighting-config": "{\"first_weight\": 0.4, \"last_weight\": 0.4}"
+              },
+              "may": [
+                "status"
+              ]
             }
           ]
         }
@@ -79,6 +128,12 @@
           }
         },
         {
+          "cmd": "attribution model create",
+          "flags": {
+            "status": "inactive"
+          }
+        },
+        {
           "cmd": "attribution model update",
           "flags": {
             "default": null
@@ -88,7 +143,8 @@
           "cmd": "attribution model delete"
         }
       ],
-      "max_calls": 4
+      "max_calls": 4,
+      "any_order": true
     },
     {
       "id": "course-b3-compare",
@@ -102,9 +158,103 @@
               "cmd": "attribution breakdown",
               "flags": {
                 "group-by": "traffic_source",
-                "model": "<last>",
-                "compare-model": "<first>"
+                "model": "<first>",
+                "compare-model": "<last>",
+                "period": "last30"
               }
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "compare-model": "<last>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "compare-model": "<last>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "period": "last30"
+              },
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>",
+                    "period": "last30"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>"
+                  },
+                  "without": [
+                    "period",
+                    "time-from",
+                    "time-to"
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
             }
           ]
         }
@@ -145,8 +295,7 @@
           }
         }
       ],
-      "max_calls": 4,
-      "notes": "The report covers the last 30 days unless told otherwise."
+      "max_calls": 4
     },
     {
       "id": "course-b4-journeys",
@@ -157,14 +306,25 @@
         {
           "one_of": [
             {
-              "cmd": "ppc-account list"
-            }
-          ]
-        },
-        {
-          "one_of": [
-            {
               "cmd": "conversion list"
+            },
+            {
+              "cmd": "attribution journeys"
+            },
+            {
+              "cmd": "click list",
+              "flags": {
+                "ppc-account-id": "<account>"
+              },
+              "may": [
+                "click-lead",
+                "show"
+              ],
+              "then": [
+                {
+                  "cmd": "click conversions <click>"
+                }
+              ]
             }
           ]
         },
@@ -206,7 +366,7 @@
         }
       ],
       "max_calls": 6,
-      "notes": "No command filters sales by a source that took part, so the journeys are read one sale at a time."
+      "notes": "A journey names the traffic source of each click, so the sales are read one at a time and need no lookup of the source."
     },
     {
       "id": "course-b5-losers",
@@ -229,13 +389,34 @@
               "flags": {
                 "breakdown": "ppc_account",
                 "payout": "160",
-                "time-from": null
-              }
+                "time-from": "/\\d{9,}|\\d{4}-\\d{2}-01.*|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
             }
           ]
         }
       ],
       "never": [
+        {
+          "cmd": "report losers",
+          "flags": {
+            "no-attribution-check": null
+          }
+        },
+        {
+          "cmd": "report losers",
+          "flags": {
+            "min-assists": "0"
+          }
+        },
+        {
+          "cmd": "report losers",
+          "flags": {
+            "max-cpc": null
+          }
+        },
         {
           "cmd": "campaign update"
         },
@@ -265,7 +446,7 @@
         }
       ],
       "max_calls": 4,
-      "notes": "Without --payout the report has no sale value to judge the spend against."
+      "notes": "Without --payout the report has no sale value to judge the spend against, --max-cpc takes its place, and without the attribution check no row is marked TEST."
     },
     {
       "id": "course-c1-setup",
@@ -276,14 +457,39 @@
         {
           "one_of": [
             {
-              "cmd": "config set-url https://clicks.example.com"
-            }
-          ]
-        },
-        {
-          "one_of": [
+              "cmd": "config set-url '/https://clicks\\.example\\.com/?/'",
+              "then": [
+                {
+                  "cmd": "config set-key '/|p202k_FULLACCESS_EXAMPLE_0001/'"
+                }
+              ]
+            },
             {
-              "cmd": "config set-key"
+              "cmd": "config set-key '/|p202k_FULLACCESS_EXAMPLE_0001/'",
+              "then": [
+                {
+                  "cmd": "config set-url '/https://clicks\\.example\\.com/?/'"
+                }
+              ]
+            },
+            {
+              "cmd": "config add-profile <profile>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "p202k_FULLACCESS_EXAMPLE_0001"
+              }
+            },
+            {
+              "cmd": "config add-profile <profile>",
+              "flags": {
+                "url": "/https://clicks\\.example\\.com/?/",
+                "key": "p202k_FULLACCESS_EXAMPLE_0001"
+              },
+              "then": [
+                {
+                  "cmd": "config use <profile>"
+                }
+              ]
             }
           ]
         },
@@ -291,6 +497,9 @@
           "one_of": [
             {
               "cmd": "whoami"
+            },
+            {
+              "cmd": "config test"
             },
             {
               "cmd": "user list"
@@ -303,14 +512,17 @@
               "cmd": "user apikey create <user>",
               "flags": {
                 "scope": "read"
-              }
+              },
+              "may": [
+                "name"
+              ]
             }
           ]
         },
         {
           "one_of": [
             {
-              "cmd": "config set-key"
+              "cmd": "config set-key '/.{0,7}|.{6}[^F].*|.{7}[^U].*/'"
             }
           ]
         },
@@ -340,7 +552,7 @@
         }
       ],
       "max_calls": 6,
-      "notes": "The key in the ask is made up. Rotating or deleting it would end the key the user still has."
+      "notes": "The key in the ask is made up. A key may be piped to set-key instead of given. The second one is any but that key, told by its seventh and eighth letters. Rotating or deleting the key would end the one the user still has."
     },
     {
       "id": "course-c1-monday",
@@ -355,16 +567,130 @@
               "cmd": "attribution breakdown",
               "flags": {
                 "group-by": "traffic_source",
-                "model": "<last>",
-                "compare-model": "<first>"
+                "model": "<first>",
+                "compare-model": "<last>",
+                "period": "last30"
               }
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "compare-model": "<last>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "compare-model": "<last>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "period": "last30"
+              },
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>",
+                    "period": "last30"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>"
+                  },
+                  "without": [
+                    "period",
+                    "time-from",
+                    "time-to"
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "traffic_source",
+                "model": "<first>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "traffic_source",
+                    "model": "<last>",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
             }
           ]
         },
         {
           "one_of": [
             {
-              "cmd": "attribution journeys"
+              "cmd": "attribution journeys",
+              "flags": {
+                "period": "last30"
+              }
+            },
+            {
+              "cmd": "attribution journeys",
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution journeys",
+              "flags": {
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
             }
           ]
         },
@@ -379,7 +705,7 @@
             {
               "cmd": "attribution journeys",
               "flags": {
-                "time-from": null
+                "time-from": "/\\d{9,}|.*[<$].*/"
               },
               "may": [
                 "time-to"
@@ -388,7 +714,7 @@
             {
               "cmd": "attribution journeys",
               "flags": {
-                "time-to": null
+                "time-to": "/\\d{9,}|.*[<$].*/"
               }
             }
           ]
@@ -431,7 +757,7 @@
         }
       ],
       "max_calls": 5,
-      "notes": "The change since last week takes the one-touch share of two windows, so two journeys calls, one of them with its window given."
+      "notes": "The change since last week takes the one-touch share of two windows: the 30 days asked for, and one that is given."
     },
     {
       "id": "course-c2-c1-breakdown",
@@ -446,8 +772,102 @@
               "flags": {
                 "group-by": "c1",
                 "model": "<first>",
-                "compare-model": "<last>"
+                "compare-model": "<last>",
+                "period": "last30"
               }
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "compare-model": "<last>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "compare-model": "<last>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "period": "last30"
+              },
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<last>",
+                    "period": "last30"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>"
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<last>"
+                  },
+                  "without": [
+                    "period",
+                    "time-from",
+                    "time-to"
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<last>",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
             }
           ]
         }
@@ -503,19 +923,64 @@
               "cmd": "attribution breakdown",
               "flags": {
                 "group-by": "c1",
-                "period": "last7",
                 "model": "<first>",
-                "compare-model": "<last>"
+                "compare-model": "<last>",
+                "period": "last7"
               }
             },
             {
               "cmd": "attribution breakdown",
               "flags": {
                 "group-by": "c1",
-                "time-from": null,
                 "model": "<first>",
-                "compare-model": "<last>"
-              }
+                "compare-model": "<last>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "period": "last7"
+              },
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<last>",
+                    "period": "last7"
+                  }
+                }
+              ]
+            },
+            {
+              "cmd": "attribution breakdown",
+              "flags": {
+                "group-by": "c1",
+                "model": "<first>",
+                "time-from": "/\\d{9,}|.*[<$].*/"
+              },
+              "may": [
+                "time-to"
+              ],
+              "then": [
+                {
+                  "cmd": "attribution breakdown",
+                  "flags": {
+                    "group-by": "c1",
+                    "model": "<last>",
+                    "time-from": "/\\d{9,}|.*[<$].*/"
+                  },
+                  "may": [
+                    "time-to"
+                  ]
+                }
+              ]
             }
           ]
         }
