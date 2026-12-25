@@ -9,10 +9,6 @@ AUTH::require_user();
 // Draw the view the page rendered, not whatever the stored filters say by
 // now (ReportView); a request that carries none reads the stored ones.
 $reportView = p202_report_view_begin(array_keys(p202_overview_groupings()));
-// The user's other pages wait for the session's lock.
-if (session_status() === PHP_SESSION_ACTIVE) {
-    session_write_close();
-}
 
 //set the timezone for this user.
 	AUTH::set_timezone($_SESSION['user_timezone']);
