@@ -736,10 +736,10 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::assertSame([$status], $now);
     }
 
-    private function revive(int $hook, ?int $at = null): void
+    private function revive(int $hook, ?int $at = null, bool $requeue = true): void
     {
         $revival = (new MysqlWebhookRepository(new Connection(self::requireScratch())))
-            ->revive(self::ACCOUNT, $hook, true, $at ?? time());
+            ->revive(self::ACCOUNT, $hook, $requeue, $at ?? time());
         self::assertTrue($revival['revived']);
     }
 
@@ -878,6 +878,25 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         yield 'the connection no longer active' => [static fn () => $pref("lpo_status=''"), false];
         yield 'the webhook no longer sent confirmations' => [
             static fn (int $hook) => self::q("UPDATE 202_ltv_webhooks SET subscribed_events='conversion.recorded' WHERE webhook_id=$hook"), false];
+        foreach (['another address' => 'https://maxx.example.test/other', 'an address in other letters' => 'https://maxx.example.test/Hooks'] as $what => $url) {
+            yield "the webhook moved to $what" => [
+                static fn (int $hook) => self::q("UPDATE 202_ltv_webhooks SET webhook_url='$url' WHERE webhook_id=$hook"), false];
+        }
+    }
+
+    public function testAWebhookRevivedForNewEventsOnlyIsNotSentTheHeldConfirmation(): void
+    {
+        $hook = $this->pair();
+        $this->stop($hook);
+        self::postback('47.00');
+        $this->zaxaa('SALE', '47.00');
+        self::assertSame([], $this->sentTo($hook));
+        $this->revive($hook, requeue: false);
+
+        self::assertSame([], $this->sentTo($hook));
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertSame([], $this->sentTo($hook));
+        self::assertCount(1, $this->confirmations());
     }
 
     public function testASaleRefundedWhileItsConfirmationIsHeldIsNotConfirmed(): void
