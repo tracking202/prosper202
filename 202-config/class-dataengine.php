@@ -817,18 +817,29 @@ ORDER BY lp.landing_page_id ASC";
         }
         $data[] = $this->htmlFormat($totals->toArray(), $cpv, 'total');
 
-        // Probe at most 10,001 dictionary rows, rather than sorting a raw
-        // per-click variable-set ID when the dictionary is very large.
-        // This chooses a query plan; it never limits the reported values.
-        $mappingProbe = $this->reportQuery('SELECT variable_set_id FROM 202_variable_sets2 LIMIT 10000,1');
-        $variableSource = ' FROM ' . $clicks . ' AS 2st ';
-        if ($mappingProbe->num_rows === 0 && $filters['join'] === '') {
-            $variableSource = ReportAggregation::byDimensions(
+        // Summing by set first pays only where clicks share sets: with a set
+        // for nearly every click it took several times as long. The probe
+        // counts the dictionary up to half the clicks. This chooses a query
+        // plan; it never limits the reported values.
+        $worthwhile = max(10000, intdiv((int) $totals->toArray()['clicks'], 2));
+        $mappingProbe = $this->reportQuery("SELECT variable_set_id FROM 202_variable_sets2 LIMIT $worthwhile,1");
+        $variableSource = ' FROM ' . $clicks . ' AS 2st JOIN 202_variable_sets2 USING (variable_set_id) ';
+        $bySet = $mappingProbe->num_rows === 0 && $filters['join'] === '';
+        if ($bySet) {
+            // A click has a row for each variable of its set: the clicks are
+            // summed by set, and the sets by value, before a value is read.
+            $sets = ReportAggregation::byDimensions(
                 '2st',
                 ['user_id', 'ppc_network_id', 'variable_set_id'],
-                $where . ' AND EXISTS (SELECT 1 FROM 202_variable_sets2 AS mapped'
-                    . ' WHERE mapped.variable_set_id = 2st.variable_set_id)',
-                table: $clicks
+                $where,
+                table: $clicks,
+                manyGroups: $worthwhile > 10000
+            );
+            $variableSource = ReportAggregation::byDimensions(
+                '2st',
+                ['user_id', 'ppc_network_id', 'variables'],
+                '',
+                table: '(SELECT *' . $sets . 'JOIN 202_variable_sets2 USING (variable_set_id))'
             );
         }
 
@@ -871,14 +882,11 @@ ORDER BY lp.landing_page_id ASC";
     END as variable_name,
     variable as variable_value," . MetricsSql::GROUPED_SELECT . ",
     2st.ppc_network_id,
-    2st.variable_set_id,
     variables,
     IFNULL(202_ppc_network_variables.ppc_variable_id, 202_custom_variables.ppc_variable_id) AS ppc_variable_id
 " . $variableSource . "
         JOIN
-    202_variable_sets2 USING (variable_set_id)
-        JOIN
-    202_custom_variables ON (202_custom_variables.custom_variable_id = 202_variable_sets2.variables)
+    202_custom_variables ON (202_custom_variables.custom_variable_id = variables)
         LEFT JOIN
     202_ppc_network_variables ON (202_ppc_network_variables.ppc_network_id = 2st.ppc_network_id
         AND (202_custom_variables.ppc_variable_id = 202_ppc_network_variables.ppc_variable_id
@@ -886,9 +894,8 @@ ORDER BY lp.landing_page_id ASC";
         JOIN
     202_ppc_networks ON (202_ppc_networks.ppc_network_id = 2st.ppc_network_id AND 202_ppc_networks.user_id = 2st.user_id)
 ";
-        $click_sql .= $filters['join'];
-        if ($mappingProbe->num_rows !== 0 || $filters['join'] !== '') {
-            $click_sql .= $where;
+        if (!$bySet) {
+            $click_sql .= $filters['join'] . $where;
         }
         $click_sql .= "
 group by 2st.ppc_network_id,
