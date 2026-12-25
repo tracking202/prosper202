@@ -240,67 +240,43 @@ function query(
 
     $count_sql = "SELECT count(*) AS count FROM 202_dataengine AS 2c ";
 
-    // do extra joins if advance selector is enabled
+    // The clicks to list, found by the filters and the order alone; $command
+    // is read for them below. Its joins, read first, looked up some twenty
+    // names for every click the page's offset skips.
+    $page_sql = "SELECT 2c.user_id, 2c.click_id AS page_click_id, 2c.click_time AS page_click_time"
+        . " FROM 202_dataengine AS 2c ";
+
+    // The joins a filter below reads. A country, region, referer, keyword or
+    // IP filter reads the click row's ids and needs none.
     if ($pref_adv == true) {
 
         // if Traffic Source lookup with no individual Traffic Source account lookup do this
         if ($user_row['user_pref_ppc_network_id'] and ! ($user_row['user_pref_ppc_account_id'])) {
-
-            if (! preg_match('/202_ppc_accounts/', (string) $command)) {
-                $command .= " LEFT JOIN 202_ppc_accounts AS 2pa ON (2c.ppc_account_id = 2pa.ppc_account_id AND 2pa.user_id = 2c.user_id) ";
-            }
-
-            if (! preg_match('/202_ppc_networks/', (string) $command)) {
-                $command .= " LEFT JOIN 202_ppc_networks AS 2pn ON (2pa.ppc_network_id = 2pn.ppc_network_id AND 2pn.user_id = 2c.user_id) ";
-            }
+            $page_sql .= " LEFT JOIN 202_ppc_accounts AS 2pa ON (2c.ppc_account_id = 2pa.ppc_account_id AND 2pa.user_id = 2c.user_id) ";
+            $page_sql .= " LEFT JOIN 202_ppc_networks AS 2pn ON (2pa.ppc_network_id = 2pn.ppc_network_id AND 2pn.user_id = 2c.user_id) ";
         }
 
         // if Category lookup with no individual  campaign lookup do this
         if ($user_row['user_pref_aff_network_id'] and ! ($user_row['user_pref_aff_campaign_id'])) {
-
-            if (! preg_match('/202_aff_campaigns/', (string) $command)) {
-                $command .= " LEFT JOIN 202_aff_campaigns AS 2ac ON (2c.aff_campaign_id = 2ac.aff_campaign_id AND 2ac.user_id = 2c.user_id) ";
-            }
-
-            if (! preg_match('/202_aff_networks/', (string) $command)) {
-                $command .= " LEFT JOIN 202_aff_networks AS 2an ON (2ac.aff_network_id = 2an.aff_network_id AND 2an.user_id = 2c.user_id) ";
-            }
+            $page_sql .= " LEFT JOIN 202_aff_campaigns AS 2ac ON (2c.aff_campaign_id = 2ac.aff_campaign_id AND 2ac.user_id = 2c.user_id) ";
+            $page_sql .= " LEFT JOIN 202_aff_networks AS 2an ON (2ac.aff_network_id = 2an.aff_network_id AND 2an.user_id = 2c.user_id) ";
         }
 
-        // The referer, keyword and IP filters need no join: they are
-        // subqueries over the click row's ids (TextFilterSql, below).
-
-        // if there is a country lookup, and we have not joined the 202 country table. do so now
-        if ($user_row['user_pref_country_id'] and ! preg_match('/202_locations_country/', (string) $command)) {
-            $command .= " LEFT JOIN 202_locations_country AS 2cy ON (2ca.country_id = 2cy.country_id) ";
+        if ($user_row['user_pref_isp_id']) {
+            $page_sql .= " LEFT JOIN 202_locations_isp AS 2is ON (2ca.isp_id = 2is.isp_id) ";
         }
 
-        // if there is a region lookup, and we have not joined the 202 region table. do so now
-        if ($user_row['user_pref_region_id'] and ! preg_match('/202_locations_region/', (string) $command)) {
-            $command .= " LEFT JOIN 202_locations_region AS 2rg ON (2ca.region_id = 2rg.region_id) ";
-        }
-
-        // if there is a isp lookup, and we have not joined the 202 isp table. do so now
-        if ($user_row['user_pref_isp_id'] and ! preg_match('/202_locations_isp/', (string) $command)) {
-            $command .= " LEFT JOIN 202_locations_isp AS 2is ON (2ca.isp_id = 2is.isp_id) ";
-        }
-
-        // if there is a device lookup, and we have not joined the 202 device table. do so now
+        // Count query: no JOIN needed — use subquery (see count_where below)
         if ($user_row['user_pref_device_id']) {
-            if (! preg_match('/202_device_models/', (string) $command)) {
-                $command .= " LEFT JOIN 202_device_models AS 2d ON (2ca.device_id = 2d.device_id) ";
-            }
-            // Count query: no JOIN needed — use subquery (see count_where below)
+            $page_sql .= " LEFT JOIN 202_device_models AS 2d ON (2ca.device_id = 2d.device_id) ";
         }
 
-        // if there is a browser lookup, and we have not joined the 202 browser table. do so now
-        if ($user_row['user_pref_browser_id'] and ! preg_match('/202_browsers/', (string) $command)) {
-            $command .= " LEFT JOIN 202_browsers AS 2b ON (2ca.browser_id = 2b.browser_id) ";
+        if ($user_row['user_pref_browser_id']) {
+            $page_sql .= " LEFT JOIN 202_browsers AS 2b ON (2ca.browser_id = 2b.browser_id) ";
         }
 
-        // if there is a platform lookup, and we have not joined the 202 platform table. do so now
-        if ($user_row['user_pref_platform_id'] and ! preg_match('/202_platforms/', (string) $command)) {
-            $command .= " LEFT JOIN 202_platforms AS 2p ON (2ca.platform_id = 2p.platform_id) ";
+        if ($user_row['user_pref_platform_id']) {
+            $page_sql .= " LEFT JOIN 202_platforms AS 2p ON (2ca.platform_id = 2p.platform_id) ";
         }
     }
 
@@ -311,7 +287,7 @@ function query(
     $count_where = $dataUserId === null
         ? " WHERE $db_table.user_id!='0' "
         : " WHERE $db_table.user_id='" . $dataUserId . "' ";
-    $click_sql = $command . $count_where;
+    $click_sql = $page_sql . $count_where;
     if ($user_row['user_pref_subid']) {
         $mysql['user_landing_subid'] = $db->real_escape_string($user_row['user_pref_subid']);
         $click_sql .= " AND      2c.click_id='" . $mysql['user_landing_subid'] . "'";
@@ -483,16 +459,17 @@ function query(
     }
 
     // set limit preferences
-    if ($pref_order) {
-        $orderClause = trim((string) $pref_order);
-        if ($orderClause !== '') {
-            if (!preg_match('/^\s*ORDER\s+BY/i', $orderClause)) {
-                $orderClause = ' ORDER BY ' . $orderClause;
-            } else {
-                $orderClause = ' ' . $orderClause;
-            }
-            $click_sql .= $orderClause;
+    $orderClause = trim((string) $pref_order);
+    if ($orderClause !== '') {
+        if (!preg_match('/^\s*ORDER\s+BY/i', $orderClause)) {
+            $orderClause = ' ORDER BY ' . $orderClause;
+        } else {
+            $orderClause = ' ' . $orderClause;
         }
+        // Clicks of one second follow in the index's order, which is by id.
+        // Asked of the page itself, that order sorts the whole window.
+        $click_sql .= $orderClause;
+        $orderClause .= preg_match('/\bDESC$/i', $orderClause) === 1 ? ', 2c.click_id DESC' : ', 2c.click_id';
     }
 
     // only if we want to count stuff like the click history clicks do we need to do any of the stuff below.
@@ -577,6 +554,25 @@ function query(
             $query['from'] = 0;
         }
     }
+
+    // $command, read for the page's clicks. STRAIGHT_JOIN, because the server
+    // counts the skipped clicks in the page's size, and for a deep page may
+    // begin with every click's names after all.
+    $page_sql = "FROM (" . $click_sql . ") AS page_clicks STRAIGHT_JOIN 202_dataengine AS 2c"
+        . " ON (2c.user_id = page_clicks.user_id AND 2c.click_id = page_clicks.page_click_id"
+        . " AND 2c.click_time = page_clicks.page_click_time)";
+    $click_sql = preg_replace_callback(
+        '/\bFROM\s+202_dataengine\s+(?:AS\s+)?2c\b/i',
+        static fn (): string => $page_sql,
+        (string) $command,
+        1,
+        $placed
+    );
+    if ($placed !== 1) {
+        throw new LogicException('query() lists the clicks of a command that reads FROM 202_dataengine AS 2c');
+    }
+    // The limit again: a table of $command may hold several rows for a click.
+    $click_sql .= $orderClause . ($limitValue !== null ? " LIMIT " . $limitValue : '');
 
     // check if using dataengine
 

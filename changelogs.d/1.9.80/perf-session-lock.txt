@@ -1,0 +1,2 @@
+-- Fixed: An Analyze report or a report download no longer holds up the account's other pages. Both kept the session locked until they had finished, so every other page the same person opened waited for them (31 seconds behind a long download; milliseconds now). The session is released before the report is read.
+app: Fixed: Other pages stay responsive while a long report or download is running.
