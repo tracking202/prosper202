@@ -612,10 +612,23 @@ class ReportSummaryForm extends ReportBasicForm
         );
         $clicks = \Prosper202\DataEngine\LedgerClicks::table($this->spendLedger);
 
+        // Levels that can hold one group per click. Their groups are made by
+        // sorting: a temporary table keyed by that many outgrows memory, and
+        // then every click costs a lookup on disk.
+        $manyGroups = array_intersect($this->getDetails(), [
+            ReportBasicForm::DETAIL_LEVEL_IP, ReportBasicForm::DETAIL_LEVEL_KEYWORD,
+            ReportBasicForm::DETAIL_LEVEL_REFERER,
+            ReportBasicForm::DETAIL_LEVEL_C1, ReportBasicForm::DETAIL_LEVEL_C2,
+            ReportBasicForm::DETAIL_LEVEL_C3, ReportBasicForm::DETAIL_LEVEL_C4,
+            ReportBasicForm::DETAIL_LEVEL_UTM_CAMPAIGN, ReportBasicForm::DETAIL_LEVEL_UTM_CONTENT,
+            ReportBasicForm::DETAIL_LEVEL_UTM_MEDIUM, ReportBasicForm::DETAIL_LEVEL_UTM_SOURCE,
+            ReportBasicForm::DETAIL_LEVEL_UTM_TERM,
+        ]) !== [];
+
 		$info_sql = '';
 		//select regular setup
 		$info_sql .= "
-			SELECT SQL_CALC_FOUND_ROWS
+			SELECT SQL_CALC_FOUND_ROWS" . ($manyGroups ? ' SQL_BIG_RESULT' : '') . "
 		";
 		if ($this->isDetailIdSelected(ReportBasicForm::DETAIL_LEVEL_PPC_NETWORK)) {
 			$info_sql .= "
@@ -864,7 +877,8 @@ class ReportSummaryForm extends ReportBasicForm
 
 		$info_sql .= "
 			FROM
-				" . $clicks . " AS 2c";
+				" . $clicks . " AS 2c
+			";
 
 		// Every account-owned record is named only within the click's own
 		// account (CLAUDE.md #27): a click naming another account's campaign,
@@ -872,9 +886,14 @@ class ReportSummaryForm extends ReportBasicForm
 		// unnamed group, as ReportsController::dimensionJoin() reads it. A rule
 		// and its redirect have no user_id; they are the account's through
 		// their redirector.
-		$info_sql .= "
+        // The campaign is joined only for what reads it: its join columns are
+        // group keys of the source below, and split every other group by campaign.
+        $campaignLevels = [ReportBasicForm::DETAIL_LEVEL_CAMPAIGN, ReportBasicForm::DETAIL_LEVEL_AFFILIATE_NETWORK];
+        if (array_intersect($this->getDetails(), $campaignLevels) !== [] || $user_row['user_pref_aff_network_id']) {
+            $info_sql .= "
 			LEFT OUTER JOIN 202_aff_campaigns AS 2ac ON (2c.aff_campaign_id = 2ac.aff_campaign_id AND 2ac.user_id = 2c.user_id)
 		";
+        }
 
 		if ($this->isDetailIdSelected(ReportBasicForm::DETAIL_LEVEL_PPC_NETWORK) || $this->isDetailIdSelected(ReportBasicForm::DETAIL_LEVEL_PPC_ACCOUNT) || $user_row['user_pref_ppc_network_id']) {
 			$info_sql .= "LEFT OUTER JOIN 202_ppc_accounts AS 2pa ON (2c.ppc_account_id = 2pa.ppc_account_id AND 2pa.user_id = 2c.user_id)";
@@ -1136,19 +1155,9 @@ class ReportSummaryForm extends ReportBasicForm
 		}
 
 		$info_sql .= $this->getGroupBy();
-        // Keep click-specific ledger parts and potentially unique dimensions
-        // on their raw path; grouping those IDs first can add a second huge sort.
-        $rawLevels = [
-            ReportBasicForm::DETAIL_LEVEL_TRANSACTIONS, ReportBasicForm::DETAIL_LEVEL_GOAL_SOURCE,
-            ReportBasicForm::DETAIL_LEVEL_IP, ReportBasicForm::DETAIL_LEVEL_KEYWORD,
-            ReportBasicForm::DETAIL_LEVEL_REFERER, ReportBasicForm::DETAIL_LEVEL_REDIRECT,
-            ReportBasicForm::DETAIL_LEVEL_C1, ReportBasicForm::DETAIL_LEVEL_C2,
-            ReportBasicForm::DETAIL_LEVEL_C3, ReportBasicForm::DETAIL_LEVEL_C4,
-            ReportBasicForm::DETAIL_LEVEL_UTM_CAMPAIGN, ReportBasicForm::DETAIL_LEVEL_UTM_CONTENT,
-            ReportBasicForm::DETAIL_LEVEL_UTM_MEDIUM, ReportBasicForm::DETAIL_LEVEL_UTM_SOURCE,
-            ReportBasicForm::DETAIL_LEVEL_UTM_TERM,
-        ];
-        if (array_intersect($this->getDetails(), $rawLevels) === []) {
+        // The ledger levels read each click's own parts, so their clicks are
+        // not summed first: by click id that groups nothing.
+        if (!$ledgerLevel && !$this->isDetailIdSelected(ReportBasicForm::DETAIL_LEVEL_REDIRECT)) {
             $rawPrefs = $user_row;
             // Group Overview resolves a source through its joined account;
             // campaign and account selections override their parent filters.
@@ -1187,7 +1196,8 @@ class ReportSummaryForm extends ReportBasicForm
                 $where,
                 $metrics,
                 '2c',
-                $clicks
+                $clicks,
+                $manyGroups
             );
             $info_sql = str_replace("FROM\n\t\t\t\t" . $clicks . " AS 2c", ltrim($source), $info_sql);
         }
@@ -5614,17 +5624,15 @@ class ReportSummaryTotalForm
 			//   return;
 			if (array_key_exists($this->getChildKey(), $arg0)) {
 
-				$tmp_array = $this->getChildArray();
-
 				$index = (!is_null($arg0[$this->getChildKey()])) ? $arg0[$this->getChildKey()] : 0;
-				if (array_key_exists($index, $tmp_array)) {
-					$child_tracking_form = $tmp_array[$index];
+				if (array_key_exists($index, $this->getChildArray())) {
+					$child_tracking_form = $this->child_array[$index];
 				} else {
 					$child_tracking_form = $this->getChildForm();
 				}
 				$child_tracking_form->populate($arg0);
-				$tmp_array[$child_tracking_form->getId()] = $child_tracking_form;
-				$this->setChildArray($tmp_array);
+				// In place: a write to a copy copies every sibling, once per row.
+				$this->child_array[$child_tracking_form->getId()] = $child_tracking_form;
 			}
 		}
 	}

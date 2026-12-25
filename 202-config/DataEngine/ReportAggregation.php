@@ -22,6 +22,8 @@ final class ReportAggregation
      * @param list<string> $dimensions Raw dataengine column names.
      * @param list<string> $metrics Columns to sum, excluding dimension columns.
      * @param string $table 202_dataengine, or what stands for it (LedgerClicks::table())
+     * @param bool $manyGroups The dimensions can hold about one group per click: group
+     *                         them by sorting, not in a temporary table that leaves memory.
      */
     public static function byDimensions(
         string $alias,
@@ -30,8 +32,9 @@ final class ReportAggregation
         array $metrics = self::METRICS,
         ?string $resultAlias = null,
         string $table = LedgerClicks::TABLE,
+        bool $manyGroups = false,
     ): string {
-        return self::grouped($alias, $dimensions, $where, $metrics, [], $resultAlias, $table);
+        return self::grouped($alias, $dimensions, $where, $metrics, [], $resultAlias, $table, $manyGroups);
     }
 
     /**
@@ -70,6 +73,7 @@ final class ReportAggregation
         array $extraGroups = [],
         ?string $resultAlias = null,
         string $table = LedgerClicks::TABLE,
+        bool $manyGroups = false,
     ): string {
         $resultAlias ??= $alias;
         if (!in_array($alias, ['2st', '2c'], true) || !in_array($resultAlias, ['2st', '2c'], true)) {
@@ -93,6 +97,10 @@ final class ReportAggregation
                 throw new InvalidArgumentException('Invalid report metric.');
             }
             $select[] = "SUM($alias.$column) AS $column";
+        }
+
+        if ($manyGroups) {
+            $select[0] = 'SQL_BIG_RESULT ' . $select[0];
         }
 
         return ' FROM (SELECT ' . implode(', ', $select)
