@@ -329,6 +329,11 @@ class DataEngine
 
     public function getReportData($reportType, $clickFrom, $clickTo, $cpv): mixed
     {
+        // The user's other pages wait for the session's lock.
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
         // Fix #9: grouped dimension reports dispatch through GroupedReportRegistry
         // directly, eliminating the 12 one-line wrapper methods that were the
         // only callers of runGroupedReport($this->groupedDefinition(...)).
