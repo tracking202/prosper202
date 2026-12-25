@@ -132,8 +132,10 @@ trait ServedInstall
 
     private static function forget(int $userId): void
     {
-        foreach (['202_api_keys', '202_auth_keys', '202_user_role', '202_users_pref', '202_user_two_factor',
-            '202_user_recovery_codes', '202_integration_secrets', '202_users'] as $table) {
+        foreach (
+            ['202_api_keys', '202_auth_keys', '202_user_role', '202_users_pref', '202_user_two_factor',
+            '202_user_recovery_codes', '202_integration_secrets', '202_users'] as $table
+        ) {
             self::q("DELETE FROM $table WHERE user_id = $userId");
         }
         self::q("DELETE FROM 202_users_log WHERE user_name = 'served$userId'");
