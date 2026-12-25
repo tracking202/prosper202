@@ -98,18 +98,28 @@ type statusHint struct {
 	hint   string
 }
 
+// refusalStatus is the status a command picks its own hint by. It is 0 for a
+// 409 that put the write off before the command's own handler ran
+// (api.AgentLimitsBusy): any write can get that one, it says nothing about
+// what the command asked, and api.HintFor has its hint.
+func refusalStatus(apiErr *api.APIError) int {
+	if api.AgentLimitsBusy(apiErr) {
+		return 0
+	}
+	return apiErr.Status
+}
+
 // withStatusHint attaches the first hint whose status (and field) the API's
 // answer matches, so a hint says what is true of that answer: where the key
 // is only for a refused key, which command lists ids only for an unknown id.
-// Any other failure keeps the hint api.HintFor has for its class, and so does
-// one the server put off before the command's own service was asked.
+// Any other failure keeps the hint api.HintFor has for its class.
 func withStatusHint(err error, hints ...statusHint) error {
 	var apiErr *api.APIError
-	if err == nil || !errors.As(err, &apiErr) || api.AgentLimitsBusy(err) {
+	if err == nil || !errors.As(err, &apiErr) {
 		return err
 	}
 	for _, h := range hints {
-		if h.status != apiErr.Status {
+		if h.status != refusalStatus(apiErr) {
 			continue
 		}
 		if h.field != "" {

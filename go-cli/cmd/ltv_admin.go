@@ -358,7 +358,7 @@ var ltvWebhooksReviveCmd = &cobra.Command{
 		}
 		data, err := c.Put("ltv/webhooks/"+id, map[string]interface{}{"status": "active", "requeue": requeue})
 		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == 409 {
+		if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "Nothing was changed: a cron run was sending webhook deliveries. "+
 				"Run the same command again in a minute.")
 		}

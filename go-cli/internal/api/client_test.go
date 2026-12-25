@@ -549,9 +549,6 @@ func TestHintFor(t *testing.T) {
 	}
 }
 
-// A field the server does not write, or a read-only one that differs, is
-// refused by name (Controller::validatePayload, PayloadKeys): the hint says
-// nothing was written and how to drop it, rather than "fix the field".
 // AgentGuardGate::BUSY: nothing was sent, whichever command it was.
 func TestHintForAWriteTheAgentLimitsPutOff(t *testing.T) {
 	busy := parseAPIError(409, []byte(`{"error":true,"message":"… is busy with this account just now, so this was not turned on. Try it again in a minute.","status":409,"code":"conflict","details":{"reason":"agent_limits_busy"}}`))
@@ -568,6 +565,18 @@ func TestHintForAWriteTheAgentLimitsPutOff(t *testing.T) {
 	}
 }
 
+// The kill switch went on while a proposal was being applied: it stays staged,
+// and no record is in its way.
+func TestHintForAnApplyTheKillSwitchStopped(t *testing.T) {
+	err := parseAPIError(409, []byte(`{"error":true,"message":"The AI agent limits' kill switch went on while this change was being applied, so it was not made. Apply it again if you still want it.","status":409,"code":"conflict","details":{"reason":"kill_switch_on"}}`))
+	if h := HintFor(err); !strings.Contains(h, "still staged") || !strings.Contains(h, "p202 agent-guard show") || strings.Contains(h, "already exists") {
+		t.Errorf("hint = %q", h)
+	}
+}
+
+// A field the server does not write, or a read-only one that differs, is
+// refused by name (Controller::validatePayload, PayloadKeys): the hint says
+// nothing was written and how to drop it, rather than "fix the field".
 func TestHintForAFieldTheServerRefuses(t *testing.T) {
 	for _, msg := range []string{
 		"is not a field of campaigns (accepted: aff_campaign_name)",

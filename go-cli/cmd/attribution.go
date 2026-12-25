@@ -198,7 +198,7 @@ var attrModelDeleteCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		err := bulkOrSingleDelete(cmd, "attribution/models", "attribution model")
 		var apiErr *api.APIError
-		if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+		if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "The default model cannot be deleted. Make another model the default first: `p202 attribution model update <other-id> --default`.")
 		}
 		return err
@@ -378,7 +378,7 @@ A c1-c4 value used on two traffic sources is one row for both; --ppc-network-id 
 		data, err := c.Get("attribution/reports/breakdown", params)
 		if err != nil {
 			var apiErr *api.APIError
-			if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+			if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				return withHint(err, "That model is inactive or invalid, so it has no credits. Check it with `p202 attribution model get <id>` and fix or activate it with `p202 attribution model update`.")
 			}
 			return refusedAttributionFlags(err, params)

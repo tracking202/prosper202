@@ -4,7 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -331,22 +336,150 @@ func TestCanonicalFlagsSpellsKnownFlagsAsHelpDoes(t *testing.T) {
 	}
 }
 
-// A turn-on the AI agent limits' lock put off (details.reason
-// agent_limits_busy) was never asked of OpenAI or Maxx, so no command says
-// that they refused it.
-func TestAWriteTheAgentLimitsPutOffIsNoPlatformsRefusal(t *testing.T) {
-	for name, wrap := range map[string]func(error) error{
-		"ad-campaign": func(err error) error { return adCampaignWriteFailure(err, "1", "campaigns", "cmpn_101") },
-		"maxx":        func(err error) error { return maxxWriteFailure(err, maxxExperimentListHint, "read it") },
+// A write the AI agent limits' lock put off (details.reason
+// agent_limits_busy) never reached the command's own handler, so no command
+// gives the reason its own 409 has: OpenAI refused it, the id was used, the
+// figures moved. TestConflictsAreReadThroughRefusalStatus finds the rest.
+func TestAWriteTheAgentLimitsPutOffHasNoReasonOfTheCommands(t *testing.T) {
+	for name, c := range map[string]struct {
+		wrap func(error) error
+		own  string
+	}{
+		"ad-campaign": {func(err error) error { return adCampaignWriteFailure(err, "1", "campaigns", "cmpn_101") }, "refused it"},
+		"maxx":        {func(err error) error { return maxxWriteFailure(err, maxxExperimentListHint, "read it") }, "refused it"},
+		"event":       {hintEventError, "already used"},
+		"extension":   {hintExtensionError, "extension get"},
+		"learning":    {hintLearningError, "Another run"},
+		"licence":     {licenceError, "system licence show"},
+		"test plan":   {func(err error) error { return testPlanFailure(err, "p202 rotator get 1") }, "second version"},
+		"company":     {ltvCompanyConflict, "names the company"},
+		"product":     {ltvProductDeleteRefused, "Nothing was deleted"},
+		"references":  {func(err error) error { return ltvReferenceRefused(err, "7") }, "Nothing was written"},
+		"clicks":      {func(err error) error { return clickDeleteRequestError(err, false, "", []string{"1"}) }, "Nothing was deleted"},
 	} {
 		answer := func(reason string) error {
-			return wrap(&api.APIError{Status: http.StatusConflict, Raw: map[string]interface{}{"details": map[string]interface{}{"reason": reason}}})
+			return c.wrap(&api.APIError{Status: http.StatusConflict, Raw: map[string]interface{}{"details": map[string]interface{}{"reason": reason}}})
 		}
-		if hint := hintFor(answer("agent_limits_busy")); !strings.HasPrefix(hint, "Nothing was sent.") || strings.Contains(hint, "refused it") {
+		if hint := hintFor(answer("agent_limits_busy")); !strings.HasPrefix(hint, "Nothing was sent.") || strings.Contains(hint, c.own) {
 			t.Errorf("%s: hint %q", name, hint)
 		}
-		if hint := hintFor(answer("refused")); !strings.Contains(hint, "refused it") {
-			t.Errorf("%s, a refusal of the platform's: hint %q", name, hint)
+		if hint := hintFor(answer("refused")); !strings.Contains(hint, c.own) {
+			t.Errorf("%s, a refusal of its own: hint %q, want one with %q", name, hint, c.own)
 		}
 	}
+
+	// A batch that stopped at one still says where to go on from.
+	busy := &api.APIError{Status: http.StatusConflict, Raw: map[string]interface{}{"details": map[string]interface{}{"reason": "agent_limits_busy"}}}
+	if hint := hintFor(batchStopped(busy, busy, []string{"campaign delete 4"}, 2)); !strings.HasPrefix(hint, "Nothing was sent.") || !strings.Contains(hint, "2 command(s) before it already ran") {
+		t.Errorf("a batch: hint %q", hint)
+	}
+}
+
+// A command that picks a hint by a 409 asks refusalStatus() for the status:
+// a comparison of .Status with 409, or a switch on .Status with a case for
+// it, would give the command's own reason for a write the AI agent limits
+// put off. Not seen: a status copied to a variable first, and a range.
+func TestConflictsAreReadThroughRefusalStatus(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no source files found: %v", err)
+	}
+	fset := token.NewFileSet()
+	read := 0
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		bare, asked := conflictReads(f)
+		read += asked
+		for _, n := range bare {
+			t.Errorf("%s: a 409 is read from .Status; ask refusalStatus()", fset.Position(n.Pos()))
+		}
+	}
+	// A scan that saw no asking at all read nothing.
+	if read < 25 {
+		t.Fatalf("read only %d uses of refusalStatus() in cmd; the scan no longer sees them", read)
+	}
+
+	for src, want := range map[string]int{
+		`_ = e.Status == 409`:                                                1,
+		`_ = 409 == e.Status`:                                                1,
+		`_ = e.Status != http.StatusConflict`:                                1,
+		`_ = (e.Status) == (409)`:                                            1,
+		`_ = e.Status == 0x199`:                                              1,
+		`switch e.Status { case 404, 409: }`:                                 1,
+		`switch (e.Status) { case http.StatusConflict: }`:                    1,
+		`switch { case e.Status == 409: }`:                                   1,
+		`switch 409 { case e.Status: }`:                                      1,
+		`switch e.Status { case 404: switch other { case 409: } }`:           0,
+		`switch refusalStatus(e) { case 409: }; _ = refusalStatus(e) == 409`: 0,
+		`_ = e.Status == 404; _ = e.Code == 409`:                             0,
+	} {
+		f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package cmd\nfunc f() { "+src+" }", 0)
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		if bare, _ := conflictReads(f); len(bare) != want {
+			t.Errorf("%s: %d read, want %d", src, len(bare), want)
+		}
+	}
+}
+
+// conflictReads finds the places that read a 409 from a .Status, and counts
+// the calls of refusalStatus().
+func conflictReads(f *ast.File) (bare []ast.Node, asked int) {
+	plain := func(e ast.Expr) ast.Expr {
+		for {
+			p, ok := e.(*ast.ParenExpr)
+			if !ok {
+				return e
+			}
+			e = p.X
+		}
+	}
+	status := func(e ast.Expr) bool {
+		sel, ok := plain(e).(*ast.SelectorExpr)
+		return ok && sel.Sel.Name == "Status"
+	}
+	conflict := func(e ast.Expr) bool {
+		e = plain(e)
+		if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.INT {
+			n, err := strconv.ParseInt(lit.Value, 0, 64)
+			return err == nil && n == http.StatusConflict
+		}
+		return isSelector(e, "http", "StatusConflict")
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "refusalStatus" {
+				asked++
+			}
+		case *ast.BinaryExpr:
+			if (n.Op == token.EQL || n.Op == token.NEQ) && ((status(n.X) && conflict(n.Y)) || (conflict(n.X) && status(n.Y))) {
+				bare = append(bare, n)
+			}
+		case *ast.SwitchStmt:
+			if n.Tag == nil {
+				return true
+			}
+			for _, stmt := range n.Body.List {
+				clause, ok := stmt.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, e := range clause.List {
+					if (status(n.Tag) && conflict(e)) || (conflict(n.Tag) && status(e)) {
+						bare = append(bare, e)
+					}
+				}
+			}
+		}
+		return true
+	})
+	return bare, asked
 }

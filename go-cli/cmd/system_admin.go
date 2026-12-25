@@ -579,7 +579,7 @@ func runSystemRetentionDeleteBefore(cmd *cobra.Command, _ []string) error {
 	data, err = c.PostUpdate("system/retention/delete-before", nil, map[string]interface{}{"before": date, "cutoff_time": cutoff})
 	if err != nil {
 		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == 409 {
+		if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "The time that day begins changed between the preview and the write (the account's time zone), so nothing was scheduled. Run the same command again: it previews again and asks again.")
 		}
 		return systemAdminError(err)

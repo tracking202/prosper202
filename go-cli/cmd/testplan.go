@@ -142,7 +142,7 @@ func testPlanFailure(err error, splitTest string) error {
 	if !errors.As(err, &apiErr) {
 		return err
 	}
-	switch apiErr.Status {
+	switch refusalStatus(apiErr) {
 	case 409:
 		return withHint(err, "Give a second version a weight above 0 (`%s` shows the versions), or size it with `p202 report test-plan`.", splitTest)
 	case 422:
@@ -387,7 +387,7 @@ var maxxExperimentTestPlanCmd = &cobra.Command{
 				if _, ok := apiErr.FieldErrors["section"]; ok && apiErr.Status == 422 {
 					return withHint(err, "Pass --section with one of the sections named above (`p202 maxx experiment get %s` lists them).", args[0])
 				}
-				if apiErr.Status == 409 {
+				if refusalStatus(apiErr) == 409 {
 					return withHint(err, "Give the section 2 to 10 variants with `p202 maxx experiment set-sections`, then plan it again.")
 				}
 				if apiErr.Status == 422 {

@@ -20004,7 +20004,12 @@ paths:
         "409":
           description: >-
             Not staged, expired, applied concurrently, or (with `shown`)
-            changed since it was shown
+            changed since it was shown. For a change an AI agent proposed,
+            also `details.reason` `kill_switch_on` (the AI agent limits' kill
+            switch went on while it was being applied) or `agent_limits_busy`
+            (another change was still under way after 15 seconds). The change
+            stays staged and nothing was sent: apply it again if you still
+            want it.
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -33559,7 +33564,12 @@ components:
             paused: {type: integer}
             not_paused: {type: integer, description: The platform refused; `detail` says why.}
             by_hand: {type: integer, description: On a platform Prosper202 cannot pause on. A person does.}
-            cancelled: {type: integer, description: Still waiting when the switch was reset or a person turned it on.}
+            cancelled:
+              type: integer
+              description: >-
+                Left running: the switch was reset before their turn came, or
+                a person turned them on with the switch on, paused by then or
+                not.
         items:
           type: array
           description: The ones that need a person first, 200 at most.
@@ -33592,6 +33602,7 @@ components:
               changed_at:
                 type: string
                 format: date-time
+                description: When the agent last changed it.
               status:
                 type: string
                 enum: [pending, paused, not_paused, by_hand, cancelled]

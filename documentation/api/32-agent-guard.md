@@ -213,7 +213,8 @@ What was changed is read from the log below:
   (`location-bids`).
 - A change you applied from Staged changes counts as the agent's, since the
   agent proposed it. One still being applied when the switch goes on is not
-  made (409 `conflict`): apply it again if you still want it.
+  made (409 `conflict`, `details.reason` `kill_switch_on`) and stays staged:
+  apply it again if you still want it.
 - What you turn on in Prosper202 while the switch is on, yourself or by
   applying an agent's proposal, is your decision and keeps running, also when
   it was still waiting to be paused. While Prosper202 is pausing something,
@@ -247,10 +248,12 @@ stands in `pauses`:
 
 `listed` is false for the moment before the cron job has made the list.
 `pending` is still to be paused, `not_paused` was refused by the platform with
-its reason in `detail`, `by_hand` is yours to pause, and `cancelled` was still
-waiting when the switch was reset or you turned it on yourself. The items that need you come first, 200 at
-most. After a reset `pauses` keeps the last list; it is null when there never
-was one, or while a switch turned on before 1.9.83 is still on.
+its reason in `detail`, `by_hand` is yours to pause, and `cancelled` is left
+running: the switch was reset before its turn came, or you turned it on
+yourself with the switch on, paused by then or not. `changed_at` is when the
+agent last changed it. The items that need you come first, 200 at most. After a
+reset `pauses` keeps the last list; it is null when there never was one, or
+while a switch turned on before 1.9.83 is still on.
 
 ## Checking a change made elsewhere
 

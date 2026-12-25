@@ -1589,7 +1589,10 @@ resend the same command; a spent `Idempotency-Key` (its request died without
 recording a response) says to check whether the record exists and use a new
 key only if it does not; an `apply_interrupted` staged change says to check
 whether the write landed and stage it again if not; a staged change in the
-wrong state points at `p202 change show`; a `Version mismatch` (an
+wrong state points at `p202 change show`; a write the AI agent limits put off
+(`agent_limits_busy`), whichever command sent it, says that nothing was sent
+and to run it again in a minute; an apply their kill switch stopped
+(`kill_switch_on`) says that the change is still staged; a `Version mismatch` (an
 `If-Match`, or a body's `version`/`etag`, from an older read of the record)
 says to read the record again and make the change on that; and only an
 actual duplicate gets "update it instead of creating".

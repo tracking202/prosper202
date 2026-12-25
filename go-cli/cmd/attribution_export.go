@@ -174,7 +174,7 @@ response carries webhook_secret once when the export has a webhook: keep it with
 			if asAPIError(err, &apiErr) && apiErr.FieldErrors["webhook_url"] != "" {
 				return withHint(err, "Point --webhook-url at a public https address. Private, loopback, link-local and metadata addresses are refused, whatever the name resolves through; an operator whose receiver is on their own network can allow that network with P202_WEBHOOK_ALLOW_NETWORKS in 202-config.php.")
 			}
-			if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+			if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				return withHint(err, "That model is inactive or invalid, so it has no credits to export. Check it with `p202 attribution model get <id>`, or leave --model out to export the default.")
 			}
 			if asAPIError(err, &apiErr) && apiErr.Status == 422 && refusesDates(body, apiErr) {
@@ -213,7 +213,7 @@ var attrExportDownloadCmd = &cobra.Command{
 		data, err := c.Download("attribution/exports/" + args[0] + "/download")
 		if err != nil {
 			var apiErr *api.APIError
-			if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+			if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				return withHint(err, "The file is written when the export runs. Check its status with `p202 attribution export get %s`; a failed export can be queued again with `p202 attribution export retry %s`.", args[0], args[0])
 			}
 			return err
@@ -247,7 +247,7 @@ var attrExportRetryCmd = &cobra.Command{
 		data, err := c.Post("attribution/exports/"+args[0]+"/retry", map[string]interface{}{})
 		if err != nil {
 			var apiErr *api.APIError
-			if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+			if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				return withHint(err, "Only a failed export can be retried. A pending one runs within a minute; a completed one can be downloaded with `p202 attribution export download %s`.", args[0])
 			}
 			return err
@@ -268,7 +268,7 @@ var attrExportDeleteCmd = &cobra.Command{
 		}
 		err := bulkOrSingleDelete(cmd, "attribution/exports", "attribution export")
 		var apiErr *api.APIError
-		if asAPIError(err, &apiErr) && apiErr.Status == 409 {
+		if asAPIError(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "The export is running; it finishes within a minute. Delete it then.")
 		}
 		return err
