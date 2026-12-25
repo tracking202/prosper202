@@ -282,6 +282,7 @@ final class ReportIntegrationTest extends TestCase
     {
         $_SESSION['user_id'] = self::TEST_USER_ID;
         $_SESSION['user_own_id'] = self::TEST_USER_ID;
+        $_SESSION['user_timezone'] = 'UTC';
         $_SESSION['publisher'] = false;
         $_POST = [];
     }
