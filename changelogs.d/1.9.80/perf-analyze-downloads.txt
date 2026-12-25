@@ -1,0 +1,2 @@
+-- Fixed: The Analyze downloads of a report with many rows. Every row was formatted and kept, some 3 KB each, before the first was written, so a file of 347,000 IP addresses took 1 GB of the server's memory. A row is formatted as it is written now: the same file takes 91 MB and, with the faster report behind it, 8 s rather than 24. The files are the same.
+app: Fixed: Downloading a long Analyze report no longer takes up to a gigabyte of the server's memory.

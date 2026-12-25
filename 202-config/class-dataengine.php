@@ -454,11 +454,31 @@ class DataEngine
     }
 
     /**
+     * A download's rows, each formatted as it is written: there can be one for
+     * every address, and kept together they take 3 KB each. What can fail, the
+     * query and the currency, is read before the first is asked for.
+     *
+     * @return \Generator<int, array<string, string>>
+     */
+    private function downloadRows(string $sql): \Generator
+    {
+        $result = $this->reportQuery($sql);
+        $formatter = $this->formatter();
+
+        return (static function () use ($result, $formatter): \Generator {
+            while ($row = $result->fetch_assoc()) {
+                unset($row['report_group_count']);
+                yield $formatter->format($row);
+            }
+        })();
+    }
+
+    /**
      * Generic runner for every report grouped by a single dimension.
      *
-     * @return list<array<string, string>>
+     * @return iterable<int, array<string, string>> a page's rows and their totals; every row, for a download
      */
-    private function runGroupedReport(GroupedReportDefinition $definition, $clickFrom, $clickTo, $cpv): array
+    private function runGroupedReport(GroupedReportDefinition $definition, $clickFrom, $clickTo, $cpv): iterable
     {
         $filters = $this->getFilters();
 
@@ -483,6 +503,9 @@ class DataEngine
             . $this->groupedReportFrom($definition, (string) $clickFrom, (string) $clickTo, $filters)
             . $order . ', ' . $definition->groupBy
             . $filters['limit'];
+        if ($this->forDownload === 1) {
+            return $this->downloadRows($sql);
+        }
 
         $data = $this->collectRows($sql, $cpv, '', true);
         // An offset past the final row carries no window count. Count only
@@ -1466,7 +1489,8 @@ class DisplayData
         return "\t" . $money['currency'] . "\t" . $money['others'];
     }
 
-    public function downloadReport($reportType, $theData, $foundRows = '')
+    /** @param iterable<array<string, string>> $theData each row is written as it is read (downloadRows()) */
+    public function downloadReport($reportType, iterable $theData, $foundRows = '')
     {
         $featureLabel = self::FEATURE_LABELS[$reportType] ?? 'Item';
 
@@ -1477,7 +1501,7 @@ class DisplayData
 
         $masked = \Prosper202\Report\CampaignDataMask::hidden();
 
-        foreach (array_values((array) $theData) as $html) {
+        foreach ($theData as $html) {
             // The trailing totals row carries only total_* keys; letting it
             // fall through printed an "Unknown" row of empty cells (plus
             // undefined-key warnings) in device/browser/platform downloads.

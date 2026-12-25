@@ -385,7 +385,8 @@ final class ReportIntegrationTest extends TestCase
         $definition = GroupedReportRegistry::definition($reportType, 'inet6_ntoa');
         $perClick = 'SELECT ' . $definition->labelSelect . ',' . MetricsSql::GROUPED_SELECT
             . ' FROM 202_dataengine AS 2st ' . $definition->joins
-            . ' WHERE 2st.user_id = ' . self::NAMED_USER_ID . ' GROUP BY ' . $definition->groupBy;
+            . ' WHERE 2st.user_id = ' . self::NAMED_USER_ID . ' AND 2st.click_time < ' . (self::NAMED_AT + 3600)
+            . ' GROUP BY ' . $definition->groupBy;
         $engine = new \DataEngine();
         $sorts = ['', 'sort_breakdown_epc asc', 'sort_breakdown_su_ratio desc', 'sort_breakdown_time_order desc'];
         foreach ($sorts as $order) {
@@ -425,6 +426,73 @@ final class ReportIntegrationTest extends TestCase
         $before = $lookups();
         (new \DataEngine())->getReportData($reportType, self::NAMED_AT, self::NAMED_AT + 3600, false);
         self::assertLessThan(self::NAMED_CLICKS, $lookups() - $before);
+    }
+
+    /** @dataProvider groupedReportProvider */
+    public function testADownloadIsEveryPageInOneFile(string $reportType): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $_SESSION['ipv6'] = true;
+        $engine = new \DataEngine();
+        $paged = [];
+        foreach (['0', '1'] as $page) {
+            $_POST = ['offset' => $page];
+            $rows = $engine->getReportData($reportType, self::NAMED_AT, self::NAMED_AT + 3600, false);
+            array_pop($rows);
+            array_push($paged, ...$rows);
+        }
+        $_POST = [];
+        $write = static function (iterable $rows) use ($reportType): string {
+            ob_start();
+            (new \DisplayData())->downloadReport($reportType, $rows);
+
+            return (string) ob_get_clean();
+        };
+        $engine->setDownload();
+        $file = $write($engine->getReportData($reportType, self::NAMED_AT, self::NAMED_AT + 3600, false));
+        self::assertSame($write($paged), $file);
+        self::assertSame(5, substr_count($file, "\n"), 'a heading and a line for each name');
+    }
+
+    public function testADownloadHoldsOneFormattedRowAtATime(): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $at = self::NAMED_AT + 86400;
+        $many = 3000;
+        self::$db->query("DELETE FROM 202_keywords WHERE keyword LIKE 'ri of many %'");
+        $names = implode(', ', array_map(static fn (int $n): string => "('ri of many $n')", range(1, $many)));
+        self::assertTrue(self::$db->query("INSERT INTO 202_keywords (keyword) VALUES $names"), self::$db->error);
+        try {
+            self::assertTrue(self::$db->query(
+                'INSERT INTO 202_dataengine (user_id, click_id, click_time, ppc_account_id, landing_page_id,'
+                . ' keyword_id, clicks, click_out, leads, payout, income, cost)'
+                . ' SELECT ' . self::NAMED_USER_ID . ", 9910000 + keyword_id, $at, 0, 0,"
+                . " keyword_id, 1, 0, 0, 0, 0, 0 FROM 202_keywords WHERE keyword LIKE 'ri of many %'"
+            ), self::$db->error);
+            unset($names);
+
+            $lines = 0;
+            memory_reset_peak_usage();
+            $before = memory_get_usage();
+            ob_start(static function (string $written) use (&$lines): string {
+                $lines += substr_count($written, "\n");
+
+                return '';
+            }, 4096);
+            $engine = new \DataEngine();
+            $engine->setDownload();
+            (new \DisplayData())->downloadReport('keyword', $engine->getReportData('keyword', $at, $at, false));
+            ob_end_clean();
+            // The server's answer is held, some 150 bytes a row; a formatted row is 3 KB.
+            self::assertLessThan(2 * 1024 * 1024, memory_get_peak_usage() - $before);
+            self::assertSame($many + 1, $lines);
+        } finally {
+            self::$db->query("DELETE FROM 202_keywords WHERE keyword LIKE 'ri of many %'");
+            self::$db->query('DELETE FROM 202_dataengine WHERE user_id = ' . self::NAMED_USER_ID
+                . " AND click_time = $at");
+        }
     }
 
     public function testTimeBreakdownReportsExecute(): void
