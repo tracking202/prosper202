@@ -15459,7 +15459,7 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
         "409":
-          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
+          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or (details.reason agent_limits_busy) the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         "429":
           $ref: "#/components/responses/UpstreamRateLimited"
         "502":
@@ -15657,7 +15657,7 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
         "409":
-          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
+          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or (details.reason agent_limits_busy) the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         "429":
           $ref: "#/components/responses/UpstreamRateLimited"
         "502":
@@ -15855,7 +15855,7 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
         "409":
-          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
+          description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer; or (details.reason agent_limits_busy) the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         "429":
           $ref: "#/components/responses/UpstreamRateLimited"
         "502":
@@ -16596,7 +16596,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused); or, without details.reason, the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)"
+          description: "Maxx refused the step: the experiment changed since expected_version (version_conflict, with current_version, expected_version and changes_since), its state does not allow it (invalid_transition, not_ready, cap_exceeded), the plan does not include it (upgrade_required, permission_denied), or the install's customer key is missing or refused (no_customer_key, key_refused); or (details.reason agent_limits_busy) the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)"
         "422":
           $ref: "#/components/responses/ValidationError"
         "429":
@@ -23663,7 +23663,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Stale review, unavailable offer or conflicting assignment; or the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
+          description: Stale review, unavailable offer or conflicting assignment; or (details.reason agent_limits_busy) the AI agent limits' kill switch is on and was still pausing something after 15 seconds, so nothing was sent (send it again)
         '422':
           description: Invalid request
   /ltv/offer-tests/shown:

@@ -39,6 +39,9 @@ final class GuardStore
     public const PAUSES_ASKED_BY_FIGURES = 3;
     /** SQL's list of the values that ask. */
     public const PAUSES_WAITING = '(' . self::PAUSES_ASKED . ', ' . self::PAUSES_ASKED_BY_FIGURES . ')';
+    /** The figures stop only limits that are on, enforcing and not stopped yet; a person, any. Binds whether it is the figures, and the mode's path. */
+    private const STILL_TO_SWITCH = 'CASE WHEN ? = 0 THEN 1 WHEN enabled = 1 AND killed = 0 AND JSON_VALID(policy)'
+        . " THEN JSON_UNQUOTE(JSON_EXTRACT(policy, ?)) = 'enforce' ELSE 0 END";
     /** How a log entry's note starts when its write may or may not have been made. */
     public const UNSURE = 'not confirmed: ';
     /** How the note of a proposal starts that a person applied with the kill switch on: their decision, whatever came of the write. */
@@ -184,13 +187,13 @@ final class GuardStore
     {
         try {
             $due = $killed ? ($automatic ? self::PAUSES_ASKED_BY_FIGURES : self::PAUSES_ASKED) : self::PAUSES_NONE;
-            $this->writeKilled($userId, $killed, $by, $now, $automatic, ', pauses_due = ' . $due, $killed ? ' AND (killed = 0 OR pauses_due = ' . self::PAUSES_NONE . ')' : '');
+            $this->writeKilled($userId, $killed, $by, $now, $automatic, $due);
         } catch (\Throwable $e) {
             // Before the upgrade the switch still turns; there is no pausing yet.
             if (!$this->beforePauses($e)) {
                 throw $e;
             }
-            $this->writeKilled($userId, $killed, $by, $now, $automatic, '');
+            $this->writeKilled($userId, $killed, $by, $now, $automatic, null);
         }
 
         // Whether the row is there, not whether its policy reads: the switch
@@ -201,20 +204,23 @@ final class GuardStore
         return $this->conn->fetchOne($stmt) !== null;
     }
 
-    private function writeKilled(int $userId, bool $killed, string $by, int $now, bool $automatic, string $pauses, string $unless = ''): void
+    /** @param ?int $due what pauses_due becomes; null on a database that has no such column yet */
+    private function writeKilled(int $userId, bool $killed, string $by, int $now, bool $automatic, ?int $due): void
     {
-        // The saved policy can change between evaluation and the write.
-        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD
-            . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ?' . $pauses
-            . ' WHERE user_id = ?' . $unless . ' AND CASE'
-            . ' WHEN ? = 0 THEN 1'
-            . ' WHEN enabled = 1 AND killed = 0 AND JSON_VALID(policy)'
-            . " THEN JSON_UNQUOTE(JSON_EXTRACT(policy, ?)) = 'enforce'"
-            . ' ELSE 0 END');
         $by = mb_substr($by, 0, 64);
-        $this->conn->bind($stmt, 'iisisiis', [
-            $killed ? 1 : 0, $killed ? $now : null, $killed ? $by : null, $now, $by, $userId, $automatic ? 1 : 0, '$' . '.mode',
-        ]);
+        $set = [$killed ? 1 : 0, $killed ? $now : null, $killed ? $by : null, $now, $by];
+        $if = [$userId, $automatic ? 1 : 0, '$' . '.mode'];
+        // The saved policy can change between evaluation and the write.
+        if ($due === null) {
+            $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD
+                . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ? WHERE user_id = ? AND ' . self::STILL_TO_SWITCH);
+            $this->conn->bind($stmt, 'iisisiis', [...$set, ...$if]);
+        } else {
+            $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD
+                . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ?, pauses_due = ? WHERE user_id = ? AND ' . self::STILL_TO_SWITCH
+                . ' AND (? = 0 OR killed = 0 OR pauses_due = ' . self::PAUSES_NONE . ')');
+            $this->conn->bind($stmt, 'iisisiiisi', [...$set, $due, ...$if, $killed ? 1 : 0]);
+        }
         $this->conn->executeUpdate($stmt);
     }
 

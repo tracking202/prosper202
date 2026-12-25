@@ -101,10 +101,11 @@ type statusHint struct {
 // withStatusHint attaches the first hint whose status (and field) the API's
 // answer matches, so a hint says what is true of that answer: where the key
 // is only for a refused key, which command lists ids only for an unknown id.
-// Any other failure keeps the hint api.HintFor has for its class.
+// Any other failure keeps the hint api.HintFor has for its class, and so does
+// one the server put off before the command's own service was asked.
 func withStatusHint(err error, hints ...statusHint) error {
 	var apiErr *api.APIError
-	if err == nil || !errors.As(err, &apiErr) {
+	if err == nil || !errors.As(err, &apiErr) || api.AgentLimitsBusy(err) {
 		return err
 	}
 	for _, h := range hints {

@@ -50,6 +50,8 @@ final class AgentGuardGate
     public const APPLY = 'apply';
     /** The reason an allow that rested on something unknown became an ask: a decision's reason, not an error code. */
     private const UNKNOWN_REASON = 'state_unknown';
+    /** details.reason of a 409 for the lock: nothing was sent, and the same request can be sent again. */
+    public const BUSY = 'agent_limits_busy';
 
     private ?array $caller = null;
     /** @var array<int, array<string, mixed>|null> */
@@ -278,7 +280,7 @@ final class AgentGuardGate
         }
         if ((int) $got['got'] !== 1) {
             throw (new ConflictException('Another write that the AI agent limits hold is still running for this account, so this one was not checked or run. '
-                . 'Try it again once that one finishes.'))->coded(ErrorCode::CONFLICT);
+                . 'Try it again once that one finishes.', ['reason' => self::BUSY]))->coded(ErrorCode::CONFLICT);
         }
         $this->locks[$accountId] = 1;
     }
@@ -482,7 +484,7 @@ final class AgentGuardGate
                 $this->lock($accountId);
             } catch (ConflictException $e) {
                 throw new ConflictException('The AI agent limits\' kill switch, or another change, is busy with this account just now, so this was not turned on. '
-                    . 'Try it again in a minute.', [], $e);
+                    . 'Try it again in a minute.', ['reason' => self::BUSY], $e);
             }
         }
         $ran = false;
@@ -514,39 +516,24 @@ final class AgentGuardGate
     {
         try {
             $conn = new Connection($this->db);
-            $store = new GuardStore($conn);
+            $switch = (new GuardStore($conn))->killSwitch($accountId);
+            if ($switch === null) {
+                return;
+            }
+            $touched = new TouchedStore($conn);
+            $nowMs = ($this->clock)();
+            $approval = is_string($body['approval'] ?? null) ? $body['approval'] : null;
             if ($decided === null) {
-                if ($store->killSwitch($accountId) === null) {
-                    return;
-                }
-                // A pause under way is written down first.
-                $this->lock($accountId);
-            }
-            try {
-                $switch = $store->killSwitch($accountId);
-                if ($switch === null || ($decided !== null && $switch['killed_at'] !== $decided)) {
-                    // Reset meanwhile, and perhaps turned on again: what that one pauses is not decided here.
-                    return;
-                }
-                $touched = new TouchedStore($conn);
-                $now = intdiv(($this->clock)(), 1000);
-                $approval = is_string($body['approval'] ?? null) ? $body['approval'] : null;
-                if ($decided === null) {
-                    $touched->pauseAgain($accountId, $switch['killed_at'], $path, $approval, $now);
+                $touched->pauseAgain($accountId, $switch['killed_at'], $path, $approval, $nowMs);
 
-                    return;
-                }
-                // Listed first when it is not yet: a person's own write is in no log the list is made from.
-                $touched->begin($accountId, $switch, $now);
-                $touched->letRun($accountId, $path, $approval, $now);
-            } finally {
-                if ($decided === null) {
-                    $this->release($accountId);
-                }
+                return;
             }
+            // Listed first when it is not yet: a person's own write is in no log the list is made from.
+            // One turned on after a reset meanwhile is another switch, with a list of its own: this decides nothing there.
+            $touched->begin($accountId, $switch, intdiv($nowMs, 1000));
+            $touched->letRun($accountId, $decided, $path, $approval, intdiv($nowMs, 1000));
         } catch (\Throwable $e) {
-            error_log('p202: the agents\' kill switch of account ' . $accountId . ($decided === null ? ' may have paused, and left running now, what ' : ' may still pause what ')
-                . $path . ' turned on: ' . $e->getMessage());
+            error_log('p202: the agents\' kill switch of account ' . $accountId . ' was not told that ' . $path . ' turned something on, so what it lists may be wrong: ' . $e->getMessage());
         }
     }
 
@@ -581,10 +568,10 @@ final class AgentGuardGate
      * @param array<string, mixed> $guard
      * @param array{tool: string, args: array<string, mixed>} $call
      * @param array<string, float>|null $bids current bids, for a bid tool checked from elsewhere
-     * @param bool $onlyPauses whether the write itself, whatever the policy calls its tool, only pauses something (RouteTool::pauses())
+     * @param ?bool $onlyPauses whether the write itself, whatever the policy calls its tool, only pauses something (RouteTool::pauses()); null when that is not known
      * @return array<string, mixed>
      */
-    public function decide(int $accountId, array $guard, array $call, int $nowMs, ?array $budgets = null, ?string $budgetsUnknown = null, ?array $bids = null, bool $onlyPauses = false): array
+    public function decide(int $accountId, array $guard, array $call, int $nowMs, ?array $budgets = null, ?string $budgetsUnknown = null, ?array $bids = null, ?bool $onlyPauses = null): array
     {
         $policy = $guard['policy'];
         if ($guard['killed'] && !$guard['enabled']) {
@@ -594,7 +581,7 @@ final class AgentGuardGate
         $conn = new Connection($this->db);
         $rule = $policy['tools'][$call['tool']] ?? null;
         $named = $kind = is_array($rule) && is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other';
-        if ($onlyPauses && (is_array($rule) || $guard['killed'])) {
+        if ($onlyPauses === true && (is_array($rule) || $guard['killed'])) {
             // With the switch on it runs whether or not the policy lists its tool.
             $kind = 'pause';
             $policy['tools'][$call['tool']] = ['kind' => $kind] + (is_array($rule) ? $rule : ['action' => 'check']);
@@ -644,8 +631,9 @@ final class AgentGuardGate
         }
         $kill = GuardEngine::killStatus($judged, $read['state']);
         // The engine checks the kill switch only for tools it holds to the
-        // limits; the switch's promise is that a held key may only pause.
-        if ($kill['tripped'] && !in_array($kind, ['pause', 'read'], true) && !in_array($kill['code'], array_column($res['reasons'], 'code'), true)) {
+        // limits; the switch's promise is that a held key may only pause,
+        // whatever kind the policy gives a write that does more.
+        if ($kill['tripped'] && ($onlyPauses === false || !in_array($kind, ['pause', 'read'], true)) && !in_array($kill['code'], array_column($res['reasons'], 'code'), true)) {
             $res['decision'] = 'deny';
             array_unshift($res['reasons'], ['code' => (string) $kill['code'], 'text' => $kill['text'] . ' Only pausing is allowed until a person resets it.']);
         }
