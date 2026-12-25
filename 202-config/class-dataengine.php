@@ -10,6 +10,7 @@ use Prosper202\DataEngine\GroupedReportDefinition;
 use Prosper202\DataEngine\GroupedReportRegistry;
 use Prosper202\DataEngine\HtmlReportFormatter;
 use Prosper202\DataEngine\LedgerClicks;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\DataEngine\ReportView;
 use Prosper202\DataEngine\MetricsSql;
 use Prosper202\DataEngine\ReportTotals;
@@ -51,11 +52,15 @@ class DataEngine
     /** @var array{int, int}|null */
     private ?array $overviewWindow = null;
 
-    /** @var array<string, ?LedgerClicks> the spend ledger's part in each window read, by "from-to" */
+    /** @var array<string, ?LedgerClicks> the spend ledger's part in each window read, by "from-to-show" */
     private array $ledgers = [];
     /** @var array<string, ?LedgerClicks> what a report before this one read there (atOneMoment()) */
     private array $earlier = [];
     private ?LedgerClicks $ledgerShown = null;
+    /** @var array<string, ShowRows> what each `show` reads */
+    private array $shown = [];
+    /** The `show` the report's filters were built with; null until they are. */
+    private ?string $show = null;
 
     public function isDatabaseConnected(): bool
     {
@@ -105,23 +110,39 @@ class DataEngine
 
     /**
      * What this request's reports read in place of 202_dataengine over
-     * [$from, $to] (LedgerClicks): null for the table itself, or its clicks
-     * costed from the spend ledger and with their income by currency, as the
-     * REST reports read them.
+     * [$from, $to] (LedgerClicks): null for the table its `show` reads
+     * (ShowRows), or its clicks costed from the spend ledger and with their
+     * income by currency, as the REST reports read them.
      */
     private function clicks(int|string $from, int|string $to): ?LedgerClicks
     {
         $from = (int) $from;
         $to = (int) $to;
-        $key = $from . '-' . $to;
+        [$show, $shown] = $this->shownRows();
+        $key = $from . '-' . $to . '-' . $show;
         if (!array_key_exists($key, $this->ledgers)) {
             $this->ledgers[$key] = self::$db instanceof mysqli
-                ? LedgerClicks::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $from, $to, $this->earlier[$key] ?? null)
+                ? LedgerClicks::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $from, $to, $shown, $this->earlier[$key] ?? null)
                 : null;
         }
         $this->ledgerShown = $this->ledgers[$key] ?? $this->ledgerShown;
 
         return $this->ledgers[$key];
+    }
+
+    /**
+     * The `show` this request's reports are narrowed by, and what it reads.
+     *
+     * @return array{0: string, 1: ShowRows}
+     */
+    private function shownRows(): array
+    {
+        if (!self::$db instanceof mysqli) {
+            return ['', ShowRows::plain()];
+        }
+        $show = $this->show ?? $this->showPreference();
+
+        return [$show, $this->shown[$show] ??= ShowRows::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $show)];
     }
 
     /**
@@ -163,7 +184,7 @@ class DataEngine
     /** What the reports over [$from, $to] read in their FROM. */
     private function clickTable(int|string $from, int|string $to): string
     {
-        return LedgerClicks::table($this->clicks($from, $to));
+        return LedgerClicks::table($this->clicks($from, $to), $this->shownRows()[1]);
     }
 
     /** The metrics they select, grouped by a dimension. */
@@ -477,6 +498,7 @@ class DataEngine
         // Fix #2: a missing pref row (brand-new account) should degrade
         // gracefully, not 500.  Build filters from an empty row → all defaults.
         $user_row = ReportView::apply($user_result->fetch_assoc() ?: [], $_SESSION['user_id']);
+        $this->show = (string) ($user_row['user_pref_show'] ?? 'all');
 
         // The keyword, referer and IP filters are subqueries over the stored
         // values (TextFilterSql); their text is quoted through this
@@ -495,6 +517,12 @@ class DataEngine
 
     public function getAccountOverviewFilters(): string
     {
+        return UserPrefFilters::showFilter($this->showPreference());
+    }
+
+    /** The view's `user_pref_show`. */
+    private function showPreference(): string
+    {
         if (!self::$db instanceof mysqli) {
             throw new Exception('Database connection not available');
         }
@@ -508,7 +536,7 @@ class DataEngine
         // Fix #2: no pref row (brand-new account) → degrade to default ('all').
         $user_row = ReportView::apply($user_result->fetch_assoc() ?: [], $_SESSION['user_id']);
 
-        return UserPrefFilters::showFilter((string) ($user_row['user_pref_show'] ?? 'all'));
+        return $this->show = (string) ($user_row['user_pref_show'] ?? 'all');
     }
 
     /**
@@ -1078,6 +1106,7 @@ ORDER BY 2st.ppc_network_id, name,
                 throw new QueryException($failure);
             }
         }
+        \Prosper202\Click\RepeatVisitOutcomes::rolledUp(new Connection($db), $clickId);
 
         return true;
     }
@@ -1108,6 +1137,20 @@ ORDER BY 2st.ppc_network_id, name,
             }
 
             $this->getSummary($value('click_time_from'), $value('click_time_to'), $snippet);
+
+            // One click's failure keeps this hour for the next run, and holds up no other hour.
+            $failed = (new \Prosper202\Click\RepeatVisitOutcomes(new Connection($db)))->refreshRange(
+                (int) $delayed_row['user_id'],
+                (int) $delayed_row['click_time_from'],
+                (int) $delayed_row['click_time_to']
+            );
+            if ($failed !== []) {
+                $first = array_key_first($failed);
+                error_log('DataEngine dirty hour ' . (int) $delayed_row['id'] . ': where the outcomes of '
+                    . count($failed) . ' repeat visits or real clicks count was not worked out, the first click '
+                    . $first . ': ' . $failed[$first] . '; the next run tries the hour again');
+                continue;
+            }
 
             // Left unmarked, the hour is rolled up again next run.
             if (!$db->query("UPDATE 202_dirty_hours set processed='1', deleted='1' where id=" . $delayed_row['id'])) {

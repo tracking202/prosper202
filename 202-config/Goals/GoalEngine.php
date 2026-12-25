@@ -1998,7 +1998,7 @@ final class GoalEngine
 
     /**
      * What follows a commit that included recordInTransaction() rows: the
-     * report rows and the bridge events. Public for the callers that hold
+     * report rows. Public for the callers that hold
      * the transaction themselves (the Android intake and its settler).
      *
      * @param array{ledger: list<array<string, mixed>>, clicks: array<int, true>} $post
@@ -2009,7 +2009,7 @@ final class GoalEngine
     }
 
     /**
-     * The report rows and bridge events of a committed transaction.
+     * The report rows of a committed transaction.
      *
      * @param array{ledger: list<array<string, mixed>>, clicks: array<int, true>} $post
      */

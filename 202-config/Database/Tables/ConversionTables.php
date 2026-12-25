@@ -332,7 +332,9 @@ final class ConversionTables
                 PRIMARY KEY (`notification_id`),
                 UNIQUE KEY `conv_destination_kind` (`conv_id`,`pixel_id`,`destination`,`kind`,`generation`),
                 KEY `status_next` (`status`,`next_attempt_at`),
+                KEY `receiver_due` (`status`,`pixel_id`,`destination`,`next_attempt_at`),
                 KEY `user_id` (`user_id`),
+                KEY `user_status` (`user_id`,`status`,`notification_id`),
                 KEY `user_receipt` (`user_id`,`acknowledgement_sequence`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Traffic-source notifications queued with the conversions they announce'"
         );
@@ -662,7 +664,10 @@ final class ConversionTables
                 PRIMARY KEY (`delivery_id`),
                 UNIQUE KEY `destination_conv_kind` (`destination_id`,`conv_id`,`kind`),
                 KEY `status_next` (`status`,`next_attempt_at`),
+                KEY `receiver_due` (`status`,`destination_id`,`next_attempt_at`),
                 KEY `user_destination` (`user_id`,`destination_id`,`delivery_id`),
+                KEY `user_log` (`user_id`,`delivery_id`),
+                KEY `user_status` (`user_id`,`status`,`delivery_id`),
                 KEY `user_destination_status` (`user_id`,`destination_id`,`kind`,`status`,`created_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Conversions queued for and sent to destinations'"
         );

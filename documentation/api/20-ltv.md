@@ -122,6 +122,18 @@ on with `offset` plus `limit` until it is `false` before summing or ranking.
 `breakdown`, `abm` and `products`, which have no `pagination`, also answer the
 `limit` and `offset` of the page.
 
+**Currencies.** Revenue, refunds and MRR are in the row's `currency`, the
+account's. An event or subscription recorded in another is never added to
+them: the row (and `summary`, `mrr` and each cohort) lists it in
+`other_currencies` (`currency`, `total_revenue`, `refunded_amount`, `mrr`),
+which a row in one currency does not have. Counts are of everything.
+`avg_ltv`, `aov`, `ltv_cac`, `avg_revenue_per_customer`, `ltv_per_customer`
+and the projection are `null` where revenue in another currency would be part
+of them (the projection then says `not_projected_across_currencies` in
+`caps_applied`), and customers sort by the revenue in the account's currency.
+In `GET /ltv/subscriptions`, `currency` is the subscription's own and
+`customer_ltv` is in `customer_ltv_currency`.
+
 **Numbers.** Every `/ltv` read answers money, averages and rates as a JSON
 number and a count or a unix time as an integer: a customer's
 `total_revenue`, `refunded_amount` and `mrr`; in the detail each
@@ -824,8 +836,8 @@ p202 ltv company create --name Acme --domain acme.com
 8443) for signed events. The response holds the webhook's `secret` once (a
 `whsec_` secret); it is never shown again, and
 [rotating it](#rotating-a-webhooks-secret) gives a new one. Each delivery is
-retried with backoff and failed after 6 attempts, which marks the webhook
-dead until it is revived ([A dead webhook](#a-dead-webhook)).
+retried for about three days and failed after 21 attempts, which marks the
+webhook dead until it is revived ([A dead webhook](#a-dead-webhook)).
 
 ### Verifying a delivery
 
@@ -971,23 +983,33 @@ webhook is a `404`, never an empty log.
 
 ### How deliveries are sent
 
-A write only queues its event; the cron job sends it. The minutely
+A write queues its event in its own transaction, so an event is queued if and
+only if its write is kept; the cron job sends it. The minutely
 `202-cronjobs/index.php` — the one job the installer's cron line,
 `install.sh`, both Docker cron services and AutoCron run — sends what is
-due after its other work, oldest first, for up to 15 seconds a run (one
-request begun before the end may take its 15-second timeout past it).
+due after its other work, each webhook's oldest first, for up to 15 seconds a
+run (longer, up to 50, while it meets receivers that hang).
 Nothing else needs scheduling. `202-cronjobs/ltv_webhooks.php` is the same
 run on its own (`--budget=N` seconds, 50 by default), for a deployment that
 runs workers separately (`docker-compose.coolify.yaml`'s worker service
 does); the two take one database lock, and each delivery is claimed before
 it is sent, so a delivery is never sent by two runs.
 
-- A failure is retried 2, 4, 8, 16 and 32 minutes after each attempt; the
-  6th failed attempt fails the delivery and marks the webhook dead. Every
-  attempt is in the log.
-- A receiver that takes 2 seconds or more to fail is tried once a run; the
-  webhook's other deliveries wait, untried, for the next run, so a receiver
-  that times out does not hold up every other webhook on the install.
+- A failure is retried after 1 minute, then 2, 4, 8 and so on up to 6 hours
+  between attempts, each wait shortened at random by up to a fifth; the 21st
+  failed attempt, about three days after the first, fails the delivery and
+  marks the webhook dead; so does four days in which every send to it failed. The log holds the last attempt's answer.
+- A `Retry-After` header (seconds or a date) is honoured, up to 6 hours: the
+  delivery waits at least that long, and the webhook's other deliveries wait
+  for the next run.
+- A `410 Gone` fails the delivery at once and switches the webhook off
+  (`disabled`): its events are held, as [a dead webhook](#a-dead-webhook)'s are,
+  until it is revived.
+- Webhooks take turns, so one that is down holds up no other: those whose last
+  send went through come first, one whose receiver takes 2 seconds or more to
+  fail comes last, and one of those is tried every run. A webhook that failed
+  slowly, or 20 times running, is not tried again in that run; its other
+  deliveries wait, untried, for the next one.
 - A delivery still unsent 7 days after it was queued is not sent: it is
   `failed` with 0 attempts and `expired: still unsent 7 days after it was
   queued, so it was not sent` as its last response. Before 1.9.79 no
@@ -996,31 +1018,32 @@ it is sent, so a delivery is never sent by two runs.
   oldest first, and the older ones expire unsent.
 - A delivery is sent at least once: one whose outcome could not be recorded
   (the database went away mid-run) is sent again 5 minutes later.
-  `X-P202-Delivery` is the same each time; de-duplicate by it.
+  `webhook-id` and `X-P202-Delivery` are the same each time, a replay
+  included; de-duplicate by either.
 
 ### A dead webhook
 
-The 6th failed attempt of one delivery, about an hour of retries, marks its
-webhook `dead`. Nothing is sent to a dead webhook. Its events are still
-queued and then held: each is `failed` with the attempts it had and `held:
-its webhook is dead, so it was not sent; …` as its last response, never
-tried.
+The 21st failed attempt of one delivery, about three days of retries, marks its
+webhook `dead`, as do four days without one that went through; a `410` marks it
+`disabled`. Nothing is sent to either. Its events are still queued and then
+held: each is `failed` with the attempts it had and `held: its webhook is dead,
+so it was not sent; …` (`is switched off`) as its last response, never tried.
+`GET /ltv/webhooks` says why it is off in `status_reason`.
 
 `PUT /ltv/webhooks/{id}` with `{"status": "active"}` revives it (LTV
-Settings has a Revive button on a dead webhook's row; `p202 ltv webhooks
+Settings has a Revive button on its row; `p202 ltv webhooks
 revive <id>`; `bin/p202 ltv:webhook:revive <id>`):
 
 - It keeps its id, URL and secret, so a receiver checks the signature as
   before, and the Landing Page Optimizer's pairing webhook goes on with no
   pairing again.
-- By default every delivery of it that was not delivered and was queued in
-  the last 7 days is sent: the one that failed 6 times and the ones held
-  while it was dead are sent again, and the ones still pending (queued
+- By default every delivery of it that was not delivered and was queued, or
+  sent again, in the last 7 days is sent: the one that failed 21 times and the ones held
+  while it was off are sent again, and the ones still pending (queued
   since the last cron run, or waiting out a retry's backoff when it died)
   are sent too. They go oldest first on the next cron run, each with its
   own `X-P202-Delivery`, so a receiver that took one without answering 2xx
-  sees the same delivery again; a pending one that was waiting out a
-  backoff keeps its time, at most 32 minutes. The attempts of the pending
+  sees the same delivery again. The attempts of the pending
   ones start again from 0, so the next failure does not mark it dead at
   once. A delivered one is never sent again, and older ones stay `failed`,
   the 7 days of [How deliveries are sent](#how-deliveries-are-sent).
@@ -1035,9 +1058,9 @@ revive <id>`; `bin/p202 ltv:webhook:revive <id>`):
   (how many are sent again), `attempts_reset` and `held` (how many pending
   ones `"requeue": false` set aside). An active webhook is left as it is
   (`revived: false`). Any other `status` is a `422`: the server alone marks
-  a webhook dead, and `DELETE` removes one.
+  a webhook dead or disabled, and `DELETE` removes one.
 
-Fix the receiver before reviving: a webhook whose next delivery fails 6
+Fix the receiver before reviving: a webhook whose next delivery fails 21
 times dies again.
 
 ```bash
@@ -1165,7 +1188,7 @@ Save this example as `billing.json` after replacing the references with your own
 }
 ```
 
-1. Send `{"export": …}` to `POST /ltv/revenue/reconcile/preview`. Supply an existing customer ID or custom alias. If you give both, they must agree. Contact differences are informational. Signup, earliest payment including proposed payments, and first tracked visit are separate fields. No customer or ad click is created.
+1. Send `{"export": …}` to `POST /ltv/revenue/reconcile/preview`. Supply an existing customer ID or custom alias. If you give both, they must agree. Contact differences are informational. Signup, earliest payment including proposed payments, and first tracked visit are separate fields. A matched profile's `mrr` is in its `currency`, the account's; MRR in another currency is listed in its `other_currencies` (`currency`, `mrr`). No customer or ad click is created.
 2. Check every row before approving `batch_id`. A match already exists. A conflict or hold requires review. Only missing payments and refunds can be recorded. A refund needs its own reference and its original purchase. Enter positive amounts in the account currency with up to five decimal places, and times in Unix seconds. Split large exports at 100 profiles or 500 events, including the payment before its refund across batches.
 3. Send `batch_id` and the same `export` to `POST /ltv/revenue/reconcile/apply`. The server rechecks the approval, records payments before refunds and saves a receipt with the rows in the same transaction. A changed first preview returns 409. Preview again before authorizing. Each request processes up to `limit` entries, 1–100, default 50.
 4. After a timeout, read `GET /ltv/revenue/receipts/{batch}`. If no receipt exists on the approved account, retry with the same export and ID. Otherwise continue with only `batch_id` until `complete`. Even a complete receipt may have holds. Review these separately. Preview the export again to check outstanding work.

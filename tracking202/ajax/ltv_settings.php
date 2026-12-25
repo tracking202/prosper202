@@ -263,7 +263,7 @@ try {
     // The optimizer's webhook is not rotated here (rotateSecret() refuses it).
     $optimizerWebhookId = $webhooks === [] ? null : $webhooksRepo->pairingWebhookOf($userId);
     $rotateHours = intdiv(\Prosper202\Ltv\MysqlWebhookRepository::ROTATION_OVERLAP_DEFAULT_SECONDS, 3600);
-    $missedDeliveries = in_array('dead', array_column($webhooks, 'status'), true)
+    $missedDeliveries = array_diff(array_column($webhooks, 'status'), ['active']) !== []
         ? $webhooksRepo->missedCounts($userId, time())
         : [];
 
@@ -452,15 +452,14 @@ $csrfToken = (string) ($_SESSION['token'] ?? '');
                         <td><?php echo $esc(mb_strimwidth((string) ($webhook['webhook_url'] ?? ''), 0, 70, '…')); ?></td>
                         <td><span class="text-secondary" style="font-size: 12px;"><?php echo $esc(str_replace(',', ', ', (string) ($webhook['subscribed_events'] ?? ''))); ?></span></td>
                         <td>
-                            <?php if ($status === 'dead') { ?>
-                                <span title="A delivery failed 6 times; events are held. Fix the endpoint, then Revive."><?php echo p202_ltv_status_pill('dead'); ?></span>
-                            <?php } else { ?>
-                                <?php echo p202_ltv_status_pill($status); ?>
+                            <?php echo p202_ltv_status_pill($status); ?>
+                            <?php if ($webhook['status_reason'] !== null) { ?>
+                                <div class="form-text"><?php echo $esc($webhook['status_reason']); ?></div>
                             <?php } ?>
                         </td>
                         <td><?php echo $when($webhook['created_at'] ?? 0); ?></td>
                         <td class="num" style="white-space: nowrap;">
-                            <?php if ($status === 'dead') { ?>
+                            <?php if ($status !== 'active') { ?>
                                 <button type="button" class="btn btn-sm btn-primary" onclick="ltvSettingsAction(
                                     'revive_webhook', 'webhook_id', <?php echo $hookId; ?>,
                                     <?php echo $esc(json_encode($reviveConfirm)); ?>);">

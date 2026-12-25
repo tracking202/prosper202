@@ -421,20 +421,21 @@ final class LtvDatabaseIntegrationTest extends TestCase
     public function testWebhookDeliveryClaimPreventsDoubleSend(): void
     {
         self::$db->query('TRUNCATE TABLE 202_ltv_webhooks');
-        self::$db->query('TRUNCATE TABLE 202_ltv_webhook_deliveries');
-        self::$db->query("INSERT INTO 202_ltv_webhook_deliveries
-            SET webhook_id=1, user_id=1, event_name='revenue.recorded', payload='{}',
+        self::$db->query('TRUNCATE TABLE 202_delivery_receivers');
+        self::$db->query('TRUNCATE TABLE 202_outbox');
+        self::$db->query("INSERT INTO 202_outbox
+            SET channel='webhook', message_id='msg_1', endpoint_id=1, user_id=1, event_name='revenue.recorded', payload='{}',
                 status='pending', attempts=0, next_attempt_at=1700000000, created_at=1700000000, updated_at=1700000000");
-        $deliveryId = (int) $this->scalar('SELECT delivery_id FROM 202_ltv_webhook_deliveries LIMIT 1');
+        $deliveryId = (int) $this->scalar('SELECT delivery_id FROM 202_outbox LIMIT 1');
 
-        $repo = new \Prosper202\Ltv\MysqlWebhookRepository(self::$conn);
+        $repo = new \Prosper202\Delivery\Outbox(self::$conn);
 
         // First worker wins the claim; an overlapping worker must lose it.
-        self::assertTrue($repo->claimDelivery($deliveryId, 1700000100));
-        self::assertFalse($repo->claimDelivery($deliveryId, 1700000100), 'second claim within the window must lose');
+        self::assertSame(1700000400, $repo->claim(1, $deliveryId, 1700000100));
+        self::assertNull($repo->claim(1, $deliveryId, 1700000100), 'second claim within the window must lose');
 
         // After the claim window lapses (crashed worker), it is claimable again.
-        self::assertTrue($repo->claimDelivery($deliveryId, 1700000100 + 301));
+        self::assertSame(1700000701, $repo->claim(1, $deliveryId, 1700000100 + 301));
     }
 
     public function testNegativePayoutConversionLedgersAsAdjustment(): void
@@ -838,7 +839,7 @@ final class LtvDatabaseIntegrationTest extends TestCase
      */
     public function testDeletePreviewsReportWhatTheDeletesThenDo(): void
     {
-        foreach (['202_ltv_webhooks', '202_ltv_webhook_deliveries'] as $table) {
+        foreach (['202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries'] as $table) {
             self::$db->query('TRUNCATE TABLE ' . $table);
         }
         $customers = new MysqlCustomerRepository(self::$conn);
@@ -2221,7 +2222,7 @@ CHILD;
     {
         [$ltv, $id] = $this->seedCustomerReads();
         $db = self::$db;
-        foreach (['202_ppc_accounts', '202_landing_pages', '202_ltv_webhooks', '202_ltv_webhook_deliveries', '202_ltv_integrations'] as $table) {
+        foreach (['202_ppc_accounts', '202_landing_pages', '202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries', '202_ltv_integrations'] as $table) {
             $db->query('TRUNCATE TABLE ' . $table);
         }
         $db->query("INSERT INTO 202_ppc_accounts SET ppc_account_id=3, user_id=1, ppc_account_name='4455'");
@@ -2244,7 +2245,7 @@ CHILD;
         $ltv->createField(['field_key' => 'tier', 'field_type' => 'select', 'options' => ['10', '20']]);
         $db->query("INSERT INTO 202_ltv_webhooks SET webhook_id=5, user_id=1, webhook_url='https://hooks.example.com/ltv',
             webhook_secret='s', subscribed_events='', status='active', created_at=1, updated_at=1");
-        $db->query("INSERT INTO 202_ltv_webhook_deliveries SET webhook_id=5, user_id=1, event_name='revenue.recorded',
+        $db->query("INSERT INTO 202_outbox SET channel='webhook', message_id='msg_5', endpoint_id=5, user_id=1, event_name='revenue.recorded',
             payload='{}', status='failed', attempts=6, next_attempt_at=0, last_status_code=500, last_response_body='502',
             created_at=1, updated_at=1");
         $ltv->createIntegration(['provider' => 'stripe', 'name' => '123', 'config' => ['plan' => '7']]);

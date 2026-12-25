@@ -29,6 +29,8 @@ use Prosper202\Http\EuropeanVisitor;
 use Prosper202\Http\PrivacySetting;
 use Prosper202\Http\StoredVisitorIp;
 use Prosper202\Notifications\NotificationOutbox;
+use Prosper202\Delivery\ReceiverTurns;
+use Prosper202\Delivery\RetryPolicy;
 use Prosper202\Learning\LearnedSettings;
 use Prosper202\Learning\LearnedSettingsFactory;
 use Prosper202\Learning\Subject;
@@ -40,10 +42,10 @@ use Prosper202\Report\AccountZone;
  * Queued as the traffic-source outbox is (NotificationOutbox): inside the
  * conversion's transaction, by its one writer, so a conversion and the
  * promise to send it commit together. Sent by the worker under the outbox's
- * rules: claimed by a compare-and-set on attempts, NotificationOutbox::
- * backoff() between tries and MAX_ATTEMPTS in all, a refusal failed at once,
- * no row claimed after the run's seconds, and a host that gave no answer
- * skipped for the rest of the run. The body is built at send time from the
+ * rules: claimed by a compare-and-set on attempts, RetryPolicy's waits and
+ * tries, a refusal failed at once, no row claimed after the run's seconds,
+ * and a host that gave no answer skipped for the rest of the run. A platform
+ * that names a Retry-After is asked nothing more before it is over. The body is built at send time from the
  * ledger, so no secret and no identifier is ever stored in a row.
  *
  * Before a send (owner, 2026-11-04): a conversion whose click was guessed
@@ -99,6 +101,8 @@ final class DestinationQueue
     public const CORRECTION_WAIT = 3600;
     /** The minutely cron's budget. */
     public const RUN_SECONDS = 15;
+    /** The receivers' name among those of the other queues (202_delivery_receivers). */
+    private const RECEIVERS = 'destination';
     /** How far back, and how many of the newest sales, a test fire's forecast checks (forecast()). */
     public const FORECAST_DAYS = 30;
     public const FORECAST_SAMPLE = 200;
@@ -114,13 +118,19 @@ final class DestinationQueue
     private readonly DestinationStore $store;
     /** @var \Closure(string): bool */
     private \Closure $mayBeEuropean;
+    /** @var \Closure(): (int|float) */
+    private readonly \Closure $clock;
     /** @var array<int, string> */
     private array $zones = [];
     private ?LearnedSettings $learned = null;
 
-    /** @param (callable(string): bool)|null $mayBeEuropean EuropeanVisitor::mayBe() by default */
-    public function __construct(private readonly Connection $conn, ?DestinationStore $store = null, ?callable $mayBeEuropean = null)
+    /**
+     * @param (callable(string): bool)|null $mayBeEuropean EuropeanVisitor::mayBe() by default
+     * @param (callable(): (int|float))|null $clock what a run's seconds are measured by
+     */
+    public function __construct(private readonly Connection $conn, ?DestinationStore $store = null, ?callable $mayBeEuropean = null, ?callable $clock = null)
     {
+        $this->clock = $clock === null ? static fn (): float => microtime(true) : $clock(...);
         $this->store = $store ?? new DestinationStore($conn);
         $this->mayBeEuropean = \Closure::fromCallable($mayBeEuropean ?? static fn (string $ip): bool => EuropeanVisitor::mayBe($ip));
     }
@@ -359,154 +369,174 @@ final class DestinationQueue
     }
 
     /**
-     * Send what is due, oldest first: at most $limit rows, none claimed after $seconds.
+     * Send what is due: at most $limit rows, none claimed after $seconds. The
+     * destinations take turns (ReceiverTurns), those that failed or were slow
+     * last, so one that is down holds up no other: the run is longer only by
+     * the tries that found one hanging.
      *
      * @return array{sent: int, retrying: int, failed: int, withheld: int, cancelled: int}
      */
     public function sendDue(int $limit, int $seconds = self::RUN_SECONDS, ?int $now = null): array
     {
-        $stopAt = microtime(true) + max(1, $seconds);
-        $now ??= time();
+        $seconds = max(1, $seconds);
+        $limit = max(1, $limit);
+        $now ??= (int) ($this->clock)();
         $out = ['sent' => 0, 'retrying' => 0, 'failed' => 0, 'withheld' => 0, 'cancelled' => 0];
         $unanswered = [];
-        $waiting = [];
         $destinations = [];
-        $after = 0;
-        $tried = 0;
-        while ($tried < $limit && microtime(true) < $stopAt) {
-            // Paged by id, so rows passed over this run do not fill the next page (CLAUDE.md #37).
+        try {
+            // A switched-off destination's rows are not read at all: they wait, however many there are.
+            $stmt = ReceiverTurns::prepare($this->conn, "SELECT d.destination_id, d.user_id, (
+                    SELECT q.next_attempt_at FROM 202_destination_deliveries q FORCE INDEX (receiver_due)
+                    WHERE q.status = 'pending' AND q.destination_id = d.destination_id AND q.user_id = d.user_id
+                    ORDER BY q.destination_id, q.next_attempt_at LIMIT 1) AS due
+                FROM 202_users u
+                JOIN 202_destinations d ON d.user_id = u.user_id AND d.enabled = 1 AND d.deleted_at IS NULL
+                WHERE u.user_active = 1 AND u.user_deleted = 0");
+        } catch (\Throwable $e) {
+            // Code deployed before the upgrade made the table: nothing is queued yet.
+            if (Connection::isMysqlError($e, 1146, "doesn't exist")) {
+                return $out;
+            }
+            throw $e;
+        }
+        $due = ReceiverTurns::due($this->conn->fetchAll($stmt), 'destination_id', $now);
+        $turns = new ReceiverTurns($this->conn, self::RECEIVERS, $this->clock, ($this->clock)() + $seconds, $limit, $seconds / $limit);
+        $page = function (int $destinationId, array $after, int $rows) use ($now): array {
+            $stmt = ReceiverTurns::prepare($this->conn, "SELECT q.delivery_id, q.delivery_id AS turn_id,
+                    q.next_attempt_at, q.user_id, q.destination_id, q.conv_id, q.kind, q.attempts
+                FROM 202_destination_deliveries q FORCE INDEX (receiver_due)
+                JOIN 202_destinations d ON d.destination_id = q.destination_id AND d.user_id = q.user_id
+                WHERE q.status = 'pending' AND q.destination_id = ? AND q.kind IN ('conversion', 'correction')
+                  AND q.next_attempt_at >= ? AND q.next_attempt_at <= ? AND (q.next_attempt_at > ? OR q.delivery_id > ?)
+                ORDER BY q.next_attempt_at, q.delivery_id LIMIT ?");
+            $this->conn->bind($stmt, 'iiiiii', [$destinationId, $after[0], $now, $after[0], $after[1], $rows]);
+            $found = $this->conn->fetchAll($stmt);
+            // A conversion before its correction, where both are due.
+            usort($found, static fn (array $a, array $b): int => (int) $a['delivery_id'] <=> (int) $b['delivery_id']);
+
+            return $found;
+        };
+        foreach ($turns->rows($due, $page) as $row) {
+            $after = (int) $row['delivery_id'];
+            $key = (int) $row['user_id'] . ':' . (int) $row['destination_id'];
+            $destinations[$key] ??= $this->destination((int) $row['user_id'], (int) $row['destination_id']);
+            $destination = $destinations[$key];
+            if ($destination === null) {
+                if ($this->finish($after, 'cancelled', null, 'the destination was deleted before this was sent', null, $now, (int) $row['attempts'])) {
+                    $out['cancelled']++;
+                }
+                continue;
+            }
+            if (is_array($destination) && (!$destination['enabled'] || isset($unanswered[$destination['host']]))) {
+                // Switched off, or a host that did not answer: left for a later run.
+                $turns->rest($destination['enabled']);
+                continue;
+            }
+            $attempts = (int) $row['attempts'] + 1;
+            $claim = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
+                . "` SET attempts = ?, next_attempt_at = ? WHERE delivery_id = ? AND status = 'pending' AND attempts = ?");
+            $this->conn->bind($claim, 'iiii', [$attempts, $now + RetryPolicy::backoff($attempts), $after, $attempts - 1]);
+            if ($this->conn->executeUpdate($claim) !== 1) {
+                continue;
+            }
+            $uploaded = null;
+            $threw = is_string($destination);
+            $ga4Refund = $row['kind'] === self::KIND_CORRECTION && is_array($destination)
+                && $destination['adapter'] instanceof Ga4Destination;
+            $journal = $ga4Refund ? new Ga4RefundJournal($this->conn) : null;
+            $reserve = $journal === null ? null : function (
+                int $units,
+                string $currency,
+                string $target,
+                string $eventId,
+                string $key,
+                array $counted
+            ) use ($journal, $row, $after, $attempts): void {
+                $userId = (int) $row['user_id'];
+                $journal->reserve($userId, $target, $eventId, $key, $units, $currency, $counted);
+                $this->reserveGa4Refund($userId, $after, $attempts, $journal->summary($units, $currency));
+            };
             try {
-                // A switched-off destination's rows are not read at all: they wait, however many there are.
-                $stmt = $this->conn->prepareWrite("SELECT q.delivery_id, q.user_id, q.destination_id, q.conv_id, q.kind, q.attempts
-                    FROM 202_destination_deliveries q
-                    JOIN 202_destinations d ON d.destination_id = q.destination_id AND d.user_id = q.user_id AND d.enabled = 1 AND d.deleted_at IS NULL
-                    JOIN 202_users u ON u.user_id = q.user_id AND u.user_active = 1 AND u.user_deleted = 0
-                    WHERE q.status = 'pending' AND q.kind IN ('conversion', 'correction') AND q.next_attempt_at <= ? AND q.delivery_id > ? ORDER BY q.delivery_id LIMIT ?");
-            } catch (\Throwable $e) {
-                // Code deployed before the upgrade made the table: nothing is queued yet.
-                if ($after === 0 && Connection::isMysqlError($e, 1146, "doesn't exist")) {
-                    return $out;
-                }
-                throw $e;
-            }
-            $this->conn->bind($stmt, 'iii', [$now, $after, max(1, $limit)]);
-            $rows = $this->conn->fetchAll($stmt);
-            if ($rows === []) {
-                break;
-            }
-            foreach ($rows as $row) {
-                $after = (int) $row['delivery_id'];
-                if ($tried >= $limit || microtime(true) >= $stopAt) {
-                    break 2;
-                }
-                $key = (int) $row['user_id'] . ':' . (int) $row['destination_id'];
-                $destinations[$key] ??= $this->destination((int) $row['user_id'], (int) $row['destination_id']);
-                $destination = $destinations[$key];
-                if ($destination === null) {
-                    if ($this->finish($after, 'cancelled', null, 'the destination was deleted before this was sent', null, $now, (int) $row['attempts'])) {
-                        $out['cancelled']++;
-                    }
-                    continue;
-                }
-                if (is_array($destination) && (!$destination['enabled'] || isset($unanswered[$destination['host']]) || isset($waiting[$key]))) {
-                    // Switched off, a host that did not answer, or a destination that waits for its operator: left for a later run.
-                    continue;
-                }
-                $attempts = (int) $row['attempts'] + 1;
-                $claim = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-                    . "` SET attempts = ?, next_attempt_at = ? WHERE delivery_id = ? AND status = 'pending' AND attempts = ?");
-                $this->conn->bind($claim, 'iiii', [$attempts, $now + NotificationOutbox::backoff($attempts), $after, $attempts - 1]);
-                if ($this->conn->executeUpdate($claim) !== 1) {
-                    continue;
-                }
-                $tried++;
-                $uploaded = null;
-                $threw = is_string($destination);
-                $ga4Refund = $row['kind'] === self::KIND_CORRECTION && is_array($destination)
-                    && $destination['adapter'] instanceof Ga4Destination;
-                $journal = $ga4Refund ? new Ga4RefundJournal($this->conn) : null;
-                $reserve = $journal === null ? null : function (
-                    int $units,
-                    string $currency,
-                    string $target,
-                    string $eventId,
-                    string $key,
-                    array $counted
-                ) use ($journal, $row, $after, $attempts): void {
-                    $userId = (int) $row['user_id'];
-                    $journal->reserve($userId, $target, $eventId, $key, $units, $currency, $counted);
-                    $this->reserveGa4Refund($userId, $after, $attempts, $journal->summary($units, $currency));
+                // A destination that cannot be read says why on each of its rows, which end failed after their tries.
+                [$status, $result] = match (true) {
+                    is_string($destination) => ['pending', new SendResult(false, true, null, 'not sent: ' . $destination)],
+                    $row['kind'] === self::KIND_CORRECTION => $this->deliverCorrection(
+                        $destination, $after, (int) $row['conv_id'], $now, $reserve, $uploaded
+                    ),
+                    default => $this->deliver($destination, (int) $row['conv_id'], $now, $uploaded),
                 };
-                try {
-                    // A destination that cannot be read says why on each of its rows, which end failed after their tries.
-                    [$status, $result] = match (true) {
-                        is_string($destination) => ['pending', new SendResult(false, true, null, 'not sent: ' . $destination)],
-                        $row['kind'] === self::KIND_CORRECTION => $this->deliverCorrection(
-                            $destination, $after, (int) $row['conv_id'], $now, $reserve, $uploaded
-                        ),
-                        default => $this->deliver($destination, (int) $row['conv_id'], $now, $uploaded),
-                    };
-                    if ($journal !== null && $result->handedOff) {
-                        $proof = $result->summary['ga4_refund'];
-                        $summary = ['ga4_refund' => $journal->summary($proof['units'], $proof['currency'])] + $result->summary;
-                        if ($result->reason !== Ga4Destination::REFUND_HANDOFF) {
-                            $journal->finish($result->delivered);
-                        }
-                        $result = new SendResult($result->delivered, false, $result->status, $result->reason, $summary, handedOff: true);
+                if ($journal !== null && $result->handedOff) {
+                    $proof = $result->summary['ga4_refund'];
+                    $summary = ['ga4_refund' => $journal->summary($proof['units'], $proof['currency'])] + $result->summary;
+                    if ($result->reason !== Ga4Destination::REFUND_HANDOFF) {
+                        $journal->finish($result->delivered);
                     }
-                } catch (Ga4RefundRecorded $previous) {
-                    $status = $previous->sent ? 'sent' : 'failed';
-                    $result = new SendResult($previous->sent, false, null, $previous->sent ? '' : Ga4Destination::REFUND_HANDOFF,
-                        ['ga4_refund' => $previous->proof]);
-                } catch (\JsonException | DestinationInputException $e) {
-                    // This row's data, not the run's: it fails alone (CLAUDE.md #24).
-                    [$status, $result] = ['failed', new SendResult(false, false, null, 'not sent: ' . $e->getMessage())];
-                } catch (\Throwable $e) {
-                    if (Connection::isRetryableLockError($e)) {
-                        throw $e;
-                    }
-                    // Counted as a try, so a row that always throws ends failed rather than blocking the queue.
-                    error_log('destinations: delivery ' . $after . ' could not be sent: ' . $e->getMessage());
-                    $threw = true;
-                    [$status, $result] = ['pending', new SendResult(false, true, null, 'not sent: ' . get_class($e) . ' while reading the conversion; tried again later')];
+                    $result = new SendResult($result->delivered, false, $result->status, $result->reason, $summary, handedOff: true);
                 }
-                if (!$threw && $result->unanswered()) {
-                    $unanswered[$destination['host']] = true;
+            } catch (Ga4RefundRecorded $previous) {
+                $status = $previous->sent ? 'sent' : 'failed';
+                $result = new SendResult($previous->sent, false, null, $previous->sent ? '' : Ga4Destination::REFUND_HANDOFF,
+                    ['ga4_refund' => $previous->proof]);
+            } catch (\JsonException | DestinationInputException $e) {
+                // This row's data, not the run's: it fails alone (CLAUDE.md #24).
+                [$status, $result] = ['failed', new SendResult(false, false, null, 'not sent: ' . $e->getMessage())];
+            } catch (\Throwable $e) {
+                if (Connection::isRetryableLockError($e)) {
+                    throw $e;
                 }
-                if (!$threw && $status === 'pending' && $result->waitUntil !== null) {
-                    if (!$this->wait((int) $row['user_id'], $after, $attempts - 1, $result, $result->waitUntil)) {
-                        continue;
-                    }
-                    if ($result->destinationWaits) {
-                        $waiting[$key] = true;
-                        $this->waitDestination((int) $row['user_id'], (int) $row['destination_id'], $result->waitUntil);
-                    }
-                    $out['retrying']++;
+                // Counted as a try, so a row that always throws ends failed rather than blocking the queue.
+                error_log('destinations: delivery ' . $after . ' could not be sent: ' . $e->getMessage());
+                $threw = true;
+                [$status, $result] = ['pending', new SendResult(false, true, null, 'not sent: ' . get_class($e) . ' while reading the conversion; tried again later')];
+            }
+            $turns->tried($status !== 'pending' || $result?->waitUntil !== null);
+            if (!$threw && $result->unanswered()) {
+                $unanswered[$destination['host']] = true;
+                $turns->rest();
+            }
+            if (!$threw && $status === 'pending' && $result->waitUntil !== null) {
+                if (!$this->wait((int) $row['user_id'], $after, $attempts - 1, $result, $result->waitUntil)) {
                     continue;
                 }
-                if ($status === 'pending' && $attempts >= NotificationOutbox::MAX_ATTEMPTS) {
-                    $status = 'failed';
+                if ($result->destinationWaits) {
+                    $turns->rest();
+                    $this->waitDestination((int) $row['user_id'], (int) $row['destination_id'], $result->waitUntil);
                 }
-                if ($status === 'sent' && $uploaded instanceof Correction && $result !== null) {
-                    [$finished, $status] = $this->finishGoogleCorrection(
-                        $after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now
-                    );
-                } elseif ($status === 'sent' && $uploaded instanceof ConversionFacts && $result !== null) {
-                    $finished = $this->finishGoogleUpload($after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now);
-                } else {
-                    $finished = $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now,
-                        $ga4Refund ? $attempts : null, $result?->handedOff ?? false);
+                $out['retrying']++;
+                continue;
+            }
+            if ($status === 'pending' && $attempts >= RetryPolicy::MAX_ATTEMPTS) {
+                $status = 'failed';
+            }
+            if ($status === 'sent' && $uploaded instanceof Correction && $result !== null) {
+                [$finished, $status] = $this->finishGoogleCorrection(
+                    $after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now
+                );
+            } elseif ($status === 'sent' && $uploaded instanceof ConversionFacts && $result !== null) {
+                $finished = $this->finishGoogleUpload($after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now);
+            } else {
+                $next = null;
+                if ($status === 'pending') {
+                    $next = $now + RetryPolicy::delay($attempts, $result?->retryAfter);
+                    if (!$threw && ($result?->retryAfter ?? 0) > 0) {
+                        $turns->rest();
+                        $this->waitDestination((int) $row['user_id'], (int) $row['destination_id'],
+                            $now + min(RetryPolicy::LONGEST_WAIT, $result->retryAfter));
+                    }
                 }
-                if ($ga4Refund && !$finished) {
-                    continue;
-                }
-                $out[$status === 'pending' ? 'retrying' : $status]++;
-                if ($status === 'withheld' && $result?->reason === self::NO_RECORDED_YES) {
-                    $this->releaseIfAnswered((int) $row['user_id'], (int) $row['conv_id'], $now);
-                }
-                if ($status === 'withheld' && str_starts_with($result->reason, BotHold::HELD)) {
-                    BotHold::releasedMeanwhile($this->conn, (int) $row['user_id'], (int) $row['conv_id'], $now);
-                }
+                $finished = $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now,
+                    $ga4Refund ? $attempts : null, $result?->handedOff ?? false, $next);
+            }
+            if ($ga4Refund && !$finished) {
+                continue;
+            }
+            $out[$status === 'pending' ? 'retrying' : $status]++;
+            if ($status === 'withheld' && $result?->reason === self::NO_RECORDED_YES) {
+                $this->releaseIfAnswered((int) $row['user_id'], (int) $row['conv_id'], $now);
+            }
+            if ($status === 'withheld' && str_starts_with($result?->reason ?? '', BotHold::HELD)) {
+                BotHold::releasedMeanwhile($this->conn, (int) $row['user_id'], (int) $row['conv_id'], $now);
             }
         }
         foreach ($destinations as $destination) {
@@ -2389,7 +2419,7 @@ final class DestinationQueue
         return $this->conn->executeUpdate($stmt) === 1;
     }
 
-    /** Every pending conversion and correction of a destination that needs its operator waits until $until, so no run reads them before. */
+    /** Every pending conversion and correction of a destination that needs its operator, or whose platform asked for quiet, waits until $until, so no run reads them before. */
     private function waitDestination(int $userId, int $destinationId, int $until): void
     {
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
@@ -2471,13 +2501,14 @@ final class DestinationQueue
     }
 
     /** @param array<string, mixed>|null $summary */
-    private function finish(int $deliveryId, string $status, ?int $code, string $reason, ?array $summary, int $now, ?int $claimedAttempts = null, bool $handedOff = false): bool
+    private function finish(int $deliveryId, string $status, ?int $code, string $reason, ?array $summary, int $now, ?int $claimedAttempts = null, bool $handedOff = false, ?int $next = null): bool
     {
         $sql = 'UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET status = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = ? WHERE delivery_id = ?';
-        $types = 'sissii';
+            . '` SET status = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = ?,
+                next_attempt_at = COALESCE(?, next_attempt_at) WHERE delivery_id = ?';
+        $types = 'sissiii';
         $values = [$status, $code, $reason === '' ? null : self::clip($reason, 255),
-            $summary === null || $summary === [] ? null : self::summaryJson($summary), $status === 'sent' ? $now : null, $deliveryId];
+            $summary === null || $summary === [] ? null : self::summaryJson($summary), $status === 'sent' ? $now : null, $next, $deliveryId];
         if ($claimedAttempts !== null) {
             $sql .= $handedOff ? " AND attempts = ? AND status = 'failed' AND last_error = ?" : " AND attempts = ? AND status = 'pending'";
             $types .= $handedOff ? 'is' : 'i';

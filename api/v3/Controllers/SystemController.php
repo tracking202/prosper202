@@ -10,6 +10,7 @@ use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\RequestFlag;
 use Prosper202\Click\ReClickBackfill;
+use Prosper202\Click\RepeatVisitBackfill;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Database\TablePartitions;
@@ -255,6 +256,9 @@ class SystemController
                 // How far the cron job has brought the clicks re-clicked
                 // before 1.9.79 to one visit each; null once it is done.
                 'reclick_backfill'   => (new ReClickBackfill(new Connection($this->db)))->progress(),
+                // How far it has worked out where the outcomes of the repeat
+                // visits before 1.9.82 count; null once it is done.
+                'repeat_visit_backfill' => (new RepeatVisitBackfill(new Connection($this->db)))->progress(),
             ],
         ];
     }

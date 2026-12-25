@@ -304,6 +304,23 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus, 
         ];
     }
 
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest
+    {
+        $body = json_encode([
+            'id' => $now,
+            'test' => false,
+            'financial_status' => 'paid',
+            'total_price' => '1.00',
+            'processed_at' => gmdate('Y-m-d\TH:i:sP', $now),
+            'line_items' => [['properties' => [['name' => self::PROPERTIES[0], 'value' => (string) $clickId]]]],
+        ], JSON_THROW_ON_ERROR);
+
+        return new InboundRequest('POST', 'application/json', [], body: $body, headers: [
+            strtolower(self::TOPIC_HEADER) => 'orders/paid',
+            strtolower(self::HMAC_HEADER) => self::sign($body, $secret),
+        ]);
+    }
+
     /** @param array<string, mixed> $transaction */
     private function transaction(array $transaction, string $topic): Notification
     {

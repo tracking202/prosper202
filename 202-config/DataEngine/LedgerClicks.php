@@ -46,17 +46,17 @@ final class LedgerClicks
 
     /**
      * What stands for $userId's clicks in a page over [$from, $to], or null
-     * when 202_dataengine itself does. A page reading every account's clicks
-     * ($userId null, DataScope) reads it as it is: a spend ledger and a
-     * currency are an account's.
+     * when what the page's `show` reads ($shown) does. A page reading every
+     * account's clicks ($userId null, DataScope) reads it as it is: a spend
+     * ledger and a currency are an account's.
      *
      * Read at the moment of the figures (Connection::atOneMoment()): a sale
      * in a currency this did not see would be added as the account's money.
      *
      * @param ?self $earlier what an earlier moment of the request read over
-     *        the same window, whose costs are kept
+     *        the same window and `show`, whose costs are kept
      */
-    public static function forPage(\mysqli $db, ?int $userId, int $from, int $to, ?self $earlier = null): ?self
+    public static function forPage(\mysqli $db, ?int $userId, int $from, int $to, ShowRows $shown, ?self $earlier = null): ?self
     {
         if ($userId === null || $userId <= 0) {
             return null;
@@ -68,14 +68,14 @@ final class LedgerClicks
         $currency = \Api\V3\Controllers\UsersController::normalizeCurrency($row['user_account_currency'] ?? null);
 
         $ledger = $earlier?->ledger ?? LedgerCost::forReport($conn, $userId, $from, $to, $currency, 'de');
-        $currencies = ClickCurrencies::forReport($conn, $userId, $currency, $from, $to, 'de');
+        $currencies = ClickCurrencies::forReport($conn, $userId, $currency, $from, $to, $shown);
         if ($ledger === null && $currencies === null) {
             return null;
         }
         if (($ledger === null || $ledger->join === '') && $currencies === null) {
             // No click carries a ledger ad: every cost is the CPC, and the
             // page says only how far the spend reaches and what is unallocated.
-            return new self($ledger, self::TABLE, $currency, null);
+            return new self($ledger, self::table(null, $shown), $currency, null);
         }
 
         $columns = [];
@@ -89,7 +89,7 @@ final class LedgerClicks
         $select = implode(', ', $columns);
         $joins = $ledger === null ? '' : self::inline($db, $ledger->join, $ledger->types, $ledger->binds);
         $joins .= $currencies === null ? '' : ' ' . self::inline($db, $currencies->join, $currencies->types, $currencies->binds);
-        $table = "(SELECT $select FROM " . self::TABLE . " AS de $joins"
+        $table = "(SELECT $select FROM " . self::table(null, $shown) . " AS de $joins"
             . ' WHERE de.user_id = ' . $userId
             . ' AND de.click_time >= ' . $from . ' AND de.click_time <= ' . $to . ')';
 
@@ -107,10 +107,10 @@ final class LedgerClicks
         return $clicks?->currencies?->columnNames() ?? [];
     }
 
-    /** What a page reads in place of 202_dataengine: the table itself without a ledger. */
-    public static function table(?self $ledger): string
+    /** What a page reads in place of 202_dataengine: what its `show` reads without a ledger. */
+    public static function table(?self $ledger, ShowRows $shown): string
     {
-        return $ledger === null ? self::TABLE : $ledger->table;
+        return $ledger === null ? $shown->table() : $ledger->table;
     }
 
     /**

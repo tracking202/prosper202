@@ -194,9 +194,7 @@ final class ModelRepository
         $this->deleteCredits($userId, $modelId);
         // Exports that read this model, as the model or as the comparison,
         // go with it (their files are removed by the caller after commit).
-        $stmt = $this->conn->prepareWrite('DELETE FROM 202_attribution_exports WHERE (model_id = ? OR compare_model_id = ?) AND user_id = ?');
-        $this->conn->bind($stmt, 'iii', [$modelId, $modelId, $userId]);
-        $this->conn->executeUpdate($stmt);
+        (new ExportStore($this->conn))->deleteOfModel($userId, $modelId);
         $stmt = $this->conn->prepareWrite('DELETE FROM 202_attribution_models WHERE model_id = ? AND user_id = ?');
         $this->conn->bind($stmt, 'ii', [$modelId, $userId]);
         $this->conn->executeUpdate($stmt);

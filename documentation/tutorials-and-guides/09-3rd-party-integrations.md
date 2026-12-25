@@ -18,6 +18,8 @@ Each secret is saved on **Account › API integrations**, with `p202 user prefs 
 
 This table, the lists of integrations in the API and CLI docs and the Go CLI's own lists come from one class for each integration in `202-config/Integrations/Providers/`. To add one, add its class there, run `php scripts/generate-integrations.php`, and add its section below. An integration that notifies Prosper202 also needs its adapter (`Prosper202\PaymentNotification\ProviderAdapter`), its source in `ConversionSource`, and the served script its URL names.
 
+The page opens with **Your connections**: whether each one works, its last event and its failures. Open one to test it, read its newest events or disconnect it. See [Connections](../features/connections.md).
+
 ## Direct Network Integration
 
 Direct Network Integration allows you to quickly find and setup offers directly inside of Prosper202 without any manual work. You can review the section on Direct Network Integrations for more details about this. [Click here to go there now](10-direct-network-integrations-dni.md).
@@ -516,4 +518,4 @@ Step 4: Paste the webhook URL here and save (once saved, the page shows only its
 Step 5: There is no step 5. Start receiving real time Prosper202 Pro notifications sent to your Slack
 ![slacknotifications.jpg](../images/3rd-party-integrations-5.jpg)
 
-Notices are queued and sent by the minute's cron job, so a page never waits on Slack. On PHP-FPM or LiteSpeed the page sends them itself once it has answered; on Apache's mod_php they wait for the cron job. A notice Slack does not answer, or answers with an error, is tried again for about half an hour; one Slack refuses (a removed or revoked webhook) or that cannot go out within a day is dropped and logged with why. A notice goes to the webhook saved when it is sent, so a webhook you change or remove applies to notices still waiting.
+Notices are queued and sent by the minute's cron job, so a page never waits on Slack. On PHP-FPM or LiteSpeed the page sends them itself once it has answered; on Apache's mod_php they wait for the cron job. A notice Slack does not answer, or answers with an error, is tried again for about three days; one Slack refuses (a removed or revoked webhook) fails at once. Setup › Outbound Log lists every notice of the last 30 days, by name and without its text, with why it failed and a button to send a failed one again. A notice goes to the webhook saved when it is sent, so a webhook you change or remove applies to notices still waiting.

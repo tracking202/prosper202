@@ -142,6 +142,22 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note: destinationDeliveriesNote,
 		Words: []string{"delivery log", "failed conversions", "withheld conversions", "why a conversion did not reach the ad platform", "destinations",
 			"are sales reaching facebook", "conversions sent to meta and google"}},
+	// Setup › Outbound Log: every channel's deliveries.
+	{Name: "delivery_list", Command: []string{"delivery", "list"}, Title: "What was sent out, on every channel", Kind: mcpRead, NotHosted: true,
+		Words: []string{"delivery log", "outbound log", "failed webhooks", "postback to the traffic source not sent", "webhook deliveries", "slack notices", "export not sent"}},
+	{Name: "delivery_replay", Command: []string{"delivery", "replay"}, Title: "Send a failed delivery again", Kind: mcpCreate, NotHosted: true, NotStaged: true, OpenWorld: true,
+		Args:  []mcpArg{{Name: "channel", Description: "webhook, postback, destination, slack or export (from delivery_list).", Required: true, Pattern: deliveryChannelPattern, Form: "webhook, postback, destination, slack or export"}, idArg("delivery_id", "delivery_id (from delivery_list).", true)},
+		Words: []string{"replay webhook", "resend postback", "retry failed delivery"}},
+	// Account › API integrations: every connection.
+	{Name: "integration_list", Command: []string{"integration", "list"}, Title: "Every connection and how it is doing", Kind: mcpRead, NotHosted: true,
+		Note:  "status, detail, recent failures, secret stored or not. unread kinds could not be read.",
+		Words: []string{"integrations", "is everything connected", "which connection is failing", "integration status", "last event received"}},
+	{Name: "integration_get", Command: []string{"integration", "get"}, Title: "One connection and its newest events", Kind: mcpRead, NotHosted: true,
+		Args: []mcpArg{integrationKeyArg()}, Words: []string{"connection health", "integration log", "integrations"}},
+	{Name: "integration_test", Command: []string{"integration", "test"}, Title: "Test a connection", Kind: mcpCreate, NotHosted: true, NotStaged: true, OpenWorld: true,
+		Args:  []mcpArg{integrationKeyArg()},
+		Note:  "Records nothing. test in integration_get's answer says what it sends to a real address, if anything: tell the user first.",
+		Words: []string{"test integration", "test webhook", "send a test event", "integrations"}},
 	{Name: "destination_test", Command: []string{"destination", "test"}, Title: "Test a destination", Kind: mcpCreate, NotHosted: true, NotStaged: true, OpenWorld: true,
 		Args: []mcpArg{idArg("id", "Destination id (from destination_list).", true)},
 		// --real sends an event the platform saves and counts; the page asks before it, a tool call cannot.

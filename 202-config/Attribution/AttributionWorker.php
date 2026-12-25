@@ -289,9 +289,9 @@ final class AttributionWorker
 
         $upd = $this->conn->prepareWrite(
             'UPDATE 202_identity_merges SET requeued_at = ?, requeue_retired_at = NULL
-             WHERE merge_id = ? AND requeued_at IS NULL'
+             WHERE merge_id = ? AND user_id = ? AND requeued_at IS NULL'
         );
-        $this->conn->bind($upd, 'ii', [($this->clock)(), $mergeId]);
+        $this->conn->bind($upd, 'iii', [($this->clock)(), $mergeId, $userId]);
         $this->conn->executeUpdate($upd);
     }
 
@@ -325,9 +325,9 @@ final class AttributionWorker
             $stmt = $this->conn->prepareWrite(
                 'UPDATE 202_identity_merges SET requeue_failures = ?, requeue_retry_at = ?, requeue_error = ?,
                         requeue_retired_at = NULL
-                 WHERE merge_id = ? AND requeued_at IS NULL'
+                 WHERE merge_id = ? AND user_id = ? AND requeued_at IS NULL'
             );
-            $this->conn->bind($stmt, 'iisi', [$failures, ($this->clock)() + $wait, $message, $mergeId]);
+            $this->conn->bind($stmt, 'iisii', [$failures, ($this->clock)() + $wait, $message, $mergeId, (int) $merge['user_id']]);
             $this->conn->executeUpdate($stmt);
         } catch (Throwable $recordError) {
             error_log('p202 attribution: identity merge ' . $mergeId . '\'s failure could not be recorded, so it keeps its turn: '

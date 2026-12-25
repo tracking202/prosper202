@@ -263,7 +263,7 @@ final class PriceTestResultsIntegrationTest extends TestCase
         $t = (new SplitTestVersions(self::$db, self::USER))->landingPage(self::$ids['lp']);
         $scope = (new \ReflectionMethod($c, 'scope'))->invoke($c, $t, self::window());
         $currency = (new \Api\V3\Controllers\ReportsController(self::$db, self::USER))->accountCurrency();
-        $figures = (new \ReflectionMethod($c, 'figures'))->invoke($c, $t, $scope[4], null, $currency);
+        $figures = (new \ReflectionMethod($c, 'figures'))->invoke($c, $t, $scope[4], $scope[5], null, $currency);
         $squares = [];
         foreach ($t['versions'] as $v) {
             $squares[$v['name']] = $figures[$v['key']]['gross_squares'] ?? null;

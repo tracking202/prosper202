@@ -15,8 +15,8 @@ use Api\V3\Support\ReportFilter;
 use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Conversion\Ledger\Amount;
-use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\Report\Fatigue\FatigueInput;
 use Prosper202\Report\Fatigue\FatigueModel;
 use Prosper202\Report\Fatigue\Learning\FatigueLearner;
@@ -730,6 +730,7 @@ final class FatigueController
         $binds = [$this->userId];
         $types = 'i';
         ReportFilter::apply($params, static fn (): string => $timezone, $where, $binds, $types);
+        $shown = ShowRows::of(new Connection($this->db), $this->userId, ReportFilter::shows($params));
         $clickDay = LocalTime::secondsSql('de.click_time', $timezone) . ' DIV 86400';
         $out = [];
         foreach (array_chunk($keys, 500) as $chunk) {
@@ -741,8 +742,8 @@ final class FatigueController
             }, $chunk));
             $stmt = $this->prepare('SELECT CAST(de.variable_set_id AS UNSIGNED) AS set_no,'
                 . ' de.ppc_network_id AS network_id,'
-                . " $clickDay AS d, SUM(de.leads) AS sales, " . self::revenueColumns()
-                . ' FROM 202_dataengine de WHERE ' . implode(' AND ', $where)
+                . " $clickDay AS d, SUM(de.leads) AS sales, " . self::revenueColumns($shown)
+                . ' FROM ' . $shown->table() . ' de WHERE ' . implode(' AND ', $where)
                 . " AND (CAST(de.variable_set_id AS UNSIGNED), de.ppc_network_id) IN ($pairs)"
                 . ' GROUP BY set_no, network_id, d');
             $this->bind($stmt, 's' . $types, $currency, ...$binds);
@@ -782,11 +783,12 @@ final class FatigueController
         $binds = [$this->userId];
         $types = 'i';
         ReportFilter::apply($params, static fn (): string => $timezone, $where, $binds, $types);
+        $shown = ShowRows::of(new Connection($this->db), $this->userId, ReportFilter::shows($params));
         $whereClause = implode(' AND ', $where);
 
         $day = LocalTime::secondsSql('de.click_time', $timezone) . ' DIV 86400';
         $stmt = $this->prepare("SELECT ref.{$dim['id']} AS id, SUM(de.clicks) AS n, COUNT(DISTINCT $day) AS days"
-            . " FROM 202_dataengine de $join"
+            . " FROM {$shown->table()} de $join"
             . " WHERE $whereClause GROUP BY ref.{$dim['id']} HAVING SUM(de.clicks) > 0"
             . " ORDER BY n DESC, ref.{$dim['id']} ASC LIMIT " . (self::ADS_MAX + 1));
         $this->bind($stmt, $types, ...$binds);
@@ -817,7 +819,7 @@ final class FatigueController
             // Sales per click by hour, from the days whose sales are all in:
             // a newer day's late hours have had less time to sell.
             $stmt = $this->prepare("SELECT $hour AS h, SUM(de.clicks) AS n, SUM(de.leads) AS e"
-                . " FROM 202_dataengine de $join"
+                . " FROM {$shown->table()} de $join"
                 . " WHERE $whereClause AND $day <= ? GROUP BY h");
             $this->bind($stmt, $types . 'i', ...[...$binds, $settled]);
             $this->execute($stmt, 'Reading the ads\' hours failed');
@@ -838,9 +840,9 @@ final class FatigueController
         foreach (array_chunk($top, self::ADS_PER_READ) as $chunk) {
             $marks = implode(', ', array_fill(0, count($chunk), '?'));
             $stmt = $this->prepare("SELECT ref.{$dim['id']} AS id, ref.{$dim['name']} AS name, $day AS d,"
-                . " SUM(de.clicks) AS impr, SUM(de.leads) AS clicks, SUM($cost) AS spend, " . self::revenueColumns() . ','
+                . " SUM(de.clicks) AS impr, SUM(de.leads) AS clicks, SUM($cost) AS spend, " . self::revenueColumns($shown) . ','
                 . " $mix AS mix_weight"
-                . " FROM 202_dataengine de {$ledger?->join} $join"
+                . " FROM {$shown->table()} de {$ledger?->join} $join"
                 . " WHERE $whereClause AND ref.{$dim['id']} IN ($marks)"
                 . " GROUP BY ref.{$dim['id']}, ref.{$dim['name']}, d ORDER BY FIELD(ref.{$dim['id']}, $marks), d");
             $this->bind(
@@ -990,13 +992,9 @@ final class FatigueController
     }
 
     /** Revenue evidence for grouped click rows. Bind the spend currency first. */
-    private static function revenueColumns(): string
+    private static function revenueColumns(ShowRows $shown): string
     {
-        $counted = LedgerReportSql::countedPredicate('cl');
-
-        $clickLedger = "FROM 202_conversion_logs cl
-                         WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
-                           AND cl.click_payout <> 0 AND $counted";
+        $clickLedger = $shown->logsOf('cl') . ' AND cl.click_payout <> 0 AND ' . $shown->counted('cl');
 
         // A fully refunded sale still has revenue evidence when its retained
         // lead has zero net income. Zero with no counted money still permits
@@ -1008,7 +1006,7 @@ final class FatigueController
                      AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
                      AND MIN(COALESCE(cl.currency, '')) = ? THEN 0 ELSE 1 END
                  $clickLedger
-                 GROUP BY cl.click_id, cl.user_id), COALESCE(de.income, 0) <> 0)) AS unverified_revenue";
+                 GROUP BY cl.user_id), COALESCE(de.income, 0) <> 0)) AS unverified_revenue";
     }
 
     private static function amount(mixed $value, string $what): float

@@ -162,7 +162,7 @@ final class SlackNoticeTest extends TestCase
             ],
             'an answer repeating the path' => [
                 ['status' => 400, 'body' => 'bad hook https://hooks.slack.com' . self::SECRET],
-                'the webhook answered 400: bad hook https://hooks.slack.com/…',
+                "the webhook answered 400\n",
             ],
         ];
     }

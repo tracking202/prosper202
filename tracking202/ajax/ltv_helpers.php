@@ -14,6 +14,56 @@ function p202_ltv_money(mixed $v): string
     return number_format((float) $v, 2);
 }
 
+/**
+ * An amount with its currency's symbol, as text: "$1,234.50", "–" for one
+ * that is not known, the bare amount and a note for one that recorded no
+ * currency.
+ */
+function p202_ltv_amount(mixed $v, ?string $currency): string
+{
+    if ($v === null) {
+        return '–';
+    }
+    [$before, $after] = $currency === null || $currency === '' ? ['', ' (no currency recorded)']
+        : \Api\V3\Controllers\UsersController::CURRENCY_SYMBOLS[$currency] ?? [$currency . ' ', ''];
+
+    return $before . p202_ltv_money($v) . $after;
+}
+
+/**
+ * What $row's other_currencies hold of $sum, as lines under the amount they
+ * are not in, each ending in $suffix (plain text). TRUSTED HTML, '' for none.
+ *
+ * @param array<string, mixed> $row
+ */
+function p202_ltv_others(array $row, string $sum, string $suffix = ''): string
+{
+    $html = '';
+    foreach ($row['other_currencies'] ?? [] as $other) {
+        if ((float) ($other[$sum] ?? 0) !== 0.0) {
+            $amount = p202_ltv_money($other[$sum]);
+            $html .= '<div class="text-secondary text-nowrap">'
+                . p202_ltv_esc(($other['currency'] === null ? $amount . ' (no currency recorded)' : $other['currency'] . ' ' . $amount) . $suffix) . '</div>';
+        }
+    }
+
+    return $html;
+}
+
+/**
+ * A table cell of one of a row's sums, in the row's currency, with the other
+ * currencies under it. TRUSTED HTML.
+ *
+ * @param array<string, mixed> $row
+ */
+function p202_ltv_sum_cell(array $row, string $sum, string $class = 'num'): string
+{
+    $others = p202_ltv_others($row, $sum);
+
+    return '<td class="' . $class . '"' . ($others !== '' ? ' data-sort="' . (float) $row[$sum] . '"' : '') . '>'
+        . p202_ltv_esc(p202_ltv_amount($row[$sum] ?? 0, (string) $row['currency'])) . $others . '</td>';
+}
+
 function p202_ltv_esc(mixed $v): string
 {
     return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');

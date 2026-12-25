@@ -45,6 +45,8 @@ final class ClickIdOrderIsDecidedTest extends TestCase
 {
     private const TIE = 'Time is asked first; the id only settles two clicks of one second, whose order nothing records.';
     private const SET = 'The order the set is read or locked in; every click of it is taken, so none is chosen by it.';
+    private const REPEAT_VISIT_WALK = 'Walks every id with a filter reason up to the highest one at the upgrade, each'
+        . ' once; the outcome of a click recorded since, with an id above that or below, is worked out as it is recorded.';
     private const BEFORE_EDGE = 'An upgrade step of 1.9.80 or earlier: it runs once, before the install is on a'
         . ' version an edge click can reach, so every id it meets came from the install\'s own counter.';
 
@@ -73,7 +75,11 @@ final class ClickIdOrderIsDecidedTest extends TestCase
         '202-config/Fraud/IpqsScoring.php::clicks' => [2, self::TIE . ' A cursor on (time, id) over the clicks of seconds'
             . ' SETTLE_SECONDS old: the id orders one second\'s clicks, and reading resumes after the pair.'],
 
+        '202-config/Click/RepeatVisitOutcomes.php::realClickOf' => [2, self::TIE],
+
         // Every click of a set is taken.
+        '202-config/Click/RepeatVisitOutcomes.php::explain' => [1, self::SET],
+        '202-config/Click/RepeatVisitOutcomes.php::members' => [1, self::SET],
         '202-config/Click/AdClickIdIndex.php::lookupSql' => [1, 'The highest ids first, one more than the limit: past'
             . ' it the caller refuses the lookup whole, and up to it the set is all there is; the click is then'
             . ' chosen by time (ClickByAdClickId::decide()).'],
@@ -130,6 +136,10 @@ final class ClickIdOrderIsDecidedTest extends TestCase
             . ' latest visit.'],
         '202-config/Click/ReClickBackfill.php::moveCursor' => [1, 'Whether that walk is past the click it failed on.'],
         '202-config/Click/ReClickBackfill.php::progress' => [1, 'How far that walk is.'],
+        '202-config/Click/RepeatVisitBackfill.php::{main}' => [1, self::REPEAT_VISIT_WALK],
+        '202-config/Click/RepeatVisitBackfill.php::step' => [2, self::REPEAT_VISIT_WALK],
+        '202-config/Click/RepeatVisitBackfill.php::progress' => [1, 'How far that walk is.'],
+        '202-config/functions-upgrade.php::_upgrade_repeat_visit_backfill_mark' => [1, self::REPEAT_VISIT_WALK],
         '202-config/functions-upgrade.php::_upgrade_fill_click_ad_ids' => [2, self::BEFORE_EDGE],
         '202-config/functions-upgrade.php::_upgrade_measurement_tables' => [1, self::BEFORE_EDGE],
         '202-config/functions-upgrade.php::_upgrade_reclick_backfill_mark' => [1, self::BEFORE_EDGE],

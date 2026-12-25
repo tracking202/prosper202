@@ -75,6 +75,7 @@ final class PrivacyPolicyGuideTest extends TestCase
         '202_attribution_rollup_dirty_clicks' => null,
         '202_attribution_backfill' => null,
         '202_reclick_backfill' => null,
+        '202_repeat_visit_backfill' => null,
         '202_ipqs_progress' => null,
         '202_identity_merges' => 'links between visits',
         '202_app_installs' => 'App installs',

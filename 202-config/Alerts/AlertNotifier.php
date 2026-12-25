@@ -276,10 +276,10 @@ final class AlertNotifier
                 );
                 if ($have['active'] > 0) {
                     $result['taken'][] = self::WEBHOOK;
-                } elseif ($have['dead'] > 0) {
+                } elseif ($have['held'] > 0) {
                     $result['failed'][self::WEBHOOK] = 'every webhook that takes '
                         . ($alert->kind === AlertKind::Test ? 'the alerts' : $alert->kind->value)
-                        . ' is dead, so it is held and not sent; revive one (p202 ltv webhooks revive)';
+                        . ' is dead or switched off, so it is held and not sent; revive one (p202 ltv webhooks revive)';
                 } else {
                     $result['skipped'][self::WEBHOOK] = $alert->kind === AlertKind::Test
                         ? 'no webhook subscribes to the alerts'

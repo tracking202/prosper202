@@ -4,46 +4,54 @@ declare(strict_types=1);
 
 namespace Prosper202\Ltv;
 
+use Prosper202\Bridge\MaxxRefund;
 use Prosper202\Bridge\PaidConfirmation;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\Outbox;
+use Prosper202\Delivery\ReceiverTurns;
+use Prosper202\Delivery\RetryPolicy;
 use Prosper202\Identity\ConsentRefusal;
 
 /**
- * Sends the LTV webhook deliveries the LTV writes queue
- * (MysqlWebhookRepository::enqueue()). The only place LTV webhook HTTP
- * happens.
+ * Sends the webhook deliveries of the delivery queue (Delivery\Outbox) the
+ * writes they are about queued (MysqlWebhookRepository::enqueue()). The only
+ * place LTV webhook HTTP happens.
  *
  * Two entry points run it: the minutely tier of 202-cronjobs/index.php, which
  * every default scheduler runs (the installer's cron line, install.sh, both
  * Docker cron services, AutoCron), and 202-cronjobs/ltv_webhooks.php for a
  * deployment that runs workers on their own (docker-compose.coolify.yaml).
- * Both take one MySQL named lock, and each delivery is also claimed by
- * compare-and-set before it is sent (MysqlWebhookRepository::claimDelivery()),
- * so a run the lock does not see cannot send it again either.
+ * Both take one MySQL named lock, and each delivery is also leased before it
+ * is sent (Outbox::claim()), so a run the lock does not see cannot send it
+ * again either.
  *
- * A run is bounded by its deadline, asked before each delivery (at least one
- * is sent), so a run ends at most one delivery past it: the guard's lookup
- * and the request's timeout (WebhookSender::TIMEOUT, 15 s). A
- * webhook whose delivery failed after SLOW_FAILURE_SECONDS or more is not
- * sent to again in that run: its other deliveries stay due, untouched, for
- * the next one, so a receiver that times out spends one timeout per run and
- * not the budget every other webhook on the install shares. A failure that
- * comes back at once costs nothing to repeat, and each delivery is tried at
- * its own pace.
+ * A run is bounded by its deadline, asked before each delivery, and the
+ * webhooks take turns in it (ReceiverTurns): one that hangs, or fails at
+ * volume, is sent to after those that answer, once a run at least, so it
+ * delays no other. A run ends at most ReceiverTurns::EXTRA_SECONDS and one
+ * delivery past its deadline (WebhookSender::TIMEOUT, 15 s), and that only
+ * while it meets receivers that have just begun to hang. A webhook whose
+ * delivery failed slowly, that asked for a pause (Retry-After) or that failed
+ * FAILURES_PER_RUN times running is not sent to again in that run: its other
+ * deliveries stay due, untouched, for the next one.
  *
  * A delivery still waiting MAX_AGE_SECONDS after it was queued is not sent:
  * it is marked failed, its reason in its log (`expired: …`). An install
  * whose queue nothing sent for months (no default deployment ran a sender
  * before 1.9.79) sends the last week of it, oldest first, not a year of stale
- * events. Retries (MysqlWebhookRepository::recordAttempt()) are 2^attempts
- * minutes apart and stop at MAX_ATTEMPTS, which marks the webhook dead:
- * about an hour, far inside the limit. A dead webhook's deliveries are held,
- * not tried (MysqlWebhookRepository::holdDelivery()); reviving it within
+ * events. Retries are RetryPolicy's, about three days of them, inside that
+ * limit; the last failure marks the webhook dead, as does failing without a
+ * break for RetryPolicy::GIVE_UP_SECONDS, and a 410 switches it off. The
+ * deliveries of a webhook that is not active are held, not tried
+ * (MysqlWebhookRepository::holdDelivery()); reviving it within
  * MAX_AGE_SECONDS of a delivery's queueing sends that delivery (revive()).
  * A revival changes deliveries only between runs, under the same lock
  * (betweenRuns()).
+ *
+ * A run first takes what the queue of before 1.9.82 still holds
+ * (OldWebhookQueue).
  */
 final class WebhookDispatcher
 {
@@ -52,14 +60,14 @@ final class WebhookDispatcher
     /** How long index.php's minutely run sends. */
     public const RUN_SECONDS = 15;
 
-    /** Deliveries read per query. */
-    public const BATCH = 100;
+    /** A webhook that failed this many times running waits for the next run, however fast the failures come back. */
+    public const FAILURES_PER_RUN = 20;
 
-    /** A failed send that took this long defers its webhook's other deliveries to the next run. */
-    public const SLOW_FAILURE_SECONDS = 2;
+    /** A delivery that waits for something else is looked at again after this long. */
+    private const LOOK_AGAIN_SECONDS = 300;
 
     /** A delivery not sent this long after it was queued is expired instead. */
-    public const MAX_AGE_SECONDS = 7 * 86400;
+    public const MAX_AGE_SECONDS = RetryPolicy::MAX_AGE_SECONDS;
 
     /** Deliveries expired per statement. */
     public const EXPIRE_BATCH = 1000;
@@ -69,21 +77,26 @@ final class WebhookDispatcher
     private const SETTLEMENT_PENDING = 'Shopify refund settlement is awaiting a ledger write.';
     private const CONSENT_WITHHELD = 'consent withheld: the Maxx conversion was not sent';
 
-    /** @var callable(array<string, mixed>): array{0: bool, 1: ?int, 2: string} */
+    private readonly Outbox $outbox;
+    private readonly OldWebhookQueue $old;
+
+    /** @var callable(array<string, mixed>): array{0: bool, 1: ?int, 2: string, 3?: int} */
     private $send;
 
-    /** @var callable(): int */
-    private $clock;
+    /** @var \Closure(): (int|float) */
+    private readonly \Closure $clock;
 
     /**
-     * @param (callable(array<string, mixed>): array{0: bool, 1: ?int, 2: string})|null $send one
+     * @param (callable(array<string, mixed>): array{0: bool, 1: ?int, 2: string, 3?: int})|null $send one
      *        delivery's POST, post() by default
-     * @param (callable(): int)|null $clock the time the deadline is asked of
+     * @param (callable(): (int|float))|null $clock the time
      */
     public function __construct(private readonly Connection $conn, ?callable $send = null, ?callable $clock = null)
     {
+        $this->outbox = new Outbox($conn);
+        $this->old = new OldWebhookQueue($conn);
         $this->send = $send ?? self::post(...);
-        $this->clock = $clock ?? static fn (): int => time();
+        $this->clock = $clock === null ? static fn (): float => microtime(true) : $clock(...);
     }
 
     /**
@@ -93,8 +106,8 @@ final class WebhookDispatcher
      * RELEASE_LOCK that fails too (the connection died under the run) is
      * dropped, since the lock goes with the session.
      *
-     * @param (callable(array<string, mixed>): array{0: bool, 1: ?int, 2: string})|null $send
-     * @param (callable(): int)|null $clock
+     * @param (callable(array<string, mixed>): array{0: bool, 1: ?int, 2: string, 3?: int})|null $send
+     * @param (callable(): (int|float))|null $clock
      * @return array{delivered: int, failed: int, held: int, expired: int, deferred: int, taken: int, more: bool}|null
      */
     public static function runExclusive(
@@ -117,10 +130,9 @@ final class WebhookDispatcher
     /**
      * $work between runs: under the dispatcher's lock, so no run is between
      * a delivery's claim and its record while $work changes deliveries
-     * (MysqlWebhookRepository::revive()). A run's claim cannot be told from
-     * a retry's backoff on the row, so the lock is what says none is in
-     * flight. Waits up to $waitSeconds for a run to end; one that does not is
-     * an LtvConflictException, and $work never runs.
+     * (MysqlWebhookRepository::revive()). Waits up to $waitSeconds for a run
+     * to end; one that does not is an LtvConflictException, and $work never
+     * runs.
      *
      * @template T
      * @param callable(): T $work
@@ -173,8 +185,8 @@ final class WebhookDispatcher
     }
 
     /**
-     * Expire what is too old, then send what is due until $deadline (unix
-     * seconds) or the queue's end. A delivery's failure is recorded on its
+     * Send what is due until $deadline (unix seconds) or the queue's end,
+     * then expire what is too old, which no send reads. A delivery's failure is recorded on its
      * row and the run goes on; a database failure throws, and a delivery it
      * had claimed is due again once the claim lapses.
      *
@@ -187,115 +199,114 @@ final class WebhookDispatcher
             'delivered' => 0, 'failed' => 0, 'held' => 0, 'expired' => 0, 'deferred' => 0, 'taken' => 0,
             'more' => false,
         ];
-
-        do {
-            $now = time();
-            $expired = $repo->expireUnsent(
-                $now,
-                $now - self::MAX_AGE_SECONDS,
-                self::EXPIRED_REASON,
-                self::EXPIRE_BATCH
-            );
-            $report['expired'] += $expired;
-        } while ($expired === self::EXPIRE_BATCH && ($this->clock)() < $deadline);
-        if ($expired === self::EXPIRE_BATCH) {
-            // The deliveries left to expire are the oldest due, the first a send would take.
-            $report['more'] = true;
-
+        $asOf = $this->now();
+        if (!$this->outbox->isReady()) {
             return $report;
         }
-
-        $asOf = time();
-        $afterDueAt = 0;
-        $afterId = 0;
-        $claimed = 0;
-        /** @var array<int, true> $deferredHooks */
-        $deferredHooks = [];
+        // A third of the run at most: the new queue's own deliveries wait behind it.
+        $moveUntil = $asOf + max(0, $deadline - $asOf) / 3;
         do {
-            $batch = $repo->duePending($asOf, self::BATCH, $afterDueAt, $afterId);
-            foreach ($batch as $delivery) {
-                $deliveryId = (int) $delivery['delivery_id'];
-                $webhookId = (int) $delivery['webhook_id'];
-                if ($claimed > 0 && ($this->clock)() >= $deadline) {
-                    $report['more'] = true;
-                    break 2;
-                }
-                $afterDueAt = (int) $delivery['next_attempt_at'];
-                $afterId = $deliveryId;
-                if (isset($deferredHooks[$webhookId])) {
-                    $report['deferred']++;
-                    continue;
-                }
-                if (in_array($delivery['event_name'], ['conversion.recorded', PaidConfirmation::EVENT], true)) {
-                    try {
-                        $pairedWebhook = $repo->pairingWebhookOf((int) $delivery['user_id'], true);
-                        if ($pairedWebhook === false) {
-                            throw new \RuntimeException('The Maxx pairing could not be decoded');
-                        }
-                        $delivery['maxx_paired_conversion'] = $pairedWebhook === $webhookId;
-                    } catch (\Throwable $e) {
-                        $report['failed']++;
-                        error_log('ltv_webhooks: pairing could not be read before delivery ' . $deliveryId
-                            . ': ' . $e->getMessage());
-                        if (($this->clock)() >= $deadline) {
-                            $report['more'] = true;
-                            break 2;
-                        }
-                        continue;
+            $took = $this->old->takeDue($asOf);
+        } while ($took === OldWebhookQueue::ROWS && ($this->clock)() < $moveUntil);
+        $waiting = $repo->waitingSince($asOf);
+
+        $turns = new ReceiverTurns($this->conn, Outbox::WEBHOOK, $this->clock, $deadline);
+        /** @var array<int, int> $failures running, by webhook */
+        $failures = [];
+        $rows = $turns->rows($waiting, static fn (int $webhookId, array $after, int $limit): array =>
+            $repo->duePending($webhookId, $asOf, $after, $limit));
+        foreach ($rows as $delivery) {
+            $deliveryId = (int) $delivery['delivery_id'];
+            $webhookId = (int) $delivery['webhook_id'];
+            $userId = (int) $delivery['user_id'];
+            if (in_array($delivery['event_name'], ['conversion.recorded', PaidConfirmation::EVENT], true)) {
+                try {
+                    $pairedWebhook = $repo->pairingWebhookOf($userId, true);
+                    if ($pairedWebhook === false) {
+                        throw new \RuntimeException('The Maxx pairing could not be decoded');
                     }
-                }
-                if (!$repo->claimDelivery($deliveryId, time())) {
-                    $report['taken']++;
-                    continue;
-                }
-                $claimed++;
-
-                $webhookStatus = (string) $delivery['webhook_status'];
-                if ($webhookStatus === 'dead' && $repo->holdDelivery($deliveryId, time())) {
-                    // Kept for a revival (MysqlWebhookRepository::revive()), not tried.
-                    $report['held']++;
-                    continue;
-                }
-                if ($webhookStatus !== 'active' && $webhookStatus !== 'dead') {
-                    $repo->recordAttempt($deliveryId, $webhookId, false, null, 'endpoint not active');
+                    $delivery['maxx_paired_conversion'] = $pairedWebhook === $webhookId;
+                } catch (\Throwable $e) {
                     $report['failed']++;
+                    error_log('ltv_webhooks: pairing could not be read before delivery ' . $deliveryId
+                        . ': ' . $e->getMessage());
                     continue;
-                }
-
-                $started = ($this->clock)();
-                $outcome = $this->sendDelivery($delivery);
-                if ($outcome === self::SETTLEMENT_PENDING) {
-                    // The existing claim already schedules another check.
-                    // Waiting for a refund is not an attempt or a webhook failure.
-                    $report['deferred']++;
-                    continue;
-                }
-                if (is_string($outcome)) {
-                    $repo->suppressDelivery($deliveryId, (int) $delivery['user_id'], time(), $outcome);
-                    $report['failed']++;
-                    continue;
-                }
-                [$success, $statusCode, $responseBody] = $outcome;
-                $responseBody = DeliveryReason::redactSafely($responseBody, (string) ($delivery['webhook_secret'] ?? ''));
-                $repo->recordAttempt($deliveryId, $webhookId, $success, $statusCode, $responseBody);
-
-                if ($success) {
-                    $report['delivered']++;
-                    continue;
-                }
-                $report['failed']++;
-                error_log('ltv_webhooks: delivery ' . $deliveryId . ' to webhook ' . $webhookId
-                    . ' failed (status ' . ($statusCode ?? 0) . ')');
-                if (($this->clock)() - $started >= self::SLOW_FAILURE_SECONDS) {
-                    $deferredHooks[$webhookId] = true;
                 }
             }
-        } while (count($batch) === self::BATCH);
+            $lease = $this->outbox->claim($userId, $deliveryId, $this->now());
+            if ($lease === null) {
+                $report['taken']++;
+                continue;
+            }
+
+            if ((string) $delivery['webhook_status'] !== 'active'
+                && $repo->holdDelivery($userId, $deliveryId, $lease, $this->now())) {
+                // Kept for a revival (MysqlWebhookRepository::revive()), not tried.
+                $report['held']++;
+                continue;
+            }
+
+            $started = ($this->clock)();
+            $outcome = $this->sendDelivery($delivery);
+            if ($outcome === self::SETTLEMENT_PENDING) {
+                // Waiting for a refund is not an attempt or a webhook failure.
+                $this->outbox->later($userId, $deliveryId, $lease, $this->now() + self::LOOK_AGAIN_SECONDS);
+                $report['deferred']++;
+                continue;
+            }
+            if (is_string($outcome)) {
+                $this->outbox->stopped($userId, $deliveryId, $lease, $outcome, $this->now());
+                $report['failed']++;
+                continue;
+            }
+            [$success, $statusCode, $responseBody] = $outcome;
+            $retryAfter = $outcome[3] ?? null;
+            $slow = ($this->clock)() - $started >= ReceiverTurns::SLOW_SECONDS;
+            $responseBody = DeliveryReason::redactSafely($responseBody, (string) ($delivery['webhook_secret'] ?? ''));
+            $turns->tried($success);
+            $repo->recordAttempt($delivery, $lease, $success, $statusCode, $responseBody, $retryAfter, $turns->hasGivenUp(), $this->now());
+
+            if ($success) {
+                $report['delivered']++;
+                unset($failures[$webhookId]);
+                continue;
+            }
+            $report['failed']++;
+            error_log('ltv_webhooks: delivery ' . $deliveryId . ' to webhook ' . $webhookId
+                . ' failed (status ' . ($statusCode ?? 0) . ')');
+            $failures[$webhookId] = ($failures[$webhookId] ?? 0) + 1;
+            if ($slow || $retryAfter !== null || $statusCode === RetryPolicy::GONE || $failures[$webhookId] >= self::FAILURES_PER_RUN) {
+                $turns->rest();
+            }
+        }
+        $report['more'] = $turns->leftMore();
+        if ($turns->resting() !== []) {
+            $report['deferred'] += $repo->dueOf($turns->resting(), $asOf);
+        }
+
+        // What is not sent, once a run at least and then while it has time for it.
+        do {
+            $expired = $this->outbox->expire(Outbox::WEBHOOK, $asOf - self::MAX_AGE_SECONDS, self::EXPIRED_REASON,
+                self::EXPIRE_BATCH, $this->now());
+            $report['expired'] += $expired;
+        } while ($expired === self::EXPIRE_BATCH && ($this->clock)() < $deadline);
+        do {
+            $took = $this->old->takeStale($asOf);
+            $report['expired'] += $took;
+        } while ($took === OldWebhookQueue::ROWS && ($this->clock)() < $deadline);
+        do {
+            $took = $this->old->takeSettled($asOf);
+        } while ($took === OldWebhookQueue::ROWS && ($this->clock)() < $deadline);
 
         return $report;
     }
 
-    /** @return array{0:bool, 1:?int, 2:string}|string transport outcome or local deferral or suppression reason */
+    private function now(): int
+    {
+        return (int) ($this->clock)();
+    }
+
+    /** @return array{0:bool, 1:?int, 2:string, 3?: int}|string transport outcome or local deferral or suppression reason */
     private function sendDelivery(array $delivery): array|string
     {
         if (!in_array($delivery['event_name'], ['conversion.recorded', PaidConfirmation::EVENT], true)) {
@@ -305,13 +316,19 @@ final class WebhookDispatcher
         if (!array_key_exists('maxx_paired_conversion', $delivery) || !is_bool($delivery['maxx_paired_conversion'])) {
             throw new \RuntimeException('The conversion delivery has no known Maxx pairing classification');
         }
-        if (!$delivery['maxx_paired_conversion']) {
-            return $delivery['event_name'] === PaidConfirmation::EVENT
-                ? 'paid confirmation suppressed: this webhook is no longer paired with Maxx'
-                : $this->transport($delivery);
-        }
-        $envelope = json_decode((string) $delivery['payload'], true, 512, JSON_THROW_ON_ERROR);
+        $envelope = json_decode((string) $delivery['payload'], true);
         $payload = is_array($envelope) ? ($envelope['data']['payload'] ?? null) : null;
+        $refund = is_array($payload) ? MaxxRefund::rowsOf($payload) : null;
+        if (is_string($refund)) {
+            return $refund;
+        }
+        if (!$delivery['maxx_paired_conversion']) {
+            return match (true) {
+                $delivery['event_name'] === PaidConfirmation::EVENT => 'paid confirmation suppressed: this webhook is no longer paired with Maxx',
+                $refund !== null => 'refund suppressed: this webhook is no longer paired with Maxx',
+                default => $this->transport($delivery),
+            };
+        }
         if (!is_array($payload)) {
             throw new \RuntimeException('The Maxx conversion delivery has no bridge payload');
         }
@@ -326,12 +343,14 @@ final class WebhookDispatcher
         if (!is_int($clickId) || $clickId <= 0 || !is_int($convId) || $convId <= 0) {
             throw new \RuntimeException('The Maxx conversion delivery has no valid click_id and conv_id');
         }
+        $convId = $refund[0]['reversal'] ?? $convId; // a refund's conv_id may be an earlier row of it
+        $rechecked = $refund === null ? [$convId] : array_merge(array_column($refund, 'reversal'), array_column($refund, 'sale'));
         $delivery['payload'] = self::withoutFieldsMaxxNeverReads((string) $delivery['payload']);
 
         return (new MysqlConversionLedger($this->conn))->clickTransaction(
             $clickId,
             $userId,
-            function (?array $click) use ($delivery, $userId, $clickId, $convId, $payload): array|string {
+            function (?array $click) use ($delivery, $userId, $clickId, $convId, $payload, $refund, $rechecked): array|string {
                 if ($click === null) {
                     return 'Maxx conversion suppressed: its click is no longer available';
                 }
@@ -339,17 +358,26 @@ final class WebhookDispatcher
                 return ConsentRefusal::whileLocked(
                     $this->conn,
                     $clickId,
-                    function () use ($delivery, $userId, $clickId, $convId, $payload): array|string {
-                        if (
-                            ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)
-                            || ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $convId)
-                        ) {
+                    function () use ($delivery, $userId, $clickId, $convId, $payload, $refund, $rechecked): array|string {
+                        if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
                             return self::CONSENT_WITHHELD;
+                        }
+                        foreach ($rechecked as $row) {
+                            if (ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $row)) {
+                                return self::CONSENT_WITHHELD;
+                            }
+                        }
+                        if ($refund !== null) {
+                            $body = MaxxRefund::bodyLeft($this->conn, $userId, $refund, $delivery['payload']);
+                            if ($body === null) {
+                                return 'refund suppressed: it was deleted, so its sale credits the money again';
+                            }
+                            $delivery['payload'] = $body;
                         }
 
                         $confirmation = $delivery['event_name'] === PaidConfirmation::EVENT;
                         $paidOrder = ($payload['paid_order'] ?? false) === true;
-                        $now = ($this->clock)();
+                        $now = $this->now();
                         if ($confirmation && !PaidConfirmation::canSend($this->conn, $delivery, $convId, $clickId, $now)) {
                             return 'paid confirmation suppressed: its sale, age or pairing is no longer eligible';
                         }
@@ -417,7 +445,7 @@ final class WebhookDispatcher
      * records it on the delivery's own row.
      *
      * @param array<string, mixed> $delivery a duePending() row
-     * @return array{0: bool, 1: ?int, 2: string} 2xx, the HTTP status (null without one), the body or the error
+     * @return array{0: bool, 1: ?int, 2: string, 3?: int} 2xx, the HTTP status (null without one), the body or the error
      */
     public static function post(array $delivery): array
     {
@@ -450,13 +478,13 @@ final class WebhookDispatcher
     {
         $parts = [$report['delivered'] . ' delivered', $report['failed'] . ' failed or retrying'];
         if ($report['held'] > 0) {
-            $parts[] = $report['held'] . ' held for a dead webhook';
+            $parts[] = $report['held'] . ' held for a webhook that is not active';
         }
         if ($report['expired'] > 0) {
             $parts[] = $report['expired'] . ' expired unsent';
         }
         if ($report['deferred'] > 0) {
-            $parts[] = $report['deferred'] . ' left for the next run (their webhook was slow to fail)';
+            $parts[] = $report['deferred'] . ' left for the next run (their webhook is failing or asked for a pause)';
         }
         if ($report['taken'] > 0) {
             $parts[] = $report['taken'] . ' sent by another run';

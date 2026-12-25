@@ -100,6 +100,8 @@ refund is converted first and then taken off each goal's amount in turn.
   leads and cost are counted once. Payout, EPC, profit and ROI show a dash
   where a row earned in two currencies: nothing converts the amounts, so the
   profit is not known. A sale refunded in full does not count against that.
+  `p202 report losers` and `winners` leave such a row unjudged unless its
+  revenue in your account's currency covers its cost by itself.
 - **Downloads** have a `Currency` column, and a row that earned in another
   currency is followed by a line for it, with that currency and what was
   earned in it (clicks and cost are on the first line only). Report downloads
@@ -107,13 +109,23 @@ refund is converted first and then taken off each goal's amount in turn.
   `USD 12.50 (1 conversion)`; empty when there are none).
 - **The Overview chart** draws each other currency's income as a line of its
   own.
+- **Attribution** (Account › Attribution, its API and its exports) credits
+  revenue the same way: each currency on its own line with its own total, ROI
+  a dash where a row earned in two, and a conversion's journey in the
+  currency the conversion recorded.
+- **Customer LTV** (Analyze › Customer LTV, its API and its download) keeps a
+  customer's revenue, refunds and MRR in each currency on their own lines.
+  Average LTV, AOV, LTV:CAC and the projection show a dash where revenue is
+  in two.
 - **The API** answers `currency`, `stated_amount` and `stated_currency` on
   each conversion (`GET /conversions`, `GET /clicks/{id}/conversions`), and
-  every report answer lists `other_currencies` beside the account's
-  `currency`: empty when everything is in one currency. No total includes
-  what it lists ([Reports API](../api/11-reports.md)).
-- **`p202`** prints a note under a report that has revenue in another
-  currency, and `p202 report summary --profiles` adds several accounts' money
+  every answer under `/reports/` lists `other_currencies` beside the
+  account's `currency`: empty when everything is in one currency. The
+  attribution breakdown lists them on each row and in its `totals`, and
+  leaves the list out where there is none. No total includes what it lists
+  ([Reports API](../api/11-reports.md)).
+- **`p202`** prints a note under a report, or an attribution breakdown,
+  that has revenue in another currency, shows a row's own beside it, and `p202 report summary --profiles` adds several accounts' money
   within each currency.
 - **Offline conversion files** and **destinations** (GA4, Google Ads) send
   each conversion with the currency it recorded. A conversion with no

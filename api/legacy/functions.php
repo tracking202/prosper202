@@ -377,6 +377,7 @@ function reportQuery(
                 \Prosper202\Conversion\Ledger\RowCurrency::ofAccount($conn, $mysql['user_id']),
                 $mysql['date_from'],
                 $mysql['date_to'],
+                \Prosper202\DataEngine\ShowRows::plain(),
                 '2c',
                 '2c.click_payout*2c.click_lead',
                 '2c.click_lead'
