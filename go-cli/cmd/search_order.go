@@ -60,12 +60,12 @@ var orderForms = map[string][]orderForm{
 	"aff-network delete": {{deleteOrder, "category|campaign category|affiliate network|aff network", ""}},
 	"agent-guard kill": {
 		{pauseOrder + "|kill|block|shut down", agentThing, ""},
-		{"turn on|switch on|enable|activate|engage|hit|press|pull|flip on", "kill switch|killswitch|agent kill switch|ai agent kill switch", ""},
+		{"turn on|switch on|enable|activate|engage|hit|press|pull|flip on", "kill switch|killswitch|agent kill switch|ai agent kill switch|emergency stop|agent emergency stop", ""},
 	},
 	"agent-guard reset": {
 		{"resume|unpause|unfreeze|unblock|restart|reactivate|enable|turn on|switch on|turn back on|switch back on", agentThing, "again"},
 		{"let", "agent work|ai agent work|ai work|agent run|ai agent run|agent continue|ai agent continue", "again"},
-		{"lift|release|disable|deactivate|reset|clear|cancel|remove|turn off|switch off", "kill switch|killswitch", ""},
+		{"lift|release|disable|deactivate|reset|clear|cancel|remove|turn off|switch off", "kill switch|killswitch|emergency stop", ""},
 	},
 	"app delete":          {{deleteOrder + "|unregister", "app|mobile app|ios app|android app|app registration|registered app", ""}},
 	"app encoding delete": {{deleteOrder, "encoding|skan encoding|app encoding|encoding from app|encoding of app", ""}},

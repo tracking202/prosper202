@@ -749,7 +749,7 @@ func needsAnOrder(path string) bool {
 // putOrderedFirst moves first the command the request is a whole order for,
 // and reports whether there is one.
 func putOrderedFirst(ranked []tableScore, query string, commands map[string]*commandInfo) bool {
-	for i := range ranked[:min(actionDepth, len(ranked))] {
+	for i := range ranked {
 		if c := commands[ranked[i].command]; needsAnOrder(c.Path) && ordersIt(query, c) {
 			moveFirst(ranked, i)
 			return true

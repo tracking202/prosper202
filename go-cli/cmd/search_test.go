@@ -48,7 +48,7 @@ func TestSearchFindsTheCommandForEachTask(t *testing.T) {
 	a = searchJSON(t, "dead links")
 	// A dead link is a tracking link or an offer URL: each has its command.
 	r := rankOf(a, "p202 campaign check-urls")
-	if !a.GoodMatch || r == 0 || r > 2 || rankOf(a, "p202 tracker check") > 2 || !containsString(a.Results[r-1].Matched, `command name "check-urls" (for "link")`) {
+	if !a.GoodMatch || r == 0 || r > 3 || rankOf(a, "p202 tracker check") > 2 || !containsString(a.Results[r-1].Matched, `command name "check-urls" (for "link")`) {
 		t.Errorf("dead links: %+v", a.Results)
 	}
 

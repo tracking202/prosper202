@@ -392,8 +392,9 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		}
 	}
 	// "No command does this" is a refusal, so it answers only a query that
-	// names the page or phrase in full and has no confident answer.
-	if t := namedNotInCLI(tree, terms); t != nil && !answer.GoodMatch {
+	// names the page or phrase in full, and has no confident answer or says
+	// nothing else.
+	if t, alone := namedNotInCLI(tree, terms); t != nil && (!answer.GoodMatch || alone && !answer.named) {
 		answer.notInCLI = t
 		answer.GoodMatch = false
 		return answer
@@ -617,8 +618,9 @@ func sharedName(tree commandTree, group string, terms []string) bool {
 
 // namedNotInCLI is the page or task no command does that the query names,
 // nil when it names none. A name of one word is named only by that word
-// alone: "help me find losing keywords" is not about the Help page.
-func namedNotInCLI(tree commandTree, terms []string) *taskInfo {
+// alone: "help me find losing keywords" is not about the Help page. Alone is
+// that the query says nothing else.
+func namedNotInCLI(tree commandTree, terms []string) (task *taskInfo, alone bool) {
 	set := termSetOf(terms)
 	delete(set, "page")
 	for i := range tree.NotInCLI {
@@ -626,11 +628,11 @@ func namedNotInCLI(tree commandTree, terms []string) *taskInfo {
 		taskFieldsOf(text, tree.NotInCLI[i:i+1])
 		for _, g := range text.groups {
 			if coveredBy(g.tokens, set) && (len(g.tokens) > 1 || len(set) == 1) {
-				return &tree.NotInCLI[i]
+				return &tree.NotInCLI[i], len(termSetOf(g.tokens)) == len(set)
 			}
 		}
 	}
-	return nil
+	return nil, false
 }
 
 // likelihoodShare is the first result's share of the likelihood, by the
