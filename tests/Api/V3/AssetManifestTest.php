@@ -105,8 +105,11 @@ final class AssetManifestTest extends TestCase
             'as the shell emits it on the tracking pages'
         );
 
-        $path = p202_shell_asset_tag(['path' => '202-js/chart.theme.js', 'query' => 'v=a%26b'], $base, true);
-        self::assertSame('<script src="https://example.test/p202/202-js/chart.theme.js?v=a%26b" defer></script>', $path);
+        $path = p202_shell_asset_tag(['path' => '202-js/chart.theme.js'], $base, true);
+        self::assertMatchesRegularExpression(
+            '~^<script src="https://example\.test/p202/202-js/chart\.theme\.js\?v=[0-9a-f]{12}" defer></script>$~',
+            $path
+        );
     }
 
     public function testUnknownAndUntaggableAssetsAreErrors(): void

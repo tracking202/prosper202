@@ -273,6 +273,14 @@ List.js went with their files in U8; an asset nobody loads is deleted, and
 ShellIsolationTest fails on one. A file whose bytes are not an upstream release
 build says so in a `patched` note.
 
+The app's own scripts and stylesheets are named by their bytes:
+`p202_own_asset_url('202-js/<name>.js', $base)`, which the shell uses for its
+list, adds `?v=` and a hash of the file. A changed file is a new URL, so an
+upgraded page never runs the script a browser kept, and the Docker image and
+the README's server examples let the browser keep these URLs for 30 days
+(`tests/Api/V3/OwnAssetUrlsTest.php` holds the pages and the two configurations
+to one form).
+
 `tests/Api/V3/AssetManifestTest.php` checks each file against the list, so a
 re-minified or swapped file, or a version that drifted from its filename, fails
 the build. `tests/Api/V3/ShellIsolationTest.php` closes the other half: the shell

@@ -69,6 +69,20 @@ function p202_asset_url(string $id, string $base): string
 }
 
 /**
+ * The URL of one of this app's own scripts or stylesheets, named by its
+ * bytes: a changed file is a new URL, so a browser never runs an old one and
+ * may keep each for good. The Dockerfile and the README's server examples
+ * match this `v` for the Cache-Control they send (OwnAssetUrlsTest).
+ */
+function p202_own_asset_url(string $path, string $base): string
+{
+    $path = ltrim($path, '/');
+    $url = rtrim($base, '/') . '/' . $path;
+    $hash = hash_file('xxh128', dirname(__DIR__) . '/' . $path);
+    return $hash === false ? $url : $url . '?v=' . substr($hash, 0, 12);
+}
+
+/**
  * The <link> or <script> tag for an asset, decided by its extension.
  *
  * $defer marks a script `defer`; it is refused for a stylesheet, where it
@@ -164,11 +178,7 @@ function p202_shell_asset_tag(array $item, string $base, bool $defer = false): s
         return p202_asset_tag($item['asset'], $base, $defer);
     }
     $path = ltrim($item['path'], '/');
-    $url = rtrim($base, '/') . '/' . $path;
-    if (isset($item['query']) && $item['query'] !== '') {
-        $url .= '?' . $item['query'];
-    }
-    $url = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+    $url = htmlspecialchars(p202_own_asset_url($path, $base), ENT_QUOTES, 'UTF-8');
     $extension = strtolower(pathinfo(parse_url($path, PHP_URL_PATH) ?: $path, PATHINFO_EXTENSION));
     // First-party .php files under 202-js/ emit JavaScript.
     if ($extension === 'css') {
