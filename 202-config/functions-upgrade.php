@@ -1719,6 +1719,30 @@ if (!function_exists('_upgrade_privacy_switches')) {
     }
 }
 
+if (!function_exists('_upgrade_end_readable_sign_in_keys')) {
+    /**
+     * End the remembered browsers and password reset links whose key is
+     * stored as it is: from 1.9.84 the rows hold a hash (RememberMeKeys,
+     * PasswordResetLink). Hashing them in place would keep a key in an older
+     * copy of the database working. A hashed reset key looks like a readable
+     * one, so a rerun ends those too. Answers false when either write failed.
+     */
+    function _upgrade_end_readable_sign_in_keys(): bool
+    {
+        $ended = true;
+        if (_upgrade_query('DELETE FROM 202_auth_keys WHERE CHAR_LENGTH(auth_key) < 64') === false) {
+            _upgrade_note('could not end the remembered browsers whose keys are stored readable; the next run retries.');
+            $ended = false;
+        }
+        if (_upgrade_query('UPDATE 202_users SET user_pass_key = NULL, user_pass_time = 0 WHERE user_pass_key IS NOT NULL') === false) {
+            _upgrade_note('could not end the password reset links whose keys are stored readable; the next run retries.');
+            $ended = false;
+        }
+
+        return $ended;
+    }
+}
+
 if (!function_exists('_upgrade_1956_baseline')) {
     /**
      * The schema the free 1.9.55 -> 1.9.56 step brings: user_data_feedback and
@@ -6524,10 +6548,11 @@ class UPGRADE
         if ($prosper202_version == '1.9.83') {
             // Reconcile all 1.9.84 tables before advancing the stored version.
             // Everything here is safe to repeat, as in the 1.9.81 step.
+            $readable_ok = _upgrade_end_readable_sign_in_keys();
             $step_ok = _upgrade_measurement_tables([
                 // Two-factor sign-in (Prosper202\User\TwoFactor): off for every user until they set it up.
                 ...\Prosper202\Database\Tables\TwoFactorTables::getDefinitions(),
-            ]);
+            ]) && $readable_ok;
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.84'") !== false) {
                     $prosper202_version = '1.9.84';

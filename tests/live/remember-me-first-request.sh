@@ -77,7 +77,7 @@ only_cookie() { # JAR COOKIE
 USER_ID=$(Q "SELECT user_id FROM 202_users WHERE user_name = '$P202_USER' AND user_deleted = 0")
 KEYS_BEFORE=$(Q "SELECT COUNT(*) FROM 202_auth_keys WHERE user_id = '$USER_ID'")
 cleanup() {
-  [ -n "$REMEMBERED" ] && Q "DELETE FROM 202_auth_keys WHERE user_id = '$USER_ID' AND auth_key = '$(printf '%s' "$REMEMBERED" | cut -d- -f2)'" 2>/dev/null
+  [ -n "$REMEMBERED" ] && Q "DELETE FROM 202_auth_keys WHERE user_id = '$USER_ID' AND auth_key = SHA2('p202-remember-me-v1|$(printf '%s' "$REMEMBERED" | cut -d- -f2)', 256)" 2>/dev/null
   rm -rf "$OUT"
 }
 trap cleanup EXIT

@@ -111,8 +111,11 @@ module.exports = {
         await ui.fill({ '#user_email': state.email });
         await app.submit('#lost-pass-form button[type="submit"]');
         expect.eq(await ui.text('.p202-standalone__title'), 'Check your email', 'the request says to check the email');
-        const key = db.value('SELECT IFNULL(user_pass_key, \'\') FROM 202_users WHERE user_id=' + state.owner);
-        expect.eq(key.length, 64, 'and a reset key is stored');
+        const hash = db.value('SELECT IFNULL(user_pass_key, \'\') FROM 202_users WHERE user_id=' + state.owner);
+        expect.eq(hash.length, 64, 'and a reset key\'s hash is stored');
+        // Only the email holds the key, so a known one takes its place (PasswordResetLink::stored()).
+        const key = 'ab'.repeat(32);
+        db.write("UPDATE 202_users SET user_pass_key=SHA2('p202-password-reset-v1|" + key + "', 256) WHERE user_id=" + state.owner);
 
         await app.goto('/202-pass-reset.php?key=' + key);
         expect.eq(await ui.value('#user_name'), config.user, 'the link names the account it resets');

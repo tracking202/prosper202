@@ -31,8 +31,8 @@ final class PasswordChange
 
     /**
      * Store $hash as the user's password, delete every remember-me key of
-     * theirs and end every session they have open. With $resetKey, the write
-     * also consumes that reset key, and only while the key is still the
+     * theirs and end every session they have open. With $resetKey, the key the
+     * link carries, the write also consumes it, and only while it is still the
      * user's and unexpired at $now: two submits of one link both pass the
      * page's read, and the row lock lets the second write see the first one's
      * commit, so it finds the key gone and changes nothing (ResetKeyNotUsable).
@@ -49,7 +49,7 @@ final class PasswordChange
         Connection $conn,
         int $userId,
         string $hash,
-        ?string $resetKey = null,
+        #[\SensitiveParameter] ?string $resetKey = null,
         ?int $now = null
     ): int {
         if ($resetKey === '') {
@@ -68,7 +68,7 @@ final class PasswordChange
                 $stmt = $conn->prepareWrite('UPDATE 202_users FORCE INDEX (PRIMARY)'
                     . ' SET user_pass = ?, user_pass_key = NULL, user_pass_time = 0'
                     . ' WHERE user_id = ? AND user_pass_key = ? AND user_pass_time >= ?');
-                $conn->bind($stmt, 'sisi', [$hash, $userId, $resetKey, ($now ?? time()) - self::RESET_KEY_SECONDS]);
+                $conn->bind($stmt, 'sisi', [$hash, $userId, PasswordResetLink::stored($resetKey), ($now ?? time()) - self::RESET_KEY_SECONDS]);
             }
             if ($conn->executeUpdate($stmt) !== 1) {
                 if ($resetKey !== null) {

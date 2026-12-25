@@ -9,7 +9,7 @@ $success = false;
 
 //take password retireveal and see if it is legitimate
 $submitted_key = (string)($_GET['key'] ?? '');
-$mysql['user_pass_key'] = $db->real_escape_string($submitted_key);
+$mysql['user_pass_key'] = \Prosper202\User\PasswordResetLink::stored($submitted_key);
 
 // Never look up on a blank key. Reset keys are cleared to NULL after use, but
 // guarding here keeps an empty "?key=" from ever matching a row by accident.
@@ -79,7 +79,7 @@ if (!$error and ($_SERVER['REQUEST_METHOD'] == "POST")) {
                 new \Prosper202\Database\Connection($db),
                 (int) $user_row['user_id'],
                 $user_pass,
-                (string) $user_row['user_pass_key'],
+                $submitted_key,
                 $date_today
             );
             $success = true;

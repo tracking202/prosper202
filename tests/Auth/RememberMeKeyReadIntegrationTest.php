@@ -235,7 +235,7 @@ final class RememberMeKeyReadIntegrationTest extends TestCase
             self::assertNotFalse($db->query(sprintf(
                 "INSERT INTO 202_auth_keys SET user_id = %d, auth_key = '%s', expires = UNIX_TIMESTAMP() + %d",
                 self::USER,
-                self::AUTH_KEY,
+                \Prosper202\User\RememberMeKeys::stored(self::AUTH_KEY),
                 $expiresIn
             )), $db->error);
         }

@@ -23,6 +23,8 @@ trait ServedInstall
     private static string $agent = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 served-install-test';
     private static string $password = 'Correct-Horse-9';
     private static string $licence = 'served-install-licence';
+    /** Set before serve(): the pages' mail is kept in $dir/mail, where it is otherwise refused (offline.ini). */
+    private static bool $keepsMail = false;
 
     private static function serve(): bool
     {
@@ -70,8 +72,9 @@ trait ServedInstall
         if (file_put_contents($router, $script) === false) {
             throw new \RuntimeException('could not write ' . $router);
         }
+        $mail = self::$keepsMail ? ['-d', 'sendmail_path=cat >> ' . escapeshellarg(self::$dir . '/mail')] : [];
         self::$server = proc_open(
-            [PHP_BINARY, '-d', 'auto_prepend_file=' . $offline, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$dir . '/server.log',
+            [PHP_BINARY, ...$mail, '-d', 'auto_prepend_file=' . $offline, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$dir . '/server.log',
                 '-d', 'memory_limit=128M', '-d', 'session.save_path=' . self::$dir . '/sessions', '-S', "127.0.0.1:$port", '-t', $root, $router],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,

@@ -220,7 +220,7 @@ final class SessionGenerationIntegrationTest extends TestCase
         $one = self::browser();
         $two = self::browser();
         $key = str_repeat('ef', 32);
-        self::q('UPDATE 202_users SET user_pass_key = ' . self::str($key) . ', user_pass_time = ' . time()
+        self::q('UPDATE 202_users SET user_pass_key = ' . self::str(\Prosper202\User\PasswordResetLink::stored($key)) . ', user_pass_time = ' . time()
             . ' WHERE user_id = ' . self::USER);
 
         $reset = self::request('202-pass-reset.php', [

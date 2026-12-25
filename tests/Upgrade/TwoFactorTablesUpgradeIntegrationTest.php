@@ -6,10 +6,12 @@ namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Tables\TwoFactorTables;
+use Prosper202\User\RememberMeKeys;
 
 /**
  * The 1.9.83 -> 1.9.84 rung makes the two-factor sign-in's tables as the
- * installer does, and a rerun keeps what they hold.
+ * installer does, and a rerun keeps what they hold. It ends the remembered
+ * browsers and reset links whose keys the database holds readable.
  *
  * @group integration
  */
@@ -38,6 +40,8 @@ final class TwoFactorTablesUpgradeIntegrationTest extends TestCase
             self::row('202_version', ['version' => $version]);
         }
         self::q('DELETE FROM 202_user_two_factor');
+        self::q('DELETE FROM 202_auth_keys WHERE user_id = 990981');
+        self::q('DELETE FROM 202_users WHERE user_id = 990981');
         self::$db->close();
         self::$db = null;
     }
@@ -62,6 +66,50 @@ final class TwoFactorTablesUpgradeIntegrationTest extends TestCase
             }
         }
         self::assertSame('1', (string) self::$db->query('SELECT COUNT(*) FROM 202_user_two_factor')->fetch_row()[0]);
+    }
+
+    public function testTheRungEndsTheReadableKeysAndKeepsTheHashedOnes(): void
+    {
+        self::requireScratch();
+        self::q('DELETE FROM 202_users WHERE user_id = 990981');
+        self::q("INSERT INTO 202_users SET user_id = 990981, user_name = 'up990981', user_email = '', user_dash_email = '',"
+            . " user_pass = 'x', user_timezone = 'UTC', user_time_register = 0, install_hash = '', user_hash = '',"
+            . " secret_key = REPEAT('k', 48), p202_customer_api_key = '',"
+            . " user_pass_key = REPEAT('a', 64), user_pass_time = " . time());
+        $hashed = RememberMeKeys::stored('made by the new code before the upgrade was run');
+        foreach ([str_repeat('r', 48), $hashed] as $key) {
+            self::row('202_auth_keys', ['user_id' => 990981, 'auth_key' => $key, 'expires' => time() + 86400]);
+        }
+        self::q('DELETE FROM 202_version');
+        self::row('202_version', ['version' => '1.9.83']);
+
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertStringNotContainsString('Prosper202 upgrade', $err);
+        $keys = self::$db->query('SELECT auth_key FROM 202_auth_keys WHERE user_id = 990981')->fetch_all(MYSQLI_NUM);
+        self::assertSame([[$hashed]], $keys);
+        $user = self::$db->query('SELECT user_pass_key, user_pass_time, user_pass FROM 202_users WHERE user_id = 990981');
+        self::assertSame([null, '0', 'x'], array_map(static fn ($v) => $v === null ? null : (string) $v, $user->fetch_row()));
+    }
+
+    public function testKeysThatCouldNotBeEndedHoldTheVersionBack(): void
+    {
+        self::requireScratch();
+        self::q('DELETE FROM 202_version');
+        self::row('202_version', ['version' => '1.9.83']);
+        self::q("CREATE TRIGGER p202_keep_keys BEFORE DELETE ON 202_auth_keys FOR EACH ROW SIGNAL SQLSTATE '45000'");
+        self::row('202_auth_keys', ['user_id' => 990981, 'auth_key' => str_repeat('r', 48), 'expires' => time() + 86400]);
+        try {
+            [, $err] = self::upgrade();
+        } finally {
+            self::q('DROP TRIGGER p202_keep_keys');
+        }
+        self::assertStringContainsString('could not end the remembered browsers', $err);
+        self::assertSame('1.9.83', self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertNotSame('1.9.83', self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
     }
 
     /** @return array<string, string> */

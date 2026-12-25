@@ -35,6 +35,12 @@ final class PasswordResetLink
     {
     }
 
+    /** What 202_users.user_pass_key holds for the key a link carries: a copy of the database opens no link. */
+    public static function stored(#[\SensitiveParameter] string $key): string
+    {
+        return hash('sha256', 'p202-password-reset-v1|' . $key);
+    }
+
     /**
      * `scheme://host[:port]/<install path>/`, or null when no address is stored.
      *

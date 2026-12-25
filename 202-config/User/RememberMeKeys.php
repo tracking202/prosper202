@@ -9,7 +9,10 @@ use Prosper202\Database\Exceptions\QueryException;
 
 /**
  * The stored keys of "Keep me signed in" (202_auth_keys): one row per
- * remembered browser, which its remember_me cookie names and signs.
+ * remembered browser, which its remember_me cookie names and signs. The
+ * cookie alone holds the key: the row holds a hash of it (stored()), so a
+ * copy of the database signs nobody in. A key is 48 random characters, too
+ * many to search for by a fast hash.
  *
  * A key outlives everything that ends a sign-in unless it is deleted: the
  * sign-out cleared the cookie and kept the row, so a copy of the cookie went
@@ -33,6 +36,12 @@ final class RememberMeKeys
     {
     }
 
+    /** What 202_auth_keys.auth_key holds for the key a cookie names. */
+    public static function stored(#[\SensitiveParameter] string $authKey): string
+    {
+        return hash('sha256', 'p202-remember-me-v1|' . $authKey);
+    }
+
     /**
      * Delete every key of the user, on $conn (inside the caller's
      * transaction when it has one); the number deleted.
@@ -50,13 +59,13 @@ final class RememberMeKeys
      *
      * @throws QueryException
      */
-    public static function revokeOne(Connection $conn, int $userId, string $authKey): int
+    public static function revokeOne(Connection $conn, int $userId, #[\SensitiveParameter] string $authKey): int
     {
         return self::run(
             $conn,
             self::REVOKE_ONE,
             'is',
-            [$userId, $authKey],
+            [$userId, self::stored($authKey)],
             'Revoking a remember-me key of user ' . $userId
         );
     }

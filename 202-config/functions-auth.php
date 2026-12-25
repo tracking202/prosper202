@@ -1053,7 +1053,7 @@ class AUTH
         $db = $database->getConnection();
         $mysql = [
             'user_id' => $db->real_escape_string($user_id),
-            'auth_key' => $db->real_escape_string($auth_key)
+            'auth_key' => \Prosper202\User\RememberMeKeys::stored($auth_key)
         ];
         $sql = '
 			SELECT
@@ -1210,7 +1210,7 @@ class AUTH
         self::delete_old_auth_hash();
         $mysql = [
             'user_id' => $db->real_escape_string((string)$_SESSION['user_own_id']),
-            'auth_key' => $db->real_escape_string($auth_key)
+            'auth_key' => \Prosper202\User\RememberMeKeys::stored($auth_key)
         ];
         // Only while the user is at the generation this session began at: a
         // change that ended the session's sign-in (a new password, two-factor

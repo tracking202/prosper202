@@ -6,6 +6,7 @@ namespace Tests\Auth;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\DataSeeder;
+use Prosper202\User\RememberMeKeys;
 use Tests\Support\ScratchDir;
 
 /**
@@ -104,7 +105,7 @@ final class SessionEndsWithUserIntegrationTest extends TestCase
             self::row('202_users_pref', ['user_id' => $user]);
             self::row('202_user_role', ['user_id' => $user, 'role_id' => 2]);
             // A remember-me key on each, so a refusal can be seen to revoke the right one.
-            self::row('202_auth_keys', ['user_id' => $user, 'auth_key' => self::key($user), 'expires' => time() + 86400]);
+            self::row('202_auth_keys', ['user_id' => $user, 'auth_key' => RememberMeKeys::stored(self::key($user)), 'expires' => time() + 86400]);
         }
         // The key's licence was confirmed an hour ago, so the licence check,
         // which gets no answer here (cookieOnly()), is within its grace period.

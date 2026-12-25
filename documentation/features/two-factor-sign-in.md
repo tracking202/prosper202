@@ -86,3 +86,10 @@ answers it as `two_factor` (1 or 0). The API and the CLI cannot change it.
   store and recovery codes are stored hashed. If the sealing key is lost, codes
   from the app cannot be checked and the page says so; recovery codes still
   work.
+- The sealing key is in the same database unless you set
+  [`P202_SECRETS_KEY_FILE`](integration-secrets.md#the-secrets-key), so until
+  then somebody with a full copy of the database and a user's password can
+  work out their codes. Set it if copies leave the server.
+- "Keep me signed in" skips the code on that browser for 14 days. The database
+  holds only a hash of the browser's key, and of a password reset link's, so a
+  copy of it stands in for neither.

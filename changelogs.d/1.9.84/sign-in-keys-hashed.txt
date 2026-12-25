@@ -1,0 +1,2 @@
+-- Fixed: The keys of "Keep me signed in" and of password reset links are stored hashed, so a copy of the database signs nobody in with them. The upgrade ends the ones stored before: remembered browsers sign in once more, and a reset link not yet used has to be asked for again.
+app: Fixed: A copy of the database can no longer be used to sign in as a remembered browser. Remembered browsers sign in once more after the upgrade.

@@ -137,8 +137,11 @@ has "$OUT/lp-other.html" 'Check your email' "a username and email that do not ma
 eq "$(Q "SELECT IFNULL(user_pass_key, '') FROM 202_users WHERE user_id=$USER_ID")" "" "and issue no key"
 submit "$RJAR" "$OUT/lp.html" user_email "202-lost-pass.php" "$OUT/lp-ok.html" "user_name=$P202_USER" "user_email=$EMAIL"
 has "$OUT/lp-ok.html" 'Check your email' "a matching request says to check the email"
-KEY=$(Q "SELECT IFNULL(user_pass_key, '') FROM 202_users WHERE user_id=$USER_ID")
-[ ${#KEY} -eq 64 ] && ok "and stores a 64-character reset key (the page used to die before it could)" || bad "a reset key was stored (got '${KEY}')"
+HASH=$(Q "SELECT IFNULL(user_pass_key, '') FROM 202_users WHERE user_id=$USER_ID")
+[ ${#HASH} -eq 64 ] && ok "and stores a reset key's hash (the page used to die before it could)" || bad "a reset key was stored (got '${HASH}')"
+# Only the email holds the key, so a known one takes its place (PasswordResetLink::stored()).
+KEY=$(printf 'live-reset-%s' "$USER_ID" | sha256sum | cut -d' ' -f1)
+Q "UPDATE 202_users SET user_pass_key = SHA2('p202-password-reset-v1|$KEY', 256) WHERE user_id=$USER_ID"
 get "$RJAR" "202-pass-reset.php?key=$KEY" "$OUT/pr.html"
 standalone "$OUT/pr.html" "202-pass-reset.php with the key"
 submit "$RJAR" "$OUT/pr.html" user_pass "202-pass-reset.php?key=$KEY" "$OUT/pr-notoken.html" user_pass=u7-new-password-1 verify_user_pass=u7-new-password-1 token=

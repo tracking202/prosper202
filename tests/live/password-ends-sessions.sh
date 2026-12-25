@@ -153,8 +153,13 @@ eq "$(state "$OUT/four.jar")" "in" "and another"
 get "$OUT/reset.jar" 202-lost-pass.php "$OUT/lost.html" > /dev/null
 code=$(submit "$OUT/reset.jar" "$OUT/lost.html" user_email 202-lost-pass.php "$OUT/asked.html" \
   "user_name=$NAME" "user_email=$NAME@example.com")
-KEY=$(Q "SELECT user_pass_key FROM 202_users WHERE user_id = '$USER_ID'")
-eq "$(printf '%s' "$KEY" | grep -cE '^[0-9a-f]{64}$')" "1" "a reset key is stored (read from the database)"
+HASH=$(Q "SELECT user_pass_key FROM 202_users WHERE user_id = '$USER_ID'")
+eq "$(printf '%s' "$HASH" | grep -cE '^[0-9a-f]{64}$')" "1" "a reset key's hash is stored"
+get "$OUT/reset.jar" "202-pass-reset.php?key=$HASH" "$OUT/hash.html" > /dev/null
+grep -q 'No key was found like that' "$OUT/hash.html" && ok "which is no key itself" || bad "the stored hash opens the reset page"
+# Only the email holds the key, so a known one takes its place (PasswordResetLink::stored()).
+KEY=$(printf 'live-reset-%s' "$NAME" | sha256sum | cut -d' ' -f1)
+Q "UPDATE 202_users SET user_pass_key = SHA2('p202-password-reset-v1|$KEY', 256) WHERE user_id = '$USER_ID'"
 get "$OUT/reset.jar" "202-pass-reset.php?key=$KEY" "$OUT/reset.html" > /dev/null
 submit "$OUT/reset.jar" "$OUT/reset.html" verify_user_pass "202-pass-reset.php?key=$KEY" "$OUT/reset-done.html" \
   "user_pass=$NEW2" "verify_user_pass=$NEW2" > /dev/null

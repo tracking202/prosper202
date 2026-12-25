@@ -40,7 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$error) {
 
 		//generate random key (CSPRNG; expiry tracked separately via user_pass_time)
 		$user_pass_key = bin2hex(random_bytes(32));
-		$mysql['user_pass_key'] = $db->real_escape_string($user_pass_key);
+		$mysql['user_pass_key'] = \Prosper202\User\PasswordResetLink::stored($user_pass_key);
 
 		//set the user pass time
 		$mysql['user_pass_time'] = time();

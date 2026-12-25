@@ -152,7 +152,8 @@ If create has secure password input, update must too. If one delete command has 
   transaction (`RememberMeKeys`) and count the user's session generation up,
   which connect.php compares. The sign-in's password rehash is not a change
   and does neither (`RememberMeKeysRevokedTest` lists each writer as one or
-  the other).
+  the other). It is stored hashed: the database holds no key that signs in
+  (`DatabaseCopySignsNobodyInServedIntegrationTest`).
 - Writing a stamped row means writing its stamp, and only when it changed
   (`CustomerWritesStampUpdatedAtTest` for `202_customers` and the tables its
   answer reads; other tables with `updated_at` are not held).

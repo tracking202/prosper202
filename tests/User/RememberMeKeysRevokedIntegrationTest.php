@@ -8,6 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\DataSeeder;
 use Prosper202\User\MysqlUserRepository;
+use Prosper202\User\PasswordResetLink;
+use Prosper202\User\RememberMeKeys;
 use Prosper202\User\UserDataPurge;
 use Tests\Support\ScratchDir;
 
@@ -104,7 +106,7 @@ final class RememberMeKeysRevokedIntegrationTest extends TestCase
         foreach ([[self::USER, 'a'], [self::USER, 'b'], [self::OTHER, 'a']] as [$user, $browser]) {
             self::row('202_auth_keys', [
                 'user_id' => $user,
-                'auth_key' => self::key($user, $browser),
+                'auth_key' => RememberMeKeys::stored(self::key($user, $browser)),
                 'expires' => time() + 86400,
             ]);
         }
@@ -137,13 +139,21 @@ final class RememberMeKeysRevokedIntegrationTest extends TestCase
         return $named . '-' . hash_hmac('sha256', $named, self::secret($user));
     }
 
-    /** @return list<string> the user's stored keys */
+    /** @return list<string> the user's remembered browsers, by the key of each */
     private static function keys(int $user): array
     {
         $result = self::$db->query("SELECT auth_key FROM 202_auth_keys WHERE user_id = $user ORDER BY auth_key");
         self::assertInstanceOf(\mysqli_result::class, $result);
 
-        return array_column($result->fetch_all(MYSQLI_ASSOC), 'auth_key');
+        $browsers = [];
+        foreach (['a', 'b'] as $browser) {
+            $browsers[RememberMeKeys::stored(self::key($user, $browser))] = self::key($user, $browser);
+        }
+        $stored = array_column($result->fetch_all(MYSQLI_ASSOC), 'auth_key');
+        $keys = array_map(static fn (string $hash): string => $browsers[$hash] ?? $hash, $stored);
+        sort($keys);
+
+        return $keys;
     }
 
     private static function active(int $user): string
@@ -528,7 +538,7 @@ final class RememberMeKeysRevokedIntegrationTest extends TestCase
 
     private static function startReset(int $user, string $key): void
     {
-        self::q('UPDATE 202_users SET user_pass_key = ' . self::str($key) . ', user_pass_time = ' . time()
+        self::q('UPDATE 202_users SET user_pass_key = ' . self::str(PasswordResetLink::stored($key)) . ', user_pass_time = ' . time()
             . " WHERE user_id = $user");
     }
 
@@ -580,7 +590,7 @@ final class RememberMeKeysRevokedIntegrationTest extends TestCase
         self::assertNull($page['result']['uncaught'], $page['output']);
         self::assertStringContainsString('Could not save your new password', $page['output']);
         self::assertSame('x', self::stored(self::USER), 'the old password stands');
-        self::assertSame($key, self::stored(self::USER, 'user_pass_key'), 'and the link still works');
+        self::assertSame(PasswordResetLink::stored($key), self::stored(self::USER, 'user_pass_key'), 'and the link still works');
         self::assertCount(2, self::keys(self::USER));
     }
 

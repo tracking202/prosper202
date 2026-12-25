@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\DataSeeder;
 use Prosper202\User\PasswordChange;
+use Prosper202\User\PasswordResetLink;
 use Prosper202\User\ResetKeyNotUsable;
 use Tests\Support\ScratchDir;
 
@@ -92,7 +93,7 @@ final class PasswordResetLinkUsedOnceIntegrationTest extends TestCase
             . " user_email = 'ro" . self::USER . "@example.com', user_dash_email = '', user_pass = 'x',"
             . " user_timezone = 'UTC', user_time_register = 0, install_hash = '', user_hash = '',"
             . " secret_key = '', p202_customer_api_key = 'reset-once-test',"
-            . ' user_pass_key = ' . self::str(self::KEY) . ', user_pass_time = ' . time());
+            . ' user_pass_key = ' . self::str(PasswordResetLink::stored(self::KEY)) . ', user_pass_time = ' . time());
         self::row('202_users_pref', ['user_id' => self::USER]);
         self::row('202_user_role', ['user_id' => self::USER, 'role_id' => 2]);
         self::row('202_auth_keys', [
@@ -215,7 +216,7 @@ final class PasswordResetLinkUsedOnceIntegrationTest extends TestCase
                 // The server refreshes INNODB_TRX only once it has gone 0.1s unread.
                 usleep(250000);
             }
-            self::assertSame(self::KEY, self::stored('user_pass_key'), 'both passed the read with the key standing');
+            self::assertSame(PasswordResetLink::stored(self::KEY), self::stored('user_pass_key'), 'both passed the read with the key standing');
         } finally {
             $holder->commit();
             $holder->close();
@@ -273,7 +274,7 @@ final class PasswordResetLinkUsedOnceIntegrationTest extends TestCase
         }
         self::assertNotNull($threw, 'the write is refused as a key that no longer allows it');
         self::assertSame('x', self::stored('user_pass'), 'the password stands');
-        self::assertSame(self::KEY, self::stored('user_pass_key'), 'the key stands');
+        self::assertSame(PasswordResetLink::stored(self::KEY), self::stored('user_pass_key'), 'the key stands');
         self::assertSame(1, self::keyCount(), 'the remember-me key stands');
     }
 
