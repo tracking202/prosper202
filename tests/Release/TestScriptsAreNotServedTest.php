@@ -68,6 +68,13 @@ final class TestScriptsAreNotServedTest extends TestCase
             . ' 500 until P202_SURVEY_LOG names its log file.',
         'build/cpanel/plugin/index.live.php' => 'a page of cPanel\'s own server, which install.sh copies into its theme.'
             . ' Its first statement answers 404 from any other directory.',
+        'build/whmcs/modules/servers/prosper202/prosper202.php' => 'a module that WHMCS loads into its own pages. Its'
+            . ' first statement ends any request that WHMCS did not start.',
+        'build/whmcs/modules/servers/prosper202/hooks.php' => 'loaded by WHMCS as the module beside it, with the same'
+            . ' first statement.',
+        'tests/fixtures/whmcs/partner-api.php' => "php -S's router for the stand-in of the partner API. Its first"
+            . ' statement answers 404 under any SAPI but cli-server, and under php -S it answers 500 until'
+            . ' P202_API_STATE names its file.',
         'build/test-install-config.php' => 'the test-install stack mounts it as 202-config.php, so it runs under'
             . ' every page there. Requested on its own it does what a request for 202-config.php does: connects'
             . ' to the database it names and answers nothing.',

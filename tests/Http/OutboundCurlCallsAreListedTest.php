@@ -43,6 +43,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
     private const SELF_CALL = "direct to this server's own listener (SelfCall), never through the egress proxy";
     private const OPERATOR_MACHINE = "the PHP CLI on the operator's machine, which has no install's settings";
 
+    private const WHMCS_MACHINE = "a hosting company's WHMCS, which has no install's settings or classes";
+
     /** @var array<string, array{0: int, 1: string, 2: string}> path => [curl_init() calls, whose URL and what keeps it safe, its route] */
     private const LISTED = [
         '202-config/Notifications/PostbackSender.php' => [
@@ -103,6 +105,13 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         ],
         '202-cronjobs/process_dataengine_job.php' => [1, "this server's own listener: DataEngine\\SelfCall's pin", self::SELF_CALL],
         'cli/ApiClient.php' => [1, "the PHP CLI's own configured server, on the operator's machine", self::OPERATOR_MACHINE],
+        'build/whmcs/modules/servers/prosper202/lib/Client.php' => [
+            1,
+            "the partner API's address, which the hosting company's admin set as a WHMCS server: https (http only to"
+            . ' loopback),'
+            . ' no redirects, body capped',
+            self::WHMCS_MACHINE,
+        ],
         'tracking202/Apps/StoreListing.php' => [
             1,
             'the stores: fixed origins and icon hosts, https, no redirects; the override is loopback only',

@@ -39,6 +39,8 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
     private const NOT_A_FLOW = [
         '202-cronjobs/process_dataengine_job.php' => 'asks this install\'s own page',
         '202-config/Setup/TrackingCheck/InstallRequests.php' => 'the tracking check asking this install\'s own endpoints, at its own tracking domain',
+        'build/whmcs/modules/servers/prosper202/lib/Client.php'
+            => 'no install\'s: a hosting company\'s WHMCS ordering from the partner API',
         'cli/ApiClient.php' => 'the command line asking the user\'s own install',
         '202-config/Http/VendorFetch.php' => 'the transport of getData() and getUrl(), whose callers are listed',
         '202-config/functions-tracking202api.php' => 'getUrl() itself',

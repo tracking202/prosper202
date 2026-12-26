@@ -55,6 +55,8 @@ final class ConfigChangesReachTheEdgeTest extends TestCase
         'api/v3/Auth.php | $showColumns' => 'SHOW COLUMNS',
         'api/v3/Edge/EdgeEndpoints.php | p202ClickSqlMode()' => 'SET SESSION sql_mode',
         'api/v3/Support/StateEpoch.php | $sql' => 'probe(): its own SELECTs',
+        'build/whmcs/modules/servers/prosper202/lib/Whmcs.php | $sql'
+            => 'the WHMCS module\'s own statements, in the database of WHMCS',
         'tracking202/ajax/click_history.php | $click_sql' => 'a report read',
         'tracking202/ajax/custom_variables.php | $sql' => 'writes 202_ppc_network_variables, which the edge does not read',
         'tracking202/ajax/generate_tracking_link.php | $sql' => '$noticeRow(): the rows a Slack notice names',
