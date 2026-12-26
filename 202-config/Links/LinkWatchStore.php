@@ -20,12 +20,12 @@ final class LinkWatchStore
     /** Whether the upgrade has made the tables, so there is somewhere to record a check. */
     public function isThere(): bool
     {
-        $rows = $this->ifThere(fn (): array => $this->conn->fetchAll($this->conn->prepareRead(
-            'SELECT COUNT(*) AS n FROM (SELECT user_id FROM 202_link_checks'
-            . ' UNION ALL SELECT user_id FROM 202_link_rule_switches LIMIT 1) AS t'
-        )));
+        return $this->ifThere(function (): array {
+            $this->conn->fetchAll($this->conn->prepareRead('SELECT user_id FROM 202_link_checks LIMIT 0'));
+            $this->conn->fetchAll($this->conn->prepareRead('SELECT user_id FROM 202_link_rule_switches LIMIT 0'));
 
-        return $rows !== [];
+            return [['there' => true]];
+        }) !== [];
     }
 
     /**
