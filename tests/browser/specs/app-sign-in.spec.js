@@ -10,9 +10,12 @@
  * be, nothing chosen for the person, the browser's own refusal of Allow
  * without a choice, and the trip through a signed-out sign-in to an app
  * waiting on this computer (tests/fixtures/app-sign-in/stand-in-app.php, in
- * its own process: PHP must be on PATH).
+ * its own process: PHP must be on PATH). The app Tracking202 hosts is not
+ * reached: the browser finds no such host (lib/offline.js), and what it was
+ * sent is read from the request.
  */
 
+const crypto = require('crypto');
 const path = require('path');
 const readline = require('readline');
 const { spawn } = require('child_process');
@@ -48,6 +51,19 @@ function link(base, changes) {
     client_name: 'Prosper202 Desktop',
     device_name: 'Test computer',
     install: base + '/',
+  }, changes));
+}
+
+const HOSTED = 'https://app.prosper202.com/callback';
+const HOSTED_DEVICE = 'ChromeOnAnExtraordinarilyNamedComputer40';
+
+/** A sign-in to the app Tracking202 hosts, which is given the install's https address. */
+function hostedLink(base, changes) {
+  return link(base, Object.assign({
+    redirect_uri: HOSTED,
+    client_name: 'Prosper202',
+    device_name: 'Chrome on a Mac',
+    install: base.replace(/^http:/, 'https:') + '/',
   }, changes));
 }
 
@@ -175,6 +191,78 @@ module.exports = {
         });
         expect.notOk(await ui.exists('form'), 'a link to anywhere else offers nothing');
         await shot('refused-390');
+        await ui.setViewport(1280, 1000);
+      },
+    },
+
+    {
+      name: 'The hosted app: the page says whose servers get the key, and Allow sends the code to its one address',
+      async run(ctx) {
+        const { app, ui, page, db, config, expect, state, shot } = ctx;
+        const verifier = 'v'.repeat(50);
+        const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+        // As a TLS proxy on this machine sends it; an install that does not trust one here shows its http address.
+        await page.setExtraHTTPHeaders({ 'X-Forwarded-Proto': 'https' });
+        try {
+          for (const dark of [false, true]) {
+            await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
+            for (const width of [1280, 390]) {
+              await ui.setViewport(width, 900);
+              await checks.standalonePageBaseline(ctx, {
+                path: hostedLink(config.base, { client_name: LONG_CLIENT, device_name: HOSTED_DEVICE }), heading: HEADING,
+              }, { dark });
+              for (const button of ['allow', 'deny']) {
+                const box = await (await ui.page.$('button[value="' + button + '"]')).boundingBox();
+                expect.ok(box && box.x >= 0 && box.x + box.width <= width, button + ' is within the page at ' + width + 'px');
+              }
+              await app.goto(hostedLink(config.base, {}));
+              await shot('hosted-' + width + (dark ? '-dark' : '-light'));
+            }
+          }
+          await page.emulateMedia({ colorScheme: 'light' });
+          await ui.setViewport(1280, 1000);
+          await app.goto(hostedLink(config.base, { code_challenge: challenge }));
+          const text = await visibleText(ui);
+          expect.ok(text.includes('gives access to the Prosper202 app that Tracking202 hosts at app.prosper202.com, not to an app on this computer'),
+            'the page says where the access goes', text);
+          expect.ok(text.includes("Tracking202's servers will hold the API key"), 'and who holds the key');
+          expect.notOk(text.includes('from that app on this computer'), 'and nothing of an app on this computer asking');
+          expect.eq(await ui.page.locator('input[name="access"]:checked').count(), 0, 'neither access is chosen for the person');
+
+          await ui.page.click('label[for="access-read"]');
+          const [sent] = await Promise.all([
+            page.waitForRequest((r) => new URL(r.url()).hostname === 'app.prosper202.com'),
+            ui.page.click('button[value="allow"]'),
+          ]);
+          const landed = new URL(sent.url());
+          expect.eq(landed.origin + landed.pathname, HOSTED, 'the browser is sent to the one address');
+          expect.eq([...landed.searchParams.keys()].join(' '), 'code state iss', 'with the code, the state and this install');
+          expect.eq((await sent.allHeaders()).referer, undefined, 'and no referrer');
+          const answer = await (await fetch(config.base + '/api/v3/connect/app/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: landed.searchParams.get('code'), code_verifier: verifier, redirect_uri: HOSTED }),
+          })).json();
+          expect.eq((answer.data || {}).scope, 'read', 'the code is worth a read-only key', JSON.stringify(Object.keys(answer)));
+          expect.eq(devices(db, state.owner), '1', 'one key was made');
+        } finally {
+          await page.setExtraHTTPHeaders({});
+        }
+        await app.goto('/202-account/account.php#api-keys');
+        const row = '#api-keys [data-api-key-row]:has([data-api-key-device])';
+        await checks.atWidths(ctx, [1280, 390], async (width) => {
+          expect.ok((await ui.text(row)).includes('Prosper202 on Chrome on a Mac via app.prosper202.com'), 'the key names the host that holds it');
+          await shot('hosted-key-' + width);
+        });
+        await app.confirmAnd('accept', row + ' button:has-text("Sign out this device")');
+        expect.eq(devices(db, state.owner), '0', 'and is ended here');
+
+        await ui.setViewport(390, 900);
+        await checks.standalonePageBaseline(ctx, {
+          path: hostedLink(config.base, { install: config.base.replace(/^https:/, 'http:') + '/' }), heading: 'This link cannot be used',
+        });
+        expect.ok((await visibleText(ui)).includes('can sign in only to an https address'), 'an http address is refused, and says why');
+        await shot('hosted-http-390');
         await ui.setViewport(1280, 1000);
       },
     },

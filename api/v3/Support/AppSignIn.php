@@ -14,7 +14,7 @@ use Prosper202\User\ApiKeyStore;
 use Prosper202\User\UserStanding;
 
 /**
- * Signing an app in to this install from the person's own computer.
+ * Signing an app in to this install with one approval in the browser.
  *
  * The app opens 202-account/connect-app.php in the browser and waits on a
  * loopback address (RFC 8252). The person, signed in, chooses what it may do;
@@ -24,10 +24,10 @@ use Prosper202\User\UserStanding;
  * person's session generation, and stored hashed (ServerStateStore).
  *
  * The redirect is the only thing here that decides who gets a key, so it is
- * the literal loopback address alone: not `localhost`, which a hosts file or
- * resolver answers, not a private scheme such as p202://, which any app on
- * the computer can register, and no web address, since none is known to be
- * ours. What the link calls the app and the device are its claims.
+ * the literal loopback address, or HOSTED_CALLBACK, the one web address known
+ * to be ours: not `localhost`, which a hosts file or resolver answers, and
+ * not a private scheme such as p202://, which any app on the computer can
+ * register. What the link calls the app and the device are its claims.
  *
  * AiConnect is the same exchange for hosted AI apps, whose codes go to
  * Tracking202's MCP server. Neither accepts the other's codes (codeHash()).
@@ -49,13 +49,28 @@ final class AppSignIn
     /** The app's name: with " on " and the device's, a key's label holds both whole. */
     public const CLIENT_LENGTH = ApiKeyStore::LABEL_LENGTH - ApiKeyStore::DEVICE_LENGTH - 4;
 
+    /** The host of the Prosper202 app Tracking202 hosts, as the approval page and its keys' labels name it. */
+    public const HOSTED_HOST = 'app.prosper202.com';
+
+    /** Where that app takes a code: compared whole, and replaced by no setting. */
+    public const HOSTED_CALLBACK = 'https://' . self::HOSTED_HOST . '/callback';
+
+    /** The device's name on a sign-in from there, whose label ends in " via " and the host. */
+    public const HOSTED_DEVICE_LENGTH = 40;
+
     private const B64URL_43 = '/^[A-Za-z0-9_-]{43}$/D';
 
-    /** The one place a code is sent: this computer, at the port the app listens on. */
+    /** This computer, at the port the app listens on. */
     public static function isLoopbackCallback(string $uri): bool
     {
         return preg_match('#^http://(?:127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})/callback$#D', $uri, $m) === 1
             && (int) $m[1] <= 65535;
+    }
+
+    /** The app Tracking202 hosts: the approval gives its servers the key. */
+    public static function isHostedCallback(string $uri): bool
+    {
+        return $uri === self::HOSTED_CALLBACK;
     }
 
     /**
@@ -71,9 +86,12 @@ final class AppSignIn
     {
         $value = static fn (string $k): string => isset($params[$k]) && is_string($params[$k]) ? $params[$k] : '';
         $again = ' Start signing in again from the app.';
-        if (!self::isLoopbackCallback($value('redirect_uri'))) {
-            return 'This link would send the sign-in somewhere other than an app on this computer, so it cannot be used.'
-                . ' An app\'s redirect_uri is http://127.0.0.1:<port>/callback or http://[::1]:<port>/callback.';
+        $hosted = self::isHostedCallback($value('redirect_uri'));
+        if (!$hosted && !self::isLoopbackCallback($value('redirect_uri'))) {
+            return 'This link would send the sign-in somewhere other than an app on this computer or the app Tracking202'
+                . ' hosts at ' . self::HOSTED_HOST . ', so it cannot be used. The redirect_uri of an app on a computer is'
+                . ' http://127.0.0.1:<port>/callback or http://[::1]:<port>/callback, and the hosted app\'s is exactly '
+                . self::HOSTED_CALLBACK . '.';
         }
         if (preg_match('/^[A-Za-z0-9._~-]{22,128}$/D', $value('state')) !== 1) {
             return 'The sign-in link is incomplete (state).' . $again;
@@ -86,18 +104,27 @@ final class AppSignIn
             return 'The sign-in link does not name the app in up to ' . self::CLIENT_LENGTH
                 . ' characters (client_name).' . $again;
         }
-        $device = self::name($value('device_name'), ApiKeyStore::DEVICE_LENGTH);
+        $deviceLength = $hosted ? self::HOSTED_DEVICE_LENGTH : ApiKeyStore::DEVICE_LENGTH;
+        $device = self::name($value('device_name'), $deviceLength);
         if ($device === null) {
-            return 'The sign-in link does not name the device in up to ' . ApiKeyStore::DEVICE_LENGTH
+            return 'The sign-in link does not name the device in up to ' . $deviceLength
                 . ' characters (device_name).' . $again;
         }
         // A label that reads as an AI connection's decides what a key is (ApiKeyStore::labelFrom()).
-        if (ApiKeyStore::labelFrom(self::label($client, $device)) !== self::label($client, $device)) {
+        $label = self::label($client, $device, $value('redirect_uri'));
+        if (ApiKeyStore::labelFrom($label) !== $label) {
             return 'The app\'s name cannot start with "AI:" (client_name).' . $again;
         }
         $install = $value('install');
         if (preg_match('#^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/([A-Za-z0-9._~-]+/)*$#D', $install) !== 1) {
             return 'The sign-in link does not name this install (install).' . $again;
+        }
+        // The address the hosted app was given is the one it uses. How this request looks is not
+        // asked: an install behind a TLS proxy that does not say so sees itself as http.
+        if ($hosted && !str_starts_with($install, 'https://')) {
+            return 'This link is for ' . $install . ', and the app Tracking202 hosts at ' . self::HOSTED_HOST
+                . ' can sign in only to an https address: over http, the key it is given could be read on the way.'
+                . ' Start signing in again there with this Prosper202\'s https address.';
         }
         return [
             'redirect_uri' => $value('redirect_uri'),
@@ -121,10 +148,11 @@ final class AppSignIn
             : null;
     }
 
-    /** The key's label in Account › API keys. */
-    public static function label(string $clientName, string $deviceName): string
+    /** The key's label in Account › API keys: the link's names, and the host when its servers hold the key. */
+    public static function label(string $clientName, string $deviceName, string $redirectUri): string
     {
-        return $clientName . ' on ' . $deviceName;
+        return $clientName . ' on ' . $deviceName
+            . (self::isHostedCallback($redirectUri) ? ' via ' . self::HOSTED_HOST : '');
     }
 
     /** What a code is stored under; not what AiConnect stores its own under. */
@@ -187,7 +215,7 @@ final class AppSignIn
             return $refuse(400, 'invalid_request', 'code_verifier must be 43 to 128 characters of A-Z, a-z, 0-9 '
                 . 'and -._~ (RFC 7636).');
         }
-        if (!is_string($redirect) || !self::isLoopbackCallback($redirect)) {
+        if (!is_string($redirect) || !(self::isLoopbackCallback($redirect) || self::isHostedCallback($redirect))) {
             return $refuse(400, 'invalid_request', 'redirect_uri must be the one the approval link carried.');
         }
         // Asked before the code is used up, so what cannot make a key leaves the code good.
@@ -229,7 +257,7 @@ final class AppSignIn
         $userName = self::userName($db, $userId);
 
         $apiKey = bin2hex(random_bytes(32));
-        $device = self::store($db, $userId, $apiKey, $scope, (string) $grant['client_name'], (string) $grant['device_name']);
+        $device = self::store($db, $userId, $apiKey, $scope, (string) $grant['client_name'], (string) $grant['device_name'], $redirect);
 
         return [200, ['data' => [
             'api_key' => $apiKey,
@@ -267,11 +295,19 @@ final class AppSignIn
      *
      * @throws QueryException when the key was not stored
      */
-    private static function store(\mysqli $db, int $userId, string $key, ?string $scope, string $client, string $device): string
-    {
+    private static function store(
+        \mysqli $db,
+        int $userId,
+        string $key,
+        ?string $scope,
+        string $client,
+        string $device,
+        string $redirect
+    ): string {
         foreach (['/[^\x{0}-\x{FFFF}]/u', '/[^\x20-\x7E]/u', null] as $next) {
             try {
-                ApiKeyStore::insert($db, $userId, $key, $scope, self::label($client, $device), time(), deviceName: $device);
+                $label = self::label($client, $device, $redirect);
+                ApiKeyStore::insert($db, $userId, $key, $scope, $label, time(), deviceName: $device);
                 return $device;
             } catch (QueryException $e) {
                 if ($next === null || !(ApiKeyStore::isUnstorableText($e) || Connection::isMysqlError($e, 1406, 'Data too long'))) {

@@ -1,0 +1,1 @@
+-- New: In preparation for a Prosper202 app hosted by Tracking202, an install served over https also accepts an app sign-in that goes to https://app.prosper202.com/callback; it is the only web address accepted, and the approval page says that Tracking202's servers will hold the key.

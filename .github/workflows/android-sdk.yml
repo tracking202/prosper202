@@ -12,7 +12,8 @@ name: Android SDK
 #
 # The second job builds the Android libraries themselves (:android and
 # :integrity) with AGP against the runner image's Android SDK ($ANDROID_HOME),
-# runs Android lint on them (warnings are errors, no baseline), and runs their
+# runs Android lint on them (warnings are errors, no baseline; a dependency's
+# newer release is only reported), and runs their
 # Robolectric suites, each in both the debug and the release variant: Play's
 # real install-referrer client bound to a played Play Store,
 # P202Attribution.configure() posting to an HTTP server on 127.0.0.1, and

@@ -79,6 +79,103 @@ final class AppSignInTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function notTheHostedCallback(): iterable
+    {
+        yield 'http' => ['http://app.prosper202.com/callback'];
+        yield 'the name on tracking202.com' => ['https://app.tracking202.com/callback'];
+        yield 'upper-case scheme' => ['HTTPS://app.prosper202.com/callback'];
+        yield 'upper-case host' => ['https://App.prosper202.com/callback'];
+        yield 'upper-case path' => ['https://app.prosper202.com/Callback'];
+        yield 'a trailing slash' => ['https://app.prosper202.com/callback/'];
+        yield 'its own port' => ['https://app.prosper202.com:443/callback'];
+        yield 'another port' => ['https://app.prosper202.com:8443/callback'];
+        yield 'a trailing dot' => ['https://app.prosper202.com./callback'];
+        yield 'a query' => ['https://app.prosper202.com/callback?next=https://evil.example'];
+        yield 'an empty query' => ['https://app.prosper202.com/callback?'];
+        yield 'a fragment' => ['https://app.prosper202.com/callback#x'];
+        yield 'a longer path' => ['https://app.prosper202.com/callback/../x'];
+        yield 'a longer name' => ['https://app.prosper202.com/callbacks'];
+        yield 'an encoded path' => ['https://app.prosper202.com/%63allback'];
+        yield 'no path' => ['https://app.prosper202.com'];
+        yield 'another path' => ['https://app.prosper202.com/'];
+        yield 'a double slash' => ['https://app.prosper202.com//callback'];
+        yield 'a backslash' => ['https:\\\\app.prosper202.com\\callback'];
+        yield 'credentials' => ['https://user@app.prosper202.com/callback'];
+        yield 'credentials before another host' => ['https://app.prosper202.com@evil.example/callback'];
+        yield 'as a name\'s start' => ['https://app.prosper202.com.evil.example/callback'];
+        yield 'as a name\'s end' => ['https://evil-app.prosper202.com/callback'];
+        yield 'a host under it' => ['https://x.app.prosper202.com/callback'];
+        yield 'the host above it' => ['https://prosper202.com/callback'];
+        yield 'the MCP server' => ['https://mcp.tracking202.com/callback'];
+        yield 'a dot that is any character' => ['https://app-prosper202.com/callback'];
+        yield 'a letter that looks the same' => ["https://\u{0430}pp.prosper202.com/callback"];
+        yield 'a space before' => [' https://app.prosper202.com/callback'];
+        yield 'a line break after' => ["https://app.prosper202.com/callback\n"];
+        yield 'a header after' => ["https://app.prosper202.com/callback\r\nSet-Cookie: a=b"];
+        yield 'a zero byte after' => ["https://app.prosper202.com/callback\0"];
+        yield 'on loopback' => ['https://127.0.0.1:49152/callback'];
+    }
+
+    /** @dataProvider notTheHostedCallback */
+    public function testTheOneWebCallbackIsComparedWhole(string $redirect): void
+    {
+        self::assertTrue(AppSignIn::isHostedCallback('https://app.prosper202.com/callback'));
+        self::assertFalse(AppSignIn::isHostedCallback($redirect));
+        $read = AppSignIn::readRequest(['redirect_uri' => $redirect] + self::hostedRequest());
+        self::assertIsString($read);
+        self::assertStringStartsWith('This link would send the sign-in somewhere other than an app on this computer', $read);
+        [$status, $body] = AppSignIn::exchange(self::db(), new ServerStateStore($this->dir), ['redirect_uri' => $redirect] + self::payload(str_repeat('c', 43)));
+        self::assertSame([400, 'invalid_request'], [$status, $body['code']]);
+    }
+
+    /** @return array<string, string> a sign-in to the app Tracking202 hosts */
+    private static function hostedRequest(): array
+    {
+        return ['redirect_uri' => 'https://app.prosper202.com/callback'] + self::REQUEST + ['code_challenge' => self::challenge()];
+    }
+
+    public function testTheHostedAppSignsInOnlyToAnHttpsAddressAndALoopbackAppToEither(): void
+    {
+        $https = self::hostedRequest();
+        $http = ['install' => 'http://track.example/p202/'] + $https;
+        $read = AppSignIn::readRequest($https);
+        self::assertIsArray($read);
+        self::assertSame('https://app.prosper202.com/callback', $read['redirect_uri']);
+        $refused = AppSignIn::readRequest($http);
+        self::assertIsString($refused);
+        self::assertStringStartsWith('This link is for http://track.example/p202/, and the app Tracking202 hosts', $refused);
+        foreach (['http://127.0.0.1:49152/callback', 'http://[::1]:49152/callback'] as $loopback) {
+            self::assertIsArray(AppSignIn::readRequest(['redirect_uri' => $loopback] + $http), $loopback);
+            self::assertIsArray(AppSignIn::readRequest(['redirect_uri' => $loopback] + $https), $loopback);
+        }
+        // Another spelling of http or of no scheme is no install address at all.
+        foreach (['HTTPS://track.example/', 'https:/track.example/', 'track.example/', "https://track.example/\n"] as $install) {
+            $refused = AppSignIn::readRequest(['install' => $install] + $https);
+            self::assertIsString($refused, $install);
+            self::assertStringContainsString('(install)', $refused);
+        }
+    }
+
+    public function testAHostedSignInsNamesFitItsLabelWithTheHost(): void
+    {
+        $client = str_repeat('c', AppSignIn::CLIENT_LENGTH);
+        $device = str_repeat('d', AppSignIn::HOSTED_DEVICE_LENGTH);
+        $label = AppSignIn::label($client, $device, AppSignIn::HOSTED_CALLBACK);
+        self::assertSame("$client on $device via app.prosper202.com", $label);
+        self::assertLessThanOrEqual(ApiKeyStore::LABEL_LENGTH, strlen($label));
+
+        $longest = ['client_name' => $client, 'device_name' => $device] + self::hostedRequest();
+        self::assertIsArray(AppSignIn::readRequest($longest));
+        $refused = AppSignIn::readRequest(['device_name' => $device . 'd'] + $longest);
+        self::assertIsString($refused);
+        self::assertStringContainsString('in up to 40 characters (device_name)', $refused);
+        self::assertIsArray(
+            AppSignIn::readRequest(['device_name' => $device . 'd', 'redirect_uri' => self::REQUEST['redirect_uri']] + $longest),
+            'a device beside a loopback app keeps its 64'
+        );
+    }
+
     public function testALinkIsReadWholeAndSaysNothingAboutAccess(): void
     {
         $read = AppSignIn::readRequest(self::REQUEST + ['code_challenge' => self::challenge(), 'access' => 'full', 'scope' => '*']);
@@ -101,7 +198,7 @@ final class AppSignInTest extends TestCase
 
     public function testTheLongestNamesMakeALabelThatFitsItsColumn(): void
     {
-        $label = AppSignIn::label(str_repeat('c', AppSignIn::CLIENT_LENGTH), str_repeat('d', ApiKeyStore::DEVICE_LENGTH));
+        $label = AppSignIn::label(str_repeat('c', AppSignIn::CLIENT_LENGTH), str_repeat('d', ApiKeyStore::DEVICE_LENGTH), self::REQUEST['redirect_uri']);
         self::assertSame(ApiKeyStore::LABEL_LENGTH, strlen($label));
         self::assertFalse(AiConnect::isConnectionLabel($label));
     }

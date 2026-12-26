@@ -19977,8 +19977,8 @@ paths:
       summary: Exchange an app's approval for its device's API key
       description: >-
         Called by the app, with no API key: the one-time code the approval page
-        sent to its loopback address, the verifier whose S256 challenge went
-        with the person (RFC 7636), and that same redirect_uri. A code works
+        sent to its redirect_uri, the verifier whose S256 challenge went with
+        the person (RFC 7636), and that same redirect_uri. A code works
         once and for two minutes, and ends with the session that approved it
         (a new password, or the user switched off). The answer is a new API key
         of the user who approved, with the access they chose. Codes of
@@ -20003,7 +20003,11 @@ paths:
                   pattern: '^[A-Za-z0-9._~-]{43,128}$'
                 redirect_uri:
                   type: string
-                  description: The one the approval page was opened with
+                  description: >-
+                    The one the approval page was opened with. That page takes
+                    http://127.0.0.1:<port>/callback,
+                    http://[::1]:<port>/callback and
+                    https://app.prosper202.com/callback, and no other
                   example: http://127.0.0.1:49152/callback
       responses:
         '200':

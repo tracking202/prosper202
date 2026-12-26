@@ -410,8 +410,9 @@ final class MysqlWebhookRepository
     {
         $about = 'event_name = ? AND created_at >= ?' . ($held ? '' : " AND status <> 'failed'") . ' AND LOCATE(?, payload) > 0 LIMIT 1';
         foreach ([
-            "SELECT 1 AS found FROM 202_outbox WHERE channel = 'webhook' AND endpoint_id = ? AND $about",
+            // First: a row leaves the old queue for the new one (OldWebhookQueue), never back.
             "SELECT 1 AS found FROM 202_ltv_webhook_deliveries WHERE webhook_id = ? AND $about",
+            "SELECT 1 AS found FROM 202_outbox WHERE channel = 'webhook' AND endpoint_id = ? AND $about",
         ] as $sql) {
             try {
                 $stmt = $this->conn->prepareRead($sql);
@@ -648,6 +649,27 @@ final class MysqlWebhookRepository
         $this->conn->bind($stmt, 'i' . str_repeat('s', count($subscribedToAny)), [$userId, ...$subscribedToAny]);
 
         return $this->conn->fetchAll($stmt);
+    }
+
+    /**
+     * One of the account's webhooks, if it subscribes to the event: whether
+     * the paired Maxx webhook is queued what only it is sent. As in
+     * subscribers(), its status is not asked, so a dead or disabled one's is
+     * held for its revival. $lock keeps the row as read until the caller's
+     * transaction ends.
+     *
+     * @return array<string, mixed>|null its webhook_id and webhook_url
+     */
+    public function subscriber(int $userId, int $webhookId, string $eventName, bool $lock = false): ?array
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT webhook_id, webhook_url FROM 202_ltv_webhooks
+             WHERE user_id = ? AND webhook_id = ?
+               AND (subscribed_events = '' OR FIND_IN_SET(?, subscribed_events) > 0)" . ($lock ? ' LOCK IN SHARE MODE' : '')
+        );
+        $this->conn->bind($stmt, 'iis', [$userId, $webhookId, $eventName]);
+
+        return $this->conn->fetchOne($stmt);
     }
 
     /**

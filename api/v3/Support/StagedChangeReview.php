@@ -6,6 +6,7 @@ namespace Api\V3\Support;
 
 use Api\V3\Controllers\StagedChangesController;
 use Prosper202\Click\PublisherCredit;
+use Prosper202\Rotator\RuleSplitTime;
 
 /**
  * A staged change in the words a person approves it by: what it does, to
@@ -329,7 +330,7 @@ final class StagedChangeReview
         if ($method === 'POST' && $path === '/users') {
             $refused = 'A new user needs a password, and a proposal may not carry one.';
         }
-        $said = $refused === null ? self::consequences($method, $path, $planned + $payload, $record) : [];
+        $said = $refused === null ? self::consequences($method, $path, $planned + $payload, $record, array_column($changes, 'field')) : [];
         if (is_string($current['note'])) {
             array_unshift($said, $current['note']);
         }
@@ -398,13 +399,14 @@ final class StagedChangeReview
     /**
      * What the write does besides the values shown, in plain words: to other
      * records, to people signed in, to what is sent out. $after holds the
-     * fields as they would be stored.
+     * fields as they would be stored, $shown those the review shows.
      *
      * @param array<array-key, mixed> $after
      * @param ?array<array-key, mixed> $record
+     * @param list<string> $shown
      * @return list<string>
      */
-    private static function consequences(string $method, string $path, array $after, ?array $record): array
+    private static function consequences(string $method, string $path, array $after, ?array $record, array $shown): array
     {
         $method = $method === 'PATCH' ? 'PUT' : $method;
         $route = $method . ' ' . preg_replace('#/[0-9]+(?=/|$)#', '/{}', $path);
@@ -415,6 +417,20 @@ final class StagedChangeReview
             case 'PUT /campaigns/{}':
                 if ($moves('aff_network_id')) {
                     $said[] = 'Reports count its past clicks under the new category too.';
+                }
+                if (array_filter(RuleSplitTime::ADDRESS[RuleSplitTime::CAMPAIGN], $moves) !== []) {
+                    $said[] = 'Split tests of redirector rules that send visitors to this campaign start over when that changes where they go.';
+                }
+                break;
+            case 'PUT /landing-pages/{}':
+                if (array_filter(RuleSplitTime::ADDRESS[RuleSplitTime::PAGE], $moves) !== []) {
+                    $said[] = 'Split tests of redirector rules that send visitors to this page start over.';
+                }
+                break;
+            case 'PUT /rotators/{}/rules':
+            case 'PUT /rotators/{}/rules/{}':
+                if (array_intersect(['rules', 'status', 'criteria', 'redirects'], $shown) !== []) {
+                    $said[] = 'A rule whose criteria, destinations or weights change, or that is turned on or off, starts its split test over.';
                 }
                 break;
             case 'PUT /ppc-accounts/{}':

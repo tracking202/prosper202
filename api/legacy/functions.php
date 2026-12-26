@@ -20,6 +20,17 @@ function legacy_api_ratio(mixed $a, mixed $b, int $precision = 0, int|float $sca
 }
 
 /**
+ * What a lead of these clicks paid: their income a lead, the payout of every
+ * other report. With no lead, what one would pay, where those answer 0: the
+ * average payout of the clicks that went to a campaign ($payouts, their sum,
+ * over $sent of them). To the column's five places, printed at two.
+ */
+function legacy_api_payout(mixed $income, mixed $leads, mixed $payouts, mixed $sent): float
+{
+    return (float) $leads > 0 ? legacy_api_ratio($income, $leads, 5) : legacy_api_ratio($payouts, $sent, 5);
+}
+
+/**
  * A report row that says what it earned in currencies other than the
  * account's, from ClickCurrencies' columns in $sums; $row as it is when that
  * is nothing. Its payout, EPC, net and ROI are null when it earned an amount
@@ -174,9 +185,9 @@ function runReports($db, $vars, $user, $timezone, string $version): array
  * The table a report groups by, joined as `2l` on the click's id for it.
  * Each is written out: the name used to be built from the report type
  * (`202_{$type}`), so no reader could tell which tables a report reads. A
- * text ad is an account's own record, joined only within the click's account
- * (CLAUDE.md #27): a click naming another account's ad reads as naming none,
- * and is counted in the "[no text ad]" row.
+ * text ad or landing page is an account's own record, joined only within the
+ * click's account (CLAUDE.md #27): a click naming another account's reads as
+ * naming none, and is counted in the "[no text ad]" or "[direct link]" row.
  */
 function reportDimensionJoin(string $type): string
 {
@@ -184,6 +195,8 @@ function reportDimensionJoin(string $type): string
         'keywords', 'wtkeywords' => " LEFT OUTER JOIN 202_keywords AS 2l ON (2l.keyword_id = 2ca.keyword_id)",
         'text_ads' => " LEFT OUTER JOIN 202_text_ads AS 2l"
             . " ON (2l.text_ad_id = 2ca.text_ad_id AND 2l.user_id = 2c.user_id)",
+        'landing_pages' => " LEFT OUTER JOIN 202_landing_pages AS 2l"
+            . " ON (2l.landing_page_id = 2c.landing_page_id AND 2l.user_id = 2c.user_id)",
         'ips' => " LEFT OUTER JOIN 202_ips AS 2l ON (2l.ip_id = 2ca.ip_id)",
         'locations_country' => " LEFT OUTER JOIN 202_locations_country AS 2l ON (2l.country_id = 2ca.country_id)",
         'locations_city' => " LEFT OUTER JOIN 202_locations_city AS 2l ON (2l.city_id = 2ca.city_id)",
@@ -257,6 +270,8 @@ function reportQuery(
     $total_leads = 0;
     $total_su_ratio = 0.0;
     $total_payout = 0.0;
+    $total_payouts = 0.0;
+    $total_sent = 0;
     $total_income = 0.0;
     $total_epc = 0.0;
     $total_net = 0.0;
@@ -275,7 +290,8 @@ function reportQuery(
     $mysql['c3'] = $db->real_escape_string(is_scalar($c3) ? (string) $c3 : '');
     $mysql['c4'] = $db->real_escape_string(is_scalar($c4) ? (string) $c4 : '');
 
-    $report_sql = "SELECT *
+    // The dimension's columns alone: a click's own would be any one click's of the group.
+    $report_sql = "SELECT 2l.*
 				FROM   	202_clicks AS 2c
 				LEFT OUTER JOIN 202_clicks_advance AS 2ca ON (2ca.click_id = 2c.click_id)";
 
@@ -285,11 +301,6 @@ function reportQuery(
 						LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2cs.click_id = 2c.click_id)
 						LEFT OUTER JOIN 202_site_urls AS 2su ON (2cs.click_referer_site_url_id = 2su.site_url_id)
 						LEFT OUTER JOIN 202_site_domains AS 2l ON (2l.site_domain_id = 2su.site_domain_id)";
-        //If landing pages report type
-    } elseif ($type == "landing_pages") {
-        $report_sql .= " LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2cs.click_id = 2c.click_id)"
-            . " LEFT OUTER JOIN 202_landing_pages AS 2lp"
-            . " ON (2lp.landing_page_id = 2c.landing_page_id AND 2lp.user_id = 2c.user_id)";
     } else {
         //If any other report type
         $report_sql .= reportDimensionJoin($type);
@@ -352,12 +363,7 @@ function reportQuery(
         $report_sql .= " AND 2l.keyword LIKE 'WT%'";
     }
 
-    //If landing pages report type
-    if ($type == "landing_pages") {
-        $report_sql .= " GROUP BY 2c.landing_page_id";
-    } else {
-        $report_sql .= " GROUP BY 2l.$select_id";
-    }
+    $report_sql .= " GROUP BY 2l.$select_id";
 
     $report_result = $db->query($report_sql);
     if ($report_result === false) {
@@ -404,6 +410,8 @@ function reportQuery(
 							AVG(2c.click_cpc) AS avg_cpc,
 							SUM(2cr.click_out) AS click_throughs,
 							SUM(2c.click_lead) AS leads,
+							SUM(IF(2c.aff_campaign_id = 0, 0, 2c.click_payout)) AS payouts,
+							SUM(2c.aff_campaign_id <> 0) AS sent,
 							SUM($income_sql) AS income$others_sql
 					   FROM
 							202_clicks AS 2c
@@ -415,9 +423,7 @@ function reportQuery(
 					   		LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2cs.click_id = 2c.click_id)
 							LEFT OUTER JOIN 202_site_urls AS 2su ON (2cs.click_referer_site_url_id=2su.site_url_id)
 							LEFT OUTER JOIN 202_site_domains AS 2l ON (2l.site_domain_id = 2su.site_domain_id)";
-            } elseif ($type != "landing_pages") {
-                // A landing page row is counted by the click's own id
-                // (below), with no join.
+            } else {
                 $click_sql .= reportDimensionJoin($type);
             }
 
@@ -468,19 +474,16 @@ function reportQuery(
                 $click_sql .= " AND 2c.aff_campaign_id='" . $mysql['aff_campaign_id'] . "'";
             }
 
-            //If landing pages report type
-            if ($type == "landing_pages") {
-                $click_sql .= "AND 2c." . $select_id . "='" . $report_row[$select_id] . "'
-					   				  GROUP BY 2c." . $select_id;
-            } elseif ($report_row[$select_id] === null) {
-                // The "[no referer]", "[no keyword]" or "[no text ad]" row:
-                // every click the report grouped there, whether it names
-                // nothing, a record that is gone or another account's ad.
+            if ($report_row[$select_id] === null) {
+                // The "[no referer]", "[no keyword]", "[no text ad]" or
+                // "[direct link]" row: every click the report grouped there,
+                // whether it names nothing, a record that is gone or another
+                // account's.
                 $click_sql .= " AND 2l." . $select_id . " IS NULL";
                 if ($type == "locations_isp") {
                     $click_sql .= " AND 2ca." . $select_id . " >= 1";
                 }
-            } elseif ($type == "referers") {
+            } elseif ($type == "referers" || $type == "landing_pages") {
                 $click_sql .= "AND 2l." . $select_id . "='" . $report_row[$select_id] . "'";
             } else {
                 $click_sql .= "AND 2ca." . $select_id . "='" . $report_row[$select_id] . "'";
@@ -536,16 +539,18 @@ function reportQuery(
 
             $total_su_ratio = legacy_api_ratio($total_leads, $total_clicks, 2, 100);
 
-            //current payout
-            $payout = 0;
-            $payout = $report_row['click_payout'];
-            $total_payout += $payout;
-
             //income
             $income = 0;
             $income = $click_row['income'];
 
             $total_income += $income;
+
+            //payout
+            $payout = legacy_api_payout($income, $leads, $click_row['payouts'], $click_row['sent']);
+            $total_payouts += $click_row['payouts'];
+            $total_sent += $click_row['sent'];
+            $total_payout = legacy_api_payout($total_income, $total_leads, $total_payouts, $total_sent);
+
             //grab the EPC
             $epc = 0;
             $epc = legacy_api_ratio($income, $clicks, 2);
@@ -620,7 +625,7 @@ function reportQuery(
             "lp_ctr" => $total_ctr_ratio . "%",
             "leads" => $total_leads,
             "su_ratio" => $total_su_ratio . "%",
-            "payout" => legacy_api_dollar_format($total_payout / $rows),
+            "payout" => legacy_api_dollar_format($total_payout),
             "epc" => legacy_api_dollar_format($total_epc),
             "avg_cpc" => legacy_api_dollar_format($total_avg_cpc),
             "income" => legacy_api_dollar_format($total_income),

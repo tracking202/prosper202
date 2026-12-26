@@ -39,6 +39,9 @@ final class AppSignInServedIntegrationTest extends TestCase
     private const UA = 'Mozilla/5.0 (app sign-in test)';
     private const VERIFIER = 'vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv';
     private const REDIRECT = 'http://127.0.0.1:49152/callback';
+    private const HOSTED = 'https://app.prosper202.com/callback';
+    /** What a TLS proxy on this machine adds: the server then knows it was reached over https. */
+    private const OVER_HTTPS = ['X-Forwarded-Proto: https'];
 
     /** @var resource|null */
     private static $server = null;
@@ -80,6 +83,7 @@ final class AppSignInServedIntegrationTest extends TestCase
         fclose($probe);
         $env = getenv();
         $env['P202_SERVER_STATE_DIR'] = self::$dir . '/state';
+        $env['P202_TRUSTED_PROXIES'] = '127.0.0.1';
         self::$server = proc_open(
             [PHP_BINARY, '-d', 'auto_prepend_file=' . $offline, '-d', 'display_errors=0', '-d', 'log_errors=1',
                 '-d', 'error_log=' . self::$dir . '/server.log', '-d', 'session.save_path=' . self::$dir . '/sessions',
@@ -293,6 +297,26 @@ final class AppSignInServedIntegrationTest extends TestCase
         ], static fn (mixed $v): bool => $v !== null);
     }
 
+    /**
+     * A sign-in to the app Tracking202 hosts, which is given an https address.
+     *
+     * @param array<string, mixed> $changes
+     */
+    private static function hostedLink(array $changes = []): array
+    {
+        return self::link($changes + [
+            'redirect_uri' => self::HOSTED,
+            'client_name' => 'Prosper202',
+            'device_name' => 'Chrome on a Mac',
+            'install' => self::overHttps() . '/',
+        ]);
+    }
+
+    private static function overHttps(): string
+    {
+        return 'https' . substr(self::$base, strlen('http'));
+    }
+
     private static function challenge(string $verifier): string
     {
         return rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
@@ -414,6 +438,137 @@ final class AppSignInServedIntegrationTest extends TestCase
         self::assertSame('', self::pending());
     }
 
+    // ── The app Tracking202 hosts ───────────────────────────────────────
+
+    /** Its browser part is never followed: what the page sends it is read from the redirect. */
+    public function testAnApprovalForTheHostedAppSaysWhoGetsTheKeyAndSendsTheCodeToItsOneAddress(): void
+    {
+        $jar = self::signIn(self::ADMIN);
+        $url = '/202-account/connect-app.php?' . http_build_query(self::hostedLink(['access' => 'full']));
+        $page = self::call('GET', $url, $jar, null, null, self::OVER_HTTPS);
+        self::assertSame([200, ''], [$page['status'], $page['location']], $page['body'] . self::log());
+        $text = (string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($page['body']), ENT_QUOTES, 'UTF-8'));
+        self::assertStringContainsString("calls itself \u{201C}Prosper202\u{201D}, on a device it calls \u{201C}Chrome on a Mac\u{201D}", $text);
+        self::assertStringContainsString('sign in to this Prosper202 (' . self::overHttps() . '/) as ' . self::name(self::ADMIN), $text);
+        self::assertStringContainsString("this page cannot check them. Allowing it gives access to the Prosper202 app that Tracking202"
+            . " hosts at app.prosper202.com, not to an app on this computer. Tracking202's servers will hold the API key", $text);
+        self::assertStringContainsString('only if you started signing in at app.prosper202.com yourself, just now.', $text);
+        self::assertStringNotContainsString('from that app on this computer', $text);
+        self::assertMatchesRegularExpression('/^X-Frame-Options: DENY\r?$/mi', $page['headers']);
+        self::assertMatchesRegularExpression('/^Referrer-Policy: no-referrer\r?$/mi', $page['headers']);
+        self::assertSame(2, preg_match_all('/<input [^>]*type="radio" name="access"[^>]*>/', $page['body'], $radios));
+        self::assertStringNotContainsString('checked', implode('', $radios[0]));
+        $form = self::form($page['body']);
+
+        // Neither without the session's token nor without a choice of access.
+        foreach ([[['token' => 'x'], 'p202-flash'], [['access' => null], 'Choose what the app may do.']] as [$changes, $says]) {
+            $refused = self::call('POST', $url, $jar, $changes + $form + ['access' => 'read', 'decision' => 'allow'], null, self::OVER_HTTPS);
+            self::assertSame([200, ''], [$refused['status'], $refused['location']], $says);
+            self::assertStringContainsString($says, $refused['body']);
+        }
+        self::assertSame('', self::pending());
+
+        $denied = self::call('POST', $url, $jar, $form + ['decision' => 'deny'], null, self::OVER_HTTPS);
+        $iss = '&iss=' . urlencode(self::overHttps() . '/');
+        self::assertSame([303, self::HOSTED . '?error=access_denied&state=' . str_repeat('s', 43) . $iss], [$denied['status'], $denied['location']]);
+        self::assertSame('', self::pending());
+
+        $allowed = self::call('POST', $url, $jar, $form + ['access' => 'read', 'decision' => 'allow'], null, self::OVER_HTTPS);
+        self::assertSame(303, $allowed['status'], $allowed['body'] . self::log());
+        self::assertSame(1, preg_match(
+            '#^' . preg_quote(self::HOSTED . '?code=', '#') . '([A-Za-z0-9_-]{43})&state=s{43}' . preg_quote($iss, '#') . '$#D',
+            $allowed['location'],
+            $m
+        ), $allowed['location']);
+
+        $got = self::exchange($m[1], ['redirect_uri' => self::HOSTED]);
+        self::assertSame([200, 'read', 'read', 'Chrome on a Mac'], [
+            $got['status'], $got['json']['data']['access'] ?? null, $got['json']['data']['scope'] ?? null, $got['json']['data']['device_name'] ?? null,
+        ], $got['body'] . self::log());
+        $key = $got['json']['data']['api_key'];
+        self::assertSame(400, self::exchange($m[1], ['redirect_uri' => self::HOSTED])['status'], 'a code works once');
+        self::assertSame(200, self::api('GET', '/campaigns', $key)['status']);
+        self::assertSame(403, self::api('POST', '/aff-networks', $key, ['aff_network_name' => 'no'])['status']);
+
+        // Account › API keys says whose servers hold it, and ends it.
+        $row = self::$db->query('SELECT label, device_name FROM 202_api_keys WHERE user_id = ' . self::ADMIN)->fetch_row();
+        self::assertSame(['Prosper202 on Chrome on a Mac via app.prosper202.com', 'Chrome on a Mac'], $row);
+        $account = self::call('GET', '/202-account/account.php', $jar)['body'];
+        self::assertStringContainsString('<bdi>Prosper202 on Chrome on a Mac via app.prosper202.com</bdi>', $account);
+        self::assertStringContainsString('Sign out this device…', $account);
+        self::assertSame(1, preg_match('/name="token" value="([^"]+)"/', $account, $token));
+        self::call('POST', '/202-account/account.php', $jar, [
+            'remove_rest_api_key' => '1', 'api_key_ref' => ApiKeyStore::hash($key), 'token' => $token[1],
+        ]);
+        self::assertSame(401, self::api('GET', '/me', $key)['status'], 'Tracking202\'s servers hold a key that no longer works');
+    }
+
+    public function testNothingThatIsNearlyTheHostedAppsAddressIsAccepted(): void
+    {
+        $jar = self::signIn(self::ADMIN);
+        $token = self::form(self::call('GET', '/202-account/connect-app.php?' . http_build_query(self::hostedLink()), $jar)['body'])['token'];
+        foreach (AppSignInTest::notTheHostedCallback() as $what => [$redirect]) {
+            $link = self::hostedLink(['redirect_uri' => $redirect]);
+            $answers = [self::call('GET', '/202-account/connect-app.php?' . http_build_query($link), $jar)];
+            foreach (['allow', 'deny'] as $decision) {
+                $answers[] = self::call('POST', '/202-account/connect-app.php', $jar, $link + ['token' => $token, 'access' => 'full', 'decision' => $decision]);
+            }
+            foreach ($answers as $answer) {
+                self::assertSame([400, ''], [$answer['status'], $answer['location']], $what);
+                self::assertStringContainsString('This link would send the sign-in somewhere other than an app on this computer', $answer['body'], $what);
+                self::assertStringNotContainsString('<form', $answer['body'], $what);
+            }
+        }
+        self::assertSame('', self::pending());
+    }
+
+    /** The app uses the address its link names, so that one has to be https; this computer's own apps take either. */
+    public function testTheHostedAppIsRefusedAnHttpInstallThatALoopbackAppMaySignInTo(): void
+    {
+        $jar = self::signIn(self::ADMIN);
+        $http = ['install' => self::$base . '/'];
+        $token = self::form(self::call('GET', '/202-account/connect-app.php?' . http_build_query(self::link($http)), $jar)['body'])['token'] ?? '';
+        self::assertNotSame('', $token, 'the same install is offered to an app on this computer');
+
+        $says = 'This link is for ' . self::$base . '/, and the app Tracking202 hosts at app.prosper202.com can sign in only to an https address';
+        $url = '/202-account/connect-app.php?' . http_build_query(self::hostedLink($http));
+        $answers = [self::call('GET', $url, $jar)];
+        foreach (['allow', 'deny'] as $decision) {
+            $answers[] = self::call('POST', $url, $jar, self::hostedLink($http) + ['token' => $token, 'access' => 'full', 'decision' => $decision]);
+        }
+        foreach ($answers as $answer) {
+            self::assertSame([400, ''], [$answer['status'], $answer['location']]);
+            self::assertStringContainsString($says, $answer['body']);
+            self::assertStringNotContainsString('<form', $answer['body']);
+        }
+        self::assertSame('', self::pending());
+
+        // Behind a TLS proxy that does not say so, the install sees itself as http; its address is still https.
+        $page = self::call('GET', '/202-account/connect-app.php?' . http_build_query(self::hostedLink()), $jar);
+        self::assertSame(200, $page['status'], $page['body']);
+        self::assertStringContainsString('name="decision"', $page['body']);
+    }
+
+    /** @dataProvider approvedForTheOther */
+    public function testACodeApprovedForOneKindOfAddressIsRefusedWithTheOther(string $approved, string $sent): void
+    {
+        $code = self::code(self::signIn(self::ADMIN), 'full', $approved === self::HOSTED ? self::hostedLink() : []);
+        $refused = self::exchange($code, ['redirect_uri' => $sent]);
+        self::assertSame([400, 'invalid_grant'], [$refused['status'], $refused['json']['code'] ?? null], $refused['body']);
+        self::assertStringContainsString('redirect_uri is not the one that was approved', $refused['json']['message']);
+        self::assertSame(400, self::exchange($code, ['redirect_uri' => $approved])['status'], 'a code tried is a code spent');
+        self::assertSame(0, self::keys(self::ADMIN));
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function approvedForTheOther(): array
+    {
+        return [
+            'the hosted app\'s, by an app on a computer' => [self::HOSTED, self::REDIRECT],
+            'an app\'s on this computer, by the hosted one' => [self::REDIRECT, self::HOSTED],
+        ];
+    }
+
     // ── The approval page ───────────────────────────────────────────────
 
     public function testThePageCannotBeFramedAndPreselectsNothingWhateverTheLinkAsks(): void
@@ -459,14 +614,14 @@ final class AppSignInServedIntegrationTest extends TestCase
     }
 
     /** @dataProvider unusableRedirects */
-    public function testACodeIsNeverSentAnywhereButThisComputer(mixed $redirect): void
+    public function testACodeIsNeverSentAnywhereElse(mixed $redirect): void
     {
         $jar = self::signIn(self::ADMIN);
         $token = self::form(self::call('GET', '/202-account/connect-app.php?' . http_build_query(self::link()), $jar)['body'])['token'];
         $link = self::link(['redirect_uri' => $redirect]);
         $page = self::call('GET', '/202-account/connect-app.php?' . http_build_query($link), $jar);
         self::assertSame([400, ''], [$page['status'], $page['location']]);
-        self::assertStringContainsString('This link cannot be used', $page['body']);
+        self::assertStringContainsString('This link would send the sign-in somewhere other than an app on this computer', $page['body']);
         self::assertStringNotContainsString('<form', $page['body']);
         foreach (['allow', 'deny'] as $decision) {
             $answer = self::call('POST', '/202-account/connect-app.php', $jar, $link + ['token' => $token, 'access' => 'full', 'decision' => $decision]);
