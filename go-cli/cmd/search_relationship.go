@@ -13,6 +13,7 @@ var relationshipNouns = func() map[string]bool {
 		"rule": true, "redirector": true, "key": true, "api key": true,
 		"user api key": true, "click filter": true, "link": true, "subid": true,
 		"filter": true, "ad group": true, "visit": true, "sale": true, "staged change": true,
+		"subscription": true,
 	}
 	for _, row := range commandEffectTable {
 		if !slices.ContainsFunc(strings.Fields(row.destructive), func(s string) bool {
@@ -73,6 +74,12 @@ func relatedAction(words []string, ask searchAsk) string {
 		slices.Contains(between, "s") {
 		child, owner = owner, child
 	}
+	// A rotator can send traffic to a campaign or page by default or
+	// through a routing rule. Inspect it before changing either route.
+	if ask.deletion() && (child == "campaign" || child == "landing page") &&
+		(owner == "rotator" || owner == "redirector" || owner == "rule") && slices.Contains(between, "from") {
+		return "p202 rotator get"
+	}
 	// "Remove user 5 from role 2" requests detachment. When the
 	// relationship has no detach operation, offer inspection only.
 	if ask.verb == "remove" && slices.Contains(between, "from") {
@@ -131,6 +138,11 @@ func relatedAction(words []string, ask searchAsk) string {
 	if child == "goal" && owner == "campaign" && ask.deletion() {
 		return "p202 goal campaign remove"
 	}
+	// An external subscription ID (e.g. sub_123) is not a record number.
+	// The request can still identify the upsert without selecting a record.
+	if child == "subscription" && owner == "customer" && ask.verb == "update" {
+		return "p202 ltv subscription upsert"
+	}
 	if child == "api key" {
 		child = "apikey"
 	}
@@ -183,6 +195,16 @@ func inspectRecord(name string) string {
 	return "p202 commands"
 }
 
+// A qualified rule name refers to the rule. In "rotator 3 rule 4"
+// the number separates two records instead.
+func nextFieldRecord(words []string) (string, int, int) {
+	name, start, end := nextRecord(words)
+	if (name == "rotator" || name == "redirector") && end < len(words) && words[end] == "rule" {
+		return "rule", start, end + 1
+	}
+	return name, start, end
+}
+
 // An update can assign a reference to a different record. In "update
 // tracker 4 campaign to 7" the campaign is a field, not the object being
 // changed. Require a singular field that the owner's update command accepts.
@@ -203,8 +225,8 @@ func fieldUpdate(tree commandTree, words []string, ask searchAsk) string {
 			nouns[i] = "link"
 		}
 	}
-	first, _, end := nextRecord(nouns)
-	second, start, stop := nextRecord(nouns[end:])
+	first, _, end := nextFieldRecord(nouns)
+	second, start, stop := nextFieldRecord(nouns[end:])
 	if first == "" || second == "" {
 		return ""
 	}
@@ -236,8 +258,15 @@ func fieldUpdate(tree commandTree, words []string, ask searchAsk) string {
 	default:
 		return ""
 	}
-	if owner == "rotator" && field == "rule" {
+	// These relationships are written outside the owner's generic update.
+	// A rule holds its destinations together in --redirects-json.
+	switch owner + "/" + field {
+	case "rotator/rule", "redirector/rule", "rule/campaign", "rule/landing page", "rule/link":
 		return "p202 rotator rule-update"
+	case "goal/campaign":
+		return "p202 goal campaign set"
+	case "subscription/customer":
+		return "p202 ltv subscription upsert"
 	}
 	if field == "click" && stop < len(words) && (words[stop] == "cpc" || words[stop] == "cpa") {
 		field += "-" + words[stop]
@@ -267,6 +296,15 @@ func fieldUpdate(tree commandTree, words []string, ask searchAsk) string {
 // value, and commas and conjunctions can all introduce another number.
 func singleFieldValue(clause string) bool {
 	words := strings.Fields(selectionPunctuation.Replace(strings.ToLower(clause)))
+	// A subscription upsert needs an external ID and an amount. A rule
+	// destination identifies neither the rotator nor the whole redirect set.
+	// Offer discovery without confirming a write from two numbers alone.
+	rule := slices.Contains(words, "rule")
+	if slices.Contains(words, "subscription") || rule &&
+		(slices.Contains(words, "campaign") || slices.Contains(words, "page") || slices.Contains(words, "landing-page") ||
+			slices.Contains(words, "link") || slices.Contains(words, "url")) {
+		return false
+	}
 	remaining := 2
 	if len(words) > 1 && words[1] == "its" {
 		remaining-- // The previous lookup identified the owner.
@@ -277,6 +315,9 @@ func singleFieldValue(clause string) bool {
 		switch {
 		case word == "cpc" || word == "cpa":
 			cost = true
+		case word == "0" && slices.Contains(words, "goal") && slices.Contains(words, "campaign"):
+			// A zero campaign can unlink a tracker but cannot share a goal.
+			return false
 		case recordID.MatchString(word) || word == "0" || (cost && selectionAmount.MatchString(word)):
 			remaining--
 			if remaining < 0 {

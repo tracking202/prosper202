@@ -619,7 +619,7 @@ func requestParts(query string) []string {
 				continuation = continuation || selectionPosition(word) || word == "that" || word == stemWord("this")
 			}
 		}
-		if len(out) > 0 && (recordID.MatchString(selector) || bareMalformedID(p) || continuation) {
+		if len(out) > 0 && (recordID.MatchString(selector) || bareMalformedID(out[len(out)-1], p) || continuation) {
 			out[len(out)-1] += " and " + p
 			continue
 		}
@@ -832,11 +832,24 @@ var recordID = regexp.MustCompile("^[1-9][0-9]*$")
 // number means. A payout of 0.25 is ordinary, a campaign ID of 0.25 is not.
 var malformedID = regexp.MustCompile(`^(?:[-+−][0-9]+|0[0-9]*|[-+−]?(?:\.[0-9]+|[0-9]+(?:[./-][0-9]+)+))$`)
 
-// Keep the bad member of "7 and 0.5 with no clicks" attached to the list.
-// A standalone step would leave the first ID eligible on its own.
-func bareMalformedID(part string) bool {
+// Keep "7 and 0.5 with no clicks" together so the first ID cannot be
+// acted on alone. In a read, a date can start a separate report, as in
+// "show campaign 4 and 2026-12-01 clicks". Keep paired dates together.
+func bareMalformedID(previous, part string) bool {
 	words := strings.Fields(part)
-	return len(words) > 0 && malformedID.MatchString(strings.TrimPrefix(words[0], "#"))
+	if len(words) == 0 || !malformedID.MatchString(strings.TrimPrefix(words[0], "#")) {
+		return false
+	}
+	if !datedReport(words) {
+		return true
+	}
+	before := strings.Fields(previous)
+	last := before[len(before)-1]
+	if selectionDate.MatchString(last) || shortDate.MatchString(last) {
+		return true
+	}
+	intent, _ := requestIntent(previous, intentUnstated)
+	return intent != intentRead || statedActions(requestWords(previous)).takes
 }
 
 // The last noun before a record number can be plural or part of a longer
@@ -866,12 +879,39 @@ var (
 	amountFields         = wordSet("amount value payout cost cpc cpa cpm price bid budget rate revenue refund spend fee commission")
 	saleNouns            = wordSet("conversion event lead purchase refund revenue sale")
 	ownerLinks           = wordSet("for on of to from by under in with")
+	reportSubjects       = stemSet("report breakdown stats statistics performance profit revenue spend cost clicks conversions sales traffic roi")
 )
+
+// A date or range immediately before a reporting subject is a period.
+// A later qualifying phrase like "with no clicks" is not enough.
+func datedReport(words []string) bool {
+	if len(words) < 2 || !selectionDate.MatchString(words[0]) && !shortDate.MatchString(words[0]) {
+		return false
+	}
+	if len(words) >= 4 && (words[1] == "and" || words[1] == "to" || words[1] == "through") &&
+		(shortDate.MatchString(words[2]) || selectionDate.MatchString(words[2])) {
+		words = words[2:]
+	}
+	return reportSubjects[stemWord(strings.ToLower(strings.TrimRight(words[1], ".!?")))]
+}
+
+// A grouping ("profit by campaign"), a filter ("clicks for tracker 4")
+// or a following report noun ("campaign 12/1 report") gives the date a
+// role beyond identifying the record. "Show campaign 12/1" lacks one.
+func reportDateContext(tokens []string, i int, haveID bool) bool {
+	for j, w := range tokens[:i] {
+		if w == "by" || w == "per" || haveID && ownerLinks[w] &&
+			(j > 1 || j == 1 && reportSubjects[stemWord(tokens[0])]) {
+			return true
+		}
+	}
+	return datedReport(tokens[i:])
+}
 
 // An amount can precede an owner ("record 12.50 for click 5") or follow
 // an ID ("set tracker 5 0.25 cpc"). Explicit IDs and lists still require
 // whole positive numbers. Short dates filter collections, not single IDs.
-func selectionValue(part, word, subject, verb string, creating, haveID bool) bool {
+func selectionValue(part, word, subject, verb string, creating, haveID, reporting bool) bool {
 	noun := stemWord(subject)
 	if !haveID && idWords[noun] {
 		return false
@@ -891,7 +931,7 @@ func selectionValue(part, word, subject, verb string, creating, haveID bool) boo
 	}
 	// "Clicks 2026-12" needs no opening verb. A request to change a
 	// record still needs its ID, even when the number resembles a date.
-	if isDate || !haveID && subject != noun && shortDate.MatchString(word) {
+	if isDate || reporting || !haveID && subject != noun && shortDate.MatchString(word) {
 		intent, _ := requestIntent(part, intentUnstated)
 		return intent != intentChange && !statedActions(requestWords(part)).takes
 	}
@@ -925,7 +965,8 @@ func invalidRecordSelection(part string) bool {
 				// "Add user 3 to role 4" relates existing records. In "add
 				// conversion 12.50 to click 4" the amount is part of the sale.
 				assigning := verb == "add" && !saleNouns[noun] && slices.Contains(tokens[i+1:], "to")
-				if !idList && !assigning && selectionValue(part, word, subject, verb, creating, haveID) {
+				reporting := shortDate.MatchString(word) && reportDateContext(tokens, i, haveID)
+				if !idList && !assigning && selectionValue(part, word, subject, verb, creating, haveID, reporting) {
 					subject, haveID, creating = "", false, false
 					continue
 				}
@@ -1452,6 +1493,17 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	if collectionSubject(clause, ask) != nil {
 		return "", false
 	}
+	// A dated read with its own subject can stand alone. The digits in
+	// "show clicks for campaign 4 12/1" do not select a position in the
+	// previous result. Keep references like "its trackers" scoped.
+	if !pointsBack(clause) && strings.ContainsAny(clause, "/-") {
+		for _, word := range strings.Fields(clause) {
+			word = strings.TrimRight(word, ".!?")
+			if selectionDate.MatchString(word) || shortDate.MatchString(word) {
+				return "", false
+			}
+		}
+	}
 	// Use the original nouns: "a user" selects one but "recent users"
 	// cannot supply a single ID for a following action. Only a partitive
 	// ("one of the users") can turn a named collection into one item.
@@ -1673,6 +1725,11 @@ func continueLookup(previous, part string) string {
 	}
 	if path, scoped := scopedFollowUp("", previous, ask); !scoped || path == "" {
 		return ""
+	}
+	// "Show tracker 7 and 12/25 clicks" includes a second read. Keep
+	// the period in the step and rank it as a collection, not a click ID.
+	if datedReport(strings.Fields(part)) {
+		return "show"
 	}
 	// A coordinated possessive shares the preceding read verb, but the
 	// child is a collection filtered by the parent, never a single record.

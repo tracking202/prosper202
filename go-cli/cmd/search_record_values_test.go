@@ -145,6 +145,10 @@ func TestSearchRejectsMalformedSelectionsBeforeRanking(t *testing.T) {
 		"add user 0 to role 4", "add role 0 to user 3", "add user 3 to role 0", "add role 4 to user 0",
 		"add campaign 0 to goal 3", "add user 0.25 to role 4",
 		"show campaign 12/25", "list campaigns ID 12/25", "show users 7 12/5",
+		"show campaigns by ID 12/1", "show stats by campaign id 12/1",
+		"show clicks for campaign #12/1", "show campaign 4 and 0.5 with no clicks",
+		"delete campaign 4 and 12/1 clicks", "delete clicks by campaign 12/1",
+		"update tracker 4 12/1 report", "show stats by campaign 0 12/1",
 		"send event 2026-12-01 for click 0", "create campaign ID 2026-12",
 	} {
 		t.Run(q, func(t *testing.T) {
@@ -192,6 +196,33 @@ func TestSearchValueInOneStep(t *testing.T) {
 				}
 			} else if !s.GoodMatch || len(s.Results) == 0 || s.Results[0].Command != tc.command {
 				t.Errorf("missing update: %+v", s)
+			}
+		})
+	}
+}
+
+// The date in a report is neither an invalid list member nor an ID for
+// the next step. Check both operations even when their order is reversed.
+func TestSearchDatedReadSteps(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, tc := range []struct{ query, first, second string }{
+		{"show campaign 4 then show clicks for campaign 4 12/1", "campaign get", "click list"},
+		{"list users then show clicks for campaign 4 2026-12-01", "user list", "click list"},
+		{"show campaign 4 then 2026-12-01 clicks", "campaign get", "click list"},
+		{"show tracker 7 and 12/25 clicks", "tracker get", "click list"},
+		{"show campaign 4 and 12/1 conversions", "campaign get", "conversion list"},
+		{"show clicks for campaign 4 12/25 then list users", "click list", "user list"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			a := searchJSON(t, tc.query)
+			if len(a.Steps) != 2 {
+				t.Fatalf("expected two reads, got %+v", a.Steps)
+			}
+			for i, command := range []string{tc.first, tc.second} {
+				s := a.Steps[i]
+				if s.Intent != intentRead || !s.GoodMatch || len(s.Results) == 0 || s.Results[0].Command != "p202 "+command {
+					t.Errorf("expected %s in step %d, got %+v", command, i+1, s)
+				}
 			}
 		})
 	}

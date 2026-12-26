@@ -76,11 +76,17 @@ func TestSearchRemovalScope(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
 	for q, want := range map[string]string{
-		"remove user 5 from role 2":         "user role remove",
-		"remove the user 5 from the role 2": "user role remove",
-		"remove customer 3 from webhook 2":  "ltv webhooks list",
-		"remove rotator 3 from rule 2":      "rotator get",
-		"remove app 3 from encoding 2":      "app encoding list",
+		"remove user 5 from role 2":                "user role remove",
+		"remove the user 5 from the role 2":        "user role remove",
+		"remove customer 3 from webhook 2":         "ltv webhooks list",
+		"remove rotator 3 from rule 2":             "rotator get",
+		"remove campaign 3 from rotator 2":         "rotator get",
+		"remove campaigns from redirector 2":       "rotator get",
+		"remove the landing page 9 from rotator 2": "rotator get",
+		"remove campaign 3 from rotator 2 rule 6":  "rotator get",
+		"remove campaign 3 from rule 6":            "rotator get",
+		"delete campaign 3 from rotator 2":         "rotator get",
+		"remove app 3 from encoding 2":             "app encoding list",
 	} {
 		t.Run(q, func(t *testing.T) {
 			a := searchJSON(t, q)
