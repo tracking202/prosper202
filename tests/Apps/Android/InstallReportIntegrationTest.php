@@ -277,6 +277,67 @@ final class InstallReportIntegrationTest extends TestCase
         self::assertSame($all['data']['totals'], $newest['totals']);
     }
 
+    public function testCampaignPageBoundsMemoryAndCountsAllInstalls(): void
+    {
+        $this->seed();
+        $by = ['platform' => 'android', 'group_by' => 'campaign'];
+        $before = self::jsonRound($this->report($by));
+        // Even the two installs without a campaign can head the page. Their
+        // NULL group must stay distinct from the other campaigns left out.
+        $first = self::jsonRound($this->report($by + ['limit' => 1]));
+        self::assertNull($first['data']['groups'][0]['aff_campaign_id']);
+        self::assertSame($before['data']['totals'], $first['data']['totals']);
+        self::assertTrue($first['meta']['groups_truncated']);
+
+        // A different campaign per click. Insert in sets, keeping the test
+        // itself small even when every campaign has to be counted.
+        for ($i = 1000; $i < 6000; $i += 500) {
+            $clicks = [];
+            for ($id = $i; $id < $i + 500; $id++) {
+                $clicks[] = "($id, 1, $id, 70, 0, " . self::CLICK_TIME . ')';
+            }
+            self::fixture('INSERT INTO 202_clicks'
+                . ' (click_id, user_id, aff_campaign_id, ppc_account_id, click_cpc, click_time)'
+                . ' VALUES ' . implode(',', $clicks));
+        }
+        self::fixture("INSERT INTO 202_app_installs
+            (user_id, registration_id, install_uuid, click_id, match_state, trusted, received_at)
+            SELECT 1, 5, UUID(), click_id, 'attributed', 1, click_time + 1 FROM 202_clicks WHERE click_id >= 1000");
+
+        memory_reset_peak_usage();
+        $start = memory_get_usage();
+        $page = self::jsonRound($this->report($by + ['limit' => 2]));
+        self::assertLessThan(8 * 1024 * 1024, memory_get_peak_usage() - $start);
+        self::assertTrue($page['meta']['groups_truncated']);
+        self::assertSame($before['data']['groups'], $page['data']['groups']);
+        self::assertSame(5004, $page['data']['totals']['received']);
+        self::assertSame(5002, $page['data']['totals']['installs']);
+        self::assertSame($before['data']['totals']['events'], $page['data']['totals']['events']);
+
+        $trusted = self::jsonRound($this->report($by + ['limit' => 1, 'trusted' => '1']));
+        self::assertSame([30], array_column($trusted['data']['groups'], 'aff_campaign_id'));
+        self::assertSame(5002, $trusted['data']['totals']['received']);
+    }
+
+    public function testRegistrationLimitKeepsTiesInIdOrderAndOmittedGoalsInTotals(): void
+    {
+        $this->seed();
+        self::fixture("INSERT INTO 202_app_registrations SET registration_id=7, user_id=1, platform='android',
+            app_key='com.example.second', app_name='Second', app_token=REPEAT('c',64), created_at=1, updated_at=1");
+        self::fixture("UPDATE 202_app_installs SET registration_id = 7
+            WHERE install_uuid IN ('" . self::U1 . "', '" . self::U3 . "')");
+        $by = ['platform' => 'android', 'group_by' => 'registration'];
+        $all = self::jsonRound($this->report($by + ['limit' => 2]));
+        self::assertFalse($all['meta']['groups_truncated']);
+        self::assertSame(['Summit', 'Second'], array_column($all['data']['groups'], 'app_name'));
+        $page = self::jsonRound($this->report($by + ['limit' => 1]));
+        self::assertTrue($page['meta']['groups_truncated']);
+        self::assertSame([$all['data']['groups'][0]], $page['data']['groups']);
+        self::assertSame(1, $page['data']['groups'][0]['goals_reached']);
+        self::assertSame(4, $page['data']['totals']['goals_reached']);
+        self::assertSame($all['data']['totals'], $page['data']['totals']);
+    }
+
     /**
      * Only an install's campaign is its click's: every other grouping
      * answers while another session holds the click table, whose join asks

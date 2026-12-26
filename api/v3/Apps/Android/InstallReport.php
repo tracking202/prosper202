@@ -98,6 +98,9 @@ final class InstallReport
     /** The one filter that reads the click (clickJoin()). */
     private const CAMPAIGN_FILTER = 'c.aff_campaign_id = ?';
 
+    /** IDs and timestamps are unsigned. NULL is a real campaign group, distinct from the omitted groups. */
+    private const OTHER_GROUP = -1;
+
     /** A live outcome of the install reached implausibly fast (FastGoalPolicy): the fast_goals filter's test. */
     private const FAST_OUTCOME_EXISTS = "EXISTS (SELECT 1 FROM 202_goal_outcomes fo WHERE fo.subject_type = 'install' AND fo.subject_id = i.install_row_id"
         . ' AND fo.user_id = i.user_id AND fo.superseded_at IS NULL AND fo.too_fast = 1)';
@@ -176,8 +179,9 @@ final class InstallReport
         }
         // The goal rows count outcomes, not installs, so only their totals
         // are read here, as one group.
-        $mode = self::GROUP_MODES[$groupBy === 'goal' ? 'platform' : $groupBy];
-        [$figures, $names] = $this->figures($mode['expr'], $where, $binds, $types, $gate, $clickJoin);
+        $grouping = $groupBy === 'goal' ? 'platform' : $groupBy;
+        $expr = $this->groupExpression($grouping, $where, $binds, $types, $clickJoin, $limit);
+        [$figures, $names] = $this->figures($expr, $where, $binds, $types, $gate, $clickJoin);
 
         if ($groupBy === 'goal') {
             [$groups, $truncated] = $this->goalGroups($where, $binds, $types, $gate, $clickJoin, $limit);
@@ -191,6 +195,53 @@ final class InstallReport
             'truncated' => $truncated,
             'trusted' => $explicitTrust ? 'as-filtered' : 'trusted-only',
         ];
+    }
+
+    /**
+     * Campaigns, registrations and days can outnumber the page many times
+     * over. Pick the page before reading its state and goal breakdowns.
+     * Both reads still include every install: combine the rest into one
+     * group for the totals, without building every omitted group in PHP.
+     *
+     * @param list<string> $where
+     * @param list<mixed> $binds
+     */
+    private function groupExpression(
+        string $groupBy,
+        array $where,
+        array $binds,
+        string $types,
+        string $clickJoin,
+        int $limit
+    ): string {
+        $expr = self::GROUP_MODES[$groupBy]['expr'];
+        if (!in_array($groupBy, ['campaign', 'registration', 'day'], true)) {
+            return $expr;
+        }
+        $order = $groupBy === 'day' ? 'grp DESC' : 'COUNT(*) DESC, grp';
+        $keys = $this->fetchAll(
+            "SELECT $expr AS grp FROM 202_app_installs i $clickJoin WHERE " . implode(' AND ', $where)
+            . " GROUP BY grp ORDER BY $order LIMIT ?",
+            $types . 'i',
+            [...$binds, $limit + 1]
+        );
+        if (count($keys) <= $limit) {
+            return $expr;
+        }
+        $ids = [];
+        $keep = [];
+        foreach (array_slice($keys, 0, $limit) as $key) {
+            if ($key['grp'] === null) {
+                $keep[] = "$expr IS NULL";
+            } else {
+                $ids[] = (int) $key['grp'];
+            }
+        }
+        if ($ids !== []) {
+            $keep[] = "$expr IN (" . implode(', ', $ids) . ')';
+        }
+
+        return 'CASE WHEN ' . implode(' OR ', $keep) . " THEN CAST($expr AS SIGNED) ELSE " . self::OTHER_GROUP . ' END';
     }
 
     /**
@@ -278,7 +329,8 @@ final class InstallReport
     private function installGroups(string $groupBy, array $figures, array $names, int $limit): array
     {
         $mode = self::GROUP_MODES[$groupBy];
-        $truncated = count($figures) > $limit;
+        $truncated = isset($figures[self::OTHER_GROUP]) || count($figures) > $limit;
+        unset($figures[self::OTHER_GROUP]);
         if ($mode['kind'] === 'day') {
             $figures = array_slice($figures, -$limit);
         } else {
@@ -690,7 +742,17 @@ final class InstallReport
     /** @param list<array<string, mixed>> $groups */
     private function attachRegistrations(array &$groups): void
     {
-        $rows = $this->fetchAll('SELECT registration_id, app_name, platform, app_key FROM 202_app_registrations WHERE user_id = ?', 'i', [$this->userId]);
+        if ($groups === []) {
+            return;
+        }
+        $ids = array_column($groups, 'registration_id');
+        $marks = implode(', ', array_fill(0, count($ids), '?'));
+        $rows = $this->fetchAll(
+            "SELECT registration_id, app_name, app_key FROM 202_app_registrations
+             WHERE user_id = ? AND registration_id IN ($marks)",
+            'i' . str_repeat('i', count($ids)),
+            [$this->userId, ...$ids]
+        );
         $byId = [];
         foreach ($rows as $row) {
             $byId[(int)$row['registration_id']] = $row;
