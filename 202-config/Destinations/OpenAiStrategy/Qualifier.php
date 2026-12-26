@@ -199,7 +199,8 @@ final class Qualifier
                   AND cl.superseded_by IS NULL AND cl.superseded_reason IS NULL AND cl.reverses_conv_id IS NULL');
             $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)), [$userId, ...$ids]);
             $first = [];
-            foreach ($this->conn->fetchAll($stmt) as $r) {
+            // The preview caps recent sales, but these customers' histories can span years.
+            $this->conn->eachRow($stmt, static function (array $r) use (&$first): void {
                 $row = [
                     'campaign' => (int) $r['campaign_id'], 'paid' => (int) $r['paid'] === 1, 'time' => (int) $r['t'], 'id' => (int) $r['id'],
                     'source' => (int) ($r['traffic_source'] ?? 0), 'oppref' => trim((string) ($r['oppref'] ?? '')),
@@ -210,7 +211,7 @@ final class Qualifier
                 if ($held === null || $row['time'] < $held[1]['time'] || ($row['time'] === $held[1]['time'] && $row['id'] < $held[1]['id'])) {
                     $first[$key] = [(int) $r['customer_id'], $row];
                 }
-            }
+            });
             foreach ($first as [$record, $row]) {
                 $this->firsts[$record][] = $row;
             }

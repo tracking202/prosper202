@@ -926,6 +926,44 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame('lead_created', $this->bodies[0]['events'][0]['type']);
     }
 
+    /** Only the first qualifying purchase matters, even with years of earlier orders. */
+    public function testPreviewKeepsLongPurchaseHistoriesWithinTheRequestBudget(): void
+    {
+        $store = $this->store();
+        $rules = ['enabled' => true, 'hold_days' => 0, 'new_customers_only' => true];
+        $dest = $this->destination($store, $rules);
+        $this->sale(100, 'first', '12.50', 9);
+        for ($id = 101; $id <= 132; $id++) {
+            self::fixture("INSERT INTO 202_customers SET customer_id=$id, user_id=1, primary_ref='c-$id',
+                first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+            $this->sale($id, "today-$id", '12.50', $id);
+        }
+        // Give the other 32 customers 512 daily purchases each outside the preview window.
+        $days = implode(' UNION ALL ', array_map(static fn (int $day): string => "SELECT $day AS age", range(32, 543)));
+        self::fixture("INSERT INTO 202_conversion_logs
+            (click_id, campaign_id, user_id, click_payout, customer_id, conv_time, transaction_id, dedupe_key, currency)
+            SELECT click_id, campaign_id, user_id, click_payout, customer_id, conv_time - age * 86400,
+                CONCAT('prior-', click_id, '-', age), CONCAT('prior-', age), currency
+            FROM 202_conversion_logs CROSS JOIN ($days) AS history WHERE customer_id BETWEEN 101 AND 132");
+        $reader = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $now = time() + 60;
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $preview = $reader->read(1, $dest, ['preview'], null, null, 30, $now)['preview'];
+        $used = memory_get_peak_usage() - $before;
+        self::assertSame(33, $preview['checked']);
+        self::assertSame(['n' => 1, 'amount' => ['USD' => '12.50000']], $preview['goal']);
+        self::assertSame('returning_customer', $preview['excluded']['reasons'][0]['code']);
+        self::assertSame(32, $preview['excluded']['reasons'][0]['n']);
+        self::assertLessThan(4 * 1024 * 1024, $used, 'Only 33 current sales and one history group per customer');
+
+        $rules['new_customers_only'] = false;
+        $store->setStrategy(1, $dest, $rules, time());
+        $all = $reader->read(1, $dest, ['preview'], null, null, 30, $now)['preview'];
+        self::assertSame(['n' => 33, 'amount' => ['USD' => '412.50000']], $all['goal']);
+        self::assertSame(0, $all['excluded']['n']);
+    }
+
     public function testPreviewSeparatesFirstRefundTimingFromActualGoalExclusions(): void
     {
         $store = $this->store();
