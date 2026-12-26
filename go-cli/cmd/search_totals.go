@@ -25,7 +25,8 @@ const (
 	totalAds    // what the money went on
 	totalSpend  // spend, as a thing or an act
 	totalCost   // "the cost" is also a price
-	totalAct    // made, paid: a total only of "how much" or "what"
+	totalEarn   // "how many sales did we make" asks for a count
+	totalAct    // paid: a total only of "how much" or "what"
 	totalLoss   // the same, and "the sales we lost" is not the sales
 	totalResult // profit, revenue
 	totalCount  // clicks: a total only of "how many", or in total
@@ -51,7 +52,8 @@ var totalPhrases = func() map[totalWord][][]string {
 			"for ads|for my ads|for our ads|for advertising|for traffic|for paid traffic|on all campaigns|on all my campaigns|on all our campaigns",
 		totalSpend:  "spend|spent|spending|ad spend|ads spend|ad spending|adspend|advertising spend|marketing spend|media spend|traffic spend|money spent",
 		totalCost:   "cost|costs|it cost me|it cost us|ad cost|ad costs|ads cost|advertising cost|advertising costs|traffic cost|traffic costs|media cost|media costs|marketing cost|marketing costs",
-		totalAct:    "make|made|earn|earned|bring in|brought in|pay|paid|burn|burned|burnt|burn through|go through|gone through|go out|went out|gone out",
+		totalEarn:   "make|made|earn|earned",
+		totalAct:    "bring in|brought in|pay|paid|burn|burned|burnt|burn through|go through|gone through|go out|went out|gone out",
 		totalLoss:   "lose|lost",
 		totalResult: "profit|profits|net profit|profit or loss|revenue|income|earnings|roi|roas|conversion rate|cpc|cpa|epc",
 		totalCount:  "clicks|conversions|sales|leads",
@@ -108,9 +110,11 @@ func accountTotal(query string) (window string, ok bool) {
 	switch {
 	case seen[totalSubject] && !asks && !seen[totalHowMany] && !seen[totalWhole]:
 		return "", false
+	case seen[totalEarn] && !asks && !seen[totalHowMany]:
+		return "", false
 	case (seen[totalAct] || seen[totalLoss]) && !asks:
 		return "", false
-	case seen[totalLoss] && (seen[totalSpend] || seen[totalCost] || seen[totalResult] || seen[totalCount] || seen[totalAct]):
+	case seen[totalLoss] && (seen[totalSpend] || seen[totalCost] || seen[totalResult] || seen[totalCount] || seen[totalAct] || seen[totalEarn]):
 		return "", false
 	case seen[totalHowMany] && !seen[totalCount], seen[totalCount] && !seen[totalHowMany] && !seen[totalWhole]:
 		return "", false
@@ -119,7 +123,7 @@ func accountTotal(query string) (window string, ok bool) {
 	switch {
 	case seen[totalSpend], seen[totalResult]:
 		return window, when || seen[totalWhole] || seen[totalHowMuch]
-	case seen[totalCost], seen[totalAct], seen[totalLoss]:
+	case seen[totalCost], seen[totalAct], seen[totalLoss], seen[totalEarn]:
 		return window, when || seen[totalWhole]
 	case seen[totalCount]:
 		return window, when
@@ -198,7 +202,7 @@ func afterMoment(words []string, i int, started bool) int {
 		}
 	}
 	switch w := word(at); {
-	case w == "today" || w == "yesterday":
+	case slices.Contains(reportPeriods, w):
 		return at + 1
 	case w == "all" && word(at+1) == "time", w == "right" && word(at+1) == "now", w == "this" && word(at+1) == "morning":
 		return at + 2

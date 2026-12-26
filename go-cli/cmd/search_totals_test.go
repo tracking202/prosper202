@@ -38,6 +38,7 @@ func TestAsksForATotal(t *testing.T) {
 		// another figure
 		"how much can I spend today", "how much may I spend", "how much will we spend this month", "total spend next week", "how much are we spending a day",
 		"how much did customers spend last month", "how much did I spend yesterday vs today", "how much did I spend today and yesterday",
+		"how many sales did we lose yesterday", "how many leads did we pay yesterday",
 		"how many sales did we lose last week", "how much revenue did we lose yesterday", "how much ad spend was lost yesterday", "how many spend yesterday",
 		"how much does it cost", "how much is the cost", "what did I spend it on", "what is our spend", "total spend yesterday and", "total spend and yesterday", "total spend yesterday last week", "total spend < yesterday",
 		// not a question about it
@@ -87,16 +88,20 @@ func TestAfterWindow(t *testing.T) {
 func TestSearchAnswersATotalWithTheAccountsTotals(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, try := range map[string]string{
-		"how much did I spend yesterday":     "p202 report summary --period yesterday",
-		"how much did we spend yesterday":    "p202 report summary --period yesterday",
-		"what did we spend today":            "p202 report summary --period today",
-		"what was my profit yesterday":       "p202 report summary --period yesterday",
-		"ad spend yesterday":                 "p202 report summary --period yesterday",
-		"total revenue last fourteen days":   "p202 report summary --period last14",
-		"what did we spend last seven days":  "p202 report summary --period last7",
-		"total ad spend last month":          "p202 report summary --period lastmonth",
-		"what did we spend in February 2024": "p202 report summary --time-from 2024-02-01 --time-to 2024-02-29",
-		"how much did we spend last 7 days":  "p202 report summary --period last7",
+		"total spend last7":                     "p202 report summary --period last7",
+		"total revenue thismonth":               "p202 report summary --period thismonth",
+		"how many sales did we make yesterday":  "p202 report summary --period yesterday",
+		"how many leads did we earn last month": "p202 report summary --period lastmonth",
+		"how much did I spend yesterday":        "p202 report summary --period yesterday",
+		"how much did we spend yesterday":       "p202 report summary --period yesterday",
+		"what did we spend today":               "p202 report summary --period today",
+		"what was my profit yesterday":          "p202 report summary --period yesterday",
+		"ad spend yesterday":                    "p202 report summary --period yesterday",
+		"total revenue last fourteen days":      "p202 report summary --period last14",
+		"what did we spend last seven days":     "p202 report summary --period last7",
+		"total ad spend last month":             "p202 report summary --period lastmonth",
+		"what did we spend in February 2024":    "p202 report summary --time-from 2024-02-01 --time-to 2024-02-29",
+		"how much did we spend last 7 days":     "p202 report summary --period last7",
 	} {
 		a := searchJSON(t, strings.Fields(query)...)
 		if len(a.Results) == 0 || a.Results[0].Command != reportTotalsCommand || !a.GoodMatch || a.Results[0].Try != try {
