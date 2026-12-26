@@ -89,8 +89,8 @@ func fetchAllRows(c *api.Client, endpoint string) ([]map[string]interface{}, err
 	return fetchLookupRows(c, endpoint, nil)
 }
 
-// Background lookups for a report, export or comparison must not
-// initialize missing public IDs as a side effect of reading the rows.
+// These reads must not fill missing public IDs or advance a saved
+// postback's scheduled token requirement.
 func lookupGet(c *api.Client) func(string, map[string]string) ([]byte, error) {
 	return func(path string, params map[string]string) ([]byte, error) {
 		return c.GetWithHeaders(path, params, map[string]string{"X-P202-Skip-Initialization": "1"})

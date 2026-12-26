@@ -341,6 +341,14 @@ final class PostbackAuthServedIntegrationTest extends TestCase
         self::assertSame(422, $status);
         self::assertArrayHasKey('postback_id', $answer['field_errors'] ?? $answer['errors'] ?? []);
         self::assertSame(422, self::request('GET', '/conversions/postback-code?postback_id=' . $one['postback_id'], self::$keys['read'])[0]);
+        $headers = ['X-P202-Skip-Initialization: 1'];
+        $code = '/conversions/postback-code?postback_id=';
+        $mine = $code . $one['postback_id'];
+        self::assertSame(422, self::request('GET', $code . $theirs->id, self::$keys['write'], null, $headers)[0]);
+        self::assertSame(422, self::request('GET', $mine, self::$keys['read'], null, $headers)[0]);
+        [$status, $body] = self::request('GET', $mine, self::$keys['write'], null, $headers);
+        self::assertSame(200, $status);
+        self::assertSame($one['token'], $body['data']['postback_token']);
         self::assertSame(422, self::request('POST', $path . '/apply-mode', self::$keys['write'], ['override_ids' => [$theirs->id]])[0]);
 
         // The page's permission too: a role without it is refused with the scope.

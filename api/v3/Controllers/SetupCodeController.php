@@ -277,10 +277,15 @@ final class SetupCodeController
                 $errors['campaign_id'] = "Campaign $campaignId is not yours, or it was removed";
             }
         }
+        $skip = LookupOptions::skipInitialization($server);
         $postback = null;
         if (array_key_exists('postback_id', $query)) {
             $postbackId = is_string($query['postback_id']) ? self::positiveId($query['postback_id']) : null;
-            $postback = $postbackId === null || !$withToken ? null : $this->savedPostbacks()->find($this->userId, $postbackId, time());
+            if ($postbackId !== null && $withToken) {
+                $postback = $skip
+                    ? $this->savedPostbacks()->findStored($this->userId, $postbackId)
+                    : $this->savedPostbacks()->find($this->userId, $postbackId);
+            }
             if ($postback === null) {
                 $errors['postback_id'] = $withToken
                     ? 'Must be one of your saved postbacks (a whole number from `p202 conversion saved-postback list`)'
@@ -301,7 +306,6 @@ final class SetupCodeController
         // caller that may write conversions; a saved postback's carry its id
         // and its own token.
         $auth = null;
-        $skip = LookupOptions::skipInitialization($server);
         if ($postback !== null) {
             $mode = $postback->mode;
             $token = $this->savedPostbacks()->shown($postback, time())['settings']->token;

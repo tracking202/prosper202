@@ -489,6 +489,13 @@ set individually. It never changes one that was unless `override_ids` names it:
 those are answered under `left_alone`, beside `changed` and `already`, so
 preview it with `?dry_run=1` to see which it would leave.
 
+For a list, detail, readiness or postback-code lookup, the header
+`X-P202-Skip-Initialization: 1` reports the stored mode without checking whether
+a scheduled token requirement should take effect. With `postback_id`, a
+postback-code lookup still requires `conversions:write` and returns the saved
+postback's existing token. Without `postback_id`, the same header leaves out
+the account token and explains why in `postback_token_withheld`.
+
 A date a saved postback took from the account works as the account's does, for
 the requests that name it: on that date it starts requiring its token if every
 request of a full week that named it carried a valid one, and is held at `off`

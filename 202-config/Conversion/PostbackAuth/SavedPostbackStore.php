@@ -55,20 +55,35 @@ final class SavedPostbackStore
     /** @return list<SavedPostback> the account's live ones, by name */
     public function all(int $userId, ?int $now = null): array
     {
+        $now ??= time();
+
+        return array_map(fn (SavedPostback $p): SavedPostback => $this->switched($p, $now), $this->storedList($userId));
+    }
+
+    /** @return list<SavedPostback> the account's live ones without evaluating scheduled switches */
+    public function storedList(int $userId): array
+    {
         $stmt = $this->conn->prepareWrite('SELECT ' . self::COLUMNS . ' FROM `' . self::TABLE . '`'
             . ' WHERE user_id = ? AND deleted_at IS NULL ORDER BY name, postback_id');
         $this->conn->bind($stmt, 'i', [$userId]);
-        $now ??= time();
 
-        return array_map(fn (array $row): SavedPostback => $this->switched(self::of($row), $now), $this->conn->fetchAll($stmt));
+        return array_map(self::of(...), $this->conn->fetchAll($stmt));
     }
 
     /** The account's live postback $postbackId, or null. */
     public function find(int $userId, int $postbackId, ?int $now = null): ?SavedPostback
     {
+        $postback = $this->findStored($userId, $postbackId);
+
+        return $postback === null ? null : $this->switched($postback, $now ?? time());
+    }
+
+    /** The account's live postback without evaluating a scheduled switch, or null. */
+    public function findStored(int $userId, int $postbackId): ?SavedPostback
+    {
         $row = $this->row($userId, $postbackId, false);
 
-        return $row === null ? null : $this->switched(self::of($row), $now ?? time());
+        return $row === null ? null : self::of($row);
     }
 
     /**
