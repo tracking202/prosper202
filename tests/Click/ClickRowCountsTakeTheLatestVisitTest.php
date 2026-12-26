@@ -52,23 +52,15 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
             . ' interpolated after AND.'],
         '202-config/Attribution/AttributionRollup.php::buildHours' => [4, 'Each of the four holds isLatest(\'c\') in'
             . ' $latest, interpolated after AND.'],
-        '202-config/Click/ClickRetention.php::{main}' => [1, 'COUNT_EXPIRED: COUNT(DISTINCT c.click_id) of the clicks'
-            . ' every visit of which is before the cutoff, each once.'],
-        '202-config/Click/ClickRetention.php::countOlderThan' => [2, 'COUNT_EXPIRED, each click once; and the rows of'
-            . ' each click table the expired clicks own, which the deletion removes, every visit\'s on purpose.'],
-        '202-config/Click/ClickRetention.php::clicksOlderThan' => [1, 'COUNT_EXPIRED, each click once.'],
         '202-config/Click/ReClickBackfill.php::reClickedClicks' => [1, 'Finds the re-clicked clicks by counting each'
             . ' click\'s visits (HAVING COUNT(*) > 1): it counts visits on purpose.'],
         '202-config/Ltv/MysqlLtvRepository.php::breakdown' => [1, 'The spend sum\'s isLatest(\'sc\') is held in'
             . ' $spendWhere.'],
+        '202-config/Ltv/MysqlLtvRepository.php::acquisitionClick' => [1, 'Weighs the account\'s rows, every'
+            . ' visit\'s, against the lookups breakdown() would make instead of reading them. No figure is'
+            . ' made of it.'],
         'api/legacy/functions.php::reportQuery' => [1, 'Each group\'s figures append isLatest(\'2c\'), held in'
             . ' $latest, in a later statement.'],
-        'api/v3/Apps/Android/InstallReport.php::installGroups' => [2, 'The WHERE is buildFilters()\' list, whose'
-            . ' second condition is isLatest(\'c\'), joined with AND.'],
-        'api/v3/Apps/Android/InstallReport.php::goalGroups' => [1, 'The WHERE is buildFilters()\' list, whose'
-            . ' second condition is isLatest(\'c\'), joined with AND.'],
-        'api/v3/Apps/Android/InstallReport.php::totals' => [2, 'The WHERE is buildFilters()\' list, whose second'
-            . ' condition is isLatest(\'c\'), joined with AND.'],
         'api/v3/Controllers/AdministrationController.php::retentionState' => [1, 'COUNT(DISTINCT click_id): each'
             . ' click once.'],
         'api/v3/Controllers/ClicksController.php::{main}' => [1, 'list() (a keyword, so read as {main}): GET /clicks'
@@ -76,7 +68,7 @@ final class ClickRowCountsTakeTheLatestVisitTest extends TestCase
     ];
 
     /** The list only shrinks: raise this only with a reason a reviewer accepts. */
-    private const CEILING = 14;
+    private const CEILING = 9;
 
     private const COUNTS = '/(?<![\w\x00`.])(?:SUM|COUNT|AVG)\s*\(/i';
 

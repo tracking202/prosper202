@@ -7,6 +7,7 @@ namespace Tests\Apps\Apple;
 use Api\V3\Controllers\AppRegistrationsController;
 use Api\V3\Controllers\AppSkanEncodingsController;
 use Api\V3\Controllers\AppPostbacksController;
+use Api\V3\Controllers\AppReportController;
 use Api\V3\Apps\Apple\AdAttributionKitProtocol;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
@@ -624,6 +625,7 @@ final class AppControllersTest extends TestCase
             'unvouched_count' => 0, 'test_count' => 1,
         ];
         $db = $this->createMysqliMock([
+            'AS first_copy' => [],
             'AS postbacks' => [
                 ['grp_protocol' => 'adattributionkit', 'grp_conversion_type' => 're-engagement'] + $metrics,
             ],
@@ -663,7 +665,9 @@ final class AppControllersTest extends TestCase
 
         $usingIdentity = array_values(array_filter(
             $this->capturedStatements('SELECT'),
-            static fn(array $s): bool => str_contains($s['sql'], 'COUNT(DISTINCT') || str_contains($s['sql'], 'MIN(postback_id)')
+            static fn(array $s): bool => str_contains($s['sql'], 'COUNT(DISTINCT')
+                || str_contains($s['sql'], 'MIN(postback_id)')
+                || str_contains($s['sql'], 'AS first_copy')
         ));
         $this->assertCount(
             3,
@@ -728,7 +732,7 @@ final class AppControllersTest extends TestCase
             'unvouched_count' => 0, 'test_count' => 0,
         ];
         $day = intdiv(time(), 86400) * 86400;
-        $db = $this->capturingDb(['AS postbacks' => [
+        $db = $this->capturingDb(['AS first_copy' => [], 'AS postbacks' => [
             ['grp_day' => $day] + $metrics,
             ['grp_day' => $day - 86400] + $metrics,
             ['grp_day' => $day - 2 * 86400] + $metrics,
@@ -750,7 +754,7 @@ final class AppControllersTest extends TestCase
             $totals[0]['sql'],
             'the totals query must not carry the window the group query bounded itself with'
         );
-        $this->assertSame('i', $totals[0]['types'], 'user_id only: no synthetic time_from');
+        $this->assertSame('ii', $totals[0]['types'], 'user_id, of the rows and of their copies: no synthetic time_from');
         $this->assertTrue($report['meta']['groups_truncated']);
         $this->assertCount(2, $report['data']['groups']);
     }
@@ -758,7 +762,24 @@ final class AppControllersTest extends TestCase
     public function testReportDecodesConversionValuesThroughTheRules(): void
     {
         $day = 1700006400; // divisible by 86400 → 2023-11-15 UTC
+        $none = array_fill_keys(AppPostbacksController::metricKeys(), 0);
+        $value = static fn (?int $app, ?int $fine, ?string $coarse, int $n): array => [
+            'cv_app_id' => $app, 'conversion_value' => $fine, 'coarse_conversion_value' => $coarse, 'cv_segment' => 2,
+            'cnt' => $n, 'postbacks' => $n, 'installs' => $n, 'trusted_count' => $n,
+        ] + $none;
         $db = $this->createMysqliMock([
+            // The whole window by value, its metrics beside each: the same
+            // postbacks, and a lost one and an unvouched one that no copy
+            // decodes.
+            'AS first_copy' => [
+                $value(997, 63, null, 2),
+                $value(998, 63, null, 1),
+                $value(998, 7, null, 1),
+                $value(999, null, 'high', 1),
+                $value(998, null, null, 1),
+                ['postbacks' => 2, 'losses' => 1, 'trusted_count' => 1, 'unvouched_count' => 1]
+                    + $value(null, null, null, 0),
+            ],
             // Per-group aggregates.
             'AS postbacks' => [[
                 'grp_day' => $day, 'postbacks' => 6, 'losses' => 1, 'installs' => 4,
@@ -831,6 +852,16 @@ final class AppControllersTest extends TestCase
         $this->assertSame(['count' => 2, 'revenue' => 199.98], $events['premium_purchase']);
         $this->assertSame(['count' => 1, 'revenue' => 49.99], $events['purchase']);
         $this->assertSame(['count' => 1, 'revenue' => 10.0], $events['high_value']);
+
+        // The totals hold every value's postbacks, and the same decode.
+        $totals = $result['data']['totals'];
+        $counted = ['postbacks' => 8, 'losses' => 1, 'installs' => 6, 'trusted_count' => 7, 'unvouched_count' => 1];
+        $this->assertSame($counted, array_intersect_key($totals, $counted));
+        foreach (['measurable', 'decoded', 'undecoded', 'ambiguous_encoding', 'null_conversion_values'] as $key) {
+            $this->assertSame($group[$key], $totals[$key], $key);
+        }
+        $this->assertSame($group['decoded_revenue'], $totals['decoded_revenue']);
+        $this->assertEquals($group['events'], $totals['events']);
     }
 
     public function testAValueWhoseMeaningChangedInsideTheHorizonIsAmbiguous(): void
@@ -846,6 +877,7 @@ final class AppControllersTest extends TestCase
             return count(array_filter([1, 1 + $horizon, $edit, $edit + $horizon], static fn (int $b): bool => $b <= $at));
         };
         $db = $this->createMysqliMock([
+            'AS first_copy' => [],
             'AS postbacks' => [['grp_day' => 0, 'postbacks' => 6, 'losses' => 0, 'installs' => 6, 'redownloads' => 0, 'reengagements' => 0,
                 'trusted_count' => 6, 'refuted_count' => 0, 'unvouched_count' => 0, 'test_count' => 0]],
             'cv_app_id' => [
@@ -887,6 +919,7 @@ final class AppControllersTest extends TestCase
         // logged.
         $edit = 1_700_000_000;
         $db = $this->createMysqliMock([
+            'AS first_copy' => [],
             'AS postbacks' => [['grp_day' => 0, 'postbacks' => 2, 'losses' => 0, 'installs' => 2, 'redownloads' => 0, 'reengagements' => 0,
                 'trusted_count' => 2, 'refuted_count' => 0, 'unvouched_count' => 0, 'test_count' => 0]],
             'cv_app_id' => [
@@ -997,23 +1030,71 @@ final class AppControllersTest extends TestCase
      */
     public function testEveryMetricTheReportSelectsIsOneTheReadersLookFor(): void
     {
-        $columns = $this->metricColumns();
+        $conditions = $this->metricConditions();
 
         $this->assertSame(
-            array_keys($columns),
+            array_keys($conditions),
             AppPostbacksController::metricKeys(),
-            'metricKeys() must name exactly the aliases metricColumns() selects, in order'
+            'metricKeys() must name exactly the aliases metricConditions() holds, in order'
         );
 
-        foreach ($columns as $alias => $expression) {
-            // Every metric counts distinct identities, so a postback stored
-            // twice cannot inflate one. `postbacks` counts them all; the rest
-            // narrow with a CASE.
-            $this->assertStringStartsWith('COUNT(DISTINCT', $expression, "metric $alias must de-duplicate");
-            if ($alias !== 'postbacks') {
-                $this->assertStringContainsString('CASE WHEN', $expression, "metric $alias should be conditional");
-            }
+        $db = $this->capturingDb();
+        (new AppPostbacksController($db, 1))->report(['group_by' => 'day', 'time_from' => 0]);
+        $grouped = $this->groupedAggregates()[0]['sql'];
+        $totals = $this->ungroupedTotals()[0]['sql'];
+        // Every metric counts distinct identities, so a postback stored
+        // twice cannot inflate one: in a group with COUNT(DISTINCT), in the
+        // totals as rows holding one identity each. `postbacks` counts them
+        // all; the rest narrow with a CASE.
+        foreach (array_keys($conditions) as $alias) {
+            $all = $alias === 'postbacks';
+            $this->assertSame($all, $conditions[$alias] === null, "metric $alias should be conditional");
+            $this->assertStringContainsString($all ? 'COUNT(*) AS postbacks' : "SUM(u.$alias) AS $alias", $totals);
+            $this->assertSame(
+                1,
+                preg_match("/COUNT\\(DISTINCT (CASE WHEN )?(?:(?! AS \\w+,).)*? AS $alias\\b/", $grouped, $m),
+                "metric $alias must de-duplicate"
+            );
+            $this->assertSame($all, ($m[1] ?? '') === '', "metric $alias should be conditional");
         }
+        $this->assertStringContainsString('GROUP BY CAST(CONCAT_WS(', $totals);
+    }
+
+    /**
+     * Counting identities over the window is what a report costs, so each
+     * figure is read once: the groups, the totals with their decode, and the
+     * groups' decode. The platform, one constant group, is the totals.
+     *
+     * @dataProvider reportReads
+     */
+    public function testTheReportCountsTheWindowOncePerFigure(string $groupBy, int $reads): void
+    {
+        $metrics = array_fill_keys(AppPostbacksController::metricKeys(), 1);
+        $db = $this->capturingDb([
+            'AS first_copy' => [[
+                'cv_app_id' => 9, 'conversion_value' => 1, 'coarse_conversion_value' => null,
+                'cv_segment' => 0, 'cnt' => 1,
+            ] + $metrics],
+            'AS postbacks' => [['grp_day' => 86400, 'grp_ad_network_id' => 'a.skadnetwork'] + $metrics],
+        ]);
+        $data = (new AppReportController($db, 1))
+            ->report(['platform' => 'ios', 'group_by' => $groupBy, 'time_from' => 1])['data'];
+
+        $this->assertCount($reads, array_filter(
+            $this->capturedStatements('SELECT'),
+            static fn (array $s): bool => str_contains($s['sql'], 'CONCAT(LENGTH(transaction_id)')
+                && !str_contains($s['sql'], '1 = 0')
+        ));
+        $this->assertCount(1, $data['groups']);
+        $this->assertSame([1, 1], [$data['totals']['postbacks'], $data['totals']['undecoded']]);
+    }
+
+    /** @return iterable<string, array{string, int}> */
+    public static function reportReads(): iterable
+    {
+        yield 'by day' => ['day', 3];
+        yield 'by ad network' => ['ad-network', 3];
+        yield 'by platform' => ['platform', 1];
     }
 
     /**
@@ -1031,7 +1112,7 @@ final class AppControllersTest extends TestCase
             'CONVERSION_METRICS must cover exactly the stored conversion_type vocabulary'
         );
 
-        $columns = $this->metricColumns();
+        $columns = $this->metricConditions();
         foreach ($this->conversionMetrics() as $conversionType => $alias) {
             $this->assertArrayHasKey($alias, $columns, "no column for conversion type $conversionType");
             $this->assertStringContainsString(
@@ -1044,8 +1125,8 @@ final class AppControllersTest extends TestCase
 
     /**
      * The report's grouped aggregate queries. The ungrouped totals select the
-     * same metric columns, so 'AS postbacks' alone no longer tells the two
-     * apart; GROUP BY does.
+     * same metric columns, so 'AS postbacks' alone does not tell the two
+     * apart; the copy each postback decodes through does.
      *
      * @return list<array{sql: string, types: string}>
      */
@@ -1054,7 +1135,7 @@ final class AppControllersTest extends TestCase
         return array_values(array_filter(
             $this->capturedStatements('SELECT'),
             static fn(array $s): bool => str_contains($s['sql'], 'AS postbacks')
-                && str_contains($s['sql'], 'GROUP BY')
+                && !str_contains($s['sql'], 'AS first_copy')
         ));
     }
 
@@ -1068,7 +1149,7 @@ final class AppControllersTest extends TestCase
         return array_values(array_filter(
             $this->capturedStatements('SELECT'),
             static fn(array $s): bool => str_contains($s['sql'], 'AS postbacks')
-                && !str_contains($s['sql'], 'GROUP BY')
+                && str_contains($s['sql'], 'AS first_copy')
         ));
     }
 
@@ -1098,7 +1179,8 @@ final class AppControllersTest extends TestCase
         }
         // user_id, two registration ids, then the grouped query's own LIMIT bind.
         $this->assertSame('iiii', $this->groupedAggregates()[0]['types']);
-        $this->assertSame('iii', $this->ungroupedTotals()[0]['types']);
+        // user_id, the ids, and the account the copies are read under.
+        $this->assertSame('iiii', $this->ungroupedTotals()[0]['types']);
     }
 
     public function testRegistrationIdsAcceptsACommaStringAndTrimsIt(): void
@@ -1212,13 +1294,13 @@ final class AppControllersTest extends TestCase
         $this->assertSame(502, strlen($this->groupedAggregates()[0]['types']));
     }
 
-    /** @return array<string, string> */
-    private function metricColumns(): array
+    /** @return array<string, string|null> */
+    private function metricConditions(): array
     {
-        $method = new \ReflectionMethod(AppPostbacksController::class, 'metricColumns');
+        $method = new \ReflectionMethod(AppPostbacksController::class, 'metricConditions');
         $method->setAccessible(true);
 
-        return $method->invoke(null, 'trusted = 1', 'ident', 'won', 'first', 'development');
+        return $method->invoke(null, 'trusted = 1', 'won', 'first', 'development');
     }
 
     /** @return array<string, string> */

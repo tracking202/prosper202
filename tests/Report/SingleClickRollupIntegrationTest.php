@@ -93,6 +93,48 @@ final class SingleClickRollupIntegrationTest extends TestCase
         self::assertEqualsWithDelta(0.25, (float) $rows[0]['cost'], 0.00001);
     }
 
+    /** Named by its time, a new click's one visit is the row the rollup by id writes, from one partition. */
+    public function testARollupThatNamesTheOnlyVisitWritesTheSameRow(): void
+    {
+        $visit = (int) self::$db->query('SELECT click_time FROM 202_clicks WHERE click_id = ' . self::CLICK)
+            ->fetch_row()[0];
+        $row = static fn (): array => self::$db->query('SELECT * FROM 202_dataengine WHERE click_id = ' . self::CLICK)
+            ->fetch_all(MYSQLI_ASSOC);
+        foreach (ClickRollupSql::forClick('202_dataengine', self::CLICK) as $sql) {
+            self::q($sql);
+        }
+        $byId = $row();
+        self::assertCount(1, $byId);
+        self::q('DELETE FROM 202_dataengine WHERE click_id = ' . self::CLICK);
+
+        $named = ClickRollupSql::forClick('202_dataengine', self::CLICK, $visit);
+        self::q($named['rollup']);
+        self::assertSame($byId, $row());
+
+        $plan = self::$db->query((self::$partitions ? 'EXPLAIN PARTITIONS ' : 'EXPLAIN ') . $named['rollup']);
+        self::assertInstanceOf(\mysqli_result::class, $plan, self::$db->error);
+        $clicks = array_column($plan->fetch_all(MYSQLI_ASSOC), null, 'table')['2c'] ?? null;
+        self::assertIsArray($clicks, 'the plan reads 202_clicks');
+        self::assertSame('click_id', $clicks['key']);
+        if (self::$partitions) {
+            self::assertCount(1, explode(',', (string) $clicks['partitions']), 'one week of clicks is read');
+        }
+    }
+
+    /** A re-click between the click and its rollup: its own rollup writes the later visit's row, this one none. */
+    public function testARollupThatNamesAVisitReClickedSinceWritesNoRow(): void
+    {
+        $visit = (int) self::$db->query('SELECT click_time FROM 202_clicks WHERE click_id = ' . self::CLICK)
+            ->fetch_row()[0];
+        self::q('INSERT INTO 202_click_latest_visits (click_id, click_time) VALUES (' . self::CLICK . ', '
+            . ($visit + 60) . ')');
+
+        self::q(ClickRollupSql::forClick('202_dataengine', self::CLICK, $visit)['rollup']);
+
+        $rows = self::$db->query('SELECT COUNT(*) FROM 202_dataengine WHERE click_id = ' . self::CLICK)->fetch_row();
+        self::assertSame('0', (string) $rows[0]);
+    }
+
     public function testTheServerReadsTheClickThroughItsKey(): void
     {
         $partitions = self::$db->query(

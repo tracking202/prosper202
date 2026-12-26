@@ -11,6 +11,7 @@ use Api\V3\Apps\Apple\PostbackVerifier;
 use Api\V3\Apps\Apple\SkadnetworkProtocol;
 use Api\V3\Controllers\AppRegistrationsController;
 use Api\V3\Controllers\AppPostbacksController;
+use Api\V3\Controllers\AppReportController;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\ResponseSanitizer;
 use PHPUnit\Framework\TestCase;
@@ -513,6 +514,79 @@ final class AppReportIntegrationTest extends TestCase
             array_sum(array_column($byNetwork['data']['groups'], 'postbacks')),
             'the breakdown must sum to the total the day group reports'
         );
+    }
+
+    /**
+     * The totals count a postback once whatever its copies say: in each
+     * trust class one of them has, as an install if one won, and through the
+     * first copy that counts, whichever day, value or account the others
+     * carry. The platform's one group is the totals.
+     */
+    public function testTheTotalsCountAPostbackOnceWhateverItsCopiesSay(): void
+    {
+        $this->seed();
+        self::$db->query('DELETE FROM 202_app_postbacks');
+        $skan = new PostbackReceiver(self::$db, new SkadnetworkProtocol(new PostbackVerifier()));
+        $day = 86400;
+        // Transaction, value, days ago, then what the copy is made to say.
+        $copies = [
+            ['tx-1', 5, 9, 'trusted = 0'],
+            ['tx-1', 6, 8, 'trusted = 1, did_win = 0'],
+            ['tx-1', 7, 8, 'trusted = 1'],
+            ['tx-1', 8, 7, 'trusted = 1'],
+            ['tx-2', 5, 7, 'trusted = 1, conversion_value = NULL'],
+            ['tx-2', 9, 6, 'trusted = 1'],
+            ['tx-3', 5, 6, 'trusted = NULL'],
+            ['tx-4', 5, 6, 'trusted = 1, did_win = 0'],
+            ['TX-4', 5, 6, 'trusted = 1, conversion_value = NULL, coarse_conversion_value = \'low\''],
+            ['tx-5', 4, 6, 'trusted = 1, user_id = ' . (self::OWNER + 1)],
+            ['tx-5', 5, 5, 'trusted = 1'],
+        ];
+        foreach ($copies as $i => [$transaction, $value, $daysAgo, $says]) {
+            $body = json_decode($this->skanPostback($transaction, $value), true) + ['nth' => $i];
+            $at = self::receivedAt($i) - $daysAgo * $day;
+            $this->assertSame(200, $skan->receive((string) json_encode($body), '203.0.113.9', $at)['status']);
+            self::$db->query("UPDATE 202_app_postbacks SET $says WHERE postback_id = " . (int) self::$db->insert_id);
+        }
+        $stored = self::$db->query('SELECT COUNT(*) AS c FROM 202_app_postbacks')->fetch_assoc();
+        $this->assertSame(count($copies), (int) $stored['c']);
+
+        $expected = [
+            'platform' => 'ios',
+            'postbacks' => 6,
+            'losses' => 2,
+            'installs' => 4,
+            'redownloads' => 0,
+            'reengagements' => 0,
+            'trusted_count' => 5,
+            'refuted_count' => 1,
+            'unvouched_count' => 1,
+            'test_count' => 0,
+            'measurable' => 3,
+            'decoded' => 0,
+            'undecoded' => 3,
+            'ambiguous_encoding' => 0,
+            'null_conversion_values' => 1,
+            'decoded_revenue' => 0.0,
+            'revenue' => 0.0,
+            'goals_reached' => 0,
+            'events' => [],
+        ];
+        $report = static fn (array $params): array => json_decode((string) json_encode(
+            (new AppReportController(self::$db, self::OWNER))->report(['platform' => 'ios'] + $params),
+            JSON_PRESERVE_ZERO_FRACTION
+        ), true);
+        foreach ([['group_by' => 'day'], ['group_by' => 'day', 'limit' => 1], ['group_by' => 'platform']] as $params) {
+            $this->assertSame($expected, $report($params)['data']['totals']);
+        }
+        $this->assertEquals([$expected], $report(['group_by' => 'platform'])['data']['groups']);
+        $this->assertGreaterThan(
+            $expected['postbacks'],
+            array_sum(array_column($report(['group_by' => 'day'])['data']['groups'], 'postbacks')),
+            'the days hold the copies, so no sum of them is the total'
+        );
+        $none = $this->controller()->report(['group_by' => 'platform', 'time_to' => 5]);
+        $this->assertSame([], $none['data']['groups']);
     }
 
     /**

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\DataEngine;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\DataEngine\GroupedReportRegistry;
+use Prosper202\DataEngine\MetricsSql;
 
 /**
  * End-to-end coverage for the report pipeline: seeds 202_dataengine and runs
@@ -26,9 +28,23 @@ final class ReportIntegrationTest extends TestCase
     /** Sentinel user id, high enough not to collide with real accounts. */
     private const TEST_USER_ID = 990001;
 
+    /** Another, whose clicks name what a report shows, at a time of their own (seedNamedClicks()). */
+    private const NAMED_USER_ID = 990002;
+    private const NAMED_CLICKS = 84;
+    private const NAMED_AT = 1767225600;
+
     private static ?\mysqli $db = null;
     private static int $from = 0;
     private static int $to = 0;
+
+    /** @var list<array{string, string, int}> the names seeded: table, id column, id */
+    private static array $names = [];
+
+    /** The named clicks' traffic source. */
+    private static int $source = 0;
+
+    /** @var list<int> and their campaigns: two of the account's, and another account's */
+    private static array $campaigns = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -112,15 +128,146 @@ final class ReportIntegrationTest extends TestCase
         self::$to = time() + 3600;
         self::$from = time() - 3600;
         self::seedFixture();
+        self::seedNamedClicks();
     }
 
     public static function tearDownAfterClass(): void
     {
         if (self::$db instanceof \mysqli) {
-            self::$db->query('DELETE FROM 202_dataengine WHERE user_id = ' . self::TEST_USER_ID);
-            self::$db->query('DELETE FROM 202_users_pref WHERE user_id = ' . self::TEST_USER_ID);
+            self::removeClicks(self::TEST_USER_ID);
+            self::removeClicks(self::NAMED_USER_ID);
+            foreach (self::$names as [$table, $column, $id]) {
+                self::$db->query("DELETE FROM $table WHERE $column = $id");
+            }
         }
+        self::$names = [];
         self::$db = null;
+    }
+
+    private static function removeClicks(int $user): void
+    {
+        self::$db->query('DELETE FROM 202_dataengine WHERE user_id = ' . $user);
+        self::$db->query('DELETE FROM 202_users_pref WHERE user_id = ' . $user);
+    }
+
+    private static function insert(string $table, string $set): int
+    {
+        if (self::$db->query("INSERT INTO $table SET $set") === false) {
+            throw new \RuntimeException(self::$db->error . " in $table SET $set");
+        }
+
+        return (int) self::$db->insert_id;
+    }
+
+    /**
+     * Clicks that name what each report shows: a name stored under two ids,
+     * names stored once, and the ways a click names nothing (0, NULL, an id
+     * that is not there; for a text ad or a landing page, another account's).
+     * They hold custom variables too: a value alone, with another, under two
+     * ids in two sets and in one, one of a variable the source does not have,
+     * and the sets that hold none.
+     */
+    private static function seedNamedClicks(): void
+    {
+        $name = static function (string $table, string $column, string $set): int {
+            $id = self::insert($table, $set);
+            self::$names[] = [$table, $column, $id];
+
+            return $id;
+        };
+        $user = self::NAMED_USER_ID;
+        $country = $name('202_locations_country', 'country_id', "country_name = 'ri twice', country_code = 'RI'");
+        $ids = [];
+        foreach (['ri twice', 'ri twice', 'ri once', 'ri other'] as $text) {
+            $plain = [
+                'keyword_id' => ['202_keywords', 'keyword'], 'isp_id' => ['202_locations_isp', 'isp_name'],
+                'browser_id' => ['202_browsers', 'browser_name'], 'platform_id' => ['202_platforms', 'platform_name'],
+                'device_id' => ['202_device_models', 'device_name'],
+                'country_id' => ['202_locations_country', "country_code = 'RI', country_name"],
+                'region_id' => ['202_locations_region', "main_country_id = $country, region_name"],
+                'city_id' => ['202_locations_city', "main_country_id = $country, city_name"],
+                'text_ad_id' => ['202_text_ads', "user_id = $user, text_ad_name"],
+                'landing_page_id' => ['202_landing_pages', "user_id = $user, landing_page_nickname"],
+            ];
+            foreach ($plain as $column => [$table, $label]) {
+                $ids[$column][] = $name($table, $column, "$label = '$text'");
+            }
+            $domain = $name('202_site_domains', 'site_domain_id', "site_domain_host = '$text'");
+            $url = "site_domain_id = $domain, site_url_address = '$text'";
+            $ids['click_referer_site_url_id'][] = $name('202_site_urls', 'site_url_id', $url);
+        }
+        $v6 = $name('202_ips_v6', 'ip_id', "ip_address = INET6_ATON('2001:db8::2')");
+        foreach (['198.51.100.2', '198.51.100.2', '198.51.100.3', $v6] as $address) {
+            $ids['ip_id'][] = $name('202_ips', 'ip_id', "ip_address = '$address'");
+        }
+        $other = self::TEST_USER_ID;
+        foreach ($ids as $column => $_) {
+            array_push($ids[$column], 0, 16000001);
+            if ($column === 'text_ad_id') {
+                $ids[$column][] = $name('202_text_ads', $column, "user_id = $other, text_ad_name = 'ri theirs'");
+            } elseif ($column === 'landing_page_id') {
+                $page = "user_id = $other, landing_page_nickname = 'ri theirs'";
+                $ids[$column][] = $name('202_landing_pages', $column, $page);
+            } else {
+                $ids[$column][] = null;
+            }
+        }
+
+        $source = static fn (int $user): int => $name('202_ppc_networks', 'ppc_network_id', "user_id = $user,"
+            . " ppc_network_name = 'ri source', ppc_network_time = 0");
+        self::$source = $source($user);
+        $values = [];
+        foreach (['ri ad' => ['ri twice', 'ri twice', 'ri once'], 'ri place' => ['ri twice']] as $label => $texts) {
+            $variable = $name('202_ppc_network_variables', 'ppc_variable_id', 'ppc_network_id = ' . self::$source
+                . ", name = '$label', parameter = 'ri', placeholder = 'ri', deleted = 0");
+            foreach ($texts as $text) {
+                $set = "ppc_variable_id = $variable, variable = '$text'";
+                $values[] = $name('202_custom_variables', 'custom_variable_id', $set);
+            }
+        }
+        $values[] = $name('202_custom_variables', 'custom_variable_id', "ppc_variable_id = 16000001, variable = 'ri'");
+        [$twice, $again, $once, $place, $unnamed] = $values;
+        $sets = [];
+        foreach ([[$twice, $place], [$again], [$once, $place], [$twice, $again], [$unnamed]] as $n => $held) {
+            $sets[] = $n === 0
+                ? $name('202_variable_sets2', 'variable_set_id', 'variables = ' . array_shift($held))
+                : $sets[0] + $n;
+            foreach ($held as $value) {
+                self::insert('202_variable_sets2', "variable_set_id = $sets[$n], variables = $value");
+            }
+            self::$names[] = ['202_variable_sets2', 'variable_set_id', $sets[$n]];
+        }
+        array_push($sets, 0, 16000001);
+
+        self::removeClicks($user);
+        self::insert('202_users_pref', "user_id = $user, user_pref_show = 'all', user_pref_limit = 2");
+        self::$campaigns = array_map(static fn (int $of, string $label): int => $name(
+            '202_aff_campaigns',
+            'aff_campaign_id',
+            "user_id = $of, aff_network_id = 0, aff_campaign_name = '$label', aff_campaign_url = '',"
+                . " aff_campaign_payout = 0, aff_campaign_time = 0"
+        ), [$user, $user, $other], ['ri one', 'ri two', 'ri theirs']);
+        $sources = [self::$source, self::$source, $source($other), 'NULL'];
+        for ($n = 0; $n < self::NAMED_CLICKS; $n++) {
+            // The second id of a name is first clicked after every other.
+            $at = self::NAMED_AT + $n + ($n % 7 === 1 ? 200 : 0);
+            $set = ["user_id = $user", 'click_id = ' . (9900100 + $n), "click_time = $at"];
+            // Seven ids a column, taken in turn.
+            foreach ($ids as $column => $seven) {
+                $set[] = $column . ' = ' . ($seven[$n % 7] ?? 'NULL');
+            }
+            $set[] = 'variable_set_id = ' . $sets[intdiv($n, 7) % 7];
+            $set[] = 'ppc_network_id = ' . $sources[$n % 4];
+            $set[] = 'aff_campaign_id = ' . (self::$campaigns[$n % 4] ?? 0);
+            $lead = (int) ($n % 5 === 0);
+            $set[] = "ppc_account_id = 0, clicks = 1, click_lead = $lead, leads = $lead, payout = 0";
+            // The clicks of one name hold no click-through or cost at all.
+            $null = $n % 7 === 3;
+            $set[] = 'click_out = ' . ($null || $n % 3 === 0 ? 'NULL' : 1);
+            $set[] = 'cost = ' . ($null || $n % 4 === 0 ? 'NULL' : 0.12345 + $n / 100);
+            $set[] = 'income = ' . $lead * (1.25 + $n);
+            self::insert('202_dataengine', implode(', ', $set));
+        }
     }
 
     /**
@@ -139,8 +286,7 @@ final class ReportIntegrationTest extends TestCase
     {
         $uid = self::TEST_USER_ID;
         $t = time();
-        self::$db->query('DELETE FROM 202_dataengine WHERE user_id = ' . $uid);
-        self::$db->query('DELETE FROM 202_users_pref WHERE user_id = ' . $uid);
+        self::removeClicks($uid);
         self::$db->query(
             "INSERT INTO 202_users_pref SET user_id = $uid, user_pref_show = 'all', user_pref_limit = 50"
         );
@@ -181,6 +327,7 @@ final class ReportIntegrationTest extends TestCase
     {
         $_SESSION['user_id'] = self::TEST_USER_ID;
         $_SESSION['user_own_id'] = self::TEST_USER_ID;
+        $_SESSION['user_timezone'] = 'UTC';
         $_SESSION['publisher'] = false;
         $_POST = [];
     }
@@ -267,6 +414,253 @@ final class ReportIntegrationTest extends TestCase
             "$reportType must return one group plus the totals row for three unresolvable ids"
         );
         self::assertSame(1, $de->foundRows(), "$reportType must count exactly one group");
+    }
+
+    /**
+     * The engine sums the clicks by id and reads the names of the sums. What
+     * it answers, page by page and past the last, is what the same grouping
+     * answers over the clicks with their names joined to each.
+     *
+     * @dataProvider groupedReportProvider
+     */
+    public function testEachReportAnswersWhatItsNamedClicksDo(string $reportType): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $_SESSION['ipv6'] = true;
+        $definition = GroupedReportRegistry::definition($reportType, 'inet6_ntoa');
+        $perClick = 'SELECT ' . $definition->labelSelect . ',' . MetricsSql::GROUPED_SELECT
+            . ' FROM 202_dataengine AS 2st ' . $definition->joins
+            . ' WHERE 2st.user_id = ' . self::NAMED_USER_ID . ' AND 2st.click_time < ' . (self::NAMED_AT + 3600)
+            . ' GROUP BY ' . $definition->groupBy;
+        $engine = new \DataEngine();
+        $sorts = ['', 'sort_breakdown_epc asc', 'sort_breakdown_su_ratio desc', 'sort_breakdown_time_order desc'];
+        foreach ($sorts as $order) {
+            $result = self::$db->query($perClick . $engine->sortOrder($order) . ', ' . $definition->groupBy);
+            self::assertNotFalse($result, self::$db->error);
+            $expected = array_map(
+                static fn (array $row): array => $engine->htmlFormat($row, false),
+                $result->fetch_all(MYSQLI_ASSOC)
+            );
+            self::assertCount(4, $expected, 'the name of two ids, two more, and the clicks that name nothing');
+            for ($page = 0; $page < 3; $page++) {
+                $_POST = ['offset' => (string) $page, 'order' => $order];
+                $rows = $engine->getReportData($reportType, self::NAMED_AT, self::NAMED_AT + 3600, false);
+                array_pop($rows);
+                self::assertSame(array_slice($expected, $page * 2, 2), $rows, "page $page by '$order'");
+                self::assertSame(4, $engine->foundRows(), "the names there are, on page $page by '$order'");
+            }
+        }
+    }
+
+    /**
+     * The reports that can have as many rows as clicks.
+     *
+     * @testWith ["keyword"]
+     *           ["referer"]
+     *           ["ip"]
+     */
+    public function testAReportReadsNamesForItsIdsNotForEachClick(string $reportType): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $lookups = static function (): int {
+            $row = self::$db->query("SHOW SESSION STATUS LIKE 'Handler_read_key'")->fetch_assoc();
+
+            return (int) $row['Value'];
+        };
+        $before = $lookups();
+        (new \DataEngine())->getReportData($reportType, self::NAMED_AT, self::NAMED_AT + 3600, false);
+        self::assertLessThan(self::NAMED_CLICKS, $lookups() - $before);
+    }
+
+    /** The clicks are summed by variable set, and the sets by value: each value answers what its clicks do. */
+    public function testAVariablesValueAnswersWhatItsClicksDo(): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $engine = new \DataEngine();
+        $result = self::$db->query('SELECT v.ppc_variable_id, v.variable, ' . MetricsSql::GROUPED_SELECT
+            . ' FROM 202_dataengine AS 2st JOIN 202_variable_sets2 AS s ON s.variable_set_id = 2st.variable_set_id'
+            . ' JOIN 202_custom_variables AS v ON v.custom_variable_id = s.variables'
+            . ' WHERE 2st.user_id = ' . self::NAMED_USER_ID . ' AND 2st.ppc_network_id = ' . self::$source
+            . ' GROUP BY v.ppc_variable_id, v.variable ORDER BY v.ppc_variable_id, v.variable');
+        self::assertNotFalse($result, self::$db->error);
+        $expected = $figures = [];
+        foreach ($result->fetch_all(MYSQLI_ASSOC) as $row) {
+            $value = $row['ppc_variable_id'] . ' ' . $row['variable'];
+            unset($row['ppc_variable_id'], $row['variable']);
+            $expected[$value] = $engine->htmlFormat($row, false);
+        }
+        self::assertCount(4, $expected, 'two values of one variable, one of another, one of a variable not there');
+        foreach (self::variables($engine) as $id => $variable) {
+            foreach ($variable['values'] as $row) {
+                $value = $id . ' ' . $row['variable_value'];
+                $figures[$value] = array_intersect_key($row, $expected[$value] ?? []);
+            }
+        }
+        ksort($expected);
+        ksort($figures);
+        self::assertSame($expected, $figures);
+    }
+
+    /** The report is planned by how many clicks share the variable sets there are: either plan answers the same. */
+    public function testWithManyVariableSetsAValueIsReadOnceNotForEachClick(): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $few = self::variables(new \DataEngine());
+        $rows = static fn (int $first, int $last, string $row): string => implode(', ', array_map(
+            static fn (int $id): string => sprintf($row, $id),
+            range($first, $last)
+        ));
+        $query = static function (string $sql): void {
+            self::assertTrue(self::$db->query($sql), self::$db->error);
+        };
+        $reads = static fn (): int => (int) self::$db->query("SHOW SESSION STATUS LIKE 'Handler_read_key'")
+            ->fetch_row()[1];
+        $sets = 'INSERT INTO 202_variable_sets2 (variable_set_id, variables) VALUES ';
+        $ours = 'BETWEEN 17000001 AND 17010002';
+        $later = self::NAMED_AT + 86400;
+        try {
+            $query($sets . $rows(17000001, 17010001, '(%d, 0)'));
+            self::assertSame($few, self::variables(new \DataEngine()));
+
+            // Three clicks for each of those rows, all with the same twelve values.
+            $query('INSERT INTO 202_custom_variables (custom_variable_id, ppc_variable_id, variable) VALUES '
+                . $rows(17000001, 17000012, "(%1\$d, 16000001, 'ri %1\$d')"));
+            $query('INSERT INTO 202_dataengine (user_id, click_id, click_time, ppc_network_id, ppc_account_id,'
+                . ' landing_page_id, variable_set_id, clicks, click_out, leads, payout, income, cost)'
+                . ' SELECT ' . self::NAMED_USER_ID . ", variable_set_id * 3 + n, $later, " . self::$source
+                . ', 0, 0, 17010002, 1, 1, 0, 0, 0, 0.1 FROM 202_variable_sets2,'
+                . " (SELECT 0 AS n UNION SELECT 1 UNION SELECT 2) AS three WHERE variable_set_id $ours");
+            $query($sets . $rows(17000001, 17000012, '(17010002, %d)'));
+            $before = $reads();
+            $values = self::variables(new \DataEngine(), $later)[16000001]['values'];
+            self::assertLessThan(2 * 30003, $reads() - $before);
+            self::assertSame(array_fill(0, 12, 30003), array_map(
+                static fn (array $row): int => (int) str_replace(',', '', $row['clicks']),
+                $values
+            ));
+        } finally {
+            self::$db->query('DELETE FROM 202_dataengine WHERE user_id = ' . self::NAMED_USER_ID
+                . " AND click_time = $later");
+            self::$db->query("DELETE FROM 202_variable_sets2 WHERE variable_set_id $ours");
+            self::$db->query("DELETE FROM 202_custom_variables WHERE custom_variable_id $ours");
+        }
+    }
+
+    /** Each statement of the chart reads the whole window, so its campaigns' lines share one. */
+    public function testAChartReadsItsCampaignsTogetherAndDrawsEachAsAlone(): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $chart = static fn (array $lines): array => (new \DataEngine())->getChart(
+            self::NAMED_AT,
+            self::NAMED_AT + 3600,
+            $lines,
+            'hours',
+            'M d h:iA',
+            [new \DateTime('@' . self::NAMED_AT), new \DateTime('@' . (self::NAMED_AT + 3600))]
+        )['series'];
+        $lines = $alone = [];
+        foreach ([0, ...self::$campaigns, 16000001] as $campaign) {
+            foreach (['clicks', 'payout', 'net', 'nosuch'] as $figure) {
+                $lines[] = ['campaign_id' => (string) $campaign, 'value_type' => $figure];
+            }
+        }
+        foreach (array_chunk($lines, 4) as $campaign) {
+            array_push($alone, ...$chart($campaign));
+        }
+        $selects = static fn (): int => (int) self::$db->query("SHOW SESSION STATUS LIKE 'Com_select'")
+            ->fetch_row()[1];
+        $start = $selects();
+        $chart([$lines[0], $lines[4]]);
+        $one = $selects() - $start;
+        $drawn = $chart($lines);
+        self::assertSame($start + 2 * $one, $selects(), 'four campaigns take the statements one does');
+        self::assertSame($alone, $drawn);
+        self::assertSame(['Clicks (all)', ['84', '0']], array_values($drawn[0]));
+        self::assertSame(['Clicks (ri two)', ['21', '0']], array_values($drawn[8]));
+        self::assertSame(['Nosuch (ri two)', ['0', '0']], array_values($drawn[11]));
+        self::assertSame(['Clicks (all)', ['0', '0']], array_values($drawn[16]), 'a campaign with no clicks');
+    }
+
+    /** @return array<int, array<int|string, mixed>> the custom variables report's variables, by id */
+    private static function variables(\DataEngine $engine, int $from = self::NAMED_AT): array
+    {
+        $report = $engine->getReportData('variable', $from, $from + 3600, false);
+        $sources = array_filter(array_column($report, 'variables'));
+        self::assertCount(1, $sources, 'the account\'s own source, and not the other account\'s');
+
+        return $sources[0];
+    }
+
+    /** @dataProvider groupedReportProvider */
+    public function testADownloadIsEveryPageInOneFile(string $reportType): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $_SESSION['ipv6'] = true;
+        $engine = new \DataEngine();
+        $paged = [];
+        foreach (['0', '1'] as $page) {
+            $_POST = ['offset' => $page];
+            $rows = $engine->getReportData($reportType, self::NAMED_AT, self::NAMED_AT + 3600, false);
+            array_pop($rows);
+            array_push($paged, ...$rows);
+        }
+        $_POST = [];
+        $write = static function (iterable $rows) use ($reportType): string {
+            ob_start();
+            (new \DisplayData())->downloadReport($reportType, $rows);
+
+            return (string) ob_get_clean();
+        };
+        $engine->setDownload();
+        $file = $write($engine->getReportData($reportType, self::NAMED_AT, self::NAMED_AT + 3600, false));
+        self::assertSame($write($paged), $file);
+        self::assertSame(5, substr_count($file, "\n"), 'a heading and a line for each name');
+    }
+
+    public function testADownloadHoldsOneFormattedRowAtATime(): void
+    {
+        $_SESSION['user_id'] = $_SESSION['user_own_id'] = self::NAMED_USER_ID;
+        unset($_SESSION['publisher']);
+        $at = self::NAMED_AT + 86400;
+        $many = 3000;
+        self::$db->query("DELETE FROM 202_keywords WHERE keyword LIKE 'ri of many %'");
+        $names = implode(', ', array_map(static fn (int $n): string => "('ri of many $n')", range(1, $many)));
+        self::assertTrue(self::$db->query("INSERT INTO 202_keywords (keyword) VALUES $names"), self::$db->error);
+        try {
+            self::assertTrue(self::$db->query(
+                'INSERT INTO 202_dataengine (user_id, click_id, click_time, ppc_account_id, landing_page_id,'
+                . ' keyword_id, clicks, click_out, leads, payout, income, cost)'
+                . ' SELECT ' . self::NAMED_USER_ID . ", 9910000 + keyword_id, $at, 0, 0,"
+                . " keyword_id, 1, 0, 0, 0, 0, 0 FROM 202_keywords WHERE keyword LIKE 'ri of many %'"
+            ), self::$db->error);
+            unset($names);
+
+            $lines = 0;
+            memory_reset_peak_usage();
+            $before = memory_get_usage();
+            ob_start(static function (string $written) use (&$lines): string {
+                $lines += substr_count($written, "\n");
+
+                return '';
+            }, 4096);
+            $engine = new \DataEngine();
+            $engine->setDownload();
+            (new \DisplayData())->downloadReport('keyword', $engine->getReportData('keyword', $at, $at, false));
+            ob_end_clean();
+            // The server's answer is held, some 150 bytes a row; a formatted row is 3 KB.
+            self::assertLessThan(2 * 1024 * 1024, memory_get_peak_usage() - $before);
+            self::assertSame($many + 1, $lines);
+        } finally {
+            self::$db->query("DELETE FROM 202_keywords WHERE keyword LIKE 'ri of many %'");
+            self::$db->query('DELETE FROM 202_dataengine WHERE user_id = ' . self::NAMED_USER_ID
+                . " AND click_time = $at");
+        }
     }
 
     public function testTimeBreakdownReportsExecute(): void

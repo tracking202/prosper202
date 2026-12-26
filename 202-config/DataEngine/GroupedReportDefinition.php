@@ -32,6 +32,9 @@ final class GroupedReportDefinition
      *                                   the filter join would introduce.
      * @param list<string> $aggregateBy Raw IDs to sum before resolving labels.
      *                                 Empty retains the raw-row source.
+     * @param bool    $manyGroups        There can be about one group per click:
+     *                                   the source is ReportAggregation::byLabel(),
+     *                                   whose label column $groupBy names.
      */
     public function __construct(
         public readonly string $labelSelect,
@@ -39,6 +42,7 @@ final class GroupedReportDefinition
         public readonly string $groupBy,
         public readonly bool $includeFilterJoin = true,
         public readonly array $aggregateBy = [],
+        public readonly bool $manyGroups = false,
     ) {
     }
 }

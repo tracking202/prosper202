@@ -10,6 +10,8 @@ declare(strict_types=1);
  *
  * argv: <reader>
  *   engine:<type>   DataEngine::getReportData(<type>) over the window
+ *   session:<type>  whether the session is held before that read and after it,
+ *                   and the zone set before it as a later request finds it
  *   group:<level>   Group Overview's query (ReportSummaryForm) at one level,
  *                   a ReportBasicForm::DETAIL_LEVEL_* constant's name: each
  *                   row's id, title and clicks
@@ -178,6 +180,15 @@ try {
         } finally {
             $locker->close();
         }
+    } elseif (str_starts_with($reader, 'session:')) {
+        $held = [session_status() === PHP_SESSION_ACTIVE];
+        (new DataEngine())->getReportData(substr($reader, 8), $from, $to, false);
+        $held[] = session_status() === PHP_SESSION_ACTIVE;
+        $_SESSION = [];
+        session_start(['read_and_close' => true]);
+        $result = ['held' => $held, 'stored' => $_SESSION['user_timezone'] ?? null];
+        session_start();
+        session_destroy();
     } elseif (str_starts_with($reader, 'engine:')) {
         $result = (new DataEngine())->getReportData(substr($reader, 7), $from, $to, false);
     } elseif (str_starts_with($reader, 'group:')) {

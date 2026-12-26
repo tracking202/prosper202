@@ -69,6 +69,20 @@ function p202_asset_url(string $id, string $base): string
 }
 
 /**
+ * The URL of one of this app's own scripts or stylesheets, named by its
+ * bytes: a changed file is a new URL, so a browser never runs an old one and
+ * may keep each for good. The Dockerfile and the README's server examples
+ * match this `v` for the Cache-Control they send (OwnAssetUrlsTest).
+ */
+function p202_own_asset_url(string $path, string $base): string
+{
+    $path = ltrim($path, '/');
+    $url = rtrim($base, '/') . '/' . $path;
+    $hash = hash_file('xxh128', dirname(__DIR__) . '/' . $path);
+    return $hash === false ? $url : $url . '?v=' . substr($hash, 0, 12);
+}
+
+/**
  * The <link> or <script> tag for an asset, decided by its extension.
  *
  * $defer marks a script `defer`; it is refused for a stylesheet, where it
@@ -101,14 +115,15 @@ function p202_asset_tag(string $id, string $base, bool $defer = false): string
  * depend on the section, loaded after it). The shell emits the 'js_page'
  * scripts with `defer`, so they run in order after the document is parsed
  * and before DOMContentLoaded: DOM work in them runs under DOMContentLoaded,
- * and an inline script in the page that calls a js_page library (Highcharts,
- * Tablesort, window.p202ui) does so from a DOMContentLoaded handler, because
- * at parse time the deferred library has not run yet. 'js_head' stays
+ * and an inline script in the page that calls a js_page library (Tablesort,
+ * window.p202ui, window.p202charts) does so from a DOMContentLoaded handler,
+ * because at parse time the deferred library has not run yet. 'js_head' stays
  * blocking because inline scripts in the page call jQuery as they are
  * parsed. Each item is either ['asset' => <manifest id>] or
- * ['path' => <repo-relative first-party file>]. A third-party file is always
- * a manifest id — tests/Api/V3/ShellIsolationTest.php refuses a bare path
- * that is not one of the first-party files it names.
+ * ['path' => <repo-relative first-party file>], with 'library' => <manifest
+ * id> for a file that script loads itself, when it needs it. A third-party
+ * file is always a manifest id — tests/Api/V3/ShellIsolationTest.php refuses a
+ * bare path that is not one of the first-party files it names.
  *
  * $context keys: section ($navigation[1]) and logged_in (bool). Other keys
  * are ignored.
@@ -139,8 +154,9 @@ function p202_shell_assets(array $context = []): array
     ];
     $jsPage = [];
     if ($section === 'tracking202') {
-        $jsPage[] = ['asset' => 'highcharts.js'];
-        $jsPage[] = ['path' => '202-js/chart.theme.js'];
+        // Loads the library for the first chart a page draws, and never
+        // before: scripts deferred after it waited for its vendor's host.
+        $jsPage[] = ['path' => '202-js/chart.theme.js', 'library' => 'highcharts.js'];
     }
     // Sortable tables (p202_data_table(..., ['sortable' => true])); loaded
     // before p202-ui.js, which wires every table[data-p202-sort] to it.
@@ -164,11 +180,7 @@ function p202_shell_asset_tag(array $item, string $base, bool $defer = false): s
         return p202_asset_tag($item['asset'], $base, $defer);
     }
     $path = ltrim($item['path'], '/');
-    $url = rtrim($base, '/') . '/' . $path;
-    if (isset($item['query']) && $item['query'] !== '') {
-        $url .= '?' . $item['query'];
-    }
-    $url = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+    $url = htmlspecialchars(p202_own_asset_url($path, $base), ENT_QUOTES, 'UTF-8');
     $extension = strtolower(pathinfo(parse_url($path, PHP_URL_PATH) ?: $path, PATHINFO_EXTENSION));
     // First-party .php files under 202-js/ emit JavaScript.
     if ($extension === 'css') {
@@ -177,7 +189,14 @@ function p202_shell_asset_tag(array $item, string $base, bool $defer = false): s
         }
         return '<link rel="stylesheet" href="' . $url . '">';
     }
-    return '<script src="' . $url . '"' . ($defer ? ' defer' : '') . '></script>';
+    $library = '';
+    if (isset($item['library'])) {
+        $asset = p202_asset($item['library']);
+        $library = ' data-library="' . htmlspecialchars(p202_asset_url($item['library'], $base), ENT_QUOTES, 'UTF-8')
+            . '" data-library-referrerpolicy="'
+            . htmlspecialchars($asset['referrerpolicy'] ?? '', ENT_QUOTES, 'UTF-8') . '"';
+    }
+    return '<script src="' . $url . '"' . $library . ($defer ? ' defer' : '') . '></script>';
 }
 
 /**

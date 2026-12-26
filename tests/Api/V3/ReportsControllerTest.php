@@ -178,7 +178,9 @@ final class ReportsControllerTest extends TestCase
     /**
      * Rows tied on the sort column (many campaigns with 0 clicks) have no
      * defined order, so LIMIT/OFFSET pages could skip some and repeat others.
-     * The dimension's id, which the query groups on, must break the tie.
+     * The dimension's id must break the tie: the one the answer's rows are
+     * grouped on, or the clicks' own, which the clicks are added up by and
+     * the dimension is joined on.
      *
      * @dataProvider breakdownDimensions
      */
@@ -193,15 +195,22 @@ final class ReportsControllerTest extends TestCase
             (new ReportsController($db, 1, self::noLedger()))->breakdown($params);
 
             $sql = $this->onlyStatementContaining($prepared, 'LIMIT ? OFFSET ?');
-            self::assertMatchesRegularExpression('/\bref\.(\w+) as id\b/', $sql);
-            preg_match('/\bref\.(\w+) as id\b/', $sql, $id);
-            self::assertStringContainsString("GROUP BY ref.{$id[1]},", $sql, 'the tie-breaker must be the grouped id');
-            self::assertMatchesRegularExpression(
-                '/ORDER BY ' . preg_quote($expectedSort, '/') . ', ref\.' . preg_quote($id[1], '/')
-                    . ' ASC\s+LIMIT \? OFFSET \?$/',
-                $sql,
+            self::assertSame(1, preg_match('/\bref\.\w+(?= as id\b)/', $sql, $id));
+            self::assertSame(
+                1,
+                preg_match(
+                    '/ORDER BY ' . preg_quote($expectedSort, '/') . ', ((?:ref|de)\.\w+) ASC\s+LIMIT \? OFFSET \?$/',
+                    $sql,
+                    $tie
+                ),
                 "breakdown=$dimension must order by the sort column, then its id"
             );
+            if ($tie[1] === $id[0]) {
+                self::assertStringContainsString("GROUP BY {$id[0]},", $sql, 'the tie-breaker must be the grouped id');
+                continue;
+            }
+            self::assertStringContainsString("GROUP BY de.user_id, {$tie[1]}) de", $sql, 'clicks are added up by it');
+            self::assertStringContainsString(" ON {$tie[1]} = {$id[0]}", $sql, 'and it is the dimension\'s id');
         }
     }
 
@@ -481,7 +490,7 @@ final class ReportsControllerTest extends TestCase
         (new ReportsController($this->recordingDb([], $prepared), 1, self::noLedger()))->breakdown(['breakdown' => 'rotator_rule']);
         $sql = $this->onlyStatementContaining($prepared, 'LIMIT ? OFFSET ?');
         self::assertStringContainsString('ref.rotator_id as rotator_id,', $sql);
-        self::assertStringContainsString('GROUP BY ref.id, ref.rule_name, ref.rotator_id', $sql);
+        self::assertStringContainsString('GROUP BY de.user_id, de.rule_id) de', $sql, 'a rule is one row');
     }
 
     /**
@@ -548,6 +557,12 @@ final class ReportsControllerTest extends TestCase
     {
         $prepared = [];
         $binds = [];
+        // Every row carries the totals of all of them.
+        $totals = [
+            't_total_clicks' => '13', 't_total_click_throughs' => '0', 't_total_leads' => '1',
+            't_total_income' => '9.50000', 't_total_cost' => '3.00000', 't_total_net' => '6.50000',
+            't_epc' => '0', 't_avg_cpc' => '0', 't_conv_rate' => '0', 't_roi' => '0', 't_cpa' => '3.0',
+        ];
         $db = $this->bindRecordingDb([
             'FROM 202_rotators WHERE id = ?' => ['id' => 9, 'name' => 'Geo split'],
             'FROM 202_rotator_rules AS ru WHERE ru.rotator_id = ?' => [
@@ -558,18 +573,15 @@ final class ReportsControllerTest extends TestCase
                 [
                     'rule_id' => 4, 'total_clicks' => '8', 'total_leads' => '1',
                     'total_income' => '9.50000', 'total_cost' => '2.00000', 'roi' => '375.0',
-                ],
+                ] + $totals,
                 [
                     'rule_id' => 0, 'total_clicks' => '4', 'total_leads' => '0',
                     'total_income' => '0.00000', 'total_cost' => '1.00000',
-                ],
+                ] + $totals,
                 [
                     'rule_id' => 2, 'total_clicks' => '1', 'total_leads' => '0',
                     'total_income' => '0', 'total_cost' => '0',
-                ],
-            ],
-            'FROM 202_dataengine de WHERE' => [
-                'total_clicks' => '13', 'total_leads' => '1', 'total_income' => '9.50000', 'total_cost' => '3.00000',
+                ] + $totals,
             ],
         ], $prepared, $binds);
 
@@ -578,6 +590,7 @@ final class ReportsControllerTest extends TestCase
         self::assertSame(['id' => 9, 'name' => 'Geo split'], $data['rotator']);
         self::assertSame(13, $data['totals']['total_clicks']);
         self::assertSame(3.0, $data['totals']['total_cost']);
+        self::assertSame(3.0, $data['totals']['cpa'], 'the totals\' own ratios');
         self::assertSame(
             [4, 5, 2],
             array_column($data['rules'], 'rule_id'),
@@ -603,7 +616,7 @@ final class ReportsControllerTest extends TestCase
             $binds,
             static fn (array $b): bool => str_contains($b['sql'], 'FROM 202_dataengine')
         ));
-        self::assertCount(2, $stats);
+        self::assertCount(1, $stats, 'the clicks are read once');
         foreach ($stats as $stat) {
             self::assertStringContainsString('de.user_id = ?', $stat['sql']);
             self::assertStringContainsString('de.click_filtered = 0', $stat['sql']);

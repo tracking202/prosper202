@@ -1583,9 +1583,17 @@ abstract class Controller
      */
     private function recordChunkChanges(array $results, array $changes): array
     {
+        try {
+            $this->writeChanges(array_map(static fn (array $change): array => [$change[1], $change[2]], $changes));
+
+            return $results;
+        } catch (\Throwable) {
+            // None of them was written. One at a time instead, so that a
+            // record the feed cannot hold is its own row's error alone.
+        }
         foreach ($changes as [$position, $operation, $record]) {
             try {
-                $this->writeChange($operation, $record);
+                $this->writeChanges([[$operation, $record]]);
             } catch (\Throwable $e) {
                 $index = $results[$position]['index'];
                 error_log('p202: bulk-upsert row ' . $index . ' was stored, but its change record was not: '
@@ -1740,12 +1748,15 @@ abstract class Controller
             $this->heldChanges[] = [$operation, $record];
             return;
         }
-        $this->writeChange($operation, $record);
+        $this->writeChanges([[$operation, $record]]);
     }
 
-    /** @param array<string, mixed> $record */
-    private function writeChange(string $operation, array $record): void
+    /** @param list<array{string, array<string, mixed>}> $changes each an operation and its record */
+    private function writeChanges(array $changes): void
     {
+        if ($changes === []) {
+            return;
+        }
         // Landing Page Optimizer (segments-v2 G10): create/update/delete of
         // a synced dictionary through the v3 API changes the dimension
         // snapshot exactly like the setup-page save/delete paths, so flag
@@ -1762,7 +1773,7 @@ abstract class Controller
         if ($entity === null) {
             return;
         }
-        $this->stateStore()->recordChange($entity, $operation, $record, $this->userId);
+        $this->stateStore()->recordChanges($entity, $changes, $this->userId);
     }
 
     protected function changeEntityName(): ?string

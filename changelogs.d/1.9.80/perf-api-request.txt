@@ -1,0 +1,1 @@
+-- Changed: every REST API v3 request with a key asked the database for that key a second time, after answering, to note which kind of client sent it (the CLI, an AI app or another key), whether or not the account shares usage data. The kind is read with the key when the request is authenticated, so each request sends two queries fewer.

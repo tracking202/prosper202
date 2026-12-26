@@ -86,6 +86,6 @@ template_top('Customer Lifetime Value');
     <div class="p202-skeleton" style="height: 18rem"></div>
 </div>
 
-<script src="<?php echo $e($base . '/202-js/ltv.js'); ?>" defer></script>
+<script src="<?php echo $e(p202_own_asset_url('202-js/ltv.js', $base)); ?>" defer></script>
 
 <?php template_bottom();

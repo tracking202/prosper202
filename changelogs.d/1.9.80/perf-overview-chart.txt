@@ -1,0 +1,2 @@
+-- Fixed: The Overview chart reads its campaigns together. Each campaign a chart drew was another read of every click in the period, so a chart with five campaigns added about five seconds to an Overview of 800,000 clicks; it adds about one now. The lines are the same.
+app: Fixed: The Overview opens faster when its chart shows several campaigns.

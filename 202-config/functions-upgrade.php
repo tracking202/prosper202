@@ -5549,6 +5549,14 @@ class UPGRADE
                 \Prosper202\Database\Tables\MiscTables::adSpendSync(),
                 // The conversions an ad platform reports per ad per day.
                 \Prosper202\Database\Tables\MiscTables::adPlatformConversions(),
+                // Keys only: a click finds each of its UTM values by the
+                // value, and a landing page its campaign's first tracker.
+                \Prosper202\Database\Tables\TrackingTables::utmSource(),
+                \Prosper202\Database\Tables\TrackingTables::utmMedium(),
+                \Prosper202\Database\Tables\TrackingTables::utmCampaign(),
+                \Prosper202\Database\Tables\TrackingTables::utmTerm(),
+                \Prosper202\Database\Tables\TrackingTables::utmContent(),
+                \Prosper202\Database\Tables\TrackingTables::trackers(),
             ], [], [], true) && $before_ok;
             if ($step_ok) {
                 _upgrade_seed_bot202_facebook_pixel_lookups();
