@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/netip"
 	"os"
 	"sort"
 	"strings"
@@ -188,6 +189,11 @@ func searchQueryTerms(words []string) []string {
 }
 
 type searchResult struct {
+	// Effect is what running it does: read, write or destructive
+	// (command_effects.go). WritesWith are the flags that make a read write.
+	Effect     commandEffect `json:"effect"`
+	WritesWith []string      `json:"writes_with,omitempty"`
+
 	Command string  `json:"command"`
 	Short   string  `json:"short"`
 	Score   float64 `json:"score"`
@@ -200,6 +206,10 @@ type searchResult struct {
 // searchAnswer is what a search prints: candidates, best first, and whether
 // the first is a confident answer.
 type searchAnswer struct {
+	// Intent is what the request asks for, read or change, by its verb;
+	// "unstated" when it has none (search_effect.go).
+	Intent searchIntent `json:"intent"`
+
 	Query string   `json:"query"`
 	Terms []string `json:"terms"`
 	// UnknownTerms are the query's words that neither the index nor any
@@ -212,6 +222,11 @@ type searchAnswer struct {
 	// or an agent holding weak candidates is never pointed at the catalog.
 	Hint    string         `json:"hint,omitempty"`
 	Results []searchResult `json:"results"`
+	Steps   []searchStep   `json:"steps,omitempty"`
+
+	// needsSelection marks a discovery result that a caller without a
+	// confidence indicator must withhold.
+	needsSelection bool
 
 	// notInCLI is the UI page (or task) no command does, when the query
 	// names it.
@@ -326,14 +341,149 @@ func distinct(words []string) []string {
 	return out
 }
 
+// commandLine is what a result offers to run: its try line, or the command.
+func (r searchResult) commandLine() string {
+	if r.Try != "" {
+		return r.Try
+	}
+	return r.Command
+}
+
 func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	query := strings.Join(words, " ")
-	answer := searchAnswer{Query: query, Terms: searchQueryTerms(words), UnknownTerms: []string{}, Results: []searchResult{}}
-	if len(answer.Terms) == 0 {
+	answer := searchRequest(tree, query, limit, askOf(query, intentUnstated))
+	// A fully parsed order can contain a name with apparent separators
+	// and verbs. No part of that name is a second task.
+	if answer.named && answer.GoodMatch && len(answer.Results) > 0 && needsAnOrder(answer.Results[0].Command) {
 		return answer
 	}
+	if answer.notInCLI == nil && len(answer.Results) > 0 {
+		addSearchSteps(tree, &answer, limit)
+	}
+	return answer
+}
+
+// A relationship can carry both a child ID and a parent ID. Only
+// accept that interpretation for a complete, already parsed order.
+func multipleRecordIDs(query, path string) bool {
+	// The order parser already required one valid cutoff. The day,
+	// month and year are not separate identifiers.
+	if path == "p202 system retention delete-before" {
+		return false
+	}
+	// Count a structured ID once, using the same command-specific rules
+	// as the order parser. The components of an address are not click IDs.
+	if pattern := idsOf[strings.TrimPrefix(path, "p202 ")]; pattern != nil {
+		query = pattern.ReplaceAllString(query, "1")
+	}
+	ids := 0
+	for _, w := range subjectWords(query) {
+		if w == "from" || w == "of" || w == "for" {
+			ids = 0
+		}
+		if recordID.MatchString(w) {
+			ids++
+			if ids > 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// An address identifies a filter to look up. Removing it needs the entry
+// ID. Match the whole subject so a request to delete clicks stays distinct.
+func clickFilterByAddress(query, verb string) bool {
+	fields := withoutPoliteSuffix(strings.Fields(strings.TrimRight(strings.ToLower(query), " .!?")))
+	if len(fields) < 3 {
+		return false
+	}
+	if _, err := netip.ParseAddr(strings.TrimRight(fields[len(fields)-1], ".!?")); err != nil {
+		return false
+	}
+	var noun []string
+	for _, word := range rawWords(strings.Join(fields[:len(fields)-1], " ")) {
+		if word != verb && !articles[word] && !intentAsking[word] {
+			noun = append(noun, word)
+		}
+	}
+	switch strings.TrimSuffix(strings.Join(noun, " "), " for") {
+	case "click filter", "click filter entry", "click filter list", "click filter list entry":
+		return true
+	}
+	return false
+}
+
+// searchRequest ranks the commands for one request, or one part of one.
+func searchRequest(tree commandTree, query string, limit int, ask searchAsk) searchAnswer {
+	words := []string{query}
+	// "Show landing pages" names the list, even when a different group
+	// has a literal show subcommand. Only normalize exact plural resources.
+	nouns := collectionSubject(query, ask)
+	if nouns != nil {
+		if strings.Join(nouns, " ") == "staged change" {
+			nouns = nouns[1:]
+		}
+		if resourceLookup("p202 " + strings.Join(nouns, "-") + " list") {
+			words = []string{"list " + strings.Join(nouns, " ")}
+		}
+	}
+	// "Create one tracker" names the same target as "create a tracker".
+	// Keep the original query for display, and preserve "one of" references.
+	if fields := strings.Fields(query); len(fields) >= 3 && ask.intent == intentChange &&
+		strings.EqualFold(fields[0], ask.verb) && strings.EqualFold(fields[1], "one") &&
+		!strings.EqualFold(fields[2], "of") {
+		fields[1] = "a"
+		words = []string{strings.Join(fields, " ")}
+	}
+	terms := searchQueryTerms(words)
+	// A tracking link is a tracker URL. Normalize this noun phrase only for
+	// a lookup, leaving requests to make links or inspect postbacks intact.
+	if ask.intent == intentRead && !ask.words["postback"] {
+		for i := 1; i < len(terms); i++ {
+			if (terms[i-1] == "tracking" || terms[i-1] == "tracker") && (terms[i] == "url" || terms[i] == "link") {
+				terms[i-1], terms[i] = "tracker", "url"
+			}
+		}
+	}
+	answer := searchAnswer{Query: query, Terms: terms, UnknownTerms: []string{}, Intent: ask.intent, Results: []searchResult{}}
+	if len(terms) == 0 {
+		return answer
+	}
+	// Resolve an explicit record ID just as we would in a sequence.
+	// Ranking on its own may prefer a related command, e.g. preferences.
+	if ask.single && !invalidRecordSelection(query) {
+		if _, identified := lookupWords(query); identified {
+			if explicitGet(query) {
+				ask.intent, ask.verb = intentRead, "get"
+				answer.Intent = intentRead
+			}
+			if ask.intent == intentRead {
+				if target, scoped := scopedFollowUp("", query, ask); scoped && target != "" {
+					exact := directStep(tree, target, terms)
+					if exact.GoodMatch {
+						answer.Results, answer.GoodMatch = exact.Results, true
+						return answer
+					}
+				}
+			}
+		}
+	}
+	if ask.intent == intentRead && ask.requestsCheck {
+		if path := urlCheckTarget(query); path != "" {
+			exact := directStep(tree, path, terms)
+			if exact.GoodMatch {
+				answer.Results = exact.Results
+				answer.GoodMatch = path != "p202 conversion postback-url"
+				if !answer.GoodMatch {
+					answer.Hint = "This shows the postback URL. It does not test delivery."
+				}
+				return answer
+			}
+		}
+	}
 	ix := loadedSearchIndex()
-	var terms []string
+	terms = nil
 	for _, t := range answer.Terms {
 		folded, known := foldTerm(ix, t)
 		if !known {
@@ -365,10 +515,30 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	request := requestWords(query)
 	said := statedActions(request)
 	keepActionInCharge(ranked, said)
-	ordered := putCommandNamedFirst(tree, &ranked, query) || putOrderedFirst(&ranked, query, commands)
+	literal := putCommandNamedFirst(tree, &ranked, query)
+	ordered := literal || putOrderedFirst(&ranked, query, commands)
+	// An explicit command name or a fully parsed order has already resolved
+	// the action. Do not reinterpret its first word as a different verb.
+	if ordered {
+		ask.intent = intentChange
+		if effectOf(ranked[0].command) == effectRead {
+			ask.intent = intentRead
+		}
+		answer.Intent = ask.intent
+	}
 	// "Campaign 7" is one campaign, not the Campaigns page.
 	if answer.named = ordered; !ordered && !containsString(asked, numberWord) {
 		answer.named = putNamedTaskFirst(tree, &ranked, terms, said) || putListFirst(tree, ranked, terms)
+	}
+	if ask.deletion() && !said.notToDo && clickFilterByAddress(query, ask.verb) {
+		answer.showSelection(tree, "p202 click-filter list remove", limit)
+		answer.Hint = "Use `p202 click-filter list` to find the entry ID, then check `p202 click-filter list remove --help`."
+		return answer
+	}
+	// Even a complete order can contain zero or a zero-padded ID. Check
+	// the original spelling before accepting the order parser's numbers.
+	if invalidRecordSelection(query) && (ordered || len(requestParts(query)) <= 1) {
+		return answer
 	}
 	if answer.named {
 		answer.UnknownTerms = []string{}
@@ -378,6 +548,40 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	}
 	if len(ranked) == 0 && len(answer.UnknownTerms) < len(terms) {
 		ranked = saidInTheirText(tree, shorts, terms)
+	}
+	topic, line := ask.setupTopic()
+	if read := ask.lookupTopic(); read != "" {
+		topic = read
+	} else if ask.customerErasure() {
+		topic = "p202 ltv customer erase"
+	} else if ask.verb == "set" {
+		if target := setAmountTarget(query); target != "" {
+			topic, line = target, ""
+		}
+	}
+	if !ordered && !said.notToDo && commands[topic] != nil && !said.rulesOut(topic) {
+		putFirst(&ranked, topic)
+		answer.named = false
+	} else {
+		topic = ""
+	}
+	candidates := orderByEffect(ranked, commands, shorts, terms, ask)
+	if ordered && len(ranked) > 0 {
+		for i, f := range candidates {
+			if f.command == ranked[0].command {
+				f.tier = 0
+				copy(candidates[1:i+1], candidates[:i])
+				candidates[0] = f
+				break
+			}
+		}
+	}
+	if len(candidates) > 0 && candidates[0].command != ranked[0].command {
+		answer.named, ordered = false, false
+	}
+	ranked = ranked[:0]
+	for _, candidate := range candidates {
+		ranked = append(ranked, candidate.tableScore)
 	}
 	if len(ranked) > 0 {
 		answer.share = likelihoodShare(ranked)
@@ -399,9 +603,23 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		answer.GoodMatch = false
 		return answer
 	}
-	for _, s := range ranked[:min(limit, len(ranked))] {
+	termSet := termSetOf(terms)
+	for i, s := range candidates {
+		if len(answer.Results) >= limit {
+			if ask.intent != intentRead {
+				break
+			}
+			if s.tier == 0 {
+				continue
+			}
+		}
 		c := commands[s.command]
 		text := textOf(c, shorts)
+		s.try = tryLine(s.command, text.taskLine(terms), text.values, text.slots, terms, termSet)
+		if line != "" && s.command == topic {
+			s.try = line
+		}
+		candidates[i].try = s.try
 		matched, reasons := 0, []string{}
 		for _, q := range terms {
 			why := text.reason(q)
@@ -416,19 +634,206 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 				reasons = append(reasons, why)
 			}
 		}
+		candidates[i].coverage = float64(matched) / float64(len(terms))
+		if len(answer.Results) >= limit {
+			break
+		}
 		answer.Results = append(answer.Results, searchResult{
+			Effect: effectOfLine(s.command, s.try), WritesWith: commandWritesWith[s.command],
 			Command:  s.command,
 			Short:    c.Short,
 			Score:    math.Round(s.score*100) / 100,
 			Coverage: math.Round(float64(matched)/float64(len(terms))*100) / 100,
 			Matched:  reasons,
-			Try:      tryLine(s.command, text.taskLine(terms), text.values, text.slots, terms, termSetOf(terms)),
+			Try:      s.try,
 		})
+	}
+	if path := collectionPath(nouns); !ordered && path != "" && !said.notToDo {
+		if exact := directStep(tree, path, terms); exact.GoodMatch {
+			if len(answer.Results) == 0 || answer.Results[0].Command != path {
+				answer.Results = exact.Results
+			}
+			answer.GoodMatch, answer.named = true, true
+		}
+	}
+	// A synonym can name the same relationship without being an
+	// executable order. "Drop a pixel on the page" is a placement.
+	if !ordered && !said.notToDo && ask.intent != intentRead && strings.TrimSpace(said.not) == "" &&
+		(ask.verb == "rid" || ask.verb == "revoke" || (said.opens == actionDelete && ask.words["drop"])) && len(requestParts(query)) == 1 {
+		action := ask
+		if ask.verb != "revoke" {
+			action.intent, action.verb = intentChange, "delete"
+		}
+		path := relatedAction(subjectWords(query), action)
+		if path != "" && !said.rulesOut(path) {
+			answer.showSelection(tree, path, limit)
+			return answer
+		}
+	}
+	// Discovery for groups needs the action on the requested resource,
+	// even when another command lists records in that group.
+	if ask.verb == "change" && !literal && !said.notToDo &&
+		strings.TrimSpace(said.not) == "" && len(requestParts(query)) == 1 {
+		words := subjectWords(query)
+		if len(words) > 2 && (words[1] == "all" || words[1] == "every" || selectionCount(words[1])) {
+			words[0], ask.verb = "update", "update"
+			path, _ := recordActionCandidate(tree, strings.Join(words, " "), ask, true)
+			if path == "" {
+				// This resource has no generic update. A lookup helps
+				// identify the records without proposing another write.
+				list := collectionPath(searchTokens(strings.Join(words[2:], " ")))
+				if list != "" && effectOf(list) == effectRead {
+					answer.showSelection(tree, list, limit)
+					answer.Hint = "Use `" + list + "` to inspect the records, then specify what to change."
+					return answer
+				}
+			}
+			answer.showSelection(tree, path, limit)
+			return answer
+		}
+	}
+	// A supported field assignment has the same target under "set",
+	// "change" and "update". Keep unrelated settings in normal ranking.
+	var assignment string
+	if !ordered && !said.notToDo && !ask.recordAction() && valueVerbs[ask.verb] {
+		assignment = fieldUpdate(tree, subjectWords(query), ask)
+	}
+	// Resolve a literal target before returning alternatives. Still use
+	// the rankers' real scores and unknown words for the quiet-output gate.
+	staged := ask.words["change"] && (ask.verb == "discard" || ask.verb == "apply" || (ask.deletion() && ask.words["staged"]))
+	if !literal && !said.notToDo && (ask.recordAction() || staged || assignment != "") && (ask.single || len(requestParts(query)) == 1) {
+		path, selected := assignment, false
+		if assignment != "" {
+			selected = singleFieldValue(query)
+		} else {
+			path, selected = recordActionCandidate(tree, query, ask, true)
+		}
+		if staged && path == "" {
+			path = "p202 change discard"
+			if ask.verb == "apply" {
+				path = "p202 change apply"
+			}
+		}
+		// A negative filter ("trackers with no clicks") may still identify
+		// a command. It cannot confirm the order or the selected records.
+		negated := strings.TrimSpace(said.not) != ""
+		filter := false
+		if negated && !selected && path != "" {
+			words := subjectWords(query)
+			// A restriction on a child ("rules that are no longer
+			// active") must not redirect the request to its owner.
+			filter = strings.Contains(strings.Join(words, " "), " with no ") ||
+				(said.opens == actionDelete && relatedAction(words, ask) == path)
+		}
+		refused := path != "" && said.rulesOut(path)
+		if path != "" && !refused && (!negated || filter) {
+			if ordered && !filter && len(answer.Results) > 0 && !multipleRecordIDs(query, answer.Results[0].Command) && (!staged || !pluralWords(query)["change"]) {
+				// The order parser also understands requests beyond record
+				// selection, such as a cutoff date or a click filter.
+				answer.Results = answer.Results[:1]
+			} else if !selected {
+				// The noun still identifies a command. Do not turn it into
+				// an order or let a later verb match restore confidence.
+				answer.showSelection(tree, path, limit)
+				return answer
+			} else if len(answer.Results) > 0 && answer.Results[0].Command == path {
+				answer.Results = answer.Results[:1]
+			} else {
+				answer.GoodMatch, answer.named = false, false
+				answer.Results = directStep(tree, path, terms).Results
+			}
+		}
+	}
+
+	if len(answer.Results) > 0 && !said.notToDo && strings.TrimSpace(said.not) == "" {
+		first := answer.Results[0]
+		// A verb and its entire command path are unambiguous even if
+		// verb-first wording scores just below the learned threshold.
+		pathWords := strings.Fields(strings.ReplaceAll(strings.TrimPrefix(first.Command, "p202 "), "-", " "))
+		if len(pathWords) > 1 && !needsAnOrder(first.Command) && !said.rulesOut(first.Command) {
+			verb := pathWords[len(pathWords)-1]
+			if strings.Join(meaningfulTokens(query), " ") == strings.Join(meaningfulTokens(verb+" "+strings.Join(pathWords[:len(pathWords)-1], " ")), " ") {
+				answer.GoodMatch = true
+			}
+		}
+	}
+	// A read can help identify records, but cannot perform a group update.
+	if ask.verb == "update" && (ask.words["all"] || ask.words["every"]) && len(answer.Results) > 0 &&
+		strings.HasSuffix(answer.Results[0].Command, " list") {
+		answer.GoodMatch = false
 	}
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint
 	}
+	readFirst(&answer, ask, candidates)
+	if ask.intent != intentChange && hasReportRange(query) {
+		answer.GoodMatch = false
+		answer.Hint = "Choose a report that accepts --time-from and --time-to, then set both dates (YYYY-MM-DD)."
+		for i := range answer.Results {
+			answer.Results[i].Try = ""
+		}
+	}
 	return answer
+}
+
+// showSelection keeps discovery separate from execution. Preserve the
+// ranker's evidence and useful read alternatives, without suggesting an
+// unrelated write or offering a runnable line for an unresolved selection.
+func (a *searchAnswer) showSelection(tree commandTree, path string, limit int) {
+	a.GoodMatch, a.named, a.share, a.needsSelection = false, false, 0, true
+	a.Hint = weakMatchHint
+	ranked := a.Results
+	a.Results = []searchResult{}
+	for i := range tree.Commands {
+		cmd := &tree.Commands[i]
+		if cmd.Path != path {
+			continue
+		}
+		candidate := searchResult{Command: path, Short: cmd.Short, Effect: effectOf(path), Matched: []string{}}
+		for _, r := range ranked {
+			if r.Command == path {
+				candidate = r
+				candidate.Try = ""
+				candidate.Effect = effectOf(path)
+				break
+			}
+		}
+		a.Results = append(a.Results, candidate)
+		a.Hint = selectionHint(cmd)
+		break
+	}
+	for _, r := range ranked {
+		if len(a.Results) >= limit {
+			break
+		}
+		if r.Command == path || (path != "" && effectOf(r.Command) != effectRead) {
+			continue
+		}
+		r.Try = ""
+		r.Effect = effectOf(r.Command)
+		a.Results = append(a.Results, r)
+	}
+}
+
+// selectionHint describes only the ID forms the command advertises.
+func selectionHint(cmd *commandInfo) string {
+	if cmd.Path == "p202 commands" {
+		return "Check the available commands with `p202 commands` and specify the records to change."
+	}
+	if effectOf(cmd.Path) == effectRead && cmd.Path != "p202 tracker bulk-urls" {
+		return "Use `" + cmd.Path + "` to inspect the records before selecting an action."
+	}
+	if cmd.Path == "p202 tracker bulk-urls" {
+		return "This command lists tracking URLs. Check `p202 tracker bulk-urls --help` for filters before choosing which links to edit."
+	}
+	how := "Check the required ID for each record"
+	for _, flag := range cmd.Flags {
+		if flag.Name == "ids" {
+			how = "Choose a record by ID or use --ids for a specific list"
+			break
+		}
+	}
+	return how + ". See `" + cmd.Path + " --help` for the accepted arguments."
 }
 
 // putNamedTaskFirst moves the command of the page or phrase the query is,
@@ -710,6 +1115,13 @@ var searchCmd = &cobra.Command{
 		"candidates in its hint. Without --quiet it fails (exit 1) only when nothing\n" +
 		"matches, or when the words name a web UI page no command does, and then it says\n" +
 		"where that is done instead.\n\n" +
+		"Each result says its effect: read, write or destructive (deletes, merges, rotates\n" +
+		"or applies a staged change). A request that asks to read (show, list, which, is\n" +
+		"...) gets the commands that only read first, as a ranking of their own; a\n" +
+		"destructive command comes last unless the request names its act (delete, merge)\n" +
+		"or is its task's phrase word for word. intent in JSON says how the request was\n" +
+		"read. A request of several tasks (\"list the staged changes, then apply the\n" +
+		"first one\") is also answered part by part, under steps.\n\n" +
 		"The first result is not always right: check it with --help. An agent that can\n" +
 		"afford the catalog still does well to read `p202 commands --brief`.",
 	Example: "  p202 search breakdown by browser\n  p202 search realtime traffic\n  p202 search dead links --json\n  p202 search undo url change",
@@ -762,16 +1174,32 @@ func writeSearchAnswer(w io.Writer, a searchAnswer) error {
 		fmt.Fprintf(w, "No confident match for %q; the closest:\n\n", a.Query)
 		defer fmt.Fprintln(w, "\n"+a.Hint)
 	}
-	for _, r := range a.Results {
-		fmt.Fprintf(w, "%s — %s\n", r.Command, r.Short)
-		if len(r.Matched) > 0 {
-			fmt.Fprintf(w, "    matched: %s\n", strings.Join(r.Matched, "; "))
+	writeSearchResults(w, a.Results, "")
+	for _, step := range a.Steps {
+		fmt.Fprintf(w, "\n%q:\n", step.Part)
+		if step.NotInCLI != "" {
+			fmt.Fprintf(w, "    no command: %s\n", step.NotInCLI)
 		}
-		if r.Try != "" {
-			fmt.Fprintf(w, "    try: %s\n", r.Try)
-		}
+		writeSearchResults(w, step.Results, "    ")
 	}
 	return nil
+}
+
+func writeSearchResults(w io.Writer, results []searchResult, indent string) {
+	for _, r := range results {
+		fmt.Fprintf(w, "%s%s — %s\n", indent, r.Command, r.Short)
+		effect := string(r.Effect)
+		if len(r.WritesWith) > 0 {
+			effect += " (writes with " + strings.Join(r.WritesWith, ", ") + ")"
+		}
+		fmt.Fprintf(w, "%s    effect: %s\n", indent, effect)
+		if len(r.Matched) != 0 {
+			fmt.Fprintf(w, "%s    matched: %s\n", indent, strings.Join(r.Matched, "; "))
+		}
+		if r.Try != "" {
+			fmt.Fprintf(w, "%s    try: %s\n", indent, r.Try)
+		}
+	}
 }
 
 func init() {

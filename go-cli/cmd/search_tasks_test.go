@@ -24,14 +24,6 @@ func topResult(tree commandTree, query string) (searchResult, searchAnswer, bool
 	return a.Results[0], a, true
 }
 
-// commandLine is what a result offers to run: its try line, or the command.
-func (r searchResult) commandLine() string {
-	if r.Try != "" {
-		return r.Try
-	}
-	return r.Command
-}
-
 // Every task line is a command that exists, with flags it has and values
 // they take: a table entry for a flag that was renamed would otherwise be
 // offered to every searcher as the line to run, and fail.

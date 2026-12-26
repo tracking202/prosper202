@@ -390,6 +390,59 @@ final class SavedPostbackIntegrationTest extends TestCase
         self::assertTrue((new InboundLog(self::$db))->append($entry, $at));
     }
 
+    /** @return iterable<string, array{string, bool}> */
+    public static function scheduledLookups(): iterable
+    {
+        foreach (['list', 'get', 'readiness', 'postback-code'] as $lookup) {
+            yield "$lookup eligible" => [$lookup, false];
+            yield "$lookup held" => [$lookup, true];
+        }
+    }
+
+    /** @dataProvider scheduledLookups */
+    public function testLookupCanReadTheStoredPostbackWithoutAdvancingItsSwitch(string $lookup, bool $held): void
+    {
+        $now = time();
+        self::dated(self::B, $now);
+        $postback = self::make('Network', null, self::B, $now - 20 * self::DAY);
+        self::arrived($postback->id, $held ? 'none' : 'token', $now - self::DAY);
+        $snapshot = static fn () => self::$db->query(
+            'SELECT * FROM 202_saved_postbacks WHERE postback_id = ' . $postback->id
+        )->fetch_assoc();
+        $before = $snapshot();
+        $controller = new \Api\V3\Controllers\SavedPostbacksController(self::$db, self::B);
+        $read = static fn () => match ($lookup) {
+            'list' => $controller->list($now)['data'][0],
+            'get' => $controller->get($postback->id, $now)['data'],
+            'readiness' => $controller->readiness($postback->id, $now)['data'],
+            'postback-code' => (new \Api\V3\Controllers\SetupCodeController(self::$db, self::B))
+                ->postbackCode(['postback_id' => (string) $postback->id], null, true)['data'],
+        };
+        $server = $_SERVER;
+        try {
+            $_SERVER['HTTP_HOST'] = 'tracker.example.com';
+            $_SERVER['HTTP_X_P202_SKIP_INITIALIZATION'] = '1';
+            $data = $read();
+            self::assertSame($before, $snapshot(), 'Reading the stored mode must not run a scheduled switch');
+            self::assertSame('off', $data['mode'] ?? $data['postback_auth_mode']);
+            self::assertSame($postback->id, $data['postback_id']);
+            if ($lookup === 'postback-code') {
+                [$token] = self::credentials($postback);
+                self::assertSame($token, $data['postback_token']);
+                $url = $data['simple']['postback_url'];
+                self::assertStringContainsString('p202_postback=' . $postback->publicId, $url);
+                self::assertStringContainsString('p202_token=' . $token, $url);
+            }
+
+            unset($_SERVER['HTTP_X_P202_SKIP_INITIALIZATION']);
+            $ordinary = $read();
+            self::assertSame($held ? 'off' : 'token', $ordinary['mode'] ?? $ordinary['postback_auth_mode']);
+            self::assertNotNull($snapshot()['switch_checked_at']);
+        } finally {
+            $_SERVER = $server;
+        }
+    }
+
     public function testEachPostbackSwitchesOnItsOwnRequestsAndTheAccountOnThoseNamingNone(): void
     {
         $from = self::NOW;

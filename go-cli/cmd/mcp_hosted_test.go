@@ -21,6 +21,7 @@ import (
 // mcpWriteToolInput are the arguments a write tool needs before it sends its
 // write, beyond its ids.
 var mcpWriteToolInput = map[string]map[string]interface{}{
+	"agent_guard_check":            {"tool": "ad_campaign_activate", "will_run": true},
 	"campaign_create":              {"aff_campaign_name": "X", "aff_campaign_url": "https://example.com/o", "aff_campaign_payout": "1", "aff_network_id": "1"},
 	"campaign_update":              {"aff_campaign_name": "Y"},
 	"campaign_economics_set":       {"order_value": "49"},
@@ -190,7 +191,10 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 					continue
 				}
 				// A read tool's POST that changes no setup is asked a read scope (mcpReadToolPosts).
-				if method == "GET" || mcpReadToolPosts[hit] == s.Name {
+				// The guard endpoint asks a read scope, even though each call
+				// creates a decision and can reserve a change against the caps.
+				guardCheck := s.Name == "agent_guard_check" && hit == "POST /api/v3/agent-guard/check"
+				if method == "GET" || mcpReadToolPosts[hit] == s.Name || guardCheck {
 					usedRead[area] = true
 					optInTool := s.Name == "offer_pools_compare" || s.Name == "offer_pools_get"
 					if !readAreas[area] && (!optInTool || area != "ltv" || !optional[area]) {
@@ -340,6 +344,9 @@ func TestMCPReadOnlyCallHoldsTheClient(t *testing.T) {
 	var during []bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		during = append(during, api.ReadOnlyMode())
+		if r.URL.Path == "/api/v3/campaigns" && r.Header.Get("X-P202-Skip-Initialization") != "1" {
+			t.Error("read-only campaign lookup did not opt out of ID repair")
+		}
 		switch r.URL.Path {
 		case "/api/versions":
 			_, _ = w.Write([]byte(`{"data":{"preferred":"v3","supported":["v3"]}}`))
@@ -725,4 +732,67 @@ func mcpHitPrefix(hits []string, prefix string) int {
 		}
 	}
 	return n
+}
+
+func TestMCPSetupLookupsFollowServerMode(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		readOnly, staged bool
+	}{
+		{"normal", false, false}, {"read-only", true, false}, {"staged", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			suppress := tc.readOnly || tc.staged
+			cat, err := buildMCPCatalog(rootCmd, tc.readOnly, tc.staged)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := 0
+			for _, tool := range cat.Tools {
+				switch tool.Name {
+				case "campaign_list", "campaign_get", "landing_page_list", "landing_page_get", "landing_page_check", "landing_page_code", "conversion_postback_url":
+					found++
+					if tool.Annotations.ReadOnlyHint != suppress {
+						t.Errorf("%s readOnlyHint = %v", tool.Name, tool.Annotations.ReadOnlyHint)
+					}
+				}
+			}
+			if found != 7 {
+				t.Fatalf("listed %d lookups", found)
+			}
+			got := make(chan string, 4)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/versions" {
+					_, _ = w.Write([]byte(`{"data":{"preferred":"v3","supported":["v3"]}}`))
+					return
+				}
+				if r.URL.Path == "/api/v3/campaigns" {
+					got <- r.Header.Get("X-P202-Skip-Initialization")
+				}
+				_, _ = w.Write([]byte(`{"data":[]}`))
+			}))
+			t.Cleanup(srv.Close)
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			args := []string{"mcp", "call", "campaign_list", "--input", "{}"}
+			if tc.readOnly {
+				args = append(args, "--read-only")
+			}
+			if tc.staged {
+				args = append([]string{"--staged"}, args...)
+			}
+			if _, stderr, err := mcpExecute(t, args...); err != nil {
+				t.Fatalf("%v: %s", err, stderr)
+			}
+			select {
+			case header := <-got:
+				if (header == "1") != suppress {
+					t.Errorf("initialization preference = %q", header)
+				}
+			default:
+				t.Fatal("campaign request did not arrive")
+			}
+		})
+	}
 }

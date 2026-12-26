@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Support\LookupOptions;
 use Api\V3\Controller;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
@@ -350,13 +351,15 @@ class LandingPagesController extends Controller
     #[\Override]
     protected function beforeListRead(): void
     {
-        $this->repairMissingPublicIds();
+        if (!LookupOptions::skipInitialization()) {
+            $this->repairMissingPublicIds();
+        }
     }
 
     #[\Override]
     public function get(int|string $id): array
     {
-        if (!$this->repairDone) {
+        if (!$this->repairDone && !LookupOptions::skipInitialization()) {
             $this->repairMissingPublicIds();
         }
         return parent::get($id);

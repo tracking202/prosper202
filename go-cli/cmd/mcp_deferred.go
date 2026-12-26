@@ -322,13 +322,13 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "agent_guard_show", Command: []string{"agent-guard", "show"}, Title: "AI agent limits and spend against them", Kind: mcpRead,
 		Note:  "Whether the limits are on, in their dry run or enforcing, the caps and step limits, the kill switch, and spend today and this month against the caps. A person changes them on Account › AI agent limits.",
 		Words: []string{"ai agent limits", "spend caps", "agent spend limit", "kill switch", "budget guardrails", "how much may the agent spend", "agent guard"}},
-	{Name: "agent_guard_check", Command: []string{"agent-guard", "check"}, Title: "Check a change against the AI agent limits", Kind: mcpRead,
+	{Name: "agent_guard_check", Command: []string{"agent-guard", "check"}, Title: "Check a change against the AI agent limits", Kind: mcpCreate, NotStaged: true,
 		Required: []string{"tool"},
 		JSON: map[string]mcpProperty{
-			"args":           {Type: "object", Description: "The tool's arguments, as it would be called."},
-			"budgets":        {Type: "object", Description: "Current daily budget by campaign id, in the limits' currency: the campaign the change touches, and under a daily, monthly or per-campaign cap every running campaign."},
-			"bids":           {Type: "object", Description: "Current bid of each campaign the change touches, by campaign id."},
-			"paused-budgets": {Type: "object", Description: "Daily budget of each paused campaign, by id: under a cap, every paused campaign, for turning one on."},
+			"args":           {Type: "object", Description: "Exact proposed tool arguments."},
+			"budgets":        {Type: "object", Description: "Daily budgets by campaign id in the limits' currency. Include affected campaigns and, under any cap, all running campaigns."},
+			"bids":           {Type: "object", Description: "Current bids by affected campaign id."},
+			"paused-budgets": {Type: "object", Description: "Daily budgets by paused campaign id. Under a cap include all paused campaigns before activation."},
 		},
 		Note:  "Ask before changing a budget, bid or status on an ad platform yourself: go ahead only when may_run is true; on ask, show the user the reasons and wait for their yes. Every check is logged; will_run true logs an allowed change as made, and its new budget counts toward the caps for 24 hours.",
 		Words: []string{"check spend limit", "may i raise the budget", "before changing a budget", "agent guardrail check", "approval rule", "spend cap check", "ai agent limits"}},
@@ -671,6 +671,147 @@ func mcpMatchDeferred(task string, specs []mcpToolSpec, tools []mcpTool) []mcpTo
 	out := make([]mcpTool, 0, len(hits))
 	for _, h := range hits {
 		out = append(out, h.tool)
+	}
+	return out
+}
+
+// mcpToolEffect is the effect of the command a tool runs. A tool that
+// leaves out the flag a read writes with (report_fatigue has no learn) is
+// that read.
+func mcpToolEffect(name string) commandEffect {
+	for _, s := range mcpAllToolSpecs() {
+		if s.Name == name {
+			return effectOf("p202 " + strings.Join(s.Command, " "))
+		}
+	}
+	return ""
+}
+
+// mcpOrderByEffect keeps the match order within what the task asks for: a
+// read task's read tools first, then the writes, then the destructive; any
+// other task's destructive tools last unless it names their act.
+func mcpOrderByEffect(tools []mcpTool, ask searchAsk) []mcpTool {
+	tier := func(t mcpTool) int {
+		effect := mcpToolEffect(t.Name)
+		path := ""
+		if s, ok := findMCPDeferredSpec(t.Name); ok {
+			path = "p202 " + strings.Join(s.Command, " ")
+		}
+		switch {
+		case ask.intent == intentRead:
+			return map[commandEffect]int{effectRead: 0, effectWrite: 1, effectDestructive: 2}[effect]
+		case effect == effectDestructive && !namesItsAct(path, ask.acts):
+			return 2
+		}
+		return 0
+	}
+	out := append([]mcpTool{}, tools...)
+	sort.SliceStable(out, func(a, b int) bool { return tier(out[a]) < tier(out[b]) })
+	return out
+}
+
+// mcpCLICommand is a command no tool runs.
+type mcpCLICommand struct {
+	Command string        `json:"command"`
+	Short   string        `json:"short"`
+	Effect  commandEffect `json:"effect"`
+	Try     string        `json:"try,omitempty"`
+}
+
+const mcpCLIOnlyMost = 3
+
+// A longer setup request may have low word coverage while still naming
+// every word of a documented task for the suggested command and flags.
+// A single noun or the generic verb alone is insufficient for a write.
+func namesSetupTask(step searchStep, result searchResult) bool {
+	if step.Intent != intentChange || result.Effect != effectWrite || result.Try == "" {
+		return false
+	}
+	terms := termSetOf(meaningfulTokens(step.Part))
+	for _, task := range searchTasks {
+		if task.Run != result.Try {
+			continue
+		}
+		for _, phrase := range task.Phrases {
+			words := meaningfulTokens(phrase)
+			matches := len(words) >= 2
+			for _, word := range words {
+				matches = matches && terms[word]
+			}
+			if matches {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// mcpCLIOnly are the commands `p202 search` ranks for the task ahead of any
+// command a tool runs: what the server cannot do and a terminal can.
+func mcpCLIOnly(tree commandTree, task string) []mcpCLICommand {
+	hasTool := map[string]bool{}
+	for _, s := range mcpAllToolSpecs() {
+		hasTool["p202 "+strings.Join(s.Command, " ")] = true
+	}
+	answer := runSearch(tree, []string{task}, mcpCLIOnlyMost)
+	if answer.needsSelection {
+		return nil
+	}
+	said := statedActions(requestWords(task))
+	qualified := qualifiedOrder(task)
+	var out []mcpCLICommand
+	seen := make(map[string]bool)
+	add := func(r searchResult) {
+		// Discovery has no confidence field. Keep explicit selections, never
+		// present their opposite or an unrequested destructive alternative.
+		if requiresExplicitOrder(r) && (qualified || said.rulesOut(r.Command)) {
+			return
+		}
+		if len(out) < mcpCLIOnlyMost && !hasTool[r.Command] && !seen[r.commandLine()] {
+			seen[r.commandLine()] = true
+			out = append(out, mcpCLICommand{r.Command, r.Short, r.Effect, r.Try})
+		}
+	}
+	// A tool that handles one step cannot answer the others. Take each
+	// step's first choice before considering the combined ranking.
+	for _, step := range answer.Steps {
+		if len(step.Results) == 0 {
+			continue
+		}
+		first := step.Results[0]
+		setup, _ := askOf(step.Part, step.Intent).setupTopic()
+		if step.GoodMatch || first.Effect == effectRead || namesSetupTask(step, first) || (setup != "" && first.Command == setup) {
+			add(first)
+		}
+	}
+	// With a specific suggestion for each step, unrelated alternatives
+	// from the combined query would look like extra work.
+	if len(answer.Steps) > 0 && len(out) == len(answer.Steps) {
+		return out
+	}
+	for i, r := range answer.Results {
+		if requiresExplicitOrder(r) {
+			if i != 0 {
+				continue
+			}
+			// A bare resource or supported quantity can identify a command
+			// without authorizing execution. Do not infer one from a partial
+			// match, e.g. an action with a schedule the CLI cannot honor.
+			if !answer.GoodMatch {
+				ask := askOf(task, intentUnstated)
+				path, known := namedRecordAction(tree, task, ask, true)
+				if !ask.recordAction() || !known || path != r.Command || !said.mentions(path) {
+					continue
+				}
+			}
+		}
+		if len(answer.Steps) > 0 && r.Effect != effectRead {
+			continue
+		}
+		if hasTool[r.Command] {
+			break
+		}
+		add(r)
 	}
 	return out
 }

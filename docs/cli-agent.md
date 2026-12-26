@@ -83,9 +83,37 @@ The whole catalog is about 40,000 characters (about 10,000 tokens); `commands --
 
 Search returns candidates, best first (5 by default; `--limit N` changes it): check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result scores high enough to be a confident answer. It is a signal, not a verdict: on 143 tasks two writers phrased without seeing how search works, the first result was right for 104 and the first three held the right command for 123; 76 first results were confident, 68 of them right, and of 77 tasks no command does 3 got a confident answer. A command that deletes, stops or replaces something, and `agent-guard reset`, is a confident answer only for one order that search understands to the last word: "delete tracker 9", "please get rid of the old landing page", "how do I revoke an API key?". A word it has no place for makes the match weak, so "delete all but tracker 9", "can I delete tracker 9", "remove tracker cost" and "delete tracker 9 on Monday" get candidates, and so does a plain order with a name search cannot tell from a condition ("delete the summer campaign"; say "delete the campaign called summer", with a name of several words in quotes, `delete the campaign called "summer sale"`, or use its id). It reads words, not meaning, and can still misread one. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, for a script to run, so it prints the first one only and asks more of it than `good_match` does: no `unknown_terms`, and no other command as likely, unless the words are a page's or a task's own name (`p202 search traffic sources --quiet`). Otherwise it exits 1 with the reason in its message and the candidates in its hint.
 
+A command can match the requested action while the selection is still unclear. For example, “discard the staged changes” shows `p202 change discard` with `good_match: false` and no `try`. Inspect the listed records and confirm the intended IDs before proceeding. Check the command’s `--help` for supported arguments. Quiet mode withholds the path, and MCP omits the tentative action from its CLI suggestions.
+
+A parent ID limits which records the request refers to. For example, “delete webhooks belonging to customer 3” and “delete customer 3’s old webhooks” both identify webhooks. Search can show related read commands below a tentative result to help you identify the intended records. Check the first command’s arguments and confirm that the selection matches the request.
+
+Search interprets numbers in context. “Update tracker 4 CPC to 0.25” identifies tracker 4 and a cost. In “show campaigns with 0 clicks” the zero filters the results. You can also put the date directly after the report subject, as in “show clicks 2026-12-01 to 2026-12-25”. In “update tracker 4 campaign to 7” the command updates tracker 4. Campaign 7 is the new field value. Record IDs must be positive whole numbers. For a compound request, check each entry in `steps` for its command and confidence.
+
+Each result carries `effect`: `read` (changes nothing), `write`, or `destructive` (deletes a record, data, a credential or access, merges records, rotates a secret, applies a staged change); a read that writes with a flag lists it under `writes_with` (`--apply` on `p202 goal reevaluate`). `intent` says how the request was read from the word that opens it: `read` (show, list, check, which, is ...), `change` (create, record, delete, set up ...; "how do I delete" is read by "delete"), or `unstated`. For ordinary `read` requests the commands that only read come first, ranked among themselves, then the writes, then the destructive commands; when the best-ranked command that changes data matched more words than the first read, `hint` names it. For any other request a destructive command is moved to the end unless the request names its act ("merge these two customers" puts `p202 ltv customer merge` first) or is its task's phrase word for word. Check `effect` before running a candidate: a read request is never a reason to run a `write` or `destructive` one. `good_match` is `false` for a read request whose first result is not one of its reads (`hint` then says none matches), and `score` no longer falls strictly down a list ordered this way: the order of `results` is the ranking.
+
+An explicit lookup can rank first with `good_match: true` in a single request or a step of a longer request. For example, “check a landing page” can return a check that records its result. Check each result’s `effect` before running it. Some lookups can write on first use. Campaign and landing-page reads can fill in missing public IDs. Pixel and postback setup can initialize account settings. Discovery labels these commands `write` even when the request asks for information. Use postback readiness for a status check. Uninstalling an MCP registration is `destructive`.
+
+With a matching 1.9.81 or later API, read-only and staged clients ask the server to skip initialization. They can still list campaigns and landing pages. Restricted clients refuse `conversion postback-auth get` because it can initialize settings immediately. Use `conversion postback-auth readiness` to check status. A restricted landing-page check only reads a result from the last 30 seconds. Run a fresh check in Setup to save a result. Campaign URL checks skip public ID initialization even in ordinary mode. If tracking code needs a missing public ID, initialize it in Setup first. A restricted lookup omits the account token and explains why. A saved postback selected with `--postback-id` still includes its existing token for a key with `conversions:write`. Reading a saved postback with `list`, `get` or `readiness` always reports the stored mode without running a scheduled switch. Older servers may ignore this preference. Upgrade the server before relying on it.
+
+A request of several tasks is also answered part by part:
+
+```json
+{"query":"List the staged changes, show the first one, then apply it.","good_match":false,"intent":"read",
+ "hint":"This reads as 3 tasks: `steps` has the commands for each part. ...","results":[...],
+ "steps":[
+  {"part":"List the staged changes","intent":"read","good_match":true,
+   "results":[{"command":"p202 change list","effect":"read","coverage":1,"try":"p202 change list --status staged", ...}]},
+  {"part":"show the first one","intent":"read","good_match":false,
+   "results":[{"command":"p202 change show","effect":"read","coverage":0.67, ...}]},
+  {"part":"apply it","intent":"change","good_match":true,
+   "results":[{"command":"p202 change apply","effect":"destructive","coverage":1, ...}]}]}
+```
+
+`steps` appears when no one command is a confident answer for the whole request, or when two of its parts each open with a verb; each step has up to three results, its own `intent` and `good_match`, and `not_in_cli` when no command does that part. The request is split at commas, semicolons, sentence ends and "and", "then", "plus", "also". A part that points back ("the first one", "apply it") prefers the command group the part before it found.
+
 Search fails (exit 1, nothing on stdout) in two cases only: nothing matches any word, or the query names a web UI page or task no command does (Watch TV202, Hot Deals, the 1-click upgrade) -- then the error says where it is done instead. That second answer needs the page or phrase named in full: a word that merely resembles one ("up" for "upgrade") gets candidates instead.
 
-**`p202 commands --json`** prints `{schema, cli_version, global_flags, commands}`. Each command has `path`, `use`, `aliases`, `short`, `long`, `example`, `runnable` and `flags`. Each flag has `name`, `shorthand`, `type`, `default`, `usage` and `required`. A flag that takes a fixed set of values also carries `allowed_values`, `value_aliases` (for example `{"lp": "landing_page"}`), and `value_list: true` when it takes a comma-separated list. A command that does what a web UI page does carries `tasks`: each `{run, ui_pages, phrases}`, the exact command line for the page (`p202 click list --follow` for Spy). The pages no command does are listed once under `not_in_cli`, each with `instead` and `hint`. Global flags (`--json`, `--profile`, `--staged`, ...) are listed once under `global_flags`. Hidden flags and `help` are left out. The order is stable. `--ndjson` prints one command per line (after a `global_flags` line, and before a closing `not_in_cli` line), `--quiet` prints paths only, and plain output is an indented list.
+**`p202 commands --json`** prints `{schema, cli_version, global_flags, commands}`. Each command has `path`, `use`, `aliases`, `short`, `long`, `example`, `runnable` and `flags`; a runnable command also has `effect` (`read`, `write` or `destructive`, as in search results). Each flag has `name`, `shorthand`, `type`, `default`, `usage` and `required`. A flag that takes a fixed set of values also carries `allowed_values`, `value_aliases` (for example `{"lp": "landing_page"}`), and `value_list: true` when it takes a comma-separated list. A command that does what a web UI page does carries `tasks`: each `{run, ui_pages, phrases}`, the exact command line for the page (`p202 click list --follow` for Spy). The pages no command does are listed once under `not_in_cli`, each with `instead` and `hint`. Global flags (`--json`, `--profile`, `--staged`, ...) are listed once under `global_flags`. Hidden flags and `help` are left out. The order is stable. `--ndjson` prints one command per line (after a `global_flags` line, and before a closing `not_in_cli` line), `--quiet` prints paths only, and plain output is an indented list.
 
 Every flag with a fixed set of values lists the set in its `--help` text. A value outside the set fails with exit 1 before the command sends anything, and the message names every accepted value. (A report dimension missing from the CLI's list is first looked up in the server's `/capabilities`; see [Break down performance by dimension](#break-down-performance-by-dimension).)
 
@@ -671,6 +699,11 @@ unable to perform, and only a person (or an approval-gated harness) holding
 the write scope can apply it. Staged changes expire after 24h by default;
 applied and discarded ones remain in `change list --status applied|discarded`
 as the audit trail.
+
+Each `agent-guard check` records a decision immediately. The CLI refuses
+`--staged` before sending the check, and staged or read-only MCP sessions
+omit `agent_guard_check`. Use `p202 agent-guard show --json` to inspect
+the limits.
 
 ### Create a rotator with rules
 
@@ -1675,8 +1708,13 @@ claude mcp add prosper202 -- p202 mcp                # reads and writes
   `get_more_tools`, which takes the task in words (`{"task": "why did a
   conversion not reach Google Ads"}`), adds the matching tools to the list
   (`notifications/tools/list_changed`) and answers each one's name, what it
-  does and its input schema. A deferred tool called by name before that is
-  loaded and run. Today they are `destination_list`, `destination_deliveries`
+  does, its `effect` (`read`, `write` or `destructive`) and its input schema.
+  A task that asks to read lists its read tools first (`intent` says how the
+  task was read); a destructive tool comes last unless the task names its
+  act. `cli` lists up to three commands that need a terminal. For a request
+  with several tasks, it checks the top result for each step before the
+  results for the whole request. A deferred tool called by name before
+  that is loaded and run. Today they are `destination_list`, `destination_deliveries`
   and `destination_test` (Setup › Destinations), `ad_connection_list` and
   `ad_connection_check`, `ad_campaign_list`, `ad_campaign_pause`,
   `ad_campaign_activate` and `ad_campaign_spend`, and `ad_spend` and

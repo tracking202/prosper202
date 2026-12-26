@@ -40,6 +40,9 @@ type commandInfo struct {
 	// Tasks are the command lines this command runs for a task, with the
 	// web UI pages that do the same and the words people use for it.
 	Tasks []taskInfo `json:"tasks,omitempty"`
+	// Effect is what running it does: read, write or destructive
+	// (command_effects.go); a group has none.
+	Effect commandEffect `json:"effect,omitempty"`
 }
 
 type flagInfo struct {
@@ -98,6 +101,7 @@ func describeCommand(c *cobra.Command) commandInfo {
 		Runnable: c.Runnable(),
 		Flags:    []flagInfo{},
 		Tasks:    tasksFor(c.CommandPath()),
+		Effect:   effectOf(c.CommandPath()),
 	}
 	persistent := c.PersistentFlags()
 	c.LocalFlags().VisitAll(func(f *pflag.Flag) {

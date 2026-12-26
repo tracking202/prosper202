@@ -78,7 +78,15 @@ candidates, best first (`--limit N`, default 5), and says when the first is not 
 confident match (`good_match: false` in JSON); `--quiet` prints the first path alone,
 and only for a confident match with no unknown word that no other command is as likely
 as (or whose words are a page's or a task's own name); otherwise it
-exits 1 with the candidates in its hint. Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or
+exits 1 with the candidates in its hint.
+
+Each result lists its `effect` (read, write or destructive). Read requests put
+reads first. Destructive actions come last unless the request names the action
+or matches the task phrase exactly. For several tasks the JSON includes `steps`.
+A step with an unresolved reference can have no candidates and `good_match`
+set to false. Name the resource explicitly to retry.
+
+Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or
 when the words name a UI page no command does, which it answers with where that page's
 work is done instead.
 

@@ -85,6 +85,14 @@ final class PostbackAuthStore
     {
     }
 
+    /** Report the persisted mode without evaluating a scheduled switch or opening credentials. */
+    public function storedMode(int $userId): PostbackAuthMode
+    {
+        $row = $this->row($userId, false);
+
+        return $row === null ? PostbackAuthSettings::none()->mode : self::modeOf($userId, $row);
+    }
+
     /**
      * The account's mode, read without opening any credential: what deciding
      * a request that presents none needs, so an unreadable credential never

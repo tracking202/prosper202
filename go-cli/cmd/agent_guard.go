@@ -192,6 +192,10 @@ var agentGuardCheckCmd = &cobra.Command{
 	Example: "  p202 agent-guard check --tool google_ads.set_budget --args '{\"campaign_id\":\"123\",\"amount_micros\":60000000}' --budgets '{\"123\":50}' --will-run",
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if api.StagedMode() || api.ReadOnlyMode() {
+			return validationError("agent-guard check logs a decision immediately and cannot be staged").
+				WithHint("Inspect the limits with p202 agent-guard show. Run the check in a session that permits immediate writes.")
+		}
 		body, err := agentGuardCheckBody(cmd)
 		if err != nil {
 			return err

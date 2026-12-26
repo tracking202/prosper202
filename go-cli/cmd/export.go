@@ -86,7 +86,20 @@ var exportCmd = &cobra.Command{
 }
 
 func fetchAllRows(c *api.Client, endpoint string) ([]map[string]interface{}, error) {
-	return fetchAllRowsWithParams(c, endpoint, nil)
+	return fetchLookupRows(c, endpoint, nil)
+}
+
+// These reads must not fill missing public IDs or advance a saved
+// postback's scheduled token requirement.
+func lookupGet(c *api.Client) func(string, map[string]string) ([]byte, error) {
+	return func(path string, params map[string]string) ([]byte, error) {
+		return c.GetWithHeaders(path, params, map[string]string{"X-P202-Skip-Initialization": "1"})
+	}
+}
+
+func fetchLookupRows(c *api.Client, endpoint string, params map[string]string) ([]map[string]interface{}, error) {
+	rows, _, err := fetchPagesWith(lookupGet(c), endpoint, params, 100)
+	return rows, err
 }
 
 func fetchAllRowsWithParams(c *api.Client, endpoint string, baseParams map[string]string) ([]map[string]interface{}, error) {
@@ -127,6 +140,10 @@ func listEnvelope(rows []map[string]interface{}, masked bool) map[string]interfa
 
 // fetchAllPages reads every page of endpoint, and whether any was masked.
 func fetchAllPages(c *api.Client, endpoint string, baseParams map[string]string, pageSize int) ([]map[string]interface{}, bool, error) {
+	return fetchPagesWith(c.Get, endpoint, baseParams, pageSize)
+}
+
+func fetchPagesWith(get func(string, map[string]string) ([]byte, error), endpoint string, baseParams map[string]string, pageSize int) ([]map[string]interface{}, bool, error) {
 	const maxPages = 10000
 
 	offset := 0
@@ -147,7 +164,7 @@ func fetchAllPages(c *api.Client, endpoint string, baseParams map[string]string,
 			}
 			params[key] = value
 		}
-		data, err := c.Get(endpoint, params)
+		data, err := get(endpoint, params)
 		if err != nil {
 			return nil, false, err
 		}

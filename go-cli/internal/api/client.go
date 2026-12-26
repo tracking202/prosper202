@@ -845,9 +845,7 @@ var readOnlyPost = map[string]bool{
 	"apps/verify":             true, // a postback's signature
 	"goals/validate":          true, // a goal definition
 	"goals/evaluate":          true, // definitions against events
-	// What the AI agent limits decide for a call: logged with its decision, no setup changed.
-	"agent-guard/check":      true,
-	"reports/account-health": true, // a Google Ads account export
+	"reports/account-health":  true, // a Google Ads account export
 	// A conversions API payload, and which clean-up made a hash.
 	"destinations/payload-check": true,
 	"destinations/hash-match":    true,
@@ -978,6 +976,10 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 	}
 	for name, value := range headers {
 		req.Header.Set(name, value)
+	}
+	// A lookup can otherwise initialize settings even though it is a GET.
+	if (readOnlyMode || stagedMode) && (method == http.MethodGet || readsAsPost) {
+		req.Header.Set("X-P202-Skip-Initialization", "1")
 	}
 
 	if !changes && c.readIdentity != "" {

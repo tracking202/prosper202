@@ -94,7 +94,7 @@ func resolvePublicID(c *api.Client, entity crudEntity, id string) string {
 	if entity.PublicIDField == "" || entity.IDField == "" {
 		return ""
 	}
-	data, err := c.Get(entity.Endpoint, map[string]string{"filter[" + entity.PublicIDField + "]": id})
+	data, err := lookupGet(c)(entity.Endpoint, map[string]string{"filter[" + entity.PublicIDField + "]": id})
 	if err != nil {
 		return ""
 	}

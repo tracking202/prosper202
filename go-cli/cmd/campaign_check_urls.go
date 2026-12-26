@@ -529,7 +529,7 @@ func newCampaignCheckURLsCmd() *cobra.Command {
 			if network != "" {
 				params["filter[aff_network_id]"] = network
 			}
-			rows, err := fetchAllRowsWithParams(c, "campaigns", params)
+			rows, err := fetchLookupRows(c, "campaigns", params)
 			if err != nil {
 				return err
 			}

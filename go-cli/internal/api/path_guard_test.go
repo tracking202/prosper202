@@ -43,6 +43,10 @@ func TestReadOnlyModeSendsNothingThatChangesData(t *testing.T) {
 			t.Errorf("%s under read-only: err %v, want a validation refusal", method, err)
 		}
 	}
+	// Even a check without will_run records a decision.
+	if _, err := c.Post("agent-guard/check", map[string]string{"tool": "ad_campaign_activate"}); err == nil || ErrorCategory(err) != "validation" {
+		t.Errorf("agent-guard check under read-only: err %v, want a validation refusal", err)
+	}
 	if len(got) != 0 {
 		t.Fatalf("read-only mode sent %q", got)
 	}
