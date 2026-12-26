@@ -7,7 +7,9 @@ connector's tools are `agent_guard_show` and `agent_guard_check` (listed by
 `get_more_tools`). Each check writes a decision to the log. With `will_run`,
 an allowed change counts toward the limits. Read-only and staged MCP
 sessions offer `agent_guard_show` for inspecting the current limits and omit
-the check tool.
+the check tool. The CLI also refuses `p202 --staged agent-guard check`
+because it cannot defer the log entry. Use `p202 agent-guard show` to
+inspect the limits.
 
 | Method | Path | Auth | Description |
 | ------ | ---- | ---- | ----------- |
@@ -31,7 +33,8 @@ connection's read scopes include). Saving them and the kill switch need the
 role permission `access_to_personal_settings`, as making a key does, and a key
 the limits hold is refused (403 `forbidden`) whatever its scope: a person
 changes them, signed in or with a key they do not hold. `POST
-/agent-guard/check` is a read, so a held agent may ask.
+/agent-guard/check` uses the read scope, so a held agent may ask even
+though the check records a decision.
 
 ## What a held key's write meets
 

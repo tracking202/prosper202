@@ -694,6 +694,11 @@ the write scope can apply it. Staged changes expire after 24h by default;
 applied and discarded ones remain in `change list --status applied|discarded`
 as the audit trail.
 
+Each `agent-guard check` records a decision immediately. The CLI refuses
+`--staged` before sending the check, and staged or read-only MCP sessions
+omit `agent_guard_check`. Use `p202 agent-guard show --json` to inspect
+the limits.
+
 ### Create a rotator with rules
 
 ```bash

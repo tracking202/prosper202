@@ -41,7 +41,7 @@ func agentGuardRun(t *testing.T, args ...string) (*agentGuardFake, string, error
 		case r.URL.Path == "/api/versions":
 			_, _ = w.Write([]byte(`{"data":{"preferred":"v3","supported":["v3"]}}`))
 		case r.URL.Path == "/api/v3/capabilities":
-			_, _ = w.Write([]byte(`{"data":{"features":{"agent_guard":true},"principal":{"user_id":4,"roles":["Admin"],"scopes":["*"]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"features":{"agent_guard":true},"principal":{"target_id":"` + fixtureTargetID + `","user_id":1,"roles":["Admin"],"scopes":["*"]}}}`))
 		case r.URL.Path == "/api/v3/agent-guard/log":
 			_, _ = w.Write([]byte(`{"data":[{"id":9,"decision":"ask"}],"meta":{"has_more":true,"before":9}}`))
 		case r.URL.Path == "/api/v3/agent-guard/check":
@@ -53,6 +53,7 @@ func agentGuardRun(t *testing.T, args ...string) (*agentGuardFake, string, error
 	t.Cleanup(srv.Close)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	stdout, _, err := executeCommand(args...)
 	return fake, stdout, err
@@ -193,6 +194,19 @@ func TestAgentGuardShowTable(t *testing.T) {
 	for _, want := range []string{"limits               off", "daily cap            none", "spend today          12.5 USD", "changes in 24h       2 of 12"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("show lacks %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestAgentGuardRestrictedChecksDoNotReserveChanges(t *testing.T) {
+	for _, args := range [][]string{
+		{"--staged", "agent-guard", "check", "--tool", "ad_campaign_activate", "--will-run", "--json"},
+		{"--staged", "mcp", "call", "agent_guard_check", "--input", `{"tool":"ad_campaign_activate","will_run":true}`, "--json"},
+		{"mcp", "call", "agent_guard_check", "--read-only", "--input", `{"tool":"ad_campaign_activate","will_run":true}`, "--json"},
+	} {
+		fake, _, err := agentGuardRun(t, args...)
+		if err == nil || exitCodeForError(err) != ExitValidation || hintFor(err) == "" || len(fake.data()) > 0 {
+			t.Errorf("%v: got %v, sent %v, want a local refusal with a hint", args, err, fake.data())
 		}
 	}
 }
