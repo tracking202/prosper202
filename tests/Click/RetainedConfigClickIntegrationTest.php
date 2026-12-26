@@ -38,18 +38,29 @@ final class RetainedConfigClickIntegrationTest extends TestCase
 
     /**
      * The retained config, and then the place of the connection it closed is
-     * taken by one that MySQL ends 20 ms later: a close that is slow to be seen.
+     * taken for 20 ms: a close that is slow to be seen. By another process,
+     * since the request counts the connections it was given itself.
      */
     private const TAKEN = <<<'PHP'
         <?php
         include __DIR__ . '/retained.php';
+        $taker = proc_open(
+            [PHP_BINARY, __DIR__ . '/taker.php', $dbhost, $dbuser, $dbpass],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $takerPipes
+        );
+        fgets($takerPipes[1]);
+        PHP;
+    private const TAKER = <<<'PHP'
+        <?php
         for ($try = 0; $try < 200; $try++) {
             try {
-                $taken = new mysqli($dbhost, $dbuser, $dbpass);
-                $taken->multi_query('SELECT 1; DO SLEEP(0.02); KILL CONNECTION_ID()');
+                $taken = new mysqli($argv[1], $argv[2], $argv[3]);
+                echo "taken\n";
+                usleep(20_000);
                 break;
             } catch (mysqli_sql_exception) {
-                usleep(1000);
+                usleep(1_000);
             }
         }
         PHP;
@@ -127,6 +138,7 @@ final class RetainedConfigClickIntegrationTest extends TestCase
             );
         }
         file_put_contents(self::$tree . '/taken.php', self::TAKEN);
+        file_put_contents(self::$tree . '/taker.php', self::TAKER);
         // A request names the config it runs under.
         file_put_contents(
             self::$tree . '/202-config.php',
@@ -313,7 +325,7 @@ final class RetainedConfigClickIntegrationTest extends TestCase
 
     /**
      * A request that was given no connection has closed none, so there is no
-     * place to wait for: at a full MySQL it is sent on after the config's try
+     * place to wait for: at a full MySQL it gives up after the config's try
      * and one of its own, under a retained config and a current one alike.
      */
     public function testARequestThatClosedNoConnectionDoesNotWaitForOne(): void

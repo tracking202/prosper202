@@ -95,7 +95,9 @@ if ($p202ConnectError !== null) {
  * DB::getInstance() answers for the rest of the request; null, logged, when
  * it is refused too or the config's class cannot take it, and the click
  * script then takes its outage path. $closedOne: the config was given its
- * primary connection and lost it when the read connection was refused.
+ * primary connection and lost it when the read connection was refused; false
+ * too for a script that loaded the config before this file (api/v1, api/v2),
+ * which saves no click.
  */
 function p202ClickPathPrimaryOnly(string $why, bool $closedOne): ?\mysqli
 {
