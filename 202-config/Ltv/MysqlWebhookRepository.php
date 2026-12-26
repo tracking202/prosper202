@@ -652,6 +652,27 @@ final class MysqlWebhookRepository
     }
 
     /**
+     * One of the account's webhooks, if it subscribes to the event: whether
+     * the paired Maxx webhook is queued what only it is sent. As in
+     * subscribers(), its status is not asked, so a dead or disabled one's is
+     * held for its revival. $lock keeps the row as read until the caller's
+     * transaction ends.
+     *
+     * @return array<string, mixed>|null its webhook_id and webhook_url
+     */
+    public function subscriber(int $userId, int $webhookId, string $eventName, bool $lock = false): ?array
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT webhook_id, webhook_url FROM 202_ltv_webhooks
+             WHERE user_id = ? AND webhook_id = ?
+               AND (subscribed_events = '' OR FIND_IN_SET(?, subscribed_events) > 0)" . ($lock ? ' LOCK IN SHARE MODE' : '')
+        );
+        $this->conn->bind($stmt, 'iis', [$userId, $webhookId, $eventName]);
+
+        return $this->conn->fetchOne($stmt);
+    }
+
+    /**
      * Delivery history for one endpoint, newest first — the operator-facing
      * log behind the settings UI (attempt counts, last status codes, backoff
      * schedule, the last response or error). Response bodies are stored
