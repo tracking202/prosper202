@@ -19238,6 +19238,14 @@ paths:
                         api_key:
                           type: string
                           description: Masked key (first 8 chars + asterisks)
+                        ref:
+                          type: string
+                          nullable: true
+                          description: >-
+                            What names the key where the key itself is not
+                            known (its SHA-256, which signs in to nothing). It
+                            deletes the key at
+                            `/users/{id}/api-keys/by-ref/{ref}`. From 1.9.84.
                         scope:
                           type: string
                           description: The key's scope; `*` for full-access keys
@@ -19455,6 +19463,40 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /users/{id}/api-keys/by-ref/{ref}:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+      - name: ref
+        in: path
+        required: true
+        description: The key's `ref`, as the list of the user's keys answers it
+        schema:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+    delete:
+      parameters:
+        - $ref: "#/components/parameters/dryRun"
+      tags: [Users]
+      summary: Delete an API key you no longer have
+      description: >-
+        As `DELETE /users/{id}/api-keys/{keyId}`, naming the key by its `ref`.
+        Unlike that one it can be proposed (`staged=1`), since the path holds
+        no credential, by a key that may read that user's keys. From 1.9.84.
+      operationId: deleteApiKeyByRef
+      responses:
+        "200":
+          description: Dry-run preview (`dry_run=1`) — the delete was not performed.
+        "202":
+          description: The delete was proposed (`staged=1`)
+        "204":
+          description: API key deleted
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /users/{id}/identity-key:
     parameters:

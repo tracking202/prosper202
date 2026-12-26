@@ -2348,6 +2348,14 @@ try {
                 $make()->deleteApiKey(PathId::of($ctx), (string)$ctx['keyId'], $auth->userId());
                 return null;
             });
+            // By the ref the list answers, for a key nobody holds any more.
+            // A path of its own: a key and a ref can look alike.
+            $r->delete('/{id}/api-keys/by-ref/{ref}', function ($ctx) use ($auth, $make, $db, $liveUser) {
+                $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
+                $liveUser(PathId::of($ctx));
+                $make()->deleteApiKey(PathId::of($ctx), (string)$ctx['ref'], $auth->userId(), true);
+                return null;
+            });
             // The key to replace is in the body: it works for a day more,
             // and a path is logged.
             $r->post('/{id}/api-keys/replace', function ($ctx) use ($auth, $make, $payload, $db, $liveUser) {
@@ -2728,6 +2736,11 @@ try {
                 $liveUser(PathId::of($ctx));
                 return $make()->deleteApiKeyPreview(PathId::of($ctx), (string)$ctx['keyId']);
             });
+            $r->delete('/{id}/api-keys/by-ref/{ref}', function ($ctx) use ($auth, $make, $db, $liveUser) {
+                $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
+                $liveUser(PathId::of($ctx));
+                return $make()->deleteApiKeyPreview(PathId::of($ctx), (string)$ctx['ref'], true);
+            });
             $r->delete('/{id}/roles/{roleId}', function ($ctx) use ($auth, $make, $db, $liveUser) {
                 $auth->requireMayChangeRoles($db, PathId::of($ctx), null);
                 $liveUser(PathId::of($ctx));
@@ -2989,6 +3002,7 @@ try {
         $r->post('/{id}/roles', $stageable);
         $r->delete('/{id}/roles/{roleId}', $stageable);
         $r->delete('/{id}/api-keys/{keyId}', $stageable);
+        $r->delete('/{id}/api-keys/by-ref/{ref}', $stageable);
         $r->post('/{id}/identity-key/rotate', $stageable);
         $r->put('/{id}/preferences', $stageable);
         $r->put('/{id}/click-filter', $stageable);

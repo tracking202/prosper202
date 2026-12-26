@@ -6,6 +6,7 @@ namespace Tests\Api\V3;
 
 use Api\V3\Support\AiConnect;
 use PHPUnit\Framework\TestCase;
+use Prosper202\User\ApiKeyStore;
 use Tests\Extension\ManifestFixture;
 use Tests\Report\ScratchReportDatabase;
 use Tests\Support\ServedInstall;
@@ -176,6 +177,40 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
             static fn (array $also): array => [$also['what'], $also['count'], $also['effect'], $also['names']],
             $delete['review']['also']
         ));
+    }
+
+    public function testAKeyIsProposedForDeletionByItsRefAndNeverItself(): void
+    {
+        $admins = self::key(self::ADMIN, '*', 'Admin script');
+        $old = self::key(self::ADMIN, 'read', 'Old laptop');
+        $ref = ApiKeyStore::hash($old);
+        $keys = '/users/' . self::ADMIN . '/api-keys';
+        $id = self::stage('DELETE', "$keys/by-ref/$ref", null, $admins);
+        $review = self::review($id, $admins);
+        self::assertSame(
+            ['Revoke an API key of', 'user', 'served' . self::ADMIN],
+            [$review['review']['action'], $review['review']['noun'], $review['review']['record_name']]
+        );
+        self::assertContains('Old laptop', array_column($review['review']['removed'], 'value'), (string) json_encode($review));
+        self::assertStringNotContainsString($old, (string) json_encode($review));
+
+        // The key itself, in either place, is never stored.
+        $before = count(self::api('GET', '/staged-changes', $admins)[1]['data']);
+        foreach (["$keys/$old" => 422, "$keys/by-ref/$old" => 404, "$keys/by-ref/" . substr($old, 1) => 422] as $path => $status) {
+            [$answered, , $raw] = self::api('DELETE', "$path?staged=1", $admins);
+            self::assertSame($status, $answered, $raw);
+        }
+        // Nor what could not be looked up, which may be a key.
+        $blind = self::key(self::ADMIN, 'users:stage', 'Blind');
+        [$status, , $raw] = self::api('DELETE', "$keys/by-ref/$old?staged=1", $blind);
+        self::assertSame(422, $status, $raw);
+        self::assertStringContainsString('could not be checked', $raw);
+        self::assertCount($before, self::api('GET', '/staged-changes', $admins)[1]['data']);
+
+        self::assertSame(200, self::api('GET', '/me', $old)[0]);
+        [$status, , $raw] = self::api('POST', "/staged-changes/$id/apply", $admins, ['shown' => $review['shown']]);
+        self::assertSame(200, $status, $raw . self::serverLog());
+        self::assertSame(401, self::api('GET', '/me', $old)[0]);
     }
 
     public function testACampaignSetupIsShownPartByPartAndApplied(): void

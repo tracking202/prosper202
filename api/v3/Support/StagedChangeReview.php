@@ -95,6 +95,7 @@ final class StagedChangeReview
         'POST /users/{}/roles' => ['Give a role to', 'user', '/users/{1}', null, self::ADDED],
         'DELETE /users/{}/roles/{}' => ['Take a role from', 'user', '/users/{1}'],
         'DELETE /users/{}/api-keys/{}' => ['Revoke an API key of', 'user', '/users/{1}'],
+        'DELETE /users/{}/api-keys/by-ref/{}' => ['Revoke an API key of', 'user', '/users/{1}'],
         'POST /users/{}/identity-key/rotate' => ['Replace the identity key of', 'user', '/users/{1}'],
         'PUT /users/{}/preferences' => ['Change the preferences of', 'user', '/users/{1}/preferences'],
         'PUT /users/{}/alert-settings' => ['Change the alert settings of', 'user', '/users/{1}/alert-settings'],

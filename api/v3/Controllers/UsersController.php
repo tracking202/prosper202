@@ -667,8 +667,9 @@ class UsersController
     }
 
     /**
-     * A key row as the API shows it: its prefix and a mask in api_key, and
-     * no hash or watcher token.
+     * A key row as the API shows it: its prefix and a mask in api_key, its
+     * ref, which names it where the key itself is not known, and no watcher
+     * token.
      *
      * @param array<string, mixed> $row read with ApiKeyStore::columns()
      * @return array<string, mixed>
@@ -677,6 +678,7 @@ class UsersController
     {
         $prefix = ApiKeyStore::prefixOf($row);
         $view = $row;
+        $view['ref'] = $prefix === '' ? null : ApiKeyStore::ref($row);
         unset($view['key_hash'], $view['key_prefix'], $view['watcher_token']);
         $view['api_key'] = $prefix === '' ? '' : ApiKeyStore::masked($prefix);
         if ($withScope) {
@@ -940,15 +942,44 @@ class UsersController
         ]];
     }
 
-    /** @param int $revokedBy the user who asked */
-    public function deleteApiKey(int $userId, string $apiKey, int $revokedBy): void
+    /**
+     * What finds the key to delete: the key itself, or its ref. Both can be
+     * 64 hex characters, so the route says which it was given.
+     *
+     * @return array{0: string, 1: string, 2: list<string>}
+     */
+    private function matchToDelete(string $keyOrRef, bool $byRef): array
     {
+        if (!$byRef) {
+            return ApiKeyStore::matchKey($this->db, $keyOrRef);
+        }
+        if (!ApiKeyStore::isRef($keyOrRef)) {
+            throw new ValidationException('Invalid API key ref', [
+                'ref' => 'Must be the ref GET /users/{id}/api-keys answers for the key: 64 lower-case hex characters.',
+            ]);
+        }
+        return ApiKeyStore::matchRef($this->db, $keyOrRef);
+    }
+
+    /**
+     * @param string $keyOrRef the key itself, or its ref when $byRef
+     * @param int $revokedBy the user who asked
+     */
+    public function deleteApiKey(int $userId, string $keyOrRef, int $revokedBy, bool $byRef = false): void
+    {
+        $match = $this->matchToDelete($keyOrRef, $byRef);
         // An AI connection's watchers end first; best effort, the key goes either way.
-        if (!(new \Api\V3\Support\AiWatchers())->stopBeforeDelete($this->db, $userId, $apiKey)) {
+        $watchersStopped = (new \Api\V3\Support\AiWatchers())->stopBeforeDelete(
+            $this->db,
+            $userId,
+            $byRef ? null : $keyOrRef,
+            $byRef ? $keyOrRef : null
+        );
+        if (!$watchersStopped) {
             error_log('p202: API key delete: the MCP server did not confirm that the key\'s watchers stopped');
         }
         try {
-            $revoked = RevokedKeys::revoke($this->db, $userId, ApiKeyStore::matchKey($this->db, $apiKey), $revokedBy, time());
+            $revoked = RevokedKeys::revoke($this->db, $userId, $match, $revokedBy, time());
         } catch (\Prosper202\Database\Exceptions\QueryException $e) {
             throw new DatabaseException('Failed to delete API key', $e);
         }
@@ -965,10 +996,11 @@ class UsersController
      * preview is masked like listApiKeys() — the full value never leaves
      * creation.
      */
-    public function deleteApiKeyPreview(int $userId, string $apiKey): array
+    public function deleteApiKeyPreview(int $userId, string $keyOrRef, bool $byRef = false): array
     {
-        [$keyMatch, $keyTypes, $keyValues] = ApiKeyStore::matchKey($this->db, $apiKey);
+        [$keyMatch, $keyTypes, $keyValues] = $this->matchToDelete($keyOrRef, $byRef);
         $stmt = $this->prepare('SELECT user_id, ' . ApiKeyStore::columns($this->db)
+            . (\Api\V3\Auth::apiKeyLabelColumnExists($this->db) ? ', label' : '')
             . ', created_at FROM 202_api_keys WHERE user_id = ? AND ' . $keyMatch . ' LIMIT 1');
         $this->bind($stmt, 'i' . $keyTypes, $userId, ...$keyValues);
         $this->execute($stmt, 'Query failed');

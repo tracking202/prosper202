@@ -60,6 +60,7 @@ each refusal against a running instance.
 | `POST` | `/users/{id}/api-keys` | Self with `access_to_personal_settings`, or a user you may manage | Generate a new API key |
 | `POST` | `/users/{id}/api-keys/replace` | Self with `access_to_personal_settings`, or a user you may manage | Replace a key: a new one with the same scope and label, the old one works 24 hours more |
 | `DELETE` | `/users/{id}/api-keys/{keyId}` | Self with `access_to_personal_settings`, or a user you may manage | Delete an API key |
+| `DELETE` | `/users/{id}/api-keys/by-ref/{ref}` | Self with `access_to_personal_settings`, or a user you may manage | Delete an API key you no longer have, by the `ref` the list answers |
 
 API keys are masked after the first 8 characters in list responses. The full key is only returned once, at creation time.
 
@@ -68,6 +69,8 @@ A key can be named when it is created, for what will use it: `"label"` in the bo
 From 1.9.80 each key in the list also carries `last_used_at` (when it last authenticated a request, to within five minutes; `null` when no use is recorded), `last_used_api` (`v1`, `v2` or `v3`), `last_used_client` (the `User-Agent` that request sent, as the client named itself) and `ends_at`. `ends_at` is set on a key that was replaced, in My Account › Personal Settings › API keys, with `POST /users/{id}/api-keys/replace` (body `{"api_key": "<the old key>"}`) or with `p202 user apikey rotate`: the replaced key keeps working for 24 hours and is refused with `401` from then on, with a message saying it was replaced. It stays in the list for seven days after it ends and is then removed. To end a key at once, delete it. Replace answers `409` for a key already replaced and for an AI app's key (connect the app again), and `403` to a scoped caller for a key broader than its own.
 
 From 1.9.82 each key also carries `device_name`: the device an app signed in on ([Signing an app in](35-app-sign-in.md)), or `null` for any other key. Such a key is ended with **Sign out this device** in My Account, by the app itself (`POST /connect/revoke`) or with `DELETE`; replacing it answers `409`.
+
+From 1.9.84 each key also carries `ref`, which names it where the key itself is not known. It is the key's SHA-256 and signs in to nothing. `DELETE /users/{id}/api-keys/by-ref/{ref}` deletes that key; `p202 user apikey delete <user_id> --ref <ref>` does the same. With `?staged=1` the delete is proposed for a person to approve, which a delete that names the key itself cannot be: the proposal would show a working key to everyone who reviews it.
 
 ### What a key did
 

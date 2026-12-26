@@ -387,20 +387,48 @@ var userAPIKeyCreateCmd = &cobra.Command{
 	},
 }
 
+// apiKeyRef is a key's ref as `p202 user apikey list` shows it.
+var apiKeyRef = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 var userAPIKeyDeleteCmd = &cobra.Command{
-	Use:   "delete <user_id> <api_key>",
+	Use:   "delete <user_id> [api_key]",
 	Short: "Delete an API key",
-	Args:  cobra.ExactArgs(2),
+	Long: "Delete an API key: it stops working at once.\n\n" +
+		"Name it by the whole key, or with --ref by the ref `p202 user apikey list` shows for\n" +
+		"it when you no longer have the key. --staged needs --ref: a proposal is shown to\n" +
+		"everyone who reviews it, so it cannot hold the key itself.",
+	Example: "  p202 user apikey list 1 --json | jq -r '.data[] | [.ref, .label] | @tsv'\n" +
+		"  p202 user apikey delete 1 --ref <ref>",
+	Args: cobra.RangeArgs(1, 2),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		endpoint, key := "users/"+args[0]+"/api-keys", ""
+		if len(args) == 2 {
+			key = args[1]
+		}
+		if cmd.Flags().Changed("ref") {
+			ref, _ := cmd.Flags().GetString("ref")
+			if key != "" {
+				return validationError("name the key once: by the key itself or by --ref, not both")
+			}
+			if !apiKeyRef.MatchString(ref) {
+				return validationError("--ref must be a key's ref: 64 lower-case hex characters").
+					WithHint("%s", "`p202 user apikey list "+args[0]+"` shows each key's ref (servers from 1.9.84).")
+			}
+			endpoint, key = endpoint+"/by-ref", ref
+		} else if key == "" {
+			return validationError("name the key to delete: the key itself, or its --ref").
+				WithHint("%s", "`p202 user apikey list "+args[0]+"` shows each key's ref; then run `p202 user apikey delete "+args[0]+" --ref <ref>`.")
+		}
+
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err
 		}
 		if dryRun, _ := cmd.Flags().GetBool("dry-run"); dryRun {
-			return renderDeletePreviews(c, "users/"+args[0]+"/api-keys", []string{args[1]})
+			return renderDeletePreviews(c, endpoint, []string{key})
 		}
 		if api.StagedMode() {
-			return stageDeletes(c, "users/"+args[0]+"/api-keys", []string{args[1]})
+			return stageDeletes(c, endpoint, []string{key})
 		}
 		force, _ := cmd.Flags().GetBool("force")
 		if !force {
@@ -413,7 +441,7 @@ var userAPIKeyDeleteCmd = &cobra.Command{
 				return nil
 			}
 		}
-		if err := c.Delete("users/" + args[0] + "/api-keys/" + args[1]); err != nil {
+		if err := c.Delete(endpoint + "/" + key); err != nil {
 			return err
 		}
 		output.Success("API key deleted for user %s.", args[0])
@@ -765,6 +793,7 @@ func init() {
 
 	// API key flags
 	registerSingleDeleteFlags(userAPIKeyDeleteCmd)
+	userAPIKeyDeleteCmd.Flags().String("ref", "", "The key's ref, from `p202 user apikey list`, in place of the key itself")
 	userAPIKeyCreateCmd.Flags().String("scope", "", "Scope for the new key: *, read, write, stage, or comma-separated <area>:read/<area>:write/<area>:stage tokens (`read,stage` is the propose-only agent shape; default: full access)")
 	userAPIKeyCreateCmd.Flags().String("name", "", "What will use the key, e.g. \"Nightly store sync\" (up to 100 characters, one line, not starting with \"AI:\")")
 	emptyHint(userAPIKeyCreateCmd, "name", "Give the key a name, or omit --name to make it without one.")

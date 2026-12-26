@@ -556,15 +556,26 @@ final class StagedChangesControllerTest extends TestCase
 
         // The key is the last path segment, and a staged change stores and
         // displays `path`, so staging would park a live credential in the
-        // queue. 202_api_keys has no surrogate id to substitute.
+        // queue. The key's ref names it instead.
         try {
             $ctl->stage('DELETE', '/users/5/api-keys/live-secret-key-value', [], null);
             $this->fail('staging an API key delete must be refused');
         } catch (ValidationException $e) {
             $this->assertStringContainsString('carries a secret', $e->getMessage());
+            $this->assertStringContainsString('/api-keys/by-ref/{ref}', $e->getFieldErrors()['staged']);
         }
-
+        $byRef = '/users/5/api-keys/by-ref/' . str_repeat('ab', 32);
+        foreach ([$byRef . 'c', $byRef . '/x', str_replace('ab', 'AB', $byRef), $byRef] as $unchecked) {
+            try {
+                $ctl->stage('DELETE', $unchecked, [], null);
+                $this->fail("$unchecked was staged with nothing to say what it names");
+            } catch (ValidationException) {
+            }
+        }
         $this->assertSame([], $this->store->listStagedChangesForUser(5));
+
+        $id = $ctl->stage('DELETE', $byRef, [], ['label' => 'Old'])['data']['change_id'];
+        $this->assertSame($byRef, $ctl->get($id)['data']['path']);
     }
 
     public function testPresentRedactsASecretPathRecordedByAnOlderBuild(): void
