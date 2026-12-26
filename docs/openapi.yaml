@@ -12522,7 +12522,7 @@ paths:
       tags: [Ad Connections]
       summary: Replace a ChatGPT Ads ad group's context hints
       description: >-
-        OpenAI replaces the list whole (at most 2000 hints). `?dry_run=1`
+        OpenAI replaces the whole list (1 to 2000 hints). `?dry_run=1`
         answers the hints added, removed and kept, and `expected`: the list
         the ad group has now. The write sends that list back as `expected`
         and is refused with a 409 (details.reason stale) when the ad group's
@@ -12541,7 +12541,7 @@ paths:
               required: [hints]
               additionalProperties: false
               properties:
-                hints: {type: array, maxItems: 2000, items: {type: string, maxLength: 500}}
+                hints: {type: array, minItems: 1, maxItems: 2000, items: {type: string, minLength: 1, maxLength: 500}}
                 expected: {type: array, maxItems: 2000, items: {type: string}}
       responses:
         "200":
@@ -12637,17 +12637,20 @@ paths:
         paused unless `status` is active. Its bidding is copied from
         `like_ad_group`, an ad group of the same campaign (OpenAI requires
         the billing event to match the campaign's), or set to Target CPA at
-        `target`. Its tracking template is `template`, else the like ad
+        `target`. A partial or unsupported bid cannot be copied. An explicit
+        target still requires a readable billing event and any audience
+        bid multipliers. Its tracking template is `template`, else the like ad
         group's, else the generic ChatGPT Ads template, with
         `p202_theme=<theme>` set so the landing page can tell the themes
         apart. A staged create requires a readable preview and applies its
         saved settings. Reapplying that proposal uses the same body and
         idempotency key. A direct create reuses its key for the same input
         while OpenAI retains it. If a response is uncertain, reconcile
-        against the campaign's ad groups before another create. An answer
-        with a created ID also reports whether the returned settings could
-        be verified. `verified: false` includes `unverified_fields` and the
-        created ID to inspect.
+        against the campaign's ad groups before another create. A 502 with
+        reason `unconfirmed` identifies the connection and campaign in `details`.
+        A response with a created ID also reports whether the returned
+        settings could be verified. `verified: false` includes
+        `unverified_fields` and the created ID to inspect.
       operationId: createAdConnectionAdGroup
       parameters:
         - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
@@ -12662,7 +12665,7 @@ paths:
               additionalProperties: false
               properties:
                 name: {type: string, minLength: 3, maxLength: 1000}
-                hints: {type: array, minItems: 1, maxItems: 2000, items: {type: string, maxLength: 500}}
+                hints: {type: array, minItems: 1, maxItems: 2000, items: {type: string, minLength: 1, maxLength: 500}}
                 theme: {type: string, pattern: '^[a-z0-9_-]{1,40}$'}
                 like_ad_group: {type: string}
                 template: {type: string, maxLength: 2048}
@@ -25178,7 +25181,8 @@ components:
         write or a Google Ads location bid change, `details.reason`
         `unconfirmed` is a write whose answer, and a read of the object after
         it, do not show it done: it may have been applied, so read the
-        object before sending it again.
+        object before sending it again. For a group creation without an ID,
+        check the campaign's ad groups first.
       content:
         application/json:
           schema:
@@ -25908,6 +25912,9 @@ components:
               properties:
                 upstream: {type: string, enum: [openai_ads, google_ads]}
                 reason: {type: string, enum: [unreachable, rate_limited, unreadable_answer, unconfirmed]}
+                action: {type: string, description: "create-ad-group for an unconfirmed ad group creation"}
+                connection_id: {type: integer, description: "Connection used for an unconfirmed ad group creation"}
+                campaign_id: {type: string, description: "Parent campaign of an unconfirmed ad group creation"}
                 connection:
                   $ref: "#/components/schemas/AdConnection"
                 steps:

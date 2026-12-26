@@ -220,13 +220,25 @@ the list back; when OpenAI's answer has no readable list nothing is sent
 (`502`), since writing only the new ids would remove the campaign's own. An
 id that is not shaped like OpenAI's is refused before it reaches a request.
 
+When `like_ad_group` has an incomplete or unsupported bid, the create
+returns `502` with `details.reason` `unreadable_answer` before sending
+anything. Choose another source group or set an explicit `target`.
+Both creates and Target CPA updates require a readable billing event
+and readable audience bid multipliers if present.
+
 An ad-group create stages only with a readable preview. Applying that
 proposal uses the saved bid, status, hints and template, even if the group
 they were copied from changes. Each attempt on the same proposal sends the
-same request and idempotency key. After an uncertain response, check the
-campaign's ad groups before another create. A direct request reuses its key
+same request and idempotency key. A direct request reuses its key
 for the same given inputs while OpenAI retains it. The direct request still
 reads the source group before it sends the body.
+
+If OpenAI may have created the group without returning its ID, a `502`
+reports `details.reason` `unconfirmed`. For both direct and staged writes,
+`details` includes `action` (`create-ad-group`), `connection_id` and
+`campaign_id`. Use `GET /ad-connections/{connection_id}/ad-groups?campaign_id={campaign_id}`
+to check for the new group before submitting another create. Follow
+`meta.after` to check subsequent pages.
 
 An ad-group create with a returned ID has `created: true`. If the returned
 settings differ or are incomplete, the answer also has `verified: false`

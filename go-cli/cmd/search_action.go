@@ -604,6 +604,9 @@ var askedInOwnWords = func() map[string]string {
 		"write push send apply set change update adjust raise lower increase bid":                  "destination geo-bids",
 		"replace update change swap set link unlink edit rotate":                                   "ad-connection update",
 		"set change edit update turnon enable activate off stop pause disable deactivate remove":   "destination set-strategy",
+		"set replace rewrite change edit update add remove swap":                                   "ad-campaign set-hints",
+		"set change update raise lower increase decrease reduce move switch":                       "ad-campaign set-target",
+		"create add make": "ad-campaign create-ad-group",
 	} {
 		for _, p := range strings.Split(paths, "|") {
 			out["p202 "+p] = words
