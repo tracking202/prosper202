@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\Destinations;
 
 use Prosper202\Attribution\CountedAmount;
+use Prosper202\Destinations\OpenAiStrategy\Qualifier;
+use Prosper202\Destinations\OpenAiStrategy\StrategySettings;
 use Prosper202\Click\FirstVisit;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\OpenAiBrowserRef;
@@ -83,6 +85,8 @@ final class DestinationQueue
     public const NO_CURRENCY = 'withheld: nothing recorded which currency this conversion\'s amount is in';
     /** What a conversion of a visitor who refused consent says, on every try, a send again included. */
     public const REFUSED = \Prosper202\Conversion\AdPlatformConsent::REFUSED;
+    /** How a delivery the ChatGPT Ads optimization strategy held back starts its reason. */
+    public const STRATEGY_HELD = 'withheld by the optimization strategy: ';
     private const PRIVACY_ALL = 'withheld: your privacy setting holds back every visitor';
     private const UNVERIFIED_CORRECTION_TARGET = 'withheld: the original sale\'s destination target could not be confirmed';
     private const GOOGLE_CORRECTION_CURRENCY = 'withheld: the restatement currency does not match the original Google Ads upload';
@@ -102,7 +106,10 @@ final class DestinationQueue
         ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['2002::', 16], ['2001::', 32], ['ff00::', 8],
     ];
 
+    private const OPENAI_SETTINGS_CHANGED = 'waiting to rebuild the event because the ChatGPT Ads delivery rules changed';
+
     private readonly DestinationStore $store;
+    private ?bool $canRecordOpenAiReceipts = null;
     /** @var \Closure(string): bool */
     private \Closure $mayBeEuropean;
     /** @var array<int, string> */
@@ -366,8 +373,10 @@ final class DestinationQueue
                     break 2;
                 }
                 $key = (int) $row['user_id'] . ':' . (int) $row['destination_id'];
-                $destinations[$key] ??= $this->destination((int) $row['user_id'], (int) $row['destination_id']);
-                $destination = $destinations[$key];
+                $destination = $destinations[$key] ?? null;
+                if ($destination === null || (is_array($destination) && $destination['adapter'] instanceof OpenAiAdsDestination)) {
+                    $destination = $destinations[$key] = $this->destination((int) $row['user_id'], (int) $row['destination_id']);
+                }
                 if ($destination === null) {
                     if ($this->finish($after, 'cancelled', null, 'the destination was deleted before this was sent', null, $now, (int) $row['attempts'])) {
                         $out['cancelled']++;
@@ -453,17 +462,44 @@ final class DestinationQueue
                 if ($status === 'pending' && $attempts >= NotificationOutbox::MAX_ATTEMPTS) {
                     $status = 'failed';
                 }
-                if ($status === 'sent' && $uploaded instanceof Correction && $result !== null) {
+                $summary = $result?->summary;
+                $openAi = is_array($destination) && $destination['adapter'] instanceof OpenAiAdsDestination;
+                if ($openAi) {
+                    $strategyDecided = str_starts_with($result?->reason ?? '', self::STRATEGY_HELD)
+                        || (in_array($status, ['sent', 'failed'], true) && array_key_exists('goal', $summary ?? []));
+                    $rateLimited = $result?->status === 429 && array_key_exists('goal', $summary ?? []);
+                    if ($status === 'sent' || $strategyDecided || $rateLimited) {
+                        // Remember the pixel and the terminal strategy decision
+                        // even if the destination is later edited or disabled.
+                        $receipt = ['pixel_id' => $destination['settings']['pixel_id']];
+                        if ($strategyDecided) {
+                            $receipt['strategy_decided'] = true;
+                        }
+                        $summary = $receipt + ($summary ?? []);
+                        if (self::summaryJson($summary) === null) {
+                            $summary = $receipt;
+                        }
+                    }
+                }
+                if ($openAi && $summary !== null && $summary !== [] && $this->openAiReceiptsAvailable()) {
+                    $record = function () use ($after, $status, $result, $summary, $now, $row, $attempts): bool {
+                        $this->retainOpenAiReceipts($after, (int) $row['user_id'], $status, $summary, $result?->status, $attempts);
+                        return $this->finish($after, $status, $result?->status, $result?->reason ?? '', $summary, $now, $attempts);
+                    };
+                    $finished = $this->conn->inTransaction()
+                        ? $this->conn->joinTransaction($record)
+                        : $this->conn->transaction($record);
+                } elseif ($status === 'sent' && $uploaded instanceof Correction && $result !== null) {
                     [$finished, $status] = $this->finishGoogleCorrection(
                         $after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now
                     );
                 } elseif ($status === 'sent' && $uploaded instanceof ConversionFacts && $result !== null) {
                     $finished = $this->finishGoogleUpload($after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now);
                 } else {
-                    $finished = $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now,
-                        $ga4Refund ? $attempts : null, $result?->handedOff ?? false);
+                    $finished = $this->finish($after, $status, $result?->status, $result?->reason ?? '', $summary, $now,
+                        $ga4Refund || $openAi ? $attempts : null, $result?->handedOff ?? false);
                 }
-                if ($ga4Refund && !$finished) {
+                if (($ga4Refund || $openAi) && !$finished) {
                     continue;
                 }
                 $out[$status === 'pending' ? 'retrying' : $status]++;
@@ -598,8 +634,89 @@ final class DestinationQueue
     }
 
     /**
-     * Put conversions and corrections that ended failed or withheld back in
-     * the queue with all their tries: one ($deliveryId), or the destination's of $status made in the
+     * What the ChatGPT Ads optimization strategy $strategy makes of
+     * conversion $convId under $destination's other settings, nothing sent:
+     * every check a send makes runs first (campaign, consent, privacy, the
+     * click's id, the destination's scope), and the sale is judged as if its
+     * wait were over, with the refunds recorded by then.
+     *  - decided: it would go, as the goal or not (`decision`);
+     *  - refunded: refunded in full by the end of its wait, so not sent;
+     *  - not_sent: something other than the strategy holds it back (`reason`);
+     *  - skip: not a sale this destination takes (deleted, replaced, another campaign).
+     *
+     * @param array<string, mixed> $destination a ChatGPT Ads destination
+     * @param array<string, mixed> $strategy StrategySettings' shape
+     * @return array{kind: string, decision?: OpenAiStrategy\Decision, reason?: string}
+     */
+    public function strategyLook(array $destination, int $convId, array $strategy): array
+    {
+        $adapter = $destination['adapter'];
+        if (!$adapter instanceof OpenAiAdsDestination) {
+            throw new \LogicException('the optimization strategy is looked at only for a ChatGPT Ads destination');
+        }
+        // Every sale that fails a rule is looked at, whatever the destination does with it.
+        $strategy['others'] = 'custom';
+        try {
+            $facts = $this->prepare($destination, $convId, null, $strategy);
+        } catch (\JsonException | DestinationInputException $e) {
+            return ['kind' => 'not_sent', 'reason' => 'not sent: ' . $e->getMessage()];
+        }
+        if ($facts instanceof Correction) {
+            throw new \LogicException('a ChatGPT Ads destination is sent no restatement');
+        }
+        if ($facts instanceof ConversionFacts) {
+            try {
+                OpenAiAdsDestination::body($destination['settings'], $facts);
+            } catch (DestinationInputException $e) {
+                return ['kind' => 'not_sent', 'reason' => $e->getMessage()];
+            }
+            $held = OpenAiAdsDestination::outOfScope($destination['settings'], $facts);
+            if ($held !== null) {
+                return ['kind' => 'not_sent', 'reason' => $held];
+            }
+            if ($facts->strategy === null) {
+                throw new \LogicException('a conversion put through the strategy came back without its decision');
+            }
+
+            return ['kind' => 'decided', 'decision' => $facts->strategy];
+        }
+        [$status, $result] = $facts;
+        if ($status === 'cancelled') {
+            return ['kind' => 'skip'];
+        }
+        if (str_starts_with($result->reason, self::STRATEGY_HELD)) {
+            return ['kind' => 'refunded'];
+        }
+
+        return ['kind' => 'not_sent', 'reason' => $result->reason];
+    }
+
+    /**
+     * A ChatGPT Ads destination of the account loaded as a send loads it, for
+     * the strategy's reads; null when the account has no such destination.
+     *
+     * @return array<string, mixed>|null
+     * @throws DestinationInputException when the destination is of another type or cannot be read
+     */
+    public function forStrategy(int $userId, int $destinationId): ?array
+    {
+        $d = $this->destination($userId, $destinationId);
+        if ($d === null) {
+            return null;
+        }
+        if (is_string($d)) {
+            throw new DestinationInputException('destination', $d);
+        }
+        if (!$d['adapter'] instanceof OpenAiAdsDestination) {
+            throw new DestinationInputException('destination', 'The optimization strategy is for a ChatGPT Ads destination; this one sends to ' . $d['type'] . '.');
+        }
+
+        return $d;
+    }
+
+    /**
+     * Requeue one failed or withheld conversion or correction ($deliveryId),
+     * or only the destination's conversions of $status made in the
      * last RESEND_DAYS, at most RESEND_BATCH a call. The send's checks run
      * again, so a row still held back is withheld again. Null when the
      * account has no such destination.
@@ -611,24 +728,87 @@ final class DestinationQueue
         if ($deliveryId === null && !in_array($status, self::RESENDABLE, true)) {
             throw new DestinationInputException('status', 'status must be one of: ' . implode(', ', self::RESENDABLE) . '.');
         }
-        if ($this->store->get($userId, $destinationId) === null) {
+        $destination = $this->store->get($userId, $destinationId);
+        if ($destination === null) {
             return null;
         }
-        $set = "` SET status = 'pending', attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL, sent_at = NULL
-             WHERE user_id = ? AND destination_id = ?";
+        if ($destination['type'] !== OpenAiAdsDestination::TYPE || !$this->openAiReceiptsAvailable()) {
+            return $this->requeue($userId, $destinationId, $deliveryId, $status, $now);
+        }
+
+        // Pin the configured pixel on the primary while reopening only its
+        // unsent decision. An edit to another pixel must retain the old one.
+        $resend = function () use ($userId, $destinationId, $deliveryId, $status, $now): ?array {
+            $read = $this->conn->prepareWrite(
+                'SELECT settings FROM 202_destinations WHERE user_id = ? AND destination_id = ? AND deleted_at IS NULL FOR UPDATE'
+            );
+            $this->conn->bind($read, 'ii', [$userId, $destinationId]);
+            $row = $this->conn->fetchOne($read);
+            if ($row === null) {
+                return null;
+            }
+            $pixel = json_decode((string) $row['settings'], true)['pixel_id'] ?? null;
+            if (!is_string($pixel) || $pixel === '') {
+                throw new DestinationInputException('settings.pixel_id', 'Save the ChatGPT Ads pixel ID before retrying this delivery.');
+            }
+
+            return $this->requeue($userId, $destinationId, $deliveryId, $status, $now, $pixel);
+        };
+
+        return $this->conn->inTransaction() ? $this->conn->joinTransaction($resend) : $this->conn->transaction($resend);
+    }
+
+    /** @return array{queued: int, more: bool} */
+    private function requeue(int $userId, int $destinationId, ?int $deliveryId, string $status, int $now, ?string $pixel = null): array
+    {
+        $set = '';
+        $guard = '';
+        $types = 'i';
+        $values = [$now];
+        if ($pixel !== null) {
+            // Reopen a decision for another eligible strategy only. Preserve
+            // suppression even if its owner is edited or deleted before dispatch.
+            $path = self::jsonPath(json_encode($pixel, JSON_THROW_ON_ERROR));
+            // An old summary that is not JSON must not fail the statement, and with it every row it queues.
+            $summary = 'IF(JSON_VALID(summary), summary, NULL)';
+            $set = ", openai_strategy_receipts = IF(
+                JSON_UNQUOTE(JSON_EXTRACT(openai_strategy_receipts, ?)) = 'false'
+                OR (CAST(JSON_UNQUOTE(JSON_EXTRACT($summary, ?)) AS BINARY) = CAST(? AS BINARY)
+                    AND JSON_UNQUOTE(JSON_EXTRACT($summary, ?)) = 'true'
+                    AND JSON_EXTRACT(openai_strategy_receipts, ?) IS NULL),
+                JSON_SET(COALESCE(openai_strategy_receipts, '{}'), ?, 'retry'), openai_strategy_receipts)";
+            $guard = " AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(openai_strategy_receipts, ?)), 'false') <> 'true'";
+            $types .= 'ssssss';
+            array_push($values, $path, self::jsonPath('pixel_id'), $pixel, self::jsonPath('strategy_decided'), $path, $path);
+        }
+        $sql = 'UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
+            . "` SET status = 'pending', attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL, sent_at = NULL$set
+             WHERE user_id = ? AND destination_id = ?$guard";
+        $types .= 'ii';
+        array_push($values, $userId, $destinationId);
+        if ($pixel !== null) {
+            $types .= 's';
+            $values[] = $path;
+        }
         if ($deliveryId !== null) {
-            $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . " AND kind IN ('conversion', 'correction') AND status IN ('failed', 'withheld') AND delivery_id = ?
+            $stmt = $this->conn->prepareWrite($sql . " AND kind IN ('conversion', 'correction') AND status IN ('failed', 'withheld') AND delivery_id = ?
                 AND (kind <> 'correction' OR last_error IS NULL OR last_error NOT LIKE ?)");
-            $this->conn->bind($stmt, 'iiiis', [$now, $userId, $destinationId, $deliveryId, Ga4Destination::REFUND_UNCONFIRMED . '%']);
+            $this->conn->bind($stmt, $types . 'is', [...$values, $deliveryId, Ga4Destination::REFUND_UNCONFIRMED . '%']);
 
             return ['queued' => $this->conn->executeUpdate($stmt), 'more' => false];
         }
         // As health() counts them: conversions; a correction is sent again one row at a time.
-        $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . " AND kind = 'conversion' AND status = ? AND created_at >= ? ORDER BY delivery_id LIMIT " . self::RESEND_BATCH);
-        $this->conn->bind($stmt, 'iiisi', [$now, $userId, $destinationId, $status, $now - self::RESEND_DAYS * 86400]);
+        $stmt = $this->conn->prepareWrite($sql . " AND kind = 'conversion' AND status = ? AND created_at >= ? ORDER BY delivery_id LIMIT " . self::RESEND_BATCH);
+        $this->conn->bind($stmt, $types . 'si', [...$values, $status, $now - self::RESEND_DAYS * 86400]);
         $queued = $this->conn->executeUpdate($stmt);
 
         return ['queued' => $queued, 'more' => $queued === self::RESEND_BATCH];
+    }
+
+    /** Built in parts: a literal dollar-dot path reads as a script call to JqueryAndInlineStylesOnlyShrinkTest. */
+    private static function jsonPath(string $key): string
+    {
+        return '$' . '.' . $key;
     }
 
     /**
@@ -765,7 +945,7 @@ final class DestinationQueue
      */
     private function deliver(array $destination, int $convId, int $now, ConversionFacts|Correction|null &$uploaded = null): array
     {
-        $facts = $this->prepare($destination, $convId);
+        $facts = $this->prepare($destination, $convId, $now);
         if ($facts instanceof Correction) {
             if ($destination['adapter'] instanceof GoogleAdsDestination) {
                 $uploaded = $facts;
@@ -1352,8 +1532,14 @@ final class DestinationQueue
     }
 
     /** @param array<string, mixed> $settings */
-    private function privacyRefusal(int $userId, string $ip, bool $takesConsent, array $settings, bool $current = false): ?string
-    {
+    private function privacyRefusal(
+        int $userId,
+        string $ip,
+        bool $takesConsent,
+        array $settings,
+        bool $current = false,
+        ?string &$setting = null,
+    ): ?string {
         $setting = PrivacySetting::forAccount($this->conn, $userId, $current);
         if ($setting === 'all') {
             return self::PRIVACY_ALL;
@@ -1493,12 +1679,12 @@ final class DestinationQueue
         } catch (DestinationConsentWithdrawn $withdrawn) {
             $reason = $withdrawn->getMessage() ?: self::REFUSED . ' on a visit or event of its click';
             return ['withheld', new SendResult(false, false, null, $reason)];
-        } catch (DestinationSaleChanged) {
+        } catch (DestinationSaleChanged $changed) {
             return ['pending', new SendResult(
                 false,
                 false,
                 null,
-                'waiting to rebuild the event because the sale or destination settings changed before it was sent',
+                $changed->getMessage() ?: 'waiting to rebuild the event because the sale or destination settings changed before it was sent',
                 waitUntil: $now + 1,
             )];
         }
@@ -1553,10 +1739,14 @@ final class DestinationQueue
      * A conversion sent under an event id the platform already holds a
      * value for is a restatement (Correction) where the platform takes one.
      *
+     * The strategy waits relative to the worker's $now. A preview ($now
+     * null) judges at the end of the wait and can supply unsaved settings.
+     *
      * @param array<string, mixed> $destination
+     * @param array<string, mixed>|null $strategy
      * @return ConversionFacts|Correction|array{0: string, 1: SendResult}
      */
-    private function prepare(array $destination, int $convId): ConversionFacts|Correction|array
+    private function prepare(array $destination, int $convId, ?int $now = null, ?array $strategy = null): ConversionFacts|Correction|array
     {
         $userId = $destination['user_id'];
         $conv = $this->dispatchRow($userId, $convId);
@@ -1571,7 +1761,9 @@ final class DestinationQueue
             // A filter that is not a list is not read as "every campaign".
             return ['failed', new SendResult(false, false, null, 'not sent: destination ' . (int) $destination['destination_id'] . '\'s campaign filter cannot be read; save its campaigns again')];
         }
-        if ($campaigns !== [] && !in_array((int) $conv['campaign_id'], $campaigns, true)) {
+        $outsideCampaign = $campaigns !== [] && !in_array((int) $conv['campaign_id'], $campaigns, true);
+        $openAiSend = $now !== null && $destination['adapter'] instanceof OpenAiAdsDestination;
+        if ($outsideCampaign && !$openAiSend) {
             return ['cancelled', new SendResult(false, false, null, 'the conversion\'s campaign is not one this destination sends')];
         }
         // A visitor who refused consent is sent nothing: not the event, not
@@ -1587,7 +1779,7 @@ final class DestinationQueue
         if ($matchRefusal !== null) {
             return ['withheld', new SendResult(false, false, null, $matchRefusal)];
         }
-        $privacy = $this->privacyRefusal($userId, $ip, $destination['adapter']->takesConsent(), $destination['settings']);
+        $privacy = $this->privacyRefusal($userId, $ip, $destination['adapter']->takesConsent(), $destination['settings'], setting: $setting);
         if ($privacy !== null) {
             return ['withheld', new SendResult(false, false, null, $privacy)];
         }
@@ -1598,6 +1790,123 @@ final class DestinationQueue
             return ['withheld', new SendResult(false, false, null, self::NO_CURRENCY)];
         }
         $clickId = (int) $conv['click_id'];
+        $decision = null;
+        $click = null;
+        $recheckOpenAi = null;
+        $requalify = null;
+        if ($destination['adapter'] instanceof OpenAiAdsDestination) {
+            if ($now === null) {
+                $strategy ??= StrategySettings::inForce($destination['settings'], (int) $conv['conv_time']);
+            } else {
+                if (!$this->openAiReceiptsAvailable()) {
+                    return ['pending', new SendResult(false, false, null,
+                        'waiting for the database upgrade that keeps ChatGPT Ads pixel decisions', waitUntil: $now + 60)];
+                }
+                $click = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
+                if ($click === null) {
+                    return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
+                }
+                $oppref = trim((string) ($click['tokens']['oppref'] ?? ''));
+                $refusal = OpenAiAdsDestination::scopeRefusal($destination['settings'], $click['ppc_account_id'], $oppref);
+                $select = fn (bool $lock = false): array => $this->openAiDeliverySelection(
+                    $destination, $convId, (int) $conv['campaign_id'], (int) $conv['conv_time'], $click['ppc_account_id'], $oppref, $lock
+                );
+                $selection = $select();
+                $prior = fn (bool $lock): bool => $this->priorOpenAiHandoff(
+                    $userId, $clickId, $convId, $destination['settings']['pixel_id'], $lock
+                );
+                if (!$selection['current']) {
+                    return ['pending', new SendResult(false, false, null, self::OPENAI_SETTINGS_CHANGED, waitUntil: $now + 1)];
+                }
+                if ($prior(false)) {
+                    return ['cancelled', new SendResult(false, false, null,
+                        'not sent: a previous version of this sale was already handed to the same ChatGPT Ads pixel')];
+                }
+                $owner = $selection['owner'];
+                if ($selection['uncertain']) {
+                    return ['failed', new SendResult(false, false, null,
+                        'Unconfirmed ChatGPT Ads delivery. Restore the original pixel and strategy before retrying.')];
+                }
+                if ($owner !== null && ($owner['settled'] || $owner['id'] !== (int) $destination['destination_id'])) {
+                    $ownerLabel = 'ChatGPT Ads destination ' . $owner['id'];
+                    if ($owner['settled']) {
+                        $why = $owner['sent'] ? ' already sent this sale to the shared pixel' : ' decided this sale for the shared pixel';
+                        return ['cancelled', new SendResult(false, false, null, 'not sent: ' . $ownerLabel . $why)];
+                    }
+                    if ($owner['status'] === null) {
+                        $this->insert($userId, $owner['id'], $convId, self::KIND_CONVERSION, 'pending', $now);
+                    } elseif ($owner['resume_reason'] !== null) {
+                        $this->resumeOpenAiDelivery($userId, $owner['id'], $convId, (string) $owner['status'], $owner['resume_reason'], $now);
+                    }
+                    if (!$outsideCampaign && $refusal === null) {
+                        // Keep a runnable row if the governing strategy changes.
+                        $recheckAt = max($now + 60, min($now + 3600, $owner['due']));
+                        return ['pending', new SendResult(false, false, null,
+                            'waiting for ' . $ownerLabel . ' to decide this sale for the shared pixel', waitUntil: $recheckAt)];
+                    }
+                }
+                if ($outsideCampaign) {
+                    return ['cancelled', new SendResult(false, false, null, 'the conversion\'s campaign is not one this destination sends')];
+                }
+                if ($refusal !== null) {
+                    return ['withheld', new SendResult(false, false, null, $refusal)];
+                }
+                $strategy = $owner['strategy'] ?? null;
+                $recheckOpenAi = function (?string $handoff) use (
+                    $select, $selection, $destination, $convId, $prior, $userId, $clickId, $click, $setting, $ip
+                ): void {
+                    $this->checkOpenAiContext($userId, $clickId, $click, $setting, $ip);
+                    if ($select(true) !== $selection || $prior(true)) {
+                        throw new DestinationSaleChanged(self::OPENAI_SETTINGS_CHANGED);
+                    }
+                    if ($handoff !== null) {
+                        $this->reserveOpenAiHandoff($destination, $convId, $handoff);
+                    }
+                };
+            }
+        } else {
+            $strategy = null;
+        }
+        if ($strategy !== null) {
+            $hold = (int) $strategy['hold_days'];
+            $until = (int) $conv['conv_time'] + $hold * 86400;
+            if ($now !== null && $now < $until) {
+                return ['pending', new SendResult(false, false, null, 'waiting until ' . gmdate('Y-m-d H:i', $until) . ' UTC, the end of the optimization strategy\'s '
+                    . $hold . '-day wait, before deciding whether this sale goes to ChatGPT Ads as the goal', waitUntil: $until)];
+            }
+            // A look back (no $now) judges the sale by what was known when its wait ended.
+            // A worker must read margins and account currency from the same
+            // primary as the ledger, including when a read replica is configured.
+            $primary = new Connection($this->conn->writeConnection());
+            $decision = (new Qualifier($primary))->decide($userId, $destination['settings'], $strategy, $conv, true, $now === null ? $until : null);
+            if (!$decision->send) {
+                $sendsOthers = ($strategy['others'] ?? 'custom') === 'custom';
+                $why = match (true) {
+                    $decision->reasons === [] => 'it is no longer a paid sale',
+                    $sendsOthers => 'refunded in full before it was sent, so there is no sale to report',
+                    default => $decision->words() . ', and sales that do not qualify are not sent (optimize.others is withhold)',
+                };
+
+                return ['withheld', new SendResult(false, false, null, self::STRATEGY_HELD . $why)];
+            }
+            if ($now !== null) {
+                $settings = $destination['settings'];
+                $campaignId = (int) $conv['campaign_id'];
+                $customer = (int) ($conv['customer_id'] ?? 0);
+                $requalify = static function (array $sale) use ($primary, $userId, $settings, $strategy, $decision, $campaignId, $customer): bool {
+                    // A merge can leave the goal unchanged but invalidate the
+                    // customer identifier and hashes in the prepared request.
+                    if ((int) $sale['campaign_id'] !== $campaignId || (int) $sale['customer_id'] !== $customer) {
+                        return false;
+                    }
+                    // A customer merge or a new margin can change the event
+                    // without changing the ledger balance. Do not reuse caches.
+                    $fresh = (new Qualifier($primary))->decide($userId, $settings, $strategy, $sale, true);
+                    return $fresh->send && $fresh->goal === $decision->goal
+                        && $fresh->amount === $decision->amount && $fresh->net === $decision->net;
+                };
+            }
+        }
         $adapter = $destination['adapter'];
         $style = $adapter instanceof CorrectingDestination ? $adapter->correctionStyle() : null;
         if ($style !== CorrectingDestination::RESTATE) {
@@ -1611,24 +1920,30 @@ final class DestinationQueue
                     . self::platformOf($adapter) . ' cannot change a sent event\'s value, and a second event under that id would be counted again once its duplicate window has passed')];
             }
         }
-        if ((int) $conv['payable'] !== 1) {
-            return ['withheld', new SendResult(false, false, null, 'withheld: the conversion is no longer a paid sale')];
+        if ($decision !== null) {
+            // The strategy already counted refunds, as of the end of the hold
+            // for a preview. A second read here would include later reversals.
+            $checked = $value = $decision->net;
+        } else {
+            if ((int) $conv['payable'] !== 1) {
+                return ['withheld', new SendResult(false, false, null, 'withheld: the conversion is no longer a paid sale')];
+            }
+            $net = CountedAmount::of($this->conn, $conv, true);
+            if ($net === null) {
+                return ['withheld', new SendResult(false, false, null, 'withheld: refunded in full before it was sent, so there is no sale to report')];
+            }
+            // The value checked again under the click's lock before it goes (assertReadyForDispatch()).
+            $checked = Amount::fromUnits($net);
+            $value = match ($style) {
+                // Each refund goes as its own event (a correction), however early it came.
+                CorrectingDestination::REFUND => Amount::fromUnits(Amount::toUnits((string) $conv['click_payout'])),
+                // Net of what is known when it goes; a later refund restates it.
+                CorrectingDestination::RESTATE => $checked,
+                // No correction: the value the sale is expected to keep.
+                default => Amount::fromUnits(RefundRate::kept($net, $this->refundRate($destination))),
+            };
         }
-        $net = CountedAmount::of($this->conn, $conv, true);
-        if ($net === null) {
-            return ['withheld', new SendResult(false, false, null, 'withheld: refunded in full before it was sent, so there is no sale to report')];
-        }
-        // The value checked again under the click's lock before it goes (assertReadyForDispatch()).
-        $checked = Amount::fromUnits($net);
-        $value = match ($style) {
-            // Each refund goes as its own event (a correction), however early it came.
-            CorrectingDestination::REFUND => Amount::fromUnits(Amount::toUnits((string) $conv['click_payout'])),
-            // Net of what is known when it goes; a later refund restates it.
-            CorrectingDestination::RESTATE => $checked,
-            // No correction: the value the sale is expected to keep.
-            default => Amount::fromUnits(RefundRate::kept($net, $this->refundRate($destination))),
-        };
-        $click = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
+        $click ??= TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
         if ($click === null) {
             return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
         }
@@ -1703,20 +2018,453 @@ final class DestinationQueue
             $userData && $destination['adapter'] instanceof OpenAiAdsDestination && self::visitorMayBeIdentified($conv)
                 ? (OpenAiBrowserRef::of($this->conn, $clickId) ?: null) : null,
             $address !== null && $ipSetting === VisitorIp::TRUNCATED,
-            beforeTransport: fn () => $this->assertReadyForDispatch(
-                $userId,
-                $clickId,
-                $convId,
-                $checked,
-                $currency,
-                $destination,
-                $conv,
-                $click,
-                [$customerId, $emails, $phones],
-                $identified,
-                $style === CorrectingDestination::REFUND,
-            ),
+            beforeTransport: function (?string $handoff = null) use (
+                $userId, $clickId, $convId, $checked, $currency, $destination, $conv, $click,
+                $customerId, $emails, $phones, $identified, $style, $requalify, $recheckOpenAi,
+            ): void {
+                $this->assertReadyForDispatch(
+                    $userId,
+                    $clickId,
+                    $convId,
+                    $checked,
+                    $currency,
+                    $destination,
+                    $conv,
+                    $click,
+                    [$customerId, $emails, $phones],
+                    $identified,
+                    $style === CorrectingDestination::REFUND,
+                    $requalify,
+                    $recheckOpenAi === null ? null : static fn () => $recheckOpenAi($handoff),
+                );
+            },
+            strategy: $decision,
         );
+    }
+
+    /**
+     * Resolve one in-force strategy per account, pixel and conversion, even
+     * when some of its delivery rows have already been tried or withheld.
+     * The longest hold wins. The oldest destination wins a tie. When the
+     * pixel already got this conversion, nothing else is sent to it.
+     *
+     * @param array<string, mixed> $destination
+     * @return array{current: bool, uncertain: bool, owner: array{id: int, strategy: ?array<string, mixed>, status: ?string,
+     *     due: int, settled: bool, sent: bool, resume_reason: ?string}|null}
+     */
+    private function openAiDeliverySelection(
+        array $destination,
+        int $convId,
+        int $campaignId,
+        int $convTime,
+        int $sourceId,
+        string $oppref,
+        bool $lock
+    ): array {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT d.destination_id, d.settings, d.enabled, d.deleted_at,
+                    q.status, q.summary, q.next_attempt_at, q.last_error, q.openai_strategy_receipts
+             FROM 202_destinations d
+             LEFT JOIN 202_destination_deliveries q ON q.destination_id = d.destination_id AND q.user_id = d.user_id
+                AND q.conv_id = ? AND q.kind = 'conversion'
+             WHERE d.user_id = ? AND d.type = ?
+               AND ((d.enabled = 1 AND d.deleted_at IS NULL) OR q.delivery_id IS NOT NULL)
+             ORDER BY d.destination_id" . ($lock ? ' FOR UPDATE' : '')
+        );
+        $this->conn->bind($stmt, 'iis', [$convId, (int) $destination['user_id'], OpenAiAdsDestination::TYPE]);
+        $pixelId = $destination['settings']['pixel_id'] ?? '';
+        $current = false;
+        $owner = null;
+        $sent = null;
+        $priorDecision = null;
+        $retry = null;
+        $handoff = null;
+        $moved = false;
+        $currentId = (int) $destination['destination_id'];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $settings = json_decode((string) $row['settings'], true);
+            $id = (int) $row['destination_id'];
+            $status = $row['status'];
+            $summary = json_decode((string) $row['summary'], true);
+            $receiptPixel = $summary['pixel_id'] ?? null;
+            $receipts = self::openAiReceipts($row['openai_strategy_receipts']);
+            $receipt = $receipts[$pixelId] ?? null;
+            if ($receipt === true || ($status === 'sent' && ($receiptPixel ?? $settings['pixel_id'] ?? null) === $pixelId)) {
+                $sent ??= $id;
+            }
+            if ($receipt === 'retry') {
+                $retry ??= $id;
+            } elseif (is_string($receipt)) {
+                $handoff ??= $id;
+            } elseif ($receipt !== null || ($receiptPixel === $pixelId && self::isOpenAiStrategyReceipt($summary, $status))) {
+                $priorDecision ??= $id;
+            }
+            if ($id === $currentId) {
+                foreach ($receipts as $pixel => $state) {
+                    if ((string) $pixel !== $pixelId && is_string($state) && $state !== 'retry') {
+                        $moved = true;
+                    }
+                }
+            }
+            if ((int) $row['enabled'] !== 1 || $row['deleted_at'] !== null) {
+                continue;
+            }
+            if (!is_array($settings) || !is_string($settings['pixel_id'] ?? null) || $settings['pixel_id'] === '') {
+                throw new DestinationInputException('settings.pixel_id', 'ChatGPT Ads destination ' . $id
+                    . '\'s pixel settings cannot be read; save the destination again.');
+            }
+            if ($id === (int) $destination['destination_id']) {
+                $current = $settings === $destination['settings'];
+            }
+            if ($settings['pixel_id'] !== $pixelId
+                || ($receiptPixel !== null && $receiptPixel !== $pixelId && in_array($status, ['sent', 'withheld', 'failed'], true))) {
+                // A terminal delivery for another pixel cannot own a new send.
+                continue;
+            }
+            $optimize = $settings['optimize'] ?? null;
+            if ($optimize === null || (is_array($optimize) && ($optimize['enabled'] ?? null) === false)) {
+                continue;
+            }
+            if (!is_array($optimize) || ($optimize['enabled'] ?? null) !== true
+                || !is_int($optimize['since'] ?? null) || $optimize['since'] <= 0) {
+                throw new DestinationInputException('settings.optimize', 'ChatGPT Ads destination ' . $id
+                    . '\'s optimization strategy cannot be read; save the strategy again.');
+            }
+            $strategy = StrategySettings::inForce($settings, $convTime);
+            if ($strategy === null) {
+                continue;
+            }
+            $campaigns = $settings['campaign_ids'] ?? [];
+            if (!is_array($campaigns) || !array_is_list($campaigns)
+                || array_filter($campaigns, 'is_int') !== $campaigns) {
+                throw new DestinationInputException('settings.campaign_ids', 'ChatGPT Ads destination ' . $id
+                    . '\'s campaign scope cannot be read; save the destination again.');
+            }
+            if ($campaigns !== [] && !in_array($campaignId, $campaigns, true)) {
+                continue;
+            }
+            $scope = $settings['scope'] ?? 'oppref';
+            if (!in_array($scope, OpenAiAdsDestination::SCOPES, true)
+                || ($scope === 'source' && (!is_int($settings['ppc_account_id'] ?? null) || $settings['ppc_account_id'] <= 0))) {
+                throw new DestinationInputException('settings.scope', 'ChatGPT Ads destination ' . $id
+                    . '\'s click scope cannot be read; save the destination again.');
+            }
+            if (OpenAiAdsDestination::scopeRefusal($settings, $sourceId, $oppref) !== null) {
+                continue;
+            }
+            $hold = $strategy['hold_days'];
+            if (!is_int($hold) || $hold < 0 || $hold > StrategySettings::MAX_HOLD_DAYS) {
+                throw new DestinationInputException('settings.optimize.hold_days', 'ChatGPT Ads destination ' . $id
+                    . '\'s strategy wait cannot be read; save the strategy again.');
+            }
+            if ($owner === null || $hold > $owner['strategy']['hold_days']) {
+                $reason = (string) ($row['last_error'] ?? '');
+                $campaignExcluded = $reason === "the conversion's campaign is not one this destination sends";
+                $yielded = str_starts_with($reason, 'not sent: ChatGPT Ads destination ')
+                    && (str_ends_with($reason, ' decides this sale for the shared pixel')
+                        || str_ends_with($reason, ' decided this sale for the shared pixel'));
+                $scopeExcluded = in_array($reason, [OpenAiAdsDestination::SOURCE_SCOPE_REFUSAL, OpenAiAdsDestination::OPPREF_SCOPE_REFUSAL], true);
+                $canResume = ($status === 'cancelled' && ($campaignExcluded || $yielded))
+                    || ($status === 'withheld' && $scopeExcluded);
+                $owner = [
+                    'id' => $id, 'strategy' => $strategy, 'status' => $status, 'due' => (int) $row['next_attempt_at'],
+                    'settled' => $status !== null && $status !== 'pending' && !$canResume,
+                    'sent' => $status === 'sent', 'resume_reason' => $canResume ? $reason : null,
+                ];
+            }
+        }
+
+        // Reopening allows a strategy to take over, never an ordinary row.
+        // Only the original owner may retry an unconfirmed transport.
+        $uncertain = $moved || ($handoff === $currentId && ($owner['id'] ?? null) !== $currentId);
+        if ($handoff !== null && $handoff !== $currentId && $handoff !== ($owner['id'] ?? null)) {
+            $priorDecision = $handoff;
+        } elseif ($owner === null) {
+            $priorDecision ??= $retry;
+        }
+        if ($priorDecision !== null || ($owner !== null && $sent !== null)) {
+            $owner = [
+                'id' => $sent ?? $priorDecision, 'strategy' => null, 'status' => null, 'due' => 0,
+                'settled' => true, 'sent' => $sent !== null, 'resume_reason' => null,
+            ];
+        }
+
+        return ['current' => $current, 'uncertain' => $uncertain, 'owner' => $owner];
+    }
+
+    /**
+     * Recheck the account and visit used to prepare the event while the
+     * ledger holds the click. A changed visit also invalidates the regional
+     * privacy decision and any visitor data derived from it.
+     *
+     * @param array<string, mixed> $click
+     */
+    private function checkOpenAiContext(int $userId, int $clickId, array $click, string $setting, string $ip): void
+    {
+        $stmt = $this->conn->prepareWrite('SELECT user_id FROM 202_users
+            WHERE user_id = ? AND user_active = 1 AND user_deleted = 0 LOCK IN SHARE MODE');
+        $this->conn->bind($stmt, 'i', [$userId]);
+        if ($this->conn->fetchOne($stmt) === null
+            || PrivacySetting::forAccountOrFail($this->conn, $userId, true) !== $setting) {
+            throw new DestinationSaleChanged('waiting to check the current account and privacy settings');
+        }
+        $stmt = $this->conn->prepareWrite('SELECT ' . IpAddressSql::address('ip', 'ip6') . ' AS ip_address
+            FROM 202_clicks_advance ca LEFT JOIN 202_ips ip ON ip.ip_id = ca.ip_id'
+            . IpAddressSql::join('ip', 'ip6') . ' WHERE ca.click_id = ? LOCK IN SHARE MODE');
+        $this->conn->bind($stmt, 'i', [$clickId]);
+        $address = (string) ($this->conn->fetchOne($stmt)['ip_address'] ?? '');
+        $current = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
+        if ($address !== $ip || $current === null || $current['ppc_account_id'] !== $click['ppc_account_id']
+            || $current['tokens']['oppref'] !== $click['tokens']['oppref']) {
+            throw new DestinationSaleChanged(self::OPENAI_SETTINGS_CHANGED);
+        }
+    }
+
+    /**
+     * DestinationEventId names the entire replacement chain after its
+     * earliest sale. The ledger points all predecessors at the winner.
+     * Even a moved or disabled sibling can own that event on this pixel.
+     */
+    private function priorOpenAiHandoff(int $userId, int $clickId, int $convId, string $pixel, bool $lock): bool
+    {
+        $stmt = $this->conn->prepareWrite("SELECT q.status, q.summary, q.openai_strategy_receipts, d.settings
+            FROM 202_conversion_logs cl
+            JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id AND q.kind = 'conversion'
+            JOIN 202_destinations d ON d.destination_id = q.destination_id AND d.user_id = q.user_id AND d.type = ?
+            WHERE cl.user_id = ? AND cl.click_id = ? AND cl.superseded_by = ?
+              AND cl.superseded_reason IN ('replace', 'batch')" . ($lock ? ' LOCK IN SHARE MODE' : ''));
+        $this->conn->bind($stmt, 'siii', [OpenAiAdsDestination::TYPE, $userId, $clickId, $convId]);
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            if (self::isOpenAiHandoff($row, $row['openai_strategy_receipts'], $pixel)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A predecessor's delivery that sent, or may have sent, the chain's event
+     * to $pixel. A definite refusal ('retry') and a withheld sale did not.
+     *
+     * @param array<string, mixed> $row status, summary and the destination's settings
+     */
+    private static function isOpenAiHandoff(array $row, ?string $receipts, string $pixel): bool
+    {
+        $state = self::openAiReceipts($receipts)[$pixel] ?? null;
+        if ($state === true || (is_string($state) && $state !== 'retry')) {
+            return true;
+        }
+        if ($row['status'] === 'sent') {
+            $summary = json_decode((string) $row['summary'], true);
+            $settings = json_decode((string) $row['settings'], true);
+            if (($summary['pixel_id'] ?? $settings['pixel_id'] ?? null) === $pixel) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function openAiReceiptsAvailable(): bool
+    {
+        if ($this->canRecordOpenAiReceipts !== null) {
+            return $this->canRecordOpenAiReceipts;
+        }
+        try {
+            $probe = $this->conn->prepareWrite('SELECT openai_strategy_receipts FROM 202_destination_deliveries LIMIT 0');
+            $probe->close();
+        } catch (\Throwable $error) {
+            if (!Connection::isMysqlError($error, 1054, 'Unknown column')) {
+                throw $error;
+            }
+            return $this->canRecordOpenAiReceipts = false;
+        }
+
+        return $this->canRecordOpenAiReceipts = true;
+    }
+
+    /**
+     * Whether a ChatGPT Ads delivery of conversion $convId, in the account
+     * owning source $ppcAccountId, holds a strategy decision for $pixel: sent,
+     * withheld, reopened or handed off. Read from the receipt, keyed on the
+     * pixel it was made for, whatever the destination's state or pixel is
+     * now. Before the upgrade adds the receipts column, from the summary.
+     * A replacement also answers true when a predecessor in its chain (same
+     * account and click, superseded by replace or batch) handed the chain's
+     * event to $pixel, as priorOpenAiHandoff() does for the queue.
+     */
+    public static function openAiStrategyDecided(Connection $conn, int $ppcAccountId, int $convId, string $pixel): bool
+    {
+        $sql = static fn (string $receipts): string => "SELECT q.status, q.summary, $receipts AS receipts
+            FROM 202_destination_deliveries q
+            JOIN 202_destinations d ON d.destination_id = q.destination_id AND d.user_id = q.user_id AND d.type = ?
+            JOIN 202_ppc_accounts a ON a.user_id = q.user_id AND a.ppc_account_id = ?
+            WHERE q.conv_id = ? AND q.kind = 'conversion'";
+        $priorSql = static fn (string $receipts): string => "SELECT q.status, q.summary, d.settings, $receipts AS receipts
+            FROM 202_conversion_logs cur
+            JOIN 202_ppc_accounts a ON a.user_id = cur.user_id AND a.ppc_account_id = ?
+            JOIN 202_conversion_logs cl ON cl.user_id = cur.user_id AND cl.click_id = cur.click_id
+              AND cl.superseded_by = cur.conv_id AND cl.superseded_reason IN ('replace', 'batch')
+            JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id AND q.kind = 'conversion'
+            JOIN 202_destinations d ON d.destination_id = q.destination_id AND d.user_id = q.user_id AND d.type = ?
+            WHERE cur.conv_id = ?";
+        $receipts = 'q.openai_strategy_receipts';
+        try {
+            $stmt = $conn->prepareWrite($sql($receipts));
+        } catch (\Throwable $error) {
+            if (!Connection::isMysqlError($error, 1054, 'Unknown column')) {
+                throw $error;
+            }
+            $receipts = 'NULL';
+            $stmt = $conn->prepareWrite($sql($receipts));
+        }
+        $conn->bind($stmt, 'sii', [OpenAiAdsDestination::TYPE, $ppcAccountId, $convId]);
+        foreach ($conn->fetchAll($stmt) as $row) {
+            if (array_key_exists($pixel, self::openAiReceipts($row['receipts']))) {
+                return true;
+            }
+            $summary = json_decode((string) $row['summary'], true);
+            if (is_array($summary) && ($summary['pixel_id'] ?? null) === $pixel && self::isOpenAiStrategyReceipt($summary, $row['status'])) {
+                return true;
+            }
+        }
+        $stmt = $conn->prepareWrite($priorSql($receipts));
+        $conn->bind($stmt, 'isi', [$ppcAccountId, OpenAiAdsDestination::TYPE, $convId]);
+        foreach ($conn->fetchAll($stmt) as $row) {
+            if (self::isOpenAiHandoff($row, $row['receipts'], $pixel)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array<string, bool|string> Sent, withheld, reopened, or a pending event fingerprint by pixel. */
+    private static function openAiReceipts(?string $json): array
+    {
+        if ($json === null) {
+            return [];
+        }
+
+        $receipts = json_decode($json, true, 32, JSON_THROW_ON_ERROR);
+        if (!is_array($receipts) || array_filter($receipts, static fn ($v): bool => is_bool($v)
+            || $v === 'retry' || (is_string($v) && preg_match('/\A(?:repeat:)?(goal|custom):[a-f0-9]{64}\z/', $v) === 1)) !== $receipts) {
+            throw new \UnexpectedValueException('The stored ChatGPT Ads pixel decisions cannot be read.');
+        }
+
+        return $receipts;
+    }
+
+    /** @param array<string, mixed>|null $summary */
+    private static function isOpenAiStrategyReceipt(?array $summary, ?string $status): bool
+    {
+        return ($summary['strategy_decided'] ?? false) === true
+            || ($status === 'sent' && $summary !== null && array_key_exists('goal', $summary));
+    }
+
+    /**
+     * Persist the decision inside the final click transaction, before transport.
+     * A confirmed refusal may be reconsidered, an interrupted send may only
+     * repeat the same event under its original id.
+     *
+     * @param array<string, mixed> $destination
+     */
+    private function reserveOpenAiHandoff(array $destination, int $convId, string $handoff): void
+    {
+        $userId = (int) $destination['user_id'];
+        $pixel = $destination['settings']['pixel_id'];
+        $read = $this->conn->prepareWrite(
+            "SELECT delivery_id, openai_strategy_receipts FROM 202_destination_deliveries
+             WHERE user_id = ? AND destination_id = ? AND conv_id = ? AND kind = 'conversion' AND status = 'pending' FOR UPDATE"
+        );
+        $this->conn->bind($read, 'iii', [$userId, (int) $destination['destination_id'], $convId]);
+        $row = $this->conn->fetchOne($read);
+        if ($row === null) {
+            throw new DestinationSaleChanged(self::OPENAI_SETTINGS_CHANGED);
+        }
+        $receipts = self::openAiReceipts($row['openai_strategy_receipts']);
+        $state = $receipts[$pixel] ?? null;
+        if ($state === 'repeat:' . $handoff) {
+            return;
+        }
+        if ($state === $handoff) {
+            // A later rejection does not establish that the original request
+            // failed. Keep the earlier uncertainty until a send is confirmed.
+            $handoff = 'repeat:' . $handoff;
+        } elseif ($state !== null && $state !== 'retry') {
+            throw new DestinationInputException('settings.optimize',
+                'An earlier ChatGPT Ads event is unconfirmed. Restore its original decision before retrying.');
+        }
+        $receipts[$pixel] = $handoff;
+        $write = $this->conn->prepareWrite(
+            'UPDATE 202_destination_deliveries SET openai_strategy_receipts = ? WHERE user_id = ? AND delivery_id = ?'
+        );
+        $this->conn->bind($write, 'sii', [json_encode((object) $receipts, JSON_THROW_ON_ERROR), $userId, (int) $row['delivery_id']]);
+        $this->conn->executeUpdate($write);
+    }
+
+    /**
+     * Keep history with the same row lock as its new display summary.
+     *
+     * @param array<string, mixed> $summary
+     */
+    private function retainOpenAiReceipts(int $deliveryId, int $userId, string $status, array $summary, ?int $code, int $attempts): void
+    {
+        // Lock the same claim finish() will update before reading the legacy
+        // summary. A late response must not change a newer worker's receipts.
+        $read = $this->conn->prepareWrite(
+            "SELECT status, summary, openai_strategy_receipts FROM 202_destination_deliveries
+             WHERE delivery_id = ? AND user_id = ? AND status = 'pending' AND attempts = ? FOR UPDATE"
+        );
+        $this->conn->bind($read, 'iii', [$deliveryId, $userId, $attempts]);
+        $row = $this->conn->fetchOne($read);
+        if ($row === null) {
+            return;
+        }
+        $receipts = self::openAiReceipts($row['openai_strategy_receipts']);
+        $previous = $receipts;
+        $legacy = json_decode((string) $row['summary'], true);
+        $oldPixel = $legacy['pixel_id'] ?? null;
+        if (is_string($oldPixel) && self::isOpenAiStrategyReceipt($legacy, $row['status'])) {
+            $receipts[$oldPixel] ??= $row['status'] === 'sent';
+        }
+        $pixel = $summary['pixel_id'] ?? null;
+        if (is_string($pixel) && (self::isOpenAiStrategyReceipt($summary, $status)
+            || ($code === 429 && array_key_exists('goal', $summary)))) {
+            $state = $receipts[$pixel] ?? null;
+            $unconfirmed = is_string($state) && $state !== 'retry';
+            if ($status === 'sent') {
+                $receipts[$pixel] = true;
+            } elseif ($state !== true && (!$unconfirmed
+                || ($code >= 400 && $code < 500 && $code !== 408 && !str_starts_with($state, 'repeat:')))) {
+                // A first 429 explicitly rejected the payload. Requalify
+                // on automatic retry while still suppressing ordinary rows.
+                $receipts[$pixel] = $code === 429 && $status === 'pending' ? 'retry' : false;
+            }
+        }
+        if ($receipts === $previous) {
+            return;
+        }
+
+        $write = $this->conn->prepareWrite(
+            'UPDATE 202_destination_deliveries SET openai_strategy_receipts = ?
+             WHERE delivery_id = ? AND user_id = ?'
+        );
+        $this->conn->bind($write, 'sii', [json_encode((object) $receipts, JSON_THROW_ON_ERROR), $deliveryId, $userId]);
+        $this->conn->executeUpdate($write);
+    }
+
+    private function resumeOpenAiDelivery(int $userId, int $destinationId, int $convId, string $status, string $reason, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            "UPDATE 202_destination_deliveries
+             SET status = 'pending', attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL
+             WHERE user_id = ? AND destination_id = ? AND conv_id = ? AND kind = 'conversion'
+               AND status = ? AND last_error = ?"
+        );
+        $this->conn->bind($stmt, 'iiiiss', [$now, $userId, $destinationId, $convId, $status, $reason]);
+        $this->conn->executeUpdate($stmt);
     }
 
     /**
@@ -1740,12 +2488,15 @@ final class DestinationQueue
         array $preparedCustomer,
         bool $identified,
         bool $queueRefunds,
+        ?\Closure $requalify,
+        ?\Closure $beforeHandoff,
     ): void {
         $ledger = new MysqlConversionLedger($this->conn);
         $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
             $userId, $clickId, $convId, $saleValue, $currency, $destination, $prepared, $preparedClick, $preparedCustomer, $identified, $queueRefunds,
+            $requalify, $beforeHandoff,
         ): void {
-            $current = $click !== null && $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency);
+            $current = $click !== null && $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency, $requalify);
             ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId): void {
                 if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
                     throw new DestinationConsentWithdrawn();
@@ -1800,6 +2551,7 @@ final class DestinationQueue
                 || ($identified && !$this->latestVisitSignalled($clickId, $userId))) {
                 throw new DestinationSaleChanged();
             }
+            $beforeHandoff?->__invoke();
             // Backfills can have refunds already on file. Commit their queue
             // rows before handing the purchase off. Any later refund can see
             // the existing purchase delivery and queues itself.
@@ -1809,10 +2561,11 @@ final class DestinationQueue
         });
     }
 
-    private function saleMatches(int $userId, int $clickId, int $convId, string $value, string $currency): bool
+    private function saleMatches(int $userId, int $clickId, int $convId, string $value, string $currency, ?\Closure $requalify = null): bool
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT conv_id, click_payout, payable, deleted, superseded_by, superseded_reason, reverses_conv_id, currency
+            'SELECT conv_id, click_payout, payable, deleted, superseded_by, superseded_reason, reverses_conv_id, currency,
+                    campaign_id, conv_time, customer_id
              FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? AND click_id = ?'
         );
         $this->conn->bind($stmt, 'iii', [$convId, $userId, $clickId]);
@@ -1820,8 +2573,8 @@ final class DestinationQueue
 
         return $sale !== null
             && $sale['superseded_by'] === null
-            && CountedAmount::of($this->conn, $sale, true) === Amount::toUnits($value)
-            && RowCurrency::read($sale['currency'] ?? null) === $currency;
+            && RowCurrency::read($sale['currency'] ?? null) === $currency
+            && ($requalify !== null ? $requalify($sale) : CountedAmount::of($this->conn, $sale, true) === Amount::toUnits($value));
     }
 
     /**

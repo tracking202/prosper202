@@ -66,6 +66,7 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"goal_create":              {"campaign_id": "1", "definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
 	"goal_update":              {"definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
 	"api_key_create":           {"scope": "events:write"},
+	"destination_set_strategy": {"on": true},
 	"rotator_set_rules": {"rules": []interface{}{map[string]interface{}{
 		"rule_name": "Mobile",
 		"criteria":  []interface{}{map[string]interface{}{"type": "device", "value": "mobile"}},
@@ -708,6 +709,7 @@ var mcpNotHostedInput = map[string]string{
 	"click_filter_list_add":     `{"action":"count","address":"203.0.113.7"}`,
 	"destination_check_payload": `{"payload":"{}"}`,
 	"destination_hash_match":    `{"value":"jo@example.com"}`,
+	"destination_set_strategy":  `{"id":"4","on":true}`,
 	"review_plan_create":        `{"name":"Weekly","target_mode":"cpa","target":"40","check":["wasted_spend:weekly"]}`,
 	"review_plan_update":        `{"id":"4","target":"35"}`,
 	"learning_hold":             `{"key":"test.threshold"}`,

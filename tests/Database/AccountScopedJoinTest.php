@@ -290,6 +290,9 @@ final class AccountScopedJoinTest extends TestCase
         ],
         '202-config/Click/FirstVisit.php' => [
             'no user_id tie | 202_clicks | fv.click_id = {{$clickId}}' => self::FIRST_VISIT,
+            'no user_id tie | 202_clicks | c.click_id = cl.click_id' => 'FirstVisit::sourceForConversion() returns'
+                . ' only pa.ppc_account_id. The LEFT JOIN requires pa.user_id to match both c.user_id and cl.user_id.'
+                . ' A first visit outside that account returns NULL. Filtering visits first would substitute a re-click.',
         ],
         '202-config/Click/LatestVisit.php' => [
             'condition built at runtime | 202_clicks | lv.click_id = {{$clickId}}'

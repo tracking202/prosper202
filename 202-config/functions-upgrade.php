@@ -2125,6 +2125,9 @@ class UPGRADE
                 $laddered = \Prosper202\PaymentNotification\Shopify\SettlementSchema::repair(
                     DB::getInstance()->getConnection()
                 );
+                if ($laddered && \Prosper202\Destinations\OpenAiDeliverySchema::needsRepair(DB::getInstance()->getConnection())) {
+                    $laddered = \Prosper202\Destinations\OpenAiDeliverySchema::repair();
+                }
                 if ($laddered) {
                     $laddered = \Prosper202\Notifications\NotificationSchema::repair(DB::getInstance()->getConnection());
                 }
@@ -6205,6 +6208,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\BenchmarkTables::benchmarkSourceKinds(),
                 // What each account's own history taught its fatigue report.
                 \Prosper202\Database\Tables\MiscTables::fatigueLearning(),
+                // Terminal ChatGPT Ads decisions stay tied to the pixel that made them.
+                \Prosper202\Database\Tables\ConversionTables::destinationDeliveries(),
                 // Values learned from each account's own data in place of
                 // expert defaults, and each change of them (Prosper202\Learning).
                 \Prosper202\Database\Tables\MiscTables::learnedSettings(),

@@ -81,6 +81,9 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         '202-config/Ltv/MysqlRecommendationRepository.php' => [self::TOTALS, 'reads whether a customer bought (an amount of 0 or more), not how much'],
         '202-config/Destinations/MetaCapiDestination.php' => [self::TOTALS, 'counts sales (an amount of 0 or more) to choose how they are sent, not how much'],
         '202-config/Conversion/Ledger/Amount.php' => [self::NETS, 'reads the column\'s width from its definition, no row'],
+        '202-config/Destinations/OpenAiStrategy/Qualifier.php' => [self::NETS, 'one sale less its own reversals; a minimum value or profit, in the account\'s currency, is compared only with a sale recorded in it (other_currency otherwise)'],
+        '202-config/Destinations/OpenAiStrategy/GoalValue.php' => [self::TOTALS, 'the suggested target adds profit only of sales recorded in the account\'s currency and says how many in others were left out'],
+        '202-config/Destinations/OpenAiStrategy/StrategyPreview.php' => [self::TOTALS, 'what the rules would have sent is summed per recorded currency'],
         '202-config/AgentGuard/GuardState.php' => [self::TOTALS, 'the AI agent limits\' kill switch adds sales per hour by the rows\' own currency and counts only the policy\'s; sales in another currency are named as not known, never added'],
     ];
 
