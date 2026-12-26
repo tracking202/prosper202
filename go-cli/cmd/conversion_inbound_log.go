@@ -46,6 +46,12 @@ var conversionInboundLogCmd = &cobra.Command{
 			}
 			params["click_id"] = v
 		}
+		if v, _ := cmd.Flags().GetString("postback-id"); v != "" {
+			if err := savedPostbackID(v); err != nil {
+				return err
+			}
+			params["postback_id"] = v
+		}
 		if v, _ := cmd.Flags().GetString("limit"); v != "" {
 			if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 500 {
 				return validationError("--limit must be a whole number from 1 to 500, got %q", v).
@@ -98,7 +104,15 @@ func renderInboundLog(data []byte) error {
 		if fix, ok := r["fix"].(map[string]interface{}); ok {
 			whatToDo, _ = fix["text"].(string)
 		}
+		postback := ""
+		if named, ok := r["postback"].(map[string]interface{}); ok {
+			postback, _ = named["name"].(string)
+			if postback == "" {
+				postback = "not one of yours"
+			}
+		}
 		rows = append(rows, map[string]interface{}{
+			"postback":      postback,
 			"inbound_id":    r["inbound_id"],
 			"received_at":   r["received_at"],
 			"endpoint":      r["endpoint"],
@@ -173,6 +187,7 @@ func init() {
 	conversionInboundLogCmd.AddCommand(conversionInboundLogRecordCmd)
 	conversionInboundLogCmd.Flags().String("search", "", "Only the requests for this subid (click id), conversion id or transaction id, given whole")
 	conversionInboundLogCmd.Flags().String("click-id", "", "Only the requests the endpoint found this click for")
+	conversionInboundLogCmd.Flags().String("postback-id", "", "Only the requests that named this saved postback (from p202 conversion saved-postback list)")
 	conversionInboundLogCmd.Flags().String("outcome", "", "refused (recorded nothing), accepted, or one outcome name such as unknown_click")
 	conversionInboundLogCmd.Flags().String("endpoint", "", "Only this endpoint's requests: {values}")
 	enumFlag(conversionInboundLogCmd, "endpoint", newEnum(inboundLogEndpoints))

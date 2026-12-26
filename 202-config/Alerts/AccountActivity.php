@@ -7,7 +7,9 @@ namespace Prosper202\Alerts;
 use Api\V3\Controllers\UsersController;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Report\AccountZone;
+use Prosper202\Spend\LedgerCost;
 
 /**
  * An account's campaigns over the last AlertSettings::LOOKBACK_DAYS, in
@@ -15,7 +17,9 @@ use Prosper202\Report\AccountZone;
  * (202_conversion_logs' user_conv_time) and its report rows by click time
  * (202_dataengine's user_id, click_time). Only the account's own campaigns
  * are read (a row naming another account's campaign id is not counted), and
- * "today" is the account's day in its own zone.
+ * "today" is the account's day in its own zone. Today's cost is the reports'
+ * (LedgerCost): where the spend ledger has today's clicks' ads, what the
+ * platform billed rather than the CPC typed on the link.
  */
 final class AccountActivity
 {
@@ -55,7 +59,8 @@ final class AccountActivity
             ->getTimestamp();
     }
 
-    public static function read(Connection $conn, int $userId, int $now): self
+    /** @param int $ledgerMs milliseconds each read of the spend ledger's part may take, as READ_MS bounds the others */
+    public static function read(Connection $conn, int $userId, int $now, int $ledgerMs = self::READ_MS): self
     {
         $timezone = AccountZone::read($conn, $userId);
         $dayStart = self::dayStart($now, $timezone);
@@ -119,6 +124,11 @@ final class AccountActivity
         foreach ($conn->fetchAll($stmt) as $row) {
             $clicks[(int) $row['aff_campaign_id']] = $row;
         }
+        $billed = self::withTimeLimit(
+            $conn,
+            $ledgerMs,
+            static fn (): array => self::ledgerCostToday($conn, $userId, $dayStart, $now, $currency)
+        );
 
         $campaigns = [];
         foreach ($names as $id => $name) {
@@ -138,11 +148,74 @@ final class AccountActivity
                 (int) ($k['real_clicks'] ?? 0),
                 isset($k['last_real_click']) ? (int) $k['last_real_click'] : null,
                 (int) ($k['clicks_today'] ?? 0),
-                (float) ($k['cost_today'] ?? 0),
+                (float) ($billed[$id] ?? $k['cost_today'] ?? 0),
             );
         }
 
         return new self($userId, $now, $timezone, $dayStart, $currency, $campaigns);
+    }
+
+    /**
+     * Today's cost by campaign as the reports read it, or none when the
+     * spend ledger costs no click today: the CPCs summed above stand.
+     *
+     * @return array<int, float>
+     */
+    private static function ledgerCostToday(Connection $conn, int $userId, int $dayStart, int $now, string $currency): array
+    {
+        $ledger = LedgerCost::forReport($conn, $userId, $dayStart, $now, $currency, 'de');
+        if ($ledger === null || $ledger->join === '') {
+            return [];
+        }
+        $stmt = $conn->prepareRead(
+            'SELECT de.aff_campaign_id, SUM(' . $ledger->costSql() . ') AS cost FROM 202_dataengine de ' . $ledger->join
+            . ' WHERE de.user_id = ? AND de.click_time >= ? AND de.click_time <= ? GROUP BY de.aff_campaign_id'
+        );
+        $conn->bind($stmt, $ledger->types . 'iii', [...$ledger->binds, $userId, $dayStart, $now]);
+        $cost = [];
+        foreach ($conn->fetchAll($stmt) as $row) {
+            $cost[(int) $row['aff_campaign_id']] = (float) $row['cost'];
+        }
+
+        return $cost;
+    }
+
+    /**
+     * $read with each of its SELECTs held to $ms milliseconds, for reads
+     * that carry no hint of their own; the connection's limit is put back.
+     * MariaDB has no such setting, as it ignores the hint.
+     *
+     * @template T
+     * @param callable(): T $read
+     * @return T
+     */
+    private static function withTimeLimit(Connection $conn, int $ms, callable $read): mixed
+    {
+        try {
+            $own = $conn->fetchOne($conn->prepareRead('SELECT @@SESSION.max_execution_time AS ms'));
+        } catch (QueryException $e) {
+            if (!Connection::isMysqlError($e, 1193, 'Unknown system variable')) {
+                throw $e;
+            }
+
+            return $read();
+        }
+        if ($own === null) {
+            throw new \UnexpectedValueException('The connection\'s time limit answered no row');
+        }
+        self::limitReads($conn, $ms);
+        try {
+            return $read();
+        } finally {
+            self::limitReads($conn, (int) $own['ms']);
+        }
+    }
+
+    private static function limitReads(Connection $conn, int $ms): void
+    {
+        $stmt = $conn->prepareRead('SET SESSION max_execution_time = ' . $ms);
+        $conn->execute($stmt);
+        $stmt->close();
     }
 
     /** Real clicks on a campaign after $after, up to now. */

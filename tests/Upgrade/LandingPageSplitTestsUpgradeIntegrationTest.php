@@ -9,8 +9,9 @@ use Prosper202\Database\Tables\CampaignTables;
 
 /**
  * The 1.9.80 -> 1.9.81 rung creates 202_landing_page_split_tests (a landing
- * page's split test) as the installer makes it, logs nothing when it
- * converges, and converges again on a table that is already there (a
+ * page's split test) and 202_landing_page_ai_steps (what it shows visitors
+ * from an AI ad) as the installer makes them, logs nothing when it
+ * converges, and converges again on tables that are already there (a
  * retried upgrade).
  *
  * @group integration
@@ -49,14 +50,14 @@ final class LandingPageSplitTestsUpgradeIntegrationTest extends TestCase
     {
         self::requireScratch();
         $fresh = self::shape();
-        self::q('DROP TABLE 202_landing_page_split_tests');
+        self::q('DROP TABLE 202_landing_page_split_tests, 202_landing_page_ai_steps');
         self::version('1.9.80');
 
         [$out, $err] = self::upgrade();
 
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
-        self::assertSame($fresh, self::shape(), 'the table is the installed one');
+        self::assertSame($fresh, self::shape(), 'the tables are the installed ones');
         self::assertSame('1.9.81', self::storedVersion());
     }
 
@@ -90,11 +91,16 @@ final class LandingPageSplitTestsUpgradeIntegrationTest extends TestCase
 
     private static function shape(): string
     {
-        $ddl = self::$db->query('SHOW CREATE TABLE 202_landing_page_split_tests');
-        self::assertInstanceOf(\mysqli_result::class, $ddl);
         self::assertStringContainsString('`split_variants`', CampaignTables::landingPageSplitTests()->createStatement);
+        self::assertStringContainsString('`ai_step_config`', CampaignTables::landingPageAiSteps()->createStatement);
+        $shape = '';
+        foreach (['202_landing_page_split_tests', '202_landing_page_ai_steps'] as $table) {
+            $ddl = self::$db->query('SHOW CREATE TABLE ' . $table);
+            self::assertInstanceOf(\mysqli_result::class, $ddl, $table);
+            $shape .= $ddl->fetch_row()[1] . "\n";
+        }
 
-        return (string) $ddl->fetch_row()[1];
+        return $shape;
     }
 
     /** @return array{string, string} what the runner printed, and what was logged */

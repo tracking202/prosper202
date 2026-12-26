@@ -613,16 +613,16 @@
         },
         {
             "name": "slim/psr7",
-            "version": "1.8.0",
+            "version": "1.9.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/slimphp/Slim-Psr7.git",
-                "reference": "76e7e3b1cdfd583e9035c4c966c08e01e45ce959"
+                "reference": "c4ed6bffdab83b35799511853295beb22199c4c2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/slimphp/Slim-Psr7/zipball/76e7e3b1cdfd583e9035c4c966c08e01e45ce959",
-                "reference": "76e7e3b1cdfd583e9035c4c966c08e01e45ce959",
+                "url": "https://api.github.com/repos/slimphp/Slim-Psr7/zipball/c4ed6bffdab83b35799511853295beb22199c4c2",
+                "reference": "c4ed6bffdab83b35799511853295beb22199c4c2",
                 "shasum": ""
             },
             "require": {
@@ -686,22 +686,22 @@
             ],
             "support": {
                 "issues": "https://github.com/slimphp/Slim-Psr7/issues",
-                "source": "https://github.com/slimphp/Slim-Psr7/tree/1.8.0"
+                "source": "https://github.com/slimphp/Slim-Psr7/tree/1.9.0"
             },
-            "time": "2025-11-02T17:51:19+00:00"
+            "time": "2026-12-19T14:51:26+00:00"
         },
         {
             "name": "slim/slim",
-            "version": "3.13.0",
+            "version": "3.13.5",
             "source": {
                 "type": "git",
                 "url": "https://github.com/slimphp/Slim.git",
-                "reference": "f899a6e0be000b9e56d164a4241aa60ab8f33c7f"
+                "reference": "e12021be50906c8476d9a362e49f0b5faddf1020"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/slimphp/Slim/zipball/f899a6e0be000b9e56d164a4241aa60ab8f33c7f",
-                "reference": "f899a6e0be000b9e56d164a4241aa60ab8f33c7f",
+                "url": "https://api.github.com/repos/slimphp/Slim/zipball/e12021be50906c8476d9a362e49f0b5faddf1020",
+                "reference": "e12021be50906c8476d9a362e49f0b5faddf1020",
                 "shasum": ""
             },
             "require": {
@@ -721,6 +721,9 @@
                 "phpstan/phpstan": "^2.1",
                 "phpunit/phpunit": "^10.5",
                 "squizlabs/php_codesniffer": "^3.6.0"
+            },
+            "suggest": {
+                "ext-dom": "Needed to parse XML request bodies"
             },
             "type": "library",
             "autoload": {
@@ -764,7 +767,7 @@
             ],
             "support": {
                 "issues": "https://github.com/slimphp/Slim/issues",
-                "source": "https://github.com/slimphp/Slim/tree/3.13.0"
+                "source": "https://github.com/slimphp/Slim/tree/3.13.5"
             },
             "funding": [
                 {
@@ -776,7 +779,7 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-04-28T08:53:26+00:00"
+            "time": "2026-12-21T20:30:08+00:00"
         },
         {
             "name": "symfony/console",

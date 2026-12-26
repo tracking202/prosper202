@@ -103,6 +103,9 @@ func setupRequestError(c *api.Client, err error, page string) error {
 			if field == "offers" || strings.HasPrefix(field, "offers[") {
 				return withHint(err, "%s", setupOfferHint)
 			}
+			if field == "postback_id" {
+				return withHint(err, "%s", savedPostbackListHint+" It needs a role with access_to_api_integrations and a key with conversions:write.")
+			}
 			if (field == "pixel_code" || field == "correction_url") && postbackAddressRefused(message) {
 				flag := "--code"
 				if field == "correction_url" {
@@ -434,6 +437,8 @@ func registerPostbackCodeFlags(cmd *cobra.Command, types []string, typeHint stri
 	cmd.Flags().String("subid", "", "Your network's sub id macro, such as {aff_sub}, #s1#, xxC1xx or [=SID=]; empty leaves subid= for you to fill")
 	cmd.Flags().String("scheme", "", "http or https (default: the scheme the tracking domain is reached on)")
 	enumFlag(cmd, "scheme", newEnum([]string{"http", "https"}))
+	cmd.Flags().String("postback-id", "", "A saved postback whose id and token it carries (from p202 conversion saved-postback list); default your account's")
+	emptyHint(cmd, "postback-id", "Omit --postback-id for your account's own token.")
 }
 
 // postbackCodeQuery reads the choices, before any request: the pixel type,
@@ -458,6 +463,12 @@ func postbackCodeQuery(cmd *cobra.Command) (string, map[string]string, error) {
 			return "", nil, withHint(err, "--campaign is a campaign id from `p202 campaign list`.")
 		}
 		params["campaign_id"] = id
+	}
+	if v, _ := cmd.Flags().GetString("postback-id"); v != "" {
+		if err := savedPostbackID(v); err != nil {
+			return "", nil, err
+		}
+		params["postback_id"] = v
 	}
 	for _, name := range []string{"amount", "subid", "scheme"} {
 		if v, _ := cmd.Flags().GetString(name); v != "" {
@@ -494,7 +505,8 @@ var conversionPostbackURLCmd = &cobra.Command{
 		"  --subid   the network's sub id macro, e.g. {aff_sub} (HasOffers), #s2# (Cake)\n" +
 		"  --amount  a number or the network's payout macro, e.g. {payout}; empty pays the\n" +
 		"            campaign's payout\n" +
-		"  --campaign <id>  the advanced postback, which also carries cid\n\n" +
+		"  --campaign <id>  the advanced postback, which also carries cid\n" +
+		"  --postback-id <id>  a saved postback's URL, with its own id and token\n\n" +
 		"Stdout is the URL alone, under --quiet too; --json prints every pixel and postback\n" +
 		"the page shows.\n" +
 		"If the network only supports sid, change ?subid= to ?sid=. Needs a role with\n" +

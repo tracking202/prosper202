@@ -47,6 +47,9 @@ const root = element({
         if (name === 'data-root-path') {
             return args.root_path;
         }
+        if (name === 'data-postback-id') {
+            return args.postback || null;
+        }
         return name === 'data-postback-token' && args.token ? args.token : null;
     },
 });

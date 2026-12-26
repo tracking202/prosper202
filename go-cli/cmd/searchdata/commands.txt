@@ -1,0 +1,59 @@
+[commands]
+what can this cli do
+full command reference
+machine readable list of commands
+catalog of everything available
+List every command and flag (with allowed values) in one call; --json for agents
+commands
+Dumps the command tree:
+for each command its path, aliases, description, examples and flags (name, shorthand, type, default, usage, allowed values, required).
+Global flags are listed once under global_flags.
+Name a command to list only its subtree.
+--brief is the catalog an agent reads to choose a command:
+every command on one line (its path, summary and the web UI page it does, with that page's command line), and the pages no command does;
+It prints as text even where an agent would get JSON by default;
+--json gives it as JSON.
+list all commands
+every command and flag
+full cli reference
+what can this tool do, show everything
+give my ai agent the whole catalog
+one line per command so I can skim
+dump all the options as json for my script
+which flags exist under every campaign subcommand
+print everything p202 supports in one go
+I'm hooking an agent up to this and it needs to know each available action before it picks one
+I don't want to open help fifty times, just show me all of it with the allowed values
+is there a short catalog that says which web page each thing in the terminal matches
+list every cli command
+what's this tool do
+full flag reference, json
+show the whole catalog so i can pick something
+one line per command, small enough for my context
+which values does each flag accept, across everything
+all subcommands and flags under rotator
+machine readable dump of the entire cli
+which web pages have no command line equivalent
+i'm an agent starting a session and should read the brief catalog of everything available before choosing what to run
+i'm writing a wrapper around the cli and need all paths, flags, types, defaults and required markers in one json
+rather than guess, print everything the goal group offers with its flags, so i can plan the next few steps
+what can this do
+show me every option
+full menu of instructions
+just installed this, what can i type
+give my ai helper everything it may run
+one page with everything i can type here
+all the instructions there are, one line for each
+i've never used a black window with text before, print everything it understands so i can read through it
+my assistant keeps guessing at instructions that don't exist, hand it the complete set with all their settings
+print me a cheat sheet that has every single thing this program can do and the page it matches
+every subcommand and flag
+command tree as json
+what can this tool even do
+one line per command, for my agent's prompt
+list all flags under tracker, machine readable
+which screens have no cli equivalent
+writing a wrapper in python and need every command with its flags, types and allowed values in one dump
+context window is tight, print the short catalog of everything the binary supports so the model can choose
+integrator needs to know what's scriptable here before quoting the job, give me the whole menu
+
