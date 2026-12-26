@@ -769,10 +769,12 @@ final class DestinationQueue
             // Reopen a decision for another eligible strategy only. Preserve
             // suppression even if its owner is edited or deleted before dispatch.
             $path = self::jsonPath(json_encode($pixel, JSON_THROW_ON_ERROR));
+            // An old summary that is not JSON must not fail the statement, and with it every row it queues.
+            $summary = 'IF(JSON_VALID(summary), summary, NULL)';
             $set = ", openai_strategy_receipts = IF(
                 JSON_UNQUOTE(JSON_EXTRACT(openai_strategy_receipts, ?)) = 'false'
-                OR (CAST(JSON_UNQUOTE(JSON_EXTRACT(summary, ?)) AS BINARY) = CAST(? AS BINARY)
-                    AND JSON_UNQUOTE(JSON_EXTRACT(summary, ?)) = 'true'
+                OR (CAST(JSON_UNQUOTE(JSON_EXTRACT($summary, ?)) AS BINARY) = CAST(? AS BINARY)
+                    AND JSON_UNQUOTE(JSON_EXTRACT($summary, ?)) = 'true'
                     AND JSON_EXTRACT(openai_strategy_receipts, ?) IS NULL),
                 JSON_SET(COALESCE(openai_strategy_receipts, '{}'), ?, 'retry'), openai_strategy_receipts)";
             $guard = " AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(openai_strategy_receipts, ?)), 'false') <> 'true'";
