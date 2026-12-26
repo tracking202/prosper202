@@ -704,7 +704,7 @@ p202 conversion undo-upload 7
   to the earlier upload or postback. It always previews first (`--dry-run`
   stops there and lists the rows), then asks unless `--force`. A failure part
   way leaves the clicks before it undone; running it again finishes the rest.
-  `conversion uploads` lists the batch ids.
+  `conversion uploads` lists the batch ids. `--staged` proposes the undo.
 
 Under `--json` each prints the API's answer (for a list in parts, the parts
 put together); otherwise a table of the lines, and a summary on stderr.
@@ -962,7 +962,8 @@ p202 config set-default output.format table   # json, table, ndjson or csv
 `p202 mcp` serves the CLI to AI apps over the Model Context Protocol, on
 stdin/stdout. The app starts it and calls its tools; each tool is one CLI
 command, with an input schema made from the command's flags and a read-only or
-destructive hint, so the app runs reads and asks before writes.
+destructive hint, so the app runs reads and asks before writes. A delete never
+runs from an AI app, whatever its access: it waits for you to apply it.
 
 `p202 mcp install` writes that setup into the app for you:
 
@@ -992,7 +993,7 @@ p202 mcp uninstall --client claude-desktop                # takes it out again
   as a proposal and changes nothing until you run `p202 change apply`; the
   app cannot apply its own proposals. `--access read-only` offers only the
   reading tools, and `--access full` runs writes once the app's own approval
-  prompt is answered.
+  prompt is answered, except a delete, which is a proposal there too.
 - On Codex and with JSON configurations, `--force` replaces an existing
   same-name registration. In Claude Code, choose another name or manage the
   existing registration in Claude Code before installing again. Repeating an
@@ -1030,7 +1031,7 @@ By hand:
 ```bash
 claude mcp add prosper202 -- p202 mcp --read-only    # reads only (start here)
 claude mcp add prosper202 -- p202 --staged mcp       # writes become proposals
-claude mcp add prosper202 -- p202 mcp                # reads and writes
+claude mcp add prosper202 -- p202 mcp                # reads and writes; deletes are proposals
 ```
 
 Claude Desktop and Cursor take the same command in their MCP settings:
@@ -1040,9 +1041,21 @@ Claude Desktop and Cursor take the same command in their MCP settings:
 ```
 
 - The server keeps the profile that was active when it started (or `--profile`).
-- A write tool runs with `--force` once the app's approval prompt is answered,
-  so do not set the app to always allow the delete tools; deleting a tracker
-  stops its links. Each delete tool takes `dry_run: true` for a preview.
+- A write tool runs once the app's approval prompt is answered. A tool that
+  removes something (every delete, `maxx_site_revoke`,
+  `maxx_experiment_archive`, and `rotator_set_rules` when the set leaves out a
+  rule) does not: the call answers a change id (`chg_…`) and removes nothing,
+  and `change_apply` refuses it. Read it with `p202 change show <id>` and apply
+  it with `p202 change apply <id>` in your own terminal within 24 hours. A tool
+  called with several ids makes one proposal each; `p202 change apply <id>
+  <id> …` asks once for all of them. Each delete tool takes `dry_run: true` for
+  a preview. This holds on installs older than 1.9.81 as well, since the server
+  itself sends no delete but a proposal.
+- An agent that runs `p202` in a shell is not an AI app to `p202`: its `delete
+  --force` deletes, as a script's does. Give it a key that cannot:
+  `p202 user apikey create <user_id> --scope read,stage`, saved on that machine
+  in place of your own. It proposes with `--staged`, and you apply from
+  elsewhere.
 - Traffic sources, their accounts and categories have update and delete
   tools too (`ppc_network_update`, `ppc_account_update`, `category_update`
   and their `_delete`s), so "rename Google Ads - Main to Main" renames the

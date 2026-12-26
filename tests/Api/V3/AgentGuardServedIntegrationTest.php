@@ -206,7 +206,7 @@ final class AgentGuardServedIntegrationTest extends TestCase
         $id = (int) $body['data']['ppc_network_id'];
 
         [$status, $body, $raw] = self::request('DELETE', '/ppc-networks/' . $id, self::$keys['ai']);
-        self::assertSame([403, 'guard_ask'], [$status, $body['code'] ?? null], $raw);
+        self::assertSame([403, 'person_approval_required'], [$status, $body['code'] ?? null], 'a delete waits for a person before the limits are asked: ' . $raw);
         self::assertStringContainsString('staged=1', (string) $body['message']);
         self::assertSame(1, self::sources());
 
@@ -216,7 +216,7 @@ final class AgentGuardServedIntegrationTest extends TestCase
         self::assertNotSame('', $change, $raw);
 
         [$status, $body, $raw] = self::request('POST', '/staged-changes/' . rawurlencode($change) . '/apply', self::$keys['ai']);
-        self::assertSame([403, 'guard_ask'], [$status, $body['code'] ?? null], 'a held key cannot approve its own proposal: ' . $raw . $this->serverLog());
+        self::assertSame([403, 'person_approval_required'], [$status, $body['code'] ?? null], 'a held key cannot approve its own proposal: ' . $raw . $this->serverLog());
         self::assertSame(1, self::sources());
         [$status, , $raw] = self::request('POST', '/staged-changes/' . rawurlencode($change) . '/apply', self::$keys['plain']);
         self::assertSame(200, $status, 'a key the limits do not hold applies it: ' . $raw . $this->serverLog());
@@ -233,14 +233,14 @@ final class AgentGuardServedIntegrationTest extends TestCase
         [$status, $body, $raw] = self::request('GET', '/agent-guard/log?limit=20', self::$keys['ai']);
         self::assertSame(200, $status, $raw);
         $sources = array_column($body['data'], 'source');
-        self::assertSame(['check', 'apply', 'staged', 'direct', 'direct', 'direct'], $sources, $raw);
+        self::assertSame(['check', 'staged', 'direct', 'direct'], $sources, $raw);
         self::assertSame('AI: Claude', $body['data'][0]['agent']);
 
         [$status, $body, $raw] = self::request('POST', '/ppc-networks', self::$keys['plain'], ['ppc_network_name' => 'Unheld source']);
         self::assertSame(201, $status, $raw);
         [$status, , $raw] = self::request('DELETE', '/ppc-networks/' . (int) $body['data']['ppc_network_id'], self::$keys['plain']);
         self::assertContains($status, [200, 204], $raw);
-        self::assertCount(6, self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain'])[1]['data'], 'nothing the plain key did was logged');
+        self::assertCount(4, self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain'])[1]['data'], 'nothing the plain key did was logged');
     }
 
     public function testAMethodSpelledInLowerCaseIsHeldAsTheSameMethod(): void
@@ -253,7 +253,7 @@ final class AgentGuardServedIntegrationTest extends TestCase
         $before = self::sources();
 
         [$status, $body, $raw] = self::request('delete', '/ppc-networks/' . $id, self::$keys['ai']);
-        self::assertSame([403, 'guard_ask'], [$status, $body['code'] ?? null], 'a delete in lower case asks as DELETE does: ' . $raw . $this->serverLog());
+        self::assertSame([403, 'person_approval_required'], [$status, $body['code'] ?? null], 'a delete in lower case waits as DELETE does: ' . $raw . $this->serverLog());
         self::assertSame($before, self::sources());
 
         [$status, $body, $raw] = self::request('delete', '/ppc-networks/' . $id . '?staged=1', self::$keys['ai']);

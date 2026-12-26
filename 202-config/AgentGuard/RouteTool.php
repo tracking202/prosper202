@@ -42,6 +42,7 @@ final class RouteTool
         'PUT' => ['#^/system/retention$#D', '#^/rotators/[^/]+/rules$#D'],
         'PATCH' => ['#^/system/retention$#D', '#^/rotators/[^/]+/rules$#D'],
     ];
+    private const RULE_SET = '#^/rotators/[^/]+/rules$#D';
     /** Writes that remove only when their body asks to: a sync that prunes the target. */
     private const PRUNING = ['#^/sync/jobs$#D', '#^/sync/re-sync$#D'];
 
@@ -108,6 +109,22 @@ final class RouteTool
         }
 
         return false;
+    }
+
+    /**
+     * Whether a write removes something: every DELETE, and removes().
+     *
+     * @param array<array-key, mixed> $body
+     */
+    public static function removesAnything(string $method, string $path, array $body): bool
+    {
+        return strtoupper($method) === 'DELETE' || self::removes($method, $path, $body);
+    }
+
+    /** Whether a write is a redirector's whole rule set, which removes only the rules it leaves out. */
+    public static function isRuleSet(string $method, string $path): bool
+    {
+        return in_array(strtoupper($method), ['PUT', 'PATCH'], true) && preg_match(self::RULE_SET, $path) === 1;
     }
 
     /** Whether the tool turns on something on a ChatGPT Ads account, which reads its budgets. */

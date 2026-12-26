@@ -548,7 +548,8 @@ than 1.9.76) is refused before any write.
 The UI's Update section. Each command checks with the endpoint's own
 `?dry_run=1` first; the writes that change or remove what is recorded then ask
 (`--force` answers yes; with no terminal the question fails, exit 1, and
-nothing is written). None can be staged (exit 1 before any request).
+nothing is written). Only `conversion undo-upload` can be staged; the others
+refuse `--staged` (exit 1 before any request).
 
 ```bash
 # Set what last week's clicks of campaign 12 really cost.
@@ -660,6 +661,7 @@ p202 change list --json                 # your staged changes (--all: admin)
 p202 change show chg_... --json         # payload + preview
 p202 change apply chg_... --json        # performs the write; confirms unless --force
 p202 change discard chg_... --json      # ends the proposal
+# both take several ids: one answer approves them all
 ```
 
 Staging works on every write this document lists for the operator surface
@@ -671,6 +673,12 @@ unable to perform, and only a person (or an approval-gated harness) holding
 the write scope can apply it. Staged changes expire after 24h by default;
 applied and discarded ones remain in `change list --status applied|discarded`
 as the audit trail.
+
+If you are an agent working for a person, propose deletes, merges and undos
+with `--staged` and give them the change id; applying it is theirs. With a key
+an AI app's connection made the install insists: an unstaged removal, or your
+applying one, is exit 2 with `api_code` `person_approval_required`, and nothing
+is removed.
 
 ### Create a rotator with rules
 
@@ -775,8 +783,8 @@ Global write mode:
 ```
 p202 change list    [--status staged|applied|discarded] [--all] [--json]
 p202 change show    <change_id> [--json]
-p202 change apply   <change_id> [--force] [--json]
-p202 change discard <change_id> [--json]
+p202 change apply   <change_id> [change_id...] [--force] [--json]
+p202 change discard <change_id> [change_id...] [--json]
 ```
 
 ### CRUD resources
@@ -1343,7 +1351,7 @@ p202 --json ltv next-offer get 42 --pool studio
 p202 --json ltv next-offer impression 42 --pool studio --campaign-id 8
 ```
 
-Use `--file -` for stdin or `--policy` for inline JSON. Omit the draft from preview to explain saved decisions. Omit `--pool` to infer context. Customers with multiple businesses need a source for a single recommendation. On a revision conflict, reread, merge and preview again. These writes cannot be staged.
+Use `--file -` for stdin or `--policy` for inline JSON. Omit the draft from preview to explain saved decisions. Omit `--pool` to infer context. Customers with multiple businesses need a source for a single recommendation. On a revision conflict, reread, merge and preview again. `apply` takes `--staged`. From `p202 mcp`, a policy that leaves out a saved pool or offer rule is only proposed.
 
 Local and hosted MCP can request `offer_pools_get` and `offer_pools_compare` through `get_more_tools`. Hosted users must opt into customer records and have campaign data and Setup access. Check `whoami` for `ltv.offer_pools_read`. Publishing and logging deliveries stay local. For a single customer the local tools include `offer_pools_preview` and `next_offer_get`.
 
@@ -1412,8 +1420,8 @@ p202 ltv integrations list | create --provider P [--name S] [--config JSON | --c
                        | delete <id> [--dry-run] [--force]
 ```
 
-- **Every LTV write refuses `--staged`** before sending anything: the server
-  stages no `/ltv` write. A delete's `--dry-run` still runs under `--staged`
+- **Every LTV write but the two merges and `ltv offer-pools apply` refuses `--staged`** before sending
+  anything: the server stages no other `/ltv` write. A delete's `--dry-run` still runs under `--staged`
   (it is a read).
 - `ltv customer erase` anonymizes: CRM fields, aliases (and their identity
   signals), custom-field values and personalization tokens go; the customer
@@ -1658,16 +1666,19 @@ below).
 ```
 claude mcp add prosper202 -- p202 mcp --read-only    # reads only
 claude mcp add prosper202 -- p202 --staged mcp       # writes become proposals
-claude mcp add prosper202 -- p202 mcp                # reads and writes
+claude mcp add prosper202 -- p202 mcp                # reads and writes; deletes are proposals
 ```
 
 - The server uses the profile active when it starts (or `--profile`); every
   tool call runs one `p202 mcp call <tool>` with the server's `--profile`,
   `--staged` and `--read-only`, which the model's arguments cannot change.
-- A write tool (deletes included) runs with `--force`: the app's approval of
-  the tool call is the confirmation. Do not set the app to always allow the
-  delete tools; a delete tool's description tells the model to preview with
-  `dry_run: true` first.
+- A write tool runs once the app's approval of the tool call is given. One that
+  removes (every delete, `maxx_site_revoke`, `maxx_experiment_archive`,
+  `rotator_set_rules` when the set leaves out a rule, and `offer_pools_apply`
+  when the policy leaves out a pool or an offer rule) answers a change id and
+  removes nothing, whatever the key may write: the person applies it with
+  `p202 change apply <id>`, and `change_apply` refuses it. Its description
+  tells the model to preview with `dry_run: true` first.
 - With `--staged`, `change_apply` and `change_discard` are not offered: the
   person applies a proposal (`p202 change apply <id>`), not the assistant.
   Neither is `destination_test`, a test fire that cannot be proposed.
@@ -1749,7 +1760,7 @@ host can let reads run and ask before writes:
 - `p202_get` -- Get a single resource by ID
 - `p202_create` -- Create a resource with fields
 - `p202_update` -- Update a resource
-- `p202_delete` -- Delete a resource: mark it destructive so the host asks every time; it runs with --force once approved, after a --dry-run preview
+- `p202_delete` -- Delete a resource: run it with --staged after a --dry-run preview, and give the person the change id to apply
 - `p202_report` -- Generate reports
 - `p202_forecast` -- Forecast a metric or all core metrics (read-only)
 - `p202_system` -- System diagnostics
@@ -1763,7 +1774,7 @@ You have access to the Prosper202 CLI (p202) for managing a self-hosted campaign
 
 Rules:
 - Always append --json to get structured output
-- Preview any delete you are not certain about with --dry-run (read-only), then perform it with --force appended (interactive prompts hang otherwise)
+- Preview any delete you are not certain about with --dry-run (read-only), then propose it with --staged and give the person the change id; run it with --force only where they told you to delete without asking (interactive prompts hang otherwise)
 - When a create may be retried, pass --idempotency-key with a stable value so a retry replays instead of duplicating
 - If your key carries the stage scope (or policy requires approval), run writes with the global --staged flag: the server records a change id instead of executing, and a person applies it with `p202 change apply <id>`; report the change id instead of claiming the write happened
 - A 403 naming a required scope means the API key is attenuated; switch keys or mint one with `p202 user apikey create <user_id> --scope ...` -- do not vary the command

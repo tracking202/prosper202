@@ -6,6 +6,7 @@ namespace Api\V3\Controllers;
 
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
+use Api\V3\Exception\GuardRefusedException;
 use Api\V3\Exception\LostIdempotencyRaceException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
@@ -413,26 +414,55 @@ class LtvController
     }
 
     /** Replace the complete graph only if the caller edited the current revision. */
-    public function saveOfferPools(array $payload): array
+    private static function refuseOfferPoolBody(array $payload): void
     {
-        PayloadKeys::refuseUnknown($payload, ['revision', 'policy'], 'offer pools');
         PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'policy', ['pools', 'offers'], 'offer pool policy'));
         if (!is_int($payload['revision'] ?? null) || $payload['revision'] < 0) {
             throw new ValidationException('Missing or invalid revision', ['revision' => 'Read the current version first']);
         }
+    }
 
-        return $this->wrap(function () use ($payload): array {
+    /** @param (callable(list<string>): void)|null $mayLeaveOut told the stored pools and offer rules this save removes, before it writes */
+    public function saveOfferPools(array $payload, ?callable $mayLeaveOut = null): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['revision', 'policy'], 'offer pools');
+        self::refuseOfferPoolBody($payload);
+
+        return $this->wrap(function () use ($payload, $mayLeaveOut): array {
             $repo = new MysqlOfferPoolRepository($this->conn);
             if (!isset($payload['policy'])) {
                 throw new ValidationException('Missing policy', ['policy' => 'Supply pools and offers']);
             }
             try {
-                $published = $repo->save($this->userId, $payload['revision'], $payload['policy']);
+                $published = $repo->save($this->userId, $payload['revision'], $payload['policy'], $mayLeaveOut);
             } catch (\InvalidArgumentException $e) {
                 throw new ValidationException('Invalid offer pool policy', ['policy' => $e->getMessage()]);
             }
 
             return ['data' => $published];
+        });
+    }
+
+    /**
+     * What a proposed save carries for the person approving it: the stored
+     * pools and offer rules it removes. Refused as the save would be.
+     *
+     * @return array{removes: list<string>}
+     */
+    public function previewSaveOfferPools(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['revision', 'policy'], 'offer pools');
+        self::refuseOfferPoolBody($payload);
+
+        return $this->wrap(function () use ($payload): array {
+            $repo = new MysqlOfferPoolRepository($this->conn);
+            $policy = $this->checkedPolicy($repo, $payload);
+            $current = $repo->current($this->userId);
+            if (($current['revision'] ?? 0) !== $payload['revision']) {
+                throw new ConflictException(MysqlOfferPoolRepository::CHANGED);
+            }
+
+            return ['removes' => $current === null ? [] : OfferPoolPolicy::leftOut($current['policy'], $policy)];
         });
     }
 
@@ -2293,7 +2323,7 @@ class LtvController
     {
         try {
             return $fn();
-        } catch (ValidationException | NotFoundException | ConflictException | DatabaseException $e) {
+        } catch (ValidationException | NotFoundException | ConflictException | DatabaseException | GuardRefusedException $e) {
             throw $e;
         } catch (LtvInputException $e) {
             throw new ValidationException($e->getMessage(), $e->fieldErrors(), $e);

@@ -179,7 +179,8 @@ var mcpInstallCmd = &cobra.Command{
 		"install). It checks the profile's install answers and accepts the key first.\n\n" +
 		"  --access staged      writes become proposals you apply with `p202 change apply` (the default)\n" +
 		"  --access read-only   the app can only read\n" +
-		"  --access full        writes and deletes run once the app's approval prompt is answered\n\n" +
+		"  --access full        writes run once the app's approval prompt is answered; a delete is\n" +
+		"                       still a proposal you apply\n\n" +
 		"Claude Code and Codex are set up with their own `mcp add` command, which must be\n" +
 		"on PATH. Claude Desktop and Cursor keep their servers in a JSON file: the file is\n" +
 		"copied beside itself before it changes, and only the named server's entry changes.\n" +
@@ -1335,7 +1336,7 @@ func mcpInstallReport(cmd *cobra.Command, client mcpClient, result map[string]in
 		fmt.Fprintf(w, "  Copy of the file as it was: %s\n", backup)
 	}
 	if access == "full" {
-		fmt.Fprintf(w, "  With full access, a write or delete runs as soon as %s's approval prompt is answered.\n  Do not set it to always allow the delete tools.\n", client.name)
+		fmt.Fprintf(w, "  With full access, a write runs as soon as %s's approval prompt is answered.\n  A delete still waits for you: apply it with `p202 change apply <id>`.\n", client.name)
 	}
 	if !dryRun {
 		if next, ok := result["next"].(string); ok {

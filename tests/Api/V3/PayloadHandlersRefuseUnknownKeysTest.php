@@ -85,6 +85,14 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
             . 'route\'s handler, which refuses its unknown keys.',
             '$payload = \\Api\\V3\\Support\\CategoryAliases::body($path, $payload);',
         ],
+        '$agentRemovals->refuseWrite' => [
+            'Reads only whether the body asks a sync to prune, before the route\'s handler, which refuses its unknown keys.',
+            '$agentRemovals->refuseWrite(',
+        ],
+        '\\Api\\V3\\Controllers\\StagedChangesController::canRecord' => [
+            'Reads only whether the body carries a secret, before the route\'s handler, which refuses its unknown keys.',
+            '\\Api\\V3\\Controllers\\StagedChangesController::canRecord($path, $payload)',
+        ],
     ];
 
     /** The base's own handlers and the subclass overrides held to "calls the parent". */
@@ -230,8 +238,8 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
                     $depth--;
                 } elseif ($depth === 1 && is_array($tokens[$k]) && $tokens[$k][0] === T_VARIABLE && $tokens[$k][1] === '$payload') {
                     $callee = self::prev($tokens, $i);
-                    $qualified = $tokens[$i][0] === T_DOUBLE_COLON && $callee !== null && is_array($tokens[$callee])
-                        ? $tokens[$callee][1] . '::' . $tokens[$n][1]
+                    $qualified = $callee !== null && is_array($tokens[$callee])
+                        ? $tokens[$callee][1] . $tokens[$i][1] . $tokens[$n][1]
                         : null;
                     if ($qualified !== null && isset(self::NOT_HANDLERS[$qualified])) {
                         $notHandlers[$qualified] = true;

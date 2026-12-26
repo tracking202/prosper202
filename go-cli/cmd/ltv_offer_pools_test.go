@@ -27,7 +27,14 @@ func TestOfferPoolWorkflow(t *testing.T) {
 		if _, _, err := executeCommand(tt.args...); err != nil {
 			t.Fatalf("%v: %v", tt.args, err)
 		}
-		r := srv.only(t)
+		reqs := srv.seen()
+		if len(reqs) == 2 && tt.args[0] == "mcp" && tt.method == "PUT" && reqs[0].Method == "GET" {
+			reqs = reqs[1:] // the tool reads what the policy would leave out first
+		}
+		if len(reqs) != 1 {
+			t.Fatalf("%v sent %+v, want one request", tt.args, reqs)
+		}
+		r := reqs[0]
 		if r.Method != tt.method || r.Path != tt.path || r.RawQuery != tt.query {
 			t.Fatalf("%v sent %+v", tt.args, r)
 		}

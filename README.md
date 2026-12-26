@@ -541,15 +541,16 @@ Your AI app works on your own install. The clicks, conversions and customer reco
 
 - **Proposals, not changes:** with `p202 mcp install` (its default), `--staged`, or "propose changes" on the hosted connector, every write becomes a proposal with a change id. Nothing changes until a person applies it with `p202 change apply`, which re-runs the write under that person's own key; a propose-only key cannot make the writes it proposes.
 - **Keys limited to the job:** an API key can be held to reading, proposing or writing, per area, and cannot make a broader key. A hosted connection never gets users, system settings or sync, and reads customer records only when you tick "Also read my customers' records" ([scopes](documentation/api/00-api-integrations.md#api-key-scopes)).
+- **Deletes wait for you:** an AI app's delete, merge or undo is recorded as a proposal and runs only when you apply it, even with full access. Your own scripts delete as before. An agent that runs commands in a shell with your key counts as a script, so give it a `read,stage` key ([staged writes](documentation/api/00-api-integrations.md#staged-writes)).
 - **Spend limits for AI agents:** Account › AI agent limits can hold an AI connection's writes to daily, monthly and per-campaign caps, step limits on budgets and bids, approval rules and a kill switch, with a log of every decision ([AI agent limits](documentation/api/32-agent-guard.md)).
 - **What leaves your server:** `p202 mcp` on your computer talks to your install directly and records nothing; the install itself checks its licence key with my.tracking202.com. Through the hosted connector, answers pass via Tracking202's server to your AI app; it records which tools were called and whether they worked, not what they returned (details below).
 
-**On your computer**, `p202 mcp` serves the Go CLI's commands as MCP tools over stdin/stdout. Tools carry read/write hints, but approval prompts depend on the app's settings. Without `--read-only` or `--staged`, a write can run as soon as the app calls its tool; do not enable automatic approval for destructive tools:
+**On your computer**, `p202 mcp` serves the Go CLI's commands as MCP tools over stdin/stdout. Tools carry read/write hints, but approval prompts depend on the app's settings. Without `--read-only` or `--staged`, a write can run as soon as the app calls its tool. A delete never does: it waits as a proposal until you run `p202 change apply`, even with full access:
 
 ```bash
 claude mcp add prosper202 -- p202 mcp --read-only    # reads only (start here)
 claude mcp add prosper202 -- p202 --staged mcp       # writes become proposals for a person to apply
-claude mcp add prosper202 -- p202 mcp                # reads and writes
+claude mcp add prosper202 -- p202 mcp                # reads and writes; deletes wait for you
 ```
 
 Claude Desktop and Cursor take the same command in their MCP settings. `p202 mcp install` writes it into the app for you, with writes as proposals unless you say otherwise:
@@ -559,9 +560,9 @@ p202 mcp install --client claude-desktop                  # writes become propos
 p202 mcp install --client claude-code --access read-only  # reads only
 ```
 
-It also takes `--client cursor` and `--client codex`, and `--access full` for reads and writes.
+It also takes `--client cursor` and `--client codex`, and `--access full` for reads and writes (deletes still wait for you).
 
-**Hosted AI apps** (claude.ai and others) add `https://mcp.tracking202.com/mcp` as a connector, then sign in and approve the connection on your own install (1.9.78 or later, served over HTTPS), choosing read only, propose changes, or read and change. The connection is an API key under My Account › Personal Settings › API keys; remove it there to disconnect. From 1.9.80 your install approves the connection with an active free ClickServer licence (your my.tracking202.com key, confirmed by Tracking202; no paid subscription), as `p202` and `p202 mcp` need; the hosted connector needs the same active free licence, and no paid subscription.
+**Hosted AI apps** (claude.ai and others) add `https://mcp.tracking202.com/mcp` as a connector, then sign in and approve the connection on your own install (1.9.78 or later, served over HTTPS), choosing read only, propose changes, or read and change. Whichever you choose, what the app wants to delete waits for you to apply it (1.9.81 or later). The connection is an API key under My Account › Personal Settings › API keys; remove it there to disconnect. From 1.9.80 your install approves the connection with an active free ClickServer licence (your my.tracking202.com key, confirmed by Tracking202; no paid subscription), as `p202` and `p202 mcp` need; the hosted connector needs the same active free licence, and no paid subscription.
 
 Overview: [Prosper202 for AI assistants](https://prosper.tracking202.com/ai/); command reference: [p202 mcp](https://prosper.tracking202.com/documentation/cli/mcp); tools, limits and what the hosted connector records: [MCP Server](documentation/cli/10-go-cli.md#mcp-server-ai-assistants).
 

@@ -148,6 +148,12 @@ directly (`features.staged_writes`):
   holds the write scope. That is the strongest form of "the model proposes;
   approval routes through business processes": a privilege boundary, not a
   prompt rule.
+- **Removals wait whatever the key.** Through `p202 mcp`, the hosted connector
+  or a key an AI app's connection made, a delete, merge or undo is only ever a
+  proposal, and the agent cannot apply it. If you build your own agent on the
+  API with an ordinary key, send `X-P202-Agent: <name>` with its writes to get
+  the same rule; leaving it off is what a script does, so the key's scope
+  stays the real boundary.
 - **Previews.** `p202 sync --dry-run`, `p202 import --dry-run`, and
   `--dry-run` on every delete return what would change without changing it;
   staged deletes embed their preview so the approver sees the record and

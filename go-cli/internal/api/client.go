@@ -268,6 +268,14 @@ func askedForAPaidLicence(message string) bool {
 
 var paidLicenceRefusal = regexp.MustCompile(`\bPro licence\b`)
 
+// RefusedAsUnstageable reports whether the server refused a proposal because
+// it records none for that write.
+func RefusedAsUnstageable(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && (apiErr.Status == 400 || apiErr.Status == 422) &&
+		strings.Contains(strings.ToLower(apiErr.Message), "staged is not supported")
+}
+
 // HintFor returns an actionable recovery hint for an error, or "" when there is
 // nothing useful to add. It augments — never replaces — the error message.
 // An explicit hint attached to the error wins; otherwise the HTTP status or
@@ -305,6 +313,16 @@ func HintFor(err error) string {
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
 		switch {
+		case apiErr.Code == "person_approval_required":
+			// An AI agent's delete, merge or undo: the key is fine.
+			details, _ := apiErr.Raw["details"].(map[string]interface{})
+			if stageable, _ := details["stageable"].(bool); !stageable {
+				return "Nothing was removed, and the key is fine. Ask the user to do this one themselves, on the install's pages or with p202 in their own terminal."
+			}
+			if id, _ := details["change_id"].(string); id != "" {
+				return "It is still staged. Ask the user to run `p202 change apply " + id + "` themselves (or `p202 change discard " + id + "`)."
+			}
+			return "Nothing was removed, and the key is fine. Run it again with --staged to propose it; the user then applies it with `p202 change apply <change_id>`."
 		case apiErr.Status == 403 && strings.Contains(strings.ToLower(apiErr.Message), "scope"):
 			return "This key's scope does not cover the operation. Use a key with the needed scope, or mint one: `p202 user apikey create <user_id> --scope write` (scopes: *, read, write, <area>:read, <area>:write)."
 		case apiErr.Status == 403 && strings.Contains(apiErr.Message, "' permission"):
@@ -366,7 +384,7 @@ func HintFor(err error) string {
 				"or delete it (`p202 tracker delete <id>`, which stops its link); then delete the page again. `p202 tracker list --landing-page-id <id>` lists the page's trackers."
 		case apiErr.Status == 409:
 			return "A matching record already exists. Run the matching `... list` to find it, then `... update` it instead of creating."
-		case (apiErr.Status == 400 || apiErr.Status == 422) && strings.Contains(strings.ToLower(apiErr.Message), "staged is not supported"):
+		case RefusedAsUnstageable(apiErr):
 			return "This endpoint cannot be staged; drop --staged to run the command directly (capabilities lists features.staged_writes)."
 		// The server refuses a field it does not write, and a read-only one
 		// (an id, a public id, version) that differs from the record's,
@@ -926,14 +944,22 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 		// A dry-run preview is a read; staging it would be rejected by the
 		// server's mutual-exclusion check, so an explicit --dry-run wins
 		// over the global --staged mode.
-		if err := c.requireFeature("staged_writes", "--staged",
-			"Upgrade the server to 1.9.75 or later, or drop --staged to perform the write directly."); err != nil {
+		remedy := "Upgrade the server to 1.9.75 or later, or drop --staged to perform the write directly."
+		if agentMode {
+			remedy = "The server has to be upgraded before an AI agent can propose this; the user can do it themselves."
+		}
+		if err := c.requireFeature("staged_writes", "--staged", remedy); err != nil {
 			return nil, err
 		}
 		if params == nil {
 			params = map[string]string{}
 		}
 		params["staged"] = "1"
+	}
+	if changes {
+		if err := refuseAgentRemoval(method, path, params, body); err != nil {
+			return nil, err
+		}
 	}
 
 	if len(params) > 0 {
@@ -980,6 +1006,9 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 		req.Header.Set(name, value)
 	}
 
+	if agentMode && writeMethod {
+		req.Header.Set(AgentHeader, "mcp")
+	}
 	if !changes && c.readIdentity != "" {
 		req.Header.Set("X-P202-Task-Target", c.readIdentity)
 	}

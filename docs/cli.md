@@ -1176,8 +1176,8 @@ first 1,000; the summary counts every skipped line by reason).
 conversions and recomputes each click, so it reads as before the upload.
 `delete-subids`, `reset-subids`, `upload-revenue` and `undo-upload` ask before writing
 (`--force` skips). All need the `access_to_update_section` role permission
-(`delete-subids` also `delete_individual_subids`), refuse `--staged`, and are
-safe to run again.
+(`delete-subids` also `delete_individual_subids`) and are safe to run again. Of
+them only `undo-upload` takes `--staged`; the others refuse it.
 
 ### Record and read ad platform spend
 

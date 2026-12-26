@@ -874,9 +874,10 @@ func TestLtvFieldsWebhooksIntegrations(t *testing.T) {
 // ── --staged ────────────────────────────────────────────────────────
 
 // ltvReads are the ltv commands that only read. Every other runnable ltv
-// command writes, and must refuse --staged before it sends anything: the
-// server stages no /ltv write, and --staged promises the write is withheld.
-// A new ltv command lands in one list or fails the test below.
+// command writes, and but for ltvStaged must refuse --staged before it sends
+// anything: the server stages no other /ltv write, and --staged promises the
+// write is withheld. A new ltv command lands in one list or fails the test
+// below.
 var ltvReads = map[string]bool{
 	"p202 ltv offer-pools compare": true,
 	"p202 ltv offer-pools show":    true, "p202 ltv offer-pools preview": true, "p202 ltv next-offer get": true,
@@ -889,6 +890,32 @@ var ltvReads = map[string]bool{
 	"p202 ltv curves":              true,
 }
 
+// ltvStaged are the ltv writes the server records as proposals, with what
+// each sends.
+var ltvStaged = map[string]string{
+	"p202 ltv customer merge": "/ltv/customers/42/merge",
+	"p202 ltv company merge":  "/ltv/companies/42/merge",
+
+	"p202 ltv offer-pools apply": "/ltv/offer-pools",
+}
+
+func TestAStagedLtvWriteAsksNothingAndSendsAProposal(t *testing.T) {
+	for command, path := range ltvStaged {
+		srv := newLtvServer(t, nil)
+		method, args := "POST", append(strings.Fields(command)[1:], "42", "--from", "57", "--staged")
+		if strings.HasSuffix(command, "apply") {
+			method, args = "PUT", append(strings.Fields(command)[1:], "--revision", "3", "--policy", `{"pools":[],"offers":[]}`, "--staged")
+		}
+		if _, _, err := executeCommand(args...); err != nil {
+			t.Fatalf("%s --staged: %v", command, err)
+		}
+		reqs := srv.seen()
+		if len(reqs) != 1 || reqs[0].Method != method || reqs[0].Path != path || reqs[0].RawQuery != "staged=1" {
+			t.Errorf("%s --staged sent %+v, want one %s %s?staged=1", command, reqs, method, path)
+		}
+	}
+}
+
 func TestEveryLtvWriteRefusesStagedBeforeSendingAnything(t *testing.T) {
 	var writes []*cobra.Command
 	var walk func(c *cobra.Command)
@@ -896,7 +923,7 @@ func TestEveryLtvWriteRefusesStagedBeforeSendingAnything(t *testing.T) {
 		for _, sub := range c.Commands() {
 			walk(sub)
 		}
-		if c.Runnable() && !ltvReads[c.CommandPath()] {
+		if c.Runnable() && !ltvReads[c.CommandPath()] && ltvStaged[c.CommandPath()] == "" {
 			writes = append(writes, c)
 		}
 	}

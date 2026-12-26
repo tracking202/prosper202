@@ -55,6 +55,12 @@ connection's key cannot use, are not.
   refused with `guard_ask`; sent again with `staged=1` it waits in Staged
   changes for a person to apply. One they refuse is `guard_denied`, staged or
   not.
+- **A delete waits for a person before the limits are asked**, in either mode
+  and with the limits off: an AI connection's delete, merge or undo is refused
+  with `person_approval_required` unless it is sent with `staged=1`, and it
+  cannot apply one ([staged writes](00-api-integrations.md#staged-writes)). A
+  removal refused that way is not in the log. The kill switch still refuses
+  the proposal too.
 - A staged change a held key applies is checked again as a direct write; one a
   person applies is that person's approval.
 - A decision that rests on something the account cannot read (spend or

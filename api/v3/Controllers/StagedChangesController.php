@@ -12,6 +12,7 @@ use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\AgentRemovals;
 use Api\V3\Support\ServerStateStore;
 
 /**
@@ -124,6 +125,7 @@ final class StagedChangesController
     public function __construct(
         private readonly ServerStateStore $store,
         private readonly Auth $auth,
+        private readonly AgentRemovals $agentRemovals,
     ) {
     }
 
@@ -146,6 +148,12 @@ final class StagedChangesController
             ));
         }
         return self::DEFAULT_TTL_SECONDS;
+    }
+
+    /** Whether a write to a stageable route can be recorded: neither its body nor its path carries a secret. */
+    public static function canRecord(string $path, array $body): bool
+    {
+        return self::secretKeysIn($body) === [] && self::secretPathReason($path) === null;
     }
 
     /**
@@ -343,6 +351,7 @@ final class StagedChangesController
         // first: a key that may not apply changes nothing and learns no
         // status from the refusal.
         $this->requireChangeWrite($change);
+        $this->agentRemovals->refuseApply($change);
         $this->requireTaskOwner($ownerId);
 
         if (self::isStaleApplying($change)) {

@@ -27,8 +27,10 @@ fields, companies), or sends it on (webhooks).
 - **Flags** (`is_required`) are a JSON `true`/`false`, or `1`/`0` and the
   strings `"true"`/`"false"`/`"1"`/`"0"`; anything else (`"no"`) is a `422`.
   They used to make every non-empty string true.
-- **Not stageable.** `?staged=1` on an LTV write is a `422` ("This write
-  cannot be staged"); `p202 ltv …` refuses `--staged` before it sends
+- **Only a merge and the offer pools are stageable.** `?staged=1` records a
+  customer or company merge, or `PUT /ltv/offer-pools`, as a proposal; on any
+  other LTV write it is a `422` ("This write
+  cannot be staged"), and `p202 ltv …` refuses `--staged` before it sends
   anything.
 - **No `Idempotency-Key`.** LTV writes do not honor the header. Their own
   keys make a retry safe: `idempotency_key` on revenue, `transaction_id` or
@@ -1049,7 +1051,7 @@ own settings, a JSON object stored as sent (a list is a `422`).
 | `422` `events.0` on a webhook | An event this install never sends | One of the five names, or `*` |
 | `422` `status` on `PUT /ltv/webhooks/{id}` | Anything but `"active"` | Send `{"status": "active"}` to revive it; `DELETE` removes one |
 | `422` `is_required` | A flag that is not one | `true` or `false` |
-| `422` `staged` | An LTV write sent with `?staged=1` | Send it without |
+| `422` `staged` | An LTV write other than a merge sent with `?staged=1` | Send it without |
 | `422` `amount`: "Must not be negative for purchase" | A negative `purchase` or `one_time` | Send it as `refund`/`chargeback` (positive amount) or `adjustment` |
 | `422` `custom_fields.<key>` | A custom field with no definition, a value of the wrong type, or a required one left out | `p202 ltv fields list`; define it first with `POST /ltv/fields` |
 | `422` `customer_ref` / `customer_ref_type` | Not a string, a malformed email digest, or a type off the list | Your id as a string; a type from the list |
