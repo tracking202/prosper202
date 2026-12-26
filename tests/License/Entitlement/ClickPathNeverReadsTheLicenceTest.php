@@ -41,6 +41,7 @@ final class ClickPathNeverReadsTheLicenceTest extends TestCase
         '202-cronjobs/index.php' => 'the renewal',
         'api-key-required.php' => 'the web gate\'s page',
         'api/v3/Controllers/CapabilitiesController.php' => 'the Go CLI\'s gate',
+        'api/v3/Controllers/DiagnosticsController.php' => 'the support file says whether the licence is good',
         'api/v3/Controllers/LicenceController.php' => 'GET and POST /system/licence',
         'api/v3/Controllers/MeController.php' => 'what GET /me says of the licence',
         'api/v3/Support/AiConnect.php' => 'the AI connection\'s gate',
