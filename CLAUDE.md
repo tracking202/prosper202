@@ -622,20 +622,22 @@ sync.
 
 Commands are found through `p202 commands --brief` (one line each, held to a
 token budget by `TestCommandsBriefIsTheCatalogAnAgentReads`) or
-`p202 search`, which matches words. A command that does what a UI page does
-gets an entry in `searchTasks` (`cmd/search_tasks.go`) with its command
-line, pages and the words people use
-(`TestEveryUIMenuLabelHasASearchTask`, `TestSearchFindsTheEvalAsksCommand`,
-`searchKnownMisses`). Write phrases from the task, never from an eval ask.
-Search returns candidates with `coverage`, `good_match` and each one's
-`effect` (read, write, destructive), which orders them: reads first for a
-read request, an unnamed destructive command last, a request of several
-tasks under `steps` (`cmd/search_effect.go`). A new command goes into
-`commandEffectTable` (`TestEveryCommandHasAnEffect`). Search fails only
-when nothing matches or the query names a page no command does. There is no
-fuzzy matching, and unknown words are reported (`unknown_terms`), which says
-the commands lack the word, not the capability. Measurements are in
-`cmd/search_rank.go`'s header.
+`p202 search`, which ranks with a table learned from example requests
+(`cmd/search.idx`, built from `cmd/searchdata/`). A new command needs requests
+there and a rebuild (`TestEveryCommandHasSearchExamples`,
+`TestSearchIndexIsCurrent`; steps in `documentation/cli/10-go-cli.md`, "Teaching
+search a new command"). A command that does what a UI page does also gets an
+entry in `searchTasks` (`cmd/search_tasks.go`) with its command line and pages
+(`TestEveryUIMenuLabelHasASearchTask`). Write requests from the task, never from
+an eval ask or a test. A rebuild moves near ties, so a search test holds a floor
+or a clear winner, never which of two close commands leads.
+A command that takes something away is named so `takesAway()` knows it
+(`TestEveryCommandThatTakesAwayIsKnownAsOne`). Add the command to
+`commandEffectTable` (`TestEveryCommandHasAnEffect`). Search orders results by
+effect for read requests and reports separate tasks under `steps`. It returns candidates with
+`coverage` and `good_match`; it fails only when nothing matches or the query
+names a page no command does. Unknown words are reported (`unknown_terms`),
+which says the table lacks the word, not the capability.
 
 ## Development environment notes (sandboxed/CI sessions)
 
@@ -838,6 +840,12 @@ Checks that quietly fail to check:
   `GOENV`, `GOPATH`, `GOMODCACHE`, `GOCACHE`); validate flags before
   building a client. Run a new scratch-DB integration test alone against a
   database created for the run.
+- **The clock is ambient state too.** A fixture pinned to a clock time
+  (`'-3 days 20:00'`) measured from `time()` spans a different length at
+  every hour: the test-plan fixture sat at the ten-year refusal and failed
+  only after about 21:00 UTC, so a green CI run proved nothing. Run a
+  time-relative suite at several hours (`faketime -f "@2026-12-21 22:00:00"`)
+  and keep its fixture far from any threshold, asserting the margin.
 
 </verify_assumptions>
 

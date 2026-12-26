@@ -67,6 +67,7 @@ try {
     } else {
         $breakdown = $ltv->breakdown($query, $by, 25, 0);
     }
+    $spendLedger = $ltv->spendLedger(date_default_timezone_get());
     $customers = $ltv->customers($query, 'total_revenue', 'DESC', $limit, $offset, $search, $segment !== '' ? $segment : null);
     // The account's calendar months: AUTH::set_timezone() put the account's zone
     // in force for this request, as grab_timeframe() reads it.
@@ -141,6 +142,7 @@ $totalCustomers = (int) ($summary['customers'] ?? 0);
 <?php echo p202_ltv_card_close(); ?>
 
 <!-- LTV by acquisition dimension / product / company -->
+<?php echo p202_spend_ledger_note($spendLedger); ?>
 <?php echo p202_ltv_card_open('LTV by', '', '<a href="' . $esc(p202_report_view_url(get_absolute_url() . 'tracking202/analyze/ltv_download.php', $reportView)) . '" target="_blank">'
     . '<i class="bi bi-download"></i> Export customers</a>'); ?>
     <div class="p202-toolbar p202-panel__filter" style="padding-top: 4px;">

@@ -190,6 +190,7 @@ class LtvController
                 $this->ltv->breakdown($this->query($params), $by, PageRows::fetchLimit($limit), $offset),
                 $limit
             );
+            $spendLedger = $this->ltv->spendLedger($this->accountTimezone());
 
             return [
                 'data' => $rows,
@@ -197,7 +198,7 @@ class LtvController
                 'truncated' => $truncated,
                 'limit' => $limit,
                 'offset' => $offset,
-            ];
+            ] + ($spendLedger === null ? [] : ['spend_ledger' => $spendLedger]);
         });
     }
 

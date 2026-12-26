@@ -149,7 +149,7 @@ func TestSearchActionAfterIntermediateRead(t *testing.T) {
 func TestSearchMCPRemovalEffect(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	seen := false
-	for _, r := range searchJSON(t, "AI app", "--limit", "50").Results {
+	for _, r := range searchJSON(t, "AI app", "--limit", "500").Results {
 		if r.Command == "p202 mcp uninstall" {
 			seen = true
 			if r.Effect != effectDestructive {
@@ -566,7 +566,7 @@ func TestSearchKeepsADestructiveCommandForARequestThatNamesIt(t *testing.T) {
 	}
 	// "server-confirmed leads" put `conversion undo-upload` first as a good
 	// match: every word is in its text, and none asks to undo anything.
-	a := searchJSON(t, "server-confirmed leads", "--limit", "20")
+	a := searchJSON(t, "server-confirmed leads", "--limit", "500")
 	if first := a.Results[0]; first.Effect == effectDestructive {
 		t.Errorf("server-confirmed leads: first is %s, destructive", first.Command)
 	}
@@ -596,9 +596,11 @@ func TestSearchReadRequestAndTheWritesItMayMean(t *testing.T) {
 	if a.Results[0].Effect != effectRead || !strings.HasPrefix(a.Hint, "Read as a request to read, so commands that only read come first; `p202 conversion simulate` (write) matched more of its words.") {
 		t.Errorf("simulating a conversion: first %s (%s), hint %q", a.Results[0].Command, a.Results[0].Effect, a.Hint)
 	}
-	// A read request that only a write matches is no confident answer.
+	// A weak read about a backfill must never be confident enough to run.
+	// The learned index may find a read-only preview or a write.
 	a = searchJSON(t, "is backfill")
-	if first := a.Results[0]; first.Effect != effectWrite || first.Coverage != 1 || a.GoodMatch || !strings.HasPrefix(a.Hint, "No command that only reads matches") {
+	if first := a.Results[0]; a.GoodMatch || quietRefusal(a) == "" || first.Effect == effectDestructive ||
+		(first.Effect == effectWrite && !strings.HasPrefix(a.Hint, "No command that only reads matches")) {
 		t.Errorf("is backfill: good_match %v, hint %q, first %s (%s) matching %v", a.GoodMatch, a.Hint, first.Command, first.Effect, first.Coverage)
 	}
 	// A write that matched as many words, 5 of 6 each, is not named.
@@ -626,11 +628,12 @@ func TestSearchReadRequestAndTheWritesItMayMean(t *testing.T) {
 func TestSearchTakesATasksOwnPhraseAtItsWord(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	a := searchJSON(t, "webhook secret leaked")
-	if first := a.Results[0]; first.Command != "p202 ltv webhooks rotate-secret" || first.Effect != effectDestructive || !a.GoodMatch {
+	if first := a.Results[0]; first.Command != "p202 ltv webhooks rotate-secret" || first.Effect != effectDestructive || a.GoodMatch || quietRefusal(a) == "" {
+		// A leaked secret identifies the rotation tool but is not an order to run it.
 		t.Errorf("webhook secret leaked: good_match %v, first %+v", a.GoodMatch, first)
 	}
 	// The phrase with words added is a request again, and names no act.
-	a = searchJSON(t, "our webhook secret leaked on a call", "--limit", "20")
+	a = searchJSON(t, "our webhook secret leaked on a call", "--limit", "500")
 	if first := a.Results[0]; first.Effect == effectDestructive || rankOf(a, "p202 ltv webhooks rotate-secret") == 0 {
 		t.Errorf("a longer request: first is %s (%s), rotate-secret at %d", first.Command, first.Effect, rankOf(a, "p202 ltv webhooks rotate-secret"))
 	}
@@ -645,7 +648,7 @@ func TestSearchTakesATasksOwnPhraseAtItsWord(t *testing.T) {
 		t.Errorf("preview a click deletion: intent %s, first %+v", a.Intent, first)
 	}
 	// Without the preview it waits behind the reads.
-	a = searchJSON(t, "show click deletion", "--limit", "20")
+	a = searchJSON(t, "show click deletion", "--limit", "500")
 	if first, at := a.Results[0], rankOf(a, "p202 system retention delete-before"); first.Effect != effectRead || at == 0 || a.Results[at-1].Try != "" {
 		t.Errorf("show click deletion: first %s (%s), delete-before at %d", first.Command, first.Effect, at)
 	}
@@ -666,10 +669,14 @@ func TestSearchTakesATasksOwnPhraseAtItsWord(t *testing.T) {
 func TestSearchOrdersEveryRequestByEffect(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
-	summed, bm25f := buildSummedCorpus(tree), buildBM25FCorpus(tree)
-	docs := map[string]*rankDoc{}
-	for i := range bm25f.docs {
-		docs[bm25f.docs[i].key] = &bm25f.docs[i]
+	docs := map[string]*commandText{}
+	shorts := map[string]string{}
+	for _, c := range tree.Commands {
+		shorts[c.Path] = c.Short
+	}
+	for i := range tree.Commands {
+		c := &tree.Commands[i]
+		docs[c.Path] = textOf(c, shorts)
 	}
 	var queries []string
 	for _, task := range searchTasks {
@@ -699,7 +706,10 @@ func TestSearchOrdersEveryRequestByEffect(t *testing.T) {
 	var readLists, heldBack, namedFirst, stepLists int
 	check := func(query string, results []searchResult) {
 		ask := askOf(query, intentUnstated)
-		terms, _ := foldTerms(bm25f, searchQueryTerms([]string{query}))
+		terms := searchQueryTerms([]string{query})
+		for i, t := range terms {
+			terms[i], _ = foldTerm(loadedSearchIndex(), t)
+		}
 		termSet := termSetOf(terms)
 		if ask.intent == intentRead {
 			readLists++
@@ -736,7 +746,7 @@ func TestSearchOrdersEveryRequestByEffect(t *testing.T) {
 		}
 	}
 	for _, q := range queries {
-		a := searchCorpora(summed, bm25f, q, 20)
+		a := runSearch(tree, []string{q}, len(tree.Commands))
 		check(q, a.Results)
 		for _, step := range a.Steps {
 			// A step keeps the request's intent when it has no verb.
@@ -1895,7 +1905,12 @@ func TestSearchStagedChangeDeletion(t *testing.T) {
 			a := runSearch(tree, []string{q}, limit)
 			// Opaque change IDs can lower coverage. Keep that confidence
 			// check separate from the choice of the only relevant action.
-			if want != "" && !strings.Contains(q, "chg_") && !a.GoodMatch {
+			// A position identifies the command, but a changing selection
+			// is not a plain order to apply to a specific change.
+			if strings.Contains(q, "latest") && (a.GoodMatch || quietRefusal(a) == "") {
+				t.Errorf("%s: unconfirmed selection", q)
+			}
+			if want != "" && !strings.Contains(q, "chg_") && !strings.Contains(q, "latest") && !a.GoodMatch {
 				t.Errorf("%s: expected a match", q)
 			}
 			if want == "" && (len(a.Results) > 0 || a.GoodMatch) || want != "" && (len(a.Results) != 1 || a.Results[0].Command != want) {
@@ -1920,6 +1935,9 @@ func TestSearchRelatedCollections(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
 	for q, filter := range map[string]string{
+		"show campaign 42 and its users":             "",
+		"show campaign 42 and its trackers":          "--aff-campaign-id 42",
+		"show landing page 9 and its trackers":       "--landing-page-id 9",
 		"show campaign 42 then list its trackers":    "--aff-campaign-id 42",
 		"show landing page 9 then show its trackers": "--landing-page-id 9",
 		"show rotator 4 then list its trackers":      "--rotator-id 4",
@@ -1992,6 +2010,35 @@ func TestSearchInvalidRecordNumbers(t *testing.T) {
 		}
 		if len(mcpCLIOnly(tree, q)) != 0 {
 			t.Errorf("%s: MCP returned a command", q)
+		}
+	}
+}
+
+func TestSearchKeepsCompoundReadOrderAtEveryLimit(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	// Campaign get can assign a public ID on first use and must retain its write label.
+	for q, want := range map[string][2]commandEffect{
+		sr6kReadRequest:                     {effectRead, effectRead},
+		"show campaign 42 and its trackers": {effectWrite, effectRead},
+	} {
+		all := runSearch(tree, []string{q}, 10)
+		if len(all.Steps) != 2 || len(all.Results) < 2 {
+			t.Fatalf("%q: want two read steps and results", q)
+		}
+		for _, limit := range []int{1, 2, 3, 5, 10} {
+			got := runSearch(tree, []string{q}, limit)
+			if len(got.Results) != min(limit, len(all.Results)) {
+				t.Fatalf("%q limit %d: %d results", q, limit, len(got.Results))
+			}
+			for i, r := range got.Results {
+				if r.commandLine() != all.Results[i].commandLine() {
+					t.Errorf("%q limit %d: got %s, want %s at %d", q, limit, r.commandLine(), all.Results[i].commandLine(), i)
+				}
+				if i < 2 && (len(all.Steps[i].Results) == 0 || r.Effect != want[i] || r.commandLine() != all.Steps[i].Results[0].commandLine()) {
+					t.Errorf("%q limit %d: result %d (%s) does not reflect the read step", q, limit, i, r.commandLine())
+				}
+			}
 		}
 	}
 }

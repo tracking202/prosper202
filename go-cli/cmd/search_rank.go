@@ -2,100 +2,28 @@ package cmd
 
 import (
 	"fmt"
-	"math"
-	"sort"
 	"strings"
-	"unicode/utf8"
 )
 
-// The ranking behind `p202 search`: two rankers over the same words, fused.
+// The ranking behind `p202 search`: one table of words by commands
+// (search_index.go), learned ahead of time from thousands of ways of asking
+// for each command (searchdata/). A request's score for a command is the sum
+// of its words' weights for it, so a word can speak against a command as well
+// as for it, and wording no help text uses counts.
 //
-//   - The summed ranker is Cloudflare's `cf cli search` (cf 1.0.0-beta.13):
-//     MiniSearch's BM25+ per field (k 1.2, b 0.7, d 0.5) with prefix and
-//     fuzzy matching and cf's field boosts (command 8, summary 5, description
-//     2, context 0.5), every form of a word (the word, its synonyms, words it
-//     begins) scored and summed, times the number of query words a document
-//     matched. Each task (searchTasks) is a document of its own, merged with
-//     its command's. Three things differ from MiniSearch 7.2.0's source: a
-//     field's length is its words, where MiniSearch counts distinct words; a
-//     field's average length is over the documents that have the field (cf's
-//     documents all have its four); and there is no fuzzy matching (below).
-//   - The BM25F ranker is one document per command, its tasks among its
-//     fields; a word's evidence is combined across fields before one
-//     saturation, and each word takes only its best form in each field. Summing
-//     let one word count many times -- "breakdown" through two synonyms in four
-//     fields, so `report groups` outranked the command named breakdown -- and
-//     BM25F does not; it ranks long, noisy asks better.
+// The method is multinomial logistic regression over the request's words,
+// done before the search, so that a search only adds numbers up, as learned
+// sparse retrieval does with its term weights (uniCOIL, arXiv 2106.14807).
+// Tried and left out, since none changed the first result more often than
+// training again from another starting order did: word pairs, letter n-grams,
+// pretrained word vectors, a hidden layer, and BM25 over the help text.
 //
-// A query that is a page or phrase word for word (a page with or without
-// its section) puts that task's command first, ahead of fusion: "Setup
-// Landing Pages" was decided by 0.0325 to 0.0323 on corpus word counts, so
-// indexing an unrelated sixth task flipped it. Measured on the agent-eval
-// asks (TestSearchFindsTheEvalAsksCommand) and the 39 UI pages: no change
-// to either, since no ask is a page name word for word.
-//
-// Reciprocal rank fusion (1/(60+rank), summed) of their top tens. On 30
-// phrasings written and sealed (their hash recorded) before either ranker
-// existed, the fusion put the right command first for 16 and in the top five
-// for 26; the summed ranker alone 10 and 21; cf as published, without the
-// task table, 11 and 20; the hand-weighted scorer this replaced 14 and 21.
-// On the sets it was built against it does better (all 39 UI page names
-// first, 12 of 12 ways of asking for Spy, 28 of 40 agent-eval asks first and
-// 36 in the top five, 9 of 10 typos), and that gap is the measure of how much
-// tuning to a set teaches about other wording: little. Words are the ceiling;
-// a model reading `p202 commands --brief` chose right first for all 30.
-//
-// A second set was written afterwards by an agent that had not seen the
-// code: 40 tasks, each with the words it would type into search, labelled
-// and hashed before any search ran on them (4 ask for things the CLI does
-// not do). Fused: first for 27 of the 36, in the top five for 34; cf as
-// published 21 and 28, cf with the task table 23 and 30, the hand-weighted
-// scorer 23 and 31. A model given only the catalog: first for 34, and
-// "nothing does this" for 3 of the 4 the CLI cannot do, where search was
-// confident about 2 of them.
-//
-// No fuzzy matching. The askers are mostly agents, and agents spell: fuzzy
-// matching (edit distance a fifth of the word, as cf has it, tried only for
-// a word the index did not know) fired on 20 of the 40 agent-eval asks and 3
-// of the 50 held-out phrasings, and not once on a typo -- it read "came" as
-// "name", "top" as "stop", "tmp" as "tcp", "404" as "405", "clicked" as
-// "clickid", and counted each as a matched word towards good_match. Turned
-// off, no first or top-five answer on those sets changed, nor any answer on
-// 40 tasks an agent phrased afterwards. A word no command knows is said
-// (searchAnswer.UnknownTerms) rather than swapped for a neighbour. What
-// fuzzy matching did that was worth keeping was grammar -- "imported" to
-// import, "charged" to charge -- and lemmaOf does that by rule, only for a
-// word the index does not know, only to a word it does.
-//
-// Ordering by effect (search_effect.go) comes after the fusion: a read
-// request gets its reads as a fusion of their own, a destructive command the
-// request does not name goes last, and a request of several tasks is also
-// answered part by part. On 52 requests written and hashed before it existed
-// (22 reads, 22 changes, 8 of several tasks with 23 labelled parts), before
-// and after: a command that only reads first for a read 14 and 22, no
-// destructive command above a read 17 and 22, the right read first 11 and
-// 16, in the first five 21 and 22; a change's own command first 16 and 16,
-// in the first five 22 and 22; answered by steps 0 and 7 of 8, a part's
-// command first in its step 15 of 23, in its first three 20. That run showed
-// one task phrase wrong ("signup" on `event send` took "create a goal for
-// signups"); with it removed, on a set no longer sealed, 18 of 23. On the 42
-// requests it was built against: 11, 14, 9 and 14 of 18 reads before, 18,
-// 18, 12 and 17 after; 16 and 17 of 18 changes first; 6 of 6 by steps and 17
-// of 18 parts first. The agent-eval asks' first command did not move (84 of
-// 101 before and after). The verbs are a word list, and what it does not
-// know it leaves alone: a request that opens with get, give me or export is
-// ordered as before, except for the destructive commands.
-//
-// An ask to add or set up a thing found the thing's list page, or whichever
-// command said "add" most. With a task for each create command and "set up"
-// read as create, on 30 tasks an agent wrote from the catalog alone, unread
-// until measured:
-// first for 17 (10 before), in the first three for 19 (14); on
-// TestSearchHeldOutTasks' 20, 11 and 15 (7 and 13); the eval asks, 84 of 101
-// before and after. --quiet's lead (quietLead): of the 23 eval asks with a
-// confident first result 3 were wrong, each with a lead under 1.04 or a word
-// no command has, and any lead from 1.15 to 1.4 prints the same 17, all
-// right. On the sealed 30 it printed 12, 9 right; 18 and 6 before.
+// What the table does not decide:
+//   - a query that is a UI page or a task phrase word for word is that task;
+//   - keepActionInCharge (search_action.go): a request that only adds a
+//     thing, or says not to delete one, is never answered with a delete first;
+//   - the reasons, the coverage and the command line offered with a result
+//     are read from the command's own text, below.
 
 type searchFieldID int
 
@@ -112,43 +40,14 @@ const (
 	numSearchFields
 )
 
-// searchBoosts are the field weights both rankers use: cf's command (8),
-// summary (5), description (2) and context (0.5), with flag values, UI
-// pages, sections and task phrases added.
-var searchBoosts = [numSearchFields]float64{
+// reasonWeight is how much a match in each field says, for choosing which
+// one to name. A match through a synonym says a little less.
+var reasonWeight = [numSearchFields]float64{
 	sfName: 8, sfParent: 4, sfSummary: 5, sfDescription: 2, sfContext: 0.5,
 	sfValues: 3, sfPage: 10, sfSection: 1, sfPhrase: 8,
 }
 
-// searchLengthNorm is BM25's b per field for the BM25F ranker: names, labels
-// and values are not prose, so their length says nothing.
-var searchLengthNorm = [numSearchFields]float64{
-	sfSummary: 0.7, sfDescription: 0.7, sfContext: 0.7,
-}
-
-const (
-	bm25K         = 1.2
-	bm25B         = 0.7
-	bm25D         = 0.5
-	synonymWeight = 0.8
-	prefixWeight  = 0.375
-	// groupingWeight is the share of a "breakdown" match a grouping cue
-	// ("per", "by") adds without counting as a query word.
-	groupingWeight = 0.5
-	// wholeWeight scales the bonus the BM25F ranker gives a task whose page
-	// or phrase the query names in full: the sum of its words' rarity.
-	wholeWeight = 0.5
-	fusionK     = 60.0
-	fusedDepth  = 10
-)
-
-type searchDocKind int
-
-const (
-	docCommand searchDocKind = iota
-	docTask
-	docNotInCLI
-)
+const synonymWeight = 0.8
 
 // searchGroup is a page label or task phrase: its words, and the task's
 // command line it stands for.
@@ -162,58 +61,38 @@ type searchGroup struct {
 
 type flagValue struct{ flag, value string }
 
-type rankDoc struct {
-	key      string
-	kind     searchDocKind
-	cmd      *commandInfo
-	notInCLI *taskInfo
-	run      string // a task document's command line
-	fields   [numSearchFields]map[string]int
-	length   [numSearchFields]int
-	has      [numSearchFields]bool
-	groups   []searchGroup
-	values   []flagValue
-	// slots maps a flag to the list of values it takes: flags taking the
-	// same list are one choice (report breakdown's --group-by is an alias
-	// for --breakdown), and setting one sets them all.
-	slots map[string]string
-	// labels say where a word of a field came from, for "matched".
-	labels [numSearchFields]map[string]matchLabel
-	// order is each field's words as first seen: the vocabulary is walked in
-	// index order, as MiniSearch walks it.
-	order [numSearchFields][]string
-}
-
 type matchLabel struct {
 	text       string
 	structural bool
 }
 
-type rankCorpus struct {
-	docs  []rankDoc
-	avg   [numSearchFields]float64
-	vocab map[string]bool
-	words []string // vocab in index order, for prefix expansion
-	// fieldDF counts the documents holding a word in a field (the summed
-	// ranker's idf, as MiniSearch computes it).
-	fieldDF [numSearchFields]map[string]int
-	// bm25f marks the one-document-per-command corpus (avg over every
-	// document; idf over every field).
-	bm25f bool
+// commandText is what a command says about itself, word by word, with where
+// each word came from: its name, help, flags, UI pages and task phrases.
+type commandText struct {
+	fields [numSearchFields]map[string]int
+	labels [numSearchFields]map[string]matchLabel
+	groups []searchGroup
+	values []flagValue
+	// slots maps a flag to the list of values it takes: flags taking the
+	// same list are one choice (report breakdown's --group-by is an alias
+	// for --breakdown), and setting one sets them all.
+	slots map[string]string
 }
 
-func (d *rankDoc) add(f searchFieldID, toks []string, label func(tok string) matchLabel) {
+func textOf(c *commandInfo, shorts map[string]string) *commandText {
+	d := &commandText{}
+	commandFields(d, c, shorts)
+	taskFieldsOf(d, c.Tasks)
+	return d
+}
+
+func (d *commandText) add(f searchFieldID, toks []string, label func(tok string) matchLabel) {
 	if d.fields[f] == nil {
 		d.fields[f] = map[string]int{}
 		d.labels[f] = map[string]matchLabel{}
 	}
-	d.has[f] = true
 	for _, t := range toks {
-		if d.fields[f][t] == 0 {
-			d.order[f] = append(d.order[f], t)
-		}
 		d.fields[f][t]++
-		d.length[f]++
 		if _, ok := d.labels[f][t]; !ok && label != nil {
 			d.labels[f][t] = label(t)
 		}
@@ -224,43 +103,21 @@ func fixedLabel(text string, structural bool) func(string) matchLabel {
 	return func(string) matchLabel { return matchLabel{text: text, structural: structural} }
 }
 
-// commandFields indexes what both rankers read of a command: its name and
+// commandFields reads a command: its name and
 // aliases, parents, descriptions, the flags (names, help, the groups above
 // it) and the values its flags take.
-func commandFields(d *rankDoc, c *commandInfo, shorts map[string]string, splitName bool) {
+func commandFields(d *commandText, c *commandInfo, shorts map[string]string) {
 	words := strings.Fields(c.Path)[1:]
 	leaf := words[len(words)-1]
-	if splitName {
-		d.add(sfName, searchTokens(leaf), fixedLabel(fmt.Sprintf("command name %q", leaf), true))
-		for _, a := range c.Aliases {
-			d.add(sfName, searchTokens(a), fixedLabel(fmt.Sprintf("alias %q", a), true))
-		}
-		d.add(sfParent, searchTokens(strings.Join(words[:len(words)-1], " ")), func(tok string) matchLabel {
-			return matchLabel{text: fmt.Sprintf("under %q", strings.Join(words[:len(words)-1], " ")), structural: true}
-		})
-	} else {
-		// MiniSearch's command field, as cf builds it: every word of the
-		// path, and the aliases.
-		label := func(tok string) matchLabel {
-			if containsString(searchTokens(leaf), tok) {
-				return matchLabel{text: fmt.Sprintf("command name %q", leaf), structural: true}
-			}
-			for _, a := range c.Aliases {
-				if containsString(searchTokens(a), tok) {
-					return matchLabel{text: fmt.Sprintf("alias %q", a), structural: true}
-				}
-			}
-			return matchLabel{text: fmt.Sprintf("under %q", strings.Join(words[:len(words)-1], " ")), structural: true}
-		}
-		d.add(sfName, searchTokens(strings.Join(append(append([]string{}, words...), c.Aliases...), " ")), label)
-		d.add(sfParent, nil, nil)
+	d.add(sfName, searchTokens(leaf), fixedLabel(fmt.Sprintf("command name %q", leaf), true))
+	for _, a := range c.Aliases {
+		d.add(sfName, searchTokens(a), fixedLabel(fmt.Sprintf("alias %q", a), true))
 	}
+	d.add(sfParent, searchTokens(strings.Join(words[:len(words)-1], " ")), func(tok string) matchLabel {
+		return matchLabel{text: fmt.Sprintf("under %q", strings.Join(words[:len(words)-1], " ")), structural: true}
+	})
 	d.add(sfSummary, searchTokens(c.Short), fixedLabel("description", false))
-	long := c.Long
-	if long == "" && !splitName {
-		long = c.Short
-	}
-	d.add(sfDescription, searchTokens(long), fixedLabel("long description", false))
+	d.add(sfDescription, searchTokens(c.Long), fixedLabel("long description", false))
 
 	var context []string
 	contextLabels := map[string]matchLabel{}
@@ -313,22 +170,19 @@ func commandFields(d *rankDoc, c *commandInfo, shorts map[string]string, splitNa
 
 // taskFieldsOf indexes tasks' pages, sections and phrases on d, and records
 // their groups.
-func taskFieldsOf(d *rankDoc, tasks []taskInfo, withSections bool) {
+func taskFieldsOf(d *commandText, tasks []taskInfo) {
 	for _, t := range tasks {
 		var grps []searchGroup
 		for _, p := range t.UIPages {
 			section, label := splitPage(p)
-			if !withSections {
-				label = p // a page with no command is named whole
-			}
 			toks := meaningfulTokens(label)
 			d.add(sfPage, toks, fixedLabel(fmt.Sprintf("UI page %q", p), true))
 			grp := searchGroup{run: t.Run, tokens: toks}
-			if withSections && section != "" {
+			if section != "" {
 				grp.section = meaningfulTokens(section)
 			}
 			grps = append(grps, grp)
-			if withSections && section != "" {
+			if section != "" {
 				d.add(sfSection, meaningfulTokens(section), fixedLabel(fmt.Sprintf("UI section %q", section), true))
 			}
 		}
@@ -341,352 +195,70 @@ func taskFieldsOf(d *rankDoc, tasks []taskInfo, withSections bool) {
 	}
 }
 
-// buildSummedCorpus is the summed ranker's index: a document per command, one
-// per task, one per page with no command.
-func buildSummedCorpus(tree commandTree) *rankCorpus {
-	shorts := map[string]string{}
-	for _, c := range tree.Commands {
-		shorts[c.Path] = c.Short
+// reason says where a command's own text has a query word, or a synonym of
+// it: the strongest structural place (a name, alias, flag, value, page or
+// phrase) when there is one, else the strongest prose; "" when nowhere.
+func (d *commandText) reason(q string) string {
+	type place struct {
+		label matchLabel
+		form  string
+		score float64
 	}
-	corpus := &rankCorpus{}
-	for i := range tree.Commands {
-		c := &tree.Commands[i]
-		if !searchable(c) {
-			continue
+	var best [2]*place // structural, prose
+	for i, form := range append([]string{q}, searchSynonyms[q]...) {
+		weight := 1.0
+		if i > 0 {
+			weight = synonymWeight
 		}
-		d := rankDoc{key: c.Path, kind: docCommand, cmd: c}
-		commandFields(&d, c, shorts, false)
-		corpus.docs = append(corpus.docs, d)
-		for _, t := range c.Tasks {
-			td := rankDoc{key: c.Path, kind: docTask, cmd: c, run: t.Run}
-			for _, f := range []searchFieldID{sfPage, sfSection, sfPhrase} {
-				td.add(f, nil, nil) // present though empty: they count in each field's average
-			}
-			taskFieldsOf(&td, []taskInfo{t}, true)
-			corpus.docs = append(corpus.docs, td)
-		}
-	}
-	for i := range tree.NotInCLI {
-		t := &tree.NotInCLI[i]
-		d := rankDoc{key: notInCLIKey(t), kind: docNotInCLI, notInCLI: t}
-		d.add(sfPage, nil, nil)
-		d.add(sfPhrase, nil, nil)
-		taskFieldsOf(&d, []taskInfo{*t}, false)
-		corpus.docs = append(corpus.docs, d)
-	}
-	corpus.finish()
-	return corpus
-}
-
-// buildBM25FCorpus is the BM25F ranker's index: one document per command,
-// its tasks among its fields, and one per page with no command.
-func buildBM25FCorpus(tree commandTree) *rankCorpus {
-	shorts := map[string]string{}
-	for _, c := range tree.Commands {
-		shorts[c.Path] = c.Short
-	}
-	corpus := &rankCorpus{bm25f: true}
-	for i := range tree.Commands {
-		c := &tree.Commands[i]
-		if !searchable(c) {
-			continue
-		}
-		d := rankDoc{key: c.Path, kind: docCommand, cmd: c}
-		commandFields(&d, c, shorts, true)
-		taskFieldsOf(&d, c.Tasks, true)
-		corpus.docs = append(corpus.docs, d)
-	}
-	for i := range tree.NotInCLI {
-		t := &tree.NotInCLI[i]
-		d := rankDoc{key: notInCLIKey(t), kind: docNotInCLI, notInCLI: t}
-		taskFieldsOf(&d, []taskInfo{*t}, false)
-		corpus.docs = append(corpus.docs, d)
-	}
-	corpus.finish()
-	return corpus
-}
-
-// searchable leaves out groups, which run nothing, and search itself, whose
-// help quotes the synonyms and so would match every query that uses one.
-func searchable(c *commandInfo) bool {
-	return c.Runnable && c.Path != "p202 search"
-}
-
-func notInCLIKey(t *taskInfo) string {
-	return "(not in cli) " + strings.Join(append(append([]string{}, t.UIPages...), t.Phrases...), " / ")
-}
-
-func (c *rankCorpus) finish() {
-	c.vocab = map[string]bool{}
-	var total, count [numSearchFields]int
-	for f := range c.fieldDF {
-		c.fieldDF[f] = map[string]int{}
-	}
-	for _, d := range c.docs {
 		for f := searchFieldID(0); f < numSearchFields; f++ {
-			if !d.has[f] {
+			l := d.labels[f][form]
+			if d.fields[f][form] == 0 || l.text == "" {
 				continue
 			}
-			total[f] += d.length[f]
-			count[f]++
-			for t := range d.fields[f] {
-				c.fieldDF[f][t]++
+			p := &place{label: l, form: form, score: reasonWeight[f] * weight * float64(d.fields[f][form])}
+			k := 1
+			if l.structural {
+				k = 0
+			}
+			if best[k] == nil || p.score > best[k].score {
+				best[k] = p
 			}
 		}
 	}
-	// The vocabulary in index order, as MiniSearch walks it.
-	for _, d := range c.docs {
-		for f := searchFieldID(0); f < numSearchFields; f++ {
-			for _, t := range d.order[f] {
-				if !c.vocab[t] {
-					c.vocab[t] = true
-					c.words = append(c.words, t)
-				}
-			}
-		}
+	p := best[0]
+	if p == nil {
+		p = best[1]
 	}
-	for f := range c.avg {
-		n := count[f]
-		if c.bm25f {
-			n = len(c.docs)
-		}
-		if n > 0 {
-			c.avg[f] = float64(total[f]) / float64(n)
-		}
+	if p == nil {
+		return ""
 	}
-}
-
-func runeLen(s string) int { return utf8.RuneCountInString(s) }
-
-// prefixFormWeight is MiniSearch's weight for an indexed word the query word
-// begins: it falls slowly with the letters the query left off.
-func prefixFormWeight(q, v string) float64 {
-	lv, lq := float64(runeLen(v)), float64(runeLen(q))
-	return prefixWeight * lv / (lv + 0.3*(lv-lq))
-}
-
-// has reports whether the index holds the word itself or a synonym of it.
-func (c *rankCorpus) has(q string) bool {
-	if c.vocab[q] {
-		return true
+	out := p.label.text
+	if !p.label.structural {
+		out = fmt.Sprintf("%s mentions %q", p.label.text, p.form)
 	}
-	for _, s := range searchSynonyms[q] {
-		if c.vocab[s] {
-			return true
-		}
-	}
-	return false
-}
-
-// known reports whether the index has the word, a synonym of it, or a word
-// it begins: whether the word can match anything.
-func (c *rankCorpus) known(q string) bool {
-	if c.has(q) {
-		return true
-	}
-	for _, v := range c.words {
-		if v != q && strings.HasPrefix(v, q) {
-			return true
-		}
-	}
-	return false
-}
-
-type rankHit struct {
-	score float64
-	terms map[string]bool
-}
-
-func (h *rankHit) addTerm(q string) {
-	if h.terms == nil {
-		h.terms = map[string]bool{}
-	}
-	h.terms[q] = true
-}
-
-// bm25Plus is MiniSearch's per-field score.
-func bm25Plus(tf, n, total int, fieldLen int, avg float64) float64 {
-	idf := math.Log(1 + (float64(total-n)+0.5)/(float64(n)+0.5))
-	if avg == 0 {
-		avg = 1
-	}
-	return idf * (bm25D + float64(tf)*(bm25K+1)/(float64(tf)+bm25K*(1-bm25B+bm25B*float64(fieldLen)/avg)))
-}
-
-// summedTerm adds one form of a query word to every document holding it,
-// field by field (MiniSearch's termResults).
-func (c *rankCorpus) summedTerm(form string, weight float64, q string, hits map[int]*rankHit) {
-	for f := searchFieldID(0); f < numSearchFields; f++ {
-		n := c.fieldDF[f][form]
-		if n == 0 || searchBoosts[f] == 0 {
-			continue
-		}
-		for i := range c.docs {
-			d := &c.docs[i]
-			tf := d.fields[f][form]
-			if tf == 0 {
-				continue
-			}
-			h := hits[i]
-			if h == nil {
-				h = &rankHit{}
-				hits[i] = h
-			}
-			h.score += weight * searchBoosts[f] * bm25Plus(tf, n, len(c.docs), d.length[f], c.avg[f])
-			h.addTerm(q)
-		}
-	}
-}
-
-// summedSearch is MiniSearch's search over the summed corpus: each query word,
-// its synonyms and the words it begins, each scored and summed.
-func (c *rankCorpus) summedSearch(terms []string, prefix bool) map[int]*rankHit {
-	hits := map[int]*rankHit{}
-	for _, q := range terms {
-		c.summedTerm(q, 1, q, hits)
-		for _, s := range searchSynonyms[q] {
-			c.summedTerm(s, synonymWeight, q, hits)
-		}
-		if prefix {
-			for _, v := range c.words {
-				if v != q && strings.HasPrefix(v, q) {
-					c.summedTerm(v, prefixFormWeight(q, v), q, hits)
-				}
-			}
-		}
-	}
-	return hits
-}
-
-// forms are the words a query word reaches in the BM25F ranker, each with
-// its weight, best weight kept.
-func (c *rankCorpus) forms(q string) map[string]float64 {
-	out := map[string]float64{q: 1}
-	for _, s := range searchSynonyms[q] {
-		out[s] = math.Max(out[s], synonymWeight)
-	}
-	for _, v := range c.words {
-		if v != q && strings.HasPrefix(v, q) {
-			out[v] = math.Max(out[v], prefixFormWeight(q, v))
-		}
+	if p.form != q {
+		out += fmt.Sprintf(" (for %q)", q)
 	}
 	return out
 }
 
-// lemmaOf is the word the index knows for an inflected word it does not:
-// "imported" → import, "charged" → charge, "putting" → put, "matche" (the
-// plural fold of "matches") → match. Only a word the index has (itself or as
-// a synonym) is an answer, so a suffix rule never invents a match; "" when
-// none applies. Irregular forms ("came") stay unknown.
-func (c *rankCorpus) lemmaOf(w string) string {
-	var cands []string
-	n := len(w)
-	doubled := func(stem string) bool {
-		k := len(stem)
-		return k >= 2 && stem[k-1] == stem[k-2] && !strings.ContainsRune("aeiouls", rune(stem[k-1]))
-	}
-	switch {
-	case n > 4 && strings.HasSuffix(w, "ied"):
-		cands = append(cands, w[:n-3]+"y")
-	case n > 4 && strings.HasSuffix(w, "ed"):
-		stem := w[:n-2]
-		cands = append(cands, stem, w[:n-1]) // imported → import, charged → charge
-		if doubled(stem) {
-			cands = append(cands, stem[:len(stem)-1]) // stopped → stop
-		}
-	case n > 5 && strings.HasSuffix(w, "ing"):
-		stem := w[:n-3]
-		cands = append(cands, stem, stem+"e") // tracking → track, updating → update
-		if doubled(stem) {
-			cands = append(cands, stem[:len(stem)-1]) // putting → put
-		}
-	case n > 3 && strings.HasSuffix(w, "e"):
-		cands = append(cands, w[:n-1])
-	}
-	for _, cand := range cands {
-		if c.has(cand) {
-			return cand
+// taskLine is the command line of the task the query names, a page or phrase
+// of the command's, "" when it names none.
+func (d *commandText) taskLine(terms []string) string {
+	set := termSetOf(terms)
+	run := ""
+	var named []string
+	for _, g := range d.groups {
+		if coveredBy(g.tokens, set) && (named == nil || namedFirst(g.tokens, named, terms)) {
+			run, named = g.run, g.tokens
 		}
 	}
-	return ""
+	return run
 }
 
-// idf is the BM25F ranker's rarity of a word: the documents holding any of
-// its forms in any field.
-func (c *rankCorpus) idf(forms map[string]float64) (float64, int) {
-	n := 0
-	for _, d := range c.docs {
-		found := false
-		for f := searchFieldID(0); f < numSearchFields && !found; f++ {
-			for t := range forms {
-				if d.fields[f][t] > 0 {
-					found = true
-					break
-				}
-			}
-		}
-		if found {
-			n++
-		}
-	}
-	return math.Log(1 + (float64(len(c.docs)-n)+0.5)/(float64(n)+0.5)), n
-}
-
-// bm25fSearch scores each document per query word: the word's best form in
-// each field, weighted and length-normalised, summed over fields, then
-// saturated once.
-func (c *rankCorpus) bm25fSearch(terms []string) map[int]*rankHit {
-	hits := map[int]*rankHit{}
-	for _, q := range terms {
-		fm := c.forms(q)
-		idf, n := c.idf(fm)
-		if n == 0 {
-			continue
-		}
-		for i := range c.docs {
-			d := &c.docs[i]
-			tfp := 0.0
-			for f := searchFieldID(0); f < numSearchFields; f++ {
-				best := 0.0
-				for t, w := range fm {
-					if tf := d.fields[f][t]; tf > 0 && w*float64(tf) > best {
-						best = w * float64(tf)
-					}
-				}
-				if best == 0 {
-					continue
-				}
-				avg := c.avg[f]
-				if avg == 0 {
-					avg = 1
-				}
-				b := searchLengthNorm[f]
-				tfp += searchBoosts[f] * best / (1 - b + b*float64(d.length[f])/avg)
-			}
-			if tfp > 0 {
-				h := hits[i]
-				if h == nil {
-					h = &rankHit{}
-					hits[i] = h
-				}
-				h.score += idf * tfp * (bm25K + 1) / (tfp + bm25K)
-				h.addTerm(q)
-			}
-		}
-	}
-	return hits
-}
-
-// rankedCommand is one ranker's answer for a command (or a page with no
-// command).
-type rankedCommand struct {
-	key      string
-	score    float64
-	try      string
-	terms    map[string]bool
-	cmd      *commandInfo
-	notInCLI *taskInfo
-	doc      *rankDoc // the BM25F document, for "matched"
+// searchable leaves out groups, which run nothing, and search itself.
+func searchable(c *commandInfo) bool {
+	return c.Runnable && c.Path != "p202 search"
 }
 
 // coveredBy reports whether every word of a page or phrase is one of the
@@ -796,15 +368,6 @@ func tryLine(key, run string, values []flagValue, slots map[string]string, terms
 	return base
 }
 
-func sortRanked(out []rankedCommand) {
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].score != out[j].score {
-			return out[i].score > out[j].score
-		}
-		return out[i].key < out[j].key
-	})
-}
-
 func termSetOf(terms []string) map[string]bool {
 	s := map[string]bool{}
 	for _, t := range terms {
@@ -813,279 +376,10 @@ func termSetOf(terms []string) map[string]bool {
 	return s
 }
 
-// rankSummed merges each command's document with its best task document,
-// adds a grouping cue's share, and multiplies by the query words matched.
-func rankSummed(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
-	hits := c.summedSearch(terms, true)
-	var group map[int]*rankHit
-	if grouping {
-		group = c.summedSearch([]string{groupingTerm}, false)
-	}
-	termSet := termSetOf(terms)
-	type entry struct {
-		cmdHit, taskHit *rankHit
-		run             string
-		runGroup        []string
-		g               float64
-		doc             *rankDoc
-		first           *rankDoc
-	}
-	entries := map[string]*entry{}
-	var order []string
-	for i := range c.docs { // documents in index order, so ties settle as the prototype's did
-		h := hits[i]
-		if h == nil {
-			continue
-		}
-		d := &c.docs[i]
-		e := entries[d.key]
-		if e == nil {
-			e = &entry{first: d}
-			entries[d.key] = e
-			order = append(order, d.key)
-		}
-		if d.kind == docCommand {
-			e.cmdHit, e.doc = h, d
-			continue
-		}
-		if e.taskHit == nil || h.score > e.taskHit.score {
-			e.taskHit = h
-		}
-		for _, g := range d.groups {
-			if coveredBy(g.tokens, termSet) && (e.runGroup == nil || namedFirst(g.tokens, e.runGroup, terms)) {
-				e.run, e.runGroup = g.run, g.tokens
-			}
-		}
-	}
-	for i, h := range group {
-		d := &c.docs[i]
-		if e := entries[d.key]; e != nil && d.kind == docCommand && h.score > e.g {
-			e.g = h.score
-		}
-	}
-	var out []rankedCommand
-	for _, key := range order {
-		e := entries[key]
-		raw := groupingWeight * e.g
-		matched := map[string]bool{}
-		for _, h := range []*rankHit{e.cmdHit, e.taskHit} {
-			if h == nil {
-				continue
-			}
-			raw += h.score
-			for t := range h.terms {
-				matched[t] = true
-			}
-		}
-		r := rankedCommand{key: key, score: raw * float64(len(matched)), terms: matched, cmd: e.first.cmd, notInCLI: e.first.notInCLI}
-		if e.doc != nil {
-			r.try = tryLine(key, e.run, e.doc.values, e.doc.slots, terms, termSet)
-		} else {
-			r.try = e.run
-		}
-		out = append(out, r)
-	}
-	sortRanked(out)
-	return out
-}
-
-// rankBM25F adds a grouping cue's share and a whole-label bonus, and
-// multiplies by the query words matched.
-func rankBM25F(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
-	hits := c.bm25fSearch(terms)
-	var group map[int]*rankHit
-	if grouping {
-		group = c.bm25fSearch([]string{groupingTerm})
-	}
-	termSet := termSetOf(terms)
-	var out []rankedCommand
-	for i := range c.docs {
-		h := hits[i]
-		if h == nil {
-			continue
-		}
-		d := &c.docs[i]
-		raw := h.score
-		if g := group[i]; g != nil {
-			raw += groupingWeight * g.score
-		}
-		run, whole := "", 0.0
-		var runGroup []string
-		for _, g := range d.groups {
-			if !coveredBy(g.tokens, termSet) {
-				continue
-			}
-			rarity := 0.0
-			for _, t := range g.tokens {
-				idf, _ := c.idf(map[string]float64{t: 1})
-				rarity += idf
-			}
-			whole = math.Max(whole, rarity)
-			if runGroup == nil || namedFirst(g.tokens, runGroup, terms) {
-				run, runGroup = g.run, g.tokens
-			}
-		}
-		raw += wholeWeight * whole * (bm25K + 1)
-		r := rankedCommand{key: d.key, score: raw * float64(len(h.terms)), terms: h.terms, cmd: d.cmd, notInCLI: d.notInCLI, doc: d}
-		if d.kind == docCommand {
-			r.try = tryLine(d.key, run, d.values, d.slots, terms, termSet)
-		}
-		out = append(out, r)
-	}
-	sortRanked(out)
-	return out
-}
-
-// fusedCommand is a command in the fused ranking.
-type fusedCommand struct {
-	rankedCommand
-	fused     float64
-	coverage  float64
-	bm25fRank int
-}
-
-// fuseRankings is reciprocal rank fusion of the two rankers' top tens. The
-// BM25F ranker's command line wins when both offer one: it sets a flag once.
-func fuseRankings(summed, bm25f []rankedCommand, terms []string) []fusedCommand {
-	by := map[string]*fusedCommand{}
-	var keys []string
-	for _, list := range [][]rankedCommand{summed, bm25f} {
-		for i, r := range list {
-			if i >= fusedDepth {
-				break
-			}
-			f := by[r.key]
-			if f == nil {
-				f = &fusedCommand{rankedCommand: r}
-				f.terms = map[string]bool{} // its own: the ranker's map is not to grow
-				by[r.key] = f
-				keys = append(keys, r.key)
-			}
-			f.fused += 1 / (fusionK + float64(i+1))
-			if f.try == "" {
-				f.try = r.try
-			}
-			for t := range r.terms {
-				f.terms[t] = true
-			}
-		}
-	}
-	for i, r := range bm25f {
-		if i >= fusedDepth {
-			break
-		}
-		f := by[r.key]
-		if r.try != "" {
-			f.try = r.try
-		}
-		f.doc = r.doc
-		f.bm25fRank = i + 1
-	}
-	out := make([]fusedCommand, 0, len(keys))
-	for _, k := range keys {
-		f := by[k]
-		f.coverage = float64(len(f.terms)) / float64(len(terms))
-		out = append(out, *f)
-	}
-	// Two commands each ranked first by one ranker tie; the one matching
-	// more of the query, then BM25F's (which weighs a page or phrase named
-	// in full) goes first, not the one whose name sorts first.
-	rank := func(f fusedCommand) int {
-		if f.bm25fRank == 0 {
-			return fusedDepth + 1
-		}
-		return f.bm25fRank
-	}
-	// A query that is a page or phrase, word for word, is that task's: its
-	// command goes first. Fusion alone left it to the corpus's word counts,
-	// so "Setup Landing Pages" put `landing-page code` (0.0325) over the
-	// page's own `landing-page list` (0.0323) once a sixth unrelated task
-	// was indexed, and the next task could flip any other page.
-	termSet := map[string]bool{}
-	for _, t := range terms {
-		termSet[t] = true
-	}
-	exact := func(f fusedCommand) bool { return namesAGroupExactly(f.doc, termSet) }
-	sort.SliceStable(out, func(i, j int) bool {
-		if ei, ej := exact(out[i]), exact(out[j]); ei != ej {
-			return ei
-		}
-		if out[i].fused != out[j].fused {
-			return out[i].fused > out[j].fused
-		}
-		if out[i].coverage != out[j].coverage {
-			return out[i].coverage > out[j].coverage
-		}
-		if rank(out[i]) != rank(out[j]) {
-			return rank(out[i]) < rank(out[j])
-		}
-		return out[i].key < out[j].key
-	})
-	return out
-}
-
-// matchedReasons says, for each query word, where the command matched it:
-// the strongest structural field (a name, alias, flag, value, page or
-// phrase) when there is one, else the strongest prose.
-func matchedReasons(c *rankCorpus, d *rankDoc, terms []string) []string {
-	if d == nil {
-		return nil
-	}
-	var out []string
-	for _, q := range terms {
-		fm := c.forms(q)
-		type pick struct {
-			label matchLabel
-			form  string
-			score float64
-		}
-		var bestS, bestP *pick
-		for f := searchFieldID(0); f < numSearchFields; f++ {
-			for t, w := range fm {
-				tf := d.fields[f][t]
-				if tf == 0 {
-					continue
-				}
-				s := searchBoosts[f] * w * float64(tf)
-				l, ok := d.labels[f][t]
-				if !ok || l.text == "" {
-					continue
-				}
-				p := &pick{label: l, form: t, score: s}
-				if l.structural {
-					if bestS == nil || s > bestS.score || (s == bestS.score && t < bestS.form) {
-						bestS = p
-					}
-				} else if bestP == nil || s > bestP.score || (s == bestP.score && t < bestP.form) {
-					bestP = p
-				}
-			}
-		}
-		p := bestS
-		if p == nil {
-			p = bestP
-		}
-		if p == nil {
-			continue
-		}
-		reason := p.label.text
-		if !p.label.structural {
-			reason = fmt.Sprintf("%s mentions %q", p.label.text, p.form)
-		}
-		if p.form != q {
-			reason += fmt.Sprintf(" (for %q)", q)
-		}
-		if !containsString(out, reason) {
-			out = append(out, reason)
-		}
-	}
-	return out
-}
-
 // namesAGroupExactly is whether the query's words are, as a set, exactly one
 // of the document's pages or phrases (a page with or without its UI
 // section): the query names that task, nothing more and nothing less.
-func namesAGroupExactly(d *rankDoc, terms map[string]bool) bool {
+func namesAGroupExactly(d *commandText, terms map[string]bool) bool {
 	if d == nil {
 		return false
 	}

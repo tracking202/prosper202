@@ -18,7 +18,7 @@ import (
 //   - a request of several tasks is also answered part by part (steps).
 //
 // The request's verb is read from a word list, not understood: a request
-// with no verb the lists know is "unstated" and keeps the fused order,
+// with no verb the lists know is "unstated" and keeps the learned order,
 // destructive commands last.
 
 type searchIntent string
@@ -157,7 +157,7 @@ var destructiveActsAlso = map[string][]string{
 var actWords = map[string]map[string]bool{
 	"delete":    stemSet("delete remove erase clear reset wipe purge destroy rid drop trash forget deletion removal erasure"),
 	"merge":     stemSet("merge combine consolidate dedupe deduplicate"),
-	"rotate":    stemSet("rotate regenerate reissue renew replace rotation change reset"),
+	"rotate":    stemSet("rotate roll regenerate reissue renew replace rotation change reset"),
 	"revoke":    stemSet("revoke"),
 	"archive":   stemSet("archive retire"),
 	"discard":   stemSet("discard cancel reject"),
@@ -228,7 +228,12 @@ func askOf(query string, inherit searchIntent) searchAsk {
 			break
 		}
 	}
-	return searchAsk{requestsCheck: requestsCheck, intent: intent, verb: verb, words: termSetOf(searchTokens(query)), acts: actsNamedIn(query), single: !stepSeparator.MatchString(query)}
+	words := termSetOf(searchTokens(query))
+	acts := actsNamedIn(query)
+	if words["take"] && words["away"] {
+		acts["delete"] = true
+	}
+	return searchAsk{requestsCheck: requestsCheck, intent: intent, verb: verb, words: words, acts: acts, single: !stepSeparator.MatchString(query)}
 }
 
 // A campaign check inspects offer destinations, not the postback or
@@ -310,72 +315,119 @@ func commandGroup(path string) string {
 
 // tier is where a candidate goes in a request's answer: 0 with the answers,
 // 1 after them (a write, for a read request), 2 last (a destructive command
-// the request does not name), 3 never (a page with no command).
+// the request does not name).
 //
 // A request that is a task's page or phrase word for word is that task's
 // ("Get Links" makes a link, "webhook secret leaked" rotates the secret),
 // except that a read request is never answered with a destructive command
 // unless the line offered is its preview.
-func (a searchAsk) tier(f fusedCommand, termSet map[string]bool) int {
-	effect := effectOfLine(f.key, f.try)
+func (a searchAsk) tier(f effectCandidate, termSet map[string]bool) int {
+	effect := effectOfLine(f.command, f.try)
 	exact := namesAGroupExactly(f.doc, termSet)
 	switch {
-	case f.cmd == nil:
-		return 3
-	case a.intent == intentRead && (a.readsFor(f.key, f.try) || (exact && effect == effectWrite)):
+	case a.intent == intentRead && (a.readsFor(f.command, f.try) || (exact && effect == effectWrite)):
 		return 0
 	case a.intent == intentRead && effect == effectWrite:
 		return 1
 	case a.intent == intentRead:
 		return 2
-	case effect == effectDestructive && !previews(f.try) && !exact && !namesItsAct(f.key, a.acts):
+	case effect == effectDestructive && !previews(f.try) && !exact && !namesItsAct(f.command, a.acts):
 		return 2
 	}
 	return 0
 }
 
-// orderByEffect puts the fused candidates in the order the request asks
-// for. A read request gets the reads as their own fusion (each ranker's
-// best ten reads), then the writes, then the destructive commands; any
-// other gets the fused order with the destructive commands it does not name
-// moved to the end.
-func orderByEffect(fused []fusedCommand, summed, bm25f []rankedCommand, terms []string, ask searchAsk) []fusedCommand {
+// lookupTopic picks the specific resource a read asks about when the
+// general wording also describes another command. Keep the learned ranking
+// for the alternatives, and leave requests with a named action alone.
+func (a searchAsk) lookupTopic() string {
+	w := a.words
+	if a.intent != intentRead {
+		return ""
+	}
+	switch {
+	case a.requestsCheck && w["landing"] && w["page"] && !w["history"] && !w["result"] && !w["log"] && !w["url"]:
+		return "p202 landing-page check"
+	case w["postback"] && !w["saved"] && (w[stemWord("status")] || w["mode"] || w[stemWord("readiness")]) && (w["auth"] || w["authentication"] || w["token"]):
+		return "p202 conversion postback-auth readiness"
+	case (w["tracker"] || w["tracking"]) && (w["link"] || w["url"]) && !w["postback"] && !a.requestsCheck:
+		return "p202 tracker get-url"
+	case w["customer"] && w["profile"]:
+		return "p202 ltv customers"
+	case w["engagement"] && (w["ltv"] || w["customer"] || a.group == "ltv"):
+		return "p202 ltv engagement"
+	}
+	return ""
+}
+
+// A setup request can name the thing to install without the command's
+// verb. Resolve only the setup concepts with a known operational meaning.
+func (a searchAsk) setupTopic() (path, line string) {
+	w := a.words
+	if a.intent != intentChange || a.recordAction() || a.verb == "apply" || a.verb == "discard" {
+		return "", ""
+	}
+	switch {
+	case w["universal"] && (w["tag"] || w["pixel"]) && !w["postback"]:
+		return "p202 conversion pixel", "p202 conversion pixel --type universal"
+	case w["event"] && (w["funnel"] || (a.verb == "send" && w["named"])) && !w["goal"] && !w["forecast"]:
+		return "p202 event send", ""
+	case w["server"] && (w["confirmed"] || w["confirmation"]) && (w["lead"] || w["conversion"]):
+		return "p202 conversion postback-url", ""
+	}
+	return "", ""
+}
+
+// effectCandidate keeps the learned score and the command line it would offer together.
+type effectCandidate struct {
+	tableScore
+	try      string
+	doc      *commandText
+	tier     int
+	coverage float64
+}
+
+// Keep the learned order within each effect tier.
+func orderByEffect(ranked []tableScore, commands map[string]*commandInfo, shorts map[string]string, terms []string, ask searchAsk) []effectCandidate {
 	termSet := termSetOf(terms)
-	out := fused
-	if ask.intent == intentRead {
-		reads := func(list []rankedCommand) []rankedCommand {
-			var kept []rankedCommand
-			for _, r := range list {
-				if r.cmd != nil && ask.readsFor(r.key, r.try) {
-					kept = append(kept, r)
-				}
-			}
-			return kept
+	out := make([]effectCandidate, 0, len(ranked))
+	for _, score := range ranked {
+		path := score.command
+		if path == "p202 ltv customer alias remove" && !ask.words[stemWord("alias")] && !ask.words[stemWord("aliases")] {
+			continue
 		}
-		out = nil
-		for _, f := range fused {
-			if !ask.readsFor(f.key, f.try) {
-				out = append(out, f)
+		// Scoring touches the whole catalog. Only commands with a task or
+		// effect-changing flags can change tier based on their suggested line.
+		f := effectCandidate{tableScore: score}
+		c := commands[path]
+		if len(commandWritesWith[path]) > 0 || (len(c.Tasks) > 0 && (effectOf(path) == effectDestructive || ask.intent == intentRead && effectOf(path) == effectWrite)) {
+			f.doc = &commandText{}
+			taskFieldsOf(f.doc, c.Tasks)
+			f.try = f.doc.taskLine(terms)
+			if len(commandWritesWith[path]) > 0 {
+				commandFields(f.doc, c, shorts)
+				f.try = tryLine(path, f.try, f.doc.values, f.doc.slots, terms, termSet)
 			}
 		}
-		out = append(out, fuseRankings(reads(summed), reads(bm25f), terms)...)
+		f.tier = ask.tier(f, termSet)
+		out = append(out, f)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if ti, tj := ask.tier(out[i], termSet), ask.tier(out[j], termSet); ti != tj {
+		if ti, tj := out[i].tier, out[j].tier; ti != tj {
 			return ti < tj
 		}
-		return ask.group != "" && commandGroup(out[i].key) == ask.group && commandGroup(out[j].key) != ask.group
+		return ask.group != "" && commandGroup(out[i].command) == ask.group && commandGroup(out[j].command) != ask.group
 	})
 	// Within a matched command group prefer an explicitly named write
 	// over a related operation whose help happens to mention the verb.
-	if len(out) > 1 && ask.single && ask.intent == intentChange && termSet[ask.verb] && !namesAGroupExactly(out[0].doc, termSet) {
-		group := commandGroup(out[0].key)
+	if len(out) > 1 && ask.single && ask.intent == intentChange && termSet[ask.verb] && !namesAGroupExactly(textOf(commands[out[0].command], shorts), termSet) {
+		group := commandGroup(out[0].command)
 		// Do not turn an already matched subgroup operation (for example
 		// user apikey create) into an operation on its parent.
-		specific := strings.HasSuffix(out[0].key, " "+ask.verb) && strings.Count(out[0].key, " ") > 2
+		specific := strings.HasSuffix(out[0].command, " "+ask.verb) && strings.Count(out[0].command, " ") > 2
 		if termSet[group] && !specific {
 			for i, candidate := range out {
-				if candidate.key == "p202 "+group+" "+ask.verb && effectOf(candidate.key) == effectWrite {
+				if candidate.command == "p202 "+group+" "+ask.verb && effectOf(candidate.command) == effectWrite {
 					copy(out[1:i+1], out[:i])
 					out[0] = candidate
 					break
@@ -516,11 +568,11 @@ var ltvListResources = map[string]string{
 	"p202 ltv products":          "product",
 }
 
-func directStep(corpus *rankCorpus, path string, matched []string) searchAnswer {
-	for _, doc := range corpus.docs {
-		if doc.key == path && doc.cmd != nil {
+func directStep(tree commandTree, path string, matched []string) searchAnswer {
+	for _, doc := range tree.Commands {
+		if doc.Path == path {
 			return searchAnswer{GoodMatch: true, Results: []searchResult{{
-				Command: path, Short: doc.cmd.Short, Effect: effectOf(path),
+				Command: path, Short: doc.Short, Effect: effectOf(path),
 				Matched: matched, Coverage: 1,
 			}}}
 		}
@@ -656,7 +708,7 @@ func explicitGet(part string) bool {
 
 var recordID = regexp.MustCompile("^[1-9][0-9]*$")
 
-// Check raw ID tokens before searchWords strips punctuation. A signed
+// Check raw ID tokens before rawWords strips punctuation. A signed
 // number or fraction must never supply a positive ID to a later step.
 var malformedID = regexp.MustCompile(`(?:^|[\s#:=])(?:[-+−][0-9]+|0[0-9]*|[0-9]+[./-][0-9]+)(?:$|[\s,;.!?])`)
 
@@ -664,7 +716,7 @@ func invalidRecordSelection(part string) bool {
 	if !malformedID.MatchString(part) {
 		return false
 	}
-	for _, word := range searchWords(part) {
+	for _, word := range rawWords(part) {
 		if intentAsking[word] || intentFillers[word] {
 			continue
 		}
@@ -700,7 +752,7 @@ func (a searchAsk) recordAction() bool {
 // A polite suffix does not change the number of records or hide a trailing ID.
 // Keep quantities and positions, even if they are filler for ranking.
 func subjectWords(clause string) []string {
-	words := searchWords(clause)
+	words := rawWords(clause)
 	for len(words) > 0 {
 		n := len(words)
 		if n >= 2 && words[n-2] == "for" && (words[n-1] == "me" || words[n-1] == "us") {
@@ -719,7 +771,7 @@ func subjectWords(clause string) []string {
 
 // For a standalone request, distinguish a known plural resource from a
 // longer task description that needs ranking ("undo an upload", etc.).
-func namedRecordAction(corpus *rankCorpus, clause string, ask searchAsk, standalone bool) (string, bool) {
+func namedRecordAction(tree commandTree, clause string, ask searchAsk, standalone bool) (string, bool) {
 	if path := singleActionTarget("", clause, ask); path != "" {
 		return path, true
 	}
@@ -750,11 +802,11 @@ func namedRecordAction(corpus *rankCorpus, clause string, ask searchAsk, standal
 		// A bare plural can discover a command on its own. In a sequence,
 		// require IDs or an explicit selection before acting on a list.
 		if path := singleActionTarget("", strings.Join(words, " "), ask); path != "" && (standalone || ids > 0) {
-			for _, doc := range corpus.docs {
-				if doc.key != path || doc.cmd == nil {
+			for _, doc := range tree.Commands {
+				if doc.Path != path {
 					continue
 				}
-				for _, flag := range doc.cmd.Flags {
+				for _, flag := range doc.Flags {
 					if flag.Name == "ids" {
 						return path, true
 					}
@@ -865,7 +917,7 @@ func singleActionTarget(resource, clause string, ask searchAsk) string {
 		}
 		// CLI groups such as "ltv webhooks" use a plural even for one ID.
 		// Normalize the command name only. The request retains its quantity.
-		full := strings.Join(searchWords(strings.TrimPrefix(resource, "p202 ")), " ")
+		full := strings.Join(rawWords(strings.TrimPrefix(resource, "p202 ")), " ")
 		if noun := ltvListResources[resource+" list"]; noun != "" {
 			full = "ltv " + noun
 		}
@@ -896,7 +948,7 @@ func namedLookup(subject []string) string {
 			continue
 		}
 		resource := strings.TrimPrefix(path[:strings.LastIndexByte(path, ' ')], "p202 ")
-		full := strings.Join(searchWords(resource), " ")
+		full := strings.Join(rawWords(resource), " ")
 		if name != full && name != strings.TrimPrefix(full, "ltv ") {
 			continue
 		}
@@ -915,6 +967,9 @@ func collectionPath(nouns []string) string {
 		return ""
 	}
 	name := strings.Join(nouns, " ")
+	if name == "webhook delivery" || name == "ltv webhook delivery" {
+		return "p202 ltv webhooks deliveries"
+	}
 	if name == "staged change" {
 		name = "change"
 	}
@@ -969,7 +1024,7 @@ func collectionSubject(clause string, ask searchAsk) []string {
 
 // An explicit child collection needs a filter on the previous resource.
 // Only accept relationships declared by the list command's ID flags.
-func relatedCollection(corpus *rankCorpus, parent, clause string, ask searchAsk) (path, filter string, related bool) {
+func relatedCollection(tree commandTree, parent, clause string, ask searchAsk) (path, filter string, related bool) {
 	if ask.intent != intentRead || (ask.verb != "list" && ask.verb != "show" && ask.verb != "view" && ask.verb != "display") {
 		return "", "", false
 	}
@@ -985,11 +1040,11 @@ func relatedCollection(corpus *rankCorpus, parent, clause string, ask searchAsk)
 	}
 	path = collectionPath(collection)
 	if path != "" && parent != "" {
-		for _, doc := range corpus.docs {
-			if doc.key != path || doc.cmd == nil {
+		for _, doc := range tree.Commands {
+			if doc.Path != path {
 				continue
 			}
-			for _, f := range doc.cmd.Flags {
+			for _, f := range doc.Flags {
 				if idSources[strings.ReplaceAll(f.Name, "-", "_")] == parent+" list" {
 					return path, "--" + f.Name, true
 				}
@@ -1162,7 +1217,7 @@ func referencedAction(resource, part string, ask searchAsk) string {
 // In "delete one webhook and one integration" only the first part
 // supplies the verb. Resolve each named object independently so a
 // change-intent search cannot substitute an unrelated write.
-func continueDeletion(corpus *rankCorpus, previous, part string) string {
+func continueDeletion(tree commandTree, previous, part string) string {
 	prior := askOf(previous, intentUnstated)
 	if !prior.deletion() {
 		return ""
@@ -1187,7 +1242,7 @@ func continueDeletion(corpus *rankCorpus, previous, part string) string {
 	// A qualifier following a comma need not be a second task. Require
 	// a known noun, an ID or an explicit quantity to count a new step.
 	// Even if the noun itself is ambiguous ("role 5"), keep the action.
-	if _, known := namedRecordAction(corpus, part, prior, false); !known {
+	if _, known := namedRecordAction(tree, part, prior, false); !known {
 		if _, identified := lookupWords(part); identified {
 			return prior.verb
 		}
@@ -1277,6 +1332,13 @@ func continueLookup(previous, part string) string {
 	if path, scoped := scopedFollowUp("", previous, ask); !scoped || path == "" {
 		return ""
 	}
+	// A coordinated possessive shares the preceding read verb, but the
+	// child is a collection filtered by the parent, never a single record.
+	fields := subjectWords(part)
+	if len(fields) > 1 && (fields[0] == "its" || fields[0] == "their") &&
+		collectionSubject(strings.Join(fields[1:], " "), searchAsk{intent: intentRead, single: true, verb: "show"}) != nil {
+		return "list"
+	}
 	next := askOf(part, intentRead)
 	next.intent, next.verb = intentRead, ask.verb
 	if path, scoped := scopedFollowUp("", part, next); scoped && path != "" {
@@ -1288,9 +1350,9 @@ func continueLookup(previous, part string) string {
 // addSearchSteps answers a request of several tasks part by part: when no
 // one command is a confident answer for all of it, or when two of its parts
 // each begin with a verb ("create a campaign, then make a tracker").
-func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
+func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 	parts := expandLookupIDs(requestParts(a.Query))
-	if len(parts) < 2 || len(parts) > maxSteps {
+	if len(parts) < 2 || len(parts) > maxSteps || takesItBack(requestWords(a.Query)) {
 		return
 	}
 	initialGet := explicitGet(parts[0])
@@ -1298,7 +1360,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	verbs := 0
 	for i, p := range parts {
 		if i > 0 {
-			verb := continueDeletion(bm25f, clauses[i-1], p)
+			verb := continueDeletion(tree, clauses[i-1], p)
 			if verb == "" {
 				verb = continueLookup(clauses[i-1], p)
 			}
@@ -1337,14 +1399,14 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		if ask.intent == intentChange {
 			clause = actionClause(clause)
 		}
-		if pointsBack(clause) {
+		if pointsBack(clause) || ask.words["its"] || ask.words[stemWord("its")] || ask.words["their"] {
 			ask.group = group
 		}
 		// A named collection supplies the type for an explicit selection,
 		// but not an implicit ID for "delete it".
 		decision := resource == "p202 change" && (ask.verb == "apply" || ask.verb == "discard")
 		lookupReference := ask.intent == intentRead || ask.verb == ""
-		child, filter, related := relatedCollection(bm25f, resource, clause, ask)
+		child, filter, related := relatedCollection(tree, resource, clause, ask)
 		parentList := previousList || collectionOnly
 		if collectionOnly || ((ask.deletion() || decision || lookupReference) && previousList) {
 			selected := false
@@ -1378,7 +1440,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			target, scoped = "", true
 		}
 		if ask.recordAction() {
-			if path, known := namedRecordAction(bm25f, clause, ask, false); known {
+			if path, known := namedRecordAction(tree, clause, ask, false); known {
 				target, scoped = path, true
 				hasScopedAction = true
 			} else if clauses[i] != p {
@@ -1430,11 +1492,11 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			previousList, collectionOnly = true, true
 		}
 		if scoped {
-			part = directStep(bm25f, target, []string{resource, ask.verb})
+			part = directStep(tree, target, []string{resource, ask.verb})
 		} else {
-			part = searchRequest(summed, bm25f, clause, limit, ask)
+			part = searchRequest(tree, clause, limit, ask)
 			if path := collectionPath(collection); path != "" {
-				part = directStep(bm25f, path, append([]string{"list"}, collection...))
+				part = directStep(tree, path, append([]string{"list"}, collection...))
 			}
 		}
 		if related && i > 0 && filter != "" && part.GoodMatch {
@@ -1495,6 +1557,8 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	}
 	if hasScopedAction {
 		keepSelectedActions(a, resultLimit)
+	} else if a.Intent == intentRead && len(a.Steps) > 1 && !askOf(a.Query, intentRead).requestsCheck {
+		prioritizeReadSteps(a, resultLimit)
 	}
 	a.Hint = fmt.Sprintf(stepsHint, len(a.Steps))
 	if !a.GoodMatch {
@@ -1502,14 +1566,43 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	}
 }
 
+// Prioritize the requested reads before truncating the answer. A step's
+// best match may be outside the whole request's top results at a small limit.
+func prioritizeReadSteps(a *searchAnswer, limit int) {
+	ordered := make([]searchResult, 0, len(a.Results))
+	seen := make(map[string]bool)
+	for _, step := range a.Steps {
+		if step.Intent != intentRead || len(step.Results) == 0 {
+			continue
+		}
+		r := step.Results[0]
+		if r.Effect == effectRead && !seen[r.Command] {
+			seen[r.Command] = true
+			ordered = append(ordered, r)
+		}
+	}
+	if len(ordered) == 0 {
+		return
+	}
+	if len(a.Results) == 0 || ordered[0].commandLine() != a.Results[0].commandLine() {
+		a.GoodMatch, a.named, a.share = false, false, 0
+	}
+	for _, r := range a.Results {
+		if !seen[r.Command] {
+			ordered = append(ordered, r)
+		}
+	}
+	a.Results = ordered[:min(len(ordered), limit)]
+}
+
 // Never combine a single-record action from one task with a noun from another.
 // Apply the result limit after resolving each task independently.
 func keepSelectedActions(a *searchAnswer, limit int) {
 	seen := map[string]bool{}
 	a.Results = a.Results[:0]
-	a.GoodMatch, a.named, a.lead = false, false, 0
+	a.GoodMatch, a.named, a.share = false, false, 0
 	for _, step := range a.Steps {
-		if !step.GoodMatch || len(step.Results) == 0 {
+		if len(step.Results) == 0 || (!step.GoodMatch && step.Results[0].Effect != effectRead) {
 			continue
 		}
 		r := step.Results[0]
@@ -1527,23 +1620,20 @@ func keepSelectedActions(a *searchAnswer, limit int) {
 // not with its answers is no confident answer, and the best-ranked command
 // that changes data is named when it matched more of the words than the
 // first, since the reads were put ahead of it on the strength of one verb.
-func readFirst(a *searchAnswer, ask searchAsk, ordered []fusedCommand, terms []string) {
+func readFirst(a *searchAnswer, ask searchAsk, ordered []effectCandidate) {
 	if ask.intent != intentRead || len(a.Results) == 0 {
 		return
 	}
-	termSet := termSetOf(terms)
 	for _, f := range ordered {
-		switch tier := ask.tier(f, termSet); {
-		case tier == 3:
-			continue
-		case f.key == a.Results[0].Command && tier != 0:
+		switch tier := f.tier; {
+		case f.command == a.Results[0].Command && tier != 0:
 			a.GoodMatch = false
 			a.Hint = "No command that only reads matches; these change data. " + weakMatchHint
 			return
 		case tier != 0:
 			if math.Round(f.coverage*100)/100 > a.Results[0].Coverage {
 				a.Hint = strings.TrimSpace(fmt.Sprintf("Read as a request to read, so commands that only read come first; `%s` (%s) matched more of its words. %s",
-					f.key, effectOfLine(f.key, f.try), a.Hint))
+					f.command, effectOfLine(f.command, f.try), a.Hint))
 			}
 			return
 		}

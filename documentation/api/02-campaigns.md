@@ -87,7 +87,11 @@ curl -X POST https://your-domain.com/api/v3/campaigns \
 The key identifies one batch. Retrying it with the same rows replays the
 recorded response instead of re-applying them; reusing a key for anything
 else — different rows, or a different endpoint — is refused with `422`, so
-mint a new key for a new batch.
+mint a new key for a new batch. A retry sent while the first request is still
+running is a `409` (`idempotency_in_flight`): wait and send it again. If the
+first request died part-way, retries are a `409` (`idempotency_indeterminate`)
+once five minutes have passed: read the records, then send the missing rows
+under a new key. No row is stored twice either way.
 
 Rows without an `aff_campaign_id` (or `id`) are created and must include all
 required fields. Rows with an existing ID are updated and may send only the

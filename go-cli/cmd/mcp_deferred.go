@@ -769,9 +769,15 @@ func mcpCLIOnly(tree commandTree, task string) []mcpCLICommand {
 			continue
 		}
 		first := step.Results[0]
-		if step.GoodMatch || first.Effect == effectRead || namesSetupTask(step, first) {
+		setup, _ := askOf(step.Part, step.Intent).setupTopic()
+		if step.GoodMatch || first.Effect == effectRead || namesSetupTask(step, first) || (setup != "" && first.Command == setup) {
 			add(first)
 		}
+	}
+	// With a specific suggestion for each step, unrelated alternatives
+	// from the combined query would look like extra work.
+	if len(answer.Steps) > 0 && len(out) == len(answer.Steps) {
+		return out
 	}
 	for _, r := range answer.Results {
 		if len(answer.Steps) > 0 && r.Effect != effectRead {

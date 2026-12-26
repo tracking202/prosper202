@@ -52,6 +52,7 @@ var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"conversion", "get inbound-log list match-methods offline-export uploads", "create import mark-subids pixel postback-url simulate upload-revenue", "delete delete-subids reset-subids undo-upload"},
 	{"conversion inbound-log", "", "record", ""},
 	{"conversion postback-auth", "readiness", "get set", "rotate"},
+	{"conversion saved-postback", "get list readiness", "apply-mode create update", "delete rotate"},
 	{"conversion shopify-refunds", "list", "record", "close"},
 	{"destination", "accounts campaigns check-payload conversion-actions deliveries get hash-match list", "backfill connect create geo-bids pick resend test update", "delete"},
 	{"eval", "", "run", ""},

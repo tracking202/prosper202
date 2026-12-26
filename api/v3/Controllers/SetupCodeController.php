@@ -13,6 +13,7 @@ use Api\V3\Support\LandingPageCheckLimit;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TrackingBaseLookup;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
+use Prosper202\Conversion\PostbackAuth\SavedPostbackStore;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\LandingPageCheck;
 use Prosper202\Setup\LandingPageCheckResult;
@@ -235,7 +236,8 @@ final class SetupCodeController
      * conversions:write), since once the account requires it the token records and
      * reverses them.
      * For any other the URLs leave it out and postback_token_withheld says
-     * why; nothing is minted or opened for it.
+     * why; nothing is minted or opened for it. postback_id builds them for a
+     * saved postback, with its id and its own token.
      *
      * @param array<string, mixed> $query the query string, as sent
      * @param array<string, mixed>|null $server the request ($_SERVER)
@@ -243,7 +245,7 @@ final class SetupCodeController
      */
     public function postbackCode(array $query, ?array $server = null, bool $withToken = false): array
     {
-        self::refuseUnknown($query, ['amount', 'subid', 'campaign_id', 'scheme'], 'GET /conversions/postback-code takes amount, subid, campaign_id and scheme');
+        self::refuseUnknown($query, ['amount', 'subid', 'campaign_id', 'scheme', 'postback_id'], 'GET /conversions/postback-code takes amount, subid, campaign_id, scheme and postback_id');
         $errors = [];
         $values = [];
         foreach (['amount', 'subid'] as $key) {
@@ -275,6 +277,16 @@ final class SetupCodeController
                 $errors['campaign_id'] = "Campaign $campaignId is not yours, or it was removed";
             }
         }
+        $postback = null;
+        if (array_key_exists('postback_id', $query)) {
+            $postbackId = is_string($query['postback_id']) ? self::positiveId($query['postback_id']) : null;
+            $postback = $postbackId === null || !$withToken ? null : $this->savedPostbacks()->find($this->userId, $postbackId, time());
+            if ($postback === null) {
+                $errors['postback_id'] = $withToken
+                    ? 'Must be one of your saved postbacks (a whole number from `p202 conversion saved-postback list`)'
+                    : 'Needs a key with conversions:write, as the saved postbacks do';
+            }
+        }
         if ($errors !== []) {
             throw new ValidationException('Invalid postback code request', $errors);
         }
@@ -286,13 +298,25 @@ final class SetupCodeController
         $root = $base . 'tracking202/static/';
         // Every URL carries the account's postback token, minted the first
         // time one is handed out (Prosper202\Conversion\PostbackAuth), for a
-        // caller that may write conversions.
-        $store = new PostbackAuthStore(new Connection($this->db));
+        // caller that may write conversions; a saved postback's carry its id
+        // and its own token.
+        $auth = null;
         $skip = LookupOptions::skipInitialization($server);
-        $auth = $withToken && !$skip ? $store->ensureCredentials($this->userId, time()) : null;
-        $mode = $auth?->mode ?? ($skip ? $store->storedMode($this->userId) : $store->mode($this->userId));
-        $token = $auth === null ? null : (string) $auth->token;
-        $snippets = PostbackCode::snippets($root, $values['amount'], $campaignId === null ? '' : (string) $campaignId, $values['subid'], (string) $token);
+        if ($postback !== null) {
+            $mode = $postback->mode;
+            $token = $this->savedPostbacks()->shown($postback, time())['settings']->token;
+            if ($token === null) {
+                throw new ValidationException('Invalid postback code request', ['postback_id' => 'The token of saved postback ' . $postback->id
+                    . ' cannot be opened; make a new one: POST /conversions/postbacks/' . $postback->id . '/rotate']);
+            }
+        } else {
+            $store = new PostbackAuthStore(new Connection($this->db));
+            $auth = $withToken && !$skip ? $store->ensureCredentials($this->userId, time()) : null;
+            $mode = $auth?->mode ?? ($skip ? $store->storedMode($this->userId) : $store->mode($this->userId));
+            $token = $auth === null ? null : (string) $auth->token;
+        }
+        $snippets = PostbackCode::snippets($root, $values['amount'], $campaignId === null ? '' : (string) $campaignId, $values['subid'],
+            (string) $token, $postback === null ? '' : $postback->publicId);
 
         return ['data' => [
             'scheme' => substr($base, 0, (int) strpos($base, '://')),
@@ -300,13 +324,23 @@ final class SetupCodeController
             'amount' => $values['amount'],
             'subid' => $values['subid'],
             'campaign_id' => $campaignId,
+            // The saved postback the URLs name; null for the account's own.
+            'postback_id' => $postback?->id,
+            'postback_name' => $postback?->name,
             'postback_token' => $token,
-            'postback_token_withheld' => $skip && $withToken
-                ? 'This lookup skipped initialization. Use Setup › Postback / Pixel for a complete URL.'
-                : ($auth === null ? self::TOKEN_WITHHELD : null),
+            'postback_token_withheld' => match (true) {
+                $token !== null => null,
+                $skip && $withToken => 'This lookup skipped initialization. Use Setup › Postback / Pixel for a complete URL.',
+                default => self::TOKEN_WITHHELD,
+            },
             'postback_auth_mode' => $mode->value,
             'postback_auth_recovered' => $auth?->recoveryNotice(),
         ] + $snippets];
+    }
+
+    private function savedPostbacks(): SavedPostbackStore
+    {
+        return new SavedPostbackStore(new Connection($this->db));
     }
 
     /**

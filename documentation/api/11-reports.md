@@ -2051,9 +2051,14 @@ account's are not counted (`other_currency_rows` says how many). With no
 ledger row in the window, a report has no `spend_ledger` and is exactly what
 it was before the ledger existed. The report pages in the browser cost
 clicks the same way (Overview's tables and chart, Group Overview, Breakdown,
-Day and Week Parting, every Analyze report and Custom Variables) and say how
-far the spend data reaches above their figures. A page reading every
-account's clicks at once costs them at CPC, as the ledger is an account's.
+Day and Week Parting, Rotator Breakdown, every Analyze report and Custom
+Variables) and say how far the spend data reaches above their figures. So do
+the [attribution breakdown](13-attribution.md) and its exports, the
+[LTV breakdown](20-ltv.md)'s spend, and the
+[money-loss alert](../features/money-loss-alerts.md) for spend with no
+conversions. A page reading every
+account's clicks at once costs them at CPC, as the ledger is an account's,
+and the legacy v1 and v2 reports API keeps to each click's CPC.
 
 ## A click a redirector link re-clicked
 
