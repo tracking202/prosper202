@@ -301,6 +301,7 @@ function RunHourlyCronJob()
         // The inbound log keeps each account's newest requests (InboundLog::KEEP_PER_ACCOUNT).
         PruneInboundLog();
         PruneContactHashes();
+        PruneLicenceAnswers();
         PruneWaitingPostbacks();
 
         // The audit log's lines past the days an administrator keeps them; none by default.
@@ -906,6 +907,20 @@ function PruneContactHashes(): void
         }
     } catch (\Throwable $e) {
         error_log('Hashed contact details prune failed: ' . $e->getMessage());
+    }
+}
+
+/** Licence answers no grace period reads any more: every key ever typed left one before 1.9.84. */
+function PruneLicenceAnswers(): void
+{
+    try {
+        $deleted = (new \Prosper202\License\MysqlLicenceAnswerStore(getDatabaseConnection()))
+            ->prune(time() - \Prosper202\License\ShellAccessCache::GRACE_SECONDS);
+        if ($deleted > 0) {
+            echo 'Licence answers: ' . $deleted . ' older than 30 days deleted<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Licence answers prune failed: ' . $e->getMessage());
     }
 }
 

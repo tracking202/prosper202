@@ -224,6 +224,29 @@ class ShellAccessCache
     }
 
     /**
+     * recordLicence() for a key typed into a form, one of which answers with
+     * nobody signed in: a refusal of a key the record does not hold leaves
+     * no row, so typing keys adds none (L7G2). It is still kept in this
+     * cache, where write() prunes it.
+     *
+     * @param array{valid: bool, paid: ?bool}|null $licence
+     */
+    public static function recordTypedKey(?LicenceAnswerStore $answers, string $key, ?array $licence): void
+    {
+        if ($answers !== null && $licence !== null && !$licence['valid']) {
+            try {
+                if ($answers->lastAnswer(hash('sha256', $key), self::QUESTION_VALID) === null) {
+                    ShellAccessCache::write($key, false);
+                    return;
+                }
+            } catch (\Throwable $e) {
+                error_log(static::class . ': ' . $e->getMessage());
+            }
+        }
+        self::recordLicence($answers, $key, $licence);
+    }
+
+    /**
      * Copy this cache's answers younger than GRACE_SECONDS into the durable
      * record: each entry's name is its key's SHA-256 and its mtime is when
      * the answer came, so nothing is invented. An answer the record already

@@ -59,7 +59,7 @@ function p202_check_typed_key(string $key): ?string
 
 /**
  * Record the licence service's answer for a key a form confirmed, so the
- * grace period knows it (ShellAccessCache::recordLicence()); none records
+ * grace period knows it (ShellAccessCache::recordTypedKey()); none records
  * nothing.
  *
  * @param array{valid: bool, paid: ?bool}|null $licence
@@ -69,7 +69,7 @@ function p202_record_key_answer(string $key, ?array $licence): void
     if (($licence['valid'] ?? false) === true) {
         \Prosper202\License\InstallLicence::askSoon();
     }
-    \Prosper202\License\ShellAccessCache::recordLicence(
+    \Prosper202\License\ShellAccessCache::recordTypedKey(
         \Prosper202\License\MysqlLicenceAnswerStore::ofThisInstall(),
         trim($key),
         $licence
