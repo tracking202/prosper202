@@ -124,6 +124,15 @@ final class Receiver
                 ), null];
             }
             $this->verifiedFor = $verification->accounts();
+            if (ProviderReceiptSchema::needsRepair($this->db)) {
+                return [new Outcome(
+                    OutcomeKind::UPGRADE_PENDING,
+                    'Payment receipt storage needs an upgrade. Open 202-config/upgrade.php while signed in, '
+                        . 'then send the notification again.',
+                    null,
+                    count($this->verifiedFor) === 1 ? $this->verifiedFor[0] : null
+                ), null];
+            }
             $notification = $this->provider->parse($request);
         } catch (Refusal $refusal) {
             // A verified request is its account's, so the inbound log can show it there.
@@ -155,7 +164,7 @@ final class Receiver
                     && in_array($outcome->kind, [OutcomeKind::RECORDED, OutcomeKind::DUPLICATE, OutcomeKind::CONFLICT], true)) {
                     $sale = $outcome;
                     $outcome = (new SettlementCoordinator($this->db, $this->provider))
-                        ->afterSale($sale, $notification->transactionId, $request);
+                        ->afterSale($sale, $notification->transactionId, $request, $verification->accounts());
                 }
                 $outcome = $this->keepRefusedShopifyRefund($outcome);
             }
@@ -209,8 +218,9 @@ final class Receiver
 
     /**
      * What the log keeps of a notification: the outcome and the values the
-     * adapter read, never a secret or the buyer's details. A request that
-     * did not verify is named by the address it came from. One that more
+     * adapter read, never a secret or the buyer's details, nor an address
+     * sent as one of them (Redactor). A request that did not verify, or
+     * could not be read, is named by the address it came from. One that more
      * than one account's stored secret verifies names them all: the
      * click's owner among them is the one credited (K4SH), and the
      * operator sees which accounts store the key.
@@ -226,12 +236,12 @@ final class Receiver
             $line .= ', verified by the stored secret of accounts ' . implode(', ', $this->verifiedFor);
         }
         if ($notification !== null) {
-            $parts = [$notification->event . ' (' . $notification->kind->value . ')'];
+            $parts = [Redactor::sentence($notification->event) . ' (' . $notification->kind->value . ')'];
             if ($notification->clickId !== null) {
                 $parts[] = 'click ' . $notification->clickId;
             }
             if ($notification->transactionId !== null) {
-                $parts[] = 'transaction ' . $notification->transactionId;
+                $parts[] = 'transaction ' . Redactor::scalar($notification->transactionId);
             }
             if ($outcome->accountId !== null) {
                 $parts[] = 'account ' . $outcome->accountId;
@@ -242,6 +252,6 @@ final class Receiver
             $line .= ', ' . implode(', ', $parts);
         }
 
-        return $line . ': ' . $outcome->message;
+        return $line . ': ' . Redactor::sentence($outcome->message);
     }
 }

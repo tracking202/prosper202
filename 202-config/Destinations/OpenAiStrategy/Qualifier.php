@@ -6,6 +6,7 @@ namespace Prosper202\Destinations\OpenAiStrategy;
 
 use Prosper202\Attribution\CountedAmount;
 use Prosper202\Bids\CampaignEconomics;
+use Prosper202\Click\FirstVisit;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
@@ -73,26 +74,31 @@ final class Qualifier
         if (($strategy['new_customers_only'] ?? true) === true && !$unknown && $this->returning($userId, $settings, $conv, $customer, $primary)) {
             $reasons[] = 'returning_customer';
         }
-        $profit = $margin === null ? null : (int) round($net * $margin / 100);
-        // An event that carries no amount (a booking, a lead) is not judged by the money rules.
+        // A decimal(11,5) sale times a margin of at most 100.00000%
+        // fits in a signed 64-bit integer. Keep all twelve fractional places
+        // until the adapter rounds once at the currency's minor unit.
+        $profit = $margin === null ? null : $net * (int) round($margin * 100_000);
+        // A free order is still judged against monetary minimums. Amountless
+        // steps such as leads and bookings are judged by their own event history.
+        $monetary = $gross > 0 || OpenAiAdsDestination::eventType($settings, $campaignId) === 'order_created';
         $thresholds = is_string($strategy['min_value'] ?? null) || is_string($strategy['min_profit'] ?? null);
-        if ($gross > 0 && $thresholds && !$this->inAccountCurrency($userId, $conv)) {
+        if ($monetary && $thresholds && !$this->inAccountCurrency($userId, $conv)) {
             // The minimums are in the account's currency; a sale recorded in another is not compared with them.
             $reasons[] = 'other_currency';
-        } elseif ($gross > 0) {
+        } elseif ($monetary) {
             if (is_string($strategy['min_value'] ?? null) && $net < Amount::toUnits($strategy['min_value'])) {
                 $reasons[] = 'below_min_value';
             }
             if (is_string($strategy['min_profit'] ?? null)) {
                 if ($profit === null) {
                     $reasons[] = 'no_margin';
-                } elseif ($profit < Amount::toUnits($strategy['min_profit'])) {
+                } elseif (intdiv($profit, 10_000_000) < Amount::toUnits($strategy['min_profit'])) {
                     $reasons[] = 'below_min_profit';
                 }
             }
         }
         $amount = match ($basis) {
-            'profit' => $profit === null ? null : Amount::fromUnits($profit),
+            'profit' => $profit === null ? null : sprintf('%d.%012d', intdiv($profit, 1_000_000_000_000), $profit % 1_000_000_000_000),
             default => $netText,
         };
         $goal = $reasons === [];
@@ -168,24 +174,48 @@ final class Qualifier
         $stmt = $read('SELECT customer_id FROM 202_customers WHERE user_id = ? AND (customer_id = ? OR merged_into_customer_id = ?)');
         $this->conn->bind($stmt, 'iii', [$userId, $terminal, $terminal]);
         $ids = array_values(array_unique([$customerId, $terminal, ...array_map(static fn (array $r): int => (int) $r['customer_id'], $this->conn->fetchAll($stmt))]));
-        $ids = array_slice($ids, 0, 500);
         $type = OpenAiAdsDestination::eventType($settings, (int) $conv['campaign_id']);
         $campaigns = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
-        $stmt = $read('SELECT DISTINCT cl.campaign_id FROM 202_conversion_logs cl
-            WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')
-              AND cl.deleted = 0 AND cl.superseded_by IS NULL AND cl.reverses_conv_id IS NULL AND cl.conv_id <> ?
-              AND (cl.conv_time < ? OR (cl.conv_time = ? AND cl.conv_id < ?))
-            LIMIT 1000');
-        $convTime = (int) $conv['conv_time'];
-        $convId = (int) $conv['conv_id'];
-        $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)) . 'iiii', [$userId, ...$ids, $convId, $convTime, $convTime, $convId]);
-        foreach ($this->conn->fetchAll($stmt) as $earlier) {
-            $campaign = (int) $earlier['campaign_id'];
-            if ($campaigns !== [] && !in_array($campaign, $campaigns, true)) {
-                continue;
-            }
-            if (OpenAiAdsDestination::eventType($settings, $campaign) === $type) {
-                return true;
+        // A previous free order makes another free order a repeat. Only
+        // the first paid order gets to disregard its free predecessors.
+        $paidOrder = $type === 'order_created' && Amount::toUnits((string) $conv['click_payout']) > 0;
+        // Preserve the same traffic facts as TrafficSourcePixels::clickTokens
+        // until scope has been checked. A campaign can span several sources.
+        // Use the first visit for the source and the maximum stored oppref
+        // on a click, without issuing one additional query per prior order.
+        $traffic = match ($settings['scope'] ?? 'oppref') {
+            'source' => ', ' . FirstVisit::sourceForConversion() . ' AS traffic_source',
+            'oppref' => ', (SELECT MAX(g.oppref) FROM 202_google g
+                WHERE g.click_id = cl.click_id AND EXISTS (SELECT 1 FROM 202_clicks c
+                    WHERE c.click_id = cl.click_id AND c.user_id = cl.user_id)) AS oppref',
+            default => '',
+        };
+        // Bound each query, never the history. A later merged record or
+        // campaign may be the only one in this destination's scope.
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $stmt = $read('SELECT DISTINCT cl.campaign_id' . $traffic . ' FROM 202_conversion_logs cl
+                WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')
+                  AND cl.deleted = 0 AND cl.payable = 1 AND cl.click_payout ' . ($paidOrder ? '>' : '>=') . ' 0
+                  AND cl.superseded_by IS NULL AND cl.superseded_reason IS NULL AND cl.reverses_conv_id IS NULL AND cl.conv_id <> ?
+                  AND (cl.conv_time < ? OR (cl.conv_time = ? AND cl.conv_id < ?))');
+            $convTime = (int) $conv['conv_time'];
+            $convId = (int) $conv['conv_id'];
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($chunk)) . 'iiii', [$userId, ...$chunk, $convId, $convTime, $convTime, $convId]);
+            foreach ($this->conn->fetchAll($stmt) as $earlier) {
+                $campaign = (int) $earlier['campaign_id'];
+                if ($campaigns !== [] && !in_array($campaign, $campaigns, true)) {
+                    continue;
+                }
+                if (OpenAiAdsDestination::scopeRefusal(
+                    $settings,
+                    (int) ($earlier['traffic_source'] ?? 0),
+                    trim((string) ($earlier['oppref'] ?? ''))
+                ) !== null) {
+                    continue;
+                }
+                if (OpenAiAdsDestination::eventType($settings, $campaign) === $type) {
+                    return true;
+                }
             }
         }
 

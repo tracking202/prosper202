@@ -870,6 +870,89 @@ through a proxy `P202_TRUSTED_PROXIES` does not list, which places those
 visitors where the proxy is. The proxy's address is shown in Account ›
 Settings, to administrators.
 
+### Writing the calls to a Google Ads campaign
+
+A Google Ads destination that is connected and has an account picked
+(`documentation/features/destinations.md`) can take the calls itself. In the
+app, Geo Confidence shows an *Apply to Google Ads* panel to a user with the
+Setup section when some location is judged `scale`, `pull` or `exclude`:
+choose a campaign, preview the changes, then press *Apply*. In the API,
+`GET /destinations/{id}/google-ads/campaigns` lists the account's campaigns
+and `POST /destinations/{id}/google-ads/geo-bids` previews (`?dry_run=1`)
+and applies; in the CLI, `p202 destination campaigns <id>` and
+`p202 destination geo-bids <id> --campaign <ID> --dry-run`, then the same
+with `--plan`.
+API keys covered by AI agent limits can preview these changes. A person
+applies them from Geo Confidence.
+
+- **What is written.** The percentage for a location judged `scale` or `pull`
+  applies once to its effective current bid. A 30% reduction from a 1.10
+  modifier writes 0.77. The starting modifier comes from the location, the
+  nearest applicable containing target with a modifier, or the neutral
+  value 1.00. Ambiguous starting bids and results outside Google's range
+  of 0.10 to 10.00 are left alone. One judged `exclude` is excluded from
+  the campaign. `keep` and `early` are left alone. Prosper202 matches
+  locations by name and country. It verifies the hierarchy for both current
+  criteria and proposed changes. A city with a known region must have a verified
+  administrative ancestor of the same name. If multiple plausible cities remain,
+  the report leaves that location alone.
+- **What is never done.** Where the campaign shows is never widened: a bid is
+  set only on a location the campaign targets or one inside a verified
+  broader target (a state of a targeted country) and not inside a location it excludes, and an
+  exclusion is never added for a location the campaign targets or one that
+  holds, or could hold, a target (a targeted postal code names no city, so a
+  city in its state is left alone even if the postal path names a county).
+  A separate child exclusion is also skipped when a verified parent already
+  excludes it. A campaign that also targets a radius or
+  a location group takes no exclusions. A campaign that targets every
+  location takes exclusions but no new bids. Smart Bidding campaigns (target
+  CPA or ROAS, maximise conversions or conversion value), and any whose bid
+  strategy Google does not name, take exclusions only. A destination that is
+  switched off changes nothing. Only Search, Display and Shopping campaigns
+  are changed, at most 1000 locations at once.
+- **Preview, then apply what was shown.** Preview leaves Google Ads unchanged.
+  It lists `changes` (each with the effective bid before and after), `left_alone` with
+  the reasons, `warnings`, Google's own check of the changes (`google_check`:
+  `accepted` true, false with Google's message, or null when Google could
+  not be asked), and a `plan`. Apply with the selected destination and the
+  same plan. If a starting
+  bid, proposed change or campaign name or status differs from the preview, the answer
+  is a `409` and nothing is written. Run another preview to obtain a new plan.
+  A fixed `time_from` and `time_to` keep the report window from moving.
+- **Apply once.** Prosper202 records the underlying click observations and their
+  report-value revisions before contacting Google. The same observations cannot
+  move the campaign's bids again through a different filter, narrower window,
+  destination alias or geographic level. Distinct clicks with identical totals
+  remain eligible. A location can receive a new recommendation when it has new
+  or revised observations. Report rows resolving to the same Google location
+  share the result. Conflicting actions for the same location are left alone.
+  Narrow the report to at most 50,000 observations per plan. Concurrent requests
+  for the same campaign get a `409` with `details.reason` `campaign_busy`.
+- **One change, read back.** Prosper202 sends the operations together and lists
+  what the campaign shows afterwards in `applied`. An updated criterion must
+  retain its identity. Immediate and later read-back both check the approved
+  location and its verified ancestors, including their IDs and types. A refusal
+  before sending can be retried. A confirmed refusal is a `422` with Google's reason. An uncertain result is a `502` with
+  `details.reason` `unconfirmed`. Preview again to check what Google shows.
+  When the recorded targets are visible, the preview marks them already
+  applied. While any target still cannot be verified, `verification_pending`
+  is true and further campaign writes are held (`409` on apply with
+  `details.reason` `pending_verification`). The earlier bids can stay visible
+  while a request is in flight. If the hold persists, check the campaign
+  in Google Ads and contact your Prosper202 administrator to investigate.
+- **Which clicks.** Name the traffic source whose clicks Google sent with
+  `ppc_account_id` or `ppc_network_id`. To use every traffic source, omit
+  both source filters and set `all_traffic_sources: true`. A source that
+  covers more than one traffic source account's cost is refused with a
+  `422` on `report`, as the report withholds its own lists then
+  (`exports_withheld_because`); with `all_traffic_sources` the pooled
+  figures are written and `warnings` says so. A city the report marks
+  `ambiguous` is left alone.
+
+It needs both `access_to_setup_section` and `access_to_campaign_data`.
+Servers that serve it list `features.google_ads_geo_bids` in
+`/capabilities` (1.9.81 and later).
+
 ## Platform claims
 
 `GET /reports/claims?claimed_conversions=3:480,5:260&period=last30` puts the
@@ -1968,9 +2051,14 @@ account's are not counted (`other_currency_rows` says how many). With no
 ledger row in the window, a report has no `spend_ledger` and is exactly what
 it was before the ledger existed. The report pages in the browser cost
 clicks the same way (Overview's tables and chart, Group Overview, Breakdown,
-Day and Week Parting, every Analyze report and Custom Variables) and say how
-far the spend data reaches above their figures. A page reading every
-account's clicks at once costs them at CPC, as the ledger is an account's.
+Day and Week Parting, Rotator Breakdown, every Analyze report and Custom
+Variables) and say how far the spend data reaches above their figures. So do
+the [attribution breakdown](13-attribution.md) and its exports, the
+[LTV breakdown](20-ltv.md)'s spend, and the
+[money-loss alert](../features/money-loss-alerts.md) for spend with no
+conversions. A page reading every
+account's clicks at once costs them at CPC, as the ledger is an account's,
+and the legacy v1 and v2 reports API keeps to each click's CPC.
 
 ## A click a redirector link re-clicked
 

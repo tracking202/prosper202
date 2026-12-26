@@ -208,9 +208,9 @@ my.tracking202.com).
 }
 ```
 
-`version` is the code's, `schema_version` the database's (`202_version`);
-`database_upgrade_needed` is true when they differ, which is when
-`202-config/upgrade.php` runs. `memcache.running` is whether the server named
+`version` is the code's version and `schema_version` is the database's version from `202_version`.
+`database_upgrade_needed` is true when the versions differ or the payment receipt schema needs repair.
+Open `202-config/upgrade.php` while signed in to run the upgrade. `memcache.running` is whether the server named
 by `$mchost` answers. `dataengine.minutes_left` counts one task a minute, as
 the page does. `keyword_preference` is the caller's.
 
@@ -457,7 +457,8 @@ days, and how the account reads that URL (`read_as`); `more` is true when
 the newest 499 JVZoo requests do not reach back that far, so the counts are
 at least these. Either key is left out when it cannot be read (before the
 upgrade has run), never served as zero. A notification is held for 90 days,
-and only in a currency an account can count in.
+and only in a currency an account can count in. A refund that arrives while
+its sale is held is held with it, whatever the account counts in by then.
 
 `POST /system/integrations/record-held` with `{"integration": "shopify"}`
 (or `paykickstart`, `zaxaa`) is the card's Record button: the caller's held

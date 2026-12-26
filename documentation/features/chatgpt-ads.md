@@ -94,6 +94,9 @@ connection):
    destination over makes `order_created`). A setting already on the pixel is found rather than made
    again, and a new destination sends the first type picked. Each step says
    what it did.
+   To move to another pixel later, run setup again with the pixel id, its
+   source id and its Conversions API key under Advanced: the destination sends
+   to that pixel from then on, conversions still waiting included.
    Where OpenAI has pixel or key creation switched off for your account, setup
    says so: make them in Ads Manager and give them under Advanced.
 3. Test the destination. *Send test* sends a made-up event that OpenAI checks
@@ -213,6 +216,9 @@ picked another; for a `custom` type, its custom event name), and as its
 revenue upload does, goes under the first one's id). Otherwise OpenAI counts
 the sale twice. Don't load it twice: with the switch on, remove your own.
 
+The page can also ask these visitors a short question and match its wording to
+the ad ([A question and matching wording for AI ad visitors](ai-ad-visitors.md)).
+
 ## 5. Make cost what OpenAI billed
 
 Until now each click costs the CPC typed on its tracker. To use what OpenAI
@@ -223,8 +229,9 @@ billed per ad per hour into the spend ledger; the first runs read back about
 30 days. After a rate limit or a refused key it waits longer before trying
 again (doubling from an hour to a day, or as long as OpenAI asks, up to a week), and the card says why. Without a cron job it still runs once an hour while someone is signed
 in and loading pages; a cron job or AutoCron keeps it going when nobody is on
-the site. `p202 spend sync run` runs it now, once the sync is turned on. The card shows the last run, how far the spend reaches, and
-any error.
+the site. `p202 spend sync run` runs it now, once the sync is turned on. The card shows the last run, how far the spend reaches, what
+is still to be read, and any error. OpenAI's own conversion counts are read with it: a sale counts on the day of
+its click, so once a day the last 30 days are read again.
 
 Reports then cost each click that carries an ad at its share of that ad's
 spend for the hour, and say how far the spend data reaches. A click whose ad
@@ -318,11 +325,46 @@ changes nothing:
   OpenAI's count covers that campaign, Prosper202's count still covers the
   whole destination, and the report gives no delivery-gap warning.
 - **attribution**: last click beside a multi-touch model for each traffic source.
+  Source cost uses each click's share of billed spend for its ad and hour,
+  falling back to the click's CPC. When the window includes spend ledger rows,
+  `attribution.spend_ledger` shows how far billing data reaches, the account
+  currency, any rows excluded for currency and unallocated spend across the
+  account.
 
-To theme an ad group, add `p202_theme=<theme>` to its template with
+### Change ad groups from here
+
+Each change can be previewed with `--dry-run` and, with `--staged`, proposed for
+a person to approve before it reaches OpenAI:
+
+```bash
+p202 ad-campaign set-hints 1 adgrp_12 --add "budget weekend trips" --dry-run
+p202 ad-campaign set-target 1 adgrp_12 --target 42.50 --dry-run
+p202 ad-campaign create-ad-group 1 cmpn_101 --name "Budget trips" --theme budget \
+    --like adgrp_12 --hints-file budget.txt --dry-run
+```
+
+- **Context hints**: OpenAI replaces an ad group's list whole. The change is sent
+  with the list it was made from; if the hints changed at OpenAI since (someone
+  edited them in Ads Manager, or a proposal waited), it is refused and nothing is
+  sent. The answer keeps the previous list.
+- **Target cost**: an exact amount in the ad account's currency. The billing event
+  and audience bid multipliers are kept. An ad group on another bidding strategy
+  moves to Target CPA only with `--switch-strategy`.
+- **New ad group for one theme**: its bidding is copied from another ad group of
+  the same campaign, it starts paused, and `p202_theme=<theme>` is added to its
+  tracking template. The landing page can read `p202_theme` to match its
+  headline and wording to the theme of the ad that brought the visitor.
+  If the source bid cannot be copied, choose a different group or use
+  `--target` to set Target CPA. The billing event and any audience bid
+  multipliers still have to be readable.
+  A staged creation applies the settings shown in its saved preview. If
+  OpenAI creates the group but its saved settings differ from the request,
+  Prosper202 returns the group ID and the fields to inspect before activation.
+  If creation is unconfirmed, check for the new group before trying again.
+  For the campaign above, run `p202 ad-campaign list 1 --level ad-groups --campaign-id cmpn_101 --json`.
+
+To theme an existing ad group, add `p202_theme=<theme>` to its template with
 `p202 ad-campaign set-template <connection> <adgrp_…> --level ad-groups`.
-The landing page can read `p202_theme` to match its headline and wording to
-the theme of the ad that brought the visitor.
 
 ## Without an Advertiser API key
 
@@ -347,8 +389,9 @@ and on a money-loss alert), and the template push.
 
 An AI assistant connected through `p202 mcp` can check the connected ad
 account, read the destination's delivery log and send it a test event, list,
-pause and activate campaigns, read spend and the spend sync's status, and read and
-change the optimization strategy. Ask for each change as a dry run first: a pause or an activate changes the
+pause and activate campaigns, read spend and the spend sync's status, read and
+change the optimization strategy, and change an ad group's hints or target or
+make a themed one. Ask for each change as a dry run first: it changes the
 campaign at OpenAI at once. Connecting the ad account, running setup and sending a real
 test event are done on the page or with the CLI commands above. Of the ad account tools, the
 hosted Prosper202 connector offers the campaign tools and the connection list

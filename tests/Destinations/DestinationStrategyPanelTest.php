@@ -30,6 +30,10 @@ final class DestinationStrategyPanelTest extends TestCase
         self::assertStringContainsString('name="opt_max_refund_pct" value="50"', $blank);
         self::assertStringContainsString('<option value="custom" selected', $blank);
 
+        self::assertStringContainsString('this percentage or more', $blank);
+        self::assertStringContainsString('Both minimums use the account currency', $blank);
+        self::assertStringContainsString('sales in other currencies do not qualify', $blank);
+
         $stored = p202_destination_strategy_fields(4, ['optimize' => ['enabled' => true, 'hold_days' => 1, 'new_customers_only' => false, 'min_value' => '25.00000', 'others' => 'withhold', 'value' => 'profit', 'margin_pct' => 35]], null, []);
         self::assertMatchesRegularExpression('/name="opt_enabled" value="1" checked/', $stored);
         self::assertDoesNotMatchRegularExpression('/name="opt_new_customers_only" value="1" checked/', $stored);
@@ -44,6 +48,14 @@ final class DestinationStrategyPanelTest extends TestCase
         self::assertStringContainsString('hold_days must be 0 to 6.', $posted);
         self::assertDoesNotMatchRegularExpression('/name="opt_enabled" value="1" checked/', $posted, 'an unticked box stays unticked');
         self::assertStringContainsString('<option value="later" selected', $posted, 'a value the form does not list is offered, selected');
+    }
+
+    public function testCustomEventExplainsWhyThereIsNoPreview(): void
+    {
+        $message = 'Choose a standard event before previewing the strategy.';
+        $html = p202_destination_strategy_flash(['preview' => null, 'target' => [], 'strategy_unavailable' => $message]);
+        self::assertStringContainsString($message, $html);
+        self::assertStringNotContainsString('switched on', $html);
     }
 
     public function testThePreviewSaysWhatWouldCountAndWhy(): void
@@ -68,6 +80,12 @@ final class DestinationStrategyPanelTest extends TestCase
         self::assertStringContainsString('Target cost per order_created: Each is worth 48.00 to 72.00 in profit (80% range). Set the target at 38.40 USD or lower.', p202_destination_strategy_flash($read));
 
         self::assertStringContainsString('nothing to preview yet', p202_destination_strategy_flash(['on' => true, 'preview' => ['days' => 30, 'checked' => 0, 'goal' => [], 'excluded' => []]]));
+        $read['preview'] = ['days' => 30, 'checked' => 0, 'goal' => [], 'excluded' => []];
+        $empty = p202_destination_strategy_flash($read);
+        self::assertStringContainsString('nothing to preview yet', $empty);
+        self::assertStringContainsString('Set the target at 38.40 USD or lower.', $empty);
+        $read['target'] = [['event_type' => 'order_created', 'reason' => 'Too few sales over 90 days.']];
+        self::assertStringContainsString('Too few sales over 90 days.', p202_destination_strategy_flash($read));
         self::assertSame('', p202_destination_strategy_flash(['on' => true]));
     }
 }

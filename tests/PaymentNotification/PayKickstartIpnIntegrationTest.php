@@ -21,6 +21,7 @@ use Prosper202\PaymentNotification\OutcomeKind;
 use Prosper202\PaymentNotification\PayKickstart\PayKickstartAdapter;
 use Prosper202\PaymentNotification\PayKickstart\PayKickstartKeys;
 use Prosper202\PaymentNotification\Processor;
+use Prosper202\PaymentNotification\ProviderAdapter;
 use Prosper202\PaymentNotification\Receiver;
 use Prosper202\PaymentNotification\Response;
 use Prosper202\PaymentNotification\Verification;
@@ -110,6 +111,7 @@ final class PayKickstartIpnIntegrationTest extends TestCase
             self::q("DELETE FROM $table WHERE click_id BETWEEN " . self::CLICK . ' AND ' . (self::CLICK + 99));
         }
         self::q('DELETE FROM 202_conversion_logs WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
+        self::q('DELETE FROM 202_provider_receipt_claims WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
         self::keys(self::ACCOUNT, self::KEY_1 . "\n" . self::KEY_2);
         self::keys(self::OTHER, self::OTHER_KEY);
         self::keys(self::SHARING, null);
@@ -1242,6 +1244,93 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{bool, ?int, ?string}> */
+    public static function refundsOfAHeldSale(): iterable
+    {
+        yield 'the currency was changed first' => [true, self::CLICK, 'EUR'];
+        yield 'the currency is changed later' => [false, self::CLICK, 'EUR'];
+        yield 'the refund names no click' => [true, null, 'EUR'];
+        yield 'the refund states no currency' => [true, self::CLICK, null];
+    }
+
+    /**
+     * A refund of a sale that is still held is held with it, also once the
+     * account counts in its currency, and is recorded once, after the sale.
+     *
+     * @dataProvider refundsOfAHeldSale
+     */
+    public function testARefundOfAHeldSaleIsHeldWithItAndRecordedOnceAfterIt(bool $switched, ?int $click, ?string $currency): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        $processor = new Processor($db);
+        $mine = new Verification([self::ACCOUNT => 0]);
+        $pk = new PayKickstartAdapter();
+        $at = static fn (int $time): InboundRequest => new InboundRequest('POST', '',
+            ['transaction_id' => 'PK-HELD-1', 'transaction_time' => (string) $time], '203.0.113.9', '203.0.113.9', 'test');
+        $sale = new Notification(NotificationKind::SALE, 'sales', 'PK-HELD-1', null, '30', 'EUR', self::CLICK);
+        $refund = new Notification(NotificationKind::REFUND, 'refund', 'PK-HELD-1', 'PK-HELD-1', '10', $currency, $click);
+        try {
+            $processor->process($sale, $mine, $pk, $at(1700000000));
+            if ($switched) {
+                self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::ACCOUNT);
+            }
+            // Two partial refunds, told apart by their times, and the second sent again.
+            foreach ([1700000001, 1700000002, 1700000002] as $time) {
+                $answer = $processor->process($refund, $mine, $pk, $at($time));
+                self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $answer);
+                self::assertStringContainsString('is held', $answer->message);
+            }
+            self::assertSame([], self::conversions());
+            self::assertSame(['sale', 'refund', 'refund'], array_column(self::heldRows(), 'kind'));
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::ACCOUNT);
+
+            $done = (new HeldReplay($db))->replay(self::ACCOUNT, 'paykickstart');
+            self::assertSame([3, 0, 0, 0, 0], [$done['recorded'], $done['on_file'], $done['refused'], $done['failed'], $done['left']],
+                $done['first_refusal']);
+            self::assertSame(['30.00000', '-10.00000', '-10.00000'], array_column(self::conversions(), 'click_payout'));
+            self::assertSame([], self::heldRows());
+
+            $again = (new HeldReplay($db))->replay(self::ACCOUNT, 'paykickstart');
+            self::assertSame([0, 0, 0, 0], [$again['recorded'], $again['on_file'], $again['refused'], $again['failed']]);
+            if ($click !== null) {
+                self::assertOutcome(OutcomeKind::DUPLICATE, 200, $processor->process($refund, $mine, $pk, $at(1700000002)));
+            }
+            self::assertCount(3, self::conversions());
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = " . self::ACCOUNT);
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
+    /**
+     * A held refund whose account changes currency while it is being
+     * recorded stays the one row it was, so it is recorded once.
+     */
+    public function testAHeldRefundRefusedAgainWhileItIsRecordedIsNotHeldTwice(): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        $fields = ['transaction_id' => 'PK-ONE-1', 'transaction_time' => '1700000001'];
+        $refund = new Notification(NotificationKind::REFUND, 'refund', 'PK-ONE-1', 'PK-ONE-1', '10', 'EUR', self::CLICK);
+        $mine = new Verification([self::ACCOUNT => 0]);
+        try {
+            $arrived = new InboundRequest('POST', '', $fields, '203.0.113.9', '203.0.113.9', 'test');
+            (new Processor($db))->process($refund, $mine, new PayKickstartAdapter(), $arrived);
+            $row = self::heldRows()[0];
+            $replayed = new InboundRequest('POST', '', [], heldKeys: [
+                'notification' => $row['notification_key'], 'body' => $row['body_key'], 'uniquely_verified' => true,
+            ]);
+            $answer = (new Processor($db))->process($refund, $mine, new PayKickstartAdapter(), $replayed);
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $answer);
+            self::assertCount(1, self::heldRows());
+        } finally {
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
     /**
      * Two refunds of one sale that state the same amount are two
      * notifications (PayKickstart tells them apart by their time), and each
@@ -1326,10 +1415,237 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{string}> the providers whose notifications are held (HeldReplay::SOURCES) */
+    public static function holdingProviders(): iterable
+    {
+        foreach (HeldReplay::SOURCES as $source) {
+            yield $source => [$source];
+        }
+    }
+
+    /**
+     * A sale of 8800101 and a refund of it, as the provider's adapter reads
+     * them: Shopify gives a refund its own id, the others the sale's.
+     *
+     * @return array{ProviderAdapter, \Closure(string, string): Notification, \Closure(string, string): Notification}
+     */
+    private static function heldPair(string $source): array
+    {
+        $provider = HeldReplay::provider($source, self::requireScratch());
+        self::assertNotNull($provider);
+        $refundId = $source === 'shopify' ? '7700101' : '8800101';
+
+        return [
+            $provider,
+            static fn (string $amount, string $currency): Notification
+                => new Notification(NotificationKind::SALE, 'sale', '8800101', null, $amount, $currency, self::CLICK),
+            static fn (string $amount, string $currency): Notification
+                => new Notification(NotificationKind::REFUND, 'refund', $refundId, '8800101', $amount, $currency, self::CLICK),
+        ];
+    }
+
+    private static function countIn(string $currency): void
+    {
+        self::q("UPDATE 202_users_pref SET user_account_currency = '$currency' WHERE user_id = " . self::ACCOUNT);
+    }
+
+    /**
+     * One transaction held in two currencies: its refund follows the copy in
+     * its own currency, and does not wait for the other one.
+     *
+     * @dataProvider holdingProviders
+     */
+    public function testAHeldRefundWaitsOnlyForTheSaleInItsOwnCurrency(string $source): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        [$provider, $sale, $refund] = self::heldPair($source);
+        $mine = new Verification([self::ACCOUNT => 0]);
+        $request = new InboundRequest('POST', '', ['transaction_id' => '8800101'], '203.0.113.9', '203.0.113.9', 'test');
+        try {
+            foreach ([$sale('30', 'EUR'), $sale('33', 'GBP'), $refund('33', 'GBP')] as $n) {
+                self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, (new Processor($db))->process($n, $mine, $provider, $request));
+            }
+            self::countIn('GBP');
+            $done = (new HeldReplay($db))->replay(self::ACCOUNT, $source);
+            self::assertSame([2, 0, 0, 0], [$done['recorded'], $done['refused'], $done['failed'], $done['left']], $done['first_refusal']);
+            self::assertSame(['33.00000', '-33.00000'], array_column(self::conversions(), 'click_payout'));
+            self::assertSame(['sale'], array_column(self::heldRows(), 'kind'), 'the other copy is held still');
+
+            $again = (new HeldReplay($db))->replay(self::ACCOUNT, $source);
+            self::assertSame([0, 0, 0], [$again['recorded'], $again['refused'], $again['failed']]);
+            // The other copy is the transaction on file at another amount: refused, and nothing is counted twice.
+            self::countIn('EUR');
+            $other = (new HeldReplay($db))->replay(self::ACCOUNT, $source);
+            self::assertSame([0, 1, 0], [$other['recorded'], $other['refused'], $other['failed']]);
+            self::assertCount(2, self::conversions());
+        } finally {
+            self::countIn('USD');
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
+    /**
+     * A refund held in another currency than its only held sale is not
+     * dropped when it is reached first: it stays held.
+     *
+     * @dataProvider holdingProviders
+     */
+    public function testAHeldRefundWhoseSaleIsHeldInAnotherCurrencyStaysHeld(string $source): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        [$provider, $sale, $refund] = self::heldPair($source);
+        $mine = new Verification([self::ACCOUNT => 0]);
+        $request = new InboundRequest('POST', '', ['transaction_id' => '8800101'], '203.0.113.9', '203.0.113.9', 'test');
+        try {
+            foreach ([$refund('33', 'GBP'), $sale('30', 'EUR')] as $n) {
+                (new Processor($db))->process($n, $mine, $provider, $request);
+            }
+            self::countIn('GBP');
+            $done = (new HeldReplay($db))->replay(self::ACCOUNT, $source);
+            self::assertSame([0, 0, 1], [$done['recorded'], $done['refused'], $done['failed']], $done['first_refusal']);
+            self::assertSame(['refund', 'sale'], array_column(self::heldRows(), 'kind'));
+            self::assertSame([], self::conversions());
+        } finally {
+            self::countIn('USD');
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
+    /**
+     * A notification the database could not hold is answered as a failure,
+     * so that the provider sends it again, and is then held and recorded.
+     *
+     * @dataProvider holdingProviders
+     */
+    public function testWhatTheDatabaseCouldNotHoldIsAnsweredAsAFailureAndHeldWhenSentAgain(string $source): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        [$provider, $sale, $refund] = self::heldPair($source);
+        $mine = new Verification([self::ACCOUNT => 0]);
+        $request = new InboundRequest('POST', '', ['transaction_id' => '8800101'], '203.0.113.9', '203.0.113.9', 'test');
+        $send = static fn (Notification $n): Outcome => (new Processor($db))->process($n, $mine, $provider, $request);
+        $failing = 'CREATE TRIGGER uo_payments_nohold BEFORE INSERT ON 202_held_payment_notifications FOR EACH ROW'
+            . " SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture: not held'";
+        try {
+            // The sale in another currency, then its refund once the account counts in that currency.
+            foreach ([$sale('30', 'EUR'), $refund('30', 'EUR')] as $n) {
+                self::q($failing);
+                $failed = $send($n);
+                self::assertOutcome(OutcomeKind::FAILED, 500, $failed);
+                self::assertStringContainsString('Send it again', $failed->message);
+                self::assertSame(self::ACCOUNT, $failed->accountId);
+                self::q('DROP TRIGGER uo_payments_nohold');
+                self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $send($n));
+                self::countIn('EUR');
+            }
+            self::assertSame(['sale', 'refund'], array_column(self::heldRows(), 'kind'));
+            $done = (new HeldReplay($db))->replay(self::ACCOUNT, $source);
+            self::assertSame([2, 0, 0], [$done['recorded'], $done['refused'], $done['failed']], $done['first_refusal']);
+            self::assertSame(['30.00000', '-30.00000'], array_column(self::conversions(), 'click_payout'));
+        } finally {
+            $db->query('DROP TRIGGER IF EXISTS uo_payments_nohold');
+            self::countIn('USD');
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
+    /** An account that holds all it can is no failure to retry: the answer says what to do, as before. */
+    public function testARefundPastWhatAnAccountHoldsIsRefusedAndNotAFailure(): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        [$provider, $sale, $refund] = self::heldPair('paykickstart');
+        $mine = new Verification([self::ACCOUNT => 0]);
+        $request = new InboundRequest('POST', '', ['transaction_id' => '8800101'], '203.0.113.9', '203.0.113.9', 'test');
+        try {
+            (new Processor($db))->process($sale('30', 'EUR'), $mine, $provider, $request);
+            $rows = [];
+            for ($i = 1; $i < HeldNotifications::KEEP_PER_ACCOUNT; $i++) {
+                $key = hash('sha256', 'full-' . $i);
+                $rows[] = '(' . self::ACCOUNT . ", 'zaxaa', 'sale', 'EUR', " . self::CLICK . ', ' . self::$now . ", '$key', '$key')";
+            }
+            self::q('INSERT INTO 202_held_payment_notifications (user_id, source, kind, currency, click_id, received_at, body_key, dedupe)'
+                . ' VALUES ' . implode(', ', $rows));
+            self::countIn('EUR');
+            $answer = (new Processor($db))->process($refund('30', 'EUR'), $mine, $provider, $request);
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $answer);
+            self::assertStringContainsString('could not be held', $answer->message);
+        } finally {
+            self::countIn('USD');
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
+    /**
+     * The server log names the event and the transaction as sent, but for an
+     * email or IP address in one, as the inbound log keeps them.
+     */
+    public function testTheServerLogNamesNoAddressSentAsAnEventOrATransaction(): void
+    {
+        $db = self::requireScratch();
+        $this->post(self::fields(['event' => 'refund', 'transaction_id' => 'pat@contoso.example']), self::KEY_1);
+        $this->post(self::fields(['event' => 'pat@contoso.example']), self::KEY_1);
+        $this->post(self::fields(['event' => 'left from 198.51.100.7']), self::KEY_1);
+        self::q('CREATE TRIGGER uo_payments_norow BEFORE INSERT ON 202_conversion_logs FOR EACH ROW'
+            . " SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture: pat@contoso.example is not a row'");
+        try {
+            self::assertOutcome(OutcomeKind::FAILED, 500, $this->post(self::fields(), self::KEY_1));
+        } finally {
+            $db->query('DROP TRIGGER IF EXISTS uo_payments_norow');
+        }
+        $this->post(self::fields(['event' => 'subscription-payment']), self::KEY_1);
+
+        $log = (string) file_get_contents($this->log);
+        self::assertStringNotContainsString('contoso', $log);
+        self::assertStringNotContainsString('198.51.100.7', $log);
+        self::assertStringContainsString('refund (refund), click ' . self::CLICK . ', transaction [redacted], account '
+            . self::ACCOUNT, $log);
+        self::assertStringContainsString('[redacted] (ignored)', $log);
+        self::assertStringContainsString('left from [redacted] (ignored)', $log);
+        self::assertStringContainsString('could not be recorded: ', $log);
+        self::assertStringContainsString('fixture: [redacted] is not a row', $log);
+        self::assertStringContainsString('subscription-payment (ignored)', $log);
+        self::assertStringContainsString('transaction PK-TX-0001', $log);
+    }
+
+    /** A held notification refused for good is named in the server log without an address its transaction holds. */
+    public function testTheServerLogNamesNoAddressOfAHeldTransactionItRefuses(): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        $request = new InboundRequest('POST', '', ['transaction_id' => 'x'], '203.0.113.9', '203.0.113.9', 'test');
+        try {
+            foreach (['10', '11'] as $amount) {
+                (new Processor($db))->process(
+                    new Notification(NotificationKind::SALE, 'sales', 'pat@contoso.example', null, $amount, 'EUR', self::CLICK),
+                    new Verification([self::ACCOUNT => 0]),
+                    new PayKickstartAdapter(),
+                    $request
+                );
+            }
+            self::countIn('EUR');
+            self::assertSame(1, (new HeldReplay($db))->replay(self::ACCOUNT, 'paykickstart')['refused']);
+            $log = (string) file_get_contents($this->log);
+            self::assertStringContainsString('Transaction [redacted] is already recorded on click ' . self::CLICK, $log);
+            self::assertStringNotContainsString('contoso', $log);
+        } finally {
+            self::countIn('USD');
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
     /** @return list<array<string, string|null>> the account's held rows, in the order they arrived */
     private static function heldRows(): array
     {
-        $result = self::requireScratch()->query('SELECT held_id, kind, transaction_id, notification_key'
+        $result = self::requireScratch()->query('SELECT held_id, kind, transaction_id, notification_key, body_key'
             . ' FROM 202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT . ' ORDER BY held_id');
         self::assertInstanceOf(\mysqli_result::class, $result);
 

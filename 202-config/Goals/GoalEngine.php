@@ -522,6 +522,8 @@ final class GoalEngine
             || !$done['subject'] instanceof GoalSubject || $done['subject']->type !== GoalSubject::PURLINK) {
             throw new \LogicException('A committed PurLink ingest result is required');
         }
+        // The event routed its click to the offer, whatever goal it reached.
+        $done['post']['clicks'][(int) $done['subject']->clickId] = true;
         $result = $done['result'];
         $result['outcomes'] = $done['post']['notices'];
         $result['notifications'] = $this->afterCommit($userId, $done['subject'], $done['post']);
@@ -1221,6 +1223,16 @@ final class GoalEngine
             }
         }
 
+        // A refund reported before its sale is taken off it now that every
+        // goal the sale reached has its row.
+        if ($subject->clickId !== null) {
+            foreach ($writtenAll as [, $written]) {
+                if ($written['conversion_new'] && $written['payable'] && $written['transaction_id'] !== null) {
+                    $this->conversions->settleEarlyRefundsInTransaction($userId, $subject->clickId, $written['transaction_id']);
+                }
+            }
+        }
+
         // Run after the retirements, so the outbox sees what onReplaced()
         // just recorded and does not record it twice. What a network may
         // have heard for a new row (plan §5.7 (2)): every other row of its
@@ -1507,6 +1519,9 @@ final class GoalEngine
             'source' => ConversionSource::GOAL->value,
             'source_ref' => \Prosper202\Conversion\Ledger\SourceRef::goal($o->goalId, $o->version),
             'event_name' => $event?->name,
+            // A fixed campaign payout can be positive even on a free order.
+            'goal_paid_revenue' => $event?->viaApi === true && $event->revenueTrusted
+                && $event->revenue !== null && Amount::toUnits($event->revenue) > 0,
             'payable' => $payable,
             'payout' => Amount::fromUnits($payable ? (int) $amountUnits : ($amountUnits ?? 0)),
             'payout_defaulted' => $v['source'] === 'campaign_default',
@@ -2147,7 +2162,7 @@ final class GoalEngine
         );
         $row = [
             $subject->type, $subject->id, $userId, $event->eventId, (string) $event->name,
-            json_encode((object) $event->properties, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            json_encode((object) $event->storedProperties(), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             $event->revenue === null ? null : json_encode($event->revenue, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
             $event->revenueTrusted ? 1 : 0, $event->transactionId,
             $event->occurredAt, $event->receivedAt, $event->fingerprint(),
@@ -2282,6 +2297,8 @@ final class GoalEngine
             throw new GoalEngineException($e->getMessage(), GoalEngineException::INTEGRITY, [], $e);
         }
 
+        $api = ($props[GoalEvent::API_MARKER] ?? false) === true;
+        unset($props[GoalEvent::API_MARKER]);
         /** @var array<string, string|int|float|bool> $props */
         return new GoalEvent(
             (string) $row['event_id'],
@@ -2297,6 +2314,7 @@ final class GoalEngine
             $matchMethod,
             // A refusal stored with it; no column (before the 1.9.80 upgrade) is none.
             consentWithheld: (string) ($row['consent_withheld'] ?? '0') !== '0',
+            viaApi: $api,
         );
     }
 

@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace Tests\Database;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Connection;
+use Prosper202\Ltv\MysqlOfferPoolRepository;
+use Prosper202\Ltv\MysqlRecommendationRepository;
+use Prosper202\Ltv\OfferSaleSql;
+use Tests\Support\FakeMysqliConnection;
 use Tests\Support\SqlJoinScan;
 
 /**
@@ -124,6 +129,8 @@ final class AccountScopedJoinTest extends TestCase
     private const CUSTOMER_ROWS = 'revenue events and subscriptions of one customer id, which is the account\'s (checked by the outer WHERE or the caller): both are written only for a customer resolved within their account (insertRevenueEvent(), MysqlSubscriptionRepository::upsert() checks customerBelongsToUser())';
     private const EVENT_LINES = 'a revenue event\'s own line items (or a line item\'s event): line items are written only with their event and its user (MysqlCustomerRepository::insertLineItems(), the reversal copies `SELECT user_id … FROM` the original), and the driving rows are the account\'s';
     private const LTV_SPEND = 'the spend subquery\'s WHERE is $spendWhere, built two statements up as `user_id = ?` and time bounds';
+    private const CLICK_ROW_COST = '; the runtime join is ClickRowCost::join()\'s, a LEFT JOIN of the click\'s own report'
+        . ' row by account, click and time, and of the account\'s own ledger';
     private const LTV_PRODUCT_SCOPE = 'the line items\' WHERE is $pcWhereClause, built above as `li.user_id = ?` and time bounds';
     private const LTV_PRODUCTS = 'the product of the account\'s own line items: a line item names only a product upserted for its account (MysqlCustomerRepository::upsertProduct($userId, …)); $mrrSubquery is the per-product MRR join after it, scoped `s.user_id = ?`';
     private const REVENUE_CONVERSION = 'the conversion of the account\'s own revenue event (`re.user_id = ?` or `r.user_id`): a revenue event is written for its conversion in the same account (MysqlConversionRepository::recordLocked())';
@@ -158,6 +165,11 @@ final class AccountScopedJoinTest extends TestCase
     private const ENGAGEMENT_LATEST = 'the subquery\'s WHERE is `cu2.user_id = ?`, the account; its runtime part is'
         . ' LatestVisit::isLatest(\'c\'), a NOT EXISTS over the click\'s own record in 202_click_latest_visits, which'
         . ' has no account';
+    private const OFFER_SALE_RUNTIME = 'the conversion joins its revenue event by account and conversion ID. '
+        . 'OfferSaleSql only narrows the joined sale, with its subqueries tied to that sale\'s account and click. '
+        . 'testOfferSaleRuntimeQueriesAreTied() checks the complete statements';
+    private const OFFER_SALE_ALIAS = 'the outer alias is limited to cl and sale. Each read matches its '
+        . 'account and either click or conversion ID, checked for both aliases by testOfferSaleRuntimeQueriesAreTied()';
 
     /**
      * Category (b): reads that join an account-owned table without tying
@@ -168,6 +180,10 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        '202-config/Notifications/NotificationSchema.php' => [
+            'no user_id tie | 202_notification_pending | acknowledgement_sequence IS NOT NULL' =>
+                'NotificationSchema::repair() groups the outbox by user_id and upserts each maximum into that account’s own counter, keyed by user_id',
+        ],
         'api/v3/Controllers/PriceTestsController.php' => [
             'condition built at runtime | 202_conversion_logs | l.click_id = de.click_id AND l.user_id = de.user_id AND {$counted}' =>
                 'the conversion is tied to the rollup click and its owner; the interpolated predicate only narrows its ledger rows',
@@ -213,6 +229,12 @@ final class AccountScopedJoinTest extends TestCase
                 . ' AS {$alias} {$where} {($groups === [] ? \'\' : \' GROUP BY \'.implode(\', \', $groups))}'
                 . ' ) AS {$resultAlias}'
                 => self::REPORT_AGGREGATE_SCOPE . self::LEDGER_CLICKS,
+        ],
+        '202-config/Spend/ClickRowCost.php' => [
+            'condition built at runtime | 202_dataengine | slde.user_id = {$c}.user_id AND slde.click_id = {$c}.click_id'
+                . ' AND slde.click_time = {$c}.click_time {$this->ledger?->join}' =>
+                'the report row is tied to the click\'s own account; the runtime parts are the click\'s alias and'
+                . ' LedgerCost::forReport()\'s join, which ties the variable sets to the account\'s own traffic sources',
         ],
         '202-config/DataEngine/LedgerClicks.php' => [
             'subquery table built at runtime | self::TABLE | AS cost FROM {self::TABLE} AS de '
@@ -268,6 +290,9 @@ final class AccountScopedJoinTest extends TestCase
         ],
         '202-config/Click/FirstVisit.php' => [
             'no user_id tie | 202_clicks | fv.click_id = {{$clickId}}' => self::FIRST_VISIT,
+            'no user_id tie | 202_clicks | c.click_id = cl.click_id' => 'FirstVisit::sourceForConversion() returns'
+                . ' only pa.ppc_account_id. The LEFT JOIN requires pa.user_id to match both c.user_id and cl.user_id.'
+                . ' A first visit outside that account returns NULL. Filtering visits first would substitute a re-click.',
         ],
         '202-config/Click/LatestVisit.php' => [
             'condition built at runtime | 202_clicks | lv.click_id = {{$clickId}}'
@@ -309,7 +334,7 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_subscriptions | customer_id = ?' => self::CUSTOMER_ROWS,
         ],
         '202-config/Ltv/MysqlLtvRepository.php' => [
-            'condition built at runtime | 202_clicks | {{$spendWhere}}' => self::LTV_SPEND,
+            'subquery with runtime text before its WHERE | 202_clicks | {$cost->join()}' => self::LTV_SPEND . self::CLICK_ROW_COST,
             'no user_id tie | 202_revenue_line_items | li_s.event_id = re_s.event_id AND li_s.product_id IS NOT NULL' => self::EVENT_LINES,
             'subquery without a WHERE | 202_revenue_line_items | 202_revenue_line_items' => self::LTV_PRODUCT_SCOPE,
             'no user_id tie | 202_revenue_events | re.event_id = li.event_id {{$customerJoin}} {{$pcWhereClause}}' => self::EVENT_LINES,
@@ -320,6 +345,44 @@ final class AccountScopedJoinTest extends TestCase
             'condition built at runtime | 202_customers | cu2.user_id = ? AND cu2.company IS NOT NULL AND'
                 . ' cu2.company <> \'\' AND cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}'
                 => self::ENGAGEMENT_LATEST,
+        ],
+        '202-config/Ltv/MysqlOfferPoolRepository.php' => [
+            'condition built at runtime | 202_conversion_logs | cl.user_id = re.user_id AND cl.conv_id = re.conv_id'
+                . " {self::SALE_JOIN} {OfferSaleSql::original('sale')} {self::ORIGINAL_EVENT_JOIN} AND original.occurred_at <= ? AND original.event_type IN ( 'purchase…"
+                => self::OFFER_SALE_RUNTIME,
+            'condition built at runtime | 202_conversion_logs | cl.user_id = re.user_id AND cl.conv_id = re.conv_id'
+                . " {self::SALE_JOIN} {OfferSaleSql::original('sale')} {self::ORIGINAL_EVENT_JOIN} AND original.event_type IN ( 'purchase' , 'one_time' ) AND original.…"
+                => self::OFFER_SALE_RUNTIME,
+            'condition built at runtime | 202_conversion_logs | rev.user_id = re.user_id AND rev.reverses_conv_id = re.conv_id'
+                . ' AND rev.click_id = cl.click_id AND rev.superseded_by IS NULL AND {{$live}} AND credit.currency = re.currency AND credit.occurred_at <= ?…'
+                => 'the credit is tied to its original sale by account, conversion and click before the counted ledger predicate',
+        ],
+        '202-config/Ltv/MysqlRecommendationRepository.php' => [
+            'condition built at runtime | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.user_id = re.user_id AND {OfferSaleSql::original()} AND cl.campaign_id = r.campaign_id'
+                => self::OFFER_SALE_RUNTIME,
+            'subquery with runtime text before its WHERE | 202_revenue_events | OfferSaleSql::original()'
+                => 'the first-order subquery scopes re.user_id to the requested account, and its conversion join is tied before the sale predicate',
+            'condition built at runtime | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.user_id = re.user_id AND {OfferSaleSql::original()}'
+                => self::OFFER_SALE_RUNTIME,
+            'condition built at runtime | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.user_id = re.user_id AND {OfferSaleSql::original()} #2'
+                => self::OFFER_SALE_RUNTIME,
+            'condition built at runtime | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.user_id = re.user_id AND {OfferSaleSql::original()} #3'
+                => self::OFFER_SALE_RUNTIME,
+            'condition built at runtime | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.user_id = re.user_id AND {OfferSaleSql::original()} #4'
+                => self::OFFER_SALE_RUNTIME,
+        ],
+        '202-config/Ltv/OfferSaleSql.php' => [
+            'no user_id tie | 202_clicks | any_visit.user_id = {$alias}.user_id AND any_visit.click_id = {$alias}.click_id'
+                => self::OFFER_SALE_ALIAS,
+            'no user_id tie | 202_revenue_events | retained_purchase.user_id = {$alias}.user_id AND retained_purchase.conv_id = {$alias}.conv_id'
+                . ' AND retained_purchase.amount > 0 AND retained_purchase.event_type IN ( \'purchase\' , \'one_time\' , \'renewal…'
+                => self::OFFER_SALE_ALIAS,
+            'no user_id tie | 202_clicks | old_visit.user_id = {$alias}.user_id AND old_visit.click_id = {$alias}.click_id AND old_visit.click_lead = 1'
+                => self::OFFER_SALE_ALIAS,
+            'no user_id tie | 202_conversion_logs | managed.user_id = {$alias}.user_id AND managed.click_id = {$alias}.click_id AND COALESCE ( managed.superseded_reason , \'\' ) <> \'pre_ledger\''
+                => self::OFFER_SALE_ALIAS,
+            'no user_id tie | 202_conversion_logs | carry.user_id = {$alias}.user_id AND carry.click_id = {$alias}.click_id AND carry.conv_id = {$alias}.superseded_by'
+                . ' AND carry.source = \'legacy_baseline\' AND carry.deleted = 0 AND carry.payable = 1 AND…' => self::OFFER_SALE_ALIAS,
         ],
         '202-config/Ltv/Payback/PaybackMeasures.php' => [
             'condition built at runtime | 202_subscriptions | ps.customer_id = c.customer_id AND ps.user_id = c.user_id'
@@ -349,13 +412,6 @@ final class AccountScopedJoinTest extends TestCase
         ],
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,
-        ],
-        '202-config/Ltv/MysqlRecommendationRepository.php' => [
-            'no user_id tie | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.deleted = 0 AND cl.campaign_id = r.campaign_id' => self::REVENUE_CONVERSION,
-            'no user_id tie | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.deleted = 0' => self::REVENUE_CONVERSION,
-            'no user_id tie | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.deleted = 0 #2' => self::REVENUE_CONVERSION,
-            'no user_id tie | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.deleted = 0 #3' => self::REVENUE_CONVERSION,
-            'no user_id tie | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.deleted = 0 #4' => self::REVENUE_CONVERSION,
         ],
         '202-config/Ltv/MysqlSubscriptionRepository.php' => [
             'no user_id tie | 202_subscriptions | customer_id = ?' => self::CUSTOMER_ROWS,
@@ -460,10 +516,9 @@ final class AccountScopedJoinTest extends TestCase
                 . 'AND `2st`.click_time <= ? AND `2st`.{$column} IN ( {$marks} )' => self::DATA_SCOPE,
         ],
         'tracking202/Report/RotatorBreakdown.php' => [
-            'condition built at runtime | 202_clicks | c.user_id = ? AND c.click_time >= ? '
-                . 'AND c.click_time <= ? AND {LatestVisit::isLatest(\'c\')} {UserPrefFilters::showFilter($show, \'c.\')}' =>
-                'the bound account and window precede the Show filter, which only appends AND conditions; '
-                . 'counted.user_id is tied to the rotator\'s owner; RotatorBreakdownIntegrationTest checks foreign IDs',
+            'subquery with runtime text before its WHERE | 202_clicks | $cost->join()' =>
+                'its WHERE begins `c.user_id = ?` and the window, and the Show filter only appends AND conditions'
+                . self::CLICK_ROW_COST . '; counted.user_id is tied to the rotator\'s owner; RotatorBreakdownIntegrationTest checks foreign IDs',
         ],
         'tracking202/ajax/click_history.php' => [
             'no user_id tie | 202_conversion_logs | cvl.click_id = `2c`.click_id' => self::SAME_CLICK_CONVERSIONS,
@@ -718,6 +773,34 @@ final class AccountScopedJoinTest extends TestCase
             $suggested++;
         }
         self::assertGreaterThanOrEqual(11, $suggested, 'every suggested type was read');
+    }
+
+    public function testOfferSaleRuntimeQueriesAreTied(): void
+    {
+        foreach (['cl', 'sale'] as $alias) {
+            $sql = "SELECT 1 FROM 202_conversion_logs $alias WHERE " . OfferSaleSql::original($alias);
+            self::assertSame(5, $this->assertTied($sql, "OfferSaleSql::original('$alias')"));
+        }
+
+        $db = new FakeMysqliConnection();
+        $conn = new Connection($db);
+        $pools = new MysqlOfferPoolRepository($conn);
+        (new \ReflectionMethod($pools, 'history'))->invoke($pools, 7, 42, 0, 1_700_000_000);
+        (new \ReflectionMethod($pools, 'sales'))->invoke($pools, 7, 1_700_000_000, []);
+        self::assertStringContainsString('re.user_id = candidates.user_id', $db->preparedSql[0]);
+
+        $recommendations = new MysqlRecommendationRepository($conn);
+        $recommendations->stampRecommendationConversions(7);
+        $recommendations->rebuildTransitions(7, 1_700_000_000);
+        (new \ReflectionMethod($recommendations, 'convertedCampaigns'))->invoke($recommendations, 7, 42);
+        (new \ReflectionMethod($recommendations, 'campaignBaselines'))->invoke($recommendations, 7, [1]);
+        (new \ReflectionMethod($recommendations, 'topAccountCampaign'))->invoke($recommendations, 7, [], 1_700_000_000);
+
+        $queries = array_filter($db->preparedSql, static fn (string $sql): bool => str_contains($sql, 'carry.source'));
+        self::assertCount(8, $queries, 'every recommendation query that uses the original sale was read');
+        foreach ($queries as $index => $sql) {
+            self::assertGreaterThan(0, $this->assertTied($sql, "offer sale query $index"));
+        }
     }
 
     public function testReportAggregationKeepsTheCallersScopeBeforeLabelJoins(): void

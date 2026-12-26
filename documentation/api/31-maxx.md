@@ -61,6 +61,14 @@ Every route asks for the role permission `access_to_setup_section` and the
 scope area `maxx` (`maxx:read`, `maxx:write`). AI connections made before
 this release hold no `maxx` area until they are approved again.
 
+Tracking202's hosted MCP server runs its own Maxx tools. Before a connection
+uses them it asks the install to confirm its Prosper202 customer API key
+(`POST /connect/licence-proof`), which an install answers from 1.9.81. The key
+itself stays on the install. It answers only for the address the connection
+was approved at. A connection approved before 1.9.81 is answered for the
+install owner's tracking domain; if the app was connected at another address,
+connect it again.
+
 ## Results
 
 `results` reads the experiment and its daily stats and answers each section
@@ -131,3 +139,28 @@ neither previewed nor staged.
 | `503`, `details.upstream` `maxx` | Maxx could not be reached, or is down for maintenance: nothing was done; retry after `Retry-After` |
 | `500`, code `write_committed` | A write was sent but its answer was lost or unusable (a timeout, a 5xx), so it may have been made: look it up before sending it again. A staged change that ends this way is closed as interrupted, not put back |
 | `502`, `details.upstream` `maxx` | A read got an answer that cannot be used |
+
+### Count paid orders for one campaign
+
+Choose a campaign in the connected installation and confirm that the signed bridge reports paid orders. In Maxx, set the goal to **Prosper202 conversion** and enter the campaign ID in **Paid orders only**. In the CLI, use the version read from the experiment.
+
+```sh
+p202 maxx experiment set-goal "$EXPERIMENT" --expected-version "$VERSION" \
+  --goal '{"type":"p202_conversion","params":{"purchase_campaign_id":7},"reward":"fixed"}'
+```
+
+Pass that goal object to `maxx_experiment_set_goal` over MCP, then read the saved goal back before publishing. Confirm that the campaign filter survived. Older Maxx services may omit it. Keep the experiment paused until both the filter and the signed bridge are available.
+
+The signed `conversion.recorded` payload carries `paid_order`. A qualifying order requires a payable provider sale or a goal reached by `purchase` or `order_paid`, a transaction ID and an explicit positive amount. A purchase goal also requires positive revenue on an authenticated `POST /events` submitted by your server. Pixel and legacy events remain eligible for normal payouts but never confirm payment for this filter. A fixed commission alone, a campaign default, an amount without a required exchange rate, a lead, a cart or a refund cannot qualify. Emit the purchase event only after the server confirms payment. A pixel alone cannot verify the order. General conversion experiments omit the campaign filter and retain their existing behavior.
+
+If a generic postback arrives first, a verified provider notification for that same live order can confirm payment. The paired Maxx receiver must advertise `paid_confirmation_v1` in its signed configuration. The original delivery and sale stay unchanged. A single `conversion.paid_confirmed` delivery reuses the order key, has a distinct delivery ID and can credit only a matching purchase experiment. It is never sent to other subscribers. A reversal, changed payment, disconnected site or consent refusal before dispatch cancels it. For a provider-first order with a capable paired receiver, the sale, receipt and Maxx delivery commit together. A retry of that order reuses the existing sale and delivery. After a reversal Maxx receives the original conversion event with `paid_order` set to false. Other webhook subscribers receive the original event.
+
+When Shopify confirms a refund and Prosper202 is still waiting to record its reversal, the paired Maxx delivery waits for settlement. A Shopify order reported as fully refunded keeps its gross sale in the ledger and is ineligible for paid-order credit, including on later retries.
+
+Early installations already stamped 1.9.81 need the payment receipt schema as well. Check `database_upgrade_needed` in system info or open `202-config/upgrade.php` while signed in. Verified provider notifications return a retryable 503 until the missing schema is repaired. Resend them after the upgrade.
+
+Prosper202 binds each verified receipt to one sale per account and payment provider, whether the provider or a generic postback arrives first. A receipt already linked to one click cannot confirm a sale on another click. If queueing a confirmation fails, the provider can retry the same sale. A successful retry queues one confirmation. Different payment providers can issue the same receipt number for distinct sales.
+
+A verified refund that arrives before the provider's sale notification can bind the matching postback to that provider. Repeating the refund still reverses only that postback. An unrelated goal with the same transaction ID keeps its payout. Another provider must record its own sale before it can reverse that sale.
+
+Paid-order credit requires a notification that verified for exactly one account. When multiple accounts share verification credentials, their normal conversion payouts still follow the existing ledger rules. A held notification retains the verification evidence from its arrival. Older held records without that evidence can still be recorded in the ledger.

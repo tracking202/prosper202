@@ -1,0 +1,381 @@
+[agent-guard check]
+may the agent raise the budget
+check a budget change against the limits
+Check a budget or bid change against the limits
+agent-guard check
+Checks one call against the limits and the account's spend now, and logs the decision.
+Name the tool as the policy lists it and give its arguments;
+for a budget or bid change, give the current budgets or bids read from the platform, by campaign id, so the size of the step can be checked.
+Under a daily, monthly or per-campaign cap, give every running campaign's budget (--budgets) and every paused one's (--paused-budgets):
+without them a call that raises or turns on spend asks.
+With --will-run, a call the limits allow is logged as made and counts toward the change limits.
+may_run in the answer says whether to go ahead.
+can agent raise budget
+would this pass
+test change against limits
+is bumping campaign 111 to $300 a day allowed
+could claude double this campaign's spend or not
+is a 15% bid raise ok before i try
+may i turn this campaign on under the caps
+run a budget edit past the ai spending rules
+ask the guard, then log the change as made
+my bot wants to take google from $50 to $80 a day, is that allowed under what we set
+here's what every running campaign spends now, tell me if raising 9921 would go over the daily cap
+before you touch ad group 40 see whether the safety rules say yes or no to going up 20 cents
+may i spend more?
+check bid change
+is this spend allowed?
+would moving campaign 881 to $300 daily break caps?
+ask the safety policy before i unpause any ads
+test a 20% bid increase against our rules
+can the assistant double this spend without approval?
+run my planned budget edit past the safety policy
+does the policy permit unpausing campaign 412 right now?
+before i lift campaign 5521 from 80 to 110 dollars daily, confirm the account's rules permit that step
+i have the current daily budgets of all running and paused campaigns, so evaluate whether my increase fits the cap
+if the policy approves this bid raise, log it as made too, because i will carry it out straight away
+would this raise pass
+is this increase okay
+would that be allowed
+robot wants 50 to 80 a day, permitted?
+see if raising this bid breaks my rules
+ask before the assistant spends another hundred
+can it turn this ad back on without me
+my ai helper proposes doubling the shoe ads budget, does that fit within what i said it may
+before anything is changed on google, find out whether a 25 percent bid raise would be let through or refused
+before doing anything, find out if a new daily amount of 300 is within the boundaries i set
+can bot raise 40%?
+pre-flight this bid change
+would $500/day pass
+is lifting campaign 8841 from 200 to 260 allowed
+test an update_budget call against our caps
+will this new-campaign call need human sign-off
+validate the bump, and count it if it's okay
+my script wants to double the TikTok adset budget, ask the limiter first with current budgets included
+agent proposes a bid from 1.10 to 1.45, tell it go or no go under the policy before it acts
+before the bot unpauses the retargeting set, run that call past the spend rules and log the verdict
+
+[agent-guard kill]
+turn off the agent
+turn the agent off
+switch off the ai agent
+switch my agent off
+shut off the ai
+shut down the agent
+pause the agent
+pause the ai agent
+halt all agents
+kill the agent
+kill the ai
+disable the ai agent
+suspend the assistant
+block the agent from writing
+turn off all ai agents
+switch the assistant off
+halt the agent now
+disable all agents
+deactivate the ai agent
+power off the ai agent
+stop the agent
+turn the kill switch on
+freeze agent changes
+Kill switch on: held keys may only pause
+agent-guard kill
+stop the ai now
+kill switch on
+freeze all agent spending
+the bot is going crazy, shut it down
+block the assistant from doing anything except pausing
+emergency stop for ai changes to my ads
+dont let any ai raise budgets right now
+turn the kill switch on immediately
+lock down automated edits until i say so
+the agent just raised five budgets in a row and i'm in the airport, cut it off this second
+i'm going on vacation and want ai connections only able to pause stuff while i'm gone, flip the switch
+something's burning money and i think it's the assistant, stop it from changing any spend at all
+stop ai spending now
+freeze the ad bots
+the assistant is burning money, block it immediately
+let ai agents do nothing but pause ads
+emergency stop for everything automated that spends
+something is wrong with the bot, cut its spending
+halt all budget increases by connected ai apps
+trip the emergency brake on our agents
+the owner called in a panic about runaway spend, so make sure no ai connection can do anything except pause
+overnight nobody will be watching, and i do not trust the automation, so throw the switch restricting it to pausing
+conversion tracking is down and the agent keeps scaling blindly, so block it from raising anything until i say otherwise
+emergency brake
+bot's gone crazy
+the robot is burning money, block it immediately
+let the assistant only switch ads off
+pull the plug on automatic budget changes right away
+i panicked, freeze whatever the ai is doing
+it raised three budgets while i slept and i don't trust it, let it turn things off but nothing else
+sales have stopped yet the computer keeps spending, i want it blocked immediately until i've had a look
+i'm boarding a plane and can't watch it, so cut off its ability to spend until i land
+stop the bots now
+AI spend freeze
+lock agents to pause-only
+bot is torching budget, cut its hands off immediately
+no more raises from the AI until I'm back
+emergency brake on every automated key
+CPA is triple target, shut down agent spending
+the media bot went nuts overnight and upped everything, trip the switch so it can only turn things off
+tracking is broken so the AI is optimizing blind, freeze its ability to spend until postbacks are back
+flying for ten hours with no one watching, I don't want agents able to raise or launch anything
+
+[agent-guard log]
+why was the ai agent blocked
+history of agent limit decisions
+audit what the bot was refused
+recent guardrail decisions
+Decisions, newest first, with why
+agent-guard log
+agent decision log
+why was claude blocked
+what did ai try
+list the budget changes the agent was refused
+history of what got allowed or denied
+why couldnt claude raise my budget yesterday
+last 100 agent actions with the reasons
+show guard entries older than id 5400
+did the ai touch anything overnight
+my assistant says it wasn't permitted to turn on the new campaign, i want to read the reason given
+we're in dry run mode this week and i want to review everything the bot would have done
+boss wants a record of each spend change the ai asked for, with yes or no and the explanation
+ai request refused, why?
+recent ai spend decisions
+what was the ai allowed to do this week?
+show the last 100 guard decisions with their reasons
+was my budget raise blocked, and by which rule?
+review every bid change the assistant asked for
+did the bot try turning on ads last night?
+older guard entries, before id 3400
+the client wants proof of what our ai did with their budgets, so pull each request, answer and reason
+an increase i sent earlier did not go through, and i need the recorded explanation before trying something smaller
+for the weekly review, list which spending requests were approved, refused or sent to a person, starting with the latest
+bot's overnight activity
+why was it refused
+everything the ai tried
+the assistant got blocked, what was the reason
+which budget moves went through this week
+the last 100 things the robot asked for
+did it actually try to raise anything on sunday
+i let an ai manage my ads, show me each thing it attempted and whether it was let through
+my spending went up on tuesday, was that the assistant, and on what grounds was it allowed to do that
+i need something to show my business partner about how the robot behaved, with a reason next to every step
+AI spend decisions
+why was it blocked
+bot decision history
+who approved the raise on campaign 5512 last night
+last 200 calls the agent tried, with verdicts
+show refused budget changes and the reason
+entries before 8800 in the spend rule history
+client saw a budget jump at 4am, I need the record of whether the bot asked and the rules' answer
+agent says it was denied a bid lift this morning, find that denial and tell me which cap it hit
+running in dry run mode for a week, let me review everything it would have done and why
+
+[agent-guard reset]
+turn on the ai agent
+switch the agent on again
+switch all agents back on
+start the ai agent up again
+restart all agents
+reactivate all ai agents
+enable the ai agent
+unpause the ai agent
+unpause all agents
+unblock the ai agent
+unblock all agents
+unsuspend the ai
+turn the robot back on
+switch the kill switch off again
+disable the ai kill switch
+cancel the kill switch
+remove the kill switch
+take the kill switch off
+lift the agent freeze
+stop blocking the ai agent
+turn off the kill switch
+let ai agents make changes again
+resume agents after emergency stop
+unfreeze the ai agent
+Kill switch off
+agent-guard reset
+unfreeze the agent
+let ai spend again
+release the emergency stop on ai changes
+the panic's over, let claude work again
+agent can only pause things, undo that
+clear the tripped kill switch
+resume letting the assistant change budgets
+take the lock off ai connections
+the switch tripped itself last night over a slow sales day, it was a false alarm so lift it
+back from vacation so allow the bot to do its normal thing again within what we set
+found the bad campaign and fixed it, so remove the hold that keeps the ai from raising anything
+unfreeze the agents
+tracking is fixed, lift the emergency stop
+allow our assistant to raise budgets once more
+release the brake we pulled on the bots
+agents can only pause ads, restore normal operation
+clear the tripped safety switch
+the panic is over, bring automation back
+the kill switch tripped last night because of late sales, and those have come in, so turn it back off
+the runaway campaign was a false alarm, so the ai connections may work within their usual limits again
+since the emergency stop was thrown my changes are all refused, and the owner has now agreed to undo it
+let the ai resume
+release the emergency brake
+unfreeze the bot
+false alarm, the assistant can carry on
+i've checked everything, allow it to make changes again
+it can only pause things, restore its freedom
+the problem is solved so lift the block
+the emergency stop went off last night because sales were slow to come in, it's fine now so end it
+i blocked the robot while i was travelling and i'm home now, how do i let it do its job
+it tripped by itself and now my helper can't raise anything, i'm happy with the numbers so clear that
+let bots back in
+unfreeze AI keys
+release emergency brake
+tracking is fixed, agents can spend again
+switch tripped on a false alarm, lift it
+CPA is back in line, restore normal agent rights
+clear the pause-only state on our automation
+kill tripped because sales came in late, numbers look fine now so put the agents back to work
+back at my desk and watching, take the freeze off so the bot can resume raising budgets
+postbacks were down for two hours and it halted everything, that's sorted, turn the halt off
+resume the agent
+let the agent work again
+turn the agent back on
+lift the kill switch
+the kill switch is on, take it off
+unfreeze the ai
+clear the emergency stop so it runs again
+
+[agent-guard set]
+daily spend cap
+cap agent spend
+monthly spend cap
+largest budget raise
+agent changes that need approval
+Change the limits: on/off, mode, caps, steps
+agent-guard set
+Changes only what is given;
+the rest keep their values (the starting limits on first use).
+--policy-file replaces the whole policy (JSON, or - for stdin) before the other flags apply.
+The limits are in the policy's currency, the account's unless --currency names another.
+cap ai at $500/day
+limit agent budget raises
+make ai rules stricter
+the ai shouldnt spend over 10k a month
+never let claude put a campaign above $150 daily
+ask me before the agent launches anything new
+max 20 percent budget increase in one go
+switch the agent limits from dry run to real
+only let the bot make 10 changes daily
+i'm letting claude manage my ads but want a hard ceiling of 400 dollars daily across every platform
+make the bot wait 48 hours before it can raise the same campaign again, and bids up 10% at most
+the dry run week looked fine, so start actually blocking whatever breaks the rules, for api keys too
+cap ai spend $500/day
+enable agent limits
+set monthly spending cap
+never let the bot raise budgets by over 15%
+large increases should wait for a human to approve
+put the ai rules in dry run for now
+one campaign may not get over 200 a day
+allow at most ten spend changes in 24 hours
+hold api keys to the rules, not just apps
+the user is nervous about giving an ai control, so put a monthly ceiling of 6000 on what it spends
+i have the entire policy written as json, so load that file as the rules our ai connections must obey
+we trialled the rules without effect for a week, and now really enforce them with 12 hours between raises
+max 200 a day
+ask before big raises
+put limits on ai
+stop the robot ever emptying my card, cap it
+let it raise budgets by 10 percent at most
+no single ad should get over 50 dollars daily
+practice only, don't let the assistant really change things
+i'm handing my ads to an ai but it must never spend over 3000 a month without asking me
+the assistant keeps raising the same ad every hour, make it wait two days before it touches that one again
+i allowed 100 a day and business is good, so let the robot go up to 150 from now
+cap AI at $2k/day
+max 15% budget steps
+enforce, not dry run
+raises above 100 a day need my okay
+bots may bump one campaign every 48 hours only
+no single campaign over $750 a day from agents
+load our agency's policy JSON for automated buying
+client signed for 40k a month, hold the AI to that and make any new launch wait for a human
+the bot is too twitchy, limit it to ten spend changes a day and 10 percent on bids
+trip automatically at 2.5 times target CPA once it has burned 300 bucks, set that on API keys as well
+don't let the AI spend more than $500 a day
+cap each campaign at $100 daily for agents
+limit AI budget raises to 20% at a time
+turn on the safety limits for the AI agent
+turn off the ai spending limits
+make the agent ask me before raising a budget by more than $50
+test mode for the agent, log everything but change nothing
+switch the agent limits from dry run to enforce
+monthly ceiling of $12,000 for automated spending
+wait 48 hours before an agent can raise the same campaign again
+stop the agent if cost per sale goes well over $40
+make bid increases by AI max out at 10%
+new campaigns made by AI should wait for my approval
+at most 15 spend changes a day from the bots
+apply the agent caps to API keys as well as AI connections
+shut Claude off from my ads if return on spend falls below 1.5
+
+[agent-guard show]
+ai agent limits
+agent spend cap
+spend caps for agents
+kill switch
+budget guardrails
+limit what the agent may spend
+agent decision log
+Limits, kill switch and spend against the caps
+agent-guard show
+current agent limits
+is kill switch on
+ai budget rules
+how close is the bot to its daily cap
+what's claude allowed to do with my budgets
+are the ai rules enforced or just dry run
+how much has been spent against the monthly limit
+what's the biggest budget jump the bot can make
+view the guardrails on my ai connections
+before i hand the account to an ai i want to see what rules are in place right now
+did the stop switch trip by itself? tell me its state and where spend is versus the caps
+someone set these agent rules months ago and i forgot the numbers, what are the caps and steps today
+show ai agent limits
+is the kill switch on now?
+current guard policy
+how much of today's ceiling have we already spent?
+what is an ai connection allowed to do here?
+are the spending rules enforcing or only logging?
+read the caps before i plan any changes
+how close are we to the monthly ceiling?
+which limits did the owner put on automation?
+as a new assistant on this account, my first step is to learn which budget rules apply to me
+the user wonders if his bot is restricted at all, so display the present rules and any active emergency stop
+before suggesting a bigger daily budget, look at the configured ceilings and what has been spent against them so far
+my ai's allowed limits
+how near the cap
+is emergency stop on
+what spending rules did i give the robot
+how much more can the assistant spend today
+are the safety limits even turned on
+how big a raise can it make alone
+i set boundaries for the ai months ago and can't recall the amounts, let me read them without changing any
+the bot isn't raising anything, is that because it's been blocked or because we've already hit the monthly maximum
+before my holiday, show me what rules the assistant is under and how much has gone out
+AI's current limits
+room left under cap
+is the kill switch on?
+how much of the monthly ceiling have agents used
+current max step on budgets for the bot
+are we enforcing or still dry running
+what CPA multiple trips the brake at the moment
+agency client wants to know what our automation is allowed to do with their money, read me the present rules
+buyer says the bot stopped raising, is it frozen, capped out or are the rules turned off
+before I loosen anything, show me today's spend next to the daily and monthly ceilings
+

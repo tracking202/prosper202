@@ -10,9 +10,10 @@ Read-only access to click tracking data.
 | `GET` | `/clicks/{id}` | Get full details of a single click |
 | `GET` | `/clicks/{id}/conversions` | Every conversion on the click, whether it counts toward the click's value, and why not |
 
-Clicks are recorded by the tracker, never created here. The one write is
-setting what a set of past clicks cost: `POST /clicks/cpc`, in the
-[Update API](26-update.md).
+Clicks are recorded by the tracker, never created here. Two writes are in
+the [Update API](26-update.md): setting what a set of past clicks cost
+(`POST /clicks/cpc`), and deleting clicks with their conversions and goal
+outcomes, such as test clicks (`POST /clicks/delete`).
 
 ## Query Parameters (List)
 
@@ -81,7 +82,10 @@ A visitor who comes back through a redirector link with `?lpr=`
 (`rtr.php?lpr=`) re-clicks their last click instead of making a new one: the
 click keeps its id and gets another row, at the time of the new visit.
 `GET /clicks` lists every visit's row; `GET /clicks/{id}` answers the latest,
-the visit its route, redirect and cloaked link are.
+the visit its route, redirect and cloaked link are. The last click is found by
+the visitor's address: a visitor who refuses, or one at an address a click was
+[refused](../features/visitor-identity.md#consent) from in the last 30 days, gets
+a new click.
 
 | On each visit's row | |
 | ------------------- | - |
@@ -245,7 +249,7 @@ Each row (`data[]`) carries:
 | ----- | ------- |
 | `conv_id`, `amount`, `conv_time` | the row, its amount (exact to five decimals; negative for a reversal) and when it was recorded |
 | `counted` | whether the amount is part of the click's value |
-| `not_counted_reason` | when it is not: `deleted`, `unpaid` (a tracked outcome), `superseded` (see `superseded_reason`: `replace` — the campaign pays the latest conversion; `batch` — a newer revenue upload; `pre_ledger` — recorded before the ledger, its value carried in as a `legacy_baseline` row; `replay` or `reevaluation` — the goals engine re-decided the outcome), or `not_netted` (a reversal of a sale that does not count) |
+| `not_counted_reason` | when it is not: `deleted`, `unpaid` (a tracked outcome), `superseded` (see `superseded_reason`: `replace` — the campaign pays the latest conversion; `batch` — a newer revenue upload; `pre_ledger` — recorded before the ledger, its value carried in as a `legacy_baseline` row; `legacy_non_lead` — retention removed the visits from a click that had no lead; `replay` or `reevaluation` — the goals engine re-decided the outcome), or `not_netted` (a reversal of a sale that does not count) |
 | `superseded_by` | the row that replaced it, when there is one |
 | `explanation` | the reason as a sentence |
 | `source`, `source_label` | what produced the row: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `app_install`, `goal`, `legacy_baseline` |

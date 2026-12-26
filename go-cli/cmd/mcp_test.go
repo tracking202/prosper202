@@ -249,7 +249,7 @@ func (f *mcpFakeInstall) server(t *testing.T) *httptest.Server {
 		case r.URL.Path == "/api/versions":
 			_, _ = w.Write([]byte(`{"data":{"preferred":"v3","supported":["v3"]}}`))
 		case r.URL.Path == "/api/v3/capabilities":
-			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true},"cli":true,"principal":{"user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true},"cli":true,"principal":{"target_id":"` + fixtureTargetID + `","user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
 		case r.Method == http.MethodGet:
 			_, _ = w.Write([]byte(`{"data":[],"pagination":{"total":0,"limit":50,"offset":0}}`))
 		case r.Method == http.MethodDelete && r.URL.Query().Get("staged") == "1":
@@ -312,6 +312,8 @@ var mcpReadToolRequired = map[string]map[string]interface{}{
 
 // A read tool's POST that changes no setup (api.isReadOnlyPost), with why.
 var mcpReadToolPosts = map[string]string{
+	"POST /api/v3/ltv/offer-pools/preview": "offer_pools_preview",
+	"POST /api/v3/ltv/offer-pools/compare": "offer_pools_compare",
 	// The server fetches the page's own saved URL and keeps what it found
 	// beside the page; it asks a read scope.
 	"POST /api/v3/landing-pages/1/check": "landing_page_check",
@@ -383,6 +385,7 @@ func TestMCPCallCarriesProfileAndStaged(t *testing.T) {
 		"first":  {"url": firstSrv.URL, "api_key": "first-key-123456"},
 		"second": {"url": secondSrv.URL, "api_key": "second-key-123456"},
 	})
+	pinFixture(t, secondSrv.URL)
 	stdout, stderr, err := mcpExecute(t, "--profile", "second", "--staged", "mcp", "call", "campaign_create",
 		"--input", `{"aff_campaign_name":"X","aff_campaign_url":"https://example.com/o","aff_campaign_payout":"1","aff_network_id":"1"}`)
 	if err != nil {
@@ -477,6 +480,7 @@ func TestMCPCallDeleteNeedsNoTerminal(t *testing.T) {
 	srv := fake.server(t)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	_, stderr, err := mcpExecute(t, "mcp", "call", "campaign_delete", "--input", `{"id":"7"}`)
 	if err != nil {
@@ -566,6 +570,10 @@ func TestMCPToolsTakeNoRootFlag(t *testing.T) {
 	}
 	for _, tool := range append(append([]mcpTool{}, cat.Tools...), deferred...) {
 		for name := range tool.InputSchema.Properties {
+			if name == "task_target" && (!tool.Annotations.ReadOnlyHint || tool.Name == "change_list" || tool.Name == "change_show" || tool.Name == "offer_pools_preview" || tool.Name == "offer_pools_get" || tool.Name == "tracker_get_url") {
+				// A precondition only. An argument cannot override the server pin.
+				continue
+			}
 			if root[name] {
 				t.Errorf("%s takes %s, a root flag", tool.Name, name)
 			}

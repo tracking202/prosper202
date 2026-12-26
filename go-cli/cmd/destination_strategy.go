@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,11 +29,11 @@ const strategyHint = "`p202 destination strategy <id>` shows what the strategy w
 
 var destinationStrategyCmd = &cobra.Command{
 	Use:   "strategy <id>",
-	Short: "ChatGPT Ads optimization strategy: sales it would send, a target cost, ad groups by theme",
-	Long: "Reads the strategy (on or off) against your own data: which of the last --days of sales would go as the\n" +
+	Short: "Preview ChatGPT Ads strategy and CPA",
+	Long: "Reads the strategy (on or off) against your own data: which of the newest 1,000 sales in 30 days would go as the\n" +
 		"goal and why the others would not (preview), a target cost per goal from breakeven and customer value with\n" +
-		"how sure it is (target; it says when there are too few sales), clicks, sales and spend by ad group and by\n" +
-		"p202_theme (ad_groups), goal events sent beside those OpenAI counted (goal_counts), and last click beside multi-touch\n" +
+		"how sure it is (target; it says when there are too few sales), clicks, sales and spend by ad group with\n" +
+		"one theme per group (ad_groups), goal events sent beside those OpenAI counted (goal_counts), and last click beside multi-touch\n" +
 		"(attribution). Nothing is changed or sent.\n\n" +
 		"  p202 destination strategy 3\n" +
 		"  p202 destination strategy 3 --parts target --breakeven 40",
@@ -90,13 +92,13 @@ var destinationStrategyCmd = &cobra.Command{
 
 var destinationSetStrategyCmd = &cobra.Command{
 	Use:   "set-strategy <id> (--on | --off | --remove) [settings]",
-	Short: "Turn the ChatGPT Ads optimization strategy on or off, or change its rules",
+	Short: "Edit ChatGPT Ads optimization rules",
 	Long: "With the strategy on, a sale goes to OpenAI as the goal event only after --hold-days, and only if it was\n" +
 		"not refunded past --max-refund-pct in that time, was a new customer's first (--new-customers-only) and meets\n" +
 		"--min-value and --min-profit. Other sales go as the custom event p202_sale (--others custom) or not at all\n" +
 		"(--others withhold). --value profit sends profit instead of revenue. Settings left out keep what they\n" +
 		"are; \"none\" clears a minimum or the margin. --dry-run shows the change and, when it switches the strategy\n" +
-		"on, what it would have done with the last 30 days' sales.\n\n" +
+		"on, what it would have done with up to the newest 1,000 sales in 30 days.\n\n" +
 		"  p202 destination set-strategy 3 --on --dry-run\n" +
 		"  p202 destination set-strategy 3 --min-value 20 --value profit --margin-pct 35 --staged",
 	Args: cobra.ExactArgs(1),
@@ -169,8 +171,8 @@ var destinationSetStrategyCmd = &cobra.Command{
 				patch["margin_pct"] = nil
 			} else {
 				f, err := strconv.ParseFloat(v, 64)
-				if err != nil || f <= 0 || f > 100 {
-					return validationError("--margin-pct must be a number above 0 and at most 100, or none: %s", v).
+				if err != nil || f < 0.01 || f > 100 || math.Round(f*100)/100 != f {
+					return validationError("--margin-pct must be between 0.01 and 100 with at most two decimal places, or none: %s", v).
 						WithHint("The gross margin profit is worked out with; none uses the campaign's, then the account's.")
 				}
 				patch["margin_pct"] = f
@@ -189,13 +191,6 @@ var destinationSetStrategyCmd = &cobra.Command{
 		if dry, _ := cmd.Flags().GetBool("dry-run"); dry {
 			params = map[string]string{"dry_run": "1"}
 		}
-		if remove {
-			data, err := c.PostUpdate("destinations/"+args[0]+"/strategy", params, map[string]interface{}{"optimize": nil})
-			if err != nil {
-				return withHint(err, "%s", strategyHint)
-			}
-			return render(data)
-		}
 		data, err := c.Get("destinations/"+args[0], nil)
 		if err != nil {
 			return withHint(err, "%s", destinationListHint)
@@ -212,18 +207,27 @@ var destinationSetStrategyCmd = &cobra.Command{
 		if env.Data.Type != "" && env.Data.Type != "openai_ads" {
 			return validationError("destination %s is %s; the optimization strategy is for ChatGPT Ads destinations", args[0], env.Data.Type).WithHint("%s", destinationListHint)
 		}
-		optimize := map[string]interface{}{"enabled": false}
-		if was, ok := env.Data.Settings["optimize"].(map[string]interface{}); ok {
-			for k, v := range was {
-				if k != "since" {
-					optimize[k] = v
+		// A nil map requests removal, with the same snapshot check as an edit.
+		var optimize map[string]interface{}
+		if !remove {
+			optimize = map[string]interface{}{"enabled": false}
+			if was, ok := env.Data.Settings["optimize"].(map[string]interface{}); ok {
+				for k, v := range was {
+					if k != "since" {
+						optimize[k] = v
+					}
 				}
 			}
+			for k, v := range patch {
+				optimize[k] = v
+			}
 		}
-		for k, v := range patch {
-			optimize[k] = v
-		}
-		data, err = c.PostUpdate("destinations/"+args[0]+"/strategy", params, map[string]interface{}{"optimize": optimize})
+		data, err = c.PostUpdate("destinations/"+args[0]+"/strategy", params, map[string]interface{}{
+			"optimize": optimize,
+			// A staged request can be applied long after this read. Null
+			// means the strategy must still be absent at apply time.
+			"expected_optimize": env.Data.Settings["optimize"],
+		})
 		if err != nil {
 			return withHint(err, "%s", strategyHint)
 		}
@@ -233,23 +237,42 @@ var destinationSetStrategyCmd = &cobra.Command{
 
 func init() {
 	destinationStrategyCmd.Flags().StringSlice("parts", nil, "Only these parts, comma-separated: preview, target, ad_groups, goal_counts, attribution")
-	destinationStrategyCmd.Flags().Int("days", 30, "The window in days (1-90)")
+	destinationStrategyCmd.Flags().Var(newDecimalInt(30), "days", "Days for ad groups, goal counts and attribution (1-90)")
 	destinationStrategyCmd.Flags().String("breakeven", "", "Your breakeven cost per goal event, if you know it; default worked out from the sales' profit")
 	destinationStrategyCmd.Flags().String("campaign-id", "", "Only this ChatGPT Ads campaign's ad groups (cmpn_…)")
 	f := destinationSetStrategyCmd.Flags()
 	f.Bool("on", false, "Switch the strategy on")
 	f.Bool("off", false, "Switch it off, keeping its rules")
 	f.Bool("remove", false, "Take the strategy and its rules off")
-	f.Int("hold-days", 3, "Days to wait before deciding about a sale (0-6)")
-	f.Int("max-refund-pct", 50, "A sale refunded past this share during the wait does not count (1-100)")
+	f.Var(newDecimalInt(3), "hold-days", "Days to wait before deciding about a sale (0-6)")
+	f.Var(newDecimalInt(50), "max-refund-pct", "A sale refunded past this share during the wait does not count (1-100)")
 	f.Bool("new-customers-only", true, "Count only a customer's first sale (--new-customers-only=false for every sale)")
 	f.String("min-value", "", "The least a sale's value can be to count, or none")
 	f.String("min-profit", "", "The least a sale's profit can be to count, or none")
 	f.String("others", "", "Sales that do not count go as the custom event p202_sale or not at all: one of {values}")
 	f.String("value", "", "The value sent: one of {values}")
-	f.String("margin-pct", "", "Gross margin for profit, in percent, or none for the campaign's, then the account's")
+	f.String("margin-pct", "", "Gross margin % (max 2 decimals), or none for campaign then account")
 	f.Bool("dry-run", false, "Show the change and what the strategy would have done; change nothing")
 	enumFlag(destinationSetStrategyCmd, "others", strategyOthers)
 	enumFlag(destinationSetStrategyCmd, "value", strategyValues)
 	destinationCmd.AddCommand(destinationStrategyCmd, destinationSetStrategyCmd)
 }
+
+// decimalInt is an int flag read in base 10 only: pflag's Int reads 050 as octal 40.
+type decimalInt int
+
+func newDecimalInt(v int) *decimalInt { d := decimalInt(v); return &d }
+
+func (d *decimalInt) String() string { return strconv.Itoa(int(*d)) }
+
+func (d *decimalInt) Set(s string) error {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return fmt.Errorf("%q is not a whole number", s)
+	}
+	*d = decimalInt(n)
+	return nil
+}
+
+// Type is "int" so GetInt reads it and help and the MCP schema show an integer.
+func (d *decimalInt) Type() string { return "int" }

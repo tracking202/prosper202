@@ -9,6 +9,7 @@ use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationQueue;
+use Prosper202\Destinations\MinorUnits;
 use Prosper202\Destinations\OpenAiAdsDestination;
 
 /**
@@ -17,7 +18,7 @@ use Prosper202\Destinations\OpenAiAdsDestination;
  * type the destination sends as a goal.
  *
  * A sale goal (most goal events carry money) is worth the profit of the
- * sale itself, first sale only, over sales old enough that their wait is
+ * qualifying sale itself, over sales old enough that their wait is
  * over. A step goal (a booking, a lead: most carry no money) is worth the
  * profit of the customer's paid sales within FOLLOW days after it, over
  * steps old enough for those days to have passed; a step with no customer
@@ -65,6 +66,7 @@ final class GoalValue
         $settings = $destination['settings'];
         $currency = RowCurrency::knownOf($this->conn, $userId);
         $strategy['value'] = 'profit';
+        $scope = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
         $hold = (int) $strategy['hold_days'];
         $recent = $this->judged($destination, $strategy, $now - self::DAYS * 86400, $now - $hold * 86400);
         $mature = $this->judged($destination, $strategy, $now - (self::DAYS + self::FOLLOW) * 86400, $now - self::FOLLOW * 86400);
@@ -73,12 +75,15 @@ final class GoalValue
         $out = [];
         foreach ($types as $type) {
             $events = $recent[$type] ?? [];
-            $withMoney = count(array_filter($events, static fn (array $e): bool => $e['gross'] > 0));
-            $isSale = $events !== [] && $withMoney * 2 >= count($events);
+            // Historical evidence can identify the event type, but cannot
+            // substitute for recent sales when pricing a new target.
+            $sample = $events !== [] ? $events : $mature[$type];
+            $withMoney = count(array_filter($sample, static fn (array $e): bool => $e['gross'] > 0));
+            $isSale = $type === 'order_created' || $withMoney * 2 >= count($sample);
             $seed = crc32($destination['destination_id'] . ':' . $type);
             $out[] = $isSale
-                ? $this->sale($userId, $type, $events, $mature[$type] ?? [], $currency, $seed, $strategy)
-                : $this->step($userId, $type, $mature[$type] ?? [], $currency, $seed, $strategy);
+                ? $this->sale($userId, $type, $events, $mature[$type] ?? [], $currency, $seed, $strategy, $scope)
+                : $this->step($userId, $type, $mature[$type] ?? [], $currency, $seed, $strategy, $scope);
         }
 
         return $out;
@@ -86,19 +91,22 @@ final class GoalValue
 
     /**
      * The goal events among the destination's sales between $from and $to
-     * (newest CAP), by event type: conv_id, time, customer, gross, decision.
+     * (newest CAP), by event type: conv_id, time, customer, gross, retained profit.
      *
      * @param array<string, mixed> $destination
      * @param array<string, mixed> $strategy
-     * @return array<string, list<array{conv_id: int, time: int, customer: int, gross: int, currency: string, decision: Decision}>>
+     * @return array<string, list<array{conv_id: int, time: int, customer: int, gross: int, currency: string, profit: ?float}>>
      */
     private function judged(array $destination, array $strategy, int $from, int $to): array
     {
         $userId = (int) $destination['user_id'];
         $settings = $destination['settings'];
         $campaigns = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
-        $stmt = $this->conn->prepareRead('SELECT cl.conv_id, cl.conv_time, cl.campaign_id, cl.click_payout, cl.currency, cl.customer_id'
-            . ' FROM 202_conversion_logs cl WHERE cl.user_id = ? AND cl.conv_time >= ? AND cl.conv_time <= ? AND cl.deleted = 0'
+        $stmt = $this->conn->prepareRead('SELECT cl.conv_id, cl.conv_time, cl.campaign_id, cl.click_payout, cl.currency,'
+            . ' COALESCE(c.merged_into_customer_id, cl.customer_id) AS customer_id'
+            . ', cl.payable, cl.deleted, cl.superseded_reason, cl.reverses_conv_id'
+            . ' FROM 202_conversion_logs cl LEFT JOIN 202_customers c ON c.user_id = cl.user_id AND c.customer_id = cl.customer_id'
+            . ' WHERE cl.user_id = ? AND cl.conv_time >= ? AND cl.conv_time <= ? AND cl.deleted = 0'
             . ' AND cl.superseded_by IS NULL AND cl.reverses_conv_id IS NULL AND cl.payable = 1 AND cl.click_payout >= 0'
             . ($campaigns === [] ? '' : ' AND cl.campaign_id IN (' . implode(',', array_fill(0, count($campaigns), '?')) . ')')
             . ' ORDER BY cl.conv_time DESC, cl.conv_id DESC LIMIT ' . self::CAP);
@@ -110,13 +118,17 @@ final class GoalValue
                 continue;
             }
             $type = OpenAiAdsDestination::eventType($settings, (int) $row['campaign_id']);
+            // The hold decides which goals were sent. Later reversals change
+            // what those goals earned, including zero for a full refund.
+            $margin = $look['decision']->marginPct;
+            $retained = CountedAmount::of($this->conn, $row) ?? 0;
             $out[$type][] = [
                 'conv_id' => (int) $row['conv_id'],
                 'time' => (int) $row['conv_time'],
                 'customer' => (int) ($row['customer_id'] ?? 0),
                 'gross' => Amount::toUnits((string) $row['click_payout']),
                 'currency' => (string) $row['currency'],
-                'decision' => $look['decision'],
+                'profit' => $margin === null ? null : $retained * $margin / 100 / self::UNIT,
             ];
         }
 
@@ -127,9 +139,10 @@ final class GoalValue
      * @param list<array<string, mixed>> $events goal sales whose wait is over
      * @param list<array<string, mixed>> $mature goal sales old enough to follow for FOLLOW days
      * @param array<string, mixed> $strategy
+     * @param list<int> $scope
      * @return array<string, mixed>
      */
-    private function sale(int $userId, string $type, array $events, array $mature, string $currency, int $seed, array $strategy): array
+    private function sale(int $userId, string $type, array $events, array $mature, string $currency, int $seed, array $strategy, array $scope): array
     {
         $answer = self::blank($type, 'sale');
         [$groups, $answer['other_currency'], $noMargin] = $this->profits($events, $currency, static fn (array $e): array => []);
@@ -138,15 +151,25 @@ final class GoalValue
         if ($noMargin > 0) {
             return self::noMargin($answer, $noMargin);
         }
-        $answer = self::priced($answer, $groups, $seed);
+        $answer = self::priced($answer, $groups, $seed, $currency);
         // Repeat purchases within FOLLOW days, for those old enough to have had them: shown, not used for the target.
         if (count($mature) >= self::MIN_EVENTS) {
-            [$withRepeats, , $missing] = $this->profits($mature, $currency, fn (array $e): array => $this->later($userId, $e, $currency));
+            $credited = array_fill_keys(array_column($mature, 'conv_id'), true);
+            $repeats = function (array $e) use ($userId, $currency, $strategy, $scope, &$credited): array {
+                $extra = array_diff_key($this->later($userId, $e, $currency, $strategy, $scope), $credited);
+                $credited += array_fill_keys(array_keys($extra), true);
+
+                return array_values($extra);
+            };
+            [$withRepeats, , $missing] = $this->profits($mature, $currency, $repeats);
             if ($missing === 0 && array_sum(array_map('count', $withRepeats)) >= self::MIN_EVENTS) {
                 $r = Ranges::mean($withRepeats, $seed + 1);
                 $answer['with_repeats'] = ['days' => self::FOLLOW, 'events' => $r['events'], 'mean' => self::money($r['mean']), 'low' => self::money($r['low']), 'high' => self::money($r['high'])];
                 $answer['notes'][] = 'Counting each customer\'s repeat purchases within ' . self::FOLLOW . ' days, a goal sale is worth about '
-                    . self::money($r['mean']) . ' ' . $currency . ' in profit. The suggestion uses the first sale only, so it stays safe if repeats slow down.';
+                    . self::money($r['mean']) . ' ' . $currency . ' in profit. '
+                    . (($strategy['new_customers_only'] ?? true)
+                        ? 'The target uses profit from the first qualifying sale for each known customer.'
+                        : 'The target uses profit per goal sale, including qualifying repeat orders.');
             }
         }
 
@@ -156,9 +179,10 @@ final class GoalValue
     /**
      * @param list<array<string, mixed>> $steps goal steps old enough to follow for FOLLOW days
      * @param array<string, mixed> $strategy
+     * @param list<int> $scope
      * @return array<string, mixed>
      */
-    private function step(int $userId, string $type, array $steps, string $currency, int $seed, array $strategy): array
+    private function step(int $userId, string $type, array $steps, string $currency, int $seed, array $strategy, array $scope): array
     {
         $answer = self::blank($type, 'step');
         $known = [];
@@ -172,10 +196,14 @@ final class GoalValue
         $closed = 0;
         $groups = [];
         $noMargin = 0;
+        // judged() orders by descending time and ID. Credit each later
+        // purchase to the most recent eligible step for this goal type.
+        $credited = [];
         foreach ($known as $s) {
             $value = 0.0;
-            $sales = $this->later($userId, $s, $currency);
-            foreach ($sales as $sale) {
+            $sales = array_diff_key($this->later($userId, $s, $currency, $strategy, $scope), $credited);
+            foreach ($sales as $saleId => $sale) {
+                $credited[$saleId] = true;
                 if ($sale === null) {
                     $noMargin++;
                     continue;
@@ -187,6 +215,7 @@ final class GoalValue
             }
             $groups[$s['customer']][] = $value;
         }
+        $answer['notes'][] = 'Each later purchase counts once, toward the most recent eligible step of this type for the customer.';
         $answer['events'] = count($known);
         $answer['customers'] = count($groups);
         $answer['close_rate_pct'] = $known === [] ? null : round($closed * 100 / count($known), 1);
@@ -196,7 +225,7 @@ final class GoalValue
         if ($noMargin > 0) {
             return self::noMargin($answer, $noMargin);
         }
-        $answer = self::priced($answer, array_values($groups), $seed);
+        $answer = self::priced($answer, array_values($groups), $seed, $currency);
 
         return self::finish($answer, $currency, $strategy);
     }
@@ -221,12 +250,14 @@ final class GoalValue
                 $other++;
                 continue;
             }
-            $amount = $e['decision']->amount;
+            $amount = $e['profit'];
             if ($amount === null) {
                 $noMargin++;
                 continue;
             }
-            $value = Amount::toUnits($amount) / self::UNIT;
+            // A margin product has twelve decimals. Let the final estimate
+            // round to money after grouping, without a ledger-scale rounding.
+            $value = $amount;
             foreach ($extra($e) as $later) {
                 if ($later === null) {
                     $noMargin++;
@@ -243,43 +274,54 @@ final class GoalValue
     /**
      * The profit of each paid sale the event's customer made in the account
      * currency within FOLLOW days after it (refunds recorded now taken off),
-     * null for one whose campaign has no margin known.
+     * null for one whose campaign has no margin known. The destination's own
+     * margin prices a sale of a campaign it sends ($scope, empty for all).
      *
      * @param array<string, mixed> $event
-     * @return list<?float>
+     * @param array<string, mixed> $strategy
+     * @param list<int> $scope
+     * @return array<int, ?float> Profit by conversion ID.
      */
-    private function later(int $userId, array $event, string $currency): array
+    private function later(int $userId, array $event, string $currency, array $strategy, array $scope): array
     {
         if ($event['customer'] <= 0) {
             return [];
         }
-        $stmt = $this->conn->prepareRead('SELECT COALESCE(merged_into_customer_id, customer_id) AS terminal FROM 202_customers WHERE customer_id = ? AND user_id = ? LIMIT 1');
-        $this->conn->bind($stmt, 'ii', [$event['customer'], $userId]);
-        $row = $this->conn->fetchOne($stmt);
-        $terminal = $row === null ? $event['customer'] : (int) $row['terminal'];
-        $stmt = $this->conn->prepareRead('SELECT customer_id FROM 202_customers WHERE user_id = ? AND (customer_id = ? OR merged_into_customer_id = ?) LIMIT 500');
+        $terminal = $event['customer'];
+        $stmt = $this->conn->prepareRead('SELECT customer_id FROM 202_customers WHERE user_id = ? AND (customer_id = ? OR merged_into_customer_id = ?)');
         $this->conn->bind($stmt, 'iii', [$userId, $terminal, $terminal]);
-        $ids = array_values(array_unique([$event['customer'], $terminal, ...array_map(static fn (array $r): int => (int) $r['customer_id'], $this->conn->fetchAll($stmt))]));
-        $stmt = $this->conn->prepareRead('SELECT cl.conv_id, cl.conv_time, cl.campaign_id, cl.click_payout, cl.payable, cl.deleted,'
-            . ' cl.superseded_reason, cl.reverses_conv_id, cl.customer_id, cl.currency FROM 202_conversion_logs cl'
-            . ' WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'
-            . ' AND cl.deleted = 0 AND cl.superseded_by IS NULL AND cl.reverses_conv_id IS NULL AND cl.payable = 1 AND cl.click_payout > 0'
-            . ' AND cl.conv_id <> ? AND cl.conv_time >= ? AND cl.conv_time <= ? LIMIT 1000');
-        $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)) . 'iii', [$userId, ...$ids, $event['conv_id'], $event['time'], $event['time'] + self::FOLLOW * 86400]);
+        $ids = array_values(array_unique([$terminal, ...array_map(static fn (array $r): int => (int) $r['customer_id'], $this->conn->fetchAll($stmt))]));
         $out = [];
-        foreach ($this->conn->fetchAll($stmt) as $sale) {
-            if ((int) $sale['conv_time'] === $event['time'] && (int) $sale['conv_id'] < $event['conv_id']) {
-                continue;
-            }
-            if ((string) $sale['currency'] !== $currency) {
-                continue;
-            }
-            $net = CountedAmount::of($this->conn, $sale);
-            if ($net === null) {
-                continue;
-            }
-            [$margin] = $this->qualifier->margin($userId, (int) $sale['campaign_id'], []);
-            $out[] = $margin === null ? null : $net * $margin / 100 / self::UNIT;
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $after = 0;
+            do {
+                $stmt = $this->conn->prepareRead('SELECT cl.conv_id, cl.conv_time, cl.campaign_id, cl.click_payout, cl.payable, cl.deleted,'
+                    . ' cl.superseded_reason, cl.reverses_conv_id, cl.customer_id, cl.currency FROM 202_conversion_logs cl'
+                    . ' WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')'
+                    . ' AND cl.deleted = 0 AND cl.superseded_by IS NULL AND cl.reverses_conv_id IS NULL AND cl.payable = 1 AND cl.click_payout > 0'
+                    . ' AND cl.currency = ? AND cl.conv_time >= ? AND cl.conv_time <= ? AND cl.conv_id > ?'
+                    . ' ORDER BY cl.conv_id LIMIT 1000');
+                $this->conn->bind($stmt, 'i' . str_repeat('i', count($chunk)) . 'siii', [
+                    $userId, ...$chunk, $currency, $event['time'], $event['time'] + self::FOLLOW * 86400, $after,
+                ]);
+                $page = $this->conn->fetchAll($stmt);
+                foreach ($page as $sale) {
+                    $after = (int) $sale['conv_id'];
+                    if ((int) $sale['conv_time'] === $event['time'] && (int) $sale['conv_id'] <= $event['conv_id']) {
+                        continue;
+                    }
+                    if ((string) $sale['currency'] !== $currency) {
+                        continue;
+                    }
+                    $net = CountedAmount::of($this->conn, $sale);
+                    if ($net === null) {
+                        continue;
+                    }
+                    $campaignId = (int) $sale['campaign_id'];
+                    [$margin] = $this->qualifier->margin($userId, $campaignId, $scope === [] || in_array($campaignId, $scope, true) ? $strategy : []);
+                    $out[$after] = $margin === null ? null : $net * $margin / 100 / self::UNIT;
+                }
+            } while (count($page) === 1000);
         }
 
         return $out;
@@ -313,7 +355,7 @@ final class GoalValue
      * @param list<list<float>> $groups
      * @return array<string, mixed>
      */
-    private static function priced(array $answer, array $groups, int $seed): array
+    private static function priced(array $answer, array $groups, int $seed, string $currency): array
     {
         $events = array_sum(array_map('count', $groups));
         if ($events < self::MIN_EVENTS) {
@@ -323,10 +365,21 @@ final class GoalValue
         }
         $r = Ranges::mean($groups, $seed);
         $answer['value'] = ['mean' => self::money($r['mean']), 'low' => self::money($r['low']), 'high' => self::money($r['high'])];
-        $answer['breakeven'] = self::money(max(0.0, $r['mean']));
+        // StrategyRead compares ad groups before formatting the target.
+        $answer['breakeven'] = max(0.0, $r['mean']);
         $answer['source'] = 'measured';
         if ($r['low'] > 0) {
-            $answer['suggested'] = self::money($r['low'] * (1 - self::KEEP_PCT / 100));
+            // A spending ceiling must round down. Remove floating-point noise
+            // from the sampled mean at exact minor-unit boundaries first.
+            $digits = MinorUnits::exponent($currency);
+            $scale = 10 ** $digits;
+            $units = floor(round($r['low'] * (100 - self::KEEP_PCT) * $scale / 100, 11));
+            if ($units >= 1) {
+                $answer['suggested'] = number_format($units / $scale, $digits, '.', '');
+            } else {
+                $answer['reason'] = 'Even the smallest positive ' . $currency . ' target would leave less than '
+                    . (int) self::KEEP_PCT . '% of the low end of the profit range.';
+            }
         } else {
             $answer['reason'] = 'The 80% range of profit per goal event reaches zero, so the data does not yet show this goal paying for itself at any cost.';
         }
@@ -349,7 +402,7 @@ final class GoalValue
         }
         if ($answer['suggested'] !== null) {
             $answer['notes'][] = 'Set the target at ' . $answer['suggested'] . ' ' . $currency . ' or lower: that keeps ' . (int) self::KEEP_PCT
-                . '% of the low end of the profit range. Breakeven is about ' . $answer['breakeven'] . ' ' . $currency . '.';
+                . '% of the low end of the profit range. Breakeven is about ' . self::money($answer['breakeven']) . ' ' . $currency . '.';
             $answer['notes'][] = 'Change a running target by at most ' . self::STEP_PCT . '% at a time and wait ' . self::STEP_DAYS . ' days between changes, so each one can be read.';
         }
         if ($answer['kind'] === 'sale' && is_string($strategy['min_value'] ?? null)) {
@@ -371,8 +424,14 @@ final class GoalValue
         return $answer;
     }
 
-    private static function money(float $v): string
+    /** Display sub-unit estimates without losing the difference between fractional cents. */
+    public static function money(float $v): string
     {
-        return number_format($v, 2, '.', '');
+        if (abs($v) >= 1.0 || $v === 0.0) {
+            return number_format($v, 2, '.', '');
+        }
+        $text = number_format($v, 12, '.', '');
+
+        return substr($text, 0, -10) . rtrim(substr($text, -10), '0');
     }
 }

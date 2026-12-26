@@ -16,7 +16,7 @@ func TestMain(m *testing.M) {
 		Execute()
 		os.Exit(0)
 	}
-	for _, name := range append([]string{outputEnvVar}, agentEnvVars...) {
+	for _, name := range append([]string{outputEnvVar, "P202_TASK_TARGET"}, agentEnvVars...) {
 		_ = os.Unsetenv(name)
 	}
 	os.Exit(m.Run())

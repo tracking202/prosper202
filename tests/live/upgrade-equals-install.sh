@@ -297,6 +297,7 @@ say "5. compare the rows both installs seed"
 #                            1.9.55 account keeps its privacy setting
 #                            ('disabled') where a fresh install's starts at 'eu'
 #   202_attribution_models   compared below without its timestamps
+#   202_schema_repairs       compared below without its timestamp
 #   202_attribution_backfill the upgrade's own marker for bringing the clicks
 #                            recorded before it into attribution; a fresh
 #                            install has nothing from before (checked below)
@@ -314,7 +315,7 @@ say "5. compare the rows both installs seed"
 #                            currency then, since nothing recorded it before;
 #                            a fresh install's history begins empty, with
 #                            nothing earlier to mark (checked below)
-ROW_EXEMPT=' 202_users 202_api_keys 202_deployment_secrets 202_users_pref 202_attribution_models 202_attribution_backfill 202_reclick_backfill 202_licence_answers 202_postback_auth 202_currency_changes '
+ROW_EXEMPT=' 202_users 202_api_keys 202_deployment_secrets 202_users_pref 202_attribution_models 202_attribution_backfill 202_reclick_backfill 202_licence_answers 202_postback_auth 202_currency_changes 202_schema_repairs '
 ROWS_COMPARED=0
 ROW_DIFFS=()
 while IFS= read -r table; do
@@ -343,7 +344,11 @@ eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_attribution_backfill")
 eq "$(mysql_q -N "$DB_UP" -e "SELECT CONCAT_WS('/', backfill_id, next_click_id, through_click_id = (SELECT COALESCE(MAX(click_id), 0) FROM 202_clicks), finished_at IS NULL) FROM 202_reclick_backfill")" "1/0/1/1" \
     "the upgrade marks every click it found for the re-click backfill, and walks none of them in the request"
 eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_reclick_backfill")" "0" "a fresh install has no re-click to bring to one visit"
-SECRETS="SELECT GROUP_CONCAT(CONCAT_WS('=', secret_name, secret_value REGEXP '^[0-9a-f]{64}\$') ORDER BY secret_name) FROM 202_deployment_secrets"
+# autocron_proof and autocron_deregister are the AutoCron service's exchange
+# with this install, written only where a registration call was made: a fresh
+# install always calls, the upgrade only in the 1.9.5 step this origin skips
+# (the same network-decided state as auto_cron above). They are not minted.
+SECRETS="SELECT GROUP_CONCAT(CONCAT_WS('=', secret_name, secret_value REGEXP '^[0-9a-f]{64}\$') ORDER BY secret_name) FROM 202_deployment_secrets WHERE secret_name NOT IN ('autocron_proof', 'autocron_deregister')"
 eq "$(mysql_q -N "$DB_UP" -e "$SECRETS")" "$(mysql_q -N "$DB_FRESH" -e "$SECRETS")" \
     "the upgrade mints the install secrets a fresh install has (the install id among them), each 64 hex characters"
 eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_deployment_secrets WHERE secret_name = 'install_id'")" "1" \
@@ -354,6 +359,11 @@ eq "$(mysql_q -N "$DB_FRESH" -e "$ANSWER")" "1/1" \
 MODELS="SELECT user_id, model_name, model_slug, model_type, weighting_config, lookback_days, status, is_default FROM 202_attribution_models ORDER BY model_id"
 eq "$(mysql_q -N "$DB_UP" -e "$MODELS")" "$(mysql_q -N "$DB_FRESH" -e "$MODELS")" \
     "the account's default attribution model is the one a fresh install gives it"
+REPAIRS="SELECT \`repair\`, revision, completed_at > UNIX_TIMESTAMP() - 3600 FROM 202_schema_repairs ORDER BY \`repair\`"
+eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_schema_repairs WHERE \`repair\` = 'schema-$CODE'")" "1" \
+    "a fresh install records the build whose schema it holds"
+eq "$(mysql_q -N "$DB_UP" -e "$REPAIRS")" "$(mysql_q -N "$DB_FRESH" -e "$REPAIRS")" \
+    "the upgrade records the same build as a fresh install, so neither takes the step again"
 PRIVACY="SELECT GROUP_CONCAT(user_pref_privacy ORDER BY user_id) FROM 202_users_pref"
 eq "$(mysql_q -N "$DB_UP" -e "$PRIVACY")" "disabled" "the $ORIGIN_VERSION account keeps its privacy setting through the upgrade"
 eq "$(mysql_q -N "$DB_FRESH" -e "$PRIVACY")" "eu" "a fresh install's account starts at privacy eu"

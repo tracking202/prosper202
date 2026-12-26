@@ -537,6 +537,14 @@ func TestRenderQuietPrefersTheRowsOwnPrimaryKeyOverUserId(t *testing.T) {
 		`{"data":[{"aff_campaign_id":2,"aff_network_id":1,"user_id":1}]}`:                                                                   "2",
 		`{"data":[{"ppc_account_id":3,"ppc_network_id":1,"user_id":1}]}`:                                                                    "3",
 		`{"data":[{"rule_id":9,"rotator_id":1,"weight":50}]}`:                                                                               "9",
+		// Goals: a goal row owns goal_id; its outcomes, versions' encodings and
+		// the conversion a goal writes carry it as a reference.
+		`{"data":{"goal_id":12}}`: "12",
+		`{"data":[{"goal_id":12,"scope":"campaign","scope_id":316,"current_version":1}]}`:                                     "12",
+		`{"data":[{"outcome_id":40,"subject_type":"click","subject_id":6,"goal_id":12,"campaign_id":316,"conversion_id":3}]}`: "40",
+		`{"data":[{"outcome_id":9007199254740993,"subject_type":"click","subject_id":6,"goal_id":12}]}`:                       "9007199254740993",
+		`{"data":[{"encoding_id":7,"registration_id":2,"goal_id":12,"user_id":1}]}`:                                           "7",
+		`{"data":[{"conv_id":3,"click_id":6,"goal_id":12,"user_id":1}]}`:                                                      "3",
 	}
 	for input, want := range cases {
 		out := captureStdout(t, func() {

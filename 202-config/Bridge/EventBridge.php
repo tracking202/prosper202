@@ -31,8 +31,14 @@ final class EventBridge
      * @param array<string, mixed> $payload all available identifiers, additive-only
      * @param array<string, mixed> $ext reserved extension bag
      */
-    public static function emit(Connection $conn, int $userId, string $event, array $payload, array $ext = []): void
-    {
+    public static function emit(
+        Connection $conn,
+        int $userId,
+        string $event,
+        array $payload,
+        array $ext = [],
+        ?int $excludeWebhookId = null
+    ): void {
         try {
             $envelope = [
                 'bridge_version' => self::BRIDGE_VERSION,
@@ -40,7 +46,7 @@ final class EventBridge
                 'payload' => $payload,
                 'ext' => $ext === [] ? new \stdClass() : $ext,
             ];
-            (new MysqlWebhookRepository($conn))->enqueue($userId, $event, $envelope);
+            (new MysqlWebhookRepository($conn))->enqueue($userId, $event, $envelope, $excludeWebhookId);
         } catch (\Throwable $e) {
             error_log('EventBridge emit failed (' . $event . '): ' . $e->getMessage());
         }
@@ -121,7 +127,7 @@ final class EventBridge
      *
      * @return array{install_hash: string, p202_version: string, user_id: int}
      */
-    private static function installContext(Connection $conn, int $userId): array
+    public static function installContext(Connection $conn, int $userId): array
     {
         $installHash = '';
         foreach (array_unique([$userId, 1]) as $candidateId) {

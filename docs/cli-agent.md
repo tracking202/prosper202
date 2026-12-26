@@ -67,21 +67,21 @@ p202 report breakdown — Get stats broken down by a dimension (campaign, traffi
 (no command) upgrade — upgrades run from the web UI's upgrade page. `p202 system info` says which version is installed and whether an upgrade is needed.
 ```
 
-The whole catalog is about 25,000 characters (about 6,000 tokens); `commands --json` is twenty times that. It prints as text even for an agent that gets JSON by default, because it is for reading; `--json` (or `--ndjson`, or `P202_OUTPUT=json`) gives it as `{commands: [{command, summary, ui: [{page, run}]}], not_in_cli: [{page, instead, hint}]}`. Name a command to list only its subtree (`p202 commands report --brief`). Then run `p202 <command> --help` for the flags. Reading the catalog is the reliable way: on 30 task phrasings written before search was tuned, a model given only this catalog chose the right command first for all 30, where search put it first for 16; on 36 tasks another agent phrased, 34 against 27, and it said "no command does this" for 3 of the 4 tasks the CLI cannot do, where search was confident about 2 of them.
+The whole catalog is about 40,000 characters (about 10,000 tokens); `commands --json` is over twenty times that. It prints as text even for an agent that gets JSON by default, because it is for reading; `--json` (or `--ndjson`, or `P202_OUTPUT=json`) gives it as `{commands: [{command, summary, ui: [{page, run}]}], not_in_cli: [{page, instead, hint}]}`. Name a command to list only its subtree (`p202 commands report --brief`). Then run `p202 <command> --help` for the flags. Reading the catalog is the reliable way: on two sets of task phrasings, a model given only this catalog chose the right command first for all 30 and for 34 of 36.
 
-**`p202 search <words...>`** ranks commands by the words of the task: every command's name, aliases, description, examples, flag names, flag help, the values its flags accept, and the tasks it runs -- the web UI page that does the same ("Spy", "Update CPC", "Analyze › IPs") and the words people use for the task ("realtime traffic", "live clicks"). Plurals fold (`links` = `link`, `IPs` = `ip`), split words join (`real time` and `real-time` = `realtime`), and common synonyms match (referrer/referer, traffic/clicks, offer/campaign, dead/broken/retired, undo/revert/rollback, link/url). An inflected word matches its base when the base is a word the commands use (`imported` = `import`, `charged` = `charge`). There is no typo correction: an agent spells, and guessing a near word turned correct words into wrong ones (`came` into `name`, `tmp` into `tcp`). A word no command's text has is listed under `unknown_terms` instead: the commands either lack the thing or call it something else. `p202 search clicks by language` lists `language`, and no report groups by language; but `approve` is listed too, where the commands say `apply`. On 40 tasks an agent phrased, it named a word in 6 the CLI does under another name and in none of the 4 it cannot do, so read it as "rephrase, or check the catalog", not as "does not exist". "per" and "by" ask for a breakdown. Two rankings are combined: one in the style of Cloudflare's `cf cli search` (each field scored on its own and summed, prefix matches included) and one that weighs a word's evidence across all of a command's fields at once (BM25F). Each result says why it matched, the share of the query's words it matched (`coverage`), and, when a flag value or a task matched, the command line to try (`p202 search spy` offers `p202 click list --follow`):
+**`p202 search <words...>`** ranks commands with a small table built into the program: for each word people use, how strongly it speaks for or against each command, learned from about 26,000 lines, most of them ways of asking. It calls no server and no AI model. Say the task in your own words, or name the web UI page that does it ("Spy", "Update CPC", "Analyze › IPs"). For a request that adds or turns on a thing ("add", "connect", "turn on"), the commands that take something away move down, and so does a command the request says not to use ("don't", "shouldn't", "before I apply it"). Ask for one thing at a time: "add an API key and revoke the old one" gets candidates and `good_match: false`. There is no typo correction: a word neither the table nor any command has is listed under `unknown_terms` and makes the match weaker. Read it as "rephrase, or check the catalog", not as "does not exist". Each result says why it matched, the share of the query's words it matched (`coverage`), and, when a flag value or a task matched, the command line to try (`p202 search spy` offers `p202 click list --follow`):
 
 ```json
 {"query":"breakdown by browser","terms":["breakdown","browser"],"unknown_terms":[],"good_match":true,"results":[
-  {"command":"p202 report breakdown","short":"Get stats broken down by a dimension ...","score":0.0325,"coverage":1,
+  {"command":"p202 report breakdown","short":"Get stats broken down by a dimension ...","score":9.34,"coverage":1,
    "matched":["command name \"breakdown\"","UI page \"Analyze › Browsers\""],
    "try":"p202 report breakdown --breakdown browser"},
-  {"command":"p202 report groups","short":"Traffic grouped by up to four dimensions, nested, ...","score":0.0323,"coverage":1,
-   "matched":["UI page \"Overview › Group Overview\" (for \"breakdown\")","--by accepts browser"],
-   "try":"p202 report groups --by browser"}]}
+  {"command":"p202 analytics","short":"Query performance stats grouped by campaign, ...","score":8.8,"coverage":1,
+   "matched":["flag --group-by (for \"breakdown\")","--group-by accepts browser"],
+   "try":"p202 analytics --group-by browser"}]}
 ```
 
-Search returns candidates, best first (5 by default; `--limit N` changes it), like `cf cli search`: check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result matched at least three quarters of the query's words. It is a signal, not a verdict: when it was calibrated, 92 of the 97 confident first results were right, but on 30 phrasings sealed before it was tuned only 13 of the 19 confident ones were, and many right answers sit below it. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, so it prints the first one, the one `good_match` vouches for, and only for a confident answer; otherwise it exits 1 with the candidates in its hint.
+Search returns candidates, best first (5 by default; `--limit N` changes it): check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result scores high enough to be a confident answer. It is a signal, not a verdict: on 143 tasks two writers phrased without seeing how search works, the first result was right for 104 and the first three held the right command for 123; 76 first results were confident, 68 of them right, and of 77 tasks no command does 3 got a confident answer. A command that deletes, stops or replaces something, and `agent-guard reset`, is a confident answer only for one order that search understands to the last word: "delete tracker 9", "please get rid of the old landing page", "how do I revoke an API key?". A word it has no place for makes the match weak, so "delete all but tracker 9", "can I delete tracker 9", "remove tracker cost" and "delete tracker 9 on Monday" get candidates, and so does a plain order with a name search cannot tell from a condition ("delete the summer campaign"; say "delete the campaign called summer", with a name of several words in quotes, `delete the campaign called "summer sale"`, or use its id). It reads words, not meaning, and can still misread one. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, for a script to run, so it prints the first one only and asks more of it than `good_match` does: no `unknown_terms`, and no other command as likely, unless the words are a page's or a task's own name (`p202 search traffic sources --quiet`). Otherwise it exits 1 with the reason in its message and the candidates in its hint.
 
 Search fails (exit 1, nothing on stdout) in two cases only: nothing matches any word, or the query names a web UI page or task no command does (Watch TV202, Hot Deals, the 1-click upgrade) -- then the error says where it is done instead. That second answer needs the page or phrase named in full: a word that merely resembles one ("up" for "upgrade") gets candidates instead.
 
@@ -137,6 +137,79 @@ or unreachable, exit 2 (`auth`) that the instance refused the key. Check
 `p202 config show --json` to inspect the stored values. `p202 whoami --json`
 says which user the key acts as and its scopes — read it before acting, so a
 narrowed key's 403 is expected rather than a surprise.
+
+## Bind an agent task before writing
+
+Run `p202 whoami --profile shop --json` and the connector's `whoami`.
+Match the intended installation URL and `user_id`. If they differ or the
+request leaves the destination unclear, stop before creating anything.
+Record the URL, user ID and `data.task_target` from the approved connection
+in the task. Resolve the site, business and campaign separately within that
+account. A matching campaign name or number alone cannot identify the account.
+
+Use the same saved value on the preview and every write, including retries,
+proposals and approvals. A pinned dry run and a campaign-specific app link
+plan verify that account before fetching the preview. A dry run never
+follows a redirect, even when no target is pinned. Set `P202_TASK_TARGET` for one task, pass `--task-target` on
+the command, or supply `task_target` as a string in the MCP arguments.
+An argument cannot override a pinned server or environment value.
+
+```sh
+# TASK_TARGET comes from the approved plan. Never refresh it during apply.
+p202 --profile shop --task-target "$TASK_TARGET" --staged category create --aff-network-name "Spring"
+```
+
+Commands that use existing records to plan or confirm writes verify the
+approved connection before reading them. This includes partial goal updates,
+campaign cloning, URL replacement and undo, conversion import, traffic source
+repairs, and confirmation of staged changes. Pass the same task_target to
+`offer_pools_get`, `offer_pools_preview`, `change_list`, `change_show` and
+`tracker_get_url` when planning or reviewing work. These pinned reads carry
+the verified identity and refuse redirects. If a tracker was created before
+its link lookup stopped, keep the ID, restore the approved connection and
+run only `p202 tracker get-url <id> --json`. If the target is refused
+during a batch, later writes and proposals are left unattempted. The result
+records the items already applied or staged. A write that returns a redirect
+also stops the batch and leaves that item's outcome unknown. Use `whoami` to
+check the approved profile and verify the affected record or proposal before
+deciding which items to send again. A shell batch stops even without
+`--stop-on-error` when verification fails, including inside an assignment.
+Conversion imports label redirected writes `unconfirmed` and untouched
+rows `not_attempted`. Keep the IDs of previously confirmed proposals.
+
+With `sync` or `re-sync`, approve the destination. Task-bound sync writes
+directly to that destination and keeps its manifest locally. Rotators and
+trackers cannot be copied completely by direct sync. A bound run that selects
+source records of either type stops before any writes. Bound sync preserves
+the destination's campaign attribution model and app registration. A source
+campaign with either link must be copied manually. A task target refusal
+stops imports and sync even with `--skip-errors`. On a target stop, the JSON
+error field `task_target_stop` is `refused` or `unconfirmed`. A bound `exec`
+runs profiles one at a time. Select profiles with the outer `--profiles` flag.
+An inner `--profile` stops the entire run before it starts. Each child
+inherits the approved target. If
+a child reports a target stop, check each profile's `status` in `results`.
+Keep completed work, verify any unconfirmed outcome, and resume only
+the missing work. Later profiles are marked `not_attempted`. Use a separate
+task for another destination. A bound apply or discard must use the proposal
+owner's account. `tracker test`, `tracker check` and `conversion simulate`
+record traffic through public endpoints that cannot verify a bound task.
+Use `tracker get` or `conversion postback-url` to inspect the setup.
+
+The CLI requires this check for detected agents and all MCP calls that
+change data. Automation without an agent marker should set the variable
+explicitly. Ordinary interactive commands and existing API clients can opt in.
+Before each write the client reads the principal again, checks the configured
+address and account, and sends the server's `target_id` as `X-P202-Task-Target`.
+The server checks it before dispatch. No API key or deployment secret belongs
+in a plan. A target never grants permission.
+
+| If the call stops | How to proceed |
+|---|---|
+| No tool listed | Try `get_more_tools` or `p202 mcp tools --deferred`. Use an available command on the approved CLI profile if authorized. |
+| Missing scope | Read the named scope and remedy. Reconnect with the required grant or ask for a scoped key. Recheck the original target. |
+| Missing target support | Check the URL and upgrade the installation. Keep older installations read-only for agents. |
+| Changed target | Restore the approved address and account. Compare `whoami` with the stored plan before retrying. |
 
 ## JSON output structure
 
@@ -198,7 +271,7 @@ ratio (`'roi<0'`) still filters, and its rows keep `"masked": true`. Setup recor
 
 ### Error
 
-On failure nothing is written to stdout. With `--json` or `--ndjson`, and whenever JSON was chosen automatically for an agent, stderr carries exactly one JSON envelope:
+A batch can return progress on stdout even when it fails. Keep confirmed IDs and check the status of each row before retrying. With `--json` or `--ndjson`, and whenever JSON was chosen automatically for an agent, stderr carries exactly one JSON envelope:
 
 ```json
 {"error":{"category":"auth","message":"fetching historical data: API error (401): invalid api key","hint":"Verify your API key: run `p202 config get`, then `p202 config set-key <key>` if it's wrong.","exit_code":2,"command":"p202 forecast","http_status":401}}
@@ -241,7 +314,7 @@ Decision procedure for an agent:
 
 Exit codes are stable across error wrapping: a 401 surfaced as "fetching historical data: API error (401)" still exits 2.
 
-For bulk operations (`--ids`), exit code 5 indicates partial failure. The stdout summary shows `Deleted N of M <entity>.` and stderr lists individual failures.
+For bulk deletes (`--ids`), exit code 5 indicates partial failure. The error message includes the count and individual failures. A target stop takes precedence and identifies completed work.
 
 ## Common workflows
 
@@ -923,13 +996,19 @@ p202 conversion postback-auth get [--json]   # mode, the URL token (p202_token),
 p202 conversion postback-auth readiness [--json]  # run before set --mode token: who came without the token in the last 7 days
 p202 conversion postback-auth set --mode off|token|signed  # token: token or signature; signed: signatures only, unsigned pixels refused
 p202 conversion postback-auth rotate [--credential token|signing_secret] [--grace-hours 0-720]  # the old one works this long (168)
+p202 conversion saved-postback list|get <id>|readiness <id> [--json]   # one postback per network, each with its own URL id, token, secret and mode
+p202 conversion saved-postback create --name S [--mode off|token|signed|account]   # no --mode: the account's
+p202 conversion saved-postback update <id> [--name S] [--mode ...] ; rotate <id> [--credential ...] [--grace-hours ...]
+p202 conversion saved-postback delete <id> [--dry-run] [--force]       # every request naming it is refused from then on
+p202 conversion saved-postback apply-mode [--override-ids 3,5] [--dry-run]  # the account's mode on those not set individually; left_alone lists the rest
+p202 conversion postback-url --postback-id <id>                        # the URL to give that network
 p202 conversion offline-export --format google|google_uploads|microsoft [--days 1-90] [--aff-campaign-id N]
                        [--conversion-name S] [--ad-user-data granted|denied] [--ad-personalization granted|denied]
                        [--output FILE] [--summary] [--json]
                        # Setup › Offline Conversions: the Google Ads / Microsoft Advertising import CSV;
                        # --summary says how many conversions it holds and why each other one is left out
 p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint pb|gpb|px|gpx|upx|clickbank|jvzoo|paykickstart]
-                       [--search SUBID|TXID] [--click-id N] [--limit 1-500] [--before ID] [--json]
+                       [--search SUBID|TXID] [--click-id N] [--postback-id N] [--limit 1-500] [--before ID] [--json]
                        # Setup › Inbound Log: postbacks, pixels and IPNs received, newest first, with why each was refused,
                        # what to do about it (fix) and whether it can be recorded now (can_record)
 p202 conversion inbound-log record <inbound_id> [--json]
@@ -990,6 +1069,10 @@ p202 destination connect <id> [--json]                  # Google Ads: authorisat
 p202 destination accounts <id> [--json]                 # Google Ads, connected: the accounts it can send to, read from Google
 p202 destination conversion-actions <id> [--customer-id N [--login-customer-id N]] [--json]   # the account's click-upload actions
 p202 destination pick <id> [--account NAME|ID] [--action NAME|ID] [--json]   # sets both from Google's lists; several to choose from is a 422 listing them
+p202 destination campaigns <id> [--json]                # Google Ads, account picked: its campaigns; location_bids false = no bid changes there (note says why)
+p202 destination geo-bids <id> --campaign ID (--ppc-account-id N|--ppc-network-id N|--all-traffic-sources) [report geo's --period/--time-from/--time-to/filters/--level/--metric/--target/--max-increase]
+                       --dry-run [--json]                # changes nothing: changes, left_alone, warnings, google_check, plan
+p202 destination geo-bids <id> ...same flags... --plan PLAN [--json]   # writes those changes as one; 409 = moved since the preview, preview again
 p202 destination update <id> [--enable|--disable] [--name S] [any create flag]   # only the flags given change
 p202 destination test <id> [--json]                     # made-up conversion to GA4's /debug/mp/collect: valid + messages
 p202 destination test <id> --real [--json]              # ChatGPT Ads with an ad connection: a real event (saved, counted), then arrived: true|false; state not_listed = taken, not shown yet; unread = taken, list not read; stream_off = look in Ads Manager
@@ -1000,11 +1083,19 @@ p202 destination resend <id> (--delivery-id N | --status failed|withheld) [--jso
 p202 destination backfill <id> --days N [--json]        # queue the last N days' conversions it has no delivery for (GA4 1-3, Google Ads 1-90)
 p202 destination delete <id> [--force] [--dry-run] [--json]                # unsent rows cancelled; the log stays
 p202 destination strategy <id> [--parts preview,target,ad_groups,goal_counts,attribution] [--days 30] [--breakeven N] [--campaign-id cmpn_…]
-                       # ChatGPT Ads: what the optimization strategy would send, a target cost (none under 30 goal events), ad groups by verdict; changes nothing
+                       # ChatGPT Ads preview, target cost (from 30 goal events) and ad group results. Read only.
+                       # For custom events, strategy_unavailable explains why the preview is null and targets are empty.
+                       # Excluding spend in another currency makes the OpenAI goal count unknown. Read the notes before comparing.
+                       # ad_groups and goal_counts use completed reporting days. Without a single reporting time zone, see notes for limits on comparisons.
+                       # A missing or pending conversion day leaves goal_events and openai_goal_conversions null.
+                       # Check notes and retry after sync. Only a reported zero counts as zero for an ad group.
+                       # Targets use retained profit after refunds. The first sale is counted once in with_repeats.
 p202 destination set-strategy <id> (--on|--off|--remove) [--hold-days 0-6] [--max-refund-pct 1-100] [--new-customers-only=false]
                        [--min-value N|none] [--min-profit N|none] [--others custom|withhold] [--value revenue|profit] [--margin-pct N|none] [--dry-run]
                        # settings left out keep what they are; --staged works here
 ```
+
+Strategy edits and removals include the original settings, even when no strategy existed. If the settings change before approval, read the destination again and submit a new proposal.
 
 The API secret is read from a file or piped stdin (`-`), never a flag value. `--staged` is refused (except on `set-strategy`): the
 routes are not stageable. A `withheld` delivery is never retried by itself: for example a guessed click, the privacy setting (`eu`, the default, holds
@@ -1015,6 +1106,13 @@ failed until `destination resend` after the cause is fixed.
 A Google Ads destination with `status` `needs_authorisation` holds its conversions `pending` (no tries used)
 until a person opens `connect`'s `authorisation_url`; an agent cannot complete that step. `needs_account` is one
 connected with no account picked yet: `destination pick <id>` sets it by name from Google's lists (`--customer-id`/`--conversion-action` on `update` still work).
+`destination geo-bids` writes `report geo`'s calls to one Google Ads campaign: a bid adjustment for each location judged
+`scale` or `pull` that the campaign targets or holds inside a target, an exclusion for each judged `exclude`. Targeting is never widened, Smart
+Bidding campaigns take exclusions only, and only Search, Display and Shopping campaigns are changed. It changes a person's live ad account:
+run `--dry-run` first, show the person `changes`, `left_alone` and `google_check`, and apply only on their yes, with the `plan` the preview
+answered. With `--period` the window moves, so a later apply can answer 409; `--time-from`/`--time-to` hold it still. A 502 with
+`details.reason` `unconfirmed` means the changes may have been made: preview again before applying. Servers with it list
+`features.google_ads_geo_bids`.
 `destination create --type google_ads` needs only `--name` and `--credentials-file`; the IDs are optional. A click under 6 hours
 old also waits; one with no gclid/wbraid/gbraid and no hashed data is `withheld`. While conversions wait on
 something only a person can fix (a developer token Google has not approved, lost access, a wrong customer ID or
@@ -1035,8 +1133,9 @@ p202 ad-connection delete <id> [--force] [--dry-run] [--json]   # keys erased he
 ```
 
 `setup` runs `pixel`, `conversions_key`, `destination`, `event_settings` and answers each step's `outcome`
-(`created`, `found`, `given`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
-again freely: what a step made is kept. `needs_input` on `pixel` or `conversions_key` means OpenAI has that
+(`created`, `found`, `given`, `changed`, `kept`, `skipped`, `needs_input`, `unavailable`, `failed`) with a `detail`. Run it
+again freely: what a step made is kept, except that a run given another pixel (`--pixel`, `--pixel-id`) moves the
+destination to it with its key (`destination` is `changed`). `needs_input` on `pixel` or `conversions_key` means OpenAI has that
 feature off for the account; report the `detail` and ask the person for the pixel id and source id or a
 Conversions API key from Ads Manager. `currency_matches_account` false means the ad account bills in another
 currency than the Prosper202 account; spend is not converted. `--staged` is refused.
@@ -1047,7 +1146,7 @@ currency than the Prosper202 account; spend is not converted. `--staged` is refu
 p202 spend list [--period P | --time-from T --time-to T] [--interval day|hour] [--platform openai_ads] [--limit N] [--json]
 p202 spend conversions [--period P] [--platform openai_ads] [--limit N] [--json]   # OpenAI's conversions per ad per day beside prosper202_conversions
 p202 spend sync list [--json]              # each ChatGPT Ads connection: enabled, backfilled_at, last run, last_error / last_note, left_out
-p202 spend sync enable <connection-id>     # off until enabled; first run reads 30 days, later runs the trailing 72 hours
+p202 spend sync enable <connection-id>     # off until enabled; first run reads 30 days, later runs the trailing 72 hours (OpenAI's conversions: 30 days again once a day)
 p202 spend sync disable <connection-id>    # what the ledger holds stays
 p202 spend sync run <connection-id>        # the hourly pull now (sync must be on); exit 7 OpenAI's limit, 4 its outage or unusable answer, 1 a refused key
 ```
@@ -1066,6 +1165,10 @@ p202 ad-campaign pause|activate <conn> <id> [--level …] [--dry-run]
 p202 ad-campaign set-template <conn> <id> [--level …] [--template QS] [--dry-run]   # default: the generic ChatGPT Ads template, not the tracker's; a --template setting oppref is refused (OpenAI adds it itself)
 p202 ad-campaign attach-events <conn> <cmpn_…> [--event-setting-id ces_…]... [--dry-run]   # default: the ones setup made
 p202 ad-campaign spend <conn> [--since YYYY-MM-DD --until YYYY-MM-DD]   # by campaign; default yesterday in the ad account's zone
+p202 ad-campaign set-hints <conn> <adgrp_…> (--hint H ... | --hints-file F | --add H ... --remove H ...) [--dry-run]   # sent with the list read just before: 409 reason stale if it changed at OpenAI; previous kept
+p202 ad-campaign set-target <conn> <adgrp_…> --target 42.50 [--switch-strategy] [--dry-run]   # Target CPA; billing event and multipliers kept
+p202 ad-campaign create-ad-group <conn> <cmpn_…> --name N --theme KEY --like <adgrp_…> (--hint H ... | --hints-file F) [--target N] [--template QS] [--status paused|active] [--dry-run]
+                       # bidding copied from --like (same campaign); p202_theme=KEY added to the template; starts paused
 ```
 
 Every write changes the campaign at OpenAI at once: run it with `--dry-run` first, which answers `change` (from, to)
@@ -1073,10 +1176,21 @@ and sends nothing. With `--staged` a write is proposed for a person to apply. `a
 replaces it whole); `unchanged: true` means nothing was sent, `previous` what a write replaced. A 404 is an id
 this ad account does not have; a 422 naming `api_key` a key OpenAI refused (`ad-connection update --api-key-file`),
 naming `id` an archived object (or activating an ended campaign); a 409 OpenAI refusing it (do not send it again
-unchanged); a 429 its rate limit (exit 7: wait `retry_after_seconds`, nothing was changed). A 503 (no answer) or a
-502 with `details.reason` `unconfirmed` on a write may have been applied: run `p202 ad-campaign get` before sending
-it again. Spend is in major units of the ad account's currency; an answer it cannot read is a 502, never a 0. Spend is as OpenAI reports it now:
-the last days can still change.
+unchanged). A 409 with `details.reason` `stale` means the settings changed. Read the group and preview again.
+For a 429 (exit 7), wait `retry_after_seconds`. Nothing was changed.
+
+If `--like` has an incomplete or unsupported bid, choose another group or set `--target` explicitly.
+The billing event and any audience bid multipliers must still be readable. A 502 with `details.reason`
+`unreadable_answer` during this check means nothing was sent.
+
+If the response to a write is lost or a 502 reports `details.reason` `unconfirmed`, check what happened before retrying.
+
+- For `create-ad-group`, run `p202 ad-campaign list <conn> --level ad-groups --campaign-id <cmpn_…> --json`
+  and look for the new group. Follow `meta.after` with `--after` if there are more pages.
+- For updates, run `p202 ad-campaign get <conn> <id> --json`. Include `--level ad-groups` or `--level ads` as appropriate.
+- If `change apply` lost its response, run `p202 change show <id> --json` and check `status` and `last_error`.
+
+Spend is in major units of the ad account's currency. An unreadable answer returns a 502. Recent days can still change.
 
 ### Reports
 
@@ -1240,6 +1354,33 @@ the counted conversion value in the range under every model.
 
 ### Customer lifetime value (LTV)
 
+#### Offer pools and next offers
+
+Read the revision and catalog, edit the full policy, preview a customer and publish. Preserve every pool and rule that should stay active. The first save turns on pool-only recommendations for the whole account. Empty pools turn recommendations off.
+
+```sh
+p202 --json ltv offer-pools show > current.json
+jq '.data.policy' current.json > policy.json
+# Edit policy.json using the IDs in current.json.
+p202 --json ltv offer-pools compare --file policy.json --limit 10
+p202 --json ltv offer-pools preview --file policy.json --customer-id 42 --pool studio
+p202 --json ltv offer-pools apply --file policy.json --revision "$(jq '.data.revision' current.json)"
+p202 --json ltv offer-pools show
+p202 --json ltv next-offer get 42 --pool studio
+# Only after delivering campaign 8 to the customer.
+p202 --json ltv next-offer impression 42 --pool studio --campaign-id 8
+```
+
+Use `--file -` for stdin or `--policy` for inline JSON. Omit the draft from preview to explain saved decisions. Omit `--pool` to infer context. Customers with multiple businesses need a source for a single recommendation. On a revision conflict, reread, merge and preview again. These writes cannot be staged.
+
+Local and hosted MCP can request `offer_pools_get` and `offer_pools_compare` through `get_more_tools`. Hosted users must opt into customer records and have campaign data and Setup access. Check `whoami` for `ltv.offer_pools_read`. Publishing and logging deliveries stay local. For a single customer the local tools include `offer_pools_preview` and `next_offer_get`.
+
+Pass `policy` as an object or omit it to inspect saved choices. Count the `none` bucket alongside campaign IDs. Sum `distribution.before`, `distribution.after` and `changed` across pages, using the same draft, the first `revision` and `next_after` as `after` until null. A row counts as `changed` when its campaign ID or source pool ID differs, including a pool ID change when both sides have no offer. The comparison includes customer IDs, evidence counts, the reason for each choice and up to eight excluded campaigns per side. `evidence.visited_campaigns` counts campaign visits from the last 90 days for pool matching. A legacy choice shows its own basis, lookback in days when applicable and most recent engagement time when available under `evidence.legacy_selection`. Each page uses current history. Restart if the revision changes. A subscriber without mapped offers receives no generic fallback. Use local `offer_pools_apply` only after approval, then `next_offer_impression` only after delivery.
+
+A cohort comparison supports up to 60,000 live campaigns and 16 MiB of combined campaign names and URLs. Draft validation also supports up to 60,000 categories and 60,000 products. If the catalog exceeds a limit, the API returns 422 before ranking the cohort. Use the customer and pool preview to inspect a specific decision.
+
+The comparison also returns 422 if one customer's history exceeds 12,000 evidence rows or 2 MiB of evidence text, counted across all of that customer's history reads. The response names the customer. A smaller page can retrieve earlier customers. Reuse the first revision and pass that customer's ID as `after` if you choose to continue without evaluating that customer.
+
 Reads take `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (custom-field
 filters, at most 3; `.min`/`.max` on number and date fields) on summary,
 customers, breakdown and predict.
@@ -1256,7 +1397,7 @@ p202 ltv curves        [-b cohort|ppc_network|ppc_account|campaign] [--months 2-
                        [--discount-rate-pct N] [-l N] [-o N] [--json]   # retention and LTV with ranges (revenue unless a margin is given); reports:read
 p202 ltv products      [-l 1-500] [-o N] [--json]
 p202 ltv mrr | subscriptions [--status S] | companies | abm [--company NAME] [--json]
-p202 ltv engagement    <customer-id> [--days N] [--json]
+p202 ltv engagement    <customer-id> [--days N] [--json]   # --json: one object {engagement, next_offer}, each the API's answer whole
 
 p202 ltv customer upsert   (--customer-ref S [--customer-ref-type T] | --customer-id N) [record flags] [--json]
 p202 ltv customer update   <customer-id> [record flags] [--json]
@@ -1436,7 +1577,9 @@ Notes for agents:
 - `sync` and `re-sync` store state in `~/.p202/sync/<source>-<target>.json`.
 - `exec` returns non-zero if any profile execution fails.
 - `exec --concurrency` controls fan-out parallelism (default `5`, minimum `1`).
-- If the API reports `sync_plan` and `async_jobs` capabilities, CLI auto-routes to server-side `/sync/*` endpoints.
+- Each `exec` child keeps the one profile it was given (`P202_EXEC_PROFILE` in its environment). Inside it, a command that names another profile (`--profile`, `--group`, `sync`/`diff` `--from`/`--to`/`--source`/`--target`, `report --profiles`, a shell `use`) is refused with `task_target_profile` before anything is sent. A shell script is read whole first. Setting `P202_EXEC_PROFILE` by hand refuses every other profile the same way.
+- With a task target, both profiles are verified before direct sync. Forced updates compare the current destination even if the source is unchanged and require its ETag. Preview again on a version conflict.
+- Without a task target, the CLI routes to server-side `/sync/*` endpoints when the API reports `sync_plan` and `async_jobs` capabilities.
 - If server capabilities are unavailable, CLI falls back to local diff/sync behavior.
 - When async jobs are enabled server-side, ensure the sync worker is running (`POST /sync/worker/run` or cron script `202-cronjobs/sync-worker.php`).
 - A server-side sync or diff calls both profiles' URLs from the `--from` profile's install, at public `https://` addresses only. A refused profile URL exits 1 with a hint naming the profile to repoint (`p202 --profile <name> config set-url https://…`) and `P202_WEBHOOK_ALLOW_NETWORKS`, the setting that admits an install on that server's own machine or network; it is not run from this machine instead. A job stopped by a refusal or by a cap carries `error_code` (`sync_url_refused`, `sync_url_unresolved`, `sync_limit`, `sync_key_unreadable`, `sync_record_unusable`, `sync_worker_lost`, `sync_internal`) and exits 5 with that reason's next step.
@@ -1723,3 +1866,5 @@ goal outcomes, and `p202 goal reevaluate ID --subject-type purlink --json`
 to preview them. Add `--apply` to apply and pass each `next_after` as
 `--after` until it is null. Ordinary click and PurLink subjects are separate
 streams; re-evaluate each type independently when both need updating.
+
+Bound sync checks both profiles before comparing records. It keeps incremental IDs and history separate for each source and destination installation and account. If either profile moves, review a fresh dry run. The first bound sync will match records by name even when an older unbound manifest exists.

@@ -97,6 +97,12 @@ time with its offset). Anything else is a `422` with the list: `period=0`
 and `period=last7d` used to answer over all time as though they were the
 window asked for.
 
+**A breakdown's `spend`**, and the `cac` and `ltv_cac` worked out from it, is
+the cost of the dimension's clicks in the window as the reports cost them: a
+click's share of what the platform billed where the
+[spend ledger](11-reports.md#cost-from-the-spend-ledger) has its ad and hour,
+its CPC otherwise. The answer then carries `spend_ledger`, as a report does.
+
 **Custom-field filters** (the same four reads): up to three `cf.<key>=value`,
 or `cf.<key>.min=` / `cf.<key>.max=` for a number or date field. A key that
 is not a field is a `422` naming it (`cf.nope`).
@@ -888,7 +894,8 @@ money-loss alerts (Account ›
 Personal settings › Money-loss alerts). The cron job's hourly run queues
 them for webhooks subscribed to them, or to every event, unless the account
 turned the alerts or their webhook channel off. All carry `{alert,
-campaign_id, campaign_name, message, url}`; `url` is the page of this
+campaign_id, campaign_name, message, url, incident}`; `incident` names the
+problem, the same in every delivery about it, and `url` is the page of this
 install that shows the problem (the Inbound Log, the campaign, or Check
 Links), `null`
 when the run does not know the install's address.
@@ -1051,3 +1058,62 @@ own settings, a JSON object stored as sent (a list is a `422`).
 | `422` `idempotency_key` (or `transaction_id` on a subscription event): "Already used for … with a different amount" | The key recorded a different request; the message lists what differs. Nothing was written | A retry sends exactly the first request; a different event gets its own key |
 | `404` | A customer, subscription, product, field, webhook or company of another account, or none | List them first (`p202 ltv customers`, `subscriptions`, `products`, …) |
 | `409` | A product an order line item names; a company name or domain in use; a company with customers attached (it was a `422`); a merge another request changed first; a revival while a cron run was still sending webhook deliveries | Leave the product; merge the companies, or pick another name; retry the merge or the revival |
+
+## Offer pools
+
+Use **Setup → Offer Pools** when one account runs several businesses. A customer keeps one profile and one lifetime value. Each business gets a separate list of offers. The customer profile shows a decision for each matching business, with alternatives and exclusion reasons. An unscoped sender gets no recommendation when the customer matches several pools or none.
+
+### Set up two businesses
+
+1. Add a pool for each business. Choose a stable key such as `studio` or `shop`. The key identifies the source in API calls and delivery history.
+2. Choose campaigns and products. Automatic membership also matches campaign category IDs, exact campaign URL hostnames, and linked product SKUs or plan names. A campaign can belong to several pools. A subdomain needs its own entry. Use the exact case of SKUs and plan names.
+3. Connect each campaign to what it sells under **Campaign rules**. A product, plan or SKU match can establish ownership even when the payment has no attributed click. A campaign marked **Context only** can establish the business without being promoted.
+4. For an upgrade or downgrade, select every item the customer must already own. An active subscription or a purchase qualifies. A trial does not qualify for an upgrade. Matching purchases, lifetime plans, active subscriptions and trials prevent repeat pitches. Matching refunds, chargebacks, cancellations, paused plans and past-due plans suppress the affected item. An unattributed payment with no identifiable product, plan or campaign cannot establish ownership.
+5. Leave **Allow offers from** empty for isolation. If Studio allows Shop, Studio can now recommend Shop offers. Shop cannot recommend Studio offers unless separately allowed. A third business connected to Shop stays separate. **Never recommend** overrides membership.
+6. Enter a customer ID and preview the draft. Inspect the winner and expand the other eligible or excluded campaigns. Save when ready. A paused pool cannot send offers or supply them to another pool.
+
+**Manual** ranks eligible offers by priority, from 100 down to 1. A priority of zero leaves the offer out. **Automatic** ignores priority. It considers recent paid orders, purchase sequences from the source business, estimated margin and customer visits in the last 90 days. **Hybrid** combines the two. A curated offer can win before sales accumulate. Scores are ranking values. Confidence labels describe evidence strength and do not predict a conversion percentage.
+
+The sales window covers 180 days. Tracked goals without a payable sale never count as purchases. Itemized orders can supply evidence for a linked product or exact SKU when campaign sales are unavailable. The value adjustment uses net sales per order and the configured margin. Refunds and linked reversals offset payments by the same customer in the same known currency. A linked reversal affects campaign sales only when its original sale also falls within the sales window. Unrelated adjustments are ignored. Two orders with missing currency codes cannot offset each other. A customer with a positive balance in any currency counts once. When eligible offers have different, mixed or missing currencies, the ranking skips monetary adjustments for all of them. In that case both `why.estimated_profit` and `why.currency` are null. With no evidence or qualifying priority the result is empty.
+
+A pool caps deliveries per customer and campaign across the API and landing pages. The default is three deliveries in a rolling 21 days. Set the limit to zero to disable this cap. Viewing the customer profile or previewing a policy records nothing. A landing page using `rec:next_offer` needs a tracked click and a matching browser origin. Sealed replays cannot introduce a new offer or log another impression.
+
+### Manage the policy through v3
+
+Both Setup and campaign-data permission are required. Read and preview use `ltv:read`. Publication uses `ltv:write`. Check `principal.ltv.offer_pools_read` and `principal.ltv.offer_pools_write` on the capabilities endpoint.
+
+| Method | Path | Effect |
+| --- | --- | --- |
+| GET | `/ltv/offer-pools` | Read `data.revision`, `data.policy` and the catalog of campaigns, categories, products and plans |
+| POST | `/ltv/offer-pools/compare` | Compare saved and optional draft `policy` across a page. With `limit` 1–20 (default 10), pass the same draft, `revision` and last `next_after` as `after` until null. Sum the page distributions. A 409 requires a fresh comparison. No impression is logged. |
+| POST | `/ltv/offer-pools/preview` | Validate a full `policy` or omit it to use saved settings. Add `customer_id` to simulate and optionally `pool` to select a source |
+| PUT | `/ltv/offer-pools` | Publish a complete `policy` and the `revision` read earlier. A stale revision returns 409. Reload and reconcile the changes |
+| GET | `/ltv/customers/42/next-offer?pool=studio` | Read one eligible offer or `data: null` |
+| POST | `/ltv/customers/42/next-offer/impression` | Send the same `pool` and delivered `campaign_id` once. An ineligible offer returns 422 |
+
+The comparison counts a customer as `changed` when the campaign ID or source pool ID differs, including a pool change when neither side offers a campaign. `evidence.visited_campaigns` counts visits to distinct campaigns during the 90-day pool lookback. When the legacy recommender supplies a choice, `evidence.legacy_selection` gives its basis, any applicable lookback and the last engagement time when available.
+
+The cohort API returns 422 if the catalog exceeds 60,000 live campaigns or 16 MiB of combined campaign names and URLs. Draft validation also has a limit of 60,000 categories and 60,000 products. The customer and pool preview can inspect an individual decision.
+
+A customer whose history exceeds 12,000 evidence rows or 2 MiB of evidence text, counted across all of that customer's history reads, returns 422 with the customer's ID. Use a smaller page to inspect earlier customers, or pass that ID as `after` with the same revision to continue without evaluating that customer.
+
+For example, edit the IDs using the account catalog and submit this draft to the preview endpoint.
+
+```json
+{
+  "customer_id": 42,
+  "pool": "studio",
+  "policy": {
+    "pools": [
+      {"id": "studio", "name": "Studio", "mode": "hybrid", "campaigns": [7, 8], "allow": []},
+      {"id": "shop", "name": "Shop", "mode": "automatic", "domains": ["shop.example"]}
+    ],
+    "offers": [
+      {"campaign": 7, "kind": "context", "plan": "Starter"},
+      {"campaign": 8, "kind": "upgrade", "requires": ["plan:Starter"], "plan": "Team", "priority": 60}
+    ]
+  }
+}
+```
+
+Use `campaign:7`, `product:21`, `sku:ABC` or `plan:Starter` in `requires` and `excludes`. The preview returns the normalized policy, revision and a list of decisions with `offer`, `alternatives` and `excluded`. When several pools match, each decision includes the first ten alternatives and exclusions with full counts in `alternatives_total` and `excluded_total`. Preview again with the named `pool` to see its complete lists. The winner always comes from the full set. Publish only the policy and revision. Revision zero means no pool policy has been saved. The first save switches the entire account to pool-based recommendations. Publishing empty `pools` and `offers` arrays disables suggestions. Accounts without a saved policy retain their existing recommendation flow with only positive payable conversions contributing to sales.

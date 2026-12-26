@@ -6,6 +6,7 @@ namespace Prosper202\PaymentNotification;
 
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
+use Prosper202\InboundLog\Redactor;
 use Prosper202\PaymentNotification\PayKickstart\PayKickstartAdapter;
 use Prosper202\PaymentNotification\Shopify\RefundSettlementStore;
 use Prosper202\PaymentNotification\Shopify\SettlementCoordinator;
@@ -81,12 +82,13 @@ final class HeldReplay
             foreach ($rows as $row) {
                 $id = (int) $row['held_id'];
                 $after = $id;
-                // A refund waits while the sale it takes back is still held: recorded first, it would
-                // find no sale, and the sale would later stand at its full amount.
+                // A refund waits while the sale it takes back is still held in its currency: recorded
+                // first, it would find no sale, and the sale would later stand at its full amount. One
+                // whose sale is held in another currency alone is refused by the processor, and stays held.
                 if (
                     NotificationKind::from((string) $row['kind'])->reverses()
                     && $row['original_transaction_id'] !== null
-                    && $held->holdsSale($userId, $source, (string) $row['original_transaction_id'])
+                    && $held->holdsSale($userId, $source, (string) $row['original_transaction_id'], $currency)
                 ) {
                     $done['failed']++;
                     continue;
@@ -107,7 +109,7 @@ final class HeldReplay
                     $done['failed']++;
                 } else {
                     error_log('Held ' . $provider->name() . ' notification ' . $id . ' of account ' . $userId
-                        . ' was refused (' . $outcome->kind->value . ') and is held no longer: ' . $outcome->message);
+                        . ' was refused (' . $outcome->kind->value . ') and is held no longer: ' . Redactor::sentence($outcome->message));
                     $held->done($userId, $id);
                     $done['refused']++;
                     $done['first_refusal'] = $done['first_refusal'] !== '' ? $done['first_refusal'] : $outcome->message;
@@ -132,6 +134,7 @@ final class HeldReplay
             $request = new InboundRequest('POST', '', [], '', '', self::USER_AGENT, '', [], [
                 'notification' => $row['notification_key'] === null ? null : (string) $row['notification_key'],
                 'body' => (string) $row['body_key'],
+                'uniquely_verified' => (int) $row['uniquely_verified'] === 1,
             ]);
             $refunds = $provider instanceof ShopifyAdapter && $notification->kind->reverses() && $notification->transactionId !== null
                 ? new RefundSettlementStore(new Connection($this->db))
@@ -141,6 +144,14 @@ final class HeldReplay
             if ($refunds !== null && $refunds->settled($userId, (string) $notification->transactionId)) {
                 return new Outcome(OutcomeKind::DUPLICATE, 'Shopify refund ' . $notification->transactionId
                     . ' is settled already (recorded, or closed under Setup › Inbound Log); its held copy is dropped.', null, $userId);
+            }
+            if ($refunds !== null && $notification->originalTransactionId !== null) {
+                // Taken back on the click its order is on, whichever item it named, as one arriving now is.
+                $clicks = (new SettlementCoordinator($this->db, $provider))
+                    ->clicksOf($userId, $notification->originalTransactionId);
+                if (count($clicks) === 1 && $clicks[0] !== $notification->clickId) {
+                    $notification = $notification->onClick($clicks[0]);
+                }
             }
             $outcome = $processor->process($notification, new Verification([$userId => 0]), $provider, $request);
             $this->afterShopifySale($provider, $notification, $outcome, $request);

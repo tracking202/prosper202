@@ -53,19 +53,23 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"learning_hold":                {"key": "test.threshold"},
 	"learning_release":             {"key": "test.threshold"},
 
-	"ad_campaign_activate":     {"id": "cmpn_1"},
-	"ppc_account_pixel_create": {"type_id": "4", "code": "https://network.example/pb?c=[[subid]]"},
-	"ppc_account_pixel_update": {"code": "https://network.example/pb?c=[[subid]]"},
-	"text_ad_create":           {"text_ad_name": "T", "text_ad_headline": "H", "text_ad_description": "D", "text_ad_display_url": "example.com", "aff_campaign_id": "1"},
-	"text_ad_update":           {"text_ad_headline": "I"},
-	"rotator_create":           {"name": "R", "default_url": "https://example.com/d"},
-	"rotator_update":           {"name": "S"},
-	"click_filter_update":      {"repeat_window": "6h"},
-	"click_filter_list_add":    {"address": "203.0.113.0/24", "action": "filter"},
-	"goal_create":              {"campaign_id": "1", "definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
-	"goal_update":              {"definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
-	"api_key_create":           {"scope": "events:write"},
-	"destination_set_strategy": {"on": true},
+	"ad_campaign_activate":        {"id": "cmpn_1"},
+	"ppc_account_pixel_create":    {"type_id": "4", "code": "https://network.example/pb?c=[[subid]]"},
+	"ppc_account_pixel_update":    {"code": "https://network.example/pb?c=[[subid]]"},
+	"text_ad_create":              {"text_ad_name": "T", "text_ad_headline": "H", "text_ad_description": "D", "text_ad_display_url": "example.com", "aff_campaign_id": "1"},
+	"text_ad_update":              {"text_ad_headline": "I"},
+	"rotator_create":              {"name": "R", "default_url": "https://example.com/d"},
+	"rotator_update":              {"name": "S"},
+	"click_filter_update":         {"repeat_window": "6h"},
+	"click_filter_list_add":       {"address": "203.0.113.0/24", "action": "filter"},
+	"offer_pools_apply":           {"revision": 0, "policy": map[string]any{"pools": []any{}, "offers": []any{}}},
+	"goal_create":                 {"campaign_id": "1", "definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
+	"goal_update":                 {"definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
+	"api_key_create":              {"scope": "events:write"},
+	"ad_campaign_set_hints":       {"id": "adgrp_1", "add": []interface{}{"budget trips"}},
+	"ad_campaign_set_target":      {"id": "adgrp_1", "target": "10"},
+	"ad_campaign_create_ad_group": {"id": "cmpn_1", "name": "Budget trips", "theme": "budget", "like": "adgrp_1", "hint": []interface{}{"budget trips"}},
+	"destination_set_strategy":    {"on": true},
 	"rotator_set_rules": {"rules": []interface{}{map[string]interface{}{
 		"rule_name": "Mobile",
 		"criteria":  []interface{}{map[string]interface{}{"type": "device", "value": "mobile"}},
@@ -132,6 +136,7 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 		t.Fatal(err)
 	}
 	readAreas, writeAreas := phpAreaList(t, src, "READ_AREAS"), phpAreaList(t, src, "WRITE_AREAS")
+	optional := phpAreaList(t, src, "OPT_IN_READ_AREAS")
 	usedRead, usedWrite := map[string]bool{}, map[string]bool{}
 	// The deferred tools the hosted relay may load are held to the same areas.
 	for _, s := range mcpAllToolSpecs() {
@@ -143,6 +148,7 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 			srv := fake.server(t)
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
+			pinFixture(t, srv.URL)
 			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 			input := map[string]interface{}{}
 			for _, a := range s.Args {
@@ -190,7 +196,8 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 				// A read tool's POST that changes no setup is asked a read scope (mcpReadToolPosts).
 				if method == "GET" || mcpReadToolPosts[hit] == s.Name {
 					usedRead[area] = true
-					if !readAreas[area] {
+					optInTool := s.Name == "offer_pools_compare" || s.Name == "offer_pools_get"
+					if !readAreas[area] && (!optInTool || area != "ltv" || !optional[area]) {
 						t.Errorf("%s (staged %v) reads %s, outside AiConnect::READ_AREAS: %s", s.Name, staged, area, hit)
 					}
 				} else {
@@ -673,6 +680,7 @@ func TestHostedRunRefusesWhatItDoesNotList(t *testing.T) {
 			srv := fake.server(t)
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
+			pinFixture(t, srv.URL)
 			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 			_, _, err := mcpExecute(t, "mcp", "call", s.Name, "--input", input)
 			if !hosted {
@@ -698,6 +706,7 @@ func TestHostedRunRefusesWhatItDoesNotList(t *testing.T) {
 
 // mcpNotHostedInput: the arguments a NotHosted tool needs before it sends.
 var mcpNotHostedInput = map[string]string{
+	"offer_pools_apply":         `{"revision":0,"policy":{"pools":[],"offers":[]}}`,
 	"click_filter_update":       `{"repeat_visits":"1"}`,
 	"click_filter_test":         `{"ip":"203.0.113.7"}`,
 	"click_filter_list_add":     `{"action":"count","address":"203.0.113.7"}`,

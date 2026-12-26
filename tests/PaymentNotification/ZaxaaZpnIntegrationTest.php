@@ -103,6 +103,7 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs'
             . ' WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99) . ')');
         self::q('DELETE FROM 202_conversion_logs WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
+        self::clearReceiptFixtures();
         self::key(self::ACCOUNT, self::KEY);
         self::key(self::OTHER, self::OTHER_KEY);
         self::key(self::SHARING, null);
@@ -146,10 +147,18 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         foreach ([...self::CLICK_TABLES, '202_conversion_logs'] as $table) {
             self::q("DELETE FROM $table WHERE click_id $range");
         }
+        self::clearReceiptFixtures();
         $users = self::ACCOUNT . ', ' . self::OTHER . ', ' . self::SHARING . ', ' . self::DELETED;
         self::q("DELETE FROM 202_aff_campaigns WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users_pref WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users WHERE user_id IN ($users)");
+    }
+
+    private static function clearReceiptFixtures(): void
+    {
+        $users = self::ACCOUNT . ', ' . self::OTHER . ', ' . self::SHARING . ', ' . self::DELETED;
+        self::q("DELETE FROM 202_provider_payment_aliases WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_provider_receipt_claims WHERE user_id IN ($users)");
     }
 
     private static function key(int $user, ?string $key): void
@@ -348,6 +357,123 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         }
     }
 
+    /** The server log names the receipt of a signed sale sent for another click, but for an address in it. */
+    public function testTheServerLogNamesNoAddressOfAReceiptSentForAnotherClick(): void
+    {
+        $sale = self::fields(['trans_receipt' => 'pat@contoso.example']);
+        self::assertOutcome(OutcomeKind::RECORDED, 200, $this->post($sale, self::KEY));
+        $body = ZaxaaAdapterTest::signed($sale, self::KEY);
+        $body['products'] = self::fields([], self::CLICK + 1)['products'];
+        $this->deliver($body);
+
+        $log = (string) file_get_contents($this->log);
+        self::assertStringContainsString('transaction [redacted] on click ' . (self::CLICK + 1) . ' is signed like conversion', $log);
+        self::assertStringNotContainsString('contoso', $log);
+    }
+
+    /** @return iterable<string, array{bool, array<string, mixed>}> */
+    public static function refundsOfAHeldSale(): iterable
+    {
+        yield 'the currency was changed first' => [true, []];
+        yield 'the currency is changed later' => [false, []];
+        yield 'the refund states no currency' => [true, ['trans_currency' => '']];
+        yield 'the refund names no click' => [true, ['products' => []]];
+    }
+
+    /**
+     * A refund of a sale that is still held is held with it, also once the
+     * account counts in its currency, and is recorded once, after the sale.
+     *
+     * @dataProvider refundsOfAHeldSale
+     * @param array<string, mixed> $overrides
+     */
+    public function testARefundOfAHeldSaleIsHeldWithItAndRecordedOnceAfterIt(bool $switched, array $overrides): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        $held = new HeldNotifications($db);
+        $sale = self::fields(['trans_currency' => 'EUR']);
+        $refund = $overrides + ['trans_type' => 'REFUND'] + $sale;
+        try {
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $this->post($sale, self::KEY));
+            if ($switched) {
+                self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::ACCOUNT);
+            }
+            $answer = $this->post($refund, self::KEY);
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $answer);
+            self::assertStringContainsString('is held', $answer->message);
+            $this->post($refund, self::KEY);
+            self::assertSame([], self::conversions());
+            self::assertSame(2, $held->counts(self::ACCOUNT)['zaxaa']['EUR']['count'], 'sent again, it is the row already held');
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::ACCOUNT);
+
+            $done = (new HeldReplay($db))->replay(self::ACCOUNT, 'zaxaa');
+            self::assertSame([2, 0, 0, 0, 0], [$done['recorded'], $done['on_file'], $done['refused'], $done['failed'], $done['left']],
+                $done['first_refusal']);
+            $rows = self::conversions();
+            self::assertSame(['47.00000', '-47.00000'], array_column($rows, 'click_payout'));
+            self::assertNotNull($rows[1]['reverses_conv_id']);
+            self::assertSame([], $held->counts(self::ACCOUNT));
+
+            $again = (new HeldReplay($db))->replay(self::ACCOUNT, 'zaxaa');
+            self::assertSame([0, 0, 0, 0], [$again['recorded'], $again['on_file'], $again['refused'], $again['failed']]);
+            $this->post($refund, self::KEY);
+            self::assertCount(2, self::conversions());
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = " . self::ACCOUNT);
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
+    /** @return iterable<string, array{bool, bool}> */
+    public static function heldVerificationEvidence(): iterable
+    {
+        yield 'uniquely verified when held' => [true, false];
+        yield 'multiple verifying accounts when held' => [false, false];
+        yield 'a legacy row without verification evidence' => [true, true];
+    }
+
+    /** @dataProvider heldVerificationEvidence */
+    public function testHeldReplayKeepsTheOriginalVerificationEvidence(bool $unique, bool $legacy): void
+    {
+        $db = self::requireScratch();
+        $user = self::ACCOUNT;
+        $heldRows = "202_held_payment_notifications WHERE user_id = $user";
+        self::q("DELETE FROM $heldRows");
+        self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
+            webhook_url='https://maxx.example.test/hooks', created_at=1, updated_at=1");
+        $webhook = $db->insert_id;
+        try {
+            self::key(self::SHARING, $unique ? null : self::KEY);
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422,
+                $this->post(self::fields(['trans_currency' => 'EUR']), self::KEY));
+            if ($legacy) {
+                self::q("UPDATE 202_held_payment_notifications SET uniquely_verified=DEFAULT WHERE user_id=$user");
+            } else {
+                self::assertSame((int) $unique, (int) $db->query("SELECT uniquely_verified FROM $heldRows")->fetch_row()[0]);
+            }
+
+            // Replaying a held row now targets just its owner. Changes in
+            // which accounts use the key do not change the arrival evidence.
+            self::key(self::SHARING, $unique ? self::KEY : null);
+            self::q("UPDATE 202_users_pref SET user_account_currency='EUR' WHERE user_id=$user");
+            $done = (new HeldReplay($db))->replay($user, 'zaxaa');
+            self::assertSame(1, $done['recorded'], $done['first_refusal']);
+            self::assertSame('47.00000', self::conversions()[0]['click_payout']);
+            $events = $db->query("SELECT event_name, payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$webhook")->fetch_all(MYSQLI_ASSOC);
+            self::assertSame(['conversion.recorded'], array_column($events, 'event_name'));
+            $sale = json_decode($events[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+            self::assertSame($unique && !$legacy, $sale['paid_order']);
+        } finally {
+            self::key(self::SHARING, null);
+            self::q("UPDATE 202_users_pref SET user_account_currency='USD' WHERE user_id=$user");
+            self::q("DELETE FROM $heldRows");
+            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$webhook");
+            self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$webhook");
+        }
+    }
+
     public function testNothingIsWrittenForAnUnsignedOrForgedNotification(): void
     {
         $forged = $this->post(self::fields(), 'a-signature-nobody-stored');
@@ -387,6 +513,9 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         $noClick = $this->post(self::fields([], null), self::KEY);
         self::assertOutcome(OutcomeKind::NO_CLICK, 200, $noClick);
         self::assertStringContainsString('custom=[[subid]]', $noClick->message);
+        $refund = $this->post(self::fields(['trans_type' => 'REFUND'], null), self::KEY);
+        self::assertOutcome(OutcomeKind::NO_CLICK, 200, $refund);
+        ClickAnswersAreWordedByTheProviderTest::assertNamesOnlyItsOwnField(new ZaxaaAdapter(), $refund->message);
         self::assertSame([], self::conversions());
     }
 }

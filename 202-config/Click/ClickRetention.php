@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Database\Connection;
 use Prosper202\Report\RollupDirty;
 
@@ -136,6 +137,7 @@ final class ClickRetention
         '202_users_pref' => 'user_delete_data_clickid is the scheduled deletion\'s marker (an earlier version\'s form)',
         '202_inbound_log' => 'the inbound log names the click a request asked for, which may never have existed; it is pruned to its own bound',
         '202_held_payment_notifications' => 'held for its currency; recorded later, a click that is gone is refused',
+        '202_provider_receipt_claims' => 'a receipt\'s owner, kept with its conversion: a retry cannot claim another sale',
         '202_shopify_pending_refunds' => 'click_id is always zero; the order click is resolved only when the refund settles',
     ];
 
@@ -353,10 +355,28 @@ final class ClickRetention
         if ($ids === []) {
             return [];
         }
+
+        return $this->conn->transaction(fn (): array => $this->deleteClicksInTransaction($ids));
+    }
+
+    /**
+     * deleteClicks() in the caller's transaction: ClickDeletion deletes a
+     * click with its conversions and goal rows, all under the click's lock.
+     *
+     * @param list<int> $clickIds
+     * @return array<string, int> rows deleted per table
+     */
+    public function deleteClicksInTransaction(array $clickIds): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $clickIds)));
+        if ($ids === []) {
+            return [];
+        }
         $in = implode(',', array_fill(0, count($ids), '?'));
         $types = str_repeat('i', count($ids));
 
-        return $this->conn->transaction(function () use ($ids, $in, $types): array {
+        return $this->conn->joinTransaction(function () use ($ids, $in, $types): array {
+            $this->preserveLegacyPurchaseStanding($ids, $in, $types);
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
@@ -368,6 +388,47 @@ final class ClickRetention
 
             return $rows;
         });
+    }
+
+    /**
+     * Keep the standing of a pre-ledger non-lead before deleting its
+     * visits. Its LTV revenue event may only be imported after retention.
+     *
+     * @param list<int> $ids
+     */
+    private function preserveLegacyPurchaseStanding(array $ids, string $in, string $types): void
+    {
+        // Take the same click row locks as ledger writers before changing
+        // conversion rows, so their final lead state settles first.
+        $lock = $this->conn->prepareWrite("SELECT user_id, click_id, click_lead FROM 202_clicks WHERE click_id IN ($in)
+            ORDER BY click_id FOR UPDATE");
+        $this->conn->bind($lock, $types, $ids);
+        $clicksByAccount = [];
+        foreach ($this->conn->fetchAll($lock) as $visit) {
+            $userId = (int) $visit['user_id'];
+            $clickId = (int) $visit['click_id'];
+            $clicksByAccount[$userId][$clickId] =
+                ($clicksByAccount[$userId][$clickId] ?? false) || (int) $visit['click_lead'] === 1;
+        }
+
+        foreach ($clicksByAccount as $userId => $clicks) {
+            $nonLeads = array_keys(array_filter($clicks, static fn (bool $hasLead): bool => !$hasLead));
+            if ($nonLeads === []) {
+                continue;
+            }
+
+            $placeholders = implode(',', array_fill(0, count($nonLeads), '?'));
+            $stmt = $this->conn->prepareWrite(
+                "UPDATE 202_conversion_logs SET superseded_reason = ?
+                 WHERE user_id = ? AND click_id IN ($placeholders)
+                   AND superseded_reason = 'pre_ledger' AND superseded_by IS NULL
+                   AND deleted = 0 AND payable = 1 AND reverses_conv_id IS NULL"
+            );
+            $this->conn->bind($stmt, 'si' . str_repeat('i', count($nonLeads)), [
+                SupersededReason::LEGACY_NON_LEAD->value, $userId, ...$nonLeads,
+            ]);
+            $this->conn->executeUpdate($stmt);
+        }
     }
 
     /**

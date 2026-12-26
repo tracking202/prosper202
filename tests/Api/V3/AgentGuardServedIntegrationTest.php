@@ -174,6 +174,24 @@ final class AgentGuardServedIntegrationTest extends TestCase
         return (int) self::$db->query('SELECT COUNT(*) FROM 202_ppc_networks WHERE user_id = ' . self::USER . ' AND ppc_network_deleted = 0')->fetch_row()[0];
     }
 
+    public function testGeoBidRouteRequiresAPersonOnlyForACoveredApply(): void
+    {
+        $this->save('enforce');
+        // No destination is configured for this ID. The covered apply must
+        // stop at the guard; a preview and a plain key can reach the lookup.
+        $path = '/destinations/999999/google-ads/geo-bids';
+        $request = ['campaign_id' => '123', 'plan' => str_repeat('a', 16), 'all_traffic_sources' => true];
+        [$status, $body, $raw] = self::request('POST', $path, self::$keys['ai'], $request);
+        self::assertSame([403, 'guard_ask', 'google_ads_geo_bids'], [
+            $status, $body['code'] ?? null, $body['details']['tool'] ?? null,
+        ], $raw . $this->serverLog());
+
+        [$status, , $raw] = self::request('POST', $path . '?dry_run=1', self::$keys['ai'], $request);
+        self::assertSame(404, $status, $raw . $this->serverLog());
+        [$status, , $raw] = self::request('POST', $path, self::$keys['plain'], $request);
+        self::assertSame(404, $status, $raw . $this->serverLog());
+    }
+
     public function testAnAiConnectionsWritesMeetTheLimitsAndAPlainKeysDoNot(): void
     {
         self::requireScratch();
@@ -223,6 +241,37 @@ final class AgentGuardServedIntegrationTest extends TestCase
         [$status, , $raw] = self::request('DELETE', '/ppc-networks/' . (int) $body['data']['ppc_network_id'], self::$keys['plain']);
         self::assertContains($status, [200, 204], $raw);
         self::assertCount(6, self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain'])[1]['data'], 'nothing the plain key did was logged');
+    }
+
+    public function testAdGroupWritesAreGuardedAndTheirPreviewsStayReadOnly(): void
+    {
+        self::requireScratch();
+        $this->save('enforce');
+        // The scratch account has no ad connection, so none of these
+        // requests can reach a provider even if the guard lets one through.
+        $target = '/ad-connections/96001/ad-groups/adgrp_7/target';
+        $create = '/ad-connections/96001/campaigns/cmpn_7/ad-groups';
+        $spec = ['name' => 'Budget trips', 'hints' => ['budget trips'], 'theme' => 'budget', 'like_ad_group' => 'adgrp_7'];
+        [$status, $body, $raw] = self::request('POST', $target, self::$keys['ai'], ['target' => '40.50']);
+        self::assertSame([403, 'guard_ask', 'unknown_current'], [
+            $status, $body['code'] ?? null, $body['details']['reasons'][0]['code'] ?? null,
+        ], $raw . $this->serverLog());
+
+        [$status, $body, $raw] = self::request('POST', $create, self::$keys['ai'], $spec + ['status' => 'active']);
+        self::assertSame([403, 'guard_ask', 'new_spend'], [
+            $status, $body['code'] ?? null, $body['details']['reasons'][0]['code'] ?? null,
+        ], $raw . $this->serverLog());
+
+        foreach ([[$create, $spec + ['status' => 'paused']], [$target . '?dry_run=1', ['target' => '40.50']],
+            [$create . '?dry_run=1', $spec + ['status' => 'active']]] as [$path, $payload]) {
+            [$status, , $raw] = self::request('POST', $path, self::$keys['ai'], $payload);
+            self::assertSame(404, $status, $raw . $this->serverLog());
+        }
+
+        [$status, $body, $raw] = self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain']);
+        self::assertSame(200, $status, $raw);
+        self::assertSame(['setup_change', 'ad_group_activate', Policy::AD_GROUP_TARGET_TOOL], array_column($body['data'], 'tool'), $raw);
+        self::assertSame([false, false, false], array_column($body['data'], 'executed'), $raw);
     }
 
     public function testAMethodSpelledInLowerCaseIsHeldAsTheSameMethod(): void

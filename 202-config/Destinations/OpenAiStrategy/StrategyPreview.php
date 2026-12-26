@@ -7,6 +7,7 @@ namespace Prosper202\Destinations\OpenAiStrategy;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationQueue;
+use Prosper202\Destinations\MinorUnits;
 use Prosper202\Destinations\OpenAiAdsDestination;
 
 /**
@@ -23,7 +24,7 @@ use Prosper202\Destinations\OpenAiAdsDestination;
  * GOAL_FLOOR: Prosper202's rule of thumb for how few a week leave a
  * campaign bidding on that event too little to learn from (OpenAI publishes
  * no figure). `refund_timing` says how many of the refunded sales were
- * refunded within the wait, which is the share the wait catches.
+ * first refunded within the wait. A partial refund can still leave a goal.
  */
 final class StrategyPreview
 {
@@ -100,7 +101,10 @@ final class StrategyPreview
                 $out['goal']['n']++;
                 $byType[$type]++;
                 if ($decision->amount !== null) {
-                    self::add($out['goal']['amount'], $currency, Amount::toUnits($decision->amount));
+                    // Sum the per-event amounts the adapter would actually send.
+                    $minor = MinorUnits::of($decision->amount, $currency);
+                    $scale = 10 ** (Amount::SCALE - MinorUnits::exponent($currency));
+                    self::add($out['goal']['amount'], $currency, $minor * $scale);
                 }
                 if ($decision->customerUnknown) {
                     $out['customer_unknown']++;
@@ -221,8 +225,9 @@ final class StrategyPreview
         }
         $t = $out['refund_timing'];
         if ($t['refunded_sales'] > 0) {
-            $notes[] = $t['within_wait'] . ' of ' . $t['refunded_sales'] . ' refunded sales were refunded within the ' . (int) $strategy['hold_days']
-                . '-day wait, the ones the wait keeps from counting as a goal. Refunds of the latest sales may still come.';
+            $notes[] = 'The first refund or chargeback came during the ' . (int) $strategy['hold_days']
+                . '-day wait for ' . $t['within_wait'] . ' of ' . $t['refunded_sales']
+                . ' refunded sales. A partially refunded sale can still count as a goal. Recent sales may receive refunds later.';
         }
         if ($out['in_wait'] > 0) {
             $notes[] = $out['in_wait'] . ' of these sales are less than ' . (int) $strategy['hold_days'] . ' days old, so with the strategy on they would still be waiting; they are judged here as if the wait were over.';

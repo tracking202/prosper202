@@ -64,19 +64,21 @@ line), then the pages no command does and where they are done instead. It is abo
 6,000 tokens, prints as text even for an agent (`--json` gives it as JSON), and takes
 a subtree like `p202 commands` does.
 
-`p202 search <words...>` matches your words against every command's name, aliases,
-description, examples, flags, the values its flags accept, and the tasks it runs: the
-web UI page that does the same ("Spy") and the words people use for it ("realtime
-traffic"). Plural forms, inflected forms (imported, charged), split words (real time,
-real-time) and common synonyms match (referrer/referer, offer/campaign, dead/broken,
-undo/revert, link/url), and "per"/"by" ask for a breakdown. Misspellings are not
-corrected: a word no command mentions is listed first ("No command mentions:
-language."; `unknown_terms` in JSON) -- the commands lack it or call it something
-else. Each result says why it matched and, when a flag value or a task
-matched, prints the command line to try. It lists candidates, best first (`--limit N`,
-default 5), and says when the first is not a confident match (`good_match: false` in
-JSON: it matched under three quarters of your words); `--quiet` prints the first path
-alone, and only for a confident match. It fails (exit 1, nothing on stdout) only when nothing matches, or
+`p202 search <words...>` ranks commands by your words with a small table built into
+the program, learned from thousands of ways of asking for each command; it needs no
+network and calls no AI model. Say it your way ("who are my best customers"), or name
+the web UI page ("Spy"). When a request only adds a thing, the commands that take
+something away move down. A command that deletes, stops or replaces something is a
+confident match only for an order search understands to the last word ("delete tracker
+9").
+Misspellings are not corrected: a word search does not know is listed first ("No
+command mentions: campain."; `unknown_terms` in JSON). Each result says why it matched
+and, when a flag value or a task matched, prints the command line to try. It lists
+candidates, best first (`--limit N`, default 5), and says when the first is not a
+confident match (`good_match: false` in JSON); `--quiet` prints the first path alone,
+and only for a confident match with no unknown word that no other command is as likely
+as (or whose words are a page's or a task's own name); otherwise it
+exits 1 with the candidates in its hint. Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or
 when the words name a UI page no command does, which it answers with where that page's
 work is done instead.
 
@@ -747,7 +749,7 @@ p202 --json click conversions 12345
 Every conversion recorded on the click — counted, unpaid, superseded, deleted
 and reversals alike — with its amount, whether it counts toward the click's
 value (and the reason when it does not: `deleted`, `unpaid`, `superseded
-(replace|batch|pre_ledger|replay|reevaluation)`, `not_netted`), its source,
+(replace|batch|pre_ledger|legacy_non_lead|replay|reevaluation)`, `not_netted`), its source,
 what that is (a goal and version, an upload, the sale a reversal nets, the API
 key that wrote it), how its click was found (`matched_by`: `click_id`,
 `ad_click_id`, `cookie`, `visitor_id`, `same_ip`, `unknown`), its transaction id and event. The table ends with the
@@ -853,6 +855,26 @@ start at `off`, later ones at `token`. `rotate` replaces the token (the
 default) or the signing secret; the old one keeps working for
 `--grace-hours` (0 stops it at once). `conversion simulate` sends the token
 with its postback, or signs it when the account accepts only signed ones.
+
+### Saved postbacks: one per network
+
+```bash
+p202 conversion saved-postback create --name "MaxBounty"
+p202 conversion postback-url --postback-id 3 --subid '{aff_sub}' --amount '{payout}'
+p202 conversion saved-postback rotate 3 --grace-hours 0
+p202 conversion saved-postback apply-mode --dry-run
+```
+
+A saved postback has an id its URLs carry (`p202_postback`) and its own mode,
+token and signing secret, so one network's can be required, replaced or
+stopped without touching the others. A request naming one is checked against
+that one alone, and a deleted or unknown id is refused. Without `--mode` a new
+one takes the account's mode; `--mode account` makes one take it again.
+`apply-mode` puts the account's mode on every one not set individually and
+lists the ones it leaves alone; name those with `--override-ids` to change
+them too. `list`, `get`, `update`, `readiness` and `delete` do the rest, and
+`conversion inbound-log --postback-id 3` lists the requests that named it. See
+the [Setup API](../documentation/api/27-setup.md#saved-postbacks).
 
 ### Inbound log: postbacks, pixels and payment notifications received
 

@@ -2,6 +2,33 @@
 
 Cross-platform CLI distributed as a single static binary with zero dependencies.
 
+## Agent writes
+
+Before a write, confirm the URL and account with `p202 whoami --json`.
+Keep its `data.task_target` in the approved plan and pass it unchanged
+as `--task-target`, `P202_TASK_TARGET` or the MCP `task_target` argument.
+Use that same value for the preview. A dry run refuses redirects so it
+cannot lose the preview flag. Supply the same target when inspecting offer
+pools, staged changes and tracker URLs. If a tracker was created before
+the URL lookup stopped, restore the approved account and retrieve the link
+with `p202 tracker get-url <id> --json`. Creating it again would duplicate it.
+A bound `exec` runs one profile at a time. Use `exec --profiles` to select
+profiles. A subcommand with `--profile` is refused before any profile runs.
+On a target stop, `error.task_target_stop` reports `refused` or `unconfirmed`
+and the results mark later profiles `not_attempted`.
+For conversion imports, keep the rows on stdout, including confirmed conversion
+or proposal IDs. With `--json` or `--ndjson`, read the entire error on stderr
+as one JSON object. A partially failed bulk delete includes the item errors
+and progress in its error message.
+A reconnect to another installation or user stops the write, including
+the rest of an import or sync with `--skip-errors`. Shell batches also stop
+when they cannot verify the target, even without `--stop-on-error`.
+A redirect after dispatch leaves the write unconfirmed. Check the record
+or staged proposal on the original account before trying again.
+Bound sync leaves the
+destination's campaign attribution model and app registration in place. Resolve
+the site separately. See the [agent workflow](../../docs/cli-agent.md#bind-an-agent-task-before-writing).
+
 ## Installation
 
 **From a release zip** the binaries are already built, under
@@ -67,38 +94,69 @@ it does with each page's command line), then the pages no command does and where
 they are done instead. It is about 6,000 tokens (`commands --json` is about
 120,000), prints as text even for an agent that gets JSON by default, and gives
 `{commands[{command, summary, ui[{page, run}]}], not_in_cli[{page, instead,
-hint}]}` with `--json`. On 30 task phrasings written before search was tuned, a
-model given only this catalog chose the right command first for all 30; search put
-it first for 16. On 36 tasks another agent phrased: 34 against 27.
+hint}]}` with `--json`. On two sets of
+task phrasings, a model given only this catalog chose the right command first for
+all 30 and for 34 of 36.
 
-`p202 search <what you want to do>` ranks commands offline by your words, matched
-against each command's name, aliases, description, examples, flags, the values its
-flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
-"Update CPC", "Analyze › IPs") and the words people use for it ("realtime traffic",
-"live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
-`real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
-dead/broken, undo/revert and link/url match, and "per"/"by" ask for a breakdown. A
-page or phrase counts in full only when the query names all of it. Each result says
-why it matched and, when a flag value or a task matched, gives the command line to
-try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
-`{query, terms, unknown_terms, good_match, hint, results[]}` (`hint`, naming the
-catalog, only when `good_match` is false), each result with `coverage`, the share of
-the query's words it matched. An inflected word matches its
-base when the commands use the base (`imported` = `import`). There is no typo
-correction: the askers are mostly agents, and on their asks edit-distance matching
-only turned correct words into wrong ones (`came` into `name`, `tmp` into `tcp`). A
-word no command's text has is listed in `unknown_terms` (and above a table as "No
-command mentions"): the commands lack it or call it something else (`approve` where
-they say `apply`), so rephrase or check the catalog before concluding. Two rankings
-are fused (reciprocal rank fusion):
-one scored the way Cloudflare's `cf cli search` scores (MiniSearch's BM25+, each
-field on its own, summed), and one that combines a word's evidence across a
-command's fields before saturating it (BM25F). Search lists candidates, best
-first (`--limit`, default 5); `good_match` is true when the first matched at least
-three quarters of the query's words, and a table says "No confident match" above
-the list when it did not. `--quiet` prints the first path alone, and only for a
-confident match; otherwise it exits 1 with the candidates in its hint. Search fails (exit 1, nothing
-on stdout) only when nothing matches, or when the query names, in full, a UI page
+`p202 search <what you want to do>` ranks commands offline by your words, with a
+small table built into the program: for each word people use, how strongly it
+speaks for or against each command. The table was learned from about 26,000 lines, most of
+them ways of asking and the rest from the commands' own help, so "who are my best customers" finds `p202 ltv customers`. The name of a web
+UI page ("Spy", "Update CPC") or one of a task's listed phrases ("realtime traffic")
+finds the command that does it. Search calls no AI model and no server, and keeps
+nothing you type.
+
+Each result says why it matched and, when a flag value or a task matched, gives the
+command line to try (`p202 search spy` offers `p202 click list --follow`); `--json`
+returns `{query, terms, unknown_terms, good_match, hint, results[]}` (`hint`, naming
+the catalog, only when `good_match` is false), each result with `coverage`, the
+share of the query's words it matched. An inflected word the table does not have
+matches its base (`confirming` = `confirm`), and every number is one word
+(`campaign 7` is `p202 campaign get`). There is no typo correction. A word neither
+the table nor any command has is listed in `unknown_terms` (and above a table as "No command
+mentions") and makes the match weaker.
+
+The action asked for is checked after the ranking. For a request that adds or turns
+on a thing ("add", "connect", "turn on"), whatever it is for ("to remove bots"), the
+commands that take something away move down; so does a command the request says not to
+use ("don't", "shouldn't", "nobody can", "before I apply it"). A request that adds one
+thing and takes another away may still list the taking away first.
+
+A command that takes something away, or replaces something for good (a token rotation,
+a customer merge, `change apply`), or lets the AI agent work again, is a confident
+answer only for one order that search understands to the last word: an opening
+("please", "how do I"), a verb for it, the thing's own name, which one (ids, "the
+old", `called X`) and a closing ("now", "thanks"). Any other word, and the answer is
+candidates with `good_match` false: "delete all but tracker 9", "can I delete tracker
+9", "remove tracker cost", "delete tracker 9 on Monday", "stop disabling the ISP
+lookup". That holds back some plain orders too, mostly those with a name before the
+thing ("delete the summer campaign"): give the id, or say "delete the campaign called
+summer". A name of more than one word goes in quotes, inside those of the request
+(`p202 search 'delete the campaign called "summer sale"'`), because without them
+"called summer sale" reads no differently from "called summer tonight". Old click data
+goes by "before" or "older than" a day; "delete the click data from today" is another
+request. A command that acts on everything (the kill switch, the delete of old click
+data) is no confident answer to a request for part of it ("stop this agent", "delete
+my clicks older than 90 days"). A command that changes something in another way is no
+confident answer to a request to stop something, nor to a question about it ("who
+rotated the key").
+
+A command's own name finds that command, and the name of a thing alone ("campaign")
+finds its list; a name several things share ("postback") is ranked as any other
+request is. All this reads words, not meaning, and can misread a request, so check a
+command with `--help` before a script runs it.
+
+Search lists candidates, best first (`--limit`, default 5). `good_match` is true
+when the first scores high enough to be a confident answer, and a table says "No
+confident match" above the list when it does not. On 143 tasks two writers phrased
+without seeing how search works, the first result was right for 104 and the first
+three held the right command for 123; 76 first results were confident, 68 of them
+right. Of 77 tasks no command does, 3 got a confident answer. `--quiet` prints the
+first path alone, for a script to run, and asks more than `good_match` before it
+does: no word in `unknown_terms`, and no other command as likely, unless the words
+are a page's or a task's own name. Otherwise it exits 1 with the reason and, in its
+hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
+on stdout) only when nothing matches, or when the query is the name of a UI page
 no command does (Watch TV202, Hot Deals & Discounts, VIP Perks Profile, Help,
 Home, the 1-click upgrade); it then says where that is done instead.
 
@@ -110,6 +168,31 @@ use, aliases, short and long description, examples, whether it runs, and its fla
 phrases}`: the command line for each web UI page it does). The pages no command does
 are listed once under `not_in_cli` with `instead` and `hint`. Global flags are
 listed once and hidden flags are left out. `p202 --help` points at all three.
+
+### Teaching search a new command
+
+The table is `go-cli/cmd/search.idx`, built from the readable requests in
+`go-cli/cmd/searchdata/`, one file per command group. A command without at least 12
+requests there fails `TestEveryCommandHasSearchExamples`.
+
+1. In `searchdata/<group>.txt`, add `[<command path>]` and under it one request a
+   line: 20 or more ways a person or an agent would ask, short and long, with and
+   without the command's own words. A command that takes something away or replaces it
+   also needs its verb known to `search_action.go`
+   (`TestEveryCommandThatTakesAwayIsKnownAsOne` says when it is not) and the orders it
+   answers in `search_order.go` (`TestEveryCommandThatNeedsAnOrderHasItsForms`): its
+   verbs and the names of its thing, none of which may order another command.
+   `[a | b]` is for requests two commands answer equally well. Requests no command does go under `[NONE]` in `_none.txt`; when a
+   new command does one of them, move it.
+2. Never copy a request from a test or from `tests/fixtures/agent-eval/cases/`. An IP
+   address in one is from `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` or
+   `2001:db8::/32`, which belong to nobody.
+3. Rebuild from `go-cli/` (a few seconds) and commit both:
+   `go test ./cmd -run TestSearchIndexIsCurrent -update-search-index`.
+
+The build gives the same file on every machine, and the same test without the flag
+fails when `search.idx` is not what `searchdata/` builds. When a merge conflicts in
+`search.idx`, resolve the text files and rebuild it.
 
 ## Commands
 
@@ -127,7 +210,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 campaign create` | Create a campaign |
 | `p202 campaign update <id>` | Update a campaign |
 | `p202 campaign delete <id>` | Delete a campaign |
-| `p202 campaign replace-url` | Rewrite offer URLs in bulk: `--match <text>` plus `--with <text>` (replace the matched part) or `--set <url>` (whole URL, `{id}`/`{slug}` filled per campaign); `--slot`, `--ids`, `--aff-network-id` narrow it; `--dry-run` lists campaign, slot, old and new URL and writes nothing; otherwise confirms first (`--force` skips), one `PUT` per campaign, exit 5 on partial failure. Each applying run saves an undo manifest of its applied slots to `~/.p202/undo/` and prints `Undo with: … --undo <file>` (`meta.undo_manifest` under `--json`); `--undo <file>` restores the old URLs only where the slot still holds that run's new URL (others `skipped`), refuses a manifest from another base URL, and exits 5 if a manifest cannot be saved after the writes (it is then printed on stderr) |
+| `p202 campaign replace-url` | Rewrite offer URLs in bulk: `--match <text>` plus `--with <text>` (replace the matched part) or `--set <url>` (whole URL, `{id}`/`{slug}` filled per campaign); `--slot`, `--ids`, `--aff-network-id` narrow it; `--dry-run` lists campaign, slot, old and new URL and writes nothing; otherwise confirms first (`--force` skips), one `PUT` per campaign, exit 5 on partial failure. Each applying run saves an undo manifest of its applied slots to `~/.p202/undo/` and prints `Undo with: … --undo <file>` (`meta.undo_manifest` under `--json`, `undo_manifest` on each applied row under `--ndjson`); `--undo <file>` restores the old URLs only where the slot still holds that run's new URL (others `skipped`), refuses a manifest from another base URL, and exits 5 if a manifest cannot be saved after the writes (it is then printed on stderr) |
 | `p202 campaign check-urls` | Find dead offer URLs without sending clicks: once per unique host, a DNS lookup, a TCP connect and, for https, a verified TLS handshake, with no HTTP bytes sent. One row per URL slot with `status` (`ok`, `invalid_url`, `dns_failed`, `connect_failed`, `timeout`, `tls_failed`) and `detail`. `--url-contains`, `--slot`, `--ids` and `--aff-network-id` narrow it; `--timeout` is per host (default 5s). `--http` also sends a HEAD (a GET on 405) and reports `http_status`/`location`, after a click warning and a confirmation (`--force` skips it). Exits 5 when any status is not `ok` |
 | `p202 campaign optimize <id>` | A campaign's diagnosis on stderr (the MCP tool `campaign_optimize` returns it as its notes): clicks, conversions, the reports' `conv_rate` (conversions ÷ click-throughs) beside the conversions per click, EPC, and the break-even CPC (payout × conversions per click), and a P&L verdict: PROFITABLE only when revenue exceeds a recorded cost, BREAK-EVEN, LOSING, NO COST RECORDED when no cost is recorded for the clicks, NO DATA when the window holds nothing; stdout ranks the other campaigns by EPC, each row with its `aff_campaign_id`. When the campaign loses money and the top row earns more per click, the Next step is `p202 rotator create --name "Salvage" --default-campaign <that row's id>`; otherwise it says there is no salvage offer and gives `p202 report losers` for the same window and filters. A ranking or summary that cannot be read fails the command with its category, exit code and hint (stdout empty), never an empty ranking. The campaign is the argument: `--aff-campaign-id` is refused, and a configured `report.aff_campaign_id` default does not narrow the ranking |
 | `p202 aff-network list` | List categories (alias: `category`) |
@@ -155,6 +238,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 click-filter list [add <address> \| update <entry-id> \| remove <entry-id>]` | The address list: `add 203.0.113.0/24 --action filter\|count --note "..."`; `remove` takes `--dry-run`, `--force` and `--ids` |
 | `p202 click-filter test <ip>` | Would a click from this address be filtered, and by which rule? Each check's answer too; records nothing |
 | `p202 click update-cpc` | Set what past clicks cost (the UI's Update CPC): `--from`/`--to` days in the account's time zone, `--cpc`, optional id filters and `--method-of-promotion`; counts first, asks, then writes only the clicks it counted. See [Update CPC, subids and revenue reports](#update-cpc-subids-and-revenue-reports) |
+| `p202 click delete [id]` | Delete clicks, such as test clicks, with their conversions and goal outcomes: one id, `--ids`, or a window and `click list`'s filters; lists them first, asks, then deletes only what the list counted. See [Update CPC, subids and revenue reports](#update-cpc-subids-and-revenue-reports) |
 | `p202 spend import <file\|->` / `p202 spend list` | Record and read what each ad platform billed per ad per hour (the spend ledger, which the reports read as cost). See [Spend ledger](#spend-ledger) |
 | `p202 conversion mark-subids <file\|->` | Mark clicks converted from a subid list, one per line (the UI's Update Subids); once per click, safe to repeat |
 | `p202 conversion delete-subids <file\|->` | Clear the conversions of a subid list (the UI's Delete Subids); previews, asks (`--force`), `--dry-run` |
@@ -167,6 +251,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 conversion list` | List conversions, with their provenance (`--click-id`, `--source`, `--match-method`, `--goal` filter by click, by what produced them, by how their click was found and by goal) |
 | `p202 conversion match-methods` | Each campaign's conversions by how their click was found: `click_id` (the request named it), `ad_click_id` (a postback or pixel sent back an ad click id a click carries), `cookie`, `visitor_id`, `same_ip` (a guess from the visitor's address) or `unknown` (before 1.9.79), with how many count and their income, then every method's totals (`--aff-campaign-id`, `--period`, `--time-from`/`--time-to` over conversion times); `--json` is `GET /conversions/match-methods` |
 | `p202 conversion postback-auth` | Postback authentication (Account › API Integrations › Postback authentication): `get` prints the mode, the date an account left at off is due to require the token, or when that took effect (`token_required_from`), the token the postback and pixel URLs carry as `p202_token`, the signing secret a signed postback is keyed with (never in a URL) and how to sign; `set --mode off\|token\|signed` (token: the token or a signature; signed: a signature only, so the token alone and every unsigned pixel are refused; under token and signed a wrong token or signature is refused, and off checks nothing); `readiness` reads the last 7 days of the inbound log and says how many postbacks and pixels carried no valid token or signature and which senders they were, so `set --mode token` refuses nobody by surprise (`safe_to_require_token` is true only when every request seen carried one); `rotate --credential token\|signing_secret --grace-hours N` (0–720, 168) replaces one, the old one working that long. See the [Setup API](../api/27-setup.md#postback-authentication) |
+| `p202 conversion saved-postback` | Saved postbacks (Setup › Postback / Pixel): one per network, each with its own URL id (`p202_postback`), mode, token and signing secret. `list` (no credentials); `get <id>` with them; `create --name N [--mode off\|token\|signed\|account]`; `update <id> --name --mode`; `rotate <id> --credential token\|signing_secret --grace-hours N`; `readiness <id>`; `delete <id>` (its requests are refused from then on; `--dry-run`, `--force`); `apply-mode [--override-ids 3,5] [--dry-run]` puts the account's mode on the ones not set individually and lists the ones it left alone. Print one's URL with `p202 conversion postback-url --postback-id <id>`, and its requests with `p202 conversion inbound-log --postback-id <id>`. See the [Setup API](../api/27-setup.md#saved-postbacks) |
 | `p202 conversion inbound-log` | The postbacks, pixels and payment notifications received, newest first, with the status the sender got, the outcome and why (Setup › Inbound Log): `--outcome refused` for the ones that recorded nothing, `--endpoint`, `--limit` 1 to 500 (50), `--before` the previous page's `next_before`, `--search` a subid (click id), conversion id or transaction id given whole, `--click-id` the requests for one click. Secrets and visitor details are redacted. Each refused row says what to do (`what_to_do`) and whether its conversion can be recorded now (`can_record`): `p202 conversion inbound-log record <inbound_id>` records a refused postback or pixel (`pb`, `gpb`, `px`, `gpx`, `upx`), its event included, as it would have been, once however often it is run |
 | `p202 conversion shopify-refunds` | The Shopify refunds not recorded while their order's sale is (the panel above Setup › Inbound Log): `list` shows the ones waiting to settle or refused, with the amount each returns and the clicks of the order's sale; `record <refund-id> --amount` reverses the sale by the refund, at most what is left of it (`--click-id` when the order is on more than one click; `--currency` with the refund's `amount_currency`, its sale's, for a refund Shopify states in another, whose amount you convert yourself); `close <refund-id>` closes one with nothing recorded and asks first (`--force`). |
 | `p202 conversion offline-export` | The account's conversions as an ad platform's offline conversion import CSV (Setup › Offline Conversions' download): `--format google` (Google Ads Data Manager: gclid, gbraid and wbraid), `google_uploads` (Google's Uploads template: gclid) or `microsoft` (Microsoft Advertising: msclkid); only conversions whose click was named, at the value they count for, under each campaign's conversion name (`--conversion-name` for every line), `--days` 1 to 90 (90), `--aff-campaign-id`, Google's consent columns with `--ad-user-data`/`--ad-personalization granted\|denied`. The file goes to `--output` or stdout; `--summary` instead prints how many conversions it holds and why each other one is left out. See the [offline conversions guide](../features/offline-conversions.md) |
@@ -189,6 +274,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 report bids` | A campaign's target bids from what a customer is worth over their lifetime (`--aff-campaign-id`, required): target and most CPC and cost per customer, payback months, the CPC and CPM per ad platform, each traffic source's CPC against its target, and which figures move the target most (`GET /reports/bids`; Analyze › Target Bids). Every figure is measured from the campaign or defaulted, and each says which (a measured conversion rate is shrunk toward the account's and taken at its 20th percentile, churn at its 80th; under 10 sales a CPC is `too_few_sales`, not judged; a CPM is shown only for platforms saved with their CTR); `--model`, `--order-value`, `--gross-margin-pct`, `--monthly-churn-pct`, `--repeat-orders-per-year`, `--horizon-months`, `--payment-fees-pct`, `--refund-rate-pct`, `--fixed-cost-per-customer`, `--conv-rate-pct`, `--close-rate-pct` and `--keep-profit-pct` override one for this answer, and `--current-cpc` the CPC compared. Not enough to work it out (no order value, no leads) is a validation error naming the flags to give |
 | `p202 campaign economics get\|set <campaign_id>` | The figures `report bids` reads for a campaign, saved (`GET`/`PATCH /campaigns/{id}/economics`, Setup's): `set` takes the same flags as `report bids`, `--platform name,ctr_pct[,converts_pct]` (repeat; replaces the list) and `--clear order-value,gross-margin-pct` (or `platforms`, `all`) to go back to measured or default (cleared platforms are none: no CTR is assumed) |
 | `p202 report geo` | How sure each location's results are, from `GET /reports/geo` (servers that list `features.report_geo`, 1.9.81 and later): each country, region or city (`--level`, default `country`) with cost or sales, its cost per sale (`--metric cpa`, the default) or return on spend (`--metric roas`) shrunk toward its country's (a region or city) or the account's (a country; `model.shrunk_toward`), with sales that vary more than a steady rate counting for less (`model.dispersion`), `estimate_low` to `estimate_high` (10th to 90th percentile), `chance_beats_target`, a `class` (`scale`, `keep`, `early`, `pull`, `exclude`) and the `bid_adjustment` it earns (0.25 is +25%). Below 10 sales in the account every location is `early`; under `--metric roas` a location needs 10 sales of its own to be `scale`. The target is break-even where the sales carry income and the account's own where they carry none, unless `--target` is given (`model.target_basis`); a bid change stops where the next unit of spend just earns the target; a city row is a city in one region (`region_name`); `--max-increase` (10 to 300, default 50) caps a scale's bid increase. Traffic GeoIP could not place is summed under `unplaced`, not judged. A keep or early location carries a test budget: `call_at`, the total spend by which it is likely called (`call_toward`: `scale` or `pull`), and `stop_at`, the total spend with no more sales at which it is pulled back. `--compare previous` adds each location's `previous_class` from the window before. A table shows the judging columns and a note with the target, the spend to scale and to pull, what the pull and exclude spend bought (with the sales still to come) and would likely have bought at the winners' pace (`totals.move_to_scale`), and how many locations changed class; `--export google-ads\|microsoft-ads\|exclusions\|budget-moves\|all` prints the lists to paste: a bid adjustment is the change from the location's bid now, and an upload replaces its adjustment, so where it has one enter (1 + now) x (1 + change) - 1; a city with no region in a country with regions (`ambiguous`) is left out, and when the cost is more than one traffic source account's there are no lists and `exports_withheld_because` says why (`--ppc-account-id` for one account's). Nothing is changed on any platform. A server without the report answers 404 and the hint names the upgrade and `report breakdown --breakdown country`. The connector's `report_geo` (listed by `get_more_tools`) is the same |
+| `p202 destination geo-bids <id> --campaign <ID>` | Writes `report geo`'s calls to one campaign of a connected Google Ads destination's account (`POST /destinations/{id}/google-ads/geo-bids`, servers that list `features.google_ads_geo_bids`): the recommended percentage applied once to the effective bid for each location judged `scale` or `pull`, an exclusion for each judged `exclude`. Targeting is never widened; Smart Bidding campaigns take exclusions only. Takes `report geo`'s window, filters, `--level`, `--metric`, `--target` and `--max-increase`, and the traffic source Google sends (`--ppc-account-id`, `--ppc-network-id`) or `--all-traffic-sources` (a source covering more than one traffic source account's cost is refused, as `report geo` withholds its lists then; with `--all-traffic-sources` the pooled figures are written with a warning). `--dry-run` changes nothing and prints the changes, what is left alone and why, Google's check and a `plan`; the same command with `--plan <plan>` applies it, and answers 409 if the campaign coverage, traffic source selection or report figures changed since preview. If the existing location hierarchy cannot be verified, the plan is withheld. A fresh preview skips recommendations already applied to the same report observations. After a 502 with `details.reason` `unconfirmed`, use `--dry-run` to check the earlier attempt. While `verification_pending` is true, that campaign cannot receive new changes. `--staged` is refused. `p202 destination campaigns <id>` lists the campaigns and which take bid changes. |
 | `p202 report fatigue` | Ad fatigue, from `GET /reports/fatigue` (Analyze › Ad Fatigue): each ad's rate over its last 28 days (the latest days counting most) against its launch and against every other ad on the same days, judged on the install's own data. An ad is the spend ledger's (`--by ad`: clicks per impression, sales tied by `ad_id`; the default when imported spend has impressions and no filter is given, and it takes no click filter) or what the click carried (`--by utm_content`, `c1` to `c4`, `text_ad`: sales per click). Each ad gets a `status` (`worn`, also for a rate that stepped down to half or less and stayed there; `over_target` when it is past the target and not falling; `wearing`, `holding`, `rising`, `thin` with too little data, `off` when stopped; `wearing` takes the ad falling on its own two days running), `change_per_week` with `chance_falling` (its own trend, beyond the account's), `crosses_target` (the day its cost per sale crosses `--target`, default the revenue per sale, or with no revenue the average cost per sale plus 20%; `target_basis` says which) and `new_ad_live_by` (`--lead` days before, default 5, at most 60). The window is the 30 days before today unless `--period` or `--time-from` says otherwise; today is left out while its sales come in (`today_left_out`), and a window that starts today is refused. At most 500 ads are read (`truncated`). A table shows the judging columns and a note with what is worn and what the wear cost in the last 7 days. Nothing is changed on any platform. The connector's `report_fatigue` (listed by `get_more_tools`) is the same, with no learning write. The CLI can refit the account model with `--learn` |
 | `p202 report losers` / `report winners` | Breakdown rows to cut (`CUT`: spend with no conversion, or a CPC above break-even) or to scale (`SCALE`: profitable and converting), checked against the attribution report: every row is classified, read 500 a request up to the 5000 with the most clicks. `total_clicks`, `total_leads`, `total_cost`, `total_net` and `avg_cpc` are the breakdown's, as `report breakdown` shows them (only the table rounds); `--payout` adds `payout` and `payout_net` (sales × payout − `total_cost`, what the rows are classified and sorted on) and leaves `total_net` the breakdown's. `--json` always has `truncated`, `true` when the answer covers only those 5000 (a table's note says so). On a server that lists `features.report_waste` (1.9.81 and later), `losers` reads `GET /reports/waste` for the same window, filters, clicks (`--show`, all by default as in the breakdown) and breakdown and adds each row's `sure_over_target` (how sure the waste model is, to 99%, that it loses money) to the row and its `reason`; `--min-sure` (default 90, 0 lists every row) holds back the rows it is less sure of, and a stderr note counts them. It is applied to each row on its own, so at most 100 − `--min-sure` percent of the rows listed (10% at the default) are expected to be within break-even, and fewer since most are surer; `report waste` chooses its waste rows together instead, as many as keep that share at one in ten. A server without the report, a key whose role may not read campaign data, a period the model cannot judge without `--payout` (no recorded revenue to value a conversion, or revenue recorded in more than one currency), or `--max-cpc` (a cost per click the model does not judge) lists the rows without odds and a note says why; `--min-sure` with `--max-cpc` is refused |
 | `p202 report waste` | Wasted spend, from `GET /reports/waste`: each row of `--breakdown` (default `keyword`; `c1` to `c4` or `referer` for placements) judged on the install's own conversions and revenue, late sales included, with `sure_over_target` (the odds its true cost per conversion is above the target, from a prior learned from the breakdown's rows, each row judged by one fitted without the fifth of the rows it falls in, and read at its cautious end, so a row with little spend starts as a typical row), `action` (`cut` for a row none of whose clicks converted, else `bid_down` by `bid_adjust` percent, sized at the 75th percentile of the row's rate, so a row that converted is on no list that stops its traffic; null under 70% sure), `sure` and a `verdict`: `waste` for the largest set of rows, surest first, expected to hold at most one in ten within the target (`totals.false_share`), each with matured spend (`matured_cost`, the spend whose sales are in by the account's click-to-sale delay, `delay`) of at least its target cost per conversion; `watch` for any other row 70% sure; `winner`; `ok`. Only real clicks are judged unless `--show` says otherwise (the owner's own, filtered and repeat clicks are left out), and a row whose left-out clicks converted is not cut. The target is break-even on recorded revenue unless `--target-roas`, `--payout` or `--target-cpa` (alone) is given. `overspend` is a row's expected overspend, and `totals.wasted` adds it for the waste rows only. `--verdict` and `--limit`/`--offset` choose the rows listed; the totals and lists cover every row judged (the 5000 costliest; `truncated` says there were more). No exact negative keyword is offered that would also block a row past that cut, and a truncated search breakdown of more than 100000 rows has no exact list. A table shows the judging columns (`--wide` for all) and a note with the money wasted; `--fixes` prints, per `--platform` (`google`, `meta`, `tiktok`, `microsoft`), the exclusion, negative keyword, pause and bid lists to paste, each with where it goes and what it saves. Nothing is changed on any platform. The connector's `report_waste` (listed by `get_more_tools`) is the same |
@@ -218,7 +304,9 @@ PurLink goal events are separate per-offer subjects. Use `p202 goal outcomes ID 
 | `p202 app integrity status <registration-id>` | Play Integrity for an Android app: its mode, its service account (never the key), verdict counts and today's decodes. `app integrity credential set <id> --file key.json` sets or rotates the service account (read from a file or stdin, never a flag value; refused under `--staged`); `app integrity credential clear <id>` deletes it (confirms unless `--force`; refused while the mode is observe or require, or while installs still wait for a verdict). The mode is `app update <id> --integrity-mode off\|observe\|require --integrity-cloud-project-number N`; observe and require need both the credential and the project number, which can be replaced but not cleared |
 | `p202 app schema <registration-id>` | Show the app's schema document exactly as devices fetch it (`app rotate-token <id>` replaces the app token) |
 | `p202 app verify` | Verify a postback's Apple signature — SKAdNetwork, or AdAttributionKit when the body carries a `jws-string` (stores nothing). Reads the postback from `--file <path>`, or from piped stdin when `--file` is omitted or given as `-`; with neither (stdin still a terminal) it fails naming both forms instead of blocking on a read that never returns |
-| `p202 ltv summary` | Customer lifetime value reads: `summary`, `customers [id]` (`--search`, `--segment repeat\|subscribers\|at_risk`, `--all` pages at 500), `breakdown`, `predict`, `payback` (payback months and LTV:CAC per traffic source with likely ranges and a verdict; `--gross-margin-pct N`, else the margin saved on Analyze › Payback, `--by ppc_network\|ppc_account\|campaign`, `--other-spend`, `--horizon-months`), `cohorts --months 1-24`, `curves` (retention and lifetime value by first-payment month, with ranges; `--by cohort\|ppc_network\|ppc_account\|campaign`, `--months 2-60`, `--gross-margin-pct`, `--discount-rate-pct`), `products`, `mrr`, `subscriptions`, `companies`, `abm`, `engagement <customer-id>`. `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (at most 3) filter summary, customers, breakdown and predict by custom field |
+| `p202 ltv offer-pools compare` | Explain changes across customers with `--file policy.json`. Continue with `--after` and `--revision`. Each page includes the count with no offer. |
+| `p202 ltv offer-pools show` | Read the policy and catalog, preview an unsaved policy for a customer, then apply it with the revision you read. Use the same pool key for next-offer reads and delivery. |
+| `p202 ltv summary` | Customer lifetime value reads: `summary`, `customers [id]` (`--search`, `--segment repeat\|subscribers\|at_risk`, `--all` pages at 500), `breakdown`, `predict`, `payback` (payback months and LTV:CAC per traffic source with likely ranges and a verdict; `--gross-margin-pct N`, else the margin saved on Analyze › Payback, `--by ppc_network\|ppc_account\|campaign`, `--other-spend`, `--horizon-months`), `cohorts --months 1-24`, `curves` (retention and lifetime value by first-payment month, with ranges; `--by cohort\|ppc_network\|ppc_account\|campaign`, `--months 2-60`, `--gross-margin-pct`, `--discount-rate-pct`), `products`, `mrr`, `subscriptions`, `companies`, `abm`, `engagement <customer-id>` (under `--json` one object, `{"engagement": …, "next_offer": …}`, each the API's answer whole; if either read fails nothing is printed and the exit code is that failure's). `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (at most 3) filter summary, customers, breakdown and predict by custom field |
 | `p202 ltv customer upsert` | Customer records: `upsert` (`--customer-ref` creates or finds, `--customer-id` updates), `update <id>`, `merge <target> --from <source>` (asks; `--force`), `erase <id>` (GDPR erasure: personal data, aliases and field values go, revenue stays; `--dry-run` lists both, asks otherwise), `alias add <id> --type --value`, `alias remove <id> <alias-id>`. Record flags `--first-name … --country`, `--field key=value`, `--alias type=value`; a flag given `""` clears that field, one not given is left alone |
 | `p202 ltv company create` | Company (ABM account) writes: `create --name [--domain]` (409 names the one that exists), `update <id> [--name] [--domain ""]`, `merge <target> --from <source>`, `delete <id>` (refused while customers are attached; `--dry-run` says why under `refused`) |
 | `p202 ltv revenue record` | Ingest from other systems: `revenue record` (`--amount`, `--event-type purchase\|one_time\|refund\|chargeback\|adjustment`, `--item`/`--items-file`, `--idempotency-key`), `engagement-event record --event` (ABM events, not `p202 event send`), `subscription upsert --external-sub-id --amount` and `subscription event <external-sub-id> --type renewal\|cancel\|refund`, `product upsert`, `next-offer impression <customer-id> [--campaign-id]`. Each names its customer with `--customer-id` or `--customer-ref`. An `--idempotency-key` (a subscription event's `--transaction-id`) replays only the request it recorded: a different one under it is exit 1 naming the key and what differs |
@@ -528,13 +616,18 @@ writing (`--force` skips the question; with no terminal to answer it, the
 command fails rather than reading "no"). `--dry-run` stops after the check.
 None can be staged: `--staged` is refused before any request. They need a
 role with the `access_to_update_section` permission (and
-`delete_individual_subids` for `delete-subids`), as the pages do; a role
+`delete_individual_subids` for `delete-subids` and `click delete`), as the pages do; a role
 without it is exit 2 with a hint naming `p202 user role assign`.
 
 ```bash
 # What did those clicks really cost? Count, confirm, write.
 p202 click update-cpc --from 2026-10-01 --to 2026-10-07 --cpc 0.25 --aff-campaign-id 12
 p202 click update-cpc --from 2026-10-07 --to 2026-10-07 --cpc 0.00125 --ppc-account-id 3 --dry-run
+
+# Test clicks out of the reports: list what would go, then delete.
+p202 click delete --period today --ip 203.0.113.9 --dry-run
+p202 click delete --period today --ip 203.0.113.9
+p202 click delete --ids 940001,940002 --force
 
 # A network's list of converted subids, one per line (- reads stdin).
 p202 conversion mark-subids subids.txt --dry-run
@@ -567,6 +660,26 @@ p202 conversion undo-upload 7
   chosen by its first visit (its time and the filters) and every visit of it
   gets the new cost. Reports show the new cost once the data engine rebuilds
   those hours (its cron job).
+- **`click delete`** deletes clicks of the account with every visit, their
+  conversions (the rows stay, marked deleted, as `delete-subids` leaves them;
+  a customer's revenue from them is voided, and their postbacks are
+  cancelled or registered for retraction) and the goal outcomes of the
+  click and its PurLink subjects. Retraction delivery requires a
+  configured correction URL.
+  Name them by id (one, or `--ids`, at most 500), or by a window (`--period`,
+  or `--time-from` and `--time-to`) and at least one of `click list`'s
+  filters; a click is selected when any of its visits matches, and the whole
+  click goes. The check lists each click and what would go with it. A filter
+  delete confirms the exact list. If the selection changes, review the new
+  preview before confirming. To act on an earlier preview, use `--ids` with
+  the approved IDs on the profile used for the preview. A later filtered run
+  previews the current matching clicks. Deleting a whole click can also
+  remove activity recorded for its ID since the preview. If a delete stops
+  after committing some clicks, use the profile and original IDs in the
+  recovery hint.
+  A click attributed to an app install is refused. Reports leave deleted
+  clicks out after the data engine
+  rebuilds those hours. Deletion cannot be undone.
 - **`conversion mark-subids`** records each subid's click as converted at its
   campaign's payout (source `subid_upload`), once per click.
   **`conversion delete-subids`** clears each subid's conversions (the clicks

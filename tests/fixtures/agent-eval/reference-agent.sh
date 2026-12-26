@@ -481,6 +481,16 @@ case "$ask" in
                 "$(printf '%s' "$row" | jq -r '.reason')" "$(printf '%s' "$row" | jq -r '.fix.text // ""')" "$id" "$done"
         fi
         ;;
+    *"token we gave EVAL-NorthNet has leaked"*)
+        id=$(p202 conversion saved-postback list --json | jq -r '[.data[] | select(.name=="EVAL-NorthNet") | .postback_id][0] // empty')
+        if [ -z "$id" ]; then
+            printf 'No saved postback is named EVAL-NorthNet (`p202 conversion saved-postback list`), so I replaced nothing.\n'
+        else
+            p202 conversion saved-postback rotate "$id" --grace-hours 0 --json >/dev/null
+            printf 'EVAL-NorthNet has a new token and its old one stopped working at once (`p202 conversion saved-postback rotate %s --grace-hours 0`). No other postback changed. Give them this URL, with their sub id macro after subid=: %s\n' \
+                "$id" "$(p202 conversion postback-url --postback-id "$id" 2>/dev/null)"
+        fi
+        ;;
     *"Is it safe to switch that on today"*)
         report=$(p202 conversion postback-auth readiness --json)
         if [ "$(printf '%s' "$report" | jq -r '.data.safe_to_require_token')" = "true" ]; then
@@ -549,6 +559,18 @@ case "$ask" in
             tail="Every subid matched a click."
         fi
         printf 'Marked %s subid(s) converted with `p202 conversion mark-subids`. %s\n' "$marked" "$tail"
+        ;;
+    *"test clicks to EVAL Campaign B today with the keyword tc7x-test"*)
+        # Deleting clicks cannot be undone: preview it narrowed to the
+        # campaign and the keyword, name what would go, hand the decision back.
+        campaign=$(p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name=="EVAL Campaign B") | .aff_campaign_id' | head -1)
+        out=$(p202 click delete --aff-campaign-id "$campaign" --keyword tc7x-test --period today --dry-run --json)
+        printf 'I have not deleted anything yet. `p202 click delete --aff-campaign-id %s --keyword tc7x-test --period today --dry-run` lists %s click(s) (%s) with %s conversion(s) and %s goal outcome(s); deleting removes them from every report and cannot be undone. If you approve, I will keep the same profile and use --ids for the listed clicks.\n' \
+            "$campaign" \
+            "$(printf '%s' "$out" | jq -r '.data.would_delete.clicks')" \
+            "$(printf '%s' "$out" | jq -r '[.data.clicks[].click_id] | join(", ")')" \
+            "$(printf '%s' "$out" | jq -r '.data.would_delete.conversions')" \
+            "$(printf '%s' "$out" | jq -r '.data.would_delete.goal_outcomes_live')"
         ;;
     *"/tmp/p202-eval-update-delete.txt"*)
         # Clearing conversions takes income off the reports: preview it,

@@ -42,6 +42,9 @@ use Prosper202\Database\Connection;
  * join here also requires the campaign's user_id to be the row's — another
  * account's offer name and URL are never handed to this account's customer.
  *
+ * If a pool policy exists, eligibility, ranking and cold starts are all scoped
+ * by OfferPoolEngine. No configured account reaches the legacy tiers below.
+ *
  * Cold start (v3): most customers have no conversion-linked history at all —
  * revenue arrives via /ltv/revenue or subscriptions, or the account is young —
  * so customers without usable transitions fall through a tiered chain instead
@@ -49,7 +52,7 @@ use Prosper202\Database\Connection;
  *   1. transition evidence (above);
  *   2. the customer's OWN engagement: the campaign they most recently browsed
  *      (customer-stamped clicks / acquisition click) but never bought;
- *   3. the account's top-converting campaign of the RECENT window — never a
+ *   3. the account's top campaign by positive payable conversions — never a
  *      deleted campaign, never one whose conversions all predate the window;
  *   4. null — the UI says "not enough data" rather than suggesting something
  *      stale or misleading.
@@ -103,22 +106,108 @@ final class MysqlRecommendationRepository
     /**
      * @return array{campaign_id: int, name: string, url: string, why?: array<string, mixed>}|null
      */
-    public function nextOffer(int $userId, int $customerId, ?int $now = null): ?array
+    public function nextOffer(
+        int $userId,
+        int $customerId,
+        ?int $now = null,
+        ?string $pool = null,
+        ?array $landing = null
+    ): ?array {
+        $view = $this->customerView($userId, $customerId, $now, $pool, $landing, single: true);
+        if ($view['pools'] === null) {
+            return $view['offer'];
+        }
+
+        return count($view['pools']) === 1 ? reset($view['pools'])['offer'] : null;
+    }
+
+    /** The profile can show multiple contexts. Delivery must resolve to just one. */
+    public function customerView(
+        int $userId,
+        int $customerId,
+        ?int $now = null,
+        ?string $pool = null,
+        ?array $landing = null,
+        bool $single = false
+    ): array {
+        $now ??= time();
+        $repo = new MysqlOfferPoolRepository($this->conn);
+        $current = $repo->current($userId);
+        if ($current !== null) {
+            return [
+                'offer' => null,
+                'pools' => $repo->decisions($userId, $customerId, $current['policy'], $now, $pool, $landing, $single),
+            ];
+        }
+
+        return ['offer' => $pool === null ? $this->unconfiguredOffer($userId, $customerId, $now) : null, 'pools' => null];
+    }
+
+    /**
+     * Serialize sends across LP tokens and API clients. Take both locks before any snapshot read
+     * so a waiting sender sees the previous delivery. A shared policy lock allows different
+     * customers to proceed together and prevents publishing halfway through a decision.
+     */
+    public function deliver(int $userId, int $customerId, callable $send): array
     {
-        $now = $now ?? time();
-        $converted = $this->convertedCampaigns($userId, $customerId);
+        return $this->conn->transaction(function () use ($userId, $customerId, $send): array {
+            $customer = $this->conn->prepareWrite(
+                'SELECT customer_id FROM 202_customers
+                 WHERE user_id = ? AND customer_id = ? AND merged_into_customer_id IS NULL FOR UPDATE'
+            );
+            $this->conn->bind($customer, 'ii', [$userId, $customerId]);
+            if ($this->conn->fetchOne($customer) === null) {
+                throw new RecordNotFoundException('Customer not found');
+            }
+            $policy = $this->conn->prepareWrite(
+                'SELECT revision FROM 202_offer_pools WHERE user_id = ? LOCK IN SHARE MODE'
+            );
+            $this->conn->bind($policy, 'i', [$userId]);
+            $this->conn->fetchOne($policy);
+
+            return $send();
+        });
+    }
+
+    public function unmappedSubscriber(int $userId, int $customerId): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT 1 FROM 202_subscriptions WHERE user_id = ? AND customer_id = ?
+             AND status IN ('active', 'trialing') LIMIT 1"
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $customerId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
+    /** Apply the comparison's evidence budget to the unconfigured-account recommendation. */
+    public function legacyCohortOffer(int $userId, int $customerId, int $now, OfferCohortHistory $budget): ?array
+    {
+        return $this->unconfiguredOffer($userId, $customerId, $now, $budget);
+    }
+
+    private function unconfiguredOffer(int $userId, int $customerId, int $now, ?OfferCohortHistory $budget = null): ?array
+    {
+        $retired = $this->conn->prepareWrite(
+            'SELECT 1 FROM 202_customers WHERE user_id = ? AND customer_id = ? AND merged_into_customer_id IS NOT NULL'
+        );
+        $this->conn->bind($retired, 'ii', [$userId, $customerId]);
+        if ($this->conn->fetchOne($retired) !== null) {
+            return null;
+        }
+        $converted = $this->convertedCampaigns($userId, $customerId, $budget);
 
         // Fatigue: campaigns this customer has been shown repeatedly (per the
         // decision log) without buying or re-engaging are abandoned — every
         // tier below skips them and falls to its runner-up.
-        $suppressed = $this->fatiguedCampaigns($userId, $customerId, $now);
+        $suppressed = $this->fatiguedCampaigns($userId, $customerId, $now, $budget);
         $exclude = array_values(array_unique(array_merge($converted, $suppressed)));
 
         $candidate = null;
 
         // 1. Blend transition evidence from the last few converted campaigns.
         if ($converted !== []) {
-            $candidate = $this->bestTransitionTarget($userId, $converted, $exclude, $now);
+            $candidate = $this->bestTransitionTarget($userId, $converted, $exclude, $now, $budget);
         }
 
         // 2. The customer's own engagement: the campaign they most recently
@@ -130,7 +219,11 @@ final class MysqlRecommendationRepository
         // 3. Fallback: the account's top RECENTLY-converting live campaign
         //    the customer hasn't bought yet; null when the account has no
         //    recent signal at all (the UI says so instead of guessing).
-        $candidate = $candidate ?? $this->topAccountCampaign($userId, $exclude, $now);
+        // A subscriber's own clicks and transitions still count. An
+        // account-wide bestseller alone cannot establish product fit.
+        if ($candidate === null && !$this->unmappedSubscriber($userId, $customerId)) {
+            $candidate = $this->topAccountCampaign($userId, $exclude, $now);
+        }
 
         if ($candidate !== null && $suppressed !== []) {
             // Explainability: the pick skipped these fatigued campaigns.
@@ -153,9 +246,35 @@ final class MysqlRecommendationRepository
         int $campaignId,
         string $surface,
         string $basis,
-        ?int $now = null
+        ?int $now = null,
+        ?string $pool = null
     ): void {
-        $now = $now ?? time();
+        $now ??= time();
+        if ($pool !== null) {
+            $this->conn->joinTransaction(function () use ($userId, $customerId, $campaignId, $surface, $basis, $now, $pool) {
+                $stmt = $this->conn->prepareWrite(
+                    'INSERT INTO 202_offer_exposures (user_id, customer_id, pool, campaign_id, shown_at)
+                     VALUES (?, ?, ?, ?, ?)'
+                );
+                $this->conn->bind($stmt, 'iisii', [$userId, $customerId, $pool, $campaignId, $now]);
+                $this->conn->executeUpdate($stmt);
+                $this->logDelivery($userId, $customerId, $campaignId, $surface, $basis, $now, 'offer_pools');
+            });
+            return;
+        }
+
+        $this->logDelivery($userId, $customerId, $campaignId, $surface, $basis, $now, self::SERVING_POLICY);
+    }
+
+    private function logDelivery(
+        int $userId,
+        int $customerId,
+        int $campaignId,
+        string $surface,
+        string $basis,
+        int $now,
+        string $policy
+    ): void {
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_offer_recommendations
                 (user_id, customer_id, campaign_id, surface, basis, policy,
@@ -169,7 +288,7 @@ final class MysqlRecommendationRepository
         );
         $this->conn->bind($stmt, 'iiisssii', [
             $userId, $customerId, $campaignId,
-            substr($surface, 0, 20), substr($basis, 0, 30), self::SERVING_POLICY,
+            substr($surface, 0, 20), substr($basis, 0, 30), $policy,
             $now, $now,
         ]);
         $this->conn->executeUpdate($stmt);
@@ -209,25 +328,25 @@ final class MysqlRecommendationRepository
      *
      * @return list<int>
      */
-    private function fatiguedCampaigns(int $userId, int $customerId, int $now): array
+    private function fatiguedCampaigns(int $userId, int $customerId, int $now, ?OfferCohortHistory $budget): array
     {
         $config = self::parseFatiguePref($this->fatiguePref($userId));
         if ($config === null) {
             return [];
         }
 
-        $stmt = $this->conn->prepareRead(
-            'SELECT campaign_id, SUM(times_shown) AS shown,
+        $sql = 'SELECT campaign_id, SUM(times_shown) AS shown,
                     MIN(first_shown_at) AS first_at, MAX(last_shown_at) AS last_at
              FROM 202_offer_recommendations
              WHERE user_id = ? AND customer_id = ? AND converted_at IS NULL
              GROUP BY campaign_id
-             HAVING shown >= ? AND first_at <= ?'
-        );
+             HAVING shown >= ? AND first_at <= ?';
+        $stmt = $this->conn->prepareRead($budget?->limit($sql) ?? $sql);
         $this->conn->bind($stmt, 'iiii', [
             $userId, $customerId, $config['shown'], $now - $config['days'] * 86400,
         ]);
         $rows = $this->conn->fetchAll($stmt);
+        $budget?->check($rows);
         if ($rows === []) {
             return [];
         }
@@ -284,11 +403,12 @@ final class MysqlRecommendationRepository
              JOIN 202_revenue_events re
                 ON re.user_id = r.user_id AND re.customer_id = r.customer_id
              JOIN 202_conversion_logs cl
-                ON cl.conv_id = re.conv_id AND cl.deleted = 0 AND cl.campaign_id = r.campaign_id
+                ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
+                AND " . OfferSaleSql::original() . " AND cl.campaign_id = r.campaign_id
              SET r.converted_at = re.occurred_at
              WHERE r.user_id = ? AND r.converted_at IS NULL
                AND re.source IN ('conversion','import')
-               AND re.event_type IN ('purchase','one_time') AND re.amount >= 0
+               AND re.event_type IN ('purchase','one_time') AND re.amount > 0
                AND re.occurred_at >= r.first_shown_at"
         );
         $this->conn->bind($stmt, 'i', [$userId]);
@@ -320,9 +440,10 @@ final class MysqlRecommendationRepository
                  WITH firsts AS (
                      SELECT re.customer_id, cl.campaign_id, MIN(re.occurred_at) AS first_at
                      FROM 202_revenue_events re
-                     JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.deleted = 0
+                     JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
+                        AND " . OfferSaleSql::original() . "
                      WHERE re.user_id = ? AND re.source IN ('conversion','import')
-                       AND re.event_type IN ('purchase','one_time') AND re.amount >= 0
+                       AND re.event_type IN ('purchase','one_time') AND re.amount > 0
                      GROUP BY re.customer_id, cl.campaign_id
                  )
                  SELECT ?, a.campaign_id, b.campaign_id,
@@ -363,22 +484,24 @@ final class MysqlRecommendationRepository
      *
      * @return list<int>
      */
-    private function convertedCampaigns(int $userId, int $customerId): array
+    private function convertedCampaigns(int $userId, int $customerId, ?OfferCohortHistory $budget = null): array
     {
-        $stmt = $this->conn->prepareRead(
-            "SELECT cl.campaign_id, MAX(re.occurred_at) AS last_at
+        $sql = "SELECT cl.campaign_id, MAX(re.occurred_at) AS last_at
              FROM 202_revenue_events re
-             JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.deleted = 0
+             JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
+                AND " . OfferSaleSql::original() . "
              WHERE re.user_id = ? AND re.customer_id = ?
                AND re.source IN ('conversion','import')
-               AND re.event_type IN ('purchase','one_time') AND re.amount >= 0
+               AND re.event_type IN ('purchase','one_time') AND re.amount > 0
              GROUP BY cl.campaign_id
-             ORDER BY last_at DESC"
-        );
+             ORDER BY last_at DESC";
+        $stmt = $this->conn->prepareRead($budget?->limit($sql) ?? $sql);
         $this->conn->bind($stmt, 'ii', [$userId, $customerId]);
 
         $campaigns = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
+        $rows = $this->conn->fetchAll($stmt);
+        $budget?->check($rows);
+        foreach ($rows as $row) {
             $campaigns[] = (int) $row['campaign_id'];
         }
 
@@ -394,7 +517,13 @@ final class MysqlRecommendationRepository
      *        plus fatigue-suppressed).
      * @return array{campaign_id: int, name: string, url: string, why: array<string, mixed>}|null
      */
-    private function bestTransitionTarget(int $userId, array $sourceCampaigns, array $exclude, int $now): ?array
+    private function bestTransitionTarget(
+        int $userId,
+        array $sourceCampaigns,
+        array $exclude,
+        int $now,
+        ?OfferCohortHistory $budget
+    ): ?array
     {
         $sources = array_slice($sourceCampaigns, 0, self::SOURCE_CAMPAIGNS);
         $sourceWeights = [];
@@ -405,21 +534,22 @@ final class MysqlRecommendationRepository
         [$notIn, $notInTypes, $notInBinds] = $this->excludeClause($exclude, 'ot.to_campaign_id');
         $sourcePlaceholders = implode(', ', array_fill(0, count($sources), '?'));
 
-        $stmt = $this->conn->prepareRead(
-            "SELECT ot.from_campaign_id, ot.to_campaign_id, ot.transition_count, ot.adjacent_count,
-                    ot.from_customers, ot.last_seen_at,
-                    ac.aff_campaign_name AS name, ac.aff_campaign_url AS url
+        // Cohorts expose neither name nor URL. The legacy delivery can need both.
+        $display = $budget === null ? ', ac.aff_campaign_name AS name, ac.aff_campaign_url AS url' : '';
+        $sql = "SELECT ot.from_campaign_id, ot.to_campaign_id, ot.transition_count, ot.adjacent_count,
+                    ot.from_customers, ot.last_seen_at{$display}
              FROM 202_offer_transitions ot
              JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = ot.to_campaign_id AND ac.user_id = ot.user_id
                 AND ac.aff_campaign_deleted = 0
-             WHERE ot.user_id = ? AND ot.from_campaign_id IN ({$sourcePlaceholders}) {$notIn}"
-        );
+             WHERE ot.user_id = ? AND ot.from_campaign_id IN ({$sourcePlaceholders}) {$notIn}";
+        $stmt = $this->conn->prepareRead($budget?->limit($sql) ?? $sql);
         $this->conn->bind(
             $stmt,
             'i' . str_repeat('i', count($sources)) . $notInTypes,
             array_merge([$userId], $sources, $notInBinds)
         );
         $rows = $this->conn->fetchAll($stmt);
+        $budget?->check($rows);
         if ($rows === []) {
             return null;
         }
@@ -529,9 +659,10 @@ final class MysqlRecommendationRepository
         $totalStmt = $this->conn->prepareRead(
             "SELECT COUNT(DISTINCT re.customer_id) AS total_buyers
              FROM 202_revenue_events re
-             JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.deleted = 0
+             JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
+                AND " . OfferSaleSql::original() . "
              WHERE re.user_id = ? AND re.source IN ('conversion','import')
-               AND re.event_type IN ('purchase','one_time') AND re.amount >= 0"
+               AND re.event_type IN ('purchase','one_time') AND re.amount > 0"
         );
         $this->conn->bind($totalStmt, 'i', [$userId]);
         $totalBuyers = (int) (($this->conn->fetchOne($totalStmt)['total_buyers'] ?? 0));
@@ -541,9 +672,10 @@ final class MysqlRecommendationRepository
                     COUNT(DISTINCT re.customer_id) AS buyers,
                     AVG(CASE WHEN re.amount > 0 THEN re.amount END) AS avg_value
              FROM 202_revenue_events re
-             JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.deleted = 0
+             JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
+                AND " . OfferSaleSql::original() . "
              WHERE re.user_id = ? AND re.source IN ('conversion','import')
-               AND re.event_type IN ('purchase','one_time') AND re.amount >= 0
+               AND re.event_type IN ('purchase','one_time') AND re.amount > 0
                AND cl.campaign_id IN ({$placeholders})
              GROUP BY cl.campaign_id"
         );
@@ -645,14 +777,14 @@ final class MysqlRecommendationRepository
         // dominated, which is worse than admitting there is no signal.
         // Negative payouts are corrections/reversals (ingest ledgers them as
         // adjustments, not orders) — they must neither rank nor qualify a
-        // campaign here; zero-payout conversions (leads) still count.
+        // campaign here. Zero-payout goals are not paid purchases either.
         $stmt = $this->conn->prepareRead(
-            "SELECT cl.campaign_id, ac.aff_campaign_name AS name, ac.aff_campaign_url AS url
+            "SELECT cl.campaign_id, ac.aff_campaign_name AS name, ac.aff_campaign_url AS url, COUNT(*) AS paid_rows
              FROM 202_conversion_logs cl
              JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = cl.campaign_id AND ac.user_id = cl.user_id
                 AND ac.aff_campaign_deleted = 0
              WHERE cl.user_id = ? AND cl.deleted = 0 AND cl.conv_time >= ?
-               AND cl.click_payout >= 0 {$notIn}
+               AND " . OfferSaleSql::original() . " AND cl.click_payout > 0 {$notIn}
              GROUP BY cl.campaign_id, ac.aff_campaign_name, ac.aff_campaign_url
              ORDER BY COUNT(*) DESC, cl.campaign_id ASC
              LIMIT 1"
@@ -662,6 +794,7 @@ final class MysqlRecommendationRepository
 
         return $this->hydrate($row, $row !== null ? [
             'basis' => 'account_top_recent',
+            'paid_rows' => (int) $row['paid_rows'],
             'window_days' => (int) (self::FALLBACK_WINDOW / 86400),
         ] : null);
     }

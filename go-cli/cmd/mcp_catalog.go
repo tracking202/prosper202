@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"p202/internal/api"
+
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -100,6 +102,10 @@ func mcpIDFlagPattern(property string, s mcpToolSpec) (*regexp.Regexp, string) {
 	if len(s.Command) > 0 && s.Command[0] == "ad-campaign" {
 		return adObjectIDPattern, "a ChatGPT Ads id such as cmpn_101"
 	}
+	// destination strategy's --campaign-id filters ad groups by OpenAI's campaign id.
+	if property == "campaign_id" && len(s.Command) == 2 && s.Command[0] == "destination" && s.Command[1] == "strategy" {
+		return adObjectIDPattern, "a ChatGPT Ads id such as cmpn_101"
+	}
 	if (property == "ppc_network_id" || property == "publisher_id") && s.Kind == mcpRead {
 		return mcpNumericOrNone, "a numeric id, or none"
 	}
@@ -125,6 +131,11 @@ func idArg(name, description string, required bool) mcpArg {
 // adObjectArg is a ChatGPT Ads id, which goes into the request's path.
 func adObjectArg() mcpArg {
 	return mcpArg{Name: "id", Description: "Campaign id (cmpn_…, from ad_campaign_list).", Required: true, Pattern: adObjectIDPattern, Form: "a ChatGPT Ads id such as cmpn_101"}
+}
+
+// adGroupArg is a ChatGPT Ads ad group id, which goes into the request's path.
+func adGroupArg() mcpArg {
+	return mcpArg{Name: "id", Description: "Ad group id (adgrp_…, from ad_campaign_list with level ad-groups).", Required: true, Pattern: adObjectIDPattern, Form: "a ChatGPT Ads id such as adgrp_201"}
 }
 
 // adWriteNote: the change is made at OpenAI at once.
@@ -446,6 +457,7 @@ func mcpJobsLine() string {
 var mcpInstructions = "Prosper202 is a self-hosted tracker and analytics app for paid traffic and marketing campaigns. " +
 	"These tools read and change this user's own Prosper202 install through its API; the user's role there, and this connection's access, decide what is allowed. " +
 	mcpJobsLine() +
+	"- Before writing, confirm whoami URL and user_id against the intended installation and account. Keep its task_target for every write, even on reconnect. Resolve the site separately.\n" +
 	"- Find ids with the list tools (campaign_list, tracker_list, ppc_account_list, ...) before a get, update or delete.\n" +
 	"- Report tools take period (today, yesterday, last7, last30, thismonth, ...) or time_from and time_to, and filters such as aff_campaign_id or ppc_account_id.\n" +
 	// Every answer to a request taking offset carries truncated, as do the report commands' pages (winners and
@@ -581,6 +593,15 @@ func findMCPSpec(name string) (mcpToolSpec, bool) {
 }
 
 func (s mcpToolSpec) readOnly() bool { return s.Kind == mcpRead }
+
+// Corresponds to the reads bound by planningRead in the API client.
+func (s mcpToolSpec) acceptsTaskTarget() bool {
+	switch s.Name {
+	case "offer_pools_preview", "offer_pools_get", "change_list", "change_show", "tracker_get_url":
+		return true
+	}
+	return !s.readOnly()
+}
 
 // offered reports whether a server with these policies lists the tool.
 func (s mcpToolSpec) offered(readOnly, staged bool) bool {
@@ -736,6 +757,9 @@ func (s mcpToolSpec) tool(root *cobra.Command) (mcpTool, error) {
 		return mcpTool{}, err
 	}
 	schema := mcpSchema{Type: "object", Properties: map[string]mcpProperty{}}
+	if s.acceptsTaskTarget() {
+		schema.Properties["task_target"] = mcpProperty{Type: "string", Description: "From whoami."}
+	}
 	for _, p := range params {
 		if p.required {
 			schema.Required = append(schema.Required, p.property)
@@ -754,6 +778,16 @@ func (s mcpToolSpec) tool(root *cobra.Command) (mcpTool, error) {
 			continue
 		}
 		prop := mcpProperty{Type: p.kind, Description: mcpText(info.Usage)}
+		// A full example on each of the report tools costs thousands of
+		// characters. Keep their time units and account-day semantics.
+		switch {
+		case strings.HasPrefix(prop.Description, "Start: unix seconds, a date"):
+			prop.Description = "Unix seconds, account day start (YYYY-MM-DD) or ISO time with offset."
+		case strings.HasPrefix(prop.Description, "End, inclusive: unix seconds, a date"):
+			prop.Description = "Inclusive Unix seconds, account day end (YYYY-MM-DD) or ISO time with offset."
+		case strings.HasPrefix(prop.Description, "Which clicks count (default all):"):
+			prop.Description = "all (default), real (unfiltered), filtered, filtered_bot (bots), leads (converted)"
+		}
 		if p.pattern != nil {
 			prop.Pattern = p.pattern.String()
 		}
@@ -930,6 +964,16 @@ func mcpToolArgv(root *cobra.Command, s mcpToolSpec, input []byte) ([]string, er
 			}
 		}
 	}
+	var selected string
+	if raw, ok := args["task_target"]; ok && s.acceptsTaskTarget() {
+		if json.Unmarshal(raw, &selected) != nil || strings.TrimSpace(selected) == "" || strings.ContainsRune(selected, 0) {
+			return nil, &api.RequestError{Kind: "validation", Op: "task_target_invalid", Err: errors.New("task_target must be the approved whoami task_target")}
+		}
+		if taskTarget != "" && taskTarget != selected {
+			return nil, &api.RequestError{Kind: "validation", Op: "task_target_mismatch", Err: errors.New("task_target differs from the task bound to this MCP server. Restore the intended connection and compare whoami")}
+		}
+		delete(args, "task_target")
+	}
 	var unknown []string
 	for k := range args {
 		if _, ok := byName[k]; !ok {
@@ -942,6 +986,9 @@ func mcpToolArgv(root *cobra.Command, s mcpToolSpec, input []byte) ([]string, er
 	}
 
 	argv := append([]string{}, s.Command...)
+	if selected != "" {
+		argv = append(argv, "--task-target="+selected)
+	}
 	positionals := make([]string, len(s.Args))
 	for _, name := range names {
 		p := byName[name]

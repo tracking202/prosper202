@@ -565,6 +565,9 @@ var goalUpdateCmd = &cobra.Command{
 			return err
 		}
 		if def == nil {
+			if err := c.BindTaskReads(); err != nil {
+				return err
+			}
 			current, err := c.Get("goals/"+args[0], nil)
 			if err != nil {
 				return err

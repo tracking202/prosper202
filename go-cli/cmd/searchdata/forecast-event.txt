@@ -1,0 +1,310 @@
+[forecast-event create]
+add a forecast event
+mark a holiday or promotion for the forecast
+tell the forecast about an anomaly
+Create a new forecast-event
+forecast-event create
+add black friday event
+mark a server outage
+new forecast holiday
+expect double sales during our july 4 promo
+tell the predictions we were down on november 12
+add christmas as a yearly 80% sales boost
+flash sale jan 9 to 12, plan for it
+prime day hurts us, add a 30% drop
+put chinese new year on the forecast calendar
+were running a big promo on 2027-02-14 and the projection should know sales will jump, maybe 3x
+our payment processor died for a day and it wrecked the averages, log that day so predictions ignore it
+every month payday bumps orders for a couple days, add that as something that repeats monthly
+add black friday
+new forecast event
+tell the forecast that our sale starts july 4
+expect double traffic around valentine's day
+log a yearly holiday with a three day ramp-up
+traffic will halve during the site migration, note it
+put the super bowl on the prediction calendar
+register a promo week, march 3 to 9
+the projection ignores our cyber monday promotion, so enter it with an expected 150 percent boost
+we were down for six hours on tuesday and predictions should know that day was abnormal
+the client runs a payday offer every month, record it so future estimates take it into account
+add christmas to predictions
+plan for closing week
+sale coming, expect double
+website repairs on the 14th, plan for lost sales
+mother's day always triples our orders, remember that
+tell the predicted numbers about our tv ad
+add chinese new year, suppliers stop for ten days
+i'm holding a clearance from 3 to 6 may and the guess for next month should take that into account
+every year in august everybody goes on holiday and orders halve, make sure future estimates know it each year
+last tuesday the payment page was broken all day, note that down so the estimates don't think demand really fell
+plan for BFCM spike
+log singles day, +150
+add offer outage tomorrow
+tell the model q4 cpms jump next week
+prime day is july, expect double volume
+mark the advertiser's payout freeze, minus 60 percent
+super bowl sunday every year, ramp three days before
+offer goes dark for maintenance 12 to 14 january, put that in so projections don't assume normal
+valentine's is our biggest dating week, add it yearly with a five day lead and two day tail
+meta account was banned on the 9th, record it as a one-off so the trend isn't poisoned
+add black friday to my forecast
+tell the forecast we have a sale on january 15
+mark christmas as a yearly boost
+we expect triple the sales on cyber monday, note it for predictions
+the site will be down march 3, sales will halve
+add a holiday that slows sales down every year
+put our monthly payday promo in the forecast calendar
+record last week's outage so it doesn't skew predictions
+promotion from june 1 to june 10, include it in projections
+prime day, builds up 3 days before and fades over 2
+note a conference in may that shouldn't affect sales
+new event tagged us-holidays and retail
+log a product launch on february 20 as +60%
+add our every six weeks flash sale to the forecast events
+easter is coming, make the forecast expect less
+plan for a tv spot airing 2027-02-07, traffic will spike
+create a forecast event
+set up a forecast event
+make a new forecast event
+i need another forecast event
+
+[forecast-event delete]
+remove a holiday from predictions
+erase a promo from the calendar
+drop an outage from forecasting
+Delete a forecast-event
+forecast-event delete
+take out event 6
+remove a promo event
+scrap the flash sale
+not doing the spring promo, take it off projections
+drop events 3, 4 and 11
+that holiday doesnt affect us, get rid of it
+i added cyber monday twice, delete one
+stop the outage day from affecting predictions
+remove the prime day entry, dont ask
+the july sale got called off so projections shouldnt expect a bump anymore, take out number 18
+old promos from last year are cluttering the calendar, delete numbers 20 through 24 by id
+preview deleting the valentines thing, id 13, i want to be sure its the right record
+delete forecast event 6
+drop the cancelled sale
+remove that holiday
+spring promo is off, take it out of predictions
+erase forecast events 10, 11 and 14
+we entered cyber monday twice, get rid of one
+the outage entry was wrong, throw it away
+dry run removing the easter event
+stop the projection from expecting a cancelled boost
+the client called off the summer sale, so projections must no longer count on it at all
+i added a festival by mistake and it is skewing next month's estimate, wipe that entry
+clear the old one-off promos, ids 21 to 24, from the forecasting calendar without prompts
+the sale is cancelled
+forget the planned shutdown
+drop easter from predictions
+summer promotion won't happen, take it off the estimates
+i entered black friday twice, remove one
+drop special day number 8
+clear all those old holidays from the estimates
+the concert we expected to bring lots of orders was called off, so the prediction shouldn't include that day
+someone added a made up outage in june that never happened and it's dragging our expected sales down, remove it
+the warehouse move isn't happening after all, please erase that date so next month's guess goes back to normal
+drop prime day event
+kill forecast event 12
+unplan the outage
+sale got cancelled, take it out of projections
+remove duplicate black friday from the forecast calendar
+bin events 4,5,6 off the projection calendar
+dry run clearing the q1 promo event
+advertiser called off the flash sale, so stop baking that bump into our numbers, event 17
+we don't run dating any more, valentine's day shouldn't be moving the projections, get rid of it
+last year's outage entries are clutter on the forecast calendar, bulk delete with no prompt
+delete a forecast event
+remove a forecast event
+get rid of a forecast event
+delete forecast event 5
+erase a forecast event
+
+[forecast-event get]
+look up one holiday entry
+details of a single promo date
+inspect one calendar event
+Get a forecast-event by ID
+forecast-event get
+open forecast event 6
+event 14 impact
+details on event 9
+how big a boost is black friday, id 3
+what dates does event 21 cover
+does event 8 repeat every year
+pull up the one outage record, number 17
+what did i write in the promo 25 notes
+how many lead days are on event 12
+the projection has a weird spike and its from number 30, whats in that one
+before i change the summer sale, show me what i set, i think its number 19
+is the memorial day thing, id 27, set as a boost or a drop and by how much
+show forecast event 9
+one event's details
+look up event 15
+what impact did we assume for promo 12
+when does the labor day entry, id 4, end
+how many lead days does forecast event 18 have
+read the notes on calendar entry 7
+is event 20 set to repeat every year
+open the single promo record with id 13
+the estimate for november looks inflated, so let me read exactly what we entered in holiday 8
+i want to check the saved boost percentage and dates of one holiday, number 16
+pull up the outage record, id 5, to see if it was stored as a suppressing one
+special day 5's details
+our christmas entry, details
+open clearance entry 11
+how big a boost has special date 3
+which dates has the shutdown, entry 14
+let me read the notes on special day 20
+does entry 9 repeat every year or just once
+i saved something about valentine's day affecting orders, its number is 6, let me see exactly what it says
+the estimate jumps up in november because of entry 17, i believe, show me that date and its effect
+before correcting the outage noted as number 22, i want to see the day and percentage filled in
+forecast event 12
+open black friday event
+impact on event 9
+lift we assumed for prime day, id 31
+does event 14 repeat yearly
+read the notes on calendar event 22
+when does the outage entry end, event 8
+projection for november looks inflated, bring up that one holiday entry, 5, and show its percentage
+how many ramp days did we give event 27? just show me that record
+client questions the easter assumption, id 19, need its dates and impact as saved
+show one forecast event
+look up a forecast event by id
+forecast event details
+details of forecast event 12
+open forecast event 7
+
+[forecast-event list]
+which holidays affect predictions
+see upcoming promo dates
+show the forecasting calendar
+browse saved sales events
+List forecast events (holidays, promotions, anomalies that affect forecasting)
+forecast-event list
+list forecast events
+upcoming promos and holidays
+what's on forecast calendar
+which holidays are the predictions counting on
+did we already add black friday
+show all the yearly ones
+show me the events tagged us-holidays
+every sale and outage weve logged for forecasting
+what special days affect my projections
+planning q1 and i want to see all the promo days and holidays we told it about
+the projected numbers jump around a lot, show me all the dates that are pushing them up or down
+i need the id of the server crash day we recorded in october, let me see all of them
+holidays in the forecast
+upcoming promos we entered
+which special days affect our predictions
+is black friday already on the calendar
+show only events tagged retail
+all yearly recurring events, please
+what known disruptions does the projection take into account
+find the id of the prime day entry
+before entering next year's sales days i need to see which ones are already in there
+the prediction has odd spikes, so go through every promotion and outage we told it about
+hand me all monthly repeating events in one pull so i can review them with the client
+which special days exist
+holidays the estimate knows
+what's affecting our prediction
+did anyone already tell it about our spring clearance
+which saved dates make next month's guess dip
+show all the dates that come back every year
+everything marked as a holiday in the american group
+show all the sales, closures and holidays that the prediction takes into account so i can spot what's missing
+the expected sales have odd bumps, probably old promotions, so let me see each date somebody entered
+before i start adding this year's holidays i need to know which are there already, all of them please
+forecast calendar contents
+all promo events
+yearly holidays loaded
+which spikes and outages does the projection know about
+is cyber monday already in the forecast calendar
+show calendar events tagged retail
+recurring monthly events, just those
+planning q4 budgets, what holidays and sales are we already accounting for in projections
+forecast looks too smooth, show me every seasonal bump we've told it about
+handing planning to a new strategist, give them all the dated events that shift our volume
+show all forecast events
+show my forecast events
+what forecast events do i have
+which forecast events are there
+all my forecast events
+
+[forecast-event update]
+change a promo date
+adjust expected holiday lift
+edit black friday impact
+fix a calendar event
+Update a forecast-event
+forecast-event update
+adjust forecast event 6
+move promo date
+raise event impact
+black friday should be +250% not +150
+flash sale got extended to january 15, change it
+make event 9 repeat every year
+sales started dropping 3 days before, add lead time
+fix the outage date, it was the 14th
+prime day is a drop not a boost, fix
+last years mothers day did way better than we guessed, bump event 16 up to 60 percent
+the launch slipped a week so change event 22 to 2027-03-08, everything else is the same
+the bump lasts about four days after the sale ends, set that on event 28 and tag it retail
+move the sale date
+change event 11's impact
+extend the promo
+black friday should be a 250 percent boost
+the outage lasted until thursday, adjust its end date
+make event 17 repeat yearly
+rename forecast event 3 to Prime Day
+give the holiday two extra days of ramp-up
+tag the easter event as retail
+the client postponed their launch by a week, so shift the event we already entered for it
+we expected half the traffic during the migration but it is more like 20 percent less, correct it
+the notes on event 22 are outdated, blank them and set the effect to neutral
+sale moved a week
+lower the christmas boost
+extend shutdown to friday
+black friday should repeat yearly, not only this one
+we expected double, make it plus forty percent instead
+the clearance runs two days longer than i entered
+people start buying a week before easter, reflect that
+the website repairs were pushed back to 21 october, so change the date we already saved instead of adding another
+i wrote that the tv ad raises orders but it hurts them, correct that entry to lower the estimate
+rename the special day called promo to back to school and add a remark that maria is in charge
+event 12 to +200
+make black friday yearly
+prime day got pushed a week, fix the entry
+halve the impact we gave event 9
+outage ran longer, end it on the 16th instead
+clear the notes on forecast event 22
+last year's halloween lift was 40 not 90, correct what we saved before i rerun the numbers
+super bowl entry needs a longer runway, ramp starts a week out rather than two days
+event 15 is marked as a boost but CPMs kill us that week, flip it to suppress
+move the summer sale event to july 5
+black friday should be +250% instead of +200
+change the outage event from boost to suppress
+the promo got extended to june 14
+rename event 3 to spring clearance
+make the valentine's event repeat every year
+stop the newsletter promo from repeating each month
+valentine's builds up a week early, adjust it
+let the effect of cyber monday fade over 5 days
+fix the date on the product launch event
+clear the end date, that event is a single day
+edit the notes on the christmas entry
+add the retail tag to an existing event
+our expected dip for new year's was too big, make it -20
+that conference had no effect after all, set it to neutral
+switch event 7 to a custom repeat pattern
+edit a forecast event
+update a forecast event
+change a forecast event
+modify a forecast event
+edit forecast event settings
+rename a forecast event

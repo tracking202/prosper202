@@ -7,6 +7,7 @@ namespace Prosper202\PaymentNotification;
 use Prosper202\Click\ClickRef;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 
 /**
  * Notifications refused because they state another currency than the
@@ -36,14 +37,15 @@ final class HeldNotifications
 
     /**
      * Keeps the notification for the account; false when the account holds
-     * KEEP_PER_ACCOUNT already. A row that is held already stays as it is.
+     * KEEP_PER_ACCOUNT already. A refunded Shopify update also marks an order already held.
      */
     public function hold(
         int $userId,
         ProviderAdapter $provider,
         Notification $n,
         InboundRequest $request,
-        int $now
+        int $now,
+        bool $uniquelyVerified = false,
     ): bool {
         if ($n->clickId === null || $n->currency === null) {
             throw new \LogicException('a notification is held for its currency once its click is known');
@@ -51,6 +53,7 @@ final class HeldNotifications
         $conn = new Connection($this->db);
         $source = $provider->source()->value;
         $currency = strtoupper($n->currency);
+        $refundedOrder = $provider instanceof ShopifyAdapter && ShopifyAdapter::isRefundedOrder($n);
         $key = $provider instanceof FingerprintsNotifications ? $provider->fingerprint($request) : null;
         $bodyKey = Processor::bodyFingerprint($request->fields);
         // A refund with no id of its own is told from another refund of the sale by the key its
@@ -64,6 +67,11 @@ final class HeldNotifications
         $held = $conn->prepareWrite('SELECT held_id FROM ' . self::TABLE . ' WHERE user_id = ? AND dedupe = ? LIMIT 1');
         $conn->bind($held, 'is', [$userId, $dedupe]);
         if ($conn->fetchOne($held) !== null) {
+            if ($refundedOrder) {
+                $update = $conn->prepareWrite('UPDATE ' . self::TABLE . ' SET event = ? WHERE user_id = ? AND dedupe = ?');
+                $conn->bind($update, 'sis', [$n->event, $userId, $dedupe]);
+                $conn->executeUpdate($update);
+            }
             return true;
         }
         $count = $conn->prepareWrite('SELECT COUNT(*) AS n FROM ' . self::TABLE . ' WHERE user_id = ?');
@@ -74,14 +82,14 @@ final class HeldNotifications
         $stmt = $conn->prepareWrite(
             'INSERT INTO ' . self::TABLE . ' (user_id, source, kind, event, transaction_id, original_transaction_id,'
             . ' amount, currency, click_id, purlink_subid, occurred_at, received_at, notification_key, body_key,'
-            . ' dedupe)'
-            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            . ' ON DUPLICATE KEY UPDATE held_id = held_id'
+            . ' dedupe, uniquely_verified)'
+            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            . ' ON DUPLICATE KEY UPDATE event = IF(?, VALUES(event), event)'
         );
-        $conn->bind($stmt, 'isssssssisiisss', [
+        $conn->bind($stmt, 'isssssssisiisssii', [
             $userId, $source, $n->kind->value, mb_substr($n->event, 0, 64, 'UTF-8'), $n->transactionId,
             $n->originalTransactionId, $n->amount, $currency, $n->clickId, $n->purLinkSubid, $n->occurredAt, $now,
-            $key, $bodyKey, $dedupe,
+            $key, $bodyKey, $dedupe, (int) $uniquelyVerified, (int) $refundedOrder,
         ]);
         $conn->executeInsert($stmt);
 
@@ -122,7 +130,7 @@ final class HeldNotifications
         $conn = new Connection($this->db);
         $stmt = $conn->prepareRead(
             'SELECT held_id, kind, event, transaction_id, original_transaction_id, amount, currency, click_id,'
-            . ' purlink_subid, occurred_at, notification_key, body_key FROM ' . self::TABLE
+            . ' purlink_subid, occurred_at, notification_key, body_key, uniquely_verified FROM ' . self::TABLE
             . ' WHERE user_id = ? AND source = ? AND currency = ? AND held_id > ?'
             . ' AND (claimed_at IS NULL OR claimed_at < ?) ORDER BY held_id LIMIT ?'
         );
@@ -137,18 +145,46 @@ final class HeldNotifications
 
     /**
      * Whether the sale a refund takes back is itself still held for the
-     * account, in any currency: the refund waits for it.
+     * account, in the refund's currency: the refund waits for it. A copy of
+     * the sale held in another currency is not the one it nets with.
      */
-    public function holdsSale(int $userId, string $source, string $transactionId): bool
+    public function holdsSale(int $userId, string $source, string $transactionId, string $currency): bool
     {
         $conn = new Connection($this->db);
         $stmt = $conn->prepareWrite(
             'SELECT held_id FROM ' . self::TABLE . ' WHERE user_id = ? AND source = ? AND transaction_id = ?'
-            . " AND kind IN ('sale', 'rebill') LIMIT 1"
+            . " AND currency = ? AND kind IN ('sale', 'rebill') LIMIT 1"
         );
-        $conn->bind($stmt, 'iss', [$userId, $source, $transactionId]);
+        $conn->bind($stmt, 'isss', [$userId, $source, $transactionId, strtoupper($currency)]);
 
         return $conn->fetchOne($stmt) !== null;
+    }
+
+    /**
+     * The held sales under a transaction id in the accounts named, oldest
+     * first: a refund that arrives before they are recorded is held with one.
+     *
+     * @param list<int> $accounts
+     * @return list<array{click_id: int, currency: string}>
+     */
+    public function salesUnder(array $accounts, string $source, string $transactionId): array
+    {
+        if ($accounts === []) {
+            return [];
+        }
+        $conn = new Connection($this->db);
+        // From the primary: a sale held a moment ago is the one this refund takes back.
+        $stmt = $conn->prepareWrite(
+            'SELECT click_id, currency FROM ' . self::TABLE . ' WHERE source = ? AND transaction_id = ?'
+            . " AND kind IN ('sale', 'rebill') AND user_id IN (" . implode(', ', array_fill(0, count($accounts), '?')) . ')'
+            . ' ORDER BY held_id'
+        );
+        $conn->bind($stmt, 'ss' . str_repeat('i', count($accounts)), [$source, $transactionId, ...$accounts]);
+
+        return array_map(
+            static fn (array $row): array => ['click_id' => (int) $row['click_id'], 'currency' => (string) $row['currency']],
+            $conn->fetchAll($stmt)
+        );
     }
 
     /** Drops what has been held longer than KEEP_SECONDS; answers how many rows went. */

@@ -520,12 +520,12 @@ func TestAConversionsAPIDestinationIsCreatedWithItsTokenFromAFile(t *testing.T) 
 	created := map[string][]string{
 		"meta_capi":     {"--pixel-id", "123456789012", "--action-source", "system_generated", "--send-user-data", "--ip-address", "truncated"},
 		"tiktok_events": {"--event-source-id", "C4ABCDEF123", "--event-source", "web", "--test-event-code", "TEST123", "--ip-address", "none"},
-		"linkedin_capi": {"--conversion-rule-id", "1234567", "--ip-address", "full"},
+		"linkedin_capi": {"--conversion-rule-id", "1234567", "--ip-address", "full", "--refund-rate", "0.04"},
 	}
 	wants := map[string][]string{
 		"meta_capi":     {`"pixel_id":"123456789012"`, `"action_source":"system_generated"`, `"send_user_data":true`, `"ip_address":"truncated"`},
 		"tiktok_events": {`"event_source_id":"C4ABCDEF123"`, `"event_source":"web"`, `"test_event_code":"TEST123"`, `"ip_address":"none"`},
-		"linkedin_capi": {`"conversion_rule_id":"1234567"`},
+		"linkedin_capi": {`"conversion_rule_id":"1234567"`, `"refund_rate":0.04`},
 	}
 	for typ, extra := range created {
 		bodies = nil
@@ -548,14 +548,18 @@ func TestAConversionsAPIDestinationIsCreatedWithItsTokenFromAFile(t *testing.T) 
 	}
 
 	refused := map[string][]string{
-		"no token":                {"--type", "meta_capi", "--pixel-id", "123456789012"},
-		"no pixel":                {"--type", "meta_capi", "--access-token-file", tokenFile},
-		"no conversion rule":      {"--type", "linkedin_capi", "--access-token-file", tokenFile},
-		"tiktok's id on meta":     {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--event-source-id", "C4"},
-		"meta's source on tiktok": {"--type", "tiktok_events", "--event-source-id", "C4", "--access-token-file", tokenFile, "--action-source", "website"},
-		"a consent flag":          {"--type", "linkedin_capi", "--conversion-rule-id", "1", "--access-token-file", tokenFile, "--ad-user-data", "granted"},
-		"an IP setting not known": {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--ip-address", "half"},
-		"another type's secret":   {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--api-secret-file", tokenFile},
+		"no token":                   {"--type", "meta_capi", "--pixel-id", "123456789012"},
+		"no pixel":                   {"--type", "meta_capi", "--access-token-file", tokenFile},
+		"no conversion rule":         {"--type", "linkedin_capi", "--access-token-file", tokenFile},
+		"tiktok's id on meta":        {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--event-source-id", "C4"},
+		"meta's source on tiktok":    {"--type", "tiktok_events", "--event-source-id", "C4", "--access-token-file", tokenFile, "--action-source", "website"},
+		"a consent flag":             {"--type", "linkedin_capi", "--conversion-rule-id", "1", "--access-token-file", tokenFile, "--ad-user-data", "granted"},
+		"an IP setting not known":    {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--ip-address", "half"},
+		"another type's secret":      {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--api-secret-file", tokenFile},
+		"a refund rate over 0.9":     {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--refund-rate", "0.95"},
+		"a refund rate in words":     {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--refund-rate", "4%"},
+		"a refund rate not a number": {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--refund-rate", "NaN"},
+		"a refund rate for ga4":      {"--type", "ga4", "--measurement-id", "G-ABC", "--api-secret-file", tokenFile, "--refund-rate", "0.04"},
 	}
 	for name, extra := range refused {
 		bodies = nil
@@ -677,5 +681,210 @@ func TestPayloadCheckAndHashMatchAskTheInstall(t *testing.T) {
 				t.Errorf("%s reached the install: %s", name, s)
 			}
 		}
+	}
+}
+
+func TestDestinationStrategyMarginValidation(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	calls := 0
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch r.URL.Path {
+		case "/api/v3/destinations/3":
+			_, _ = io.WriteString(w, `{"data":{"type":"openai_ads","settings":{}}}`)
+		case "/api/v3/destinations/3/strategy":
+			body, err := io.ReadAll(r.Body)
+			if err != nil || r.URL.Query().Get("dry_run") != "1" || !strings.Contains(string(body), `"margin_pct":0.01`) {
+				t.Errorf("bad preview: %s %s %v", r.URL, body, err)
+			}
+			_, _ = io.WriteString(w, `{"data":{"dry_run":true}}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	writeTestConfig(t, tmp, srv.URL, "fixture-key")
+	run := func(margin string) error {
+		_, _, err := executeCommand("destination", "set-strategy", "3", "--on", "--margin-pct", margin, "--dry-run", "--json")
+		return err
+	}
+	for _, bad := range []string{"0.001", "0.015", "99.999", "NaN", "100.01"} {
+		if err := run(bad); err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(err.Error(), "0.01") || hintFor(err) == "" {
+			t.Fatalf("margin %s: expected an actionable validation error, got %v", bad, err)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("invalid margin reached the server %d times", calls)
+	}
+	if err := run("0.01"); err != nil || calls != 2 {
+		t.Fatalf("expected one read and one preview, got %d calls: %v", calls, err)
+	}
+}
+
+func TestStrategySendsOriginalSettingsForApply(t *testing.T) {
+	for _, original := range []string{`null`, `{"enabled":true,"min_value":"42.00000","others":"withhold","since":1777000000}`} {
+		t.Run(original, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var body string
+			srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v3/destinations/3":
+					settings := "{}"
+					if original != "null" {
+						settings = `{"optimize":` + original + `}`
+					}
+					_, _ = io.WriteString(w, `{"data":{"type":"openai_ads","settings":`+settings+`}}`)
+				case "/api/v3/destinations/3/strategy":
+					b, _ := io.ReadAll(r.Body)
+					body = string(b)
+					_, _ = io.WriteString(w, `{"data":{"staged":true}}`)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "fixture-key")
+			_, _, err := executeCommand("destination", "set-strategy", "3", "--hold-days", "5", "--staged", "--json")
+			if err != nil || !strings.Contains(body, `"expected_optimize":`+original) || !strings.Contains(body, `"hold_days":5`) {
+				t.Fatalf("missing original or proposed strategy in %s, err %v", body, err)
+			}
+			body = ""
+			_, _, err = executeCommand("destination", "set-strategy", "3", "--remove", "--staged", "--json")
+			if err != nil || !strings.Contains(body, `"expected_optimize":`+original) || !strings.Contains(body, `"optimize":null`) {
+				t.Fatalf("removal must match the original settings in %s, err %v", body, err)
+			}
+		})
+	}
+}
+
+// A leading zero is decimal: pflag's Int would store --max-refund-pct 050 as 40.
+func TestDestinationStrategyPercentsAreDecimal(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	var bodies []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/destinations/3":
+			_, _ = io.WriteString(w, `{"data":{"type":"openai_ads","settings":{}}}`)
+		case "/api/v3/destinations/3/strategy":
+			body, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(body))
+			_, _ = io.WriteString(w, `{"data":{"dry_run":true}}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	writeTestConfig(t, tmp, srv.URL, "fixture-key")
+	for in, want := range map[string]string{"050": `"max_refund_pct":50`, "50": `"max_refund_pct":50`, "010": `"max_refund_pct":10`} {
+		bodies = nil
+		if _, _, err := executeCommand("destination", "set-strategy", "3", "--max-refund-pct", in, "--dry-run", "--json"); err != nil {
+			t.Fatalf("--max-refund-pct %s: %v", in, err)
+		}
+		if len(bodies) != 1 || !strings.Contains(bodies[0], want) {
+			t.Fatalf("--max-refund-pct %s sent %v, want %s", in, bodies, want)
+		}
+		resetCommandState()
+	}
+	bodies = nil
+	if _, _, err := executeCommand("destination", "set-strategy", "3", "--hold-days", "0x3", "--dry-run", "--json"); err == nil || len(bodies) != 0 {
+		t.Fatalf("--hold-days 0x3 must be refused before any write, got %v %v", err, bodies)
+	}
+}
+
+// A padded day count is decimal: pflag's Int would ask for --days 030 as 24.
+func TestDestinationStrategyDaysAreDecimal(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	var days []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/destinations/3/strategy":
+			days = append(days, r.URL.Query().Get("days"))
+			_, _ = io.WriteString(w, `{"data":{}}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	writeTestConfig(t, tmp, srv.URL, "fixture-key")
+	for in, want := range map[string]string{"030": "30", "30": "30", "010": "10", "090": "90"} {
+		days = nil
+		if _, _, err := executeCommand("destination", "strategy", "3", "--days", in, "--json"); err != nil {
+			t.Fatalf("--days %s: %v", in, err)
+		}
+		if len(days) != 1 || days[0] != want {
+			t.Fatalf("--days %s asked for %v, want %s", in, days, want)
+		}
+		resetCommandState()
+	}
+	days = nil
+	if _, _, err := executeCommand("destination", "strategy", "3", "--days", "0x1e", "--json"); err == nil || len(days) != 0 {
+		t.Fatalf("--days 0x1e must be refused before any read, got %v %v", err, days)
+	}
+}
+
+func TestMCPDestinationStrategyFiltersByChatGptAdsCampaign(t *testing.T) {
+	tools, err := buildMCPDeferredTools(rootCmd, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools {
+		if tool.Name == "destination_strategy" {
+			if got := tool.InputSchema.Properties["campaign_id"].Pattern; got != adObjectIDPattern.String() {
+				t.Fatalf("destination_strategy campaign_id pattern %q, want %q", got, adObjectIDPattern.String())
+			}
+			if got := tool.InputSchema.Properties["id"].Pattern; got != mcpNumericID.String() {
+				t.Fatalf("destination_strategy id pattern %q, want numeric", got)
+			}
+			return
+		}
+	}
+	t.Fatal("no destination_strategy tool")
+}
+
+// A refund rate is set on the stored settings, and learned takes it off so the account's own is used.
+func TestARefundRateIsSetAndClearedOnUpdate(t *testing.T) {
+	var sent []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent = append(sent, r.Method+" "+r.URL.Path+" "+string(body))
+		w.Write([]byte(`{"data":{"destination_id":5,"type":"meta_capi","settings":{"pixel_id":"123456789012","refund_rate":0.04}}}`))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	resetAllFlags(destinationUpdateCmd)
+	t.Cleanup(func() { resetAllFlags(destinationUpdateCmd) })
+
+	for flag, want := range map[string]string{"0.1": `"refund_rate":0.1`, "learned": ""} {
+		sent = nil
+		resetAllFlags(destinationUpdateCmd)
+		if _, _, err := executeCommand("destination", "update", "5", "--refund-rate", flag, "--json"); err != nil {
+			t.Fatalf("--refund-rate %s: %v", flag, err)
+		}
+		last := sent[len(sent)-1]
+		if !strings.HasPrefix(last, "PATCH /api/v3/destinations/5") || !strings.Contains(last, `"pixel_id":"123456789012"`) {
+			t.Errorf("--refund-rate %s sent %v", flag, sent)
+		}
+		if want != "" && !strings.Contains(last, want) {
+			t.Errorf("--refund-rate %s: the body lacks %s: %s", flag, want, last)
+		}
+		if want == "" && strings.Contains(last, "refund_rate") {
+			t.Errorf("--refund-rate learned left the stored rate: %s", last)
+		}
+	}
+
+	resetAllFlags(destinationUpdateCmd)
+	_, _, err := executeCommand("destination", "update", "5", "--refund-rate", "-0.1")
+	if err == nil || exitCodeForError(err) != 1 || hintFor(err) == "" {
+		t.Errorf("a negative rate: err %v, hint %q", err, hintFor(err))
 	}
 }

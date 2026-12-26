@@ -13,6 +13,7 @@ use Prosper202\Destinations\LinkedInCapiDestination;
 use Prosper202\Destinations\MetaCapiDestination;
 use Prosper202\Destinations\OpenAiAdsDestination;
 use Prosper202\Destinations\OpenAiStrategy\StrategySettings;
+use Prosper202\Destinations\RefundRate;
 use Prosper202\Destinations\TikTokEventsDestination;
 use Prosper202\Destinations\VisitorIp;
 
@@ -512,7 +513,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
         'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'settings.campaign_conversion_actions', 'credentials.developer_token',
         'credentials.oauth_client_id', 'credentials.oauth_client_secret', 'settings.campaign_ids', 'settings.consent.ad_user_data', 'settings.consent.ad_personalization',
         'settings.pixel_id', 'settings.event_type', 'settings.custom_event_name', 'settings.event_types', 'settings.scope', 'settings.ppc_account_id', 'credentials.conversions_api_key',
-        'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'credentials.access_token'];
+        'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'settings.' . RefundRate::SETTING, 'credentials.access_token'];
     $oaiTypes = array_keys(OpenAiAdsDestination::EVENT_TYPES);
     $keep = 'Leave blank to keep the stored one.';
     ob_start(); ?>
@@ -674,7 +675,18 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     <?php echo p202_setup_feedback($errors, 'settings.ip_address'); ?>
                     <div class="form-text">Sent only with hashed user data on. Network only cuts it before it leaves this server; a network names no visitor, so it never counts as the identifier a platform requires.</div>
                 </div>
-                <?php } ?>
+                    <?php
+                    $rate = $settings[RefundRate::SETTING] ?? null;
+                    echo $field(
+                        'refund_rate_percent',
+                        'settings.' . RefundRate::SETTING,
+                        'Expected refunds (%)',
+                        $text('refund_rate_percent', is_int($rate) || is_float($rate) ? DestinationForm::refundPercent($rate) : ''),
+                        'This platform takes no refund back, so each sale goes at its value less this share, and a sale refunded in full before it goes is not sent. Blank learns it from your own refunds, and uses none until they predict better than none.',
+                        'text',
+                        'Learned from your refunds'
+                    );
+                } ?>
                 <?php if (!$isOai && !$isCapi) { ?>
                 <div class="row g-3 mb-2">
                     <?php foreach (['ad_user_data' => 'Ad User Data', 'ad_personalization' => 'Ad Personalization'] as $key => $label) { ?>
@@ -749,10 +761,10 @@ function p202_destination_strategy_fields(int $id, array $settings, ?array $post
                         <input class="form-check-input" type="checkbox" id="e<?php echo $id; ?>_opt_enabled" name="opt_enabled" value="1"<?php echo $on('enabled'); ?>>
                         <label class="form-check-label" for="e<?php echo $id; ?>_opt_enabled">Send OpenAI only the sales worth paying for again</label>
                     </div>
-                    <div class="form-text mb-2">Off by default. A sale waits, then goes as the event type above only if it was not refunded and meets the rules below; the rest go as the custom event <?php echo StrategySettings::OTHER_EVENT; ?>, which OpenAI reports but does not bid on. Preview it before you switch it on.</div>
+                    <div class="form-text mb-2">Off by default. A sale waits, then goes as the event type above only if it meets the refund limit and the other rules below; the rest go as the custom event <?php echo StrategySettings::OTHER_EVENT; ?>, which OpenAI reports but does not bid on. Preview it before you switch it on.</div>
                     <div class="row g-3 mb-2">
                         <?php echo $input('hold_days', 'Wait (days)', 'From 0 to 6: OpenAI refuses events more than 7 days old.', (string) StrategySettings::DEFAULT_HOLD_DAYS);
-                        echo $input('max_refund_pct', 'Refunded past (%)', 'A sale refunded more than this during the wait does not count.', (string) StrategySettings::DEFAULT_MAX_REFUND_PCT); ?>
+                        echo $input('max_refund_pct', 'Refund limit (%)', 'A sale refunded by this percentage or more during the wait does not count.', (string) StrategySettings::DEFAULT_MAX_REFUND_PCT); ?>
                     </div>
                     <div class="form-check mb-2">
                         <input class="form-check-input" type="checkbox" id="e<?php echo $id; ?>_opt_new_customers_only" name="opt_new_customers_only" value="1"<?php echo $on('new_customers_only'); ?>>
@@ -762,8 +774,8 @@ function p202_destination_strategy_fields(int $id, array $settings, ?array $post
                         <summary>Advanced <span class="p202-disclosure__hint">minimums, value sent, sales that do not count</span></summary>
                         <div class="p202-disclosure__body">
                             <div class="row g-3 mb-2">
-                                <?php echo $input('min_value', 'Minimum order value', 'Optional, in the sale\'s currency.');
-                                echo $input('min_profit', 'Minimum profit', 'Optional: revenue less refunds, times the margin.');
+                                <?php echo $input('min_value', 'Minimum order value', 'Both minimums use the account currency. When either is set, sales in other currencies do not qualify.');
+                                echo $input('min_profit', 'Minimum profit', 'Optional. Profit is revenue less refunds, multiplied by the margin.');
                                 echo $select('value', 'Value sent', ['revenue' => 'Revenue', 'profit' => 'Profit']);
                                 echo $input('margin_pct', 'Margin (%)', 'For profit; blank uses the campaign\'s, then the account\'s.');
                                 echo $select('others', 'Sales that do not count', ['custom' => 'Send as ' . StrategySettings::OTHER_EVENT, 'withhold' => 'Do not send']); ?>
@@ -782,6 +794,9 @@ function p202_destination_strategy_fields(int $id, array $settings, ?array $post
  */
 function p202_destination_strategy_flash(array $read): string
 {
+    if (isset($read['strategy_unavailable'])) {
+        return p202_flash('info', (string) $read['strategy_unavailable']);
+    }
     $p = (array) ($read['preview'] ?? []);
     if (!isset($p['checked'], $p['goal'], $p['excluded'])) {
         return '';
@@ -789,7 +804,8 @@ function p202_destination_strategy_flash(array $read): string
     $days = (int) ($p['days'] ?? 30);
     $as = ($read['on'] ?? false) === true ? 'With the strategy as it is' : 'If the strategy were switched on with these settings';
     if ((int) $p['checked'] === 0) {
-        return p202_flash('info', $as . ': no sales this destination takes in the last ' . $days . ' days, so there is nothing to preview yet.');
+        return p202_flash('info', $as . ': no sales this destination takes in the last ' . $days . ' days, so there is nothing to preview yet.')
+            . p202_destination_strategy_targets($read);
     }
     $amount = static function (array $sums): string {
         $parts = [];
@@ -816,6 +832,17 @@ function p202_destination_strategy_flash(array $read): string
     foreach ((array) ($p['notes'] ?? []) as $note) {
         $out .= p202_flash('warn', (string) $note);
     }
+    return $out . p202_destination_strategy_targets($read);
+}
+
+/**
+ * The target uses a longer window than the preview and can stand on its own.
+ *
+ * @param array<string, mixed> $read
+ */
+function p202_destination_strategy_targets(array $read): string
+{
+    $out = '';
     foreach ((array) ($read['target'] ?? []) as $t) {
         if (!is_array($t)) {
             continue;
@@ -835,7 +862,7 @@ function p202_destination_strategy_flash(array $read): string
 
 /**
  * A destination's delivery log, a page at a time, with a send-again button on
- * each failed or withheld row.
+ * each failed or withheld row that can be retried.
  *
  * @param array<string, mixed> $d
  * @param list<array<string, mixed>> $rows one more than $perPage when a next page exists
@@ -873,12 +900,14 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                     <thead><tr><th>When</th><th>Conversion</th><th>Status</th><th class="num">Tries</th><th>Last answer</th><th></th></tr></thead>
                     <tbody>
                         <?php foreach ($rows as $row) {
+                            $unconfirmedRefund = $row['kind'] === DestinationQueue::KIND_CORRECTION
+                                && str_starts_with((string) ($row['last_error'] ?? ''), Ga4Destination::REFUND_UNCONFIRMED);
                             $conversion = match (true) {
                                 $row['conv_id'] === null => 'test',
                                 $row['click_id'] !== null => '<a href="' . p202_setup_e($base) . 'tracking202/logs/?click_id=' . (int) $row['click_id']
                                     . '" title="This click\'s conversions in Conversion Logs">' . (int) $row['conv_id'] . '</a>',
                                 default => (string) (int) $row['conv_id'],
-                            }; ?>
+                            } . ($row['kind'] === DestinationQueue::KIND_CORRECTION ? ' <span class="text-body-secondary">correction</span>' : ''); ?>
                         <tr>
                             <td><?php echo p202_setup_e($when((int) $row['created_at'])); ?></td>
                             <td><?php echo $conversion; ?></td>
@@ -886,7 +915,10 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                             <td class="num"><?php echo (int) $row['attempts']; ?></td>
                             <td><?php echo p202_setup_e(trim(($row['last_status_code'] !== null ? $row['last_status_code'] . ' ' : '') . (string) ($row['last_error'] ?? ''))); ?></td>
                             <td>
-                                <?php if ($row['kind'] === DestinationQueue::KIND_CONVERSION && in_array($row['status'], DestinationQueue::RESENDABLE, true)) { ?>
+                                <?php if ($unconfirmedRefund) { ?>
+                                <span class="text-body-secondary">Check the original GA4 stream before making a manual correction.</span>
+                                <code>php bin/reconcile-ga4-refund.php <?php echo (int) $row['user_id']; ?> <?php echo (int) $row['delivery_id']; ?> show</code>
+                                <?php } elseif (in_array($row['kind'], DestinationQueue::SENT_KINDS, true) && in_array($row['status'], DestinationQueue::RESENDABLE, true)) { ?>
                                 <form method="post" action="<?php echo $link($status, $page); ?>">
                                     <?php echo p202_setup_token_field($token); ?>
                                     <input type="hidden" name="action" value="resend"><input type="hidden" name="destination_id" value="<?php echo $id; ?>"><input type="hidden" name="delivery_id" value="<?php echo (int) $row['delivery_id']; ?>">

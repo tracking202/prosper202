@@ -13,6 +13,9 @@ final class ReversalException extends \RuntimeException
 {
     public const NO_TARGET = 'no_target';
     public const CONFLICT = 'conflict';
+    public const TARGET_CHANGED = 'target_changed';
+    /** The refund and its sale are in two currencies with no rate kept between them: it can be recorded once there is. */
+    public const NO_RATE = 'no_rate';
 
     public function __construct(string $message, public readonly string $kind)
     {

@@ -6,12 +6,14 @@ namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationQueue;
+use Throwable;
 
 /**
  * The database half of the conversion ledger: the only code that writes a
  * click's `click_lead` and `click_payout` once the click exists.
  *
- * Every method here must run inside the transaction that holds the click's
+ * Every write here must run inside the transaction that holds the click's
  * lock (lockClick(), or clickTransaction()), taken before the transaction's
  * first plain read. The callers are MysqlConversionRepository::record()
  * and ::softDelete() and the bulk clear below; ClickValueWritersTest fails
@@ -20,6 +22,8 @@ use Prosper202\Database\Connection;
  */
 final class MysqlConversionLedger
 {
+    private const MANAGED_ROW = "(superseded_reason IS NULL OR superseded_reason <> 'pre_ledger')";
+
     public function __construct(private Connection $conn)
     {
     }
@@ -149,20 +153,31 @@ final class MysqlConversionLedger
      * paid_in is the currency the campaign's network pays in when that is
      * not the account's (CampaignCurrency::paidIn(), also for a campaign
      * paid only by its postbacks' amounts): RowCurrency::UNKNOWN for every
-     * other campaign.
+     * other campaign. $accountCurrency is what the account counted in when
+     * the conversion happened; now when it is null.
      *
-     * @return array{mode: PayoutMode, default_payout: string, paid_in: string}
+     * currency is the one the campaign's network reports in as far as the
+     * campaign says so: paid_in, or the account's when the campaign names it.
+     * UNKNOWN when it does not: a row saved before the field returned, or one
+     * deleted before a change of the account's currency, names another than
+     * it was paid in. foreign_payout is the payout as typed, in paid_in now,
+     * which default_payout is the converted amount of; null for a campaign
+     * with none.
+     *
+     * @return array{mode: PayoutMode, default_payout: string, paid_in: string, currency: string,
+     *     foreign_payout: array{units: int, currency: string}|null}
      */
-    public function campaignTerms(int $campaignId, int $userId): array
+    public function campaignTerms(int $campaignId, int $userId, ?string $accountCurrency = null): array
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT payout_mode, aff_campaign_payout, aff_campaign_currency, aff_campaign_foreign_payout'
+            'SELECT payout_mode, aff_campaign_payout, aff_campaign_currency, aff_campaign_foreign_payout, aff_campaign_deleted'
             . ' FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ? LIMIT 1'
         );
         $this->conn->bind($stmt, 'ii', [$campaignId, $userId]);
         $row = $this->conn->fetchOne($stmt);
         if ($row === null) {
-            return ['mode' => PayoutMode::REPLACE, 'default_payout' => '0', 'paid_in' => RowCurrency::UNKNOWN];
+            return ['mode' => PayoutMode::REPLACE, 'default_payout' => '0', 'paid_in' => RowCurrency::UNKNOWN,
+                'currency' => RowCurrency::UNKNOWN, 'foreign_payout' => null];
         }
 
         try {
@@ -171,11 +186,24 @@ final class MysqlConversionLedger
             throw new LedgerIntegrityException('campaign ' . $campaignId . ': ' . $e->getMessage(), 0, $e);
         }
 
-        // Against the account's currency now; a conversion dated earlier
-        // compares it with the currency of its own time (statedMoney()).
-        $paidIn = \Prosper202\Setup\CampaignCurrency::paidIn($row, RowCurrency::ofAccount($this->conn, $userId)) ?? RowCurrency::UNKNOWN;
+        $now = RowCurrency::ofAccount($this->conn, $userId);
+        $paidIn = \Prosper202\Setup\CampaignCurrency::paidIn($row, $accountCurrency ?? $now);
+        if ($paidIn === null && $accountCurrency !== null && $accountCurrency !== $now && (int) ($row['aff_campaign_deleted'] ?? 0) === 0
+            && strtoupper(trim((string) $row['aff_campaign_currency'])) === $now) {
+            // A campaign paid in what the account counts in now, but did not
+            // then: the change dropped its foreign payout (CurrencyChange::plan(),
+            // which names every live campaign's currency).
+            $paidIn = $now;
+        }
+        $paidIn ??= RowCurrency::UNKNOWN;
+        $named = RowCurrency::read($row['aff_campaign_currency'] ?? null);
+        $own = (int) ($row['aff_campaign_deleted'] ?? 0) === 0 && $named === ($accountCurrency ?? $now) ? $named : RowCurrency::UNKNOWN;
+        $foreign = \Prosper202\Setup\CampaignCurrency::paidIn($row, $now) !== null
+            ? Amount::toUnits((string) ($row['aff_campaign_foreign_payout'] ?? '0')) : 0;
 
-        return ['mode' => $mode, 'default_payout' => (string) ($row['aff_campaign_payout'] ?? '0'), 'paid_in' => $paidIn];
+        return ['mode' => $mode, 'default_payout' => (string) ($row['aff_campaign_payout'] ?? '0'), 'paid_in' => $paidIn,
+            'currency' => $paidIn !== RowCurrency::UNKNOWN ? $paidIn : $own,
+            'foreign_payout' => $foreign > 0 ? ['units' => $foreign, 'currency' => $named] : null];
     }
 
     /**
@@ -214,9 +242,7 @@ final class MysqlConversionLedger
         }
 
         $stmt = $this->conn->prepareWrite(
-            "SELECT 1 FROM 202_conversion_logs
-             WHERE click_id = ? AND (superseded_reason IS NULL OR superseded_reason <> 'pre_ledger')
-             LIMIT 1"
+            'SELECT 1 FROM 202_conversion_logs WHERE click_id = ? AND ' . self::MANAGED_ROW . ' LIMIT 1'
         );
         $this->conn->bind($stmt, 'i', [$clickId]);
         if ($this->conn->fetchOne($stmt) !== null) {
@@ -277,6 +303,27 @@ final class MysqlConversionLedger
         $this->conn->executeUpdate($link);
 
         return $baselineId;
+    }
+
+    /**
+     * Which of the supplied lead clicks still need a legacy baseline on their next ledger write.
+     *
+     * @param list<int> $leadIds
+     * @return list<int>
+     */
+    public function leadsMissingLegacyBaseline(array $leadIds): array
+    {
+        if ($leadIds === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($leadIds), '?'));
+        $stmt = $this->conn->prepareWrite(
+            "SELECT DISTINCT click_id FROM 202_conversion_logs WHERE click_id IN ($placeholders) AND " . self::MANAGED_ROW
+        );
+        $this->conn->bind($stmt, str_repeat('i', count($leadIds)), $leadIds);
+        $managed = array_map(static fn (array $row): int => (int) $row['click_id'], $this->conn->fetchAll($stmt));
+
+        return array_values(array_diff($leadIds, $managed));
     }
 
     /**
@@ -463,6 +510,10 @@ final class MysqlConversionLedger
      * while it was being processed and must not be deleted. It also clears
      * the worker's failure state: the change may be what fixes the row.
      *
+     * A change of what counts ('counted_state') also tells the ad platforms
+     * that hold the sale: a restatement, or a refund that counts again
+     * (DestinationQueue::queueRestatements()).
+     *
      * @param list<int> $convIds
      */
     public function enqueue(array $convIds, string $reason): void
@@ -477,6 +528,17 @@ final class MysqlConversionLedger
             );
             $this->conn->bind($stmt, 'iis', [(int) $convId, $now, $reason]);
             $this->conn->executeUpdate($stmt);
+        }
+        if ($reason === 'counted_state' && $convIds !== []) {
+            // A failure to queue is logged and loses the restatement, never the change.
+            try {
+                $this->conn->withSavepoint(fn (): int => (new DestinationQueue($this->conn))->queueRestatements(array_map('intval', $convIds), $now));
+            } catch (Throwable $e) {
+                if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                    throw $e;
+                }
+                error_log('Conversions ' . implode(', ', array_map('intval', $convIds)) . ' changed but were not queued for their destinations\' restatements: ' . $e->getMessage());
+            }
         }
     }
 

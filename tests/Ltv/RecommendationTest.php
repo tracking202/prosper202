@@ -198,7 +198,7 @@ final class RecommendationTest extends TestCase
         // No conversion history for this customer, no transitions — fallback
         // returns the account's top-converting campaign.
         $read->whenQueryContainsReturnRows('FROM 202_conversion_logs cl', [
-            ['campaign_id' => 33, 'name' => 'Top Seller', 'url' => 'https://example.com/top'],
+            ['campaign_id' => 33, 'name' => 'Top Seller', 'url' => 'https://example.com/top', 'paid_rows' => 12],
         ]);
 
         $repo = new MysqlRecommendationRepository(new Connection(new FakeMysqliConnection(), $read));
@@ -208,6 +208,7 @@ final class RecommendationTest extends TestCase
         self::assertSame(33, $offer['campaign_id']);
         self::assertSame('Top Seller', $offer['name']);
         self::assertSame('account_top_recent', $offer['why']['basis'] ?? null);
+        self::assertSame(12, $offer['why']['paid_rows'] ?? null);
 
         // The generic pick must never resurface a deleted campaign, one whose
         // conversions all predate the recency window, or one whose only
@@ -217,7 +218,8 @@ final class RecommendationTest extends TestCase
         self::assertCount(1, $queries);
         self::assertStringContainsString('aff_campaign_deleted = 0', $queries[0]->sql);
         self::assertStringContainsString('cl.conv_time >= ?', $queries[0]->sql);
-        self::assertStringContainsString('cl.click_payout >= 0', $queries[0]->sql);
+        self::assertStringContainsString('cl.payable = 1', $queries[0]->sql);
+        self::assertStringContainsString('cl.click_payout > 0', $queries[0]->sql);
         self::assertContains(1700000000 - 15552000, $queries[0]->boundValues, 'window start = now - 180 days');
     }
 
@@ -251,7 +253,7 @@ final class RecommendationTest extends TestCase
         $read = new FakeMysqliConnection();
         $read->whenQueryContainsReturnRows('FROM 202_conversion_logs cl', [
             // Owner misconfigured (or malicious import): javascript: scheme.
-            ['campaign_id' => 33, 'name' => 'Sketchy', 'url' => 'javascript:alert(1)'],
+            ['campaign_id' => 33, 'name' => 'Sketchy', 'url' => 'javascript:alert(1)', 'paid_rows' => 1],
         ]);
 
         $repo = new MysqlRecommendationRepository(new Connection(new FakeMysqliConnection(), $read));
@@ -303,7 +305,7 @@ final class RecommendationTest extends TestCase
         // The engagement tier would pick 44 again, but it is suppressed, so
         // the account fallback (campaign 33) is what survives.
         $read->whenQueryContainsReturnRows('FROM 202_conversion_logs cl', [
-            ['campaign_id' => 33, 'name' => 'Runner Up', 'url' => 'https://example.com/runner'],
+            ['campaign_id' => 33, 'name' => 'Runner Up', 'url' => 'https://example.com/runner', 'paid_rows' => 2],
         ]);
 
         $repo = new MysqlRecommendationRepository(new Connection(new FakeMysqliConnection(), $read));

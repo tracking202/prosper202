@@ -36,6 +36,14 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
     private const PRODUCT = 97041;
     private const OTHER_PRODUCT = 97042;
 
+    /** Another account, whose rows are well-formed ids this account does not own. */
+    private const NEIGHBOUR = 990963;
+    private const NEIGHBOURS_CUSTOMER = 97023;
+    private const NEIGHBOURS_ALIAS = 97032;
+
+    /** The repository's API words, which the pages answer in their own. */
+    private const API_WORDS = ['not found for this account', 'Customer not found', 'Alias not found'];
+
     private const COMPANIES = 'tracking202/ajax/ltv_companies.php';
     private const PRODUCTS = 'tracking202/ajax/ltv_products.php';
     private const CUSTOMER = 'tracking202/ajax/ltv_customer.php';
@@ -117,7 +125,7 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
         self::requireScratch();
         $u = self::USER;
         foreach (self::LTV_TABLES as $table) {
-            self::q("DELETE FROM $table WHERE user_id = $u");
+            self::q("DELETE FROM $table WHERE user_id IN ($u, " . self::NEIGHBOUR . ')');
         }
         $t = time();
         $companies = [self::KEPT_COMPANY => ['Acme', 'acme.example'], self::GONE_COMPANY => ['Beta', null]];
@@ -145,6 +153,15 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
                 'created_at' => $t, 'updated_at' => $t,
             ]);
         }
+        $n = self::NEIGHBOUR;
+        self::row('202_customers', [
+            'customer_id' => self::NEIGHBOURS_CUSTOMER, 'user_id' => $n, 'primary_ref' => 'ref-n', 'first_name' => 'Cy',
+            'email' => 'cy@example.com', 'first_seen_time' => $t, 'last_activity_time' => $t, 'created_at' => $t,
+            'updated_at' => $t,
+        ]);
+        self::q('INSERT INTO 202_customer_aliases SET alias_id = ' . self::NEIGHBOURS_ALIAS . ", user_id = $n,"
+            . ' customer_id = ' . self::NEIGHBOURS_CUSTOMER . ", alias_type = 'custom', alias_value = 'crm-n',"
+            . " alias_hash = UNHEX(SHA2('crm-n', 256)), created_at = $t");
     }
 
     public function testACompanyMergeReadsBothIdsExactly(): void
@@ -521,6 +538,39 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
     }
 
     /**
+     * Every customer action names one of the account's own customers; another
+     * account's is refused in the page's words and nothing changes on either.
+     */
+    public function testAnotherAccountsCustomerIsRefusedInThePagesWords(): void
+    {
+        $theirs = ['customer_id' => (string) self::NEIGHBOURS_CUSTOMER];
+        $refusals = [
+            ['action' => 'erase'] + $theirs,
+            ['action' => 'add_alias', 'alias_type' => 'custom', 'alias_value' => 'crm-2'] + $theirs,
+            ['action' => 'delete_alias', 'alias_id' => (string) self::NEIGHBOURS_ALIAS] + $theirs,
+            ['action' => 'save', 'crm' => self::CRM, 'email' => 'eve@example.com'] + $theirs,
+            ['action' => 'merge', 'source_customer_id' => (string) self::GONE_CUSTOMER] + $theirs,
+        ];
+        $untouched = fn (): bool => self::rows('202_customers', "merged_into_customer_id IS NULL AND (customer_id = "
+                . self::KEPT_CUSTOMER . " AND first_name = 'Ada' OR customer_id = " . self::GONE_CUSTOMER
+                . " AND first_name = 'Bob')") === 2
+            && self::rows('202_customer_aliases', '1') === 1
+            && self::rows('202_customers', "first_name = 'Cy' AND merged_into_customer_id IS NULL", self::NEIGHBOUR) === 1
+            && self::rows('202_customer_aliases', '1', self::NEIGHBOUR) === 1;
+
+        foreach ($refusals as $post) {
+            self::assertTrue($untouched(), 'the records were not as seeded');
+            $what = json_encode($post);
+            $shown = self::post(self::CUSTOMER, $post);
+            self::assertStringContainsString(self::NO_CUSTOMER, $shown, $what);
+            foreach (self::API_WORDS as $words) {
+                self::assertStringNotContainsString($words, $shown, $what);
+            }
+            self::assertTrue($untouched(), $what . ' changed the records');
+        }
+    }
+
+    /**
      * Every NOT_IDS spelling of $id in $field is refused with $sentence and
      * changes nothing ($untouched holds after each), and so is no id at all.
      *
@@ -607,9 +657,9 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
         return $decoded;
     }
 
-    private static function rows(string $table, string $where): int
+    private static function rows(string $table, string $where, int $user = self::USER): int
     {
-        $found = self::$db->query("SELECT COUNT(*) FROM $table WHERE user_id = " . self::USER . " AND ($where)");
+        $found = self::$db->query("SELECT COUNT(*) FROM $table WHERE user_id = " . $user . " AND ($where)");
         self::assertInstanceOf(\mysqli_result::class, $found, (string) self::$db->error);
 
         return (int) $found->fetch_row()[0];
@@ -620,7 +670,7 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
         self::revokeLtvRole(self::USER, self::USER);
         $u = self::USER;
         foreach ([...self::LTV_TABLES, '202_users_pref', '202_users'] as $table) {
-            self::q("DELETE FROM $table WHERE user_id = $u");
+            self::q("DELETE FROM $table WHERE user_id IN ($u, " . self::NEIGHBOUR . ')');
         }
     }
 }

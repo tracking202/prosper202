@@ -7,6 +7,7 @@ namespace Tests\Api\V3;
 use Api\V3\Auth;
 use Api\V3\AuthException;
 use Api\V3\InsufficientScopeException;
+use Api\V3\RequestContext;
 use Api\V3\Controllers\StagedChangesController;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
@@ -254,6 +255,30 @@ final class StagedChangesControllerTest extends TestCase
         $this->assertSame('discarded', $writer->discard($id)['data']['status']);
     }
 
+    public function testStagedStrategyRemovalReplaysTheObservedSettings(): void
+    {
+        $proposer = $this->controller($this->authFor(5, 'read,stage'));
+        $writer = $this->controller($this->authFor(5, 'write'));
+        $current = ['enabled' => true, 'hold_days' => 2];
+        foreach ([[$current, false], [null, false], [$current, true], [null, true]] as [$seen, $explicit]) {
+            $preview = ['change' => ['optimize' => ['from' => $seen, 'to' => null]]];
+            $payload = ['optimize' => null];
+            if ($explicit) {
+                $payload['expected_optimize'] = $seen;
+                $preview = null;
+            }
+            $id = $proposer->stage('POST', '/destinations/3/strategy', $payload, $preview)['data']['change_id'];
+            $sent = null;
+            $writer->apply($id, static function (string $method, string $path, array $body) use (&$sent): array {
+                $sent = $body;
+                return ['data' => []];
+            });
+            self::assertSame(['optimize' => null, 'expected_optimize' => $seen], $sent);
+        }
+        $this->expectException(ValidationException::class);
+        $proposer->stage('POST', '/destinations/3/strategy', ['optimize' => null], null);
+    }
+
     public function testApplyDispatchesTheRecordedWriteAndStampsTheApplier(): void
     {
         $proposer = $this->controller($this->authFor(5, 'read,stage'));
@@ -270,6 +295,36 @@ final class StagedChangesControllerTest extends TestCase
         $this->assertSame('applied', $out['data']['change']['status']);
         $this->assertSame(5, $out['data']['change']['applied_by']);
         $this->assertSame(42, $out['data']['result']['aff_campaign_id']);
+    }
+
+    public function testApplySuppliesTheStoredApprovalOnEveryAttempt(): void
+    {
+        $ctl = $this->controller($this->authFor(5));
+        $path = '/ad-connections/7/campaigns/cmpn_a/ad-groups';
+        $payload = ['name' => 'Budget trips', 'like_ad_group' => 'adgrp_a'];
+        $preview = ['create' => ['name' => 'Budget trips', 'bidding_config' => ['target_micros' => 30_000_000]]];
+        $id = $ctl->stage('POST', $path, $payload, $preview)['data']['change_id'];
+        $expected = ['change_id' => $id, 'preview' => $preview];
+        $calls = 0;
+        $dispatch = function (string $method, string $requestPath, array $body, int $owner, array $approval) use ($path, $payload, $expected, &$calls): array {
+            self::assertSame(['POST', $path, $payload, 5, $expected], [$method, $requestPath, $body, $owner, $approval]);
+            if (++$calls === 1) {
+                throw new \RuntimeException('test transport failed on the first attempt');
+            }
+
+            return ['data' => ['id' => 'adgrp_new']];
+        };
+        try {
+            $ctl->apply($id, $dispatch);
+            self::fail('the first attempt should have failed');
+        } catch (\PHPUnit\Framework\AssertionFailedError $f) {
+            throw $f;
+        } catch (\RuntimeException $e) {
+            self::assertSame('test transport failed on the first attempt', $e->getMessage());
+        }
+        $done = $ctl->apply($id, $dispatch);
+        self::assertSame('applied', $done['data']['change']['status']);
+        self::assertSame('adgrp_new', $done['data']['result']['id']);
     }
 
     public function testApplyRequiresTheUnderlyingWriteScope(): void
@@ -354,6 +409,36 @@ final class StagedChangesControllerTest extends TestCase
         $this->expectException(\Api\V3\Exception\ValidationException::class);
         $this->controller($this->authFor(5))->get('not-a-change-id');
     }
+    public function testBoundApprovalOnlyChangesProposalsOwnedByTheApprovedAccount(): void
+    {
+        $owner = $this->controller($this->authFor(5, '*'));
+        $approver = $this->controller($this->authFor(1, '*', 'admin'));
+        $id = $owner->stage('POST', '/campaigns', ['aff_campaign_name' => 'Proposed'], null)['data']['change_id'];
+        $headers = RequestContext::headers();
+        RequestContext::setHeaders(['X-P202-Task-Target' => str_repeat('a', 64)]);
+        try {
+            $dispatches = 0;
+            $dispatch = static function (string $method, string $path, array $body, int $ownerId) use (&$dispatches): array {
+                $dispatches++;
+                return ['data' => ['owner_id' => $ownerId]];
+            };
+            foreach ([fn() => $approver->apply($id, $dispatch), fn() => $approver->discard($id)] as $action) {
+                try {
+                    $action();
+                    $this->fail('A bound approval must match the proposal owner.');
+                } catch (ConflictException $e) {
+                    $this->assertStringContainsString('Task target changed', $e->getMessage());
+                }
+                $this->assertSame('staged', $owner->get($id)['data']['status']);
+                $this->assertSame(0, $dispatches);
+            }
+            $result = $owner->apply($id, $dispatch);
+            $this->assertSame(5, $result['data']['result']['owner_id']);
+        } finally {
+            RequestContext::setHeaders($headers);
+        }
+    }
+
     public function testApplyPassesTheProposerIdToTheDispatcher(): void
     {
         // The write must land in the account that proposed it, not the

@@ -7,7 +7,9 @@ namespace Prosper202\Destinations\OpenAiStrategy;
 use Prosper202\Attribution\AttributionReports;
 use Prosper202\Attribution\ModelRepository;
 use Prosper202\Attribution\ModelType;
+use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
+use Prosper202\Report\AccountZone;
 use Prosper202\Setup\ChatGptAdsSource;
 
 /**
@@ -65,26 +67,86 @@ final class SideBySide
 
             return $out;
         }
-        $all = (new AttributionReports($this->conn))->breakdownAll($userId, $last->id, $multi->id, $default->id, 'traffic_source', $from, $to);
+        $reports = new AttributionReports($this->conn);
+        $all = $reports->breakdownAll($userId, $last->id, $multi->id, $default->id, 'traffic_source', $from, $to);
+        $ledger = $reports->spendLedger(AccountZone::read($this->conn, $userId));
+        if ($ledger !== null) {
+            $out['spend_ledger'] = $ledger;
+        }
+        $money = $this->creditedMoney($userId, $last->id, $multi->id, $from, $to);
+        $withheld = false;
         foreach ($all['rows'] as $row) {
             if (!isset($sources[(int) $row['key']])) {
                 continue;
+            }
+            $source = $money[(int) $row['key']] ?? [];
+            $counts = [];
+            foreach (['last_touch' => $last->id, 'multi_touch' => $multi->id] as $model => $id) {
+                $prefix = $id === $last->id ? '' : 'compare_';
+                $count = $row[$prefix . 'attributed_conversions'];
+                $amount = $row[$prefix . 'attributed_revenue'];
+                $credit = $source[$id] ?? null;
+                // Credits can change between the breakdown and the currency read.
+                $currency = $credit !== null && $credit['conversions'] === $count && $credit['revenue'] === $amount
+                    ? $credit['currency'] : null;
+                if ($currency === null && ($credit !== null || (float) $count !== 0.0 || (float) $amount !== 0.0)) {
+                    $amount = null;
+                    $withheld = true;
+                }
+                $counts[$model] = ['conversions' => $count, 'revenue' => $amount, 'currency' => $currency];
             }
             $out['sources'][] = [
                 'ppc_account_id' => (int) $row['key'],
                 'name' => (string) $row['name'],
                 'clicks' => (int) $row['clicks'],
                 'cost' => $row['cost'],
-                'last_touch' => ['conversions' => $row['attributed_conversions'], 'revenue' => $row['attributed_revenue']],
-                'multi_touch' => ['conversions' => $row['compare_attributed_conversions'], 'revenue' => $row['compare_attributed_revenue']],
+                'last_touch' => $counts['last_touch'],
+                'multi_touch' => $counts['multi_touch'],
                 'assisted_conversions' => (int) $row['assisted_conversions'],
             ];
+        }
+        if ($withheld) {
+            $out['notes'][] = 'Revenue is null where credits changed or cannot be verified in one known currency. Conversion counts are retained.';
         }
         foreach ($out['sources'] as $s) {
             if ((float) $s['multi_touch']['conversions'] > (float) $s['last_touch']['conversions'] * 1.2 && (float) $s['multi_touch']['conversions'] >= 1) {
                 $out['notes'][] = $s['name'] . ' gets more credit when every touch counts (' . $s['multi_touch']['conversions'] . ' against ' . $s['last_touch']['conversions']
                     . ' conversions): its ads start journeys that other clicks finish. Judge it with both in mind.';
             }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Rollups have no currency dimension. Check the underlying credits for
+     * both models in one read using the breakdown's visit and time basis.
+     * A missing ledger row must not make the other rows look homogeneous.
+     *
+     * @return array<int, array<int, array{conversions: string, revenue: string, currency: ?string}>>
+     */
+    private function creditedMoney(int $userId, int $last, int $multi, int $from, int $to): array
+    {
+        $stmt = $this->conn->prepareRead(
+            "SELECT c.ppc_account_id, cr.model_id, SUM(cr.credit) AS conversions, SUM(cr.revenue) AS revenue,
+                    MIN(COALESCE(cl.currency, '')) AS low_code, MAX(COALESCE(cl.currency, '')) AS high_code
+             FROM 202_attribution_models m
+             JOIN 202_attribution_credits cr ON cr.model_id = m.model_id
+             JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = m.user_id
+             LEFT JOIN 202_conversion_logs cl ON cl.conv_id = cr.conv_id AND cl.user_id = m.user_id
+             WHERE m.user_id = ? AND cr.model_id IN (?, ?) AND cr.conv_time BETWEEN ? AND ?
+               AND " . LatestVisit::isLatest('c') . '
+             GROUP BY c.ppc_account_id, cr.model_id'
+        );
+        $this->conn->bind($stmt, 'iiiii', [$userId, $last, $multi, $from, $to]);
+        $out = [];
+        foreach ($this->conn->fetchAll($stmt) as $r) {
+            $code = (string) $r['low_code'];
+            $out[(int) $r['ppc_account_id']][(int) $r['model_id']] = [
+                'conversions' => (string) $r['conversions'],
+                'revenue' => (string) $r['revenue'],
+                'currency' => $code !== '' && $code === $r['high_code'] ? $code : null,
+            ];
         }
 
         return $out;

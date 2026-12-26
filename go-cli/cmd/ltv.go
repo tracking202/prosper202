@@ -311,6 +311,10 @@ var ltvCustomersCmd = &cobra.Command{
 var ltvBreakdownCmd = &cobra.Command{
 	Use:   "breakdown",
 	Short: "LTV by acquisition source (campaign, ppc_account, landing_page) or by product",
+	Long: `Customers, revenue, LTV and, for an acquisition source, its spend, CAC and LTV:CAC.
+
+Spend is what the ad platform billed for the clicks the spend ledger has, and their CPC otherwise,
+as in the reports; spend_ledger in the JSON answer says how far the spend data reaches.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		params, err := collectLtvParams(cmd)
 		if err != nil {
@@ -422,11 +426,26 @@ var ltvEngagementCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if err := render(engagement); err != nil {
+		// Both answers are in hand before anything is printed: a failure of
+		// the second leaves stdout empty, as every failure does.
+		nextOffer, err := c.Get(fmt.Sprintf("ltv/customers/%s/next-offer", args[0]), offerPoolParams(cmd))
+		if err != nil {
 			return err
 		}
-		nextOffer, err := c.Get(fmt.Sprintf("ltv/customers/%s/next-offer", args[0]), nil)
-		if err != nil {
+		if jsonOutput || ndjsonOutput {
+			// One document, each answer whole under its own key.
+			combined, err := json.Marshal(map[string]json.RawMessage{"engagement": engagement, "next_offer": nextOffer})
+			if err != nil {
+				return (&CLIError{
+					Category: "server",
+					Message:  fmt.Sprintf("the server's engagement or next-offer answer is not JSON: %v", err),
+					ExitCode: ExitServer,
+					Cause:    err,
+				}).WithHint("Check the server with `p202 system health`.")
+			}
+			return render(combined)
+		}
+		if err := render(engagement); err != nil {
 			return err
 		}
 		return render(nextOffer)

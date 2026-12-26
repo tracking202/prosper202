@@ -159,8 +159,8 @@ info:
     | `bad_request` | 400 | The request could not be read as sent |
     | `invalid_json` | 400 | The body is not a JSON object |
     | `unsupported_api_version` | 400 | `X-P202-API-Version` names a version this server does not serve |
-    | `invalid_request` | 400 | `POST /ai-connect/token`: a parameter is missing or malformed |
-    | `invalid_grant` | 400 | `POST /ai-connect/token`: the approval is used, expired or does not match |
+    | `invalid_request` | 400 | `POST /connect/token` or `/connect/licence-proof`: a parameter is missing or malformed |
+    | `invalid_grant` | 400 | `POST /connect/token`: the approval is used, expired or does not match |
     | `unauthorized` | 401 | No usable key or session |
     | `licence` | 402 | The Go CLI needs an active ClickServer licence on this install |
     | `forbidden` | 403 | The user's role does not allow this |
@@ -174,6 +174,7 @@ info:
     | `version_conflict` | 409 | The body's `version`/`etag` or `If-Match` is from an older read; GET it again |
     | `name_taken` | 409 | Another record of this account already has this name |
     | `already_exists` | 409 | The record this would create already exists |
+    | `task_target_mismatch` | 409 | The authenticated account, installation or proposal owner does not match the approved task |
     | `idempotency_in_flight` | 409 | A request with this Idempotency-Key is still running; retry once it finishes |
     | `idempotency_indeterminate` | 409 | A request with this Idempotency-Key did not finish; check for the record, then use a new key |
     | `sync_pair_busy` | 409 | Sync: another run between the same two installs is running; the job waits and is tried again |
@@ -549,8 +550,8 @@ paths:
       summary: What Account › Settings shows for this install
       description: |
         The Administration page's tiles and its System and PHP limits panels:
-        the code version and the database's (`database_upgrade_needed` when
-        they differ — `202-config/upgrade.php` runs then), PHP and MySQL
+        the code and database versions (`database_upgrade_needed` when they differ
+        or receipt storage requires repair through `202-config/upgrade.php`), PHP and MySQL
         versions, memcache (installed, and whether its server answers), the
         PHP limits, clicks recorded to date, database size, when the cron job
         last ran, the DataEngine's progress, the caller's keyword
@@ -583,6 +584,7 @@ paths:
                         description: The database's (202_version)
                       database_upgrade_needed:
                         type: boolean
+                        description: The schema version differs from the code version or provider payment receipt storage needs repair
                       php_version:
                         type: string
                       mysql_version:
@@ -1227,7 +1229,8 @@ paths:
         The Record button of Account › API integrations. A PayKickstart,
         Shopify or Zaxaa notification that states another currency than the
         account counts in records nothing and is held (`held_notifications`
-        on `GET /system/integrations`). This records the caller's held
+        on `GET /system/integrations`). A refund that arrives while its sale
+        is held is held with it. This records the caller's held
         notifications of one integration that are stated in the currency the
         account counts in now: each goes through the checks a notification
         arriving now goes through, in the order it arrived, at most 200 a
@@ -3619,6 +3622,12 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - name: postback_id
+          in: query
+          description: Only the requests whose URL named this saved postback.
+          schema:
+            type: integer
+            minimum: 1
         - name: outcome
           in: query
           description: >-
@@ -3700,10 +3709,26 @@ paths:
                           enum: [none, token, signed, invalid]
                           description: >-
                             What a postback or pixel presented: nothing, the
-                            account's token, a signature that verifies, or a
-                            token or signature the account would refuse. Null
+                            token of the saved postback its URL names or else
+                            the account's, a signature that verifies, or
+                            credentials or a saved postback that would be
+                            refused. Null
                             for a payment notification and where no account
                             was found.
+                        postback:
+                          type: object
+                          nullable: true
+                          description: The saved postback the URL named; null when it named none.
+                          properties:
+                            postback_id:
+                              type: integer
+                              nullable: true
+                              description: Null when what the URL named is none of the account's saved postbacks.
+                            name:
+                              type: string
+                              nullable: true
+                            deleted:
+                              type: boolean
                         recorded_later_at:
                           type: integer
                           nullable: true
@@ -4236,6 +4261,90 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /clicks/delete:
+    post:
+      tags: [Update]
+      summary: Delete clicks with their conversions and goal outcomes
+      description: |
+        Deletes clicks of the account, such as test clicks, with everything
+        they produced, named by `click_ids` or selected by `filter`. Each
+        click goes in its own transaction, under the lock conversions and
+        goal events take: every visit of it (every click table's rows), its
+        live conversions, its goal outcomes, progress, events and goal subjects,
+        and its PurLink goal subjects. Deletion voids conversion revenue and
+        stops pending postback deliveries, and records any necessary
+        retractions. Delivery of a retraction requires a configured
+        correction URL. Reports leave deleted results
+        out after the data engine rebuilds the affected hours.
+        What stays is answered as `kept`: the conversion rows, marked
+        deleted; the voiding revenue events; a customer whose first click it
+        was; attribution journeys and credits, which the reports read through
+        the click.
+
+        `click_ids` names 1 to 500 clicks; an id that is not the account's
+        click is a `422` naming it, and nothing is deleted. `filter` takes
+        GET /clicks's filters (not `limit` or `offset`), and must hold a
+        window (`time_from` and `time_to`, or `period`) and at least one other
+        filter. A click is selected when any of its visits matches, as GET
+        /clicks lists each visit, and the whole click is deleted. More than
+        500 matching clicks is a `422`.
+
+        **Check** with `?dry_run=1`: nothing is written, and the answer lists
+        each click (`clicks`) and counts what would go (`would_delete`, with
+        `rows` per click table). A filter also returns `matching`, the
+        highest ID (`through_click_id`), and a `selection_hash` for those IDs.
+        **Delete** by sending the same body; a filter's delete also carries
+        `expect_clicks` (the check's `matching`), `through_click_id`, and
+        `selection_hash`. It deletes only the click IDs shown in the check.
+        A changed selection returns `409` without deleting anything.
+
+        A click an app install was attributed to is refused (`422`, or `409`
+        when the install arrived after the check): the install's own goal
+        outcomes would go on counting what its conversions paid. If the
+        delete stops part-way, the clicks before the failure stay deleted.
+        Preview only the original IDs in `details.remaining_click_ids` with
+        `click_ids` before retrying.
+
+        Needs the role permissions `access_to_update_section` and
+        `delete_individual_subids` (as Delete Subids does), and the key
+        scopes `clicks:write` and `conversions:write`, for the check too. Not
+        stageable (`?staged=1` is a `422`). Unknown fields are refused.
+      operationId: deleteClicks
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClickDeletion"
+      responses:
+        "200":
+          description: "The check (`dry_run: true`), or what was deleted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClickDeletionResponse"
+        "403":
+          description: >-
+            The role lacks `access_to_update_section` or
+            `delete_individual_subids`, or the key lacks `clicks:write` or
+            `conversions:write`.
+        "409":
+          description: |
+            A filter selects different click IDs than the preview, or an app
+            install was attributed to a click after the check; nothing was
+            deleted. `details` carry `expect_clicks`, `matching` and
+            `through_click_id`, or the `click_ids` an install names.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          description: >-
+            If the delete stopped part-way, `details.clicks_deleted` gives
+            the number already deleted. `details.remaining_click_ids`
+            contains the unprocessed original IDs as decimal strings.
+            Preview those IDs with `click_ids` before retrying.
+
   /spend-ledger:
     get:
       tags: [Spend Ledger]
@@ -4499,10 +4608,13 @@ paths:
         trailing 72 hours and the hours rows were left out of, and stops
         between pages at its budget (500 pages, or 30 seconds with PHP's time
         limit raised to cover the last request where it may be); the next
-        run goes on from there. The run is recorded either
+        run goes on from there. OpenAI's conversions are read after the
+        spend: those of the last 30 days on the first run of each UTC day,
+        else those of the days whose spend was read. The run is recorded either
         way (GET /spend-ledger/sync). On success `data.run` is this run:
         `rows` written, how far it read (`from`, `to`), `complete` (false
-        when it stopped early, left a row out or `left_out` says anything) and
+        when it stopped early, left a row out, has conversions still to
+        read or `left_out` says anything) and
         `note`. A failure is answered as the ad connections answer OpenAI:
         its rate limit `429` and its outage `503`, both with `Retry-After`,
         an answer that cannot be used `502` (`details.reason`
@@ -11928,19 +12040,22 @@ paths:
       summary: Set up the pixel, Conversions API key, destination and event settings
       description: |
         Runs four steps in order, each reported in `steps` with an `outcome`
-        (`created`, `found`, `given`, `kept`, `skipped`, `needs_input`,
-        `unavailable`, `failed`) and a `detail`: `pixel` finds the account's
+        (`created`, `found`, `given`, `changed`, `kept`, `skipped`,
+        `needs_input`, `unavailable`, `failed`) and a `detail`: `pixel` finds the account's
         web pixel or creates one; `conversions_key` creates a Conversions API
         key and stores it encrypted; `destination` creates an `openai_ads`
         destination with both when this version has that type
         (`unavailable` otherwise); `event_settings` finds or creates one
         event setting per event type (30-day click window) on the pixel's
         source. A step that ran before is kept, so setup can be run again.
+        A run given another pixel moves the destination made before to it,
+        with the Conversions API key of the run, else the connection's, in
+        one write (`changed`); conversions still waiting go to that pixel.
         Where OpenAI answers 404 to pixel or key creation (the feature is off
         for the account) the step is `needs_input`: give `pixel_id` with
         `source_id`, or `conversions_api_key`, from Ads Manager. Creates carry
         an Idempotency-Key. A step did something when it is `created`,
-        `found` or `given` (or made or found event settings though it
+        `found`, `given` or `changed` (or made or found event settings though it
         failed); `kept` is not this run's doing. A run in which a step did
         something is a 200 with each step's outcome. A run in which none
         did and a call to OpenAI failed is a failure: 422 naming `api_key`
@@ -11989,7 +12104,7 @@ paths:
                           type: object
                           properties:
                             step: {type: string, enum: [pixel, conversions_key, destination, event_settings]}
-                            outcome: {type: string, enum: [created, found, given, kept, skipped, needs_input, unavailable, failed]}
+                            outcome: {type: string, enum: [created, found, given, changed, kept, skipped, needs_input, unavailable, failed]}
                             detail: {type: string}
         "403":
           $ref: "#/components/responses/Forbidden"
@@ -12392,6 +12507,190 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "409":
           description: OpenAI refused the request itself (its reason in the message; details.reason refused); sending it again unchanged gets the same answer
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /ad-connections/{id}/ad-groups/{objectId}/hints:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The ad group's id, adgrp_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Replace a ChatGPT Ads ad group's context hints
+      description: >-
+        OpenAI replaces the whole list (1 to 2000 hints). `?dry_run=1`
+        answers the hints added, removed and kept, and `expected`: the list
+        the ad group has now. The write sends that list back as `expected`
+        and is refused with a 409 (details.reason stale) when the ad group's
+        hints changed since, so a list someone else edited is not
+        overwritten. The answer carries `previous`, the list before, to put
+        back. Each hint is trimmed, given once, and at most 500 characters.
+      operationId: setAdConnectionAdGroupHints
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hints]
+              additionalProperties: false
+              properties:
+                hints: {type: array, minItems: 1, maxItems: 2000, items: {type: string, minLength: 1, maxLength: 500}}
+                expected: {type: array, maxItems: 2000, items: {type: string}}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused), or the hints changed at OpenAI since the change was made (details.reason stale)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /ad-connections/{id}/ad-groups/{objectId}/target:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The ad group's id, adgrp_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Set a ChatGPT Ads ad group's target cost per conversion
+      description: >-
+        Sets Target CPA (`bidding_config.target_micros`), from `target` in
+        the ad account's currency as text with up to 6 decimals, converted
+        exactly. An ad group on another bid strategy is moved to Target CPA
+        only with `switch_strategy` true. The billing event and audience
+        bid multipliers are kept. OpenAI documents no way to remove a
+        target; change the strategy in ChatGPT Ads Manager for that.
+      operationId: setAdConnectionAdGroupTarget
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              additionalProperties: false
+              properties:
+                target: {type: string, pattern: '^\d{1,7}(\.\d{1,6})?$'}
+                switch_strategy: {type: boolean, default: false}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /ad-connections/{id}/campaigns/{objectId}/ad-groups:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The campaign's id, cmpn_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Create a ChatGPT Ads ad group for one theme
+      description: >-
+        Creates an ad group in the campaign with the theme's context hints,
+        paused unless `status` is active. Its bidding is copied from
+        `like_ad_group`, an ad group of the same campaign (OpenAI requires
+        the billing event to match the campaign's), or set to Target CPA at
+        `target`. A partial or unsupported bid cannot be copied. An explicit
+        target still requires a readable billing event and any audience
+        bid multipliers. Its tracking template is `template`, else the like ad
+        group's, else the generic ChatGPT Ads template, with
+        `p202_theme=<theme>` set so the landing page can tell the themes
+        apart. A staged create requires a readable preview and applies its
+        saved settings. Reapplying that proposal uses the same body and
+        idempotency key. A direct create reuses its key for the same input
+        while OpenAI retains it. If a response is uncertain, reconcile
+        against the campaign's ad groups before another create. A 502 with
+        reason `unconfirmed` identifies the connection and campaign in `details`.
+        A response with a created ID also reports whether the returned
+        settings could be verified. `verified: false` includes
+        `unverified_fields` and the created ID to inspect.
+      operationId: createAdConnectionAdGroup
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+        - {name: staged, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Save a preview and propose it for approval"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, hints, theme, like_ad_group]
+              additionalProperties: false
+              properties:
+                name: {type: string, minLength: 3, maxLength: 1000}
+                hints: {type: array, minItems: 1, maxItems: 2000, items: {type: string, minLength: 1, maxLength: 500}}
+                theme: {type: string, pattern: '^[a-z0-9_-]{1,40}$'}
+                like_ad_group: {type: string}
+                template: {type: string, maxLength: 2048}
+                target: {type: string, pattern: '^\d{1,7}(\.\d{1,6})?$'}
+                status: {type: string, enum: [paused, active], default: paused}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused)
         "429":
           $ref: "#/components/responses/UpstreamRateLimited"
         "502":
@@ -14412,6 +14711,218 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /destinations/{id}/google-ads/campaigns:
+    get:
+      tags: [Destinations]
+      summary: The campaigns of a connected Google Ads destination's account
+      description: >-
+        Read from Google now, with the destination's own credentials and
+        account, and not stored. The account's enabled and paused campaigns,
+        by name, at most 1000 (`notes` says when there are more).
+        `location_bids` is false where POST
+        /destinations/{id}/google-ads/geo-bids writes no bid adjustment:
+        a campaign other than Search, Display or Shopping (nothing is
+        written to it), or one bid by Smart Bidding (only exclusions are
+        written); `note` says which. 422 when the destination is not Google
+        Ads, is not connected, has no account picked, or Google refused.
+        Servers that serve it list `features.google_ads_geo_bids` in
+        /capabilities (1.9.81 and later).
+      operationId: listDestinationGoogleAdsCampaigns
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200":
+          description: The campaigns, by name
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      customer_id: {type: string}
+                      campaigns:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: {type: string}
+                            name: {type: string}
+                            status: {type: string, description: "ENABLED or PAUSED"}
+                            channel: {type: string, description: "Google's advertising channel type: SEARCH, DISPLAY, SHOPPING, PERFORMANCE_MAX, ..."}
+                            bidding_strategy_type: {type: string}
+                            location_bids: {type: boolean}
+                            note: {type: string, nullable: true}
+                      notes: {type: array, items: {type: string}}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /destinations/{id}/google-ads/geo-bids:
+    post:
+      tags: [Destinations]
+      summary: Write Geo Confidence's calls to a Google Ads campaign
+      description: |
+        Servers that serve it list `features.google_ads_geo_bids` in
+        /capabilities (1.9.81 and later).
+
+        Judges the locations as GET /reports/geo does with `report` (its
+        query parameters, as an object) and writes the calls to one campaign
+        of the destination's Google Ads account: a location bid adjustment
+        for each location judged `scale` or `pull`, applied once as a
+        percentage of the effective current bid (location, containing
+        target or neutral 1.00). For example, a 30% reduction from 1.10
+        writes 0.77. Ambiguous bases and out-of-range modifiers are left
+        alone. It adds an excluded location for
+        each judged `exclude`. Locations judged `keep` or `early` are not
+        touched.
+
+        Where the campaign shows is never widened. A bid is changed on a
+        location the campaign targets, or set on one inside a location it
+        targets (a state of a targeted country); a location outside its
+        targets is left alone, and so is every bid on a campaign that
+        targets every location. An exclusion is never added for a location
+        the campaign targets, or one holding a targeted location. Smart
+        Bidding campaigns (target CPA or ROAS, maximise conversions or
+        conversion value) take only exclusions, since Google does not use
+        their location bid adjustments. Only Search, Display and Shopping
+        campaigns are changed. Each location is matched to Google's by its
+        name and country; one that matches none, or several, is listed in
+        `left_alone` with the reason.
+
+        `report` must name the traffic source whose clicks Google sent
+        (`ppc_account_id` or `ppc_network_id`), so only those clicks decide
+        the campaign's bids. To use all sources, omit both source filters
+        and set `all_traffic_sources: true`. When the named source covers
+        more than one traffic source account's cost, the report's own lists
+        are withheld (`exports_withheld_because`) and so is this: 422 on
+        `report`. With `all_traffic_sources` such figures are written and
+        `warnings` says they are pooled. A city the report marks
+        `ambiguous` is left alone.
+
+        `?dry_run=1` leaves Google Ads unchanged and returns the changes, Google's own
+        check of them (`google_check`) and `plan`. Applying takes that plan
+        back; if a starting bid, proposed change, campaign name or campaign status differs
+        from the preview, the answer is 409 and nothing is written. A new
+        approval token is returned by preview. The changes are
+        sent as one request. Prosper202 records the effective starting
+        values and targets before sending it. `applied` is what the campaign
+        shows afterwards. A confirmed recommendation for the same report
+        click observations is consumed across previews, filters, geographic
+        levels and destination aliases. New or revised observations remain
+        eligible. Each report may contain up to 50,000 tracked observations. A 502 with `details.reason` `unconfirmed`
+        means the changes may have been made. Preview again to verify them.
+        Until verified, further writes to that campaign are held.
+        Role permissions
+        `access_to_setup_section` and `access_to_campaign_data`.
+        API keys covered by AI agent limits can preview. A person applies
+        the changes from Geo Confidence.
+      operationId: applyDestinationGoogleAdsGeoBids
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the campaign, check pending attempts and show what would change without writing to Google Ads"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [campaign_id]
+              properties:
+                campaign_id: {type: string, description: "The Google Ads campaign's ID (GET /destinations/{id}/google-ads/campaigns lists them)"}
+                report:
+                  type: object
+                  additionalProperties: {oneOf: [{type: string}, {type: integer}]}
+                  description: "GET /reports/geo's parameters: level, metric, target, max_increase and its filters (time_from, time_to, period, ppc_account_id, ppc_network_id, aff_campaign_id, ...)"
+                plan: {type: string, pattern: "^[0-9a-f]{16}$", description: "The plan the preview answered; required to apply"}
+                all_traffic_sources: {type: boolean, default: false}
+      responses:
+        "200":
+          description: What would change (dry run) or what changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      dry_run: {type: boolean}
+                      destination_id: {type: integer}
+                      customer_id: {type: string}
+                      campaign:
+                        type: object
+                        properties:
+                          id: {type: string}
+                          name: {type: string}
+                          status: {type: string}
+                          channel: {type: string}
+                          bidding_strategy_type: {type: string}
+                      report:
+                        type: object
+                        properties:
+                          level: {type: string, enum: [country, region, city]}
+                          metric: {type: string, enum: [cpa, roas]}
+                          target: {type: number, nullable: true}
+                          all_traffic_sources: {type: boolean}
+                      changes:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/GoogleAdsGeoBidChange"
+                      left_alone:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            location: {type: string}
+                            class: {type: string}
+                            why: {type: string, enum: [smart_bidding, not_found, ambiguous, duplicate, out_of_range, excluded, unchanged, targeted, outside, other_targeting, ambiguous_basis, already_applied, pending_verification]}
+                            reason: {type: string}
+                      warnings: {type: array, items: {type: string}}
+                      verification_pending: {type: boolean, description: "Further campaign writes are held while an earlier attempt awaits Google Ads read-back"}
+                      plan: {type: string, description: "The previewed before-and-after changes' fingerprint: send it back to apply them"}
+                      plan_matches: {type: boolean, nullable: true, description: "Dry run only: whether the plan sent is this one (null when none was sent)"}
+                      google_check:
+                        type: object
+                        description: Dry run only. Google's own check of the changes, writing nothing; `accepted` is null when Google could not be asked
+                        properties:
+                          accepted: {type: boolean, nullable: true}
+                          message: {type: string, nullable: true}
+                      applied:
+                        type: array
+                        description: Applying only. The changes the campaign shows made
+                        items:
+                          $ref: "#/components/schemas/GoogleAdsGeoBidChange"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "A stale preview, another request running (campaign_busy), or an earlier attempt awaiting read-back (pending_verification). No new change was sent to Google Ads."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
   /destinations/{id}/deliveries:
     get:
       tags: [Destinations]
@@ -14435,7 +14946,7 @@ paths:
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
         - {name: status, in: query, schema: {type: string, enum: [pending, sent, failed, withheld, cancelled]}}
-        - {name: kind, in: query, schema: {type: string, enum: [conversion, test]}}
+        - {name: kind, in: query, schema: {type: string, enum: [conversion, correction, test]}}
         - {name: conv_id, in: query, schema: {type: integer}}
         - $ref: "#/components/parameters/timeFrom"
         - $ref: "#/components/parameters/timeTo"
@@ -14481,30 +14992,47 @@ paths:
       summary: A ChatGPT Ads destination's optimization strategy, read
       description: >-
         What the per-destination optimization strategy would do and is
-        doing, from this install's own data. `preview` replays the last
-        `days` of sales through the rules (new customers only, minimum
+        doing, from this install's own data. `preview` replays up to the
+        newest 1,000 sales in the last 30 days through the rules (new customers only, minimum
         value or profit, no refund during the wait) and counts what each
         rule excluded. `target` suggests a target cost per goal event from
         the profit each goal event brings within 90 days (a sale's own
         profit, or for a step such as a booking the profit of the sales its
-        customer made after it), shown as a mean with a 90% range; the
+        customer made after it), shown as a mean with an 80% range. The
         suggestion is the low end less 30%, and below 30 events it says
         how many more are needed instead. `ad_groups` reads cost, goal
         events and Prosper202's clicks, leads and income by ad group (each
-        ad group read as one theme), with a verdict only when the data is
-        90% sure. `goal_counts` shows the goal events Prosper202 sent for
-        the destination and the conversions OpenAI reports. When filtered
+        ad group read as one theme). Cost per goal uses an 80% range.
+        A verdict requires 90% one-sided confidence. Each row includes `account_ref`. Local clicks, leads and
+        income exclude ad IDs that cannot be assigned to one group.
+        Daily goals require a unique group for the account and ad during
+        the window. `goal_counts` shows the goal events Prosper202 sent for
+        the destination and the conversions OpenAI reports. Both parts use
+        completed days in the synced reporting time zone. If there is no
+        single zone, the response flags the different periods and omits
+        cost per goal, verdicts and gap warnings. When filtered
         to an OpenAI campaign, only OpenAI's count is narrowed and the
         answer gives no delivery-gap warning. `attribution` shows last-click
-        beside multi-touch for ChatGPT traffic sources. When the strategy is off, every part
+        beside multi-touch for ChatGPT traffic sources. Source costs use
+        billed spend where available and click CPC elsewhere. When the window
+        includes spend ledger rows, `attribution.spend_ledger` gives coverage,
+        account currency, excluded currency rows and unallocated account spend.
+        Each model reports conversions, revenue and its ledger currency.
+        When the credited amounts cannot be verified in one known currency,
+        revenue and currency are null and a note explains why. Conversion
+        counts remain available.
+        When the strategy is off, every part
         is read as if it were switched on with its defaults (`read_as`).
+        Custom events cannot be bidding goals. In that case the preview is null,
+        targets are empty and `strategy_unavailable` explains how to proceed.
+        The OpenAI goal count is null when the spend currency filter excludes ads.
         Role permissions `access_to_setup_section` and
         `access_to_campaign_data`.
       operationId: getDestinationStrategy
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
         - {name: parts, in: query, description: "Comma-separated: preview, target, ad_groups, goal_counts, attribution. All when left out.", schema: {type: string}}
-        - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 90, default: 30}}
+        - {name: days, in: query, description: "Window for ad_groups, goal_counts and attribution. Preview uses 30 days and targets use 90-day windows.", schema: {type: integer, minimum: 1, maximum: 90, default: 30}}
         - {name: breakeven, in: query, description: "A cost per goal event to judge ad groups against, in the account currency; the measured one when left out.", schema: {type: string, pattern: '^\d{1,9}(\.\d{1,2})?$'}}
         - {name: campaign_ref, in: query, description: "One ChatGPT Ads campaign id for ad groups and reported conversions. The Prosper202 sent count still covers the destination.", schema: {type: string, maxLength: 128}}
       responses:
@@ -14520,14 +15048,21 @@ paths:
                     properties:
                       destination_id: {type: integer}
                       on: {type: boolean}
-                      read_as: {type: string, enum: [stored, switched_on]}
+                      read_as: {type: string, enum: [stored, switched_on, unavailable]}
+                      strategy_unavailable: {type: string}
                       strategy:
                         $ref: "#/components/schemas/DestinationStrategy"
                       preview: {type: object, nullable: true, additionalProperties: true}
-                      target: {type: object, nullable: true, additionalProperties: true}
+                      target: {type: array, description: "One target per goal event type.", items: {type: object, additionalProperties: true}}
                       ad_groups: {type: object, nullable: true, additionalProperties: true}
                       goal_counts: {type: object, nullable: true, additionalProperties: true}
-                      attribution: {type: object, nullable: true, additionalProperties: true}
+                      attribution:
+                        type: object
+                        nullable: true
+                        additionalProperties: true
+                        properties:
+                          spend_ledger:
+                            $ref: "#/components/schemas/SpendLedgerNote"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -14559,6 +15094,11 @@ paths:
               required: [optimize]
               additionalProperties: false
               properties:
+                expected_optimize:
+                  description: Supply the current strategy to guard an edit or removal, or null to require no saved strategy. Staging uses the preview if omitted and requires this field when a preview is unavailable. Apply checks the saved settings again.
+                  allOf:
+                    - $ref: "#/components/schemas/DestinationStrategy"
+                  nullable: true
                 optimize:
                   allOf:
                     - $ref: "#/components/schemas/DestinationStrategy"
@@ -17826,6 +18366,95 @@ paths:
         '422':
           description: ?dry_run or ?staged
 
+  /connect/licence-proof:
+    post:
+      tags:
+      - System
+      summary: Confirm this install's ClickServer API key for an AI connection
+      description: >-
+        Called by Tracking202's MCP server with a connection's own key, before
+        the connection uses Maxx. The answer is an HMAC-SHA256 under the
+        ClickServer API key (trimmed and lowercased) of these fields, each as
+        `<length in bytes>:<value>` and a newline, in this order:
+        `p202-maxx-licence-proof-v1`, `challenge`, `install`, the connection's
+        user id, `access`, `connection`, `expires_at`. The key itself is never
+        sent. The connection's user needs `access_to_setup_section`. Nothing
+        is stored. `?dry_run` and `?staged` are refused.
+      operationId: connectLicenceProof
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge, install, access, connection, expires_at, licence_key_sha256]
+              properties:
+                challenge:
+                  type: string
+                  description: The one-time challenge from my.tracking202.com, 64 hex digits
+                install:
+                  type: string
+                  description: >-
+                    The address the connection was approved at. For a
+                    connection approved before 1.9.81, the install's tracking
+                    domain
+                access:
+                  type: string
+                  enum: [read, propose, write]
+                  description: The access the connection was approved with
+                connection:
+                  type: string
+                  description: The MCP server's id for the connection, 64 hex digits
+                expires_at:
+                  type: integer
+                  description: When the challenge ends, a Unix time
+                licence_key_sha256:
+                  type: string
+                  description: The hash `POST /connect/token` answered for this connection
+      responses:
+        '200':
+          description: The proof
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      user_id:
+                        type: integer
+                        description: The connection's user
+                      proof:
+                        type: string
+                        description: The HMAC, 64 hex digits
+        '400':
+          description: >-
+            invalid_request (`details.reason` names the malformed field), or
+            the request bears a session and no key
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '403':
+          description: >-
+            forbidden, with `details.reason`. not_a_connection (the key is not
+            an AI app's connection), no_setup (its user cannot open Setup),
+            other_access (it was approved with another access),
+            other_install (`install` is not where it was approved) or
+            no_address (it was approved before 1.9.81, and `install` is not
+            the install's tracking domain; connect the AI app again)
+        '409':
+          description: >-
+            conflict, with `details.reason`. no_key (no ClickServer API key is
+            saved here) or key_changed (it changed after the connection was
+            approved; connect the AI app again)
+        '422':
+          description: An unknown field, or ?dry_run or ?staged
+        '503':
+          description: >-
+            upstream_unavailable, with `details.reason` key_unreadable (the
+            install could not read its key just now)
+
   /capabilities:
     get:
       tags:
@@ -17848,8 +18477,17 @@ paths:
                     properties:
                       principal:
                         type: object
-                        description: The calling key's own facts.
+                        description: >-
+                          The calling key's own facts. Keep target_id with the approved plan.
+                          Supply it as X-P202-Task-Target on every authenticated write.
+                          A different installation or account returns HTTP 409 before dispatch.
+                          This optional precondition grants no permissions.
+                          Queuing and starting server sync jobs also return 409 when bound.
+                          Use direct CLI sync to verify the destination on each write.
                         properties:
+                          target_id:
+                            type: string
+                            pattern: '^[a-f0-9]{64}$'
                           user_id:
                             type: integer
                           roles:
@@ -17876,6 +18514,10 @@ paths:
                               incoming:
                                 type: boolean
                               settings_write:
+                                type: boolean
+                              offer_pools_read:
+                                type: boolean
+                              offer_pools_write:
                                 type: boolean
                       server:
                         type: object
@@ -18161,7 +18803,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18190,6 +18833,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18206,7 +18859,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18235,6 +18889,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18251,7 +18915,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18280,6 +18945,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18296,7 +18971,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18325,6 +19001,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18341,7 +19027,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18370,6 +19057,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18386,7 +19083,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18415,6 +19113,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18431,7 +19139,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18460,6 +19169,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18476,7 +19195,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18505,6 +19225,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -19321,6 +20051,110 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /ltv/offer-pools:
+    get:
+      tags: [LTV]
+      summary: Read the offer policy and account catalog
+      description: Requires ltv:read, campaign data and Setup. Revision zero means no policy has been published.
+      operationId: ltvOfferPools
+      responses:
+        '200':
+          description: Current revision, policy and available memberships
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/LtvOfferPools'}
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [LTV]
+      summary: Replace the complete offer policy
+      description: Requires ltv:write, campaign data and Setup. Empty pools disable recommendations.
+      operationId: ltvSaveOfferPools
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, policy]
+              properties:
+                revision: {type: integer, minimum: 0}
+                policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+      responses:
+        '200':
+          description: Published policy and incremented revision
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Stale revision
+        '422':
+          description: Invalid policy
+  /ltv/offer-pools/compare:
+    post:
+      tags: [LTV]
+      summary: Explain how an offer policy would change recommendations
+      description: >-
+        Requires ltv:read, campaign data and Setup. No writes or delivery. Use the first revision and next_after
+        as after to continue. Sum page distributions by campaign ID and none. A row counts as changed when its
+        campaign ID or source pool ID differs, including a pool ID change when both sides have no offer.
+        evidence.visited_campaigns counts the last 90 days for pool matching. For a legacy choice,
+        evidence.legacy_selection gives its basis, applicable lookback in days and last engagement time when available.
+        Supports up to 60,000 live campaigns and 16 MiB of combined campaign names and URLs.
+        Draft validation supports up to 60,000 categories and 60,000 products.
+        If one customer's history exceeds 12,000 evidence rows or 2 MiB of evidence text in total,
+        the comparison returns 422 with that customer's ID.
+      operationId: ltvCompareOfferPools
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+                after: {type: integer, minimum: 0}
+                revision: {type: integer, minimum: 0}
+                limit: {type: integer, minimum: 1, maximum: 20, default: 10}
+      responses:
+        '200':
+          description: Page counts, before and after distribution, customer IDs, evidence, exclusions, reasons, policy revision and next_after (null at end)
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Saved policy changed
+        '422':
+          description: Invalid page or draft, or the catalog or customer history exceeds a comparison limit
+  /ltv/offer-pools/preview:
+    post:
+      tags: [LTV]
+      summary: Validate a draft and optionally simulate a customer
+      description: Requires ltv:read, campaign data and Setup. No policy writes or impressions.
+      operationId: ltvPreviewOfferPools
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                customer_id: {type: integer, minimum: 1}
+                pool: {type: string}
+                policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+      responses:
+        '200':
+          description: Revision, normalized policy and decisions with offer, alternatives and exclusions
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: Invalid draft or source pool
   /ltv/customers/{id}/next-offer:
     get:
       tags:
@@ -19329,6 +20163,10 @@ paths:
       description: Needs the `ltv:read` scope.
       operationId: ltvCustomerNextOffer
       parameters:
+      - name: pool
+        in: query
+        description: Source pool key. Without it a configured account needs exactly one matching customer pool.
+        schema: {type: string}
       - name: id
         in: path
         required: true
@@ -19375,6 +20213,7 @@ paths:
             schema:
               type: object
               properties:
+                pool: {type: string, description: Source pool key used for the delivery}
                 campaign_id:
                   type: integer
               additionalProperties: true
@@ -19648,6 +20487,8 @@ paths:
                   breakdown:
                     type: string
                     description: The grouping; product rows are LtvProductBreakdownRow, the others LtvAcquisitionBreakdownRow
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
                   limit:
                     type: integer
                     description: The page size this answer was read with (the request's, or 50).
@@ -21675,6 +22516,16 @@ paths:
                     additionalProperties: true
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`), or one did not finish
+            (`idempotency_indeterminate`: look for its job in `GET
+            /sync/jobs`, then use a new key). This request queued nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           description: >-
             Validation failed (`field_errors` names each field). A profile `url`
@@ -21964,6 +22815,16 @@ paths:
                     additionalProperties: true
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`), or one did not finish
+            (`idempotency_indeterminate`: look for its job in `GET
+            /sync/jobs`, then use a new key). This request queued nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           description: >-
             Validation failed (`field_errors` names each field). A profile `url`
@@ -22552,6 +23413,11 @@ paths:
         `GET /conversions/postback-auth`) says whether a postback or pixel
         without it is refused; in `signed` mode these URLs are refused as
         they are, pixels included, since a browser cannot sign.
+
+        `postback_id` builds them for a saved postback
+        (`GET /conversions/postbacks`): each URL then names it,
+        `&p202_postback=…`, and carries its own token. Needs
+        `conversions:write`.
       operationId: getPostbackCode
       parameters:
         - name: amount
@@ -22584,6 +23450,13 @@ paths:
           schema:
             type: string
             enum: [http, https]
+        - name: postback_id
+          in: query
+          required: false
+          description: The saved postback to build the URLs for; left out, they carry the account's token.
+          schema:
+            type: integer
+            minimum: 1
       responses:
         "200":
           description: The pixels and postback URLs
@@ -22605,7 +23478,9 @@ paths:
       summary: Get the account's postback mode, token and signing secret
       description: |
         Postback authentication, as Account > API Integrations > Postback
-        authentication shows it. Once required, it refuses postbacks and
+        authentication shows it, for every URL that names no saved postback;
+        one that does is held to that postback's own
+        (`/conversions/postbacks`), whose default mode this is. Once required, it refuses postbacks and
         pixels that carry neither the account's token nor a valid
         signature. The
         postback and pixel URLs Setup hands out carry the account's token as
@@ -22720,73 +23595,326 @@ paths:
                 type: object
                 properties:
                   data:
+                    $ref: "#/components/schemas/PostbackReadiness"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /conversions/postbacks:
+    get:
+      tags: [Setup]
+      summary: List the saved postbacks
+      description: |
+        A saved postback has a name, an id its URLs carry as `p202_postback`,
+        and a mode, a URL token and a signing secret of its own, each
+        rotated without touching another's. A request naming one is held to
+        that one alone; one naming none follows the account's setting
+        (`/conversions/postback-auth`). A request naming one that is
+        malformed, deleted or not the account's is refused whatever the
+        account's mode is. By name, at most 200 per account, without their
+        credentials (`GET /conversions/postbacks/{id}`). Every route here
+        asks what `GET /conversions/postback-auth` asks: the role permission
+        access_to_api_integrations and the key scope `conversions:write`.
+      operationId: listSavedPostbacks
+      responses:
+        "200":
+          description: The saved postbacks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SavedPostbackSummary"
+                  max_per_account:
+                    type: integer
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Setup]
+      summary: Save a postback
+      description: |
+        `name` is unique among the account's live ones, upper and lower case
+        alike. `mode` left out, or `account`, takes the account's, with the date its token
+        is due when it has one, and `mode_set_individually` is false; given,
+        it is this postback's own. Honors `Idempotency-Key`: the recorded
+        answer keeps no credential, so a replay shows the postback as it is
+        now.
+      operationId: createSavedPostback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                mode:
+                  type: string
+                  enum: ["off", token, signed, account]
+      responses:
+        "201":
+          description: The saved postback, with its credentials
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SavedPostback"
+                  idempotent_replay:
+                    type: boolean
+                    description: Present (`true`) when the response is an `Idempotency-Key` replay.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /conversions/postbacks/apply-mode:
+    post:
+      tags: [Setup]
+      summary: Apply the account's mode to the saved postbacks
+      description: |
+        Gives every saved postback the account's mode, except the ones whose
+        mode was chosen individually: those are answered under `left_alone`
+        and stay as they are unless `override_ids` names them, which makes
+        them follow the account again. `dry_run=1` answers the same and
+        changes nothing.
+      operationId: applyPostbackMode
+      parameters:
+        - $ref: "#/components/parameters/dryRun"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                override_ids:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: integer
+                    minimum: 1
+      responses:
+        "200":
+          description: What changed and what was left alone
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
                     type: object
                     properties:
+                      dry_run:
+                        type: boolean
                       mode:
                         type: string
                         enum: ["off", token, signed]
-                      window_days:
-                        type: integer
-                      since:
-                        type: integer
-                        description: Unix time the window begins
-                      covers_since:
-                        type: integer
-                        description: Unix time the log reaches back to within the window
-                      requests:
-                        type: integer
-                      unread:
-                        type: integer
-                      without_credentials:
-                        type: integer
-                      token_only:
-                        type: integer
-                      signed:
-                        type: integer
-                      pixels:
-                        type: integer
-                        description: Requests to px, gpx and upx, which `signed` refuses unless signed; counted whatever they carried
-                      safe_to_require_token:
-                        type: boolean
-                        nullable: true
-                      safe_to_require_signature:
-                        type: boolean
-                        nullable: true
-                      senders:
+                        description: The account's mode
+                      changed:
                         type: array
                         items:
-                          type: object
-                          properties:
-                            endpoint:
-                              type: string
-                            presented:
-                              type: string
-                              enum: [none, invalid, token, signed]
-                            campaign_id:
-                              type: integer
-                              nullable: true
-                            campaign_name:
-                              type: string
-                              nullable: true
-                            network_name:
-                              type: string
-                              nullable: true
-                            subids:
-                              type: array
-                              description: Up to 3 subids the group's requests named, when no campaign could be told
-                              items:
-                                type: string
-                            requests:
-                              type: integer
-                            conversions:
-                              type: integer
-                            last_received_at:
-                              type: integer
-                      more_senders:
-                        type: integer
-                        description: Groups left out of `senders` past its first 50
+                          $ref: "#/components/schemas/AppliedPostback"
+                      left_alone:
+                        type: array
+                        description: Set individually, and not named in override_ids
+                        items:
+                          $ref: "#/components/schemas/AppliedPostback"
+                      already:
+                        type: array
+                        description: At the account's mode before this
+                        items:
+                          $ref: "#/components/schemas/AppliedPostback"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /conversions/postbacks/{id}:
+    get:
+      tags: [Setup]
+      summary: Get a saved postback with its token and signing secret
+      operationId: getSavedPostback
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The saved postback
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SavedPostback"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [Setup]
+      summary: Rename a saved postback or choose its mode
+      description: |
+        Changes what is sent. A mode sent is this postback's own from then
+        on, and ends a dated switch it had taken from the account; `account`
+        takes the account's again.
+      operationId: updateSavedPostback
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                mode:
+                  type: string
+                  enum: ["off", token, signed, account]
+      responses:
+        "200":
+          description: The saved postback, as changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SavedPostback"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Setup]
+      summary: Delete a saved postback
+      description: >-
+        Every request whose URL names it is refused from then on, whatever the account's mode is,
+        and its token and signing secret are erased. The Inbound Log keeps its name.
+      operationId: deleteSavedPostback
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: "#/components/parameters/dryRun"
+      responses:
+        "200":
+          description: Dry-run preview (`dry_run=1`); nothing was deleted.
+        "204":
+          description: Postback deleted
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /conversions/postbacks/{id}/readiness:
+    get:
+      tags: [Setup]
+      summary: Who a stricter mode would refuse on a saved postback
+      description: >-
+        `GET /conversions/postback-auth/readiness` for the requests that named this postback, with
+        `postback_id` and `name` beside its `mode`.
+      operationId: getSavedPostbackReadiness
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The readiness report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PostbackReadiness"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /conversions/postbacks/{id}/rotate:
+    post:
+      tags: [Setup]
+      summary: Replace a saved postback's token or signing secret
+      description: |
+        As `POST /conversions/postback-auth/rotate`, for this postback alone:
+        its other credential, the other postbacks' and the account's are not
+        touched. One that could not be read is replaced without a grace
+        period. Honors `Idempotency-Key`.
+      operationId: rotateSavedPostbackCredential
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                credential:
+                  type: string
+                  enum: [token, signing_secret]
+                  default: token
+                grace_hours:
+                  type: integer
+                  minimum: 0
+                  maximum: 720
+                  default: 168
+      responses:
+        "200":
+          description: The saved postback, with the new credential
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SavedPostback"
+                  idempotent_replay:
+                    type: boolean
+                    description: Present (`true`) when the response is an `Idempotency-Key` replay.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
   /conversions/postback-auth/rotate:
     post:
       tags: [Setup]
@@ -24050,9 +25178,11 @@ components:
         account without an id, currency or time zone, or a refusal of the
         account read that is not about the key). `details.reason` is
         `unreadable_answer`. Nothing was stored. On a ChatGPT Ads campaign
-        write, `details.reason` `unconfirmed` is a write whose answer, and
-        a read of the object after it, do not show it done: it may have been
-        applied, so read the object before sending it again.
+        write or a Google Ads location bid change, `details.reason`
+        `unconfirmed` is a write whose answer, and a read of the object after
+        it, do not show it done: it may have been applied, so read the
+        object before sending it again. For a group creation without an ID,
+        check the campaign's ad groups first.
       content:
         application/json:
           schema:
@@ -24756,6 +25886,21 @@ components:
                 type: integer
               share:
                 type: number
+    GoogleAdsGeoBidChange:
+      type: object
+      properties:
+        location: {type: string, description: "The location as GET /reports/geo names it"}
+        class: {type: string, enum: [scale, pull, exclude]}
+        action: {type: string, enum: [set_bid, add_bid, exclude], description: "set_bid changes the campaign's bid on a location it targets; add_bid sets one inside a targeted location; exclude excludes it"}
+        google_location:
+          type: object
+          properties:
+            id: {type: string, description: "Google's location (geo target constant) ID"}
+            name: {type: string, description: "Google's full name for it"}
+        from: {type: number, nullable: true, description: "The effective starting bid adjustment as a fraction (0.1 is +10%, 0 is neutral); null for an exclusion"}
+        to: {type: number, nullable: true, description: "The bid adjustment written, a fraction; null for an exclusion"}
+        via: {type: string, nullable: true, description: "The containing target used for inheritance or to establish targeting for an added bid"}
+
     UpstreamFailure:
       allOf:
         - $ref: "#/components/schemas/Error"
@@ -24765,8 +25910,11 @@ components:
             details:
               type: object
               properties:
-                upstream: {type: string, enum: [openai_ads]}
-                reason: {type: string, enum: [unreachable, rate_limited, unreadable_answer]}
+                upstream: {type: string, enum: [openai_ads, google_ads]}
+                reason: {type: string, enum: [unreachable, rate_limited, unreadable_answer, unconfirmed]}
+                action: {type: string, description: "create-ad-group for an unconfirmed ad group creation"}
+                connection_id: {type: integer, description: "Connection used for an unconfirmed ad group creation"}
+                campaign_id: {type: string, description: "Parent campaign of an unconfirmed ad group creation"}
                 connection:
                   $ref: "#/components/schemas/AdConnection"
                 steps:
@@ -25017,6 +26165,159 @@ components:
               type: array
               items:
                 type: string
+    PostbackReadiness:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: ["off", token, signed]
+        window_days:
+          type: integer
+        since:
+          type: integer
+          description: Unix time the window begins
+        covers_since:
+          type: integer
+          description: Unix time the log reaches back to within the window
+        requests:
+          type: integer
+        unread:
+          type: integer
+        without_credentials:
+          type: integer
+        token_only:
+          type: integer
+        signed:
+          type: integer
+        pixels:
+          type: integer
+          description: Requests to px, gpx and upx, which `signed` refuses unless signed; counted whatever they carried
+        safe_to_require_token:
+          type: boolean
+          nullable: true
+        safe_to_require_signature:
+          type: boolean
+          nullable: true
+        senders:
+          type: array
+          items:
+            type: object
+            properties:
+              endpoint:
+                type: string
+              presented:
+                type: string
+                enum: [none, invalid, token, signed]
+              campaign_id:
+                type: integer
+                nullable: true
+              campaign_name:
+                type: string
+                nullable: true
+              network_name:
+                type: string
+                nullable: true
+              subids:
+                type: array
+                description: Up to 3 subids the group's requests named, when no campaign could be told
+                items:
+                  type: string
+              requests:
+                type: integer
+              conversions:
+                type: integer
+              last_received_at:
+                type: integer
+        more_senders:
+          type: integer
+          description: Groups left out of `senders` past its first 50
+    SavedPostbackSummary:
+      type: object
+      properties:
+        postback_id:
+          type: integer
+        public_id:
+          type: string
+          description: What a URL names it by, as `p202_postback`
+          example: "0123456789abcdef01234567"
+        parameter:
+          type: string
+          example: p202_postback
+        name:
+          type: string
+        mode:
+          type: string
+          enum: ["off", token, signed]
+        mode_set_individually:
+          type: boolean
+          description: >-
+            True when the mode was chosen for this postback, which apply-mode then leaves alone
+            unless it is named; false when it was taken from the account's setting
+        token_required_from:
+          type: integer
+          nullable: true
+          description: >-
+            Unix seconds. Taken from an account still at `off` until a dated switch: when this
+            postback's token is due, or when its switch took effect (mode `token`). It is held
+            while a request naming this postback in the last 7 days came without its token.
+        created_at:
+          type: integer
+        updated_at:
+          type: integer
+    SavedPostback:
+      allOf:
+        - $ref: "#/components/schemas/SavedPostbackSummary"
+        - type: object
+          properties:
+            unreadable:
+              type: array
+              description: The credentials that cannot be opened, which refuse what presents them until a rotation replaces them; null here
+              items:
+                type: string
+                enum: [token, signing_secret]
+            token_parameter:
+              type: string
+              example: p202_token
+            token:
+              type: string
+              nullable: true
+              example: "0123456789abcdef0123456789abcdef"
+            token_created_at:
+              type: integer
+              nullable: true
+              description: Unix seconds
+            previous_token_valid_until:
+              type: integer
+              nullable: true
+              description: When the token the last rotation replaced stops working; null when none works
+            signing_secret:
+              type: string
+              nullable: true
+              description: The key of p202_sig; never put it in a URL
+              example: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+            signing_secret_created_at:
+              type: integer
+              nullable: true
+              description: Unix seconds
+            previous_signing_secret_valid_until:
+              type: integer
+              nullable: true
+              description: When the signing secret the last rotation replaced stops working; null when none works
+            signing:
+              $ref: "#/components/schemas/PostbackAuth/properties/signing"
+    AppliedPostback:
+      type: object
+      description: A saved postback as it was before the account's mode was applied
+      properties:
+        postback_id:
+          type: integer
+        name:
+          type: string
+        mode:
+          type: string
+          enum: ["off", token, signed]
+        mode_set_individually:
+          type: boolean
     PostbackCode:
       type: object
       properties:
@@ -25033,10 +26334,17 @@ components:
         campaign_id:
           type: integer
           nullable: true
+        postback_id:
+          type: integer
+          nullable: true
+          description: The saved postback every URL here names as p202_postback; null for the account's own URLs
+        postback_name:
+          type: string
+          nullable: true
         postback_token:
           type: string
           nullable: true
-          description: The account's postback token, which every URL here carries as p202_token; null for a key without conversions:write
+          description: The account's postback token, or the saved postback's, which every URL here carries as p202_token; null for a key without conversions:write
           example: "0123456789abcdef0123456789abcdef"
         postback_token_withheld:
           type: string
@@ -25049,7 +26357,7 @@ components:
         postback_auth_mode:
           type: string
           enum: ["off", token, signed]
-          description: What the account's postbacks and pixels must carry (see GET /conversions/postback-auth)
+          description: What the account's postbacks and pixels must carry (see GET /conversions/postback-auth), or the saved postback's
         simple:
           type: object
           properties:
@@ -25236,6 +26544,7 @@ components:
             - version_conflict
             - already_exists
             - name_taken
+            - task_target_mismatch
             - idempotency_key_reused
             - idempotency_in_flight
             - idempotency_indeterminate
@@ -27356,7 +28665,7 @@ components:
         superseded_reason:
           type: string
           nullable: true
-          enum: [replace, batch, pre_ledger, replay, reevaluation, null]
+          enum: [replace, batch, pre_ledger, legacy_non_lead, replay, reevaluation, null]
         goal_id:
           type: integer
           nullable: true
@@ -27647,7 +28956,7 @@ components:
         superseded_reason:
           type: string
           nullable: true
-          enum: [replace, batch, pre_ledger, replay, reevaluation, null]
+          enum: [replace, batch, pre_ledger, legacy_non_lead, replay, reevaluation, null]
         superseded_by:
           type: integer
           nullable: true
@@ -27787,6 +29096,95 @@ components:
           type: integer
           minimum: 0
           description: Required to write — the check's `through_click_id`. Ignored in a dry run.
+
+    ClickDeletion:
+      type: object
+      description: "`click_ids` or `filter`, not both."
+      properties:
+        click_ids:
+          type: array
+          minItems: 1
+          maxItems: 500
+          uniqueItems: true
+          items: {type: integer, minimum: 1}
+          description: The account's clicks to delete.
+          example: [940001, 940002]
+        filter:
+          type: object
+          additionalProperties:
+            oneOf:
+              - type: string
+              - type: integer
+          description: >-
+            GET /clicks's filters but `limit` and `offset`: a window
+            (`time_from` and `time_to`, or `period`) and at least one other.
+          example: {period: today, aff_campaign_id: 12}
+        expect_clicks:
+          type: integer
+          minimum: 0
+          description: With `filter`, required to delete; the check's `matching`. Ignored in a dry run.
+        through_click_id:
+          type: integer
+          minimum: 0
+          description: With `filter`, required to delete; the check's `through_click_id`. Ignored in a dry run.
+        selection_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: With `filter`, required to delete; the check's `selection_hash`. Ignored in a dry run.
+
+    ClickDeletionResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            dry_run: {type: boolean}
+            mode: {type: string, enum: [click_ids, filter]}
+            filter: {type: object, description: "The filter as read."}
+            matching: {type: integer, description: "The clicks selected."}
+            through_click_id: {type: integer, description: "A filter's highest click id among them (0 when none)."}
+            selection_hash: {type: string, pattern: '^[0-9a-f]{64}$', description: "On a filter preview, identifies the exact set of click IDs."}
+            clicks:
+              type: array
+              description: Only on a check. Each click as it is now (its latest visit).
+              items:
+                type: object
+                properties:
+                  click_id: {type: integer}
+                  aff_campaign_id: {type: integer}
+                  click_time: {type: integer, description: "The latest visit's time, unix seconds."}
+                  click_lead: {type: integer}
+                  visits: {type: integer}
+                  conversions: {type: integer, description: "Live conversions."}
+                  goal_outcomes: {type: integer, description: "Live goal outcomes of the click and its PurLink subjects."}
+            would_delete:
+              type: object
+              description: >-
+                Only on a check: `clicks`, `visits`, `conversions`,
+                `revenue_events_voided`, `goal_outcomes` (`goal_outcomes_live`
+                of them live), `goal_events`, `goal_progress`,
+                `goal_subjects`, `purlink_goal_subjects`,
+                and `rows` per click table. `postbacks_unsent_cancelled` counts
+                pending deliveries that would stop, including retries.
+                `postbacks_may_have_been_sent` counts destinations that would
+                get a retraction record because a postback may have gone out.
+                The counts can overlap when an earlier attempt might have
+                reached the destination. Retraction delivery requires a
+                configured correction URL.
+              additionalProperties: true
+            deleted:
+              type: object
+              description: >-
+                Only on a delete: `clicks_deleted`, `already_gone` (deleted
+                meanwhile), `conversions`, `goal_outcomes`, `goal_events`,
+                `goal_progress`, `goal_subjects`, `purlink_goal_subjects`,
+                and `rows` per click table.
+              additionalProperties: true
+            kept:
+              type: object
+              additionalProperties: {type: string}
+              description: What stays, and why.
+            note: {type: string}
 
     ClickCpcUpdateResponse:
       type: object
@@ -28294,6 +29692,52 @@ components:
         occurred_at: {type: integer, description: "Unix seconds"}
         click_id: {type: integer, nullable: true}
 
+    LtvOfferPools:
+      type: object
+      properties:
+        revision: {type: integer}
+        policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+        catalog: {type: object, description: Campaigns and categories and products with ids plus exact plan names}
+    LtvOfferPolicy:
+      type: object
+      additionalProperties: false
+      required: [pools, offers]
+      properties:
+        pools: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/LtvOfferPool'}}
+        offers: {type: array, maxItems: 2000, items: {$ref: '#/components/schemas/LtvOfferRule'}}
+    LtvOfferPool:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: {type: string, pattern: '^[a-z][a-z0-9_-]{0,39}$'}
+        name: {type: string}
+        mode: {type: string, enum: [automatic, manual, hybrid], default: hybrid}
+        paused: {type: boolean, default: false}
+        campaigns: {type: array, items: {type: integer}}
+        products: {type: array, items: {type: integer}}
+        categories: {type: array, items: {type: integer}}
+        plans: {type: array, items: {type: string}}
+        skus: {type: array, items: {type: string}}
+        domains: {type: array, items: {type: string}}
+        allow: {type: array, items: {type: string}}
+        exclude: {type: array, items: {type: integer}}
+        limit: {type: integer, minimum: 0, maximum: 100, default: 3}
+        days: {type: integer, minimum: 1, maximum: 365, default: 21}
+    LtvOfferRule:
+      type: object
+      additionalProperties: false
+      required: [campaign]
+      properties:
+        campaign: {type: integer}
+        kind: {type: string, enum: [standard, upgrade, downgrade, context]}
+        product: {type: integer}
+        plan: {type: string}
+        sku: {type: string}
+        priority: {type: integer, minimum: 0, maximum: 100}
+        margin: {type: integer, minimum: 0, maximum: 100}
+        requires: {type: array, items: {type: string}}
+        excludes: {type: array, items: {type: string}}
     LtvNextOffer:
       type: object
       description: The campaign to offer a customer next, and why; GET /ltv/customers/{id}/next-offer answers null when there is none.
@@ -28301,7 +29745,7 @@ components:
         campaign_id: {type: integer}
         name: {type: string}
         url: {type: string, description: "The campaign's URL, or empty when it is not http(s)"}
-        why: {type: object, additionalProperties: true, description: "basis (transition, engagement or account_top_recent) and the figures the pick was made from"}
+        why: {type: object, additionalProperties: true, description: "Decision basis and ranking inputs. Pooled decisions include source pool, destination, confidence, kind, score, reason and exposure counts."}
 
     LtvSummary:
       type: object
@@ -28337,7 +29781,7 @@ components:
         aov: {type: number, example: 22.28125}
         repeat_rate: {type: number, example: 0.5, description: "0 to 1"}
         mrr: {type: number, example: 29.99}
-        spend: {type: number, example: 0.75, description: "Click cost in the window"}
+        spend: {type: number, example: 0.75, description: "Click cost in the window, what the platform billed where the spend ledger has it"}
         cac: {type: number, example: 0.375, description: "Spend per customer acquired"}
         ltv_cac: {type: number, example: 118.833333333, description: "Revenue per ad dollar; 0 with no spend"}
 
@@ -29400,6 +30844,10 @@ components:
             has a source marked chatgpt_ads: that spend went only to those
             sources' clicks, and a click of another source with the same ad id
             kept its CPC.
+        currency:
+          type: string
+          description: The account currency the amounts are in (the attribution and LTV breakdowns only).
+          example: USD
 
     SpendRow:
       type: object
@@ -29484,7 +30932,7 @@ components:
           type: boolean
         complete:
           type: boolean
-          description: Whether the last run read through to now and left nothing out, and `left_out` is empty
+          description: Whether the last run read through to now, with OpenAI's conversions, and left nothing out, and `left_out` is empty
         backfilled_at:
           type: integer
           nullable: true
@@ -30585,6 +32033,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AttributionBreakdownRow"
+        spend_ledger:
+          $ref: "#/components/schemas/SpendLedgerNote"
         totals:
           type: object
           properties:
@@ -31276,7 +32726,8 @@ components:
             days, recorded as match_method same_ip; 0 credits none. An account
             made from 1.9.79 on starts at 0, one from before the upgrade at 1.
             Never made for a visitor given no p202vid cookie (the privacy
-            setting, a p202_consent other than 1, a campaign's identity_signals 0).
+            setting, a p202_consent other than 1, a campaign's identity_signals 0),
+            nor at an address one of the account's clicks was refused from in that time.
         user_pref_click_id_params:
           type: string
           maxLength: 255
@@ -32966,10 +34417,22 @@ components:
       properties:
         dry_run: {type: boolean}
         unchanged: {type: boolean, description: Nothing needed changing, so nothing was sent}
-        action: {type: string, enum: [pause, activate, set-template, attach-event-settings]}
+        action: {type: string, enum: [pause, activate, set-template, attach-event-settings, set-hints, set-target, create-ad-group]}
         level: {type: string, enum: [campaigns, ad-groups, ads]}
         record:
           $ref: "#/components/schemas/AdPlatformObject"
+        id: {type: string, description: OpenAI's ID for a created ad group}
+        created: {type: boolean, description: OpenAI returned an ID for the new ad group}
+        verified: {type: boolean, description: The returned settings match the create request}
+        unverified_fields:
+          type: array
+          items: {type: string}
+          description: The created ad group's settings that differed or could not be verified
+        warning: {type: string, description: What to check before activating an unverified ad group}
+        create:
+          type: object
+          additionalProperties: true
+          description: The concrete create request shown in an ad group preview
         change:
           type: object
           description: With dry_run, each field that would change, from and to
@@ -33072,7 +34535,8 @@ components:
       type: object
       description: |
         What is sent and when. Every type takes `campaign_ids`,
-        `send_user_data` and `ip_address`; GA4 and Google Ads take `consent`
+        `send_user_data` and `ip_address`, and every type but GA4 and Google
+        Ads `refund_rate`; GA4 and Google Ads take `consent`
         (ChatGPT Ads, Meta, TikTok and LinkedIn refuse it: none of them has a
         field that states a visitor's consent to measurement, so a visitor who
         may be in the EEA, the UK or Switzerland is withheld from them, and a
@@ -33112,6 +34576,16 @@ components:
             names no visitor, so it never counts as an identifier a platform requires: a Meta, TikTok or
             LinkedIn event whose only customer field would be the network fails unsent. Only a value other
             than full is stored and served.
+        refund_rate:
+          type: number
+          minimum: 0
+          maximum: 0.9
+          description: >-
+            ChatGPT Ads, Meta, TikTok and LinkedIn only (GA4 and Google Ads refuse it: each refund is sent to
+            them as a correction). These platforms take no refund back, so a sale goes at its value net of
+            refunds so far times one minus this share, and a sale refunded in full before it goes is not sent.
+            Left out, the account's own rate is used: learned from its refunds once a backtest on its sales
+            shows it predicts better than none, else 0. Only a value that was set is stored and served.
         consent:
           type: object
           description: |
@@ -33278,14 +34752,20 @@ components:
         min_profit: {type: string, nullable: true, description: "A minimum profit per sale in the account currency."}
         others: {type: string, enum: [custom, withhold], default: custom}
         value: {type: string, enum: [revenue, profit], default: revenue}
-        margin_pct: {type: number, nullable: true, minimum: 0, maximum: 100, description: "Gross margin used for profit; the campaign's, then the account's, when left out."}
+        margin_pct: {type: number, nullable: true, minimum: 0.01, maximum: 100, multipleOf: 0.01, description: "Gross margin used for profit, defaulting to the campaign margin and then the account margin."}
         since: {type: integer, readOnly: true, description: "When the strategy was switched on, kept by Prosper202."}
     DestinationDelivery:
       type: object
       properties:
         delivery_id: {type: integer}
         conv_id: {type: integer, nullable: true, description: null for a test}
-        kind: {type: string, enum: [conversion, test]}
+        kind:
+          type: string
+          enum: [conversion, correction, test]
+          description: >-
+            A correction tells Google Ads or GA4 that a sale it holds changed: Google Ads gets the order's
+            value restated (retracted when nothing of it counts), GA4 a refund event. conv_id is the refund,
+            or the conversion whose deletion or return changed the order.
         status: {type: string, enum: [pending, sent, failed, withheld, cancelled]}
         attempts: {type: integer}
         next_attempt_at: {type: integer}

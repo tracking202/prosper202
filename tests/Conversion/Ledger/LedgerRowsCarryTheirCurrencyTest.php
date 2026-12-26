@@ -37,6 +37,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
     ];
 
     private const ROW = 'row';
+    private const SIGN = 'sign';
     private const NETS = 'nets';
     private const TOTALS = 'totals';
 
@@ -51,12 +52,17 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         '202-config/Conversion/Ledger/RevenueCurrencies.php' => [self::ROW, 'the per-currency totals themselves'],
         '202-config/Destinations/DestinationQueue.php' => [self::ROW, 'an ad platform is sent the row\'s currency, and nothing for a row with none'],
         '202-config/Click/PurLinkPixels.php' => [self::ROW, 'the pixel\'s tokens carry the row\'s currency'],
+        '202-config/Bridge/PaidConfirmation.php' => [self::ROW, 'the confirmation sends the row\'s currency with its amount, and only when it is the account\'s at the sale\'s time'],
         '202-config/migrations/run_ltv_backfill.php' => [self::ROW, 'the revenue event it makes is in the row\'s currency'],
         '202-config/Conversion/UploadBatchUndo.php' => [self::ROW, 'the undo preview lists each row in its currency and sums per currency; a click\'s value before and after nets its own rows'],
         'api/v3/Controllers/ConversionsController.php' => [self::ROW, 'each conversion is answered with its currency; the match-method totals list other currencies beside them'],
         '202-config/functions-upgrade.php' => [self::ROW, 'the upgrade: it gives the rows their currency'],
         '202-config/PaymentNotification/Processor.php' => [self::NETS, 'compares a refund with the sale it reverses, on one click, and reads the account\'s currency to say when a provider states another'],
+        '202-config/Conversion/Ledger/TransactionSale.php' => [self::ROW, 'returns the selected reversal sale with its recorded currency'],
+        '202-config/PaymentNotification/ProviderReceipt.php' => [self::SIGN, 'checks only the sign of a historic payout to identify a sale that already owns the receipt, regardless of its currency'],
+        '202-config/Goals/WebEvents.php' => [self::SIGN, 'tells an event\'s plain conversion from a refund that arrived without its sale, whatever the currency'],
         '202-config/Update/SubidBatch.php' => [self::NETS, 'compares an uploaded line with the sale already on its click; the message mentions a currency sign'],
+        '202-config/Destinations/RefundRate.php' => [self::NETS, 'learns the share of a sale its own reversals took back, a ratio of two amounts in the sale\'s currency'],
         '202-config/Attribution/CountedAmount.php' => [self::NETS, 'a sale less its own reversals, which take the sale\'s currency'],
         '202-config/Notifications/NotificationOutbox.php' => [self::NETS, 'the traffic source\'s postback URL has a payout token and none for a currency: the number is sent as recorded'],
         '202-config/Conversion/Ledger/LedgerReportSql.php' => [self::TOTALS, 'the reports\' counted parts, added per click and group; RevenueCurrencies says what the period holds in other currencies'],

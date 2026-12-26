@@ -44,7 +44,9 @@ contract vectors and the eval cases the bundled SDKs and CLI point at) ship.
 - **Every pull request** runs `release-tree.php check-manifest` against the
   tracked files (the `release-manifest` job in `pr-checks.yml`), together with
   `composer validate`, which fails when `composer.lock` has drifted from
-  `composer.json`.
+  `composer.json`. It then installs with `--no-dev` and runs
+  `release-tree.php check-refs`, verify's class check below on the tracked
+  files that ship, so a wrong class name fails there and not at the tag.
 - **`prune`** removes the excluded paths from the staged tree. It refuses,
   before deleting anything, if a path is unclassified.
 - **`verify`** checks the pruned tree before it is zipped:
@@ -404,8 +406,9 @@ docker run --rm -v "$PWD":/src:ro -v "$PWD/dist":/out ubuntu:24.04 bash -c '
   instance, writes `.ax-session/` into the directory it runs in).
 - **`release-tree verify: '<Name>' ... does not resolve through the shipped
   vendor/autoload.php`** — shipped code uses a class that a `--no-dev` install
-  does not provide. Move the package from `require-dev` to `require`, or stop
-  the runtime code depending on it. The `known_unresolved` list in the
+  does not provide. Correct the name, move the package from `require-dev` to
+  `require`, or stop the runtime code depending on it. The PR check
+  (`release-tree check-refs`) normally catches this first. The `known_unresolved` list in the
   manifest is for dead references only, each with the reason. It should
   shrink, never grow.
 - **Go build fails** — confirm `go version` is ≥ 1.27.5 and that
