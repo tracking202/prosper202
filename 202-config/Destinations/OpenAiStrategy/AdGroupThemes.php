@@ -363,15 +363,23 @@ final class AdGroupThemes
         return $out;
     }
 
-    /** Cost per goal event with one prior goal event at $parentCost; the plain cost when there is no parent. */
+    /**
+     * Cost per goal event with one prior goal event at $parentCost; the plain
+     * cost when there is no parent, or credits outweigh its spend. Null when
+     * they outweigh this spend: one ad group's credit must not fail the read.
+     */
     private static function pooled(int $goal, float $spend, ?float $parentCost): ?float
     {
-        if ($parentCost === null) {
-            return $goal > 0 ? $spend / $goal : null;
+        if (!is_finite($spend) || ($parentCost !== null && !is_finite($parentCost))) {
+            throw new \InvalidArgumentException(
+                "Spend and the parent's cost must be finite. Got $spend, " . var_export($parentCost, true)
+            );
         }
-
-        if (!is_finite($spend) || $spend < 0.0 || !is_finite($parentCost) || $parentCost < 0.0) {
-            throw new \InvalidArgumentException("Spend and the parent's cost must be finite and not negative; got $spend, $parentCost");
+        if ($spend < 0.0) {
+            return null;
+        }
+        if ($parentCost === null || $parentCost < 0.0) {
+            return $goal > 0 ? $spend / $goal : null;
         }
 
         return ($parentCost + $spend) / (1.0 + $goal);

@@ -153,7 +153,6 @@ final class DestinationStore
                 $enabled = $patch['enabled'];
             }
             $settings = self::decode((string) $row['settings']);
-            $storedSettings = $settings;
             $credentials = null;
             if (array_key_exists('optimize', $patch)) {
                 // The strategy alone (setStrategy()): the stored settings, read under this lock, keep the rest.
@@ -190,7 +189,7 @@ final class DestinationStore
                     $given += array_intersect_key($stored, array_flip($adapter->credentialKeys()));
                 }
                 [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $given, $kept);
-                $settings = self::strategySince($adapter, $storedSettings, $settings, $now);
+                $settings = self::strategySince($adapter, $held, $settings, $now);
                 if ($credentials !== null && $adapter instanceof AuthorisedDestination && $stored !== []) {
                     // Typed credentials never carry the grant; it stays while it is the same client's.
                     $credentials = $adapter->keptOnReplace($stored, $credentials);

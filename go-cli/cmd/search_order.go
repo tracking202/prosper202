@@ -105,6 +105,7 @@ var orderForms = map[string][]orderForm{
 	"conversion undo-upload":           {{"undo|revert|reverse|roll back|take back|" + deleteOrder, "revenue upload|revenue upload batch|revenue report upload|uploaded revenue report", ""}, {"undo|revert|reverse|roll back|take back", "revenue report", ""}},
 	"destination delete":               {{deleteOrder, "destination|conversion destination|ga4 destination|google ad destination|meta destination|tiktok destination|linkedin destination|chatgpt ad destination|microsoft ad destination|microsoft advertising destination", ""}},
 	"destination geo-bids":             {{"write|push|send|apply", geoBids + "|" + "geo bid to google ad|geo bid to google|geo bid change to google ad|geo bid change to google|geo bid change to google ad campaign|geo bid to google ad campaign", ""}},
+	"destination set-strategy":         {{"turn on|switch on|enable|activate|turn back on|switch back on|" + offOrder + "|change|edit|update|delete|remove", optimizationStrategy, ""}},
 	"forecast-event delete":            {{deleteOrder, "forecast event", ""}},
 	"goal campaign remove":             {{deleteOrder, "goal from campaign|campaign from goal", ""}},
 	"goal delete":                      {{deleteOrder + "|archive", "goal", ""}},
@@ -165,7 +166,10 @@ const (
 	stagedChange = "staged change|staged edit|staged write|pending change|pending edit|proposed change|proposal|change proposed by agent|" +
 		"change the agent proposed|change the agent is waiting on|pending change from agent|pending change proposed by agent|" +
 		"change the assistant proposed|change the assistant is waiting on|pending change proposed by assistant"
-	geoBids    = "geo bid|geo bid change"
+	geoBids              = "geo bid|geo bid change"
+	optimizationStrategy = "optimization strategy|optimization rule|chatgpt strategy|chatgpt ad strategy|chatgpt ad strategy rule|chatgpt optimization strategy|chatgpt ad optimization strategy|" +
+		"chatgpt ad optimization rule|openai strategy|openai ad strategy|openai optimization strategy|openai ad optimization strategy|strategy of destination|strategy on destination|" +
+		"strategy for destination|strategy from destination|optimization strategy of destination|optimization strategy on destination|optimization strategy for destination|optimization strategy from destination"
 	experiment = "experiment|maxx experiment|maxx test"
 )
 
