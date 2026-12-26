@@ -393,7 +393,7 @@ func orderByEffect(ranked []tableScore, commands map[string]*commandInfo, shorts
 	out := make([]effectCandidate, 0, len(ranked))
 	for _, score := range ranked {
 		path := score.command
-		if path == "p202 ltv customer alias remove" && !ask.words[stemWord("alias")] && !ask.words[stemWord("aliases")] {
+		if path == "p202 ltv customer alias remove" && !ask.words[stemWord("alias")] && !ask.words[stemWord("aliases")] && !ask.words[stemWord("identifier")] {
 			continue
 		}
 		// Scoring touches the whole catalog. Only commands with a task or
@@ -1347,6 +1347,29 @@ func continueLookup(previous, part string) string {
 	return ""
 }
 
+// Splitting a sentence strips punctuation and can separate a condition,
+// question or negation from the action it qualifies. Never turn a partial
+// reading of such a request into an instruction to remove or replace data.
+func qualifiedOrder(query string) bool {
+	if strings.ContainsAny(query, "?？") {
+		return true
+	}
+	words := requestWords(query)
+	for i, word := range words {
+		if negates(words, i) || word == "if" || word == "unless" || word == "whether" || word == "but" {
+			return true
+		}
+		if asksLeave[word] && i+1 < len(words) && (words[i+1] == "i" || words[i+1] == "we") {
+			return true
+		}
+	}
+	return takesItBack(words)
+}
+
+func requiresExplicitOrder(r searchResult) bool {
+	return r.Effect == effectDestructive || needsAnOrder(r.Command)
+}
+
 // addSearchSteps answers a request of several tasks part by part: when no
 // one command is a confident answer for all of it, or when two of its parts
 // each begin with a verb ("create a campaign, then make a tracker").
@@ -1390,6 +1413,7 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 	intent, group, resource := a.Intent, "", ""
 	collectionOnly, previousList := false, false
 	hasScopedAction := false
+	qualified := qualifiedOrder(a.Query)
 	for i, p := range parts {
 		ask := askOf(clauses[i], intent)
 		if (i == 0 && initialGet) || (i > 0 && explicitGet(clauses[i])) {
@@ -1511,6 +1535,10 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 			if result.Try == "" {
 				result.Short += ". Filter each parent with " + filter
 			}
+		}
+		if qualified && len(part.Results) > 0 && requiresExplicitOrder(part.Results[0]) {
+			part.GoodMatch, part.Results = false, nil
+			hasScopedAction = true
 		}
 		step := searchStep{Part: p, Intent: ask.intent, GoodMatch: part.GoodMatch, UnknownTerms: part.UnknownTerms, Results: part.Results}
 		if t := part.notInCLI; t != nil {

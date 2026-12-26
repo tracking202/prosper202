@@ -754,9 +754,16 @@ func mcpCLIOnly(tree commandTree, task string) []mcpCLICommand {
 		hasTool["p202 "+strings.Join(s.Command, " ")] = true
 	}
 	answer := runSearch(tree, []string{task}, mcpCLIOnlyMost)
+	said := statedActions(requestWords(task))
+	qualified := qualifiedOrder(task)
 	var out []mcpCLICommand
 	seen := make(map[string]bool)
 	add := func(r searchResult) {
+		// Discovery has no confidence field. Keep explicit selections, never
+		// present their opposite or an unrequested destructive alternative.
+		if requiresExplicitOrder(r) && (qualified || said.rulesOut(r.Command)) {
+			return
+		}
 		if len(out) < mcpCLIOnlyMost && !hasTool[r.Command] && !seen[r.commandLine()] {
 			seen[r.commandLine()] = true
 			out = append(out, mcpCLICommand{r.Command, r.Short, r.Effect, r.Try})
@@ -779,7 +786,10 @@ func mcpCLIOnly(tree commandTree, task string) []mcpCLICommand {
 	if len(answer.Steps) > 0 && len(out) == len(answer.Steps) {
 		return out
 	}
-	for _, r := range answer.Results {
+	for i, r := range answer.Results {
+		if requiresExplicitOrder(r) && (i != 0 || (!answer.GoodMatch && !said.mentions(r.Command))) {
+			continue
+		}
 		if len(answer.Steps) > 0 && r.Effect != effectRead {
 			continue
 		}

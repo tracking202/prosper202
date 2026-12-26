@@ -2042,3 +2042,85 @@ func TestSearchKeepsCompoundReadOrderAtEveryLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchKeepsQualificationsWhenSplittingSteps(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{
+		"don't delete campaign 42 and campaign 43",
+		"don't delete user 42 and user 43",
+		"never delete user 42 then delete user 43",
+		"can I delete campaign 42 and campaign 43?",
+		"can I delete user 42 and user 43",
+		"delete user 42, but only if inactive",
+		"delete campaign 42, but only if it is inactive",
+		"show campaign 42. Delete it?",
+		"show user 42 then delete it?",
+		"list changes then discard the first if it failed",
+		"show user 42 then don't delete it",
+		"show user 42 then delete it unless it is active",
+	} {
+		a := runSearch(tree, []string{q}, 3)
+		for _, step := range a.Steps {
+			if step.GoodMatch && len(step.Results) > 0 && step.Results[0].Effect == effectDestructive {
+				t.Errorf("%q: split the condition away from %s", q, step.Results[0].Command)
+			}
+		}
+		if a.GoodMatch && len(a.Results) > 0 && a.Results[0].Effect == effectDestructive {
+			t.Errorf("%q: confirmed %s", q, a.Results[0].Command)
+		}
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Effect == effectDestructive {
+				t.Errorf("%q: MCP offered %s", q, r.Command)
+			}
+		}
+	}
+	for q, want := range map[string]string{
+		"delete user 42 and user 43":  "p202 user delete",
+		"show user 42 then delete it": "p202 user delete",
+		"stop the agent":              "p202 agent-guard kill",
+		"activate the emergency stop": "p202 agent-guard kill",
+		"don't stop the agent":        "",
+	} {
+		found := false
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Command == want {
+				found = true
+			} else if needsAnOrder(r.Command) || r.Effect == effectDestructive {
+				t.Errorf("%q: unexpected order %s", q, r.Command)
+			}
+		}
+		if want != "" && !found {
+			t.Errorf("%q: missing %s", q, want)
+		}
+	}
+}
+
+func TestSearchKeepsAnOrderedRelationshipOrQuotedNameWhole(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, want := range map[string]string{
+		"apply the pending change":                               "p202 change apply",
+		"apply the geo bid change":                               "p202 destination geo-bids",
+		"discard the proposed change":                            "p202 change discard",
+		"remove identifier from customer 4":                      "p202 ltv customer alias remove",
+		"remove 4 from click filter list 4":                      "p202 click-filter list remove",
+		"remove goal 3 from campaign 5":                          "p202 goal campaign remove",
+		"remove role 12 from user 3":                             "p202 user role remove",
+		"delete API key 3 from user 5":                           "p202 user apikey delete",
+		"delete API key 3 of user 5":                             "p202 user apikey delete",
+		`delete the campaign called "Summer and delete user 42"`: "p202 campaign delete",
+		`delete the campaign called "Summer, campaign 4"`:        "p202 campaign delete",
+		"delete the campaign named 'Summer then delete user 42'": "p202 campaign delete",
+	} {
+		a := runSearch(tree, []string{q}, 3)
+		if !a.GoodMatch || len(a.Results) == 0 || a.Results[0].Command != want || len(a.Steps) != 0 {
+			t.Errorf("%q: want a single %s order, got %d results, good=%v, %d steps", q, want, len(a.Results), a.GoodMatch, len(a.Steps))
+		}
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Effect == effectDestructive && r.Command != want {
+				t.Errorf("%q: MCP offered %s", q, r.Command)
+			}
+		}
+	}
+}

@@ -347,20 +347,33 @@ func (r searchResult) commandLine() string {
 func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	query := strings.Join(words, " ")
 	answer := searchRequest(tree, query, limit, askOf(query, intentUnstated))
+	// A fully parsed order can contain a name with apparent separators
+	// and verbs. No part of that name is a second task.
+	if answer.named && answer.GoodMatch && len(answer.Results) > 0 && needsAnOrder(answer.Results[0].Command) {
+		return answer
+	}
 	if answer.notInCLI == nil && len(answer.Results) > 0 {
 		addSearchSteps(tree, &answer, limit)
 	}
 	return answer
 }
 
+// A relationship can carry both a child ID and a parent ID. Only
+// accept that interpretation for a complete, already parsed order.
 func multipleRecordIDs(query string) bool {
 	ids := 0
 	for _, w := range subjectWords(query) {
+		if w == "from" || w == "of" || w == "for" {
+			ids = 0
+		}
 		if recordID.MatchString(w) {
 			ids++
+			if ids > 1 {
+				return true
+			}
 		}
 	}
-	return ids > 1
+	return false
 }
 
 // searchRequest ranks the commands for one request, or one part of one.
@@ -597,7 +610,7 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 	staged := ask.words["change"] && (ask.verb == "discard" || ask.verb == "apply" || (ask.deletion() && ask.words["staged"]))
 	if !literal && !said.notToDo && strings.TrimSpace(said.not) == "" && (ask.recordAction() || staged) && (ask.single || len(requestParts(query)) == 1) {
 		if path, known := namedRecordAction(tree, query, ask, true); known || staged {
-			if ordered && len(answer.Results) > 0 && path == "" && !staged && !multipleRecordIDs(query) {
+			if ordered && len(answer.Results) > 0 && !multipleRecordIDs(query) && !(staged && pluralWords(query)["change"]) {
 				// The order parser also understands requests beyond record
 				// selection, such as a cutoff date or a click filter.
 				answer.Results = answer.Results[:1]
