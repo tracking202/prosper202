@@ -162,8 +162,11 @@ A skill in `202-config/Skills/skills.json` that carries a `version` (today
 `chatgpt-ads`) takes signed updates, so its steps can follow an ad platform's
 changes without a release. An install's hourly cron asks
 `https://my.tracking202.com/api/v3/skill-updates/<skill>?after=<version>&prosper202=<version>`
-once a day and expects `{"data": {"envelope": "…"}}` (`null`, or a 404, when
-there is none newer). `Prosper202\Skills\SkillUpdate` checks the envelope:
+once a day and expects `{"data": {"envelope": "…"}}`. Return HTTP 200 with
+`{"data": {"envelope": null}}` when there is no newer version. A missing
+endpoint (HTTP 404) records a failed check in `last_problem` and leaves
+the served version unchanged. `Prosper202\Skills\SkillUpdate` checks the
+envelope as follows.
 
 - The envelope is `{"format": "p202-skill-update/1", "key_id", "payload",
   "signature"}`. `payload` is base64 of the payload's JSON bytes; `signature`
@@ -200,10 +203,11 @@ file. Publishing an update, after the skill's text and a higher `version`
 are merged:
 
 ```bash
-git archive v1.9.81 202-config/Skills | tar -x -C /tmp/skills-1.9.81
+skills_dir="$(mktemp -d)"
+git archive v1.9.81 202-config/Skills | tar -x -C "$skills_dir"
 P202_SKILL_SIGNING_KEY="$(cat ~/p202-skill-signing-2027a.key)" P202_SKILL_SIGNING_KEY_ID=skill-2027a \
   php build/scripts/sign-skill-update.php sign chatgpt-ads \
-  --against /tmp/skills-1.9.81/202-config/Skills --min-prosper202 1.9.81 \
+  --against "$skills_dir/202-config/Skills" --min-prosper202 1.9.81 \
   --notes "Step 7: OpenAI's new hint limit" --out chatgpt-ads-1.1.0.json
 ```
 

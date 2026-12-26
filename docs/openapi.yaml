@@ -9846,9 +9846,11 @@ paths:
       tags: [Reports]
       summary: Check for skill updates now
       description: >-
-        Fetches and verifies an update of every skill in auto mode, or of
-        `skill` whatever its mode, from my.tracking202.com. The hourly cron
-        does the same once a day. An update is installed only when its
+        Checks every skill in auto mode or just the named `skill`.
+        A pinned or disabled skill is skipped even when named. A check
+        that overlaps a mode change or a newer installation leaves the
+        newer state intact. The hourly cron checks my.tracking202.com
+        once a day. An update is installed only when its
         signature, its format, its version (newer than the one served) and
         the Prosper202 version it needs all pass. Admins only.
       operationId: reportSkillUpdatesCheck

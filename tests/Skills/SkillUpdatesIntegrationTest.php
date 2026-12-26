@@ -114,8 +114,11 @@ final class SkillUpdatesIntegrationTest extends TestCase
         $results = $updates->check(1_000_000);
         self::assertSame([['skill' => 'chatgpt-ads', 'result' => 'installed', 'version' => '1.1.0']], $results);
         self::assertCount(1, $this->asked);
-        self::assertSame('https://my.tracking202.com/api/v3/skill-updates/chatgpt-ads?after=1.0.0&prosper202=1.9.81', $this->asked[0],
-            'the request names the skill, the version it has and the release, and nothing about the install');
+        self::assertSame(
+            'https://my.tracking202.com/api/v3/skill-updates/chatgpt-ads?after=1.0.0&prosper202=1.9.81',
+            $this->asked[0],
+            'the request names the skill, the version it has and the release, and nothing about the install'
+        );
 
         $bundle = $updates->bundle();
         self::assertSame('update', $bundle->summary('chatgpt-ads')['source']);
@@ -204,6 +207,101 @@ final class SkillUpdatesIntegrationTest extends TestCase
         self::assertSame('bundled', $updates->bundle()->summary('chatgpt-ads')['source'], 'a mode this release does not know is off');
     }
 
+    /** A response that arrives after an admin changed the mode cannot replace the retained version. */
+    public function testPinningOrTurningOffDuringAFetchKeepsTheVersionTheAdminSaw(): void
+    {
+        $controller = new SkillsController(self::$db, 1, fn (): SkillUpdates => $this->updates());
+        $this->offer('1.1.0');
+        self::assertSame('installed', $this->updates()->check(1_000_000)[0]['result']);
+
+        foreach (['pinned' => '1.1.0', 'off' => '1.0.0'] as $mode => $served) {
+            $this->offer('1.2.0');
+            $updates = $this->updatesDuring(static function () use ($controller, $mode): void {
+                $controller->setUpdateMode('chatgpt-ads', ['mode' => $mode]);
+            });
+            $check = $updates->check(1_000_200)[0];
+            $status = $controller->updates()['data']['skills'][0];
+            self::assertSame('1.1.0', $status['stored_version']);
+            self::assertSame($served, $controller->show('chatgpt-ads', [])['data']['version']);
+            self::assertSame('skipped', $check['result']);
+            self::assertSame(1_000_000, $status['checked_at']);
+            $controller->setUpdateMode('chatgpt-ads', ['mode' => 'auto']);
+        }
+        self::assertSame('installed', $this->updates()->check(1_000_300)[0]['result']);
+        self::assertSame('1.2.0', $controller->show('chatgpt-ads', [])['data']['version']);
+    }
+
+    /** An admin and cron can start with the same version in the same second. */
+    public function testALateCheckCannotUndoANewerInstallOrItsStatus(): void
+    {
+        $this->offer('1.1.0');
+        $first = $this->updatesDuring(function (): void {
+            $this->offer('1.2.0');
+            self::assertSame('installed', $this->updates()->check(1_000_000)[0]['result']);
+        });
+        $result = $first->check(1_000_000, null, true)[0];
+        self::assertSame('1.2.0', $this->updates()->bundle()->version('chatgpt-ads'));
+        self::assertSame('skipped', $result['result']);
+
+        $this->answer = ['status' => 503, 'body' => 'busy', 'redirect' => null, 'error' => ''];
+        $failed = $this->updatesDuring(function (): void {
+            $this->offer('1.3.0');
+            self::assertSame('installed', $this->updates()->check(1_000_200)[0]['result']);
+        });
+        $failed->check(1_000_100);
+        $status = $this->updates()->status()['skills'][0];
+        self::assertSame('1.3.0', $status['served_version']);
+        self::assertSame(1_000_200, $status['checked_at']);
+        self::assertNull($status['last_problem']);
+    }
+
+    /** A missing portal endpoint is an error. A later null envelope clears the problem. */
+    public function testMissingEndpointAndNoNewerVersionKeepTheInstalledSkillWithDistinctStatus(): void
+    {
+        $this->offer('1.1.0');
+        $updates = $this->updates();
+        $updates->check(1_000_000);
+        $this->answer = ['status' => 404, 'body' => 'Not Found', 'redirect' => null, 'error' => ''];
+        self::assertSame('failed', $updates->check(1_000_100)[0]['result']);
+        $status = $updates->status()['skills'][0];
+        self::assertStringContainsString('offers no updates', $status['last_problem']);
+        self::assertSame('1.1.0', $status['served_version']);
+        self::assertSame(1_000_000, $status['installed_at']);
+
+        $this->answer = ['status' => 200, 'body' => '{"data":{"envelope":null}}', 'redirect' => null, 'error' => ''];
+        self::assertSame('none_newer', $updates->check(1_000_200)[0]['result']);
+        $status = $updates->status()['skills'][0];
+        self::assertNull($status['last_problem']);
+        self::assertSame('1.1.0', $status['served_version']);
+        self::assertSame(1_000_000, $status['installed_at']);
+    }
+
+    private function offer(string $version): void
+    {
+        $payload = SkillUpdateTest::payload();
+        $payload['skill']['version'] = $version;
+        $envelope = SkillUpdateTest::envelope($payload, $this->secret);
+        $this->answer = [
+            'status' => 200, 'body' => json_encode(['data' => ['envelope' => $envelope]], JSON_THROW_ON_ERROR),
+            'redirect' => null, 'error' => '',
+        ];
+    }
+
+    private function updatesDuring(callable $whileFetching): SkillUpdates
+    {
+        return new SkillUpdates(
+            $this->store(),
+            SkillBundle::load(),
+            new SkillUpdate(['k-test' => $this->public]),
+            '1.9.81',
+            function (array $options) use ($whileFetching): array {
+                $answer = ($this->hop())($options);
+                $whileFetching();
+                return $answer;
+            }
+        );
+    }
+
     public function testTheControllerServesTheUpdateAndRefusesBadInput(): void
     {
         $this->answer['body'] = json_encode(['data' => ['envelope' => SkillUpdateTest::envelope(SkillUpdateTest::payload(), $this->secret)]], JSON_THROW_ON_ERROR);
@@ -226,12 +324,13 @@ final class SkillUpdatesIntegrationTest extends TestCase
         self::assertSame('off', $set['data']['skills'][0]['mode']);
         self::assertSame('bundled', $controller->show('chatgpt-ads', [])['data']['source']);
 
-        foreach ([
+        $invalid = [
             static fn () => $controller->show('chatgpt-ads', ['source' => 'newest']),
             static fn () => $controller->setUpdateMode('chatgpt-ads', ['mode' => 'sometimes']),
             static fn () => $controller->setUpdateMode('chatgpt-ads', ['mode' => 'auto', 'also' => 1]),
             static fn () => $controller->checkUpdates(['skill' => 'ad-account-audit']),
-        ] as $i => $call) {
+        ];
+        foreach ($invalid as $i => $call) {
             try {
                 $call();
                 self::fail("case $i was not refused");

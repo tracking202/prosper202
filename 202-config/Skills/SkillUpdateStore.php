@@ -57,24 +57,56 @@ final class SkillUpdateStore
         $this->conn->executeUpdate($stmt);
     }
 
-    /** A verified update, now the one in use; the check that found it is recorded with it. */
-    public function accept(string $skillId, string $version, string $envelope, int $now): void
-    {
-        $stmt = $this->conn->prepareWrite('INSERT INTO `' . TableRegistry::SKILL_UPDATES . '`'
-            . ' (skill_id, version, envelope, installed_at, checked_at, last_problem) VALUES (?, ?, ?, ?, ?, NULL)'
-            . ' ON DUPLICATE KEY UPDATE version = VALUES(version), envelope = VALUES(envelope), installed_at = VALUES(installed_at),'
-            . ' checked_at = VALUES(checked_at), last_problem = NULL');
-        $this->conn->bind($stmt, 'sssii', [$skillId, $version, $envelope, $now, $now]);
-        $this->conn->executeUpdate($stmt);
-    }
-
-    /** A check that changed nothing: null when it found nothing newer, else why nothing was taken. */
-    public function recordCheck(string $skillId, ?string $problem, int $now): void
-    {
-        $problem = $problem === null ? null : mb_substr($problem, 0, 255);
-        $stmt = $this->conn->prepareWrite('INSERT INTO `' . TableRegistry::SKILL_UPDATES . '` (skill_id, checked_at, last_problem) VALUES (?, ?, ?)'
-            . ' ON DUPLICATE KEY UPDATE checked_at = VALUES(checked_at), last_problem = VALUES(last_problem)');
-        $this->conn->bind($stmt, 'sis', [$skillId, $now, $problem]);
-        $this->conn->executeUpdate($stmt);
+    /**
+     * Save a completed check only if the skill still has the state we checked.
+     * The network request and verification finish before we take the row lock.
+     *
+     * @param array{envelope: ?string, checked_at: ?int, last_problem: ?string}|null $before
+     * @param array{version: string, envelope: string}|null $update A verified newer version.
+     */
+    public function finishCheck(
+        string $id,
+        ?array $before,
+        int $now,
+        ?string $problem,
+        ?array $update
+    ): bool {
+        return $this->conn->transaction(function () use ($id, $before, $now, $problem, $update): bool {
+            $table = '`' . TableRegistry::SKILL_UPDATES . '`';
+            // A first check has no row yet. This also locks an existing row
+            // against other checks and the admin's mode change until commit.
+            $lock = $this->conn->prepareWrite(
+                "INSERT INTO $table (skill_id) VALUES (?) ON DUPLICATE KEY UPDATE skill_id = skill_id"
+            );
+            $this->conn->bind($lock, 's', [$id]);
+            $this->conn->executeUpdate($lock);
+            $read = $this->conn->prepareWrite(
+                "SELECT mode, envelope, checked_at, last_problem FROM $table WHERE skill_id = ? FOR UPDATE"
+            );
+            $this->conn->bind($read, 's', [$id]);
+            $row = $this->conn->fetchOne($read);
+            if (
+                $row === null || $row['mode'] !== 'auto'
+                || $row['envelope'] !== ($before['envelope'] ?? null)
+                || ($row['checked_at'] === null ? null : (int) $row['checked_at']) !== ($before['checked_at'] ?? null)
+                || $row['last_problem'] !== ($before['last_problem'] ?? null)
+            ) {
+                return false;
+            }
+            if ($update !== null) {
+                $stmt = $this->conn->prepareWrite(
+                    "UPDATE $table SET version = ?, envelope = ?, installed_at = ?, checked_at = ?, last_problem = NULL"
+                    . ' WHERE skill_id = ?'
+                );
+                $this->conn->bind($stmt, 'ssiis', [$update['version'], $update['envelope'], $now, $now, $id]);
+            } else {
+                $stmt = $this->conn->prepareWrite(
+                    "UPDATE $table SET checked_at = ?, last_problem = ? WHERE skill_id = ?"
+                );
+                $this->conn->bind($stmt, 'iss', [$now, $problem === null ? null : mb_substr($problem, 0, 255), $id]);
+            }
+            $this->conn->executeUpdate($stmt);
+            return true;
+        });
     }
 }

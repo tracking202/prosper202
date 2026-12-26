@@ -136,34 +136,35 @@ final class SkillUpdates
             }
             $current = $row === null ? null : $this->inUse($id, $row);
             $after = $current !== null && $current['ok'] === true ? $current['version'] : $shipped;
-            $results[] = ['skill' => $id] + $this->checkOne($id, $after, $now);
+            $results[] = ['skill' => $id] + $this->checkOne($id, $after, $now, $row);
         }
         return $results;
     }
 
-    /** @return array{result: string, version?: string, problem?: string} */
-    private function checkOne(string $id, string $after, int $now): array
+    /**
+     * @param array{envelope: ?string, checked_at: ?int, last_problem: ?string}|null $before
+     * @return array{result: string, version?: string, problem?: string}
+     */
+    private function checkOne(string $id, string $after, int $now, ?array $before): array
     {
         $fetched = $this->fetch($id, $after);
+        $update = null;
+        $result = ['result' => 'none_newer'];
         if ($fetched['problem'] !== null) {
-            $this->store->recordCheck($id, $fetched['problem'], $now);
-            return ['result' => 'failed', 'problem' => $fetched['problem']];
+            $result = ['result' => 'failed', 'problem' => $fetched['problem']];
+        } elseif ($fetched['envelope'] !== null) {
+            $verified = $this->verifier->verify($fetched['envelope'], $id, $this->shipped, $this->prosper202);
+            if ($verified['ok'] === false) {
+                $result = ['result' => 'refused', 'problem' => $verified['problem']];
+            } elseif (version_compare($verified['version'], $after, '>')) {
+                $update = ['version' => $verified['version'], 'envelope' => $fetched['envelope']];
+                $result = ['result' => 'installed', 'version' => $verified['version']];
+            }
         }
-        if ($fetched['envelope'] === null) {
-            $this->store->recordCheck($id, null, $now);
-            return ['result' => 'none_newer'];
+        if (!$this->store->finishCheck($id, $before, $now, $result['problem'] ?? null, $update)) {
+            return ['result' => 'skipped', 'problem' => 'The skill or its update settings changed during the check.'];
         }
-        $verified = $this->verifier->verify($fetched['envelope'], $id, $this->shipped, $this->prosper202);
-        if ($verified['ok'] === false) {
-            $this->store->recordCheck($id, $verified['problem'], $now);
-            return ['result' => 'refused', 'problem' => $verified['problem']];
-        }
-        if (version_compare($verified['version'], $after, '<=')) {
-            $this->store->recordCheck($id, null, $now);
-            return ['result' => 'none_newer'];
-        }
-        $this->store->accept($id, $verified['version'], $fetched['envelope'], $now);
-        return ['result' => 'installed', 'version' => $verified['version']];
+        return $result;
     }
 
     /**
@@ -199,8 +200,10 @@ final class SkillUpdates
         } catch (\JsonException) {
             return ['envelope' => null, 'problem' => 'The update service\'s answer is not JSON.'];
         }
-        if (!is_array($data) || !is_array($data['data'] ?? null) || !array_key_exists('envelope', $data['data'])
-            || !($data['data']['envelope'] === null || is_string($data['data']['envelope']))) {
+        if (
+            !is_array($data) || !is_array($data['data'] ?? null) || !array_key_exists('envelope', $data['data'])
+            || !($data['data']['envelope'] === null || is_string($data['data']['envelope']))
+        ) {
             return ['envelope' => null, 'problem' => 'The update service\'s answer has no envelope field.'];
         }
         return ['envelope' => $data['data']['envelope'], 'problem' => null];

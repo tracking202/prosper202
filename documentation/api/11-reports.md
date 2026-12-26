@@ -1965,7 +1965,9 @@ is fetched or used.
   is not served.
 - `POST /reports/skills/updates/check` with `{}` or `{"skill": "chatgpt-ads"}`
   checks now and answers what each check found (`installed`, `none_newer`,
-  `refused`, `failed` or `skipped`). Admins only.
+  `refused`, `failed` or `skipped`). Only skills in auto mode are fetched,
+  even when named. If the mode or stored update changes while the request
+  is in flight, the answer is `skipped` and the newer state is kept. Admins only.
 - `PATCH /reports/skills/updates/{id}` with `{"mode": "pinned"}`: `auto`
   (default) checks and serves a verified update, `pinned` keeps the update in
   use and fetches nothing, `off` serves the skill as shipped. Admins only.
