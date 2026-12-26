@@ -91,7 +91,9 @@ final class WeeklyBriefController
      */
     public function planned(int $userId, array $payload): array
     {
-        return ['enabled' => $this->asked($userId, $payload)];
+        $enabled = $this->asked($userId, $payload);
+
+        return ['enabled' => $enabled];
     }
 
     /** @param array<array-key, mixed> $payload */

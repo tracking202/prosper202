@@ -12,6 +12,7 @@ use Prosper202\Attention\AttentionItem;
 use Prosper202\Attention\AttentionList;
 use Prosper202\Attention\AttentionSignals;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\Report\AccountZone;
 use Prosper202\Report\ClientReport\ClientReportFormat;
 
@@ -138,7 +139,7 @@ final class WeeklyBrief
         $by = array_column($report['figures'], null, 'metric');
         $cost = $by['cost'];
         $value = $by['value'] ?? null;
-        if ($answer['other_currencies'] === [] && $answer['previous_other_currencies'] === []) {
+        if (!ClickCurrencies::hasMoney($answer['other_currencies']) && !ClickCurrencies::hasMoney($answer['previous_other_currencies'])) {
             $format = new ClientReportFormat((string) $answer['currency']);
             $net = (float) ($value['recorded'] ?? 0) - (float) $cost['recorded'];
             $before = $cost['previous'] === null || ($value !== null && $value['previous'] === null)

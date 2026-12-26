@@ -20,7 +20,10 @@ use Prosper202\Report\AccountZone;
  */
 
 AUTH::require_user();
-if (!$userObj->hasPermission('access_to_personal_settings') || !$userObj->hasPermission('access_to_campaign_data')) {
+if (
+    !$userObj->hasPermission('access_to_personal_settings')
+    || !WeeklyBrief::mayRead(ApiAuth::forSignedInUser((int) $_SESSION['user_own_id'], $db), $db)
+) {
     header('location: ' . get_absolute_url() . '202-account/');
     exit;
 }
