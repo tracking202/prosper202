@@ -145,29 +145,39 @@ final class RetainedConfigClickIntegrationTest extends TestCase
             "<?php\ninclude __DIR__ . '/' . (\$_SERVER['HTTP_X_TEST_CONFIG'] ?? 'retained') . '.php';\n"
         );
 
+        self::$log = (string) tempnam(sys_get_temp_dir(), 'p202srv');
+        [self::$server, self::$base] = self::serve();
+    }
+
+    /** @return array{resource, string} */
+    private static function serve(string $disabled = ''): array
+    {
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         $name = (string) stream_socket_get_name($probe, false);
         fclose($probe);
         $port = (int) substr($name, strrpos($name, ':') + 1);
-        self::$log = (string) tempnam(sys_get_temp_dir(), 'p202srv');
-        self::$server = proc_open(
+        $options = $disabled === '' ? [] : ['-d', "disable_functions=$disabled"];
+        $server = proc_open(
             [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log,
-                '-S', "127.0.0.1:$port", '-t', self::$tree],
+                ...$options, '-S', "127.0.0.1:$port", '-t', self::$tree],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
             null,
             // Visitors stand in through X-Forwarded-For from this machine (TrustedProxies).
             ['P202_TRUSTED_PROXIES' => '127.0.0.1'] + getenv()
         );
+        self::assertIsResource($server);
         for ($i = 0; $i < 50; $i++) {
             $socket = @fsockopen('127.0.0.1', $port);
             if ($socket !== false) {
                 fclose($socket);
-                self::$base = "http://127.0.0.1:$port";
-                break;
+                return [$server, "http://127.0.0.1:$port"];
             }
             usleep(100000);
         }
+        proc_terminate($server);
+        proc_close($server);
+        self::fail('php -S did not answer');
     }
 
     public static function tearDownAfterClass(): void
@@ -272,15 +282,7 @@ final class RetainedConfigClickIntegrationTest extends TestCase
         for ($try = 0; $try < self::CLICKS; $try++) {
             $clicks = self::clicks();
             $before = self::connections();
-            $ch = curl_init(
-                self::$base . '/tracking202/redirect/dl.php?t202id=' . (self::TRACKER + self::PUBLIC_OFFSET)
-            );
-            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 20,
-                CURLOPT_HTTPHEADER => ['X-Forwarded-For: 198.51.100.' . (20 + $try)],
-                CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36']);
-            $out = (string) curl_exec($ch);
-            $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-            curl_close($ch);
+            [$status, $out] = self::click('retained', 20 + $try);
             $fewest = min($fewest, self::connections() - $before);
             $answers[] = $status;
             if (
@@ -348,6 +350,38 @@ final class RetainedConfigClickIntegrationTest extends TestCase
         self::assertSame($clicks, self::clicks(), 'no click could be saved while the place was held');
     }
 
+    /** @return array<string, array{string, string}> */
+    public static function restrictedHosts(): array
+    {
+        return [
+            'ordinary connection without statistics' => ['mysqli_get_client_stats', 'current'],
+            'primary fallback without delays' => ['usleep', 'retained'],
+        ];
+    }
+
+    /** @dataProvider restrictedHosts */
+    public function testClickStillRedirectsAndIsSavedWithoutEachRetryHelper(string $disabled, string $config): void
+    {
+        self::requireServed();
+        [$server, $base] = self::serve($disabled);
+        try {
+            $before = self::clicks();
+            // Without waits the retained config can still lose a click to a slow release.
+            for ($try = 0; $try < 5; $try++) {
+                [$status, $out] = self::click($config, 180 + $try, $base);
+                if ($config === 'current' || $status !== 503) {
+                    break;
+                }
+            }
+            self::assertSame(302, $status, "disabled $disabled\n" . (string) file_get_contents(self::$log));
+            self::assertMatchesRegularExpression('~^Location: https://shop\.example\.com/winter\?sid=\d+~mi', $out);
+            self::assertSame(1, self::clicks() - $before);
+        } finally {
+            proc_terminate($server);
+            proc_close($server);
+        }
+    }
+
     private static function requireServed(): void
     {
         self::requireScratch();
@@ -356,20 +390,26 @@ final class RetainedConfigClickIntegrationTest extends TestCase
         }
     }
 
-    private static function click(string $config, int $visitor): void
+    /** @return array{int, string} HTTP status and response including headers */
+    private static function click(string $config, int $visitor, ?string $base = null): array
     {
-        $ch = curl_init(self::$base . '/tracking202/redirect/dl.php?t202id=' . (self::TRACKER + self::PUBLIC_OFFSET));
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20,
+        $url = ($base ?? self::$base) . '/tracking202/redirect/dl.php?t202id=' . (self::TRACKER + self::PUBLIC_OFFSET);
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 20,
             CURLOPT_HTTPHEADER => ["X-Forwarded-For: 198.51.100.$visitor", "X-Test-Config: $config"],
             CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36']);
-        self::assertNotFalse(curl_exec($ch), curl_error($ch));
+        $out = curl_exec($ch);
+        self::assertIsString($out, curl_error($ch));
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         curl_close($ch);
+
+        return [$status, $out];
     }
 
     /** The limited user's one connection, once the last request's is gone. */
     private function onlyPlace(): \mysqli
     {
-        for ($try = 0; ; $try++) {
+        for ($try = 0;; $try++) {
             try {
                 return new \mysqli(
                     (string) getenv('P202_TEST_DB_HOST'),

@@ -101,10 +101,14 @@ final class ConnectionFactory
 
     /**
      * How many connections this process has been given so far; one that was
-     * refused is not counted. Always 0 where mysqlnd.collect_statistics is off.
+     * refused is not counted. Returns 0 where client statistics are unavailable.
      */
     public static function opened(): int
     {
+        if (!function_exists('mysqli_get_client_stats')) {
+            return 0;
+        }
+
         return (int) (mysqli_get_client_stats()['connect_success'] ?? 0);
     }
 
@@ -121,7 +125,8 @@ final class ConnectionFactory
      */
     public static function openOnceReleased(callable $open, bool $closedOne, ?callable $wait = null): \mysqli
     {
-        $wait ??= usleep(...);
+        // A host can disable usleep. Still try the primary once, without waiting or retrying.
+        $wait ??= function_exists('usleep') ? usleep(...) : null;
         $waits = $closedOne ? self::RELEASE_WAITS_US : [];
         while (true) {
             try {
@@ -131,7 +136,7 @@ final class ConnectionFactory
                 }
                 throw new \mysqli_sql_exception((string) $connection->connect_error, $connection->connect_errno);
             } catch (\mysqli_sql_exception $refused) {
-                if ($waits === [] || !in_array($refused->getCode(), self::FULL_ERRNOS, true)) {
+                if ($wait === null || $waits === [] || !in_array($refused->getCode(), self::FULL_ERRNOS, true)) {
                     throw $refused;
                 }
                 $wait(array_shift($waits));
