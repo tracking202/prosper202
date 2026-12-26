@@ -22,7 +22,7 @@ newline, so a Python reader uses `\Z`.
 | [click-subid](current/click-subid.schema.json) | the SubID of a postback, pixel or uploaded report |
 | [click-public-id](current/click-public-id.schema.json) | the id in cloaked links |
 | [spend-ledger-write](current/spend-ledger-write.schema.json), [answer](current/spend-ledger-write-answer.schema.json) | `POST /spend-ledger` |
-| [conversion-create](current/conversion-create.schema.json) | `POST /conversions` |
+| [conversion-create](current/conversion-create.schema.json) | `POST /conversions`, `POST /conversions/signed` |
 | [conversion-upload](current/conversion-upload.schema.json) | `POST /conversions/uploads` |
 | [staged-change](current/staged-change.schema.json) | `/staged-changes`, writes to external systems included |
 | [webhook-event](current/webhook-event.schema.json) | every webhook an account subscribes to |

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Conversion",
-  "description": "Body of POST /conversions. A transaction_id already recorded on the click is that conversion again; one that states another payout, time or customer is refused. Texts are limited in bytes, which this schema counts in characters.",
+  "description": "Body of POST /conversions. A transaction_id already recorded on the click is that conversion again; one that states another payout, currency, time, customer or hashed contact is refused. POST /conversions/signed takes the same body. Texts are limited in bytes, which this schema counts in characters.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -49,7 +49,7 @@
       ]
     },
     "payout": {
-      "description": "In the account's currency, rounded to five decimals.",
+      "description": "In currency, or without one in the account's, rounded to five decimals.",
       "anyOf": [
         {
           "type": "number",
@@ -60,6 +60,39 @@
           "type": "string",
           "pattern": "^ *-?0*[0-9]{1,6}(\\.[0-9]+)? *$"
         }
+      ]
+    },
+    "currency": {
+      "description": "What payout is in; only with payout. ISO 4217.",
+      "enum": [
+        "AUD",
+        "BRL",
+        "CAD",
+        "CHF",
+        "CNY",
+        "CZK",
+        "DKK",
+        "EUR",
+        "GBP",
+        "HKD",
+        "HUF",
+        "ILS",
+        "INR",
+        "JPY",
+        "MXN",
+        "MYR",
+        "NOK",
+        "NZD",
+        "PHP",
+        "PLN",
+        "RUB",
+        "SEK",
+        "SGD",
+        "THB",
+        "TRY",
+        "TWD",
+        "USD",
+        null
       ]
     },
     "status": {
@@ -210,6 +243,48 @@
         }
       }
     },
+    "hashed_email": {
+      "description": "SHA-256 of the buyer's email address, normalised before it was hashed, for the ad platforms that are sent user data. A second one when a platform normalises another way. Only with a sale.",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "hashed_phone": {
+      "description": "SHA-256 of the buyer's phone number, normalised before it was hashed, for the ad platforms that are sent user data. A second one when a platform normalises another way. Only with a sale.",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "items": {
       "type": [
         "array",
@@ -220,28 +295,73 @@
       }
     }
   },
-  "if": {
-    "required": [
-      "reversal_id"
-    ],
-    "properties": {
-      "reversal_id": {
-        "not": {
-          "type": "null"
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "reversal_id"
+        ],
+        "properties": {
+          "reversal_id": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "reversal_id": {
+            "pattern": "[^ \\t\\n\\r\\x00\\x0B]"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "currency"
+        ],
+        "properties": {
+          "currency": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payout"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "reversed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "hashed_email": {
+            "type": "null"
+          },
+          "hashed_phone": {
+            "type": "null"
+          }
         }
       }
     }
-  },
-  "then": {
-    "required": [
-      "status"
-    ],
-    "properties": {
-      "reversal_id": {
-        "pattern": "[^ \\t\\n\\r\\x00\\x0B]"
-      }
-    }
-  },
+  ],
   "$defs": {
     "item": {
       "type": "object",

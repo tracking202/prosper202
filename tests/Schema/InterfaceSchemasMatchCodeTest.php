@@ -57,6 +57,7 @@ final class InterfaceSchemasMatchCodeTest extends TestCase
             '/rows/0/hour_start' => ['"1767225600"' => 'digits as text'],
         ],
         'conversion-create' => [
+            '/currency' => ['"usd"' => 'any case'],
             '/customer_crm' => ['[]' => 'an empty list for an empty object'],
             '/customer_ref_type' => ['"Email_MD5"' => 'any case', '" "' => 'spaces for none'],
             '/items' => ['{}' => 'an empty object for an empty list'],
@@ -153,8 +154,9 @@ final class InterfaceSchemasMatchCodeTest extends TestCase
         $cases = self::cases($name);
         foreach ($cases->refused as $case) {
             $refusals = self::refusals($name, InterfaceSchemasTest::changed($cases, $case));
-            // reversal_id without status: the code names the field sent, the schema the one missing.
-            $field = $case->name === 'reversal_id_alone' ? 'reversal_id' : self::field($case->at);
+            // One field sent without another: the code names the one sent, the schema the one missing.
+            $field = ['reversal_id_alone' => 'reversal_id', 'currency_alone' => 'currency'][$case->name]
+                ?? self::field($case->at);
             self::assertSame([$field], array_keys($refusals), $case->name);
         }
     }
