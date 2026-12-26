@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	deliveryChannels = []string{"webhook", "postback", "destination", "slack", "export"}
+	deliveryChannels = []string{"webhook", "postback", "destination", "slack", "telegram", "export"}
 	deliveryStatuses = []string{"pending", "delivered", "failed", "withheld", "cancelled"}
 	// deliveryEndpointPattern names the channels --endpoint-id narrows.
 	deliveryEndpointPattern = regexp.MustCompile(`^(webhook|destination|export)$`)
@@ -24,11 +24,11 @@ var (
 
 var deliveryCmd = &cobra.Command{
 	Use:   "delivery",
-	Short: "What was sent to webhooks, Slack, traffic sources and destinations",
+	Short: "What was sent to webhooks, Slack, Telegram, traffic sources and destinations",
 	Long: "Every event the account sends out, in one log: LTV webhooks (webhook), postbacks to traffic\n" +
-		"sources (postback), conversions sent to ad platforms and GA4 (destination), Slack notices (slack)\n" +
-		"and attribution exports' files (export). Each is tried up to 21 times over about three days; one\n" +
-		"that still fails stays in the log and can be replayed (a Slack notice for 30 days).",
+		"sources (postback), conversions sent to ad platforms and GA4 (destination), Slack and Telegram notices\n" +
+		"(slack, telegram) and attribution exports' files (export). Each is tried up to 21 times over about three days; one\n" +
+		"that still fails stays in the log and can be replayed (a notice for 30 days).",
 }
 
 var deliveryListCmd = &cobra.Command{
@@ -38,7 +38,7 @@ var deliveryListCmd = &cobra.Command{
 		"host, a destination's name), the event, its status, the tries made, the receiver's last answer,\n" +
 		"when it first failed and when the next try is. --status failed lists what was given up on; a row with can_replay is\n" +
 		"sent again by `p202 delivery replay <channel> <delivery_id>`. A role sees the channels its pages\n" +
-		"show: webhooks and Slack notices with API Integrations, exports with Attribution reports, the others\n" +
+		"show: webhooks, Slack and Telegram with API Integrations, exports with Attribution reports, the others\n" +
 		"with Setup and campaign data (Setup › Outbound Log).",
 	Example: "  p202 delivery list --status failed\n" +
 		"  p202 delivery list --channel postback --limit 20",
@@ -90,7 +90,7 @@ var deliveryListCmd = &cobra.Command{
 func deliveryError(err error) error {
 	var apiErr *api.APIError
 	if asAPIError(err, &apiErr) && apiErr.Status == 403 {
-		return withHint(err, "Webhook and Slack deliveries need a key of a role with API Integrations, exports one that views attribution reports; postbacks and destinations need Setup and campaign data. Use --channel for one the role may see.")
+		return withHint(err, "Webhook, Slack and Telegram deliveries need a key of a role with API Integrations, exports one that views attribution reports; postbacks and destinations need Setup and campaign data. Use --channel for one the role may see.")
 	}
 	return err
 }

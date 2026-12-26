@@ -83,6 +83,9 @@ try {
     if ($settings->notifySlack && $contact['slack'] !== '') {
         $channels[] = 'your Slack webhook';
     }
+    if ($settings->notifyTelegram && $contact['telegram']) {
+        $channels[] = 'your Telegram chat';
+    }
     if ($settings->notifyEmail && $contact['email'] !== '') {
         $channels[] = $contact['email'];
     }
@@ -149,8 +152,8 @@ template_top('Proposed changes', [
                 <input class="form-check-input" type="checkbox" role="switch" id="notify-proposals" name="notify_proposals" value="1"<?php echo $notices ? ' checked' : ''; ?>>
                 <label class="form-check-label" for="notify-proposals">Send me a notice</label>
                 <div class="form-text mt-0"><?php echo $channels === []
-                    ? 'Neither Slack nor email is on for your account, so no notice can be sent.'
-                    : 'To ' . $e(implode(' and ', $channels)) . '. Several proposals in a short time make one notice.'; ?>
+                    ? 'Neither Slack, Telegram nor email is on for your account, so no notice can be sent.'
+                    : 'To ' . $e(implode(', ', array_slice($channels, 0, -1)) . (count($channels) > 1 ? ' and ' : '') . end($channels)) . '. Several proposals in a short time make one notice.'; ?>
                     Where notices go is set under <a href="<?php echo $e(get_absolute_url() . AlertNotifier::SETTINGS_PAGE); ?>">Money-loss alerts</a>.</div>
             </div>
             <button type="submit" class="btn btn-secondary">Save</button>

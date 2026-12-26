@@ -28,7 +28,7 @@ Integration Status.
 | Failing | At least half of the recent events failed, or nothing can get through as it is set up |
 | Waiting for its first | It is set up and nothing has come or gone yet |
 | Paused | It is switched off |
-| Set up | It is set up, and no log is kept of it, or the log no longer holds any of its events (Slack's keeps 30 days) |
+| Set up | It is set up, and no log is kept of it, or the log no longer holds any of its events (Slack's and Telegram's keep 30 days) |
 | Not set up | Its key is not saved |
 
 In the API and the CLI these are `working`, `some_failed`, `failing`, `waiting`,

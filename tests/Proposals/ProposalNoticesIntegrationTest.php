@@ -7,8 +7,10 @@ namespace Tests\Proposals;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Alerts\AlertNotifier;
 use Prosper202\Database\Connection;
+use Prosper202\Notifications\TelegramBot;
 use Prosper202\Proposals\ProposalLink;
 use Prosper202\Proposals\ProposalNotices;
+use Prosper202\Security\IntegrationSecretStore;
 use Tests\Report\ScratchReportDatabase;
 
 /**
@@ -218,6 +220,46 @@ final class ProposalNoticesIntegrationTest extends TestCase
             self::assertSame($slack || $email ? 1 : 0, $this->run202(self::T + 300));
             self::assertSame([(int) $slack, (int) $email], [count(self::slack(self::USER)), count($this->mailed)]);
             self::assertSame(0, $this->run202(self::T + 9000), 'nothing is left waiting');
+        }
+    }
+
+    /** ZG15: an account whose only chat is Telegram's. */
+    public function testATelegramChatIsToldInTheSameTransaction(): void
+    {
+        $this->channels(self::USER, true, false);
+        self::q("UPDATE 202_users_pref SET user_slack_incoming_webhook = '' WHERE user_id = " . self::USER);
+        (new IntegrationSecretStore(self::conn()))->put(
+            self::USER,
+            TelegramBot::NAME,
+            '123456789:AAsecretTokenPart_-secretTokenPart1 42',
+            0,
+            self::USER,
+            'page',
+            self::T
+        );
+        try {
+            ProposalNotices::save(self::conn(), self::USER, true);
+            self::stage(self::USER, 'a', self::T);
+            self::assertSame(1, $this->run202(self::T + 300));
+            $queued = self::requireScratch()->query(
+                "SELECT channel, event_name, payload FROM 202_outbox WHERE user_id = " . self::USER
+            )->fetch_all(MYSQLI_ASSOC);
+            self::assertSame(
+                [['telegram', 'changes_proposed']],
+                array_map(static fn (array $r): array => [$r['channel'], $r['event_name']], $queued)
+            );
+            self::assertStringContainsString('<b>A change was proposed for your approval.</b>', $queued[0]['payload']);
+            self::assertStringContainsString(
+                '<a href="' . self::URL . ProposalNotices::PAGE . '?link=',
+                $queued[0]['payload']
+            );
+            self::assertSame(0, $this->run202(self::T + 9000), 'nothing is left waiting');
+
+            self::q('UPDATE 202_alert_settings SET notify_telegram = 0 WHERE user_id = ' . self::USER);
+            self::stage(self::USER, 'b', self::T + 20000);
+            self::assertSame(0, $this->run202(self::T + 21000), 'the alerts\' switch is this notice\'s too');
+        } finally {
+            self::q('DELETE FROM 202_integration_secrets WHERE user_id = ' . self::USER);
         }
     }
 

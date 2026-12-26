@@ -12,6 +12,7 @@ var integrationPrefFlags = []prefFlag{
 	{name: "shopify_webhook_secret", desc: "Shopify webhook signing secret, as Shopify shows it under Settings > Notifications > Webhooks; it verifies the Shopify webhook URL (\"\" removes it)", clear: true},
 	{name: "user_slack_incoming_webhook", desc: "Slack incoming webhook URL, https://, which Slack notifications are sent to (\"\" removes it)", clear: true},
 	{name: "stripe_webhook_secrets", desc: "Stripe webhook signing secrets (whsec_...), one for each Stripe webhook endpoint, separated by commas; replaces every stored secret (\"\" removes them all)", clear: true},
+	{name: "user_telegram_bot", desc: "Telegram bot token, a space, and the ID of the chat notifications are sent to (\"\" removes it)", clear: true},
 	{name: "zaxaa_api_signature", desc: "Zaxaa API signature (\"\" removes it)", clear: true},
 }
 

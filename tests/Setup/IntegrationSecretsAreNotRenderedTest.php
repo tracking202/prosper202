@@ -63,10 +63,14 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
     /** Classes whose COLUMN (or, for a secret in the sealed store, NAME) constant names a secret. */
     private const COLUMN_CLASSES = [
         'JVZooKey', 'PayKickstartKeys', 'ShopifyWebhookSecret', 'StripeWebhookSecrets', 'Digistore24Passphrase',
+        'TelegramBot',
     ];
 
     /** The calls that hand back a secret opened from IntegrationSecretStore. */
     private const STORE_OPENS = ['open', 'openEach'];
+
+    /** Static calls that do. */
+    private const STATIC_OPENS = ['TelegramBot' => 'ofAccount'];
 
     /** @var array<string, string> callee => what it answers instead of the secret */
     private const SANITIZERS = [
@@ -78,6 +82,9 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         'PayKickstartKeys::removalToken' => 'an HMAC of the key under a secret that never leaves the server',
         'JVZooKey::unreadable' => 'whether the stored key cannot be one',
         'ShopifyWebhookSecret::unreadable' => 'whether the stored secret cannot be one',
+        'p202_telegram_try' => 'why a bot was refused, or the chat that took its message',
+        '$telegram->look' => 'a bot\'s name and the chats it is in, asked with its token',
+        'TelegramBot::chatOf' => 'the chat its bot sends to, without the token',
         'PairingWebhook::state' => 'the optimizer webhook\'s state and id, read from the bridge config',
         'DimensionSync::pushForUser' => 'how many dimensions it sent the optimizer',
         'getAllDniNetworks' => 'the hosted service\'s list of networks, asked with the install hash',
@@ -180,6 +187,7 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         yield 'an integration\'s, opened wherever it is kept' => [$o . '$s = $keyStored->open($user_row); echo $e($s);'];
         yield 'every account\'s, opened' => [$o . 'foreach ($store->openEach(\'x\', 1) as $v) { echo $v->current; }'];
         yield 'a store secret by its name' => [$o . 'echo $_POST[ShopifyWebhookSecret::NAME];'];
+        yield 'a Telegram bot' => [$o . '$s = \Prosper202\Notifications\TelegramBot::ofAccount($c, 1); echo $e($s);'];
         yield 'what a method answers from one' => [$o . '$s = $keyStored->open($user_row); echo $list->count($s);'];
         yield 'Stripe\'s and Digistore24\'s by their names' => [
             $o . 'echo $_POST[\Prosper202\PaymentNotification\Stripe\StripeWebhookSecrets::NAME];',
@@ -212,6 +220,7 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         ];
         yield 'a posted value that is not a secret' => [$o . 'echo $e($_POST[\'dni_network_name\'] ?? \'\');'];
         yield 'when the store\'s secret was set' => [$o . '$m = $store->marker(1, ShopifyWebhookSecret::NAME, 1); echo $m[\'set_at\'];'];
+        yield 'the chat of a Telegram bot' => [$o . 'echo $e(TelegramBot::chatOf(TelegramBot::ofAccount($c, 1)));'];
         yield 'how many keys' => [$o . '$pk = explode(",", $user_row[PayKickstartKeys::COLUMN]); echo count($pk);'];
         yield 'how many a list lists' => [
             $o
@@ -247,7 +256,7 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         $pattern = '/\b(?:'
             . $names
             . ')\b|\b(?:JVZooKey|PayKickstartKeys)::COLUMN\b'
-            . '|\b(?:ShopifyWebhookSecret|StripeWebhookSecrets|Digistore24Passphrase)::NAME\b'
+            . '|\b(?:ShopifyWebhookSecret|StripeWebhookSecrets|Digistore24Passphrase|TelegramBot)::NAME\b'
             . '|\bIntegrationSecretStore\b/';
 
         return array_filter(
@@ -536,6 +545,14 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         if (is_array($t) && $t[0] === T_STRING && in_array($t[1], self::STORE_OPENS, true) && ($tokens[$i + 1] ?? null) === '('
             && is_array($tokens[$i - 1] ?? null) && in_array($tokens[$i - 1][0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)) {
             return true;
+        }
+        if (is_array($t) && in_array($t[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)
+            && is_array($tokens[$i + 1] ?? null)
+                && $tokens[$i + 1][0] === T_DOUBLE_COLON
+                && is_array($tokens[$i + 2] ?? null)) {
+            $class = substr($t[1], (int) strrpos('\\' . $t[1], '\\'));
+
+            return (self::STATIC_OPENS[$class] ?? null) === $tokens[$i + 2][1];
         }
         if (!is_array($t) || $t[0] !== T_VARIABLE) {
             return false;

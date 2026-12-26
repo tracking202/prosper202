@@ -1479,17 +1479,18 @@ function RunSecondsCronjob()
             error_log('Proposed-change notices failed: ' . $e->getMessage());
         }
 
-        // Slack notices the pages queued (Prosper202\Notifications\SlackNoticeQueue),
+        // Slack and Telegram notices the pages queued (Prosper202\Notifications\NoticeQueue),
         // through the delivery queue and by its retry rules.
-        try {
-            $slackQueue = new \Prosper202\Notifications\SlackNoticeQueue(new \Prosper202\Database\Connection($db));
-            $slackNotices = $slackQueue->sendDue(200);
-            if ($slackNotices['sent'] + $slackNotices['failed'] + $slackNotices['retrying'] > 0) {
-                echo 'Slack notices: ' . (int) $slackNotices['sent'] . ' sent, '
-                    . (int) $slackNotices['retrying'] . ' retrying, ' . (int) $slackNotices['failed'] . ' given up on<br>';
+        foreach (\Prosper202\Notifications\NoticeQueue::all(new \Prosper202\Database\Connection($db)) as $noticeQueue) {
+            try {
+                $notices = $noticeQueue->sendDue(200);
+                if ($notices['sent'] + $notices['failed'] + $notices['retrying'] > 0) {
+                    echo $noticeQueue::SERVICE . ' notices: ' . (int) $notices['sent'] . ' sent, '
+                        . (int) $notices['retrying'] . ' retrying, ' . (int) $notices['failed'] . ' given up on<br>';
+                }
+            } catch (\Throwable $e) {
+                error_log($noticeQueue::SERVICE . ' notice queue failed: ' . $e->getMessage());
             }
-        } catch (\Throwable $e) {
-            error_log('Slack notice queue failed: ' . $e->getMessage());
         }
 
         WorkOutPixelValues();
@@ -1627,14 +1628,9 @@ function ClearOldClicks()
     }
 
     try {
-        $slack_result = cronQuery(
-            $db,
-            "SELECT user_slack_incoming_webhook FROM 202_users_pref"
-                . " WHERE user_id = 1 AND user_slack_incoming_webhook != ''",
-            'the read of the Slack webhook'
-        );
-        $slack_row = $slack_result->fetch_assoc();
-        if (!empty($slack_row['user_slack_incoming_webhook']) && class_exists('Slack')) {
+        // Account 1's, as the setting is: queued, and sent by the minute's tier.
+        $slack = class_exists('Slack') ? Slack::forAccount($db, 1) : null;
+        if ($slack !== null) {
             if ($report['before'] !== null) {
                 $date = date('Y-m-d', (int) $report['before']);
             } else {
@@ -1651,15 +1647,13 @@ function ClearOldClicks()
                 }
                 $date = is_array($dayRow) ? date('Y-m-d', (int) $dayRow['click_time']) : 'click ' . (int) $report['marker'];
             }
-            // Account 1's, as the setting is: queued, and sent by the minute's tier.
-            $slack = Slack::forAccount($db, 1);
-            $slack?->push('click_data_deleted', [
+            $slack->push('click_data_deleted', [
                 'user' => 'cron',
                 'date' => $date,
             ]);
         }
     } catch (\Throwable $e) {
-        error_log('ClearOldClicks: Slack notification failed - ' . $e->getMessage());
+        error_log('ClearOldClicks: the notice of it failed - ' . $e->getMessage());
     }
 }
 

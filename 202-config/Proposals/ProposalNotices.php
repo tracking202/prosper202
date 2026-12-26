@@ -8,10 +8,13 @@ use Prosper202\Alerts\AlertNotifier;
 use Prosper202\Alerts\MysqlAlertStore;
 use Prosper202\Database\Connection;
 use Prosper202\Notifications\SlackNoticeQueue;
+use Prosper202\Notifications\SlackWebhook;
+use Prosper202\Notifications\TelegramBot;
+use Prosper202\Notifications\TelegramNoticeQueue;
 
 /**
  * Tells a user that changes were proposed for them (202_proposal_notices):
- * off until they turn it on, by Slack and email as their alert settings say.
+ * off until they turn it on, by Slack, Telegram and email as their alert settings say.
  *
  * Staging counts the proposal on the user's row; the minute's cron sends one
  * notice for everything counted in WAIT seconds, and no more than one every
@@ -145,12 +148,24 @@ final class ProposalNotices
         $settings = (new MysqlAlertStore($this->conn))->settings($userId);
         $contact = $this->notifier->contact($userId);
         $slack = $settings->notifySlack && $contact['slack'] !== '';
+        $telegram = $settings->notifyTelegram && $contact['telegram'];
         $email = $settings->notifyEmail && $contact['email'] !== '';
+        $any = $slack || $telegram || $email;
         // Read before the claim: a key that cannot be had leaves the notice waiting.
-        [$link, $page] = $slack || $email ? $this->links($row, $userId, $now) : [null, null];
+        [$link, $page] = $any ? $this->links($row, $userId, $now) : [null, null];
         $count = (int) $row['waiting'];
 
-        $claimed = $this->conn->transaction(function () use ($row, $userId, $slack, $contact, $count, $link, $page, $now): bool {
+        $claimed = $this->conn->transaction(function () use (
+            $row,
+            $userId,
+            $slack,
+            $telegram,
+            $contact,
+            $count,
+            $link,
+            $page,
+            $now
+        ): bool {
             if (!$this->claim($row, $now)) {
                 return false;
             }
@@ -158,11 +173,15 @@ final class ProposalNotices
                 (new SlackNoticeQueue($this->conn, static fn (): int => $now))
                     ->queue($userId, 'changes_proposed', self::slackBody($count, $link, $page, $contact['domain']));
             }
+            if ($telegram) {
+                (new TelegramNoticeQueue($this->conn, static fn (): int => $now))
+                    ->queue($userId, 'changes_proposed', self::telegramText($count, $link, $page, $contact['domain']));
+            }
 
             return true;
         });
         // Another run has it, one more proposal joined it, or no channel is on.
-        if (!$claimed || !($slack || $email)) {
+        if (!$claimed || !$any) {
             return false;
         }
         if ($email) {
@@ -174,7 +193,7 @@ final class ProposalNotices
             );
             if ($why !== null) {
                 error_log('User ' . $userId . ': the email about proposed changes was not sent: ' . $why);
-                if (!$slack) {
+                if (!$slack && !$telegram) {
                     $this->restore($row, $now);
 
                     return false;
@@ -286,9 +305,23 @@ final class ProposalNotices
             . "\nTo turn these notices off: " . self::PLACE . ".\n";
     }
 
+    public static function telegramText(int $count, ?string $link, ?string $page, string $domain): string
+    {
+        $links = $page === null
+            ? 'Open ' . self::PLACE . ' in Prosper202 to look at ' . ($count === 1 ? 'it' : 'them') . '.'
+            : ($link === null ? '' : TelegramBot::link($link, self::linkLabel($count)) . ' · ')
+                . TelegramBot::link($page, 'All proposed changes');
+
+        return TelegramBot::text(
+            '<b>' . self::headline($count) . '.</b> ' . ($count === 1 ? self::NOTHING_YET : self::NOTHING_YET_MANY)
+            . "\n" . $links . "\nTo turn these notices off: " . self::PLACE . '.',
+            $domain
+        );
+    }
+
     public static function slackBody(int $count, ?string $link, ?string $page, string $domain): string
     {
-        $escape = static fn (string $text): string => str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], $text);
+        $escape = SlackWebhook::escape(...);
         $links = $page === null
             ? 'Open ' . self::PLACE . ' in Prosper202 to look at ' . ($count === 1 ? 'it' : 'them') . '.'
             : ($link === null ? '' : '<' . $escape($link) . '|' . self::linkLabel($count) . '> · ') . '<' . $escape($page) . '|All proposed changes>';

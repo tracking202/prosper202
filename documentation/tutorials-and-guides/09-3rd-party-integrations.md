@@ -14,6 +14,7 @@ Currently inside your Prosper202 Install, we support a number of 3rd party integ
 | [Shopify](#shopify) | inbound | verifies the signature of each notification | `shopify_webhook_secret` | Webhook URL (`tracking202/static/shopify.php`) | yes |
 | [Slack](#slack-integration) | outbound | the address each message is sent to | `user_slack_incoming_webhook` |  |  |
 | [Stripe](#stripe) | inbound | verifies the signature of each notification | `stripe_webhook_secrets` | Webhook URL (`tracking202/static/stripe.php`) | yes |
+| [Telegram](#telegram-integration) | outbound | sent to the provider with each request | `user_telegram_bot` |  |  |
 | [Zaxaa](#zaxaa) | inbound | verifies the signature of each notification | `zaxaa_api_signature` | ZPN URL (`tracking202/static/zpn.php`) | yes |
 
 Each secret is saved on **Account › API integrations**, with `p202 user prefs update <user_id>` or with `PUT /users/{id}/preferences`, under the name in the table, and is never shown back. A URL starts with your tracking domain; the page and `p202 system integrations` give it whole.
@@ -641,3 +642,19 @@ Step 5: There is no step 5. Start receiving real time Prosper202 Pro notificatio
 ![slacknotifications.jpg](../images/3rd-party-integrations-5.jpg)
 
 Notices are queued and sent by the minute's cron job, so a page never waits on Slack. On PHP-FPM or LiteSpeed the page sends them itself once it has answered; on Apache's mod_php they wait for the cron job. A notice Slack does not answer, or answers with an error, is tried again for about three days; one Slack refuses (a removed or revoked webhook) fails at once. Setup › Outbound Log lists every notice of the last 30 days, by name and without its text, with why it failed and a button to send a failed one again. A notice goes to the webhook saved when it is sent, so a webhook you change or remove applies to notices still waiting.
+
+## Telegram Integration
+
+Every notification and alert Slack gets can go to a Telegram chat, group or channel too: changes to your set-up and who made them, failed sign-ins, proposed changes and [money-loss alerts](../features/money-loss-alerts.md). You can use Telegram, Slack or both. The messages come from a bot of your own, so no other service sees them.
+
+1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot`, and answer its two questions. It gives you the bot's token.
+2. Open your new bot and press **Start**. To use a group, add the bot to it instead. To use a channel, add the bot to it as an administrator that may post.
+3. In Prosper202, open Account › API integrations › Telegram, paste the token and press **Connect**. Leave Chat ID empty: Prosper202 finds the chat the bot was started in or added to within the last day. For a public channel enter its `@name`.
+
+Prosper202 sends a test message to the chat first and saves the bot only when Telegram takes it. If the bot is in several chats, the page lists them with their IDs: paste the token again with the ID of the one to use. A bot that already answers messages in another program cannot list its chats, so enter the chat ID yourself.
+
+The token is stored encrypted and never shown again. **remove** on the card stops everything sent to Telegram. If the token leaks, send `/revoke` to @BotFather and connect the new one.
+
+With the API or the CLI, give the token and the chat ID together, with a space between: `p202 user prefs update <id> --user-telegram-bot "<token> <chat ID>"`. No test message is sent then; `p202 integration test telegram` sends one.
+
+Notices are queued and tried again as [Slack's are](#slack-integration), and Setup › Outbound Log lists them the same way. One Telegram refuses (the bot was blocked, removed from the group, or its token revoked) fails at once, and the log says which. When a group becomes a supergroup its ID changes, and notices follow it. In a chat that hears from more than one install, each message ends with the name of the one it came from.

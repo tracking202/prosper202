@@ -22,7 +22,7 @@ use Prosper202\Delivery\RetryPolicy;
 use Prosper202\Http\PostedId;
 
 /*
- * Setup › Outbound Log: what the account sent to webhooks, Slack, traffic sources
+ * Setup › Outbound Log: what the account sent to webhooks, Slack, Telegram, traffic sources
  * and destinations, newest first, and a button to send a failed one again. The same
  * list and replay as GET /api/v3/deliveries and POST .../replay; a role sees the
  * channels DeliveriesController::channelsFor() gives it.
@@ -78,9 +78,10 @@ try {
 }
 
 $channels = [DeliveryLog::WEBHOOK => 'Webhook', DeliveryLog::POSTBACK => 'Traffic source postback', DeliveryLog::DESTINATION => 'Destination',
-    DeliveryLog::SLACK => 'Slack notice', DeliveryLog::EXPORT => 'Attribution export'];
+    DeliveryLog::SLACK => 'Slack notice', DeliveryLog::TELEGRAM => 'Telegram notice', DeliveryLog::EXPORT => 'Attribution export'];
 $channelPages = [DeliveryLog::WEBHOOK => 'tracking202/analyze/ltv.php?view=settings', DeliveryLog::POSTBACK => 'tracking202/setup/ppc_accounts.php',
     DeliveryLog::DESTINATION => 'tracking202/setup/destinations.php', DeliveryLog::SLACK => '202-account/api-integrations.php#slack',
+    DeliveryLog::TELEGRAM => '202-account/api-integrations.php#telegram',
     DeliveryLog::EXPORT => '202-account/attribution.php?view=exports'];
 $pills = ['pending' => ' p202-pill--accent', 'delivered' => ' p202-pill--good', 'failed' => ' p202-pill--bad', 'withheld' => ' p202-pill--warn', 'cancelled' => ''];
 $when = static fn (?int $ts): string => $ts === null ? '' : date('Y-m-d H:i:s', $ts);
@@ -93,7 +94,7 @@ template_top('Outbound Log');
     <div class="p202-page-header__icon"><i class="bi bi-send"></i></div>
     <div class="p202-page-header__text">
         <h1 class="p202-page-header__title">Outbound Log</h1>
-        <p class="p202-page-header__desc">What was sent to your webhooks, Slack, traffic sources and destinations, and how each was answered. A delivery that fails is tried up to <?php echo RetryPolicy::MAX_ATTEMPTS; ?> times over about three days; after that you can send it again here.</p>
+        <p class="p202-page-header__desc">What was sent to your webhooks, Slack, Telegram, traffic sources and destinations, and how each was answered. A delivery that fails is tried up to <?php echo RetryPolicy::MAX_ATTEMPTS; ?> times over about three days; after that you can send it again here.</p>
     </div>
 </div>
 

@@ -205,7 +205,7 @@ final class SlackNoticeQueueIntegrationTest extends TestCase
 
         self::assertSame(['sent' => 2, 'failed' => 1, 'retrying' => 0], $this->queue()->sendDue(10));
         self::assertSame([self::HOOK, self::OTHER_HOOK], array_column($this->sent, CURLOPT_URL));
-        self::assertSame(SlackNoticeQueue::NO_WEBHOOK, $this->stored($ids[2])['last_response_body'] ?? null);
+        self::assertSame(SlackNoticeQueue::NO_RECEIVER, $this->stored($ids[2])['last_response_body'] ?? null);
     }
 
     /** An endpoint that repeats what it was sent, or where, tells the log nothing but its status. */
@@ -375,9 +375,12 @@ final class SlackNoticeQueueIntegrationTest extends TestCase
 
         self::assertSame(['sent' => 0, 'failed' => 1, 'retrying' => 0], $this->queue()->sendDue(10));
         self::assertSame([], $this->sent);
-        self::assertSame(['failed', SlackNoticeQueue::NO_WEBHOOK, '0'], [$this->stored($id)['status'] ?? null,
+        self::assertSame(['failed', SlackNoticeQueue::NO_RECEIVER, '0'], [$this->stored($id)['status'] ?? null,
             $this->stored($id)['last_response_body'] ?? null, (string) ($this->stored($id)['attempts'] ?? '')]);
-        self::assertStringContainsString('notice for account ' . self::ACCOUNT . ' was not sent: ' . SlackNoticeQueue::NO_WEBHOOK, $this->logged());
+        self::assertStringContainsString(
+            'notice for account ' . self::ACCOUNT . ' was not sent: ' . SlackNoticeQueue::NO_RECEIVER,
+            $this->logged()
+        );
         $shown = self::shown($id);
         self::assertSame($this->now, $shown['first_failed_at']);
         self::assertFalse($shown['can_replay']);

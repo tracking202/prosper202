@@ -151,25 +151,15 @@ final class SlackWebhook
             ], [], $timeout);
         } catch (\Throwable $e) {
             return PostbackResult::failed(
-                self::withoutPath('it could not be sent: ' . get_class($e) . ': ' . $e->getMessage(), $url)
+                NoticePost::withoutPath('it could not be sent: ' . get_class($e) . ': ' . $e->getMessage(), $url)
             );
         }
 
-        if ($sent['refused'] !== null) {
-            $why = self::withoutPath('refused: ' . $sent['refused'], $url);
-
-            return $sent['retryable'] ? PostbackResult::failed($why) : PostbackResult::refused($why);
+        $unsent = NoticePost::unanswered($sent, $url);
+        if ($unsent !== null) {
+            return $unsent;
         }
         $status = $sent['status'];
-        if ($sent['strayed'] !== null) {
-            return PostbackResult::refused(self::withoutPath('not delivered: the connection went to ' . $sent['strayed']
-                . ' instead of the checked address ' . $sent['pinned'], $url));
-        }
-        if ($status === 0) {
-            return PostbackResult::failed(
-                self::withoutPath('no answer: ' . ($sent['error'] ?? 'the connection failed'), $url)
-            );
-        }
         if ($status >= 200 && $status < 300) {
             return PostbackResult::delivered($status);
         }
@@ -192,19 +182,5 @@ final class SlackWebhook
     {
         return preg_match('/^(the webhook answered [0-9]{3}): ?(.*)$/sD', $reason, $m) !== 1 ? $reason
             : $m[1] . (in_array(trim($m[2]), self::REFUSALS, true) ? ': ' . trim($m[2]) : '');
-    }
-
-    /**
-     * The reason on one line, with the URL's path and query, should any text
-     * repeat them, cut to "/…".
-     */
-    private static function withoutPath(string $reason, string $url): string
-    {
-        $reason = (string) preg_replace('/\s+/', ' ', $reason);
-        if (preg_match('~^[^:/?#]+://[^/?#]*([/?#].+)$~sD', $url, $m) !== 1 || strlen($m[1]) < 8) {
-            return $reason;
-        }
-
-        return str_replace($m[1], '/…', $reason);
     }
 }

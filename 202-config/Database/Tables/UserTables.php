@@ -549,6 +549,7 @@ final class UserTables
                 `check_links` tinyint(1) unsigned NOT NULL DEFAULT '1',
                 `open_offer_links` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `switch_off_dead_rules` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `notify_telegram` tinyint(1) unsigned NOT NULL DEFAULT '1',
                 PRIMARY KEY (`user_id`),
                 KEY `enabled` (`enabled`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"

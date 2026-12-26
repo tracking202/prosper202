@@ -54,10 +54,11 @@ final class AlertsController
 
         return ['data' => [
             ...self::shown($this->store->settings($userId)),
-            // A webhook URL is a credential: said only as set or not.
+            // A webhook URL and a bot are credentials: said only as set or not.
             'delivers_to' => [
                 'email' => $contact['email'] === '' ? null : $contact['email'],
                 'slack' => $contact['slack'] !== '',
+                'telegram' => $contact['telegram'],
             ],
             'limits' => [
                 'gap_multiple' => ['min' => AlertSettings::GAP_MULTIPLE_MIN, 'max' => AlertSettings::GAP_MULTIPLE_MAX],
@@ -114,7 +115,7 @@ final class AlertsController
         foreach (self::READ_ONLY as $key) {
             if (array_key_exists($key, $payload) && !PayloadKeys::same($payload[$key], $current[$key])) {
                 $errors[$key] = $key === 'delivers_to'
-                    ? 'is read-only: the email address is set with PUT /users/{id}, the Slack webhook with PUT /users/{id}/preferences'
+                    ? 'is read-only: the email address is set with PUT /users/{id}, the Slack webhook and the Telegram bot with PUT /users/{id}/preferences'
                     : 'is read-only';
             }
         }

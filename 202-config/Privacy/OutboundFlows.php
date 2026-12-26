@@ -152,6 +152,16 @@ final class OutboundFlows
             'group' => self::WHEN_ON,
             'switch' => ['3rd Party API Integrations', '202-account/api-integrations.php'],
         ],
+        'telegram' => [
+            'title' => 'Telegram notices',
+            'to' => 'Telegram (api.telegram.org)',
+            'sends' => 'Your bot\'s token and the chat\'s ID, setup and settings changes and who made them, failed'
+                . ' sign-ins with the address they came from, and alerts.',
+            'when' => 'As each happens; when you connect a bot, which also asks which chats it has heard from;'
+                . ' and when you press Test.',
+            'group' => self::WHEN_ON,
+            'switch' => ['3rd Party API Integrations', '202-account/api-integrations.php#telegram'],
+        ],
         'alert_email' => [
             'title' => 'Alert emails',
             'to' => 'Your email address, through this server\'s own mail',

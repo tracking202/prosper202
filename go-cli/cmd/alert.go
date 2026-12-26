@@ -19,7 +19,7 @@ var alertCostCap = regexp.MustCompile(`^[0-9]{1,7}(\.[0-9]{1,2})?$`)
 
 var alertNotFound = statusHint{http.StatusNotFound, "", "Either --user-id names no user (`p202 user list`), or the server is older than Prosper202 1.9.82, which serves the alert routes."}
 
-var alertSwitches = []string{"enabled", "notify_slack", "notify_email", "notify_webhook", "check_links", "open_offer_links", "switch_off_dead_rules"}
+var alertSwitches = []string{"enabled", "notify_slack", "notify_telegram", "notify_email", "notify_webhook", "check_links", "open_offer_links", "switch_off_dead_rules"}
 
 var alertCmd = &cobra.Command{
 	Use:   "alert",
@@ -79,7 +79,7 @@ var alertSetCmd = &cobra.Command{
 			body["daily_cost_cap"] = json.Number(v)
 		}
 		if len(body) == 0 {
-			return validationError("no settings given; pass at least one of --enabled, --notify-slack, --notify-email, --notify-webhook, --check-links, --open-offer-links, --switch-off-dead-rules, --gap-multiple, --min-conversions, --daily-cost-cap").
+			return validationError("no settings given; pass at least one of --enabled, --notify-slack, --notify-telegram, --notify-email, --notify-webhook, --check-links, --open-offer-links, --switch-off-dead-rules, --gap-multiple, --min-conversions, --daily-cost-cap").
 				WithHint("%s", "`p202 alert get` shows the current values.")
 		}
 		path, c, err := accountPath(cmd, "alert-settings")
@@ -207,6 +207,7 @@ func init() {
 	for _, f := range []struct{ name, desc string }{
 		{"enabled", "1 raises alerts, 0 raises none"},
 		{"notify_slack", "1 sends alerts to the account's Slack webhook, 0 does not"},
+		{"notify_telegram", "1 sends alerts to the account's Telegram chat, 0 does not"},
 		{"notify_email", "1 emails alerts to the account's address, 0 does not"},
 		{"notify_webhook", "1 sends alerts to subscribed webhooks, 0 does not"},
 		{"check_links", "1 checks the offers and landing pages visitors are sent to every hour, 0 does not"},

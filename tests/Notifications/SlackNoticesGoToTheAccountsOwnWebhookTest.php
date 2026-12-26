@@ -17,18 +17,13 @@ final class SlackNoticesGoToTheAccountsOwnWebhookTest extends TestCase
     /** A statement that picks account 1's preferences row. */
     private const USER_ONE = '/\buser_id\s*=\s*\'?1\'?(?![0-9])/i';
 
-    /** @var array<string, string> file => why its statement may read account 1's webhook */
-    private const USER_ONE_ALLOWED = [
-        '202-cronjobs/index.php' => 'Clear Old Clicks deletes on the install-wide setting stored on account 1,'
-            . ' and the notice says so to the install\'s owner; it is about no one account\'s change',
-    ];
-
     /**
      * The served files whose notices are for an account other than the
      * session's: file => the account expression its Slack::forAccount() names.
      */
     private const OTHER_ACCOUNT = [
         '202-login.php' => "(int) \$user_row['user_id']",
+        // Clear Old Clicks deletes on the install-wide setting stored on account 1, and tells the install's owner.
         '202-cronjobs/index.php' => '1',
         'tracking202/static/cb202.php' => '$outcome->accountId',
     ];
@@ -44,13 +39,12 @@ final class SlackNoticesGoToTheAccountsOwnWebhookTest extends TestCase
         'tracking202/setup/ppc_accounts.php', 'tracking202/setup/rotator.php', 'tracking202/setup/text_ads.php',
     ];
 
-    public function testNoStatementReadsAccountOnesWebhookUnlessListed(): void
+    public function testNoStatementReadsAccountOnesWebhook(): void
     {
         $files = SourceScan::phpFiles();
         self::assertArrayHasKey('202-account/account.php', $files, 'the scan read the tree');
 
         $found = [];
-        $listedSeen = [];
         foreach ($files as $path => $source) {
             if (stripos($source, 'user_slack_incoming_webhook') === false) {
                 continue;
@@ -63,18 +57,11 @@ final class SlackNoticesGoToTheAccountsOwnWebhookTest extends TestCase
                 ) {
                     continue;
                 }
-                if (isset(self::USER_ONE_ALLOWED[$path])) {
-                    $listedSeen[$path] = true;
-                    continue;
-                }
                 $found[] = $path . ':' . $string['line'];
             }
         }
         self::assertSame([], $found, 'an account\'s notices go to its own webhook (SlackWebhook::ofAccount()),'
             . ' never account 1\'s');
-        foreach (array_keys(self::USER_ONE_ALLOWED) as $path) {
-            self::assertArrayHasKey($path, $listedSeen, "$path is listed but reads no webhook of account 1's");
-        }
     }
 
     public function testTheUserOnePatternMatchesTheReadsItReplaced(): void

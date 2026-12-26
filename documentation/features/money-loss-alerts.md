@@ -173,12 +173,14 @@ one. Each alert is sent once per incident.
 
 ## Where alerts go
 
-Each channel uses your own account's settings. By default all three are on,
+Each channel uses your own account's settings. By default all are on,
 and each sends only where it has somewhere to go:
 
 - **Email**: your account's email address, sent through the server's
   `mail()`. If the server cannot send email, the failure is logged.
 - **Slack**: only if you have set an incoming webhook under Account › API
+  integrations.
+- **Telegram**: only if you have connected a bot under Account › API
   integrations.
 - **Webhooks**: your account webhooks (`p202 ltv webhooks create`, or
   `POST /ltv/webhooks`) subscribed to `alert.conversions_stopped`,
@@ -186,9 +188,9 @@ and each sends only where it has somewhere to go:
   `alert.click_ids_missing`, `alert.link_down`, `alert.link_changed`, or every event (`*`). They are signed and
   retried as every webhook event is; see [the payloads](../api/20-ltv.md).
 
-An account with no email address, no Slack webhook and no subscribed webhook
+An account with no email address, Slack webhook, Telegram bot or subscribed webhook
 is sent nothing; its alerts are still listed in the app. You can also switch
-all three off and keep the alerts on: they are then shown in the app only.
+all of them off and keep the alerts on: they are then shown in the app only.
 
 ## In the app
 
@@ -196,7 +198,7 @@ Every alert is also listed on **Home** (the last 7 days) and on the settings
 card (the last 30 days) from the moment it is raised, whatever became of its
 message: when it was first seen, whether the problem is still going on (the
 last hourly run still found it), a link to the page that shows the problem,
-and how it was sent, or why each channel did not take it. A server whose
+and how it was sent, which channels failed and why, and, when nothing took it, which had nowhere to send it. A server whose
 `mail()` accepts a message and never delivers it cannot hide an alert there.
 The list keeps an alert for 90 days after its problem was last seen.
 
@@ -226,7 +228,7 @@ alerts is dead or switched off. Webhooks receive it as the event
 event. A test is not listed as an alert, and an account can send one every
 30 seconds.
 
-Every email and Slack message ends with a line saying how to turn the alerts
+Every message ends with a line saying how to turn the alerts
 off. The line, and the link to the problem, carry this install's address when
 it is known. The host is always the tracking domain stored for user 1, never
 the address a request came in on. A cron job fetched through the web server

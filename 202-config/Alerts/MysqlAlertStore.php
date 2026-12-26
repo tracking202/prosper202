@@ -34,16 +34,16 @@ final class MysqlAlertStore
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_alert_settings'
             . ' (user_id, enabled, notify_slack, notify_email, notify_webhook, gap_multiple, min_conversions,'
-            . ' daily_cost_cap, updated_at, check_links, open_offer_links, switch_off_dead_rules)'
-            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            . ' daily_cost_cap, updated_at, check_links, open_offer_links, switch_off_dead_rules, notify_telegram)'
+            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             . ' ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), notify_slack = VALUES(notify_slack),'
             . ' notify_email = VALUES(notify_email), notify_webhook = VALUES(notify_webhook),'
             . ' gap_multiple = VALUES(gap_multiple), min_conversions = VALUES(min_conversions),'
             . ' daily_cost_cap = VALUES(daily_cost_cap), updated_at = VALUES(updated_at),'
             . ' check_links = VALUES(check_links), open_offer_links = VALUES(open_offer_links),'
-            . ' switch_off_dead_rules = VALUES(switch_off_dead_rules)'
+            . ' switch_off_dead_rules = VALUES(switch_off_dead_rules), notify_telegram = VALUES(notify_telegram)'
         );
-        $this->conn->bind($stmt, 'iiiiiiisiiii', [
+        $this->conn->bind($stmt, 'iiiiiiisiiiii', [
             $userId,
             $settings->enabled ? 1 : 0,
             $settings->notifySlack ? 1 : 0,
@@ -56,6 +56,7 @@ final class MysqlAlertStore
             $settings->checkLinks ? 1 : 0,
             $settings->openOfferLinks ? 1 : 0,
             $settings->switchOffDeadRules ? 1 : 0,
+            $settings->notifyTelegram ? 1 : 0,
         ]);
         $this->conn->executeUpdate($stmt);
     }
@@ -340,7 +341,8 @@ final class MysqlAlertStore
     public function logDelivery(Alert $alert, array $result, int $attempts): void
     {
         $notes = [];
-        foreach ($result['failed'] + $result['skipped'] as $channel => $why) {
+        // Nowhere set up to send it to is worth saying only of an alert nothing took.
+        foreach ($result['failed'] + ($result['taken'] === [] ? $result['skipped'] : []) as $channel => $why) {
             $notes[] = AlertNotifier::CHANNEL_NAMES[$channel] . ': ' . $why;
         }
         $delivery = $result['taken'] !== [] ? self::SENT : ($result['failed'] !== [] ? self::FAILED : self::NOWHERE);
@@ -465,6 +467,7 @@ final class MysqlAlertStore
                 self::addedSwitch($row, 'check_links', $userId, true),
                 self::addedSwitch($row, 'open_offer_links', $userId, false),
                 self::addedSwitch($row, 'switch_off_dead_rules', $userId, false),
+                self::addedSwitch($row, 'notify_telegram', $userId, true),
             );
         } catch (\InvalidArgumentException $e) {
             throw new \UnexpectedValueException(

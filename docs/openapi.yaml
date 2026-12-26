@@ -312,7 +312,7 @@ tags:
   - name: Destinations
     description: Ad platforms (GA4 first) the account's conversions are sent to from this server, a test fire, and each one's delivery log (scopes destinations:read / destinations:write; role permission access_to_setup_section)
   - name: Deliveries
-    description: What was sent to webhooks, Slack, traffic sources and destinations, in one log, and sending a failed one again (scopes deliveries:read / deliveries:write)
+    description: What was sent to webhooks, Slack, Telegram, traffic sources and destinations, in one log, and sending a failed one again (scopes deliveries:read / deliveries:write)
   - name: Integrations
     description: Everything the account is connected to and how each connection is doing, and a test that records nothing (scopes integrations:read / integrations:write)
   - name: Ad Connections
@@ -18264,19 +18264,19 @@ paths:
       description: |
         Newest first: LTV webhooks (`webhook`), postbacks to traffic sources
         (`postback`), conversions sent to ad platforms (`destination`), Slack
-        notices (`slack`, kept 30 days) and attribution exports' files
-        (`export`). A failed delivery is tried again up to 21 times over about three days,
+        and Telegram notices (`slack`, `telegram`, kept 30 days) and
+        attribution exports' files (`export`). A failed delivery is tried again up to 21 times over about three days,
         waiting from 1 minute to 6 hours between tries, or for as long as the
         receiver's `Retry-After` asks (6 hours at most); a 410 ends it at
         once. The answer holds the channels the key's role may see
-        (`channels`): webhooks and Slack notices need
+        (`channels`): webhooks and Slack and Telegram notices need
         `access_to_api_integrations`, exports `view_attribution_reports`, the
         others `access_to_setup_section` and `access_to_campaign_data`. A URL
-        is shown as its host only, and a payload, a Slack notice's text
+        is shown as its host only, and a payload, a notice's text
         included, never.
       operationId: listDeliveries
       parameters:
-        - {name: channel, in: query, schema: {type: string, enum: [webhook, postback, destination, slack, export]}}
+        - {name: channel, in: query, schema: {type: string, enum: [webhook, postback, destination, slack, telegram, export]}}
         - {name: status, in: query, schema: {type: string, enum: [pending, delivered, failed, withheld, cancelled]}}
         - {name: endpoint_id, in: query, schema: {type: integer, minimum: 1}, description: "One webhook's, destination's or export's deliveries alone; needs `channel` webhook, destination or export"}
         - {name: limit, in: query, schema: {type: integer, default: 50, minimum: 1, maximum: 500}}
@@ -18296,7 +18296,7 @@ paths:
                   next_before: {type: string, nullable: true, description: "Pass as `before` for the next page; null on the last"}
                   channels:
                     type: array
-                    items: {type: string, enum: [webhook, postback, destination, slack, export]}
+                    items: {type: string, enum: [webhook, postback, destination, slack, telegram, export]}
         "403":
           $ref: "#/components/responses/Forbidden"
         "422":
@@ -18313,11 +18313,11 @@ paths:
         delivery is queued: a second call answers 409. So does one whose
         webhook was stopped (revive it first), whose conversion was deleted
         or corrected since, whose export's file is gone, or that is a Slack
-        notice while no Slack webhook is saved. An export is sent as the file
+        or Telegram notice while no webhook or bot is saved. An export is sent as the file
         it wrote; it does not run again.
       operationId: replayDelivery
       parameters:
-        - {name: channel, in: path, required: true, schema: {type: string, enum: [webhook, postback, destination, slack, export]}}
+        - {name: channel, in: path, required: true, schema: {type: string, enum: [webhook, postback, destination, slack, telegram, export]}}
         - {name: id, in: path, required: true, schema: {type: integer}, description: "The delivery's `delivery_id`, which is its channel's own"}
       responses:
         "200":
@@ -19954,7 +19954,8 @@ paths:
         `access_to_personal_settings` permission, or a user you may manage.
         An account that never changed them answers the defaults, which are
         on. `delivers_to` says where the alerts can go: the email address,
-        and whether a Slack webhook is set (never its address).
+        and whether a Slack webhook (never its address) and a Telegram bot are
+        set.
       operationId: getAlertSettings
       responses:
         "200":
@@ -34385,6 +34386,8 @@ components:
           description: Raise alerts at all (default on).
         notify_slack:
           type: boolean
+        notify_telegram:
+          type: boolean
         notify_email:
           type: boolean
         notify_webhook:
@@ -34435,6 +34438,9 @@ components:
                 slack:
                   type: boolean
                   description: Whether an incoming webhook is set.
+                telegram:
+                  type: boolean
+                  description: Whether a Telegram bot is set.
             limits:
               type: object
               description: Each number's min and max, and the defaults.
@@ -39753,6 +39759,7 @@ components:
         shopify_webhook_secret: {$ref: "#/components/schemas/StoredSecret"}
         user_slack_incoming_webhook: {$ref: "#/components/schemas/StoredSecret"}
         stripe_webhook_secrets: {$ref: "#/components/schemas/StoredSecret"}
+        user_telegram_bot: {$ref: "#/components/schemas/StoredSecret"}
         zaxaa_api_signature: {$ref: "#/components/schemas/StoredSecret"}
         # end generated
         lpo_site_key: {$ref: "#/components/schemas/StoredSecret"}
@@ -40021,6 +40028,15 @@ components:
                 list **replaces** every stored secret (none can be read back),
                 so send them all. One that is not a signing secret is refused by
                 its place in the list, never by its text. "" removes it.
+            - $ref: "#/components/schemas/StoredSecret"
+        user_telegram_bot:
+          oneOf:
+            - type: string
+              description: >-
+                The bot's token as `@BotFather` gave it, a space, and the chat:
+                its ID (a whole number, negative for a group or channel) or a
+                public channel's `@name`. Each notice is tried again for about
+                three days. "" removes it.
             - $ref: "#/components/schemas/StoredSecret"
         zaxaa_api_signature:
           oneOf:
@@ -42016,23 +42032,23 @@ components:
     Delivery:
       type: object
       properties:
-        channel: {type: string, enum: [webhook, postback, destination, slack, export]}
+        channel: {type: string, enum: [webhook, postback, destination, slack, telegram, export]}
         delivery_id: {type: integer, description: "Unique within its channel"}
-        endpoint_id: {type: integer, description: "The webhook, traffic source pixel or destination it goes to; for `slack` the account, for `export` the export"}
-        endpoint: {type: string, nullable: true, description: "The host of a webhook, postback, Slack or export, or the destination's name; null when it was deleted"}
-        event: {type: string, description: "A webhook's event, `reached`, `correction` or `retraction` for a postback, `conversion`, `correction` or `test` for a destination, the notice's name for Slack, `attribution.export.completed` for an export"}
+        endpoint_id: {type: integer, description: "The webhook, traffic source pixel or destination it goes to; for `slack` and `telegram` the account, for `export` the export"}
+        endpoint: {type: string, nullable: true, description: "The host of a webhook, postback, Slack, Telegram or export, or the destination's name; null when it was deleted"}
+        event: {type: string, description: "A webhook's event, `reached`, `correction` or `retraction` for a postback, `conversion`, `correction` or `test` for a destination, the notice's name for Slack and Telegram, `attribution.export.completed` for an export"}
         conversion_id: {type: integer, nullable: true}
         status: {type: string, enum: [pending, delivered, failed, withheld, cancelled]}
         attempts: {type: integer}
         max_attempts: {type: integer}
         next_attempt_at: {type: integer, nullable: true, description: "Unix time, while it is pending"}
         last_status_code: {type: integer, nullable: true}
-        reason: {type: string, nullable: true, description: "The receiver's last answer or why nothing was sent, with credentials removed. For `slack` and `export` an answer is its status alone (and the word Slack refuses with), never the receiver's text"}
+        reason: {type: string, nullable: true, description: "The receiver's last answer or why nothing was sent, with credentials removed. For `slack`, `telegram` and `export` an answer is its status and what it means (or the word Slack refuses with), never the receiver's text"}
         created_at: {type: integer}
         first_failed_at: {type: integer, nullable: true, description: "Unix time of its first failed try, kept through retries and replays; null when none failed, or for a channel that does not keep it (`postback`, `destination`)"}
         settled_at: {type: integer, nullable: true}
         can_replay: {type: boolean, description: "Whether it failed and can be sent again now"}
-        replay_note: {type: string, nullable: true, description: "What to do first when it failed but cannot be sent again now: its webhook is stopped and has to be revived, its export's file is gone, or no Slack webhook is saved"}
+        replay_note: {type: string, nullable: true, description: "What to do first when it failed but cannot be sent again now: its webhook is stopped and has to be revived, its export's file is gone, or no Slack webhook or Telegram bot is saved"}
     Connection:
       type: object
       properties:

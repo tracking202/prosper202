@@ -179,7 +179,7 @@ final class UserDataPurge
 
     private const ACK_COUNTER_PURGE = 'DELETE FROM 202_notification_ack_counters WHERE user_id = ?';
 
-    /** Queued traffic-source postbacks, where corrections to them would go, the destinations and their deliveries, the ad platform connections and queued Slack notices: a deleted account's never go out. */
+    /** Queued traffic-source postbacks, where corrections to them would go, the destinations and their deliveries, the ad platform connections and queued Slack and Telegram notices: a deleted account's never go out. */
     private const NOTIFICATION_STATEMENTS = [
         'DELETE FROM 202_notification_pending WHERE user_id = ?',
         self::ACK_COUNTER_PURGE,

@@ -1298,7 +1298,7 @@ if ($proxyWarning !== null) {
             </div>
             <div class="p202-panel__body">
                 <p class="text-secondary">For a server that reaches the internet only through an HTTP proxy.
-                    Webhooks, postbacks, Slack notices, syncs, conversion destinations, the GeoIP download and the
+                    Webhooks, postbacks, Slack and Telegram notices, syncs, conversion destinations, the GeoIP download and the
                     calls to Tracking202 then go out through it. This server still looks up every host itself and
                     checks the address; the proxy is asked to open a tunnel to that address, never to look up a
                     name, so it must allow CONNECT to port 443 (and 80 for http postbacks).</p>

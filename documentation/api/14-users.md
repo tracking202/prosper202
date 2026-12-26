@@ -113,7 +113,7 @@ staged (`?staged=1`).
 | Field | Value | Default |
 | ----- | ----- | ------- |
 | `enabled` | raise alerts at all | on |
-| `notify_email`, `notify_slack`, `notify_webhook` | send them there | on |
+| `notify_email`, `notify_slack`, `notify_telegram`, `notify_webhook` | send them there | on |
 | `check_links` | check the links visitors are sent to every hour | on |
 | `open_offer_links` | also open each offer's link once a day, and hourly while it is down, which its network may count as a click | off |
 | `switch_off_dead_rules` | switch a redirector's rule off while every link it sends to is down | off |
@@ -123,7 +123,7 @@ staged (`?staged=1`).
 
 A field left out keeps its value; an unknown field or a value out of range is
 a 422 naming it. `delivers_to` has the email address and whether a Slack
-webhook is set, never the webhook's address.
+webhook and a Telegram bot are set, never the webhook's address or the bot's token.
 
 ```bash
 curl -s -X PUT "$P202/api/v3/users/1/alert-settings" -H "Authorization: Bearer $KEY" \
@@ -294,6 +294,7 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `shopify_webhook_secret` | the secret Shopify signs the store's webhooks with (Settings › Notifications › Webhooks, or a custom app's client secret), which `tracking202/static/shopify.php` verifies `X-Shopify-Hmac-Sha256` with, stored trimmed and sealed (it replaces the stored one at once, with no overlap; `documentation/features/integration-secrets.md`): 16 to 250 letters, digits and punctuation. `""` removes it | Integrations |
 | `user_slack_incoming_webhook` | an `https://` URL at a public address: refused when it names a private, loopback, link-local or metadata address, a local name, a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in `202-config.php` admits the operator's own network). Each notice is checked again when it is sent, and one that fails is tried again for about three days. `""` removes it | Integrations |
 | `stripe_webhook_secrets` | the signing secrets of the Stripe webhook endpoints that send to `tracking202/static/stripe.php`, each starting `whsec_`, separated by commas, spaces or new lines: at most 10, stored sealed (`documentation/features/integration-secrets.md`). The list **replaces** every stored secret (none can be read back), so send them all. One that is not a signing secret is refused by its place in the list, never by its text. `""` removes it | Integrations |
+| `user_telegram_bot` | the bot's token as `@BotFather` gave it, a space, and the chat: its ID (a whole number, negative for a group or channel) or a public channel's `@name`. Each notice is tried again for about three days. `""` removes it | Integrations |
 | `zaxaa_api_signature` | at most 250 characters, none a line break or a control character. `""` removes it | Integrations |
 | `user_ltv_customer_cparam` | `0` (off), `1`-`4` (c1-c4) | LTV › Settings |
 | `user_ltv_personalization_fields` | comma list of `first_name`, `last_name`, `company`, `city`, `country`, `cf:<field_key>`, `rec:next_offer` | LTV › Settings |

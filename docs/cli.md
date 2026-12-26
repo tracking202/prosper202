@@ -978,7 +978,7 @@ them too. `list`, `get`, `update`, `readiness` and `delete` do the rest, and
 `conversion inbound-log --postback-id 3` lists the requests that named it. See
 the [Setup API](../documentation/api/27-setup.md#saved-postbacks).
 
-### Delivery log: what was sent to webhooks, Slack, traffic sources and destinations
+### Delivery log: what was sent to webhooks, Slack, Telegram, traffic sources and destinations
 
 ```bash
 p202 delivery list --status failed
@@ -986,15 +986,15 @@ p202 delivery list --channel postback --limit 20 --json
 p202 delivery replay postback 4812
 ```
 
-One log over the five channels (`webhook`, `postback`, `destination`, `slack`,
-`export`), newest first: where each went, its event, status, tries, the
+One log over the six channels (`webhook`, `postback`, `destination`, `slack`,
+`telegram`, `export`), newest first: where each went, its event, status, tries, the
 receiver's last answer, when it first failed and when the next try is. A delivery that fails is tried up to 21 times over
 about three days, no sooner than the receiver's `Retry-After` asks; one that
 still fails stays `failed`, and `delivery replay <channel> <delivery_id>` sends
 it again under the same id (rows with `can_replay`). A stopped webhook is
 revived first (`p202 ltv webhooks revive`), which sends what it missed; the
 row's `replay_note` says so. An attribution export sends the file it wrote,
-without running again. Slack notices are kept 30 days, by name and never with
+without running again. Slack and Telegram notices are kept 30 days, by name and never with
 their text. Same as Setup › Outbound Log.
 
 `--endpoint-id` with `--channel webhook` or `destination` lists one receiver's
@@ -2183,7 +2183,7 @@ request. A free-text flag given `""` clears it.
 | `--user-pref-same-ip-fallback` | `1`: a pixel that names no click credits your latest click from the visitor's IP address, on the pixel's campaign when it names one (a guess, `same_ip`); `0`: none. New accounts start at `0` |
 | `--user-pref-click-id-params` | The postback parameters your networks send an ad click id back in, comma-separated (`aff_sub3`): read when a global postback's SubID is empty or unfilled, and matched among your clicks (`ad_click_id`). `""` for none |
 | `--user-pref-time-predefined`, `--user-pref-limit`, `--user-cpc-or-cpv`, `--chart-time-range` | report and chart defaults |
-| `--cb-key`, `--digistore24-passphrase`, `--ipqs-api-key`, `--jvzoo-ipn-secret-key`, `--paykickstart-ipn-secret-keys`, `--shopify-webhook-secret`, `--user-slack-incoming-webhook`, `--stripe-webhook-secrets`, `--zaxaa-api-signature` | Integrations: each one's secret (a value here stays in shell history) |
+| `--cb-key`, `--digistore24-passphrase`, `--ipqs-api-key`, `--jvzoo-ipn-secret-key`, `--paykickstart-ipn-secret-keys`, `--shopify-webhook-secret`, `--user-slack-incoming-webhook`, `--stripe-webhook-secrets`, `--user-telegram-bot`, `--zaxaa-api-signature` | Integrations: each one's secret (a value here stays in shell history) |
 | `--user-ltv-customer-cparam`, `--user-ltv-personalization-fields`, `--user-ltv-score-weights`, `--user-ltv-rec-fatigue` | LTV › Settings |
 
 `--paykickstart-ipn-secret-keys` takes one key for each PayKickstart campaign,

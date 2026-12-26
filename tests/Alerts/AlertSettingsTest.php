@@ -18,7 +18,7 @@ final class AlertSettingsTest extends TestCase
     /** @return array<string, string> */
     private static function valid(): array
     {
-        return ['enabled' => '1', 'notify_slack' => '1', 'notify_email' => '0', 'notify_webhook' => '1',
+        return ['enabled' => '1', 'notify_slack' => '1', 'notify_telegram' => '0', 'notify_email' => '0', 'notify_webhook' => '1',
             'check_links' => '1', 'open_offer_links' => '0', 'switch_off_dead_rules' => '1',
             'gap_multiple' => '6', 'min_conversions' => '25', 'daily_cost_cap' => '150.5'];
     }
@@ -28,7 +28,8 @@ final class AlertSettingsTest extends TestCase
         $defaults = AlertSettings::defaults();
 
         self::assertTrue($defaults->enabled);
-        self::assertTrue($defaults->notifyEmail && $defaults->notifySlack && $defaults->notifyWebhook);
+        self::assertTrue($defaults->notifyEmail && $defaults->notifySlack && $defaults->notifyTelegram
+            && $defaults->notifyWebhook);
         self::assertFalse($defaults->hasCostCap());
         self::assertTrue($defaults->checkLinks);
         self::assertFalse(
@@ -46,7 +47,7 @@ final class AlertSettingsTest extends TestCase
         self::assertSame([], $errors);
         self::assertNotNull($settings);
         self::assertSame([
-            'enabled' => true, 'notify_slack' => true, 'notify_email' => false, 'notify_webhook' => true,
+            'enabled' => true, 'notify_slack' => true, 'notify_telegram' => false, 'notify_email' => false, 'notify_webhook' => true,
             'check_links' => true, 'open_offer_links' => false, 'switch_off_dead_rules' => true,
             'gap_multiple' => 6, 'min_conversions' => 25, 'daily_cost_cap' => '150.50',
         ], $settings->toArray());
@@ -108,6 +109,12 @@ final class AlertSettingsTest extends TestCase
             ['enabled' => '0', 'notify_slack' => '0', 'notify_email' => '0', 'notify_webhook' => '0'] + self::valid()
         );
         self::assertNotNull($off, 'alerts off need no channel');
+        [$telegram] = AlertSettings::fromInput([
+            'notify_slack' => '0',
+            'notify_telegram' => '1',
+            'notify_webhook' => '0',
+        ] + self::valid());
+        self::assertTrue($telegram?->anyChannel(), 'Telegram alone is somewhere to send them');
     }
 
     /** @return iterable<string, array{int, string}> */

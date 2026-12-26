@@ -471,7 +471,7 @@ and `p202 change list|show|apply|discard` is the approval surface. In the
 web pages it is Account › Proposed changes, through these same endpoints.
 
 The page also holds a setting, off by default, to be told when a change is
-proposed: by Slack and email, whichever the Money-loss alerts settings have
+proposed: by Slack, Telegram and email, whichever the Money-loss alerts settings have
 on. Several proposals in a short time make one notice. Its link opens the
 first change on the page once you are signed in; it approves nothing, works
 only for the user it was sent to, and ends when the change expires. Only a

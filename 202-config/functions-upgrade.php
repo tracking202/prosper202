@@ -6589,7 +6589,7 @@ class UPGRADE
                 // What a payment platform's own ids stand for.
                 \Prosper202\Database\Tables\ConversionTables::paymentReferences(),
                 // The hourly check of the links visitors are sent to: its switches, what
-                // it found, the rules it switched off.
+                // it found, the rules it switched off. And the alerts' Telegram switch.
                 \Prosper202\Database\Tables\UserTables::alertSettings(),
                 \Prosper202\Database\Tables\UserTables::linkChecks(),
                 \Prosper202\Database\Tables\UserTables::linkRuleSwitches(),

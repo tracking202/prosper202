@@ -23,8 +23,8 @@ final class IntegrationsAreListedOnlyByTheirManifestsTest extends TestCase
 {
     /** Files that name more than one, each with the ones it names and what for. Shrinks. */
     private const NAMES_SEVERAL = [
-        '202-account/api-integrations.php' => [['clickbank', 'ipqs', 'jvzoo', 'paykickstart', 'shopify'],
-            'the three cards written by hand, and what ClickBank\'s and IPQualityScore\'s cards say beside the key'],
+        '202-account/api-integrations.php' => [['clickbank', 'ipqs', 'jvzoo', 'paykickstart', 'shopify', 'telegram'],
+            'the cards written by hand, and what ClickBank\'s and IPQualityScore\'s cards say beside the key'],
         '202-config/Audit/AuditTables.php' => [['ipqs', 'shopify'], 'tables of theirs'],
         '202-config/Click/ClickRetention.php' => [['ipqs', 'shopify'], 'tables of theirs that hold a click\'s id'],
         '202-config/Conversion/MysqlConversionRepository.php' => [['paykickstart', 'shopify'], 'their refunds\' own rules'],
@@ -32,7 +32,10 @@ final class IntegrationsAreListedOnlyByTheirManifestsTest extends TestCase
         '202-config/Database/Tables/UserTables.php' => [
             ['clickbank', 'ipqs', 'jvzoo', 'paykickstart', 'slack', 'zaxaa'],
             'the columns that hold a secret stored in one; a new secret is sealed and has none'],
-        '202-config/Privacy/OutboundFlows.php' => [['ipqs', 'slack'], 'what each is sent, in words, not every integration'],
+        '202-config/Privacy/OutboundFlows.php' => [
+            ['ipqs', 'slack', 'telegram'],
+            'what each is sent, in words, not every integration',
+        ],
         '202-config/Setup/LinkAssistant.php' => [
             ['clickbank', 'digistore24', 'jvzoo', 'paykickstart', 'stripe', 'zaxaa'],
             'selling platforms\' link shapes, most of them no integration'],
@@ -44,6 +47,9 @@ final class IntegrationsAreListedOnlyByTheirManifestsTest extends TestCase
         '202-config/upgrade.php' => [['clickbank', 'shopify'], 'what OpenSSL is for, and one step\'s report'],
         '202-cronjobs/index.php' => [['ipqs', 'slack'], 'the scoring job and the notice queue'],
     ];
+
+    /** Where notices go: a file that names these two alone sends, logs or switches notices. */
+    private const CHATS = ['slack', 'telegram'];
 
     /** The values the ledger stores, one for each integration that notifies: the enum a manifest names its case of. */
     private const SOURCES = '202-config/Conversion/Ledger/ConversionSource.php';
@@ -67,7 +73,7 @@ final class IntegrationsAreListedOnlyByTheirManifestsTest extends TestCase
         foreach (self::goFiles() as $path => $source) {
             $found[$path] = self::namedIn(self::goCode($source));
         }
-        $found = array_filter($found, static fn (array $named): bool => count($named) > 1);
+        $found = array_filter($found, static fn (array $named): bool => count($named) > 1 && $named !== self::CHATS);
         $listed = array_map(static fn (array $entry): array => $entry[0], self::NAMES_SEVERAL)
             + [self::SOURCES => array_keys(Registry::inbound())];
         ksort($found);
@@ -169,8 +175,12 @@ final class IntegrationsAreListedOnlyByTheirManifestsTest extends TestCase
     private static function pattern(Manifest $manifest): string
     {
         $secret = str_replace('_', '[_-]', $manifest->secret->name);
-        // "slack" alone is the notifier, all over the code; as a whole string it is the integration.
-        $name = $manifest->id === 'slack' ? '[\'"`]slack[\'"`]' : $manifest->id . '|' . preg_quote($manifest->name, '/');
+        // "slack" or "telegram" alone is the notifier, all over the code; as a whole string it is the integration.
+        $name = in_array(
+            $manifest->id,
+            self::CHATS,
+            true
+        ) ? '[\'"`]' . $manifest->id . '[\'"`]' : $manifest->id . '|' . preg_quote($manifest->name, '/');
 
         return '(?:' . $secret . '|' . $name . ')';
     }

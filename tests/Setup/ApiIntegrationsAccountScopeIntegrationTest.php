@@ -441,6 +441,60 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertMatchesRegularExpression('~name="ipqs_api_key" required~', $out, 'one not saved is asked for');
     }
 
+    /**
+     * ZG15: the Telegram card shows the chat and never the token, keeps what
+     * is saved when a new bot cannot be tried, and removes it.
+     */
+    public function testTheTelegramCardShowsTheChatAndRemovesTheBot(): void
+    {
+        $token = '123456789:AAsecretTokenPart_-secretTokenPart1';
+        $store = new \Prosper202\Security\IntegrationSecretStore(new \Prosper202\Database\Connection(self::requireScratch()));
+        $name = \Prosper202\Notifications\TelegramBot::NAME;
+        $card = static function (string $out): string {
+            self::assertSame(
+                1,
+                preg_match('~<section class="p202-panel h-100" id="telegram">.*?</section>~s', $out, $m)
+            );
+
+            return $m[0];
+        };
+        $post = static fn (string $action, string $token = '', string $chat = ''): array =>
+            ['token' => 'SESSION', 'telegram_action' => $action, 'telegram_token' => $token, 'telegram_chat' => $chat];
+        $none = $card(self::page(self::PAGE));
+        self::assertStringContainsString('Not connected', $none);
+        self::assertStringNotContainsString('value="remove"', $none);
+
+        $store->put(self::USER, $name, $token . ' -1001234567890', 0, self::USER, 'page', time());
+        try {
+            $saved = self::page(self::PAGE);
+            self::assertStringContainsString('<span data-telegram-chat>-1001234567890</span>', $card($saved));
+            self::assertStringNotContainsString('secretTokenPart', $saved);
+
+            foreach (
+                [
+                'a token that is none' => [$post('save', 'xoxb-mistyped-secret'), 'This is not a bot&#039;s token.'],
+                'a chat that is none' => [$post('save', '', 'my group'), 'A chat ID is a whole number'],
+                'no answer from Telegram' => [
+                    $post('save', '987654321:AAotherTokenPart_-otherTokenPart12', '7'),
+                    'so nothing was saved: ',
+                ],
+                ] as $what => [$posted, $why]
+            ) {
+                $out = self::page(self::PAGE, [], $posted);
+                self::assertStringContainsString($why, $card($out), $what);
+                self::assertStringNotContainsString('mistyped-secret', $out);
+                self::assertStringNotContainsString('TokenPart', $out);
+                self::assertSame($token . ' -1001234567890', $store->open(self::USER, $name, time())?->current, $what);
+            }
+
+            self::assertRedirected(self::page(self::PAGE, [], $post('remove')), 'removed');
+            self::assertNull($store->open(self::USER, $name, time()));
+            self::assertStringContainsString('Not connected', $card(self::page(self::PAGE)));
+        } finally {
+            self::q('DELETE FROM 202_integration_secrets WHERE user_id = ' . self::USER . " AND secret_name = '$name'");
+        }
+    }
+
     /** The JVZoo card's postback URL is the account's own, and an account that takes only signed postbacks is told it is refused. */
     public function testTheJvzooCardShowsTheAffiliatePostbackUrl(): void
     {

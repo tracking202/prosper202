@@ -6,8 +6,8 @@ namespace Prosper202\Alerts;
 
 /**
  * An account's money-loss alerts (202_alert_settings). On for an account with
- * no row: email to its own address, Slack only where it set a webhook, and
- * webhooks only where one subscribed to the alerts' events. With every
+ * no row: email to its own address, Slack only where it set a webhook,
+ * Telegram only where it set a bot, and webhooks only where one subscribed to the alerts' events. With every
  * channel off the alerts are raised and listed in the app only. Turning them
  * off stores a row with enabled 0.
  *
@@ -33,8 +33,8 @@ final class AlertSettings
 
     /** The settings that are on or off, as a form, the API and the CLI name them. */
     public const SWITCHES = [
-        'enabled', 'notify_slack', 'notify_email', 'notify_webhook', 'check_links', 'open_offer_links',
-        'switch_off_dead_rules',
+        'enabled', 'notify_slack', 'notify_telegram', 'notify_email', 'notify_webhook', 'check_links',
+        'open_offer_links', 'switch_off_dead_rules',
     ];
 
     public function __construct(
@@ -48,6 +48,7 @@ final class AlertSettings
         public readonly bool $checkLinks = true,
         public readonly bool $openOfferLinks = false,
         public readonly bool $switchOffDeadRules = false,
+        public readonly bool $notifyTelegram = true,
     ) {
         if ($gapMultiple < self::GAP_MULTIPLE_MIN || $gapMultiple > self::GAP_MULTIPLE_MAX) {
             throw new \InvalidArgumentException('Not a gap multiple: ' . $gapMultiple);
@@ -72,14 +73,14 @@ final class AlertSettings
 
     public function anyChannel(): bool
     {
-        return $this->notifySlack || $this->notifyEmail || $this->notifyWebhook;
+        return $this->notifySlack || $this->notifyTelegram || $this->notifyEmail || $this->notifyWebhook;
     }
 
     /**
      * The settings a form or a request asks for, or the reasons by field. A
      * switch is '1' or '0'; anything else, a list included, is refused.
      *
-     * @param array<string, mixed> $input enabled, notify_slack, notify_email, notify_webhook,
+     * @param array<string, mixed> $input enabled, notify_slack, notify_telegram, notify_email, notify_webhook,
      *        check_links, open_offer_links, switch_off_dead_rules, gap_multiple, min_conversions, daily_cost_cap
      * @return array{0: ?self, 1: array<string, string>}
      */
@@ -135,6 +136,7 @@ final class AlertSettings
             $switches['check_links'],
             $switches['open_offer_links'],
             $switches['switch_off_dead_rules'],
+            $switches['notify_telegram'],
         ), []];
     }
 
@@ -152,7 +154,7 @@ final class AlertSettings
     }
 
     /**
-     * @return array{enabled: bool, notify_slack: bool, notify_email: bool, notify_webhook: bool,
+     * @return array{enabled: bool, notify_slack: bool, notify_telegram: bool, notify_email: bool, notify_webhook: bool,
      *     check_links: bool, open_offer_links: bool, switch_off_dead_rules: bool,
      *     gap_multiple: int, min_conversions: int, daily_cost_cap: string}
      */
@@ -161,6 +163,7 @@ final class AlertSettings
         return [
             'enabled' => $this->enabled,
             'notify_slack' => $this->notifySlack,
+            'notify_telegram' => $this->notifyTelegram,
             'notify_email' => $this->notifyEmail,
             'notify_webhook' => $this->notifyWebhook,
             'check_links' => $this->checkLinks,

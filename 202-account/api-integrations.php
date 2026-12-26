@@ -25,6 +25,7 @@ use Prosper202\Setup\SavedSecret;
 include_once(str_repeat("../", 1) . '202-config/connect.php');
 require_once __DIR__ . '/../202-config/functions-account-ui.php';
 require_once __DIR__ . '/../202-config/functions-integrations-ui.php';
+require_once __DIR__ . '/../202-config/functions-telegram-ui.php';
 require_once __DIR__ . '/../202-config/Messaging/Analytics.class.php';
 
 AUTH::require_user();
@@ -269,6 +270,7 @@ if (!is_string($_SESSION['paykickstart_key_secret'] ?? null) || strlen($_SESSION
 }
 $pkSecret = $_SESSION['paykickstart_key_secret'];
 
+$telegramAnswer = ['errors' => [], 'chat' => null];
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 	// validate token
@@ -342,6 +344,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		}
 		p202_account_redirect('202-account/api-integrations.php#postback-auth');
 	}
+
+	$telegramAnswer = p202_telegram_post($db, (int) $_SESSION['user_id'], $_POST, static function () use ($db, $username): void {
+		Analytics::event('integration_configured', ['via' => 'ui', 'integration' => 'telegram'], 'analytics');
+		// Read again: a removed bot is told of nothing, a new one is.
+		Slack::forAccount($db, (int) $_SESSION['user_id'])
+			?->push(Registry::get('telegram')->secret->changedEvent(), ['user' => $username]);
+	});
 
 	// The key cards: one secret each; a field left empty keeps the saved one.
 	foreach ($keyIntegrations as $keyAnchor => $integration) {
@@ -1531,6 +1540,12 @@ template_top('API Integrations');
 			</section>
 		</div>
 	<?php } ?>
+
+	<div class="col-12 col-lg-6">
+		<section class="p202-panel h-100" id="telegram">
+			<?php echo p202_telegram_card($db, (int) $_SESSION['user_id'], $telegramAnswer, $self . '#telegram'); ?>
+		</section>
+	</div>
 
 	<?php
 	$jvzooColumn = $user_row[JVZooKey::COLUMN] ?? null;

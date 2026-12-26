@@ -59,6 +59,7 @@ function p202_alerts_post(\mysqli $db, int $userId, array $post): array
     $posted = [
         'enabled' => $post['alerts_enabled'] ?? '0',
         'notify_slack' => $post['alerts_notify_slack'] ?? '0',
+        'notify_telegram' => $post['alerts_notify_telegram'] ?? '0',
         'notify_email' => $post['alerts_notify_email'] ?? '0',
         'notify_webhook' => $post['alerts_notify_webhook'] ?? '0',
         'check_links' => $post['alerts_check_links'] ?? '0',
@@ -71,7 +72,9 @@ function p202_alerts_post(\mysqli $db, int $userId, array $post): array
     [$settings, $errors] = AlertSettings::fromInput($posted);
     if ($settings === null) {
         $labels = [
-            'enabled' => 'Alerts', 'notify_slack' => 'Slack', 'notify_email' => 'Email', 'notify_webhook' => 'Webhooks',
+            'enabled' => 'Alerts', 'notify_slack' => 'Slack', 'notify_telegram' => 'Telegram',
+        'notify_email' => 'Email',
+            'notify_webhook' => 'Webhooks',
             'gap_multiple' => 'The multiple of the usual gap', 'min_conversions' => 'The converting hours a week',
             'daily_cost_cap' => 'The daily cost cap',
             'check_links' => 'Check my links', 'open_offer_links' => 'Open offer links',
@@ -101,7 +104,7 @@ function p202_alerts_post(\mysqli $db, int $userId, array $post): array
     }
     p202_account_flash('ok', match (true) {
         !$settings->enabled => 'Money-loss alerts are off for your account. Turn them back on here at any time.',
-        !$settings->anyChannel() => 'Money-loss alerts are on, with Slack, email and webhooks all off: you will see'
+        !$settings->anyChannel() => 'Money-loss alerts are on, with nowhere to send them turned on: you will see'
             . ' them only on Home and on this card. The cron job checks your campaigns every hour.',
         default => 'Money-loss alerts are on. The cron job checks your campaigns every hour.',
     });
@@ -138,7 +141,7 @@ function p202_alerts_send_test(
                 . ' seconds ago. Send the next in ' . $wait . ' seconds.'];
         }
         if (!$settings->anyChannel()) {
-            return ['warn', 'No test alert was sent: Slack, email and webhooks are all off in your saved settings,'
+            return ['warn', 'No test alert was sent: everywhere alerts can go is off in your saved settings,'
                 . ' so your alerts are shown only on Home and on this card.'];
         }
         $notifier ??= new AlertNotifier(
@@ -157,9 +160,10 @@ function p202_alerts_send_test(
     }
     $took = [
         AlertNotifier::SLACK => 'Slack took it: look for it in your channel.',
+        AlertNotifier::TELEGRAM => 'Telegram took it: look for it in your chat.',
         AlertNotifier::EMAIL => 'Email: this server\'s mail system accepted it for ' . $contact['email']
             . '. If it has not arrived in a few minutes (look in spam too), this server is not delivering mail:'
-            . ' use Slack or a webhook as well. Every alert is listed on Home and on this card whatever happens to'
+            . ' use Slack, Telegram or a webhook as well. Every alert is listed on Home and on this card whatever happens'
             . ' its message.',
         AlertNotifier::WEBHOOK => 'Webhooks: queued as alert.test for your webhooks that take the alerts; the cron'
             . ' job sends it within a minute.',
@@ -271,14 +275,14 @@ function p202_alerts_home_panel(\mysqli $db, int $userId, string $base, int $now
  * a stored address); and the alerts of the last 30 days, null when they
  * cannot be read (the card says so rather than "none").
  *
- * @return array{settings: ?AlertSettings, contact: array{email: string, slack: string, domain: string},
+ * @return array{settings: ?AlertSettings, contact: array{email: string, slack: string, telegram: bool, domain: string},
  *     recent: ?list<array<string, mixed>>, links: bool, flashes: list<array{kind: string, text: string}>}
  */
 function p202_alerts_view(\mysqli $db, int $userId): array
 {
     $view = [
         'settings' => null,
-        'contact' => ['email' => '', 'slack' => '', 'domain' => ''],
+        'contact' => ['email' => '', 'slack' => '', 'telegram' => false, 'domain' => ''],
         'recent' => [],
         'links' => true,
         'flashes' => [],
@@ -314,12 +318,12 @@ function p202_alerts_view(\mysqli $db, int $userId): array
 }
 
 /**
- * @param array{email: string, slack: string, domain: string} $contact
+ * @param array{email: string, slack: string, telegram: bool, domain: string} $contact
  * @param array<string, string> $errors
  * @param array<string, mixed> $form what a refused save sent
  * @param ?list<array<string, mixed>> $recent the account's alerts of the last 30 days (MysqlAlertStore::recent()),
  *        null when they could not be read
- * @param bool $links whether email and Slack messages can link this install (AlertNotifier::settingsUrl())
+ * @param bool $links whether messages can link this install (AlertNotifier::settingsUrl())
  */
 function p202_alerts_card(
     AlertSettings $settings,
@@ -367,11 +371,14 @@ function p202_alerts_card(
             . $e($name) . '" name="' . $e($name) . '" value="' . $e($text($key)) . '" ' . $attrs . '>'
             . '<div class="form-text">' . $e($help) . '</div>' . p202_account_field_error($errors, $name) . '</div>';
     };
-    $integrations = '<a href="' . $e(get_absolute_url() . '202-account/api-integrations.php#slack')
-        . '">API integrations</a>';
+    $integrations = static fn (string $id): string => '<a href="'
+        . $e(get_absolute_url() . '202-account/api-integrations.php#' . $id) . '">API integrations</a>';
     $slackHelp = $contact['slack'] === ''
-        ? 'No Slack webhook is set for your account: add one on ' . $integrations . '.'
-        : 'To the Slack incoming webhook set on ' . $integrations . '.';
+        ? 'No Slack webhook is set for your account: add one on ' . $integrations('slack') . '.'
+        : 'To the Slack incoming webhook set on ' . $integrations('slack') . '.';
+    $telegramHelp = $contact['telegram']
+        ? 'By the Telegram bot set on ' . $integrations('telegram') . '.'
+        : 'No Telegram bot is set for your account: add one on ' . $integrations('telegram') . '.';
     $emailHelp = $contact['email'] === ''
         ? 'Your account has no valid email address; set one under your profile above.'
         : 'To ' . $e($contact['email']) . ', sent by this server\'s mail().';
@@ -397,7 +404,8 @@ function p202_alerts_card(
         . ' (Setup › Check Links). It also checks the links you send visitors to, and tells you when an offer or'
         . ' landing page stops working or starts going somewhere new.'
         . ' Email goes to your account\'s address, Slack'
-        . ' only if you set a webhook, and webhooks only to ones subscribed to the alerts.</p>'
+        . ' only if you set a webhook, Telegram only if you set a bot, and webhooks only to ones subscribed to'
+        . ' the alerts.</p>'
         . '<form method="post" action="' . $action . '">'
         . '<input type="hidden" name="update_money_loss_alerts" value="1">' . p202_account_token_field()
         . p202_account_shown_field('money_loss_alerts', $settings->toArray())
@@ -408,11 +416,12 @@ function p202_alerts_card(
         )
         . '<h3 class="p202-panel__title mb-2 mt-3">Where they go</h3>'
         . $switch('notify_slack', 'Slack', $slackHelp)
+        . $switch('notify_telegram', 'Telegram', $telegramHelp)
         . $switch('notify_email', 'Email', $emailHelp)
         . $switch('notify_webhook', 'Webhooks', $webhookHelp)
-        . '<p class="form-text mt-0">With all three off you are sent nothing: your alerts are shown only on Home and'
+        . '<p class="form-text mt-0">With all of them off you are sent nothing: your alerts are shown only on Home and'
         . ' in the list below.</p>'
-        . ($links ? '' : '<p class="form-text mt-0" id="money-loss-alerts-no-links">Email and Slack messages carry'
+        . ($links ? '' : '<p class="form-text mt-0" id="money-loss-alerts-no-links">Messages carry'
             . ' no links yet, because this install has no tracking domain stored: set one in the first account\'s'
             . ' Personal settings. The alerts listed on Home and below always link.</p>')
         . '<h3 class="p202-panel__title mb-2 mt-3">When</h3>'

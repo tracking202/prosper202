@@ -614,6 +614,7 @@ final class StagedChangesControllerTest extends TestCase
         foreach ([
             'ipqs_api_key' => 'ipqs-live-secret',
             'user_slack_incoming_webhook' => 'https://hooks.slack.com/services/T0/B0/xxxxxxxx',
+            'user_telegram_bot' => '123456789:AAliveTokenPart_-liveTokenPart123456 42',
             'webhook_url' => 'https://example.com/hook/secret-token',
             // The rest of the credential columns on that same table: the
             // ClickBank key, the Zaxaa signing signature, and the two LPO
