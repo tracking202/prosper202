@@ -145,6 +145,13 @@ func TestSearchRejectsMalformedSelectionsBeforeRanking(t *testing.T) {
 		"add user 0 to role 4", "add role 0 to user 3", "add user 3 to role 0", "add role 4 to user 0",
 		"add campaign 0 to goal 3", "add user 0.25 to role 4",
 		"show campaign 12/25", "list campaigns ID 12/25", "show users 7 12/5",
+		"update user 7, id 12/1", "update user 7, ID 2026-12-01", "delete tracker 7, ID: 0",
+		"show users 7, 12/5", "show user ID 12-1", "show clicks for campaign 4, 0",
+		"delete campaign 4, 2026-12-01", "delete campaign 4 and 12/25", "delete campaigns 7, 12-1",
+		"update cpc for campaign 0, 12/1", "update cpc for campaign ID 2026-12-01",
+		"record a conversion for click 0, 12/25", "record a conversion for click 1.5 2026-12-01",
+		"record a conversion for click 5, 0.25", "record a conversion for click 5, -2",
+		"import spend for ppc account ID 12/1", "reevaluate goal 0 12/25",
 		"show campaigns by ID 12/1", "show stats by campaign id 12/1",
 		"show clicks for campaign #12/1", "show campaign 4 and 0.5 with no clicks",
 		"delete campaign 4 and 12/1 clicks", "delete clicks by campaign 12/1",
@@ -222,6 +229,32 @@ func TestSearchDatedReadSteps(t *testing.T) {
 				s := a.Steps[i]
 				if s.Intent != intentRead || !s.GoodMatch || len(s.Results) == 0 || s.Results[0].Command != "p202 "+command {
 					t.Errorf("expected %s in step %d, got %+v", command, i+1, s)
+				}
+			}
+		})
+	}
+}
+
+// A comma before a period stays within the report or change, while the
+// next request still has its own command and can be resolved separately.
+func TestSearchPeriodAfterComma(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, tc := range []struct{ query, first, second string }{
+		{"list users then export clicks for campaign 4, 12/25", "user list", "click list"},
+		{"export clicks for campaign 4, 12/1-12/25 then show campaigns", "click list", "campaign list"},
+		{"list users then show clicks for campaign 4, 12/25", "user list", "click list"},
+		{"record a conversion for click 5, 12/1-12/25 then show campaigns", "conversion create", "campaign list"},
+		{"update cpc for campaign 4, 2026-12-01 then show campaigns", "click update-cpc", "campaign list"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			a := searchJSON(t, tc.query)
+			if len(a.Steps) != 2 {
+				t.Fatalf("expected two steps, got %+v", a.Steps)
+			}
+			for i, command := range []string{tc.first, tc.second} {
+				step := a.Steps[i]
+				if len(step.Results) == 0 || step.Results[0].Command != "p202 "+command {
+					t.Errorf("expected %s in step %d, got %+v", command, i+1, step)
 				}
 			}
 		})

@@ -837,6 +837,11 @@ var malformedID = regexp.MustCompile(`^(?:[-+−][0-9]+|0[0-9]*|[-+−]?(?:\.[0-
 // "show campaign 4 and 2026-12-01 clicks". Keep paired dates together.
 func bareMalformedID(previous, part string) bool {
 	words := strings.Fields(part)
+	// "Update user 7, ID 12/1" is one invalid selection. Splitting
+	// off the ID label would offer an update for the first ID alone.
+	if len(words) > 1 && idWords[stemWord(strings.ToLower(strings.TrimSuffix(words[0], ":")))] {
+		return malformedID.MatchString(strings.TrimPrefix(words[1], "#"))
+	}
 	if len(words) == 0 || !malformedID.MatchString(strings.TrimPrefix(words[0], "#")) {
 		return false
 	}
@@ -872,7 +877,7 @@ var (
 	// as the numbers. Fields handles ordinary and non-breaking spaces alike.
 	selectionPunctuation = strings.NewReplacer(",", " and ", "&", " and ", "#", " id ", ";", " then ", ":", " : ", "=", " : ")
 	selectionDate        = regexp.MustCompile(`^[0-9]{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12][0-9]|3[01]))?$`)
-	shortDate            = regexp.MustCompile(`^[0-9]{1,2}/[0-9]{1,2}(?:/[0-9]{2,4}|-[0-9]{1,2}/[0-9]{1,2})?$`)
+	shortDate            = regexp.MustCompile(`^(?:[0-9]{1,2}/[0-9]{1,2}(?:/[0-9]{2,4}|-[0-9]{1,2}/[0-9]{1,2})?|(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01]))$`)
 	selectionAmount      = regexp.MustCompile(`^(?:0|[0-9]*\.[0-9]+)$`)
 	creationVerbs        = wordSet("record create add log send new")
 	valueVerbs           = wordSet("set update change edit modify")
@@ -908,6 +913,23 @@ func reportDateContext(tokens []string, i int, haveID bool) bool {
 	return datedReport(tokens[i:])
 }
 
+// A date after a selected record is the period of a report or the date
+// of an event. Require a request that uses a date before accepting it as
+// part of a change. A list of IDs or a date in the ID slot is different.
+func recordPeriod(prefix []string, verb string) bool {
+	switch {
+	case creationVerbs[verb], verb == "refund":
+		return slices.ContainsFunc(prefix, func(w string) bool { return saleNouns[stemWord(w)] })
+	case valueVerbs[verb], verb == "import", verb == "upload":
+		return slices.ContainsFunc(prefix, func(w string) bool { return amountFields[stemWord(w)] })
+	case verb == "reevaluate":
+		return slices.Contains(prefix, "goal")
+	case verb == "analyze", verb == "analyse", verb == "forecast", verb == "compare", verb == "report", verb == "export":
+		return true
+	}
+	return false
+}
+
 // An amount can precede an owner ("record 12.50 for click 5") or follow
 // an ID ("set tracker 5 0.25 cpc"). Explicit IDs and lists still require
 // whole positive numbers. Short dates filter collections, not single IDs.
@@ -917,6 +939,9 @@ func selectionValue(part, word, subject, verb string, creating, haveID, reportin
 		return false
 	}
 	isDate := selectionDate.MatchString(word)
+	if creating && !haveID && saleNouns[noun] && shortDate.MatchString(word) {
+		return true
+	}
 	if selectionAmount.MatchString(word) || isDate {
 		words := rawWords(part)
 		sale := creationVerbs[verb] && slices.ContainsFunc(words, func(w string) bool { return saleNouns[w] })
@@ -964,9 +989,15 @@ func invalidRecordSelection(part string) bool {
 			if malformedID.MatchString(word) {
 				// "Add user 3 to role 4" relates existing records. In "add
 				// conversion 12.50 to click 4" the amount is part of the sale.
-				assigning := verb == "add" && !saleNouns[noun] && slices.Contains(tokens[i+1:], "to")
-				reporting := shortDate.MatchString(word) && reportDateContext(tokens, i, haveID)
-				if !idList && !assigning && selectionValue(part, word, subject, verb, creating, haveID, reporting) {
+				assigning := !haveID && verb == "add" && !saleNouns[noun] && slices.Contains(tokens[i+1:], "to")
+				short := shortDate.MatchString(word)
+				reporting := short && reportDateContext(tokens, i, haveID)
+				// A comma before a period ("campaign 4, 12/1") is not
+				// a request to select another ID. Preserve list checks
+				// for amounts and other malformed record numbers.
+				period := haveID && (short || selectionDate.MatchString(word))
+				dated := period && recordPeriod(tokens[:i], verb)
+				if dated || (!idList || period) && !assigning && selectionValue(part, word, subject, verb, creating, haveID, reporting) {
 					subject, haveID, creating = "", false, false
 					continue
 				}
@@ -1175,6 +1206,12 @@ func childAction(child string, parent []string, ask searchAsk) string {
 	}
 	first := stemWord(parent[0])
 	switch {
+	case child == "to" && first == "campaign" && ask.verb == "update" &&
+		(ask.words["cpc"] || ask.words["click"] && ask.words["cost"]):
+		// Stripping numbers in "update cpc 12/1 to 12/25 for campaign 4"
+		// leaves "to". Let ranking resolve the click cost instead of
+		// dropping "to" as filler and updating the campaign itself.
+		return ""
 	case child == "conversion" && first == "subid" && ask.deletion():
 		return "p202 conversion delete-subids"
 	case child == "rule" && (first == "rotator" || first == "redirector") && ask.verb == "update":
@@ -1723,6 +1760,11 @@ func continueLookup(previous, part string) string {
 	if ask.intent != intentRead || ask.verb == "check" {
 		return ""
 	}
+	// Both sides of "compare campaign 4 and campaign 5 12/1" are
+	// reports. Preserve the verb when interpreting the second period.
+	if ask.verb == "compare" && slices.ContainsFunc(strings.Fields(part), shortDate.MatchString) {
+		return ask.verb
+	}
 	if path, scoped := scopedFollowUp("", previous, ask); !scoped || path == "" {
 		return ""
 	}
@@ -1798,7 +1840,11 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 				clauses[i] = verb + " " + p
 			}
 		}
-		if intent, _ := requestIntent(clauses[i], ""); intent != "" || explicitGet(clauses[i]) {
+		// An export can read or write, so it has no default intent.
+		// "Export clicks" still names its own task beside "list users".
+		fields := strings.Fields(strings.ToLower(clauses[i]))
+		export := len(fields) > 1 && fields[0] == "export" && reportSubjects[stemWord(fields[1])]
+		if intent, _ := requestIntent(clauses[i], ""); intent != "" || export || explicitGet(clauses[i]) {
 			verbs++
 		}
 	}
