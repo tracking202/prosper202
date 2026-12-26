@@ -9310,8 +9310,8 @@ paths:
         The media buyer skills: each one a SKILL.md (the Agent Skills format
         Claude Code and claude.ai read) that tells an AI assistant how to do
         one job with this install's report tools: an ad account audit, a
-        weekly performance review, a search terms cleanup or a creative
-        fatigue check. A skill is written for the settings sent and the
+        weekly performance review, a search terms cleanup, a creative
+        fatigue check or ChatGPT Ads optimization. A skill is written for the settings sent and the
         account's currency; it holds no figure from the account's data, which
         the assistant reads itself through its own connection, so the route
         asks for no permission beyond reports:read. Every setting is
@@ -9325,6 +9325,7 @@ paths:
         - $ref: "#/components/parameters/skillConversion"
         - $ref: "#/components/parameters/skillLateDays"
         - $ref: "#/components/parameters/skillWeekStart"
+        - $ref: "#/components/parameters/skillSource"
       responses:
         "200":
           description: The settings read and each skill's summary
@@ -9785,6 +9786,7 @@ paths:
         - $ref: "#/components/parameters/skillConversion"
         - $ref: "#/components/parameters/skillLateDays"
         - $ref: "#/components/parameters/skillWeekStart"
+        - $ref: "#/components/parameters/skillSource"
       responses:
         "200":
           description: The skill, written for the settings
@@ -9807,6 +9809,142 @@ paths:
                             description: The SKILL.md, front matter (name, description) first
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/skills/updates:
+    get:
+      tags: [Reports]
+      summary: Signed skill updates in use
+      description: >-
+        For each skill that takes signed updates: its update mode, the
+        version shipped, the version served and why a stored update is not
+        used. An update is a skill text signed by a key this release trusts;
+        it is checked again each time it is served, and a skill whose update
+        fails is served as shipped. While the server cannot check an update
+        (`ready` false: no sodium extension, or no key the release trusts)
+        nothing is fetched or used.
+      operationId: reportSkillUpdates
+      responses:
+        "200":
+          description: The update status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SkillUpdateStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /reports/skills/updates/check:
+    post:
+      tags: [Reports]
+      summary: Check for skill updates now
+      description: >-
+        Fetches and verifies an update of every skill in auto mode, or of
+        `skill` whatever its mode, from my.tracking202.com. The hourly cron
+        does the same once a day. An update is installed only when its
+        signature, its format, its version (newer than the one served) and
+        the Prosper202 version it needs all pass. Admins only.
+      operationId: reportSkillUpdatesCheck
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                skill:
+                  type: string
+                  nullable: true
+                  description: One skill to check; a skill that takes no updates is a 422
+      responses:
+        "200":
+          description: What each check found, and the status after it
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/SkillUpdateStatus"
+                      - type: object
+                        required: [results]
+                        properties:
+                          results:
+                            type: array
+                            items:
+                              type: object
+                              required: [skill, result]
+                              properties:
+                                skill:
+                                  type: string
+                                result:
+                                  type: string
+                                  enum: [installed, none_newer, refused, failed, skipped]
+                                version:
+                                  type: string
+                                problem:
+                                  type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/skills/updates/{id}:
+    patch:
+      tags: [Reports]
+      summary: Set a skill's update mode
+      description: >-
+        auto checks once a day and serves a verified update; pinned keeps the
+        update in use and fetches nothing; off serves the skill as shipped.
+        Admins only. An id that names no skill taking updates is a 404.
+      operationId: reportSkillUpdateMode
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The skill's name
+          schema:
+            type: string
+            pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode:
+                  type: string
+                  enum: [auto, pinned, off]
+      responses:
+        "200":
+          description: The update status after the change
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SkillUpdateStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -12514,6 +12652,187 @@ paths:
         "503":
           $ref: "#/components/responses/UpstreamUnavailable"
 
+  /ad-connections/{id}/ad-groups/{objectId}/hints:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The ad group's id, adgrp_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Replace a ChatGPT Ads ad group's context hints
+      description: >-
+        OpenAI replaces the list whole (at most 2000 hints). `?dry_run=1`
+        answers the hints added, removed and kept, and `expected`: the list
+        the ad group has now. The write sends that list back as `expected`
+        and is refused with a 409 (details.reason stale) when the ad group's
+        hints changed since, so a list someone else edited is not
+        overwritten. The answer carries `previous`, the list before, to put
+        back. Each hint is trimmed, given once, and at most 500 characters.
+      operationId: setAdConnectionAdGroupHints
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hints]
+              additionalProperties: false
+              properties:
+                hints: {type: array, maxItems: 2000, items: {type: string, maxLength: 500}}
+                expected: {type: array, maxItems: 2000, items: {type: string}}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused), or the hints changed at OpenAI since the change was made (details.reason stale)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /ad-connections/{id}/ad-groups/{objectId}/target:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The ad group's id, adgrp_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Set a ChatGPT Ads ad group's target cost per conversion
+      description: >-
+        Sets Target CPA (`bidding_config.target_micros`), from `target` in
+        the ad account's currency as text with up to 6 decimals, converted
+        exactly. An ad group on another bid strategy is moved to Target CPA
+        only with `switch_strategy` true. The billing event and audience
+        bid multipliers are kept. OpenAI documents no way to remove a
+        target; change the strategy in ChatGPT Ads Manager for that.
+      operationId: setAdConnectionAdGroupTarget
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              additionalProperties: false
+              properties:
+                target: {type: string, pattern: '^\d{1,7}(\.\d{1,6})?$'}
+                switch_strategy: {type: boolean, default: false}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /ad-connections/{id}/campaigns/{objectId}/ad-groups:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The campaign's id, cmpn_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Create a ChatGPT Ads ad group for one theme
+      description: >-
+        Creates an ad group in the campaign with the theme's context hints,
+        paused unless `status` is active. Its bidding is copied from
+        `like_ad_group`, an ad group of the same campaign (OpenAI requires
+        the billing event to match the campaign's), or set to Target CPA at
+        `target`. Its tracking template is `template`, else the like ad
+        group's, else the generic ChatGPT Ads template, with
+        `p202_theme=<theme>` set so the landing page can tell the themes
+        apart. A staged create requires a readable preview and applies its
+        saved settings. Reapplying that proposal uses the same body and
+        idempotency key. A direct create reuses its key for the same input
+        while OpenAI retains it. If a response is uncertain, reconcile
+        against the campaign's ad groups before another create. An answer
+        with a created ID also reports whether the returned settings could
+        be verified. `verified: false` includes `unverified_fields` and the
+        created ID to inspect.
+      operationId: createAdConnectionAdGroup
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+        - {name: staged, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Save a preview and propose it for approval"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, hints, theme, like_ad_group]
+              additionalProperties: false
+              properties:
+                name: {type: string, minLength: 3, maxLength: 1000}
+                hints: {type: array, minItems: 1, maxItems: 2000, items: {type: string, maxLength: 500}}
+                theme: {type: string, pattern: '^[a-z0-9_-]{1,40}$'}
+                like_ad_group: {type: string}
+                template: {type: string, maxLength: 2048}
+                target: {type: string, pattern: '^\d{1,7}(\.\d{1,6})?$'}
+                status: {type: string, enum: [paused, active], default: paused}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
   /ad-connections/{id}/ads:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}}
@@ -14795,6 +15114,131 @@ paths:
                           failed: {type: integer}
                           withheld: {type: integer}
                           cancelled: {type: integer}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /destinations/{id}/strategy:
+    get:
+      tags: [Destinations]
+      summary: A ChatGPT Ads destination's optimization strategy, read
+      description: >-
+        What the per-destination optimization strategy would do and is
+        doing, from this install's own data. `preview` replays up to the
+        newest 1,000 sales in the last 30 days through the rules (new customers only, minimum
+        value or profit, no refund during the wait) and counts what each
+        rule excluded. `target` suggests a target cost per goal event from
+        the profit each goal event brings within 90 days (a sale's own
+        profit, or for a step such as a booking the profit of the sales its
+        customer made after it), shown as a mean with an 80% range. The
+        suggestion is the low end less 30%, and below 30 events it says
+        how many more are needed instead. `ad_groups` reads cost, goal
+        events and Prosper202's clicks, leads and income by ad group (each
+        ad group read as one theme). Cost per goal uses an 80% range.
+        A verdict requires 90% one-sided confidence. Each row includes `account_ref`. Local clicks, leads and
+        income exclude ad IDs that cannot be assigned to one group.
+        Daily goals require a unique group for the account and ad during
+        the window. `goal_counts` shows the goal events Prosper202 sent for
+        the destination and the conversions OpenAI reports. Both parts use
+        completed days in the synced reporting time zone. If there is no
+        single zone, the response flags the different periods and omits
+        cost per goal, verdicts and gap warnings. When filtered
+        to an OpenAI campaign, only OpenAI's count is narrowed and the
+        answer gives no delivery-gap warning. `attribution` shows last-click
+        beside multi-touch for ChatGPT traffic sources. Each model reports
+        conversions, revenue and its ledger currency. When the credited amounts
+        cannot be verified in one known currency, revenue and currency are null
+        and a note explains why. Conversion counts remain available.
+        When the strategy is off, every part
+        is read as if it were switched on with its defaults (`read_as`).
+        Custom events cannot be bidding goals. In that case the preview is null,
+        targets are empty and `strategy_unavailable` explains how to proceed.
+        The OpenAI goal count is null when the spend currency filter excludes ads.
+        Role permissions `access_to_setup_section` and
+        `access_to_campaign_data`.
+      operationId: getDestinationStrategy
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: parts, in: query, description: "Comma-separated: preview, target, ad_groups, goal_counts, attribution. All when left out.", schema: {type: string}}
+        - {name: days, in: query, description: "Window for ad_groups, goal_counts and attribution. Preview uses 30 days and targets use 90-day windows.", schema: {type: integer, minimum: 1, maximum: 90, default: 30}}
+        - {name: breakeven, in: query, description: "A cost per goal event to judge ad groups against, in the account currency; the measured one when left out.", schema: {type: string, pattern: '^\d{1,9}(\.\d{1,2})?$'}}
+        - {name: campaign_ref, in: query, description: "One ChatGPT Ads campaign id for ad groups and reported conversions. The Prosper202 sent count still covers the destination.", schema: {type: string, maxLength: 128}}
+      responses:
+        "200":
+          description: The strategy read
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      destination_id: {type: integer}
+                      on: {type: boolean}
+                      read_as: {type: string, enum: [stored, switched_on, unavailable]}
+                      strategy_unavailable: {type: string}
+                      strategy:
+                        $ref: "#/components/schemas/DestinationStrategy"
+                      preview: {type: object, nullable: true, additionalProperties: true}
+                      target: {type: array, description: "One target per goal event type.", items: {type: object, additionalProperties: true}}
+                      ad_groups: {type: object, nullable: true, additionalProperties: true}
+                      goal_counts: {type: object, nullable: true, additionalProperties: true}
+                      attribution: {type: object, nullable: true, additionalProperties: true}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Destinations]
+      summary: Set a ChatGPT Ads destination's optimization strategy
+      description: >-
+        Sets only the strategy (`optimize`), keeping the destination's other
+        settings; null takes it off. With `dry_run=1` nothing changes and
+        the answer shows the change and, when it switches the strategy on,
+        what the rules would have done with the last 30 days of sales. An
+        API key that may only propose stages it for a person to approve,
+        with that preview attached. A strategy on needs a standard event
+        type as the goal, since OpenAI cannot bid on a custom event. Role
+        permissions `access_to_setup_section` and `access_to_campaign_data`.
+      operationId: setDestinationStrategy
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - $ref: "#/components/parameters/dryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [optimize]
+              additionalProperties: false
+              properties:
+                expected_optimize:
+                  description: Supply the current strategy to guard an edit or removal, or null to require no saved strategy. Staging uses the preview if omitted and requires this field when a preview is unavailable. Apply checks the saved settings again.
+                  allOf:
+                    - $ref: "#/components/schemas/DestinationStrategy"
+                  nullable: true
+                optimize:
+                  allOf:
+                    - $ref: "#/components/schemas/DestinationStrategy"
+                  nullable: true
+      responses:
+        "200":
+          description: The destination with its new strategy, or the dry run's change and preview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {type: object, additionalProperties: true}
+        "202":
+          description: Staged for a person to approve
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -24193,6 +24637,16 @@ components:
         type: string
         enum: [mon, sun]
         default: mon
+    skillSource:
+      name: source
+      in: query
+      description: >-
+        current (default) serves a skill as a signed update has changed it,
+        where one is in use; bundled serves it as this release shipped it
+      schema:
+        type: string
+        enum: [current, bundled]
+        default: current
     changeId:
       name: changeId
       in: path
@@ -25452,6 +25906,72 @@ components:
           description: Things to say to the assistant that start the skill
           items:
             type: string
+        proposes:
+          type: array
+          description: >-
+            The connector tools that make changes the skill may propose, each
+            previewed with dry_run first and made only on the user's yes;
+            empty for a skill that only reads
+          items:
+            type: string
+        version:
+          type: string
+          nullable: true
+          description: The version of a skill that takes signed updates; null for one that does not
+        source:
+          type: string
+          enum: [bundled, update]
+          description: bundled is the skill as this release shipped it; update is a signed update in use
+    SkillUpdateStatus:
+      type: object
+      required: [ready, not_ready, skills]
+      properties:
+        ready:
+          type: boolean
+          description: Whether this release trusts a signing key, without which no update is fetched or used
+        not_ready:
+          type: string
+          nullable: true
+          description: Why updates cannot be used, when ready is false
+        skills:
+          type: array
+          items:
+            type: object
+            required: [skill, mode, shipped_version, served_version, source, stored_version, not_used, installed_at, checked_at, last_problem]
+            properties:
+              skill:
+                type: string
+              mode:
+                type: string
+                enum: [auto, pinned, off]
+                description: >-
+                  auto checks once a day and uses a verified update; pinned
+                  keeps the update in use and fetches nothing; off serves the
+                  skill as shipped
+              shipped_version:
+                type: string
+              served_version:
+                type: string
+              source:
+                type: string
+                enum: [bundled, update]
+              stored_version:
+                type: string
+                nullable: true
+              not_used:
+                type: string
+                nullable: true
+                description: Why a stored update is not served (updates off, or it no longer verifies)
+              installed_at:
+                type: integer
+                nullable: true
+              checked_at:
+                type: integer
+                nullable: true
+              last_problem:
+                type: string
+                nullable: true
+                description: What the last check could not do, if anything
     LateSalesFigures:
       type: object
       description: >-
@@ -34094,10 +34614,22 @@ components:
       properties:
         dry_run: {type: boolean}
         unchanged: {type: boolean, description: Nothing needed changing, so nothing was sent}
-        action: {type: string, enum: [pause, activate, set-template, attach-event-settings]}
+        action: {type: string, enum: [pause, activate, set-template, attach-event-settings, set-hints, set-target, create-ad-group]}
         level: {type: string, enum: [campaigns, ad-groups, ads]}
         record:
           $ref: "#/components/schemas/AdPlatformObject"
+        id: {type: string, description: OpenAI's ID for a created ad group}
+        created: {type: boolean, description: OpenAI returned an ID for the new ad group}
+        verified: {type: boolean, description: The returned settings match the create request}
+        unverified_fields:
+          type: array
+          items: {type: string}
+          description: The created ad group's settings that differed or could not be verified
+        warning: {type: string, description: What to check before activating an unverified ad group}
+        create:
+          type: object
+          additionalProperties: true
+          description: The concrete create request shown in an ad group preview
         change:
           type: object
           description: With dry_run, each field that would change, from and to
@@ -34400,6 +34932,25 @@ components:
           description: >-
             Meta, TikTok or LinkedIn access token for its conversions API (Meta: a system user token from Events Manager;
             TikTok: the Events API token; LinkedIn: an OAuth token with the rw_conversions scope).
+    DestinationStrategy:
+      type: object
+      description: >-
+        A ChatGPT Ads destination's optimization strategy. Sales that
+        qualify are sent as the campaign's goal event once the wait is
+        over; sales that do not are sent as the custom event `p202_sale`
+        (`others: custom`) or not at all (`others: withhold`).
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+        hold_days: {type: integer, minimum: 0, maximum: 6, default: 3, description: "Days to wait before deciding about a sale; OpenAI refuses events more than 7 days old."}
+        max_refund_pct: {type: integer, minimum: 1, maximum: 100, default: 50, description: "The share refunded or charged back during the wait at which a sale no longer qualifies."}
+        new_customers_only: {type: boolean, default: true}
+        min_value: {type: string, nullable: true, description: "A minimum sale amount in the account currency."}
+        min_profit: {type: string, nullable: true, description: "A minimum profit per sale in the account currency."}
+        others: {type: string, enum: [custom, withhold], default: custom}
+        value: {type: string, enum: [revenue, profit], default: revenue}
+        margin_pct: {type: number, nullable: true, minimum: 0.01, maximum: 100, multipleOf: 0.01, description: "Gross margin used for profit, defaulting to the campaign margin and then the account margin."}
+        since: {type: integer, readOnly: true, description: "When the strategy was switched on, kept by Prosper202."}
     DestinationDelivery:
       type: object
       properties:

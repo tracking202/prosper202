@@ -25,7 +25,7 @@ func TestAsksForATotal(t *testing.T) {
 		"how much did we spend from 2026-12-01 to 2026-12-07", "how much did we spend between dec 1 and dec 7", "how much did we spend in q3 2026",
 		"total spend this year to date", "how much did we spend in may", "total ad spend for 2025", "spend since the start of the month",
 	} {
-		if !asksForATotal(q) {
+		if _, ok := accountTotal(q); !ok {
 			t.Errorf("%q asks for a total", q)
 		}
 	}
@@ -44,7 +44,7 @@ func TestAsksForATotal(t *testing.T) {
 		"i spent money yesterday", "we spent 2000", "we spent 2000 yesterday", "did we spend today", "earned yesterday", "paid for ads yesterday", "stop spending today",
 		"don't show total spend today", "upload yesterday's ad spend", "set yesterday's cost to 40", "delete all clicks yesterday", "total spend yesterday (not today)",
 	} {
-		if asksForATotal(q) {
+		if _, ok := accountTotal(q); ok {
 			t.Errorf("%q does not ask for a total, or not only for one", q)
 		}
 	}
@@ -82,27 +82,32 @@ func TestAfterWindow(t *testing.T) {
 	}
 }
 
-// Through search: the total comes first and sure, and what is not one still
-// goes where the table puts it.
+// A whole-account question names the summary. A grouping, a platform
+// bill or a budget question keeps its own command.
 func TestSearchAnswersATotalWithTheAccountsTotals(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, try := range map[string]string{
-		"how much did I spend yesterday":  "p202 report summary --period yesterday",
-		"how much did we spend yesterday": "p202 report summary --period yesterday",
-		"what did we spend today":         "p202 report summary --period today",
-		"what was my profit yesterday":    "p202 report summary --period yesterday",
-		"how much did we spend last week": "", // no --period value is last week
+		"how much did I spend yesterday":     "p202 report summary --period yesterday",
+		"how much did we spend yesterday":    "p202 report summary --period yesterday",
+		"what did we spend today":            "p202 report summary --period today",
+		"what was my profit yesterday":       "p202 report summary --period yesterday",
+		"ad spend yesterday":                 "p202 report summary --period yesterday",
+		"total revenue last fourteen days":   "p202 report summary --period last14",
+		"what did we spend last seven days":  "p202 report summary --period last7",
+		"total ad spend last month":          "p202 report summary --period lastmonth",
+		"what did we spend in February 2024": "p202 report summary --time-from 2024-02-01 --time-to 2024-02-29",
+		"how much did we spend last 7 days":  "p202 report summary --period last7",
 	} {
 		a := searchJSON(t, strings.Fields(query)...)
-		if len(a.Results) == 0 || a.Results[0].Command != totalsCommand || !a.GoodMatch || a.Results[0].Try != try {
+		if len(a.Results) == 0 || a.Results[0].Command != reportTotalsCommand || !a.GoodMatch || a.Results[0].Try != try {
 			t.Errorf("%q: sure %v, %+v", query, a.GoodMatch, a.Results)
 		}
-		if out, _, err := executeCommand("search", "--quiet", query); err != nil || strings.TrimSpace(out) != totalsCommand {
+		if out, _, err := executeCommand("search", "--quiet", query); err != nil || strings.TrimSpace(out) != reportTotalsCommand {
 			t.Errorf("--quiet %q printed %q (%v)", query, out, err)
 		}
 	}
 	for query, want := range map[string]string{
-		"spend per ad yesterday":                   "p202 spend list",
+		"spend per ad yesterday":                   "p202 report breakdown",
 		"what did openai charge us yesterday":      "p202 ad-campaign spend",
 		"how much will we spend this month":        "p202 report pacing",
 		"how much can the agent still spend today": "p202 agent-guard show",
@@ -111,6 +116,32 @@ func TestSearchAnswersATotalWithTheAccountsTotals(t *testing.T) {
 	} {
 		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want {
 			t.Errorf("%q: %+v, want %s first", query, a.Results, want)
+		}
+	}
+}
+
+// The account report is still the right place to look when no period
+// covers the request. Do not hand an agent a line that silently runs for
+// another span, including when just one word of a range names a period.
+func TestSearchDoesNotDropATotalsWindow(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	setSearchClock(t, 2026, 12, 26)
+	for _, query := range []string{
+		"how much did we spend last week", "total revenue last 7 hours",
+		"how much did we spend last three days", "total spend since the start of the month",
+		"how much did we spend since yesterday", "how much did we spend until yesterday",
+		"how much did we spend not yesterday", "how much did we spend since monday",
+		"how much did we spend on Friday", "spend in the past three weeks",
+		"how much did we spend from 2026-12-01 to 2026-12-07",
+		"what did we spend between December 1 and yesterday",
+		"total ad spend for 2025", "total profit in q3 2026",
+	} {
+		a := searchJSON(t, strings.Fields(query)...)
+		if a.GoodMatch || len(a.Results) == 0 || a.Results[0].Command != reportTotalsCommand || a.Results[0].Try != "" || !strings.Contains(a.Hint, "--time-from") {
+			t.Errorf("%q: sure %v, hint %q, results %+v", query, a.GoodMatch, a.Hint, a.Results)
+		}
+		if out, _, err := executeCommand("search", "--quiet", query); err == nil || out != "" || !strings.Contains(err.Error(), "no --period value covers") {
+			t.Errorf("--quiet %q printed %q (%v)", query, out, err)
 		}
 	}
 }

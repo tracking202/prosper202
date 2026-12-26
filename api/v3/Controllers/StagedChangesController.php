@@ -155,6 +155,20 @@ final class StagedChangesController
      */
     public function stage(string $method, string $path, array $payload, ?array $preview): array
     {
+        // Apply replays the payload, so preserve the settings shown in the proposal.
+        if (strtoupper($method) === 'POST'
+            && preg_match('#^/destinations/[1-9][0-9]*/strategy$#', $path) === 1
+            && !array_key_exists('expected_optimize', $payload)
+        ) {
+            $change = $preview['change']['optimize'] ?? null;
+            if (!is_array($change) || !array_key_exists('from', $change)) {
+                throw new ValidationException('A staged strategy change needs the previous settings', [
+                    'expected_optimize' => 'Read the destination and supply its current strategy, or null if it has none.',
+                ]);
+            }
+            $payload['expected_optimize'] = $change['from'];
+        }
+
         $secrets = self::secretKeysIn($payload);
         if ($secrets !== []) {
             throw new ValidationException('This write cannot be staged because it carries a secret', [
@@ -327,8 +341,8 @@ final class StagedChangesController
      * returns the change to staged with the error recorded, so it can be
      * corrected or discarded rather than silently lost.
      *
-     * @param callable(string, string, array, int): mixed $dispatch
-     *        Receives (method, path, recorded payload, proposer user id).
+     * @param callable(string, string, array, int, array{change_id: string, preview: array<string, mixed>|null}): mixed $dispatch
+     *        Receives the method, path, recorded payload, proposer user ID and recorded approval.
      *        The write is performed as the proposer so it lands in the
      *        account that proposed it; authorization still runs against the
      *        applier inside the dispatched route.
@@ -402,7 +416,8 @@ final class StagedChangesController
                 (string)$change['method'],
                 (string)$change['path'],
                 $storedPayload,
-                $ownerId
+                $ownerId,
+                ['change_id' => $changeId, 'preview' => is_array($change['preview'] ?? null) ? $change['preview'] : null]
             );
         } catch (WriteCommittedException $e) {
             // The handler's write landed and a later step failed. Returning

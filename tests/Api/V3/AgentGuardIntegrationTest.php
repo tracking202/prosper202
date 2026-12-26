@@ -81,8 +81,13 @@ final class AgentGuardIntegrationTest extends TestCase
         }
     }
 
-    private static function gate(string $key, bool $session = false, ?array $budgets = null, int $lockWait = 15): AgentGuardGate
-    {
+    private static function gate(
+        string $key,
+        bool $session = false,
+        ?array $budgets = null,
+        int $lockWait = 15,
+        ?\Closure $targetBid = null,
+    ): AgentGuardGate {
         return new AgentGuardGate(
             self::$db,
             $key,
@@ -91,6 +96,7 @@ final class AgentGuardIntegrationTest extends TestCase
             static fn (int $account, string $currency, array $args): array => $budgets ?? [null, 'The campaign\'s budget could not be read.'],
             static fn (): int => self::NOW_MS,
             $lockWait,
+            $targetBid,
         );
     }
 
@@ -570,6 +576,107 @@ final class AgentGuardIntegrationTest extends TestCase
         $row = self::$db->query('SELECT agent, args, reasons, campaign FROM 202_agent_guard_log WHERE log_id = ' . (int) $logId)->fetch_assoc();
         self::assertSame(['', '{}', '[]'], [$row['agent'], $row['args'], $row['reasons']], 'what the policy does not audit is not kept');
         self::assertSame('cmp_1', $row['campaign'], 'the campaign is kept for the cooldown, and shown only when audited');
+    }
+
+    public function testAdGroupTargetChecksTheBidStepUnderAnExistingPolicy(): void
+    {
+        $oldTools = Policy::starting('USD')['tools'];
+        unset($oldTools[Policy::AD_GROUP_TARGET_TOOL]);
+        self::api()->put(self::settings([
+            'mode' => 'enforce', 'default_action' => 'allow', 'tools' => $oldTools,
+            'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+        ]));
+        $lane = '/ad-connections/4/ad-groups/adgrp_7/target';
+        $gate = self::gate(self::AI_KEY, targetBid: static function (int $account, string $currency, array $args): int {
+            self::assertSame([self::USER, 'USD', 4, 'adgrp_7'], [$account, $currency, $args['connection_id'], $args['object_id']]);
+            return 30_000_000;
+        });
+        $blocked = self::guardRefusal(fn () => $gate->check(
+            self::USER, 'POST', $lane, 'ad-connections', AgentGuardGate::DIRECT, true, ['target' => '42.50']
+        ));
+        self::assertSame(['ask', 'step_too_big'], [$blocked->getDetails()['decision'], $blocked->getDetails()['reasons'][0]['code']]);
+        self::assertNull($gate->checkedTargetBid(self::USER, 4, 'adgrp_7'));
+
+        $allowed = $gate->check(self::USER, 'POST', $lane, 'ad-connections', AgentGuardGate::DIRECT, true, ['target' => '31']);
+        try {
+            self::assertIsInt($allowed);
+            self::assertSame(30_000_000, $gate->checkedTargetBid(self::USER, 4, 'adgrp_7'));
+            self::assertNull($gate->checkedTargetBid(self::USER, 5, 'adgrp_7'));
+        } finally {
+            $gate->release(self::USER);
+        }
+
+        $unread = self::gate(self::AI_KEY, targetBid: static fn (): ?int => null);
+        $unknown = self::guardRefusal(fn () => $unread->check(
+            self::USER, 'POST', $lane, 'ad-connections', AgentGuardGate::DIRECT, true, ['target' => '31', 'switch_strategy' => true]
+        ));
+        self::assertSame(['ask', 'unknown_current'], [$unknown->getDetails()['decision'], $unknown->getDetails()['reasons'][0]['code']]);
+    }
+
+    public function testTargetAdvisoryChecksAndProposalsDoNotReadTheProviderBid(): void
+    {
+        $settings = self::settings(['mode' => 'enforce']);
+        self::api()->put($settings);
+        $gate = self::gate(self::AI_KEY, targetBid: static fn () => self::fail('an advisory check read the provider bid'));
+        $body = ['target' => '31'];
+        $path = '/ad-connections/4/ad-groups/adgrp_7/target';
+        $policy = Policy::normalized($settings['policy'], 'USD');
+        $call = \Prosper202\AgentGuard\RouteTool::of('POST', $path, 'ad-connections', $policy, $body);
+        $decision = $gate->decide(self::USER, ['policy' => $policy, 'killed' => false, 'enabled' => true], $call, self::NOW_MS);
+        self::assertSame(['ask', 'unknown_current'], [$decision['decision'], $decision['reasons'][0]['code']]);
+        self::assertNull($gate->check(self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::STAGED, true, $body));
+    }
+
+    public function testActiveAdGroupCreationNeedsApprovalAndHonorsTheKillSwitch(): void
+    {
+        $oldTools = Policy::starting('USD')['tools'];
+        unset($oldTools['ad_group_activate']);
+        self::api()->put(self::settings(['mode' => 'enforce', 'default_action' => 'allow', 'tools' => $oldTools]));
+        $path = '/ad-connections/4/campaigns/cmpn_7/ad-groups';
+        $gate = self::gate(self::AI_KEY);
+        $ask = self::guardRefusal(fn () => $gate->check(
+            self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::DIRECT, true, ['status' => 'active']
+        ));
+        self::assertSame(['ask', 'new_spend'], [$ask->getDetails()['decision'], $ask->getDetails()['reasons'][0]['code']]);
+        $approved = self::guardRefusal(fn () => $gate->check(
+            self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::APPLY, true,
+            ['status' => 'paused'], ['create' => ['status' => 'active']]
+        ));
+        self::assertSame('new_spend', $approved->getDetails()['reasons'][0]['code']);
+
+        $paused = $gate->check(self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::DIRECT, true, ['status' => 'paused']);
+        $gate->release(self::USER);
+        self::assertIsInt($paused);
+        self::q('UPDATE 202_agent_guard SET killed = 1 WHERE user_id = ' . self::USER);
+        $killed = self::guardRefusal(fn () => $gate->check(
+            self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::DIRECT, true, ['status' => 'active']
+        ));
+        self::assertSame('deny', $killed->getDetails()['decision']);
+        self::assertContains('kill_manual', array_column($killed->getDetails()['reasons'], 'code'));
+    }
+
+    public function testActiveAdGroupCreationChecksAccountBudgetsWithoutActivatingTheParent(): void
+    {
+        self::syncSpend();
+        self::api()->put(self::settings([
+            'mode' => 'enforce', 'caps' => ['daily_spend' => 100], 'approval' => ['new_spend' => false],
+            'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+        ]));
+        $path = '/ad-connections/4/campaigns/cmpn_7/ad-groups';
+        $over = self::gate(self::AI_KEY, budgets: [['budgets' => ['cmpn_7' => 150], 'paused_budgets' => []], null]);
+        $refusal = self::guardRefusal(fn () => $over->check(
+            self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::DIRECT, true, ['status' => 'active']
+        ));
+        self::assertSame(['deny', 'daily_cap'], [$refusal->getDetails()['decision'], $refusal->getDetails()['reasons'][0]['code']]);
+
+        $pausedParent = self::gate(self::AI_KEY, budgets: [['budgets' => ['cmpn_6' => 75], 'paused_budgets' => ['cmpn_7' => 250]], null]);
+        try {
+            self::assertIsInt($pausedParent->check(
+                self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::DIRECT, true, ['status' => 'active']
+            ));
+        } finally {
+            $pausedParent->release(self::USER);
+        }
     }
 
     public function testTurningOnIsHeldToTheCapPerCampaign(): void

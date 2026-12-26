@@ -116,6 +116,38 @@ matches its base (`confirming` = `confirm`), and every number is one word
 the table nor any command has is listed in `unknown_terms` (and above a table as "No command
 mentions") and makes the match weaker.
 
+A request for a report is also read for its structure: a grouping after "by", "per",
+"for each", "which ... best" or "top", or a time bucket ("per day", "daily"), with a
+measure and a window. Its words are read from the report commands' flags and values.
+When every word of the request is one of these, the report command that groups that way
+comes first with them set (`p202 search profit by country this month` offers
+`p202 report breakdown --breakdown country --sort profit --period thismonth`), and it is
+a confident answer. Grouped reports and time series use the requested `--period` when
+the command accepts it. A named dashboard, overview or report summary also carries
+that period. For example, "overview this month" offers `p202 dashboard --period
+thismonth`. A window never sets an interval ("this month" cannot set `--interval month`). "Last seven days" and "last 7 days" both set `--period last7`. When a window
+has no matching period ("last week", "last 7 hours", "since yesterday" or "not today"),
+`good_match` is false. The hint lists the values and
+`--time-from`/`--time-to`, and `--quiet` refuses. A ranked request sets the order in its
+line: "highest" and "lowest" as they say, "best" and "worst" by the measure (`worst 5
+campaigns by profit` is `--sort profit --sort-dir ASC --limit 5`, `best campaigns by cpa`
+is `--sort cpa --sort-dir ASC`). An order, row count or second time bucket that no report
+line can carry ("worst campaigns", "top 5 campaigns per day", "hourly clicks per week")
+is not read as a report. "Operating system", "lander", "state", "carrier", "search
+term", "ad" and "creative" name the grouping they mean.
+
+Questions about totals for the whole account use `p202 report summary`. For example,
+"what did we spend today" and "ad spend yesterday" set `--period today` and
+`--period yesterday`. "How much did I spend last seven days" sets `--period last7`.
+A named month such as "February 2024" sets both dates, including February 29.
+For a span search cannot express, such as "last week", "since yesterday" or a
+range between two days, search names the report but leaves out the suggested line.
+It sets `good_match` to false and `--quiet` refuses. Set `--time-from` and
+`--time-to` yourself for those dates.
+
+"Spend per ad yesterday" asks for a breakdown by ad. A question about a platform's
+bill, customer spending or what you can spend keeps its own search results.
+
 The action asked for is checked after the ranking. For a request that adds or turns
 on a thing ("add", "connect", "turn on"), whatever it is for ("to remove bots"), the
 commands that take something away move down; so does a command the request says not to
@@ -140,15 +172,6 @@ data) is no confident answer to a request for part of it ("stop this agent", "de
 my clicks older than 90 days"). A command that changes something in another way is no
 confident answer to a request to stop something, nor to a question about it ("who
 rotated the key").
-
-A question for one figure for the whole account ("how much did I spend yesterday",
-"total revenue last week", "how many clicks this month") finds `p202 report summary`
-when search understands every word of it: who asks, what is counted (spend, cost,
-profit, revenue, clicks, conversions, sales, leads) and when. Any other word ("per
-ad", "by campaign", "on ChatGPT", "can I") leaves the request to the table. The
-command line it offers has the period filled in when `--period` takes that word
-(`yesterday`); after "last week" or "last 7 days" give `--period` or `--time-from`
-yourself.
 
 A command's own name finds that command, and the name of a thing alone ("campaign")
 finds its list; a name several things share ("postback") is ranked as any other
@@ -928,9 +951,9 @@ exits 4 saying it may have been made: look before running it again.
 
 ## Media Buyer Skills
 
-`p202 skill` hands an AI assistant four media buying jobs as skills: an ad
-account audit, a weekly performance review, a search terms cleanup and a
-creative fatigue check. Each is a `SKILL.md` the server writes for your
+`p202 skill` hands an AI assistant five media buying jobs as skills: an ad
+account audit, a weekly performance review, a search terms cleanup, a
+creative fatigue check and ChatGPT Ads optimization. Each is a `SKILL.md` the server writes for your
 settings ([Reports API](../api/11-reports.md#media-buyer-skills)); the
 assistant then reads your figures itself with the report tools.
 
@@ -953,6 +976,16 @@ is given; its answer says of each skill `written`, `unchanged` or
 `p202 skill check ./my-skill && …` stops at a `SKILL.md` that fails. Given a
 folder it also checks that the skill's name is the folder's; given a file, it
 checks the name against `--folder` when that is set. For claude.ai, download the ZIPs from My Account › AI Skills.
+
+A skill with a version (`chatgpt-ads`) can be replaced between releases by an
+update signed with a key the server's release trusts, so its steps keep up
+with the ad platform. `p202 skill updates` lists each such skill's mode and
+the version served; `--check` checks now, and `p202 skill updates chatgpt-ads
+--mode pinned` sets `auto`, `pinned` (keep the update in use, fetch nothing)
+or `off` (as shipped); both need an admin's key. `--bundled` on `list`,
+`show` and `install` asks for the skills as the release shipped them. An
+update that calls a tool this CLI's connector does not have yet is set aside
+for the skill as shipped, with a note on stderr.
 
 ## Config Defaults
 

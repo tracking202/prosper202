@@ -8,12 +8,10 @@ import (
 
 // "How much did I spend yesterday" asks for one figure for the whole account,
 // which is report summary's. The words alone don't tell it from "what did
-// each ad cost yesterday" (spend list) or a ChatGPT Ads bill, so it is read
+// each ad cost yesterday" (a breakdown) or a ChatGPT Ads bill, so it is read
 // whole, as an order is (search_order.go): each word has to be one that such a
 // request is made of. "Per ad", "by campaign", "on ChatGPT", "can I" and "vs"
 // have no place in one, and leave the request to the table.
-
-const totalsCommand = "p202 report summary"
 
 type totalWord int
 
@@ -55,7 +53,7 @@ var totalPhrases = func() map[totalWord][][]string {
 		totalCost:   "cost|costs|it cost me|it cost us|ad cost|ad costs|ads cost|advertising cost|advertising costs|traffic cost|traffic costs|media cost|media costs|marketing cost|marketing costs",
 		totalAct:    "make|made|earn|earned|bring in|brought in|pay|paid|burn|burned|burnt|burn through|go through|gone through|go out|went out|gone out",
 		totalLoss:   "lose|lost",
-		totalResult: "profit|profits|net profit|profit or loss|revenue|income|earnings|roi",
+		totalResult: "profit|profits|net profit|profit or loss|revenue|income|earnings|roi|roas|conversion rate|cpc|cpa|epc",
 		totalCount:  "clicks|conversions|sales|leads",
 		totalAnd:    "and",
 	} {
@@ -66,25 +64,27 @@ var totalPhrases = func() map[totalWord][][]string {
 	return out
 }()
 
-// asksForATotal reports whether the request asks for one figure for the whole
-// account, every word of it understood.
-func asksForATotal(query string) bool {
+// accountTotal recognizes an account-wide question and returns the complete
+// window it names. The shared report parser checks whether that whole span
+// can be carried by the command. A weekday, for example, is a request for
+// a total but cannot be replaced by the default period.
+func accountTotal(query string) (window string, ok bool) {
 	text := strings.TrimRight(strings.TrimSpace(strings.ReplaceAll(datesInWords(query), ": ", ", ")), "?! ")
 	if !onlyPlainSigns(text) {
-		return false
+		return "", false
 	}
 	words := rawWords(text)
 	if did := slices.Index(words, "did"); did >= 0 && slices.Contains(words[did:], "ad") {
-		return false // "what did the ad cost" is one ad's
+		return "", false // "what did the ad cost" is one ad's
 	}
 	seen := map[totalWord]bool{}
-	windows, last := 0, totalFiller
+	last := totalFiller
 	for i := 0; i < len(words); {
 		if end := afterWindow(words, i); end > i {
-			if last == totalAnd {
-				return false // "today and yesterday" are two figures
+			if last == totalAnd || window != "" {
+				return "", false // "today and yesterday" are two figures
 			}
-			windows, i, last = windows+1, end, totalFiller
+			window, i, last = strings.Join(words[i:end], " "), end, totalFiller
 			continue
 		}
 		word, n := totalFiller, 0
@@ -96,41 +96,41 @@ func asksForATotal(query string) bool {
 			}
 		}
 		if n == 0 {
-			return false
+			return "", false
 		}
 		seen[word] = true
 		i, last = i+n, word
 	}
-	if windows > 1 || last == totalAnd {
-		return false
+	if last == totalAnd {
+		return "", false
 	}
 	asks := seen[totalHowMuch] || seen[totalWhat]
 	switch {
 	case seen[totalSubject] && !asks && !seen[totalHowMany] && !seen[totalWhole]:
-		return false
+		return "", false
 	case (seen[totalAct] || seen[totalLoss]) && !asks:
-		return false
+		return "", false
 	case seen[totalLoss] && (seen[totalSpend] || seen[totalCost] || seen[totalResult] || seen[totalCount] || seen[totalAct]):
-		return false
+		return "", false
 	case seen[totalHowMany] && !seen[totalCount], seen[totalCount] && !seen[totalHowMany] && !seen[totalWhole]:
-		return false
+		return "", false
 	}
-	when := windows > 0
+	when := window != ""
 	switch {
 	case seen[totalSpend], seen[totalResult]:
-		return when || seen[totalWhole] || seen[totalHowMuch]
+		return window, when || seen[totalWhole] || seen[totalHowMuch]
 	case seen[totalCost], seen[totalAct], seen[totalLoss]:
-		return when || seen[totalWhole]
+		return window, when || seen[totalWhole]
 	case seen[totalCount]:
-		return when
+		return window, when
 	}
-	return false
+	return "", false
 }
 
 var (
-	windowStarts = wordsOf("for in on over during since from between within")
+	windowStarts = wordsOf("for in on over during since from between within until through before after not except excluding")
 	windowUnits  = wordsOf("hour hours day days week weeks weekend weekends month months quarter quarters year years")
-	windowCounts = wordsOf("few couple two three four five six seven eight nine ten twelve thirty sixty ninety")
+	windowCounts = wordsOf("few couple")
 	weekdays     = wordsOf("monday tuesday wednesday thursday friday saturday sunday")
 	quarters     = wordsOf("q1 q2 q3 q4")
 )
@@ -204,7 +204,7 @@ func afterMoment(words []string, i int, started bool) int {
 		return at + 2
 	case w == "last" || w == "past" || w == "previous" || w == "this" || w == "current":
 		at++
-		if _, err := strconv.Atoi(word(at)); err == nil || windowCounts[word(at)] {
+		if _, err := strconv.Atoi(word(at)); err == nil || windowCounts[word(at)] || reportWindowCounts[word(at)] != "" {
 			at++
 			if word(at) == "of" {
 				at++
@@ -239,14 +239,4 @@ func afterMoment(words []string, i int, started bool) int {
 // isMonth is a month's name or its first three letters.
 func isMonth(w string) bool {
 	return slices.ContainsFunc(months, func(m string) bool { return w == m || len(w) == 3 && strings.HasPrefix(m, w) }) || w == "sept"
-}
-
-// putTotalFirst moves first the command that gives an account's totals when
-// the request asks for one, and reports whether it does.
-func putTotalFirst(ranked *[]tableScore, query string, commands map[string]*commandInfo) bool {
-	if commands[totalsCommand] == nil || !asksForATotal(query) {
-		return false
-	}
-	putFirst(ranked, totalsCommand)
-	return true
 }

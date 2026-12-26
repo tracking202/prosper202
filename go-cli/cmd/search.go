@@ -139,23 +139,33 @@ func rawWords(text string) []string {
 // searchTokens splits text into lower-case, stemmed words, with compounds
 // joined.
 func searchTokens(text string) []string {
+	out, _ := searchTokensAsWritten(text)
+	return out
+}
+
+// searchTokensAsWritten is searchTokens with each token's words as the text
+// wrote them, lower-cased.
+func searchTokensAsWritten(text string) (tokens, written []string) {
 	fields := rawWords(text)
 	stems := make([]string, len(fields))
 	for i, f := range fields {
 		stems[i] = stemWord(f)
 	}
-	out := make([]string, 0, len(stems))
+	tokens = make([]string, 0, len(stems))
+	written = make([]string, 0, len(stems))
 	for i := 0; i < len(stems); i++ {
 		if i+1 < len(stems) {
 			if joined, ok := searchCompounds[[2]string{stems[i], stems[i+1]}]; ok {
-				out = append(out, joined)
+				tokens = append(tokens, joined)
+				written = append(written, fields[i]+" "+fields[i+1])
 				i++
 				continue
 			}
 		}
-		out = append(out, stems[i])
+		tokens = append(tokens, stems[i])
+		written = append(written, fields[i])
 	}
-	return out
+	return tokens, written
 }
 
 // meaningfulTokens are the words of text a query would search for: no
@@ -220,6 +230,12 @@ type searchAnswer struct {
 	// score; named, that the query is its page or phrase.
 	share float64
 	named bool
+	// unreadWindow is a window the query names that no --period value
+	// does ("last week", "last 7 hours"), as written.
+	unreadWindow string
+	// buckets are the query's time buckets when it asks for more than the
+	// first result's command takes ("hourly clicks per week").
+	buckets []string
 }
 
 // inflectedBases are what an inflected word may be a form of: "imported" →
@@ -365,11 +381,17 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	request := requestWords(query)
 	said := statedActions(request)
 	keepActionInCharge(ranked, said)
-	ordered := putCommandNamedFirst(tree, &ranked, query) || putOrderedFirst(&ranked, query, commands) ||
-		putTotalFirst(&ranked, query, commands)
+	ordered := putCommandNamedFirst(tree, &ranked, query) || putOrderedFirst(&ranked, query, commands)
 	// "Campaign 7" is one campaign, not the Campaigns page.
 	if answer.named = ordered; !ordered && !containsString(asked, numberWord) {
 		answer.named = putNamedTaskFirst(tree, &ranked, terms, said) || putListFirst(tree, ranked, terms)
+	}
+	var intent *reportChoice
+	if !ordered {
+		intent = recognizeReport(tree, words, ranked, ix)
+	}
+	if intent != nil {
+		ranked, answer.named = intentFirst(ranked, intent), true
 	}
 	if answer.named {
 		answer.UnknownTerms = []string{}
@@ -391,6 +413,10 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		default:
 			answer.GoodMatch = !said.leavesOut(first) && (answer.named || ranked[0].score >= goodScore && !onlyNamesAThing(first, terms))
 		}
+	}
+	unread, periods, lineTerms := queryWindows(tree, words, terms)
+	if intent != nil && intent.unreadWindow != "" {
+		unread, periods, lineTerms = intent.unreadWindow, nil, nil
 	}
 	// "No command does this" is a refusal, so it answers only a query that
 	// names the page or phrase in full, and has no confident answer or says
@@ -423,11 +449,19 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 			Score:    math.Round(s.score*100) / 100,
 			Coverage: math.Round(float64(matched)/float64(len(terms))*100) / 100,
 			Matched:  reasons,
-			Try:      tryLine(s.command, text.taskLine(terms), text.values, text.slots, terms, termSetOf(terms)),
+			Try:      tryLine(s.command, text.taskLine(terms), text.values, text.slots, lineTerms, termSetOf(terms)),
 		})
 	}
+	if intent != nil {
+		first := &answer.Results[0]
+		first.Try, first.Coverage, first.Matched = intent.try, 1, append(append([]string{}, intent.reasons...), first.Matched...)
+	}
+	withPeriod(tree, answer.Results, periods)
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint
+	}
+	if (intent == nil || intent.unreadWindow != "") && len(answer.Results) > 0 {
+		refuseWindowOrBuckets(tree, &answer, words, unread)
 	}
 	return answer
 }
@@ -646,6 +680,10 @@ func quietRefusal(a searchAnswer) string {
 	switch {
 	case len(a.Results) == 0:
 		return "nothing matched"
+	case a.unreadWindow != "":
+		return fmt.Sprintf("no --period value covers %q", a.unreadWindow)
+	case len(a.buckets) > 0:
+		return fmt.Sprintf("--interval takes one time bucket, not %s", strings.Join(a.buckets, " and "))
 	case !a.GoodMatch:
 		return "the first result is a weak match"
 	case len(a.UnknownTerms) > 0:
@@ -702,6 +740,10 @@ var searchCmd = &cobra.Command{
 		"word search understands: \"delete tracker 9\", not \"should I delete it\", \"delete\n" +
 		"the tracker's cost\" or \"delete all but tracker 9\". It reads words, not meaning,\n" +
 		"and can misread one.\n\n" +
+		"A request for a report (\"profit by country this month\", \"clicks per day in\n" +
+		"october\", \"which landing page converts best\") is read for its grouping, measure\n" +
+		"and window, and the report command that groups that way comes first with them\n" +
+		"set in its command line.\n\n" +
 		"good_match says whether the first is a confident answer; a table says so above the\n" +
 		"list when it is not. Words no command knows are listed above the results\n" +
 		"(unknown_terms in JSON), and misspellings are not corrected. --quiet prints that\n" +

@@ -243,6 +243,37 @@ final class AgentGuardServedIntegrationTest extends TestCase
         self::assertCount(6, self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain'])[1]['data'], 'nothing the plain key did was logged');
     }
 
+    public function testAdGroupWritesAreGuardedAndTheirPreviewsStayReadOnly(): void
+    {
+        self::requireScratch();
+        $this->save('enforce');
+        // The scratch account has no ad connection, so none of these
+        // requests can reach a provider even if the guard lets one through.
+        $target = '/ad-connections/96001/ad-groups/adgrp_7/target';
+        $create = '/ad-connections/96001/campaigns/cmpn_7/ad-groups';
+        $spec = ['name' => 'Budget trips', 'hints' => ['budget trips'], 'theme' => 'budget', 'like_ad_group' => 'adgrp_7'];
+        [$status, $body, $raw] = self::request('POST', $target, self::$keys['ai'], ['target' => '40.50']);
+        self::assertSame([403, 'guard_ask', 'unknown_current'], [
+            $status, $body['code'] ?? null, $body['details']['reasons'][0]['code'] ?? null,
+        ], $raw . $this->serverLog());
+
+        [$status, $body, $raw] = self::request('POST', $create, self::$keys['ai'], $spec + ['status' => 'active']);
+        self::assertSame([403, 'guard_ask', 'new_spend'], [
+            $status, $body['code'] ?? null, $body['details']['reasons'][0]['code'] ?? null,
+        ], $raw . $this->serverLog());
+
+        foreach ([[$create, $spec + ['status' => 'paused']], [$target . '?dry_run=1', ['target' => '40.50']],
+            [$create . '?dry_run=1', $spec + ['status' => 'active']]] as [$path, $payload]) {
+            [$status, , $raw] = self::request('POST', $path, self::$keys['ai'], $payload);
+            self::assertSame(404, $status, $raw . $this->serverLog());
+        }
+
+        [$status, $body, $raw] = self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain']);
+        self::assertSame(200, $status, $raw);
+        self::assertSame(['setup_change', 'ad_group_activate', Policy::AD_GROUP_TARGET_TOOL], array_column($body['data'], 'tool'), $raw);
+        self::assertSame([false, false, false], array_column($body['data'], 'executed'), $raw);
+    }
+
     public function testAMethodSpelledInLowerCaseIsHeldAsTheSameMethod(): void
     {
         self::requireScratch();

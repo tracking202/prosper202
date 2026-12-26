@@ -106,6 +106,97 @@ final class AdCampaignsController
         return ['data' => $this->answering(fn (): ?array => $this->campaigns->attachEventSettings($this->userId, $connectionId, $campaignId, $ids, $dryRun)) ?? throw self::notFound($connectionId)];
     }
 
+    /**
+     * Replace an ad group's context hints: `hints`, and for the write `expected`, the list the dry run answered.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function setHints(int $connectionId, string $adGroupId, array $payload, bool $dryRun): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['hints', 'expected'], 'context hints');
+        if (!array_key_exists('hints', $payload) || $payload['hints'] === null) {
+            throw new ValidationException('Validation failed', ['hints' => 'Required: the full list of context hints the ad group should have.']);
+        }
+        $text = static fn (mixed $hint): ?string => is_string($hint) ? null : 'must be a context hint, as text';
+        PayloadKeys::refuse([
+            ...PayloadKeys::valueListErrors($payload, 'hints', 'context hints (text)', $text),
+            ...PayloadKeys::valueListErrors($payload, 'expected', 'context hints (text), as the dry run answers them', $text),
+        ]);
+
+        return ['data' => $this->answering(fn (): ?array => $this->campaigns->setHints($this->userId, $connectionId, $adGroupId, $payload['hints'], $payload['expected'] ?? null, $dryRun)) ?? throw self::notFound($connectionId)];
+    }
+
+    /**
+     * Set an ad group's Target CPA: `target` as text in the ad account's currency, `switch_strategy` true to move an
+     * ad group on another bid strategy to Target CPA.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function setTarget(int $connectionId, string $adGroupId, array $payload, bool $dryRun, ?int $checkedTargetMicros = null): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['target', 'switch_strategy'], 'a target');
+        $switch = $payload['switch_strategy'] ?? false;
+        if (!is_bool($switch)) {
+            throw new ValidationException('Validation failed', ['switch_strategy' => 'true or false: true moves an ad group on another bid strategy to Target CPA.']);
+        }
+        if (!array_key_exists('target', $payload)) {
+            throw new ValidationException('Validation failed', ['target' => 'Required: the target cost per conversion as text, such as "42.50".']);
+        }
+
+        return ['data' => $this->answering(fn (): ?array => $this->campaigns->setTarget(
+            $this->userId, $connectionId, $adGroupId, is_string($payload['target']) ? $payload['target'] : '', $switch, $dryRun, $checkedTargetMicros
+        )) ?? throw self::notFound($connectionId)];
+    }
+
+    /**
+     * Create an ad group for one theme in a campaign (OpenAiAdsCampaigns::createAdGroup()).
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function createAdGroup(int $connectionId, string $campaignId, array $payload, bool $dryRun): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['name', 'hints', 'theme', 'like_ad_group', 'template', 'target', 'status'], 'a new ad group');
+        $errors = [];
+        foreach (['name', 'theme', 'like_ad_group'] as $field) {
+            if (!is_string($payload[$field] ?? null)) {
+                $errors[$field] = 'Required, as text.';
+            }
+        }
+        $errors += PayloadKeys::valueListErrors($payload, 'hints', 'context hints (text)', static fn (mixed $hint): ?string => is_string($hint) ? null : 'must be a context hint, as text');
+        if (!array_key_exists('hints', $payload) || $payload['hints'] === null) {
+            $errors['hints'] = 'Required: the context hints of the theme, as a list.';
+        }
+        foreach (['template', 'target', 'status'] as $field) {
+            if (array_key_exists($field, $payload) && $payload[$field] !== null && !is_string($payload[$field])) {
+                $errors[$field] = 'Text, or leave it out.';
+            }
+        }
+        PayloadKeys::refuse($errors);
+        $spec = [
+            'name' => $payload['name'],
+            'hints' => $payload['hints'],
+            'theme' => $payload['theme'],
+            'like' => $payload['like_ad_group'],
+            'template' => $payload['template'] ?? null,
+            'target' => $payload['target'] ?? null,
+            'status' => $payload['status'] ?? 'paused',
+        ];
+
+        return ['data' => $this->answering(fn (): ?array => $this->campaigns->createAdGroup($this->userId, $connectionId, $campaignId, $spec, $dryRun)) ?? throw self::notFound($connectionId)];
+    }
+
+    /** @param array{change_id: string, preview: array<string, mixed>|null} $approval */
+    public function applyAdGroupPreview(int $connectionId, string $campaignId, array $approval): array
+    {
+        return ['data' => $this->answering(fn (): ?array => $this->campaigns->applyAdGroupPreview(
+            $this->userId,
+            $connectionId,
+            $campaignId,
+            $approval['preview'],
+            $approval['change_id']
+        )) ?? throw self::notFound($connectionId)];
+    }
+
     /** @param array<string, mixed> $params */
     public function spend(int $connectionId, array $params): array
     {
@@ -143,6 +234,8 @@ final class AdCampaignsController
                 AdvertiserAnswer::NOT_FOUND => new NotFoundException($e->getMessage(), $e),
                 // OpenAI's own refusal of the request (a 400 or 409): its decision, not a field of this request.
                 AdvertiserAnswer::REFUSED => new ConflictException($e->getMessage(), ['upstream' => OpenAiAdsConnections::PLATFORM, 'reason' => 'refused'], $e),
+                // OpenAI's object changed since the change was made: make it again from what is there now.
+                OpenAiAdsCampaigns::STALE => new ConflictException($e->getMessage(), ['field' => $e->field, 'reason' => 'stale'], $e),
                 default => new ValidationException($e->getMessage(), [$e->field => $e->getMessage()], $e),
             };
         }

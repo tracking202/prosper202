@@ -221,6 +221,10 @@ class CapabilitiesController
                     // written for the settings sent, and the format check
                     // (`p202 skill`, the connector's skill_list and skill_show).
                     'report_skills' => true,
+                    // GET /reports/skills/updates, POST .../updates/check and
+                    // PATCH .../updates/{id}: signed skill updates, what is
+                    // served and the admin's check and mode (`p202 skill updates`).
+                    'report_skill_updates' => true,
                     // GET /reports/payout?aff_campaign_id=: a campaign's
                     // default payout under the reports' rules (reports:read,
                     // masked for a role without access_to_campaign_data), so

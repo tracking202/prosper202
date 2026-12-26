@@ -355,10 +355,14 @@ func timeseriesTruncationWarning(data []byte, interval string) string {
 	return lead + "\nHint: " + hint + "."
 }
 
+// timeseriesIntervals are the buckets GET /reports/timeseries accepts,
+// finest first.
+var timeseriesIntervals = []string{"hour", "day", "week", "month"}
+
 // coarserIntervals lists the intervals above interval (the server default is
 // day), joined for a hint; "" for month.
 func coarserIntervals(interval string) string {
-	order := []string{"hour", "day", "week", "month"}
+	order := timeseriesIntervals
 	if interval == "" {
 		interval = "day"
 	}
@@ -436,7 +440,8 @@ func init() {
 	reportBreakdownCmd.Flags().String("having", "", "Post-filter rows: FIELD OP NUMBER, FIELD a metric column or its alias, OP one of >= <= != = > < (e.g. 'total_leads=0', 'roi<0')")
 
 	addReportFilters(reportTimeseriesCmd)
-	reportTimeseriesCmd.Flags().StringP("interval", "i", "", "Interval: hour, day, week, month")
+	reportTimeseriesCmd.Flags().StringP("interval", "i", "", "Bucket size (default day)")
+	enumFlag(reportTimeseriesCmd, "interval", newEnum(timeseriesIntervals))
 	reportTimeseriesCmd.Flags().String("group-by", "", "A series per value (null group: none)")
 	enumFlag(reportTimeseriesCmd, "group-by", newEnum(timeseriesGroups, enumAliases(dimensionAliases), enumFoldCase()))
 

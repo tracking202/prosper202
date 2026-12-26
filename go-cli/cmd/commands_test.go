@@ -161,7 +161,10 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Offer Pools, MCP install, Maxx experiments, geographic bids, cohort
 // next-offer comparisons and click deletion use 39,845 bytes.
 // Saved postbacks' eight commands bring it to 40,623.
-const briefCatalogBudget = 40660
+// ChatGPT Ads strategy brings it to 40,751.
+// The ChatGPT Ads ad group commands (3) bring it to 41,004.
+// `p202 skill updates` brings it to 41,089.
+const briefCatalogBudget = 41125
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
