@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use InvalidArgumentException;
+use Prosper202\Database\Schema\PartitionStrategy;
 
 /**
  * Compare two databases table by table, as `SHOW CREATE TABLE` prints them,
@@ -27,7 +28,12 @@ use InvalidArgumentException;
  *    two installs a second apart never share a boundary, and 1.9.55 cut one
  *    more week than the current installer does. The `PARTITION BY` line —
  *    the scheme, which is schema — is compared; each `PARTITION pN VALUES
- *    LESS THAN (…)` line is not.
+ *    LESS THAN (…)` line is not;
+ *  - partitions by id on the tables installs made before 1.9.80 partitioned
+ *    so (PartitionStrategy::formerIdPartitionTables()). A new install keeps
+ *    them whole, and an upgrade does not copy each table to match: the cron
+ *    folds their empty partitions (PartitionMaintenance). Only that scheme,
+ *    on those tables.
  *
  * Those are exactly the differences SchemaReconciler's docblock lists as
  * left alone; a normalisation added here must be listed there too.
@@ -66,7 +72,7 @@ final class SchemaDiff
         }
 
         $head = array_shift($lines);
-        if (!preg_match('/^CREATE TABLE `[^`]+` \($/', (string) $head)) {
+        if (!preg_match('/^CREATE TABLE `([^`]+)` \($/', (string) $head, $named)) {
             throw new InvalidArgumentException('not a CREATE TABLE statement: ' . (string) $head);
         }
 
@@ -111,9 +117,23 @@ final class SchemaDiff
         $options = array_values(array_filter(
             $options,
             static fn(string $line): bool => preg_match(self::PARTITION_RANGE, $line) !== 1
+                && !self::isFormerIdScheme($named[1], $line)
         ));
 
         return array_merge([(string) $head], $columnsAndPrimary, $indexes, $constraints, $options);
+    }
+
+    private static function isFormerIdScheme(string $table, string $line): bool
+    {
+        foreach (PartitionStrategy::formerIdPartitionTables() as $former) {
+            if ($former['table'] === $table) {
+                $scheme = '/^\s*(?:\/\*!50100 )?PARTITION BY RANGE \(`?' . $former['column'] . '`?\)$/D';
+
+                return preg_match($scheme, $line) === 1;
+            }
+        }
+
+        return false;
     }
 
     /**

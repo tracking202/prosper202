@@ -49,7 +49,8 @@ use RuntimeException;
  * COMMENT. Partitions are never touched: 202_clicks and 202_dataengine are
  * cut into weekly RANGE partitions from the moment an installer ran, so the
  * boundaries (and how many weeks ahead they reach) are that install's clock,
- * not its schema.
+ * not its schema; and 15 tables are partitioned by id on installs made before
+ * 1.9.80 and whole on later ones. PartitionMaintenance keeps both few.
  *
  * Those three, and the AUTO_INCREMENT counter, are the only differences
  * tests/live/upgrade-equals-install.sh allows between a 1.9.55 database

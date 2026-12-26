@@ -136,6 +136,32 @@ final class SchemaDiffTest extends TestCase
         self::assertCount(1, SchemaDiff::compare(['c' => $a], ['c' => $unpartitioned]));
     }
 
+    public function testPartitionsByIdAreForgivenOnlyOnTheTablesThatHadThem(): void
+    {
+        foreach ([false, true] as $mysql) {
+            $scheme = $mysql ? 'PARTITION BY RANGE (%s)' : 'PARTITION BY RANGE (`%s`)';
+            $named = static fn (string $table, string $column): string => str_replace(
+                'CREATE TABLE `c`',
+                "CREATE TABLE `$table`",
+                self::partitioned(sprintf($scheme, $column), 500000, 3, $mysql)
+            );
+            $whole = static fn (string $table): string => implode(
+                "\n",
+                array_slice(explode("\n", $named($table, 'x')), 0, 4)
+            );
+            $differences = static fn (string $table, string $column): int => count(SchemaDiff::compare(
+                [$table => $named($table, $column)],
+                [$table => $whole($table)]
+            ));
+
+            self::assertStringNotContainsString('PARTITION', $whole('202_clicks_site'));
+            self::assertSame(0, $differences('202_clicks_site', 'click_id'), 'a table old installs partitioned by id');
+            self::assertSame(1, $differences('202_clicks_site', 'click_time'), 'that table, by another column');
+            self::assertSame(1, $differences('202_clicks', 'click_time'), 'a table partitioned by week');
+            self::assertSame(1, $differences('202_users', 'user_id'), 'a table never partitioned');
+        }
+    }
+
     public function testSomethingThatIsNotACreateTableIsRefusedNotCompared(): void
     {
         $this->expectException(InvalidArgumentException::class);

@@ -106,6 +106,8 @@ final class RollupWritersAreMarkedTest extends TestCase
         // Writers whose table the scan cannot read (a variable, a property,
         // a sprintf %s), each with the tables it can reach.
         '202-config/Database/Schema/SchemaBuilder.php' => 'unread: assembles CREATE TABLE IF NOT EXISTS from a definition; no row',
+        '202-config/Database/PartitionMaintenance.php' => 'unread: folds and splits the partitions of the tables'
+            . ' PartitionStrategy names: REORGANIZE PARTITION keeps every row and changes no value',
         '202-config/Database/SchemaReconciler.php' => 'unread: adds missing columns and keys, lets a column take NULL where the definition does with the same type, and gives a column a step names its declared DEFAULT; no value changes',
         '202-config/Crud/MysqlCrudRepository.php' => 'unread: writes the table its TableConfig names, and every TableConfig (202-config/Crud/TableConfig.php) names a setup table',
         'api/v3/Controller.php' => 'unread: creates, updates and deletes the table a controller names in tableName(), and every subclass names a setup or app table (networks, traffic sources and accounts, campaigns, landing pages, text ads, trackers, forecast events, app registrations and SKAN encodings)',
