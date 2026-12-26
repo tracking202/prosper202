@@ -325,6 +325,11 @@ changes nothing:
   OpenAI's count covers that campaign, Prosper202's count still covers the
   whole destination, and the report gives no delivery-gap warning.
 - **attribution**: last click beside a multi-touch model for each traffic source.
+  Source cost uses each click's share of billed spend for its ad and hour,
+  falling back to the click's CPC. When the window includes spend ledger rows,
+  `attribution.spend_ledger` shows how far billing data reaches, the account
+  currency, any rows excluded for currency and unallocated spend across the
+  account.
 
 To theme an ad group, add `p202_theme=<theme>` to its template with
 `p202 ad-campaign set-template <connection> <adgrp_…> --level ad-groups`.
