@@ -19,7 +19,7 @@ use Prosper202\Notifications\SlackWebhook;
  * can count as a click with its network, so its host is only connected to,
  * and the link is opened once a day where the account asked for that. One
  * that failed, or went somewhere new, is opened again the next hour, since
- * one check is not a verdict (LinkState).
+ * one check is not a verdict (LinkState), and hourly while it is down.
  *
  * The link longest unchecked goes first, so a run whose time is up leaves
  * the next hour to start with the others. An address several links share is
@@ -129,9 +129,7 @@ final class LinkWatch
             }
         }
         $report['tell'] = array_values($report['tell']);
-        if (!$report['offline']) {
-            [$report['off'], $report['on']] = $this->failOver($accounts, $watched, array_keys($unreadable), $now);
-        }
+        [$report['off'], $report['on']] = $this->failOver($accounts, $watched, array_keys($unreadable), $now);
 
         return $report;
     }
@@ -172,12 +170,16 @@ final class LinkWatch
         /** @var array<string, array{LinkAnswer, int}> $asked */
         $asked = [];
         $askedAt = [];
+        /** @var array<string, bool> $undecided what a second look decides: one known to be down is not opened twice an hour */
+        $undecided = [];
         $of = [];
         $hosts = [];
         $reached = false;
         foreach ($due as $i => ['link' => $link, 'state' => $state, 'open' => $open]) {
+            $down = $state->status === LinkState::DOWN;
             $of[$i] = $open ? 'open ' . $link->url : 'connect ' . LinkProbe::originOf(trim($link->url));
             if (isset($asked[$of[$i]])) {
+                $undecided[$of[$i]] = $undecided[$of[$i]] || !$down;
                 continue;
             }
             if (time() >= $deadline) {
@@ -186,6 +188,7 @@ final class LinkWatch
             }
             $answer = $open ? $this->probe->open($link->url) : $this->probe->connect($link->url);
             $asked[$of[$i]] = [$answer, 1];
+            $undecided[$of[$i]] = !$down;
             $askedAt[$of[$i]] = time();
             $reached = $reached || $answer->reached;
             if ($answer->status === LinkAnswer::DOWN) {
@@ -193,7 +196,7 @@ final class LinkWatch
             }
         }
         foreach ($asked as $what => [$answer, $checks]) {
-            if ($answer->status !== LinkAnswer::DOWN || !$answer->certain) {
+            if ($answer->status !== LinkAnswer::DOWN || !$answer->certain || !$undecided[$what]) {
                 continue;
             }
             $wait = $askedAt[$what] + self::AGAIN_AFTER - time();

@@ -115,7 +115,7 @@ staged (`?staged=1`).
 | `enabled` | raise alerts at all | on |
 | `notify_email`, `notify_slack`, `notify_webhook` | send them there | on |
 | `check_links` | check the links visitors are sent to every hour | on |
-| `open_offer_links` | also open each offer's link once a day, which its network may count as a click | off |
+| `open_offer_links` | also open each offer's link once a day, and hourly while it is down, which its network may count as a click | off |
 | `switch_off_dead_rules` | switch a redirector's rule off while every link it sends to is down | off |
 | `gap_multiple` | 2 to 20: how many times its usual gap a campaign may go without a conversion | 5 |
 | `min_conversions` | 3 to 1000: the converting hours in 7 days that make a campaign steady | 10 |

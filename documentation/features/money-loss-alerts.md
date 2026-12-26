@@ -135,7 +135,8 @@ What is checked depends on the link:
   checked, which no network counts. That finds a site that is gone; it does
   not find an offer the network has paused. **Open each offer link once a
   day** (off by default) opens it as a landing page is, once a day, and
-  again the next hour when that failed or found something new.
+  again the next hour when that failed or found something new. While it is
+  down it is opened once an hour, so you hear when it is back.
 
 An answer that may be only for this check (HTTP 401, 403, 405, 406, 407,
 408, 425, 429, 451 or 999) is shown as *Can't tell* and never alerted. So is

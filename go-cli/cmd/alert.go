@@ -210,7 +210,7 @@ func init() {
 		{"notify_email", "1 emails alerts to the account's address, 0 does not"},
 		{"notify_webhook", "1 sends alerts to subscribed webhooks, 0 does not"},
 		{"check_links", "1 checks the offers and landing pages visitors are sent to every hour, 0 does not"},
-		{"open_offer_links", "1 also opens each offer's link once a day, which its network may count as a click; 0 only checks that its site answers"},
+		{"open_offer_links", "1 also opens each offer's link once a day, and hourly while it is down, which its network may count as a click; 0 only checks that its site answers"},
 		{"switch_off_dead_rules", "1 switches a redirector's rule off while its links are down, so visitors go to the next rule or the default; 0 leaves rules alone"},
 	} {
 		alertSetCmd.Flags().String(f.name, "", f.desc)

@@ -34261,8 +34261,8 @@ components:
         open_offer_links:
           type: boolean
           description: >-
-            Also open each offer's link once a day, which its network may
-            count as a click (default off). Off, only whether its host
+            Also open each offer's link once a day, and hourly while it is
+            down, which its network may count as a click (default off). Off, only whether its host
             answers is checked.
         switch_off_dead_rules:
           type: boolean

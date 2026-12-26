@@ -110,11 +110,11 @@ final class LinkProbe
                     return self::slow($where . $by, $redirects > 0, $hosts);
                 }
                 $certificate = in_array($reply['errno'], self::CERTIFICATE, true);
+                $why = $reply['errno'] === CURLE_COULDNT_CONNECT ? '' : ': ' . rtrim((string) $reply['error'], '.');
 
                 return new LinkAnswer(
                     LinkAnswer::DOWN,
-                    $where . $by . ($certificate ? ' has a certificate browsers refuse' : ' could not be reached')
-                        . ': ' . rtrim((string) $reply['error'], '.'),
+                    $where . $by . ($certificate ? ' has a certificate browsers refuse' : ' could not be reached') . $why,
                     $certificate || $redirects > 0,
                     $certificate,
                     null,

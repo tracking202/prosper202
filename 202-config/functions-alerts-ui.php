@@ -452,7 +452,8 @@ function p202_alerts_card(
             'Open each offer link once a day',
             'Off, an offer is checked only for whether its site answers, because your network may count an opened link'
                 . ' as a click. On, you are also told when an offer is gone, goes to a new site or drops your click\'s'
-                . ' values, and your network may show about one extra click a day for each.'
+                . ' values, and your network may show about one extra click a day for each, and one an hour'
+                . ' while it is down.'
         )
         . $switch(
             'switch_off_dead_rules',

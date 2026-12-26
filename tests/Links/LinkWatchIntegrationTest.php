@@ -255,6 +255,49 @@ final class LinkWatchIntegrationTest extends TestCase
         self::assertSame([], $this->asked);
     }
 
+    public function testAnOfferThatIsDownIsOpenedOnceAnHour(): void
+    {
+        self::campaign(self::ID, 'https://net.example.com/a');
+        self::campaign(self::ID + 1, 'https://net.example.com/a');
+        self::click(self::ID);
+        $this->settings(self::USER, true, true);
+        $this->answers = ['net.example.com' => 404];
+        self::assertSame(1, $this->run_(self::$now)['down']);
+        self::assertSame(['open net.example.com', 'open net.example.com'], $this->asked, 'asked again before it is called down');
+        self::assertSame(0, $this->run_(self::$now + self::HOUR)['down']);
+        self::assertSame(['open net.example.com'], $this->asked);
+        self::click(self::ID + 1);
+        self::assertSame(1, $this->run_(self::$now + 2 * self::HOUR)['down']);
+        self::assertSame(['open net.example.com', 'open net.example.com'], $this->asked, 'one address, new for the second offer');
+        unset($this->answers['net.example.com']);
+        $this->run_(self::$now + 3 * self::HOUR);
+        self::assertSame(['open net.example.com'], $this->asked);
+        self::assertSame(['offer:' . self::ID . ':1' => 'ok', 'offer:' . (self::ID + 1) . ':1' => 'ok'], self::statuses());
+        $this->run_(self::$now + 4 * self::HOUR);
+        self::assertSame(['connect net.example.com'], $this->asked, 'back to once a day');
+
+        // Two offers share the address: the one down since longer is asked for first.
+        self::q("UPDATE 202_link_checks SET link_status = 'down', failures = 2, checked_at = 1 WHERE link_id = " . self::ID);
+        $this->answers = ['net.example.com' => 404];
+        $this->settings(self::USER, true, true);
+        self::q('UPDATE 202_link_checks SET opened_at = 0 WHERE user_id = ' . self::USER);
+        self::assertSame(1, $this->run_(self::$now + 5 * self::HOUR)['down']);
+        self::assertSame(['open net.example.com', 'open net.example.com'], $this->asked);
+    }
+
+    public function testAnOfferThatGoesSomewhereNewIsOpenedAgainTheNextHour(): void
+    {
+        self::campaign(self::ID, 'https://net.example.com/a');
+        self::click(self::ID);
+        $this->settings(self::USER, true, true);
+        $this->run_(self::$now);
+        $this->answers = ['net.example.com' => 'https://new.example.com/'];
+        self::assertSame(0, $this->run_(self::$now + 25 * self::HOUR)['changed']);
+        self::assertSame(1, $this->run_(self::$now + 26 * self::HOUR)['changed']);
+        self::assertSame(0, $this->run_(self::$now + 27 * self::HOUR)['changed']);
+        self::assertSame(['connect net.example.com'], $this->asked);
+    }
+
     public function testALinkThatFailsTwiceIsAlertedOnceAndTheNextOneAgain(): void
     {
         self::campaign(self::ID, 'https://net.example.com/a');
@@ -271,8 +314,7 @@ final class LinkWatchIntegrationTest extends TestCase
         self::assertSame(1, self::alerts(self::$now + 2 * self::HOUR)['unsent']);
         $log = self::log();
         self::assertSame(['link_down', (string) (self::$now + self::HOUR)], [$log[0]['alert_kind'], (string) $log[0]['incident_key']]);
-        self::assertStringContainsString('offer Offer ' . self::ID . ' (campaign #' . self::ID . '): net.example.com could not be reached', $log[0]['message']);
-        self::assertStringContainsString('first seen 1 h ago', $log[0]['message']);
+        self::assertStringContainsString('offer Offer ' . self::ID . ' (campaign #' . self::ID . '): net.example.com could not be reached, first seen 1 h ago', $log[0]['message']);
 
         // A 404 is asked twice at once, so it is down the hour it is found.
         $this->answers['page.example.com'] = 404;
@@ -346,6 +388,57 @@ final class LinkWatchIntegrationTest extends TestCase
         self::assertSame(0, $this->run_(self::$now, time())['checked']);
         self::assertSame([], self::statuses(), 'none is recorded as checked');
         self::assertSame(2, $this->run_(self::$now + 1)['checked']);
+        foreach ([['n0', 'n1'], ['n1', 'n0']] as $i => $order) {
+            self::q('UPDATE 202_link_checks SET checked_at = IF(link_id = ' . (self::ID + $i) . ', 1, 2) WHERE user_id = ' . self::USER);
+            $this->run_(self::$now + (2 + $i) * self::HOUR);
+            self::assertSame(array_map(static fn (string $n): string => "connect $n.example.com", $order), $this->asked);
+        }
+    }
+
+    public function testARuleFollowsOnlyWhatTheCheckKnowsOfItsLinks(): void
+    {
+        self::campaign(self::ID, 'https://dead.example.com/');
+        [$rule] = self::redirector(self::ID, 'https://default.example.com/', [self::ID]);
+        self::page(self::ID, 'https://theirs.example.com/', self::OTHER);
+        self::row('202_rotator_rules_redirects', ['rule_id' => $rule, 'name' => 'd', 'redirect_lp' => self::ID]);
+        self::click(0, 0, self::ID);
+        $this->settings(self::USER, true, true);
+        $this->answers = ['dead.example.com' => 'e7'];
+        $this->run_(self::$now);
+        self::assertSame(1, $this->run_(self::$now + self::HOUR)['down']);
+
+        // An address changed since, in a run with no time left for it.
+        $this->settings(self::USER, true, true, true);
+        self::q("UPDATE 202_aff_campaigns SET aff_campaign_url = 'https://new.example.com/' WHERE aff_campaign_id = " . self::ID);
+        self::assertSame(0, $this->run_(self::$now + 2 * self::HOUR, time())['off']);
+        self::q("UPDATE 202_aff_campaigns SET aff_campaign_url = 'https://dead.example.com/' WHERE aff_campaign_id = " . self::ID);
+        self::assertSame(1, $this->run_(self::$now + 2 * self::HOUR)['off'], 'another account\'s page is nowhere the rule can send to');
+
+        // Settings that cannot be read say nothing about the rule.
+        self::q('UPDATE 202_alert_settings SET gap_multiple = 99 WHERE user_id = ' . self::USER);
+        self::assertSame(0, $this->run_(self::$now + 3 * self::HOUR)['on']);
+        self::assertSame(0, self::status($rule));
+        self::q('UPDATE 202_alert_settings SET gap_multiple = 5 WHERE user_id = ' . self::USER);
+
+        // Its owner has it on again: the page no longer says it is off.
+        $store = new LinkWatchStore(new Connection(self::$db));
+        self::assertSame([$rule], array_keys($store->switchedOff(self::USER)));
+        self::q("UPDATE 202_rotator_rules SET status = 1 WHERE id = $rule");
+        self::assertSame([], $store->switchedOff(self::USER));
+        self::q("UPDATE 202_rotator_rules SET status = 0 WHERE id = $rule");
+
+        // An answer that may be only for this check is an answer.
+        $this->answers = ['dead.example.com' => 403];
+        self::assertSame(1, $this->run_(self::$now + 4 * self::HOUR)['on']);
+        self::assertSame(['unknown', 1], [self::statuses()['offer:' . self::ID . ':1'], self::status($rule)]);
+
+        // A rule removed while it is off leaves nothing behind.
+        $this->answers = ['dead.example.com' => 'e7'];
+        $this->run_(self::$now + 5 * self::HOUR);
+        self::assertSame(1, $this->run_(self::$now + 6 * self::HOUR)['off']);
+        self::q("DELETE FROM 202_rotator_rules WHERE id = $rule");
+        $this->run_(self::$now + 7 * self::HOUR);
+        self::assertSame('0', self::$db->query('SELECT COUNT(*) FROM 202_link_rule_switches WHERE user_id = ' . self::USER)->fetch_row()[0]);
     }
 
     public function testARuleIsOffWhileItsLinksAreDownAndComesBack(): void
