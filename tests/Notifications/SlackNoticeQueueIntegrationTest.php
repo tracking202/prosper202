@@ -514,8 +514,10 @@ final class SlackNoticeQueueIntegrationTest extends TestCase
         self::assertCount(1, $rows);
         self::assertSame('failed_login', $rows[0]['notice']);
         self::assertStringStartsWith('payload=', $rows[0]['body']);
-        self::assertStringContainsString('Failed+Login+Attempt', $rows[0]['body']);
-        self::assertStringContainsString('"username":"tracker.example.com"', $rows[0]['body'], 'named by the request');
+        parse_str($rows[0]['body'], $form);
+        $said = json_decode((string) $form['payload'], true, 512, JSON_THROW_ON_ERROR);
+        self::assertStringStartsWith("Failed Login Attempt:\n", $said['text']);
+        self::assertSame('tracker.example.com', $said['username'], 'named by the request');
         self::assertStringNotContainsString('hooks.slack.com', $rows[0]['body']);
         self::assertSame('', $this->logged());
 

@@ -110,7 +110,7 @@ $offer = static fn (string $name, int $n): string => (string) ($_POST[$name . $n
 				}
 
 				if ($slack) {
-					$campaign_slack .= $aff_campaign_row['aff_campaign_name'].'\n';
+					$campaign_slack .= $aff_campaign_row['aff_campaign_name'] . "\n";
 				}
 
 				$outbound_go = \Prosper202\Setup\LandingPageCode::campaignOutboundLink($codeBase, (string) $aff_campaign_row['aff_campaign_id_public']);

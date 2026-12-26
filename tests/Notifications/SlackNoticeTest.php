@@ -126,10 +126,35 @@ final class SlackNoticeTest extends TestCase
         self::assertSame(2, SlackWebhook::TIMEOUT);
         self::assertSame(SlackWebhook::TIMEOUT, $o[CURLOPT_CONNECTTIMEOUT]);
         self::assertSame(SlackWebhook::TIMEOUT, $o[CURLOPT_TIMEOUT]);
-        self::assertStringStartsWith('payload=', $o[CURLOPT_POSTFIELDS]);
-        self::assertStringContainsString('Failed+Login+Attempt', $o[CURLOPT_POSTFIELDS]);
+        self::assertSame(
+            "Failed Login Attempt:\n - Username: admin\n - IP Address: 198.51.100.7",
+            self::received($o[CURLOPT_POSTFIELDS])
+        );
         self::assertContains('Content-Type: application/x-www-form-urlencoded', $o[CURLOPT_HTTPHEADER]);
         self::assertSame('', $this->logged(), 'a notice the webhook took logs nothing');
+    }
+
+    /** The text Slack reads from a body: the form field, then the JSON in it. */
+    private static function received(string $body): string
+    {
+        parse_str($body, $form);
+
+        return (string) json_decode((string) $form['payload'], true, 512, JSON_THROW_ON_ERROR)['text'];
+    }
+
+    public function testANameArrivesAsItWasWritten(): void
+    {
+        $slack = $this->slack('https://hooks.slack.com' . self::SECRET);
+        $name = 'Diet & "Keto" + 50% \\n <Q&A> é';
+        self::assertTrue($slack->push('campaign_created', ['name' => $name, 'user' => 'ann']));
+        self::assertTrue($slack->push('campaign_created', ['name' => "cut \xC3", 'user' => 'ann']));
+
+        // &, < and > as Slack's markup writes them; it shows them as typed.
+        self::assertSame(
+            'Campaign: Diet &amp; "Keto" + 50% \\n &lt;Q&amp;A&gt; é Created by #ann',
+            self::received($this->sent[0][CURLOPT_POSTFIELDS])
+        );
+        self::assertSame("Campaign: cut \u{FFFD} Created by #ann", self::received($this->sent[1][CURLOPT_POSTFIELDS]));
     }
 
     /** The budget only shortens the webhooks' own; theirs is unchanged. */

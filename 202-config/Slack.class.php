@@ -163,10 +163,10 @@ class Slack {
   		'rotator_redirect_changed_to_monetizer' => 'Smart Redirector: [rotator] Rule: [rule] Redirect changed from: [redirect_from_type] - [redirect_from_value] to: Auto Monetizer by #[user]',
 
       //Simple Landing Page Code Generated
-      'simple_landing_page_code_generated' => 'Simple Landing Page: [name] Code:\n - Simple Landing Category: [network]\n - Simple Landing Page Campaign: [campaign]\nCreated by #[user]',
+      'simple_landing_page_code_generated' => "Simple Landing Page: [name] Code:\n - Simple Landing Category: [network]\n - Simple Landing Page Campaign: [campaign]\nCreated by #[user]",
 
       //Advanced Landing Page Code Generated
-      'advanced_landing_page_code_generated' => 'Advanced Landing Page: [name] Code:\n - Offers Selected:\n [offers]Created by #[user]',
+      'advanced_landing_page_code_generated' => "Advanced Landing Page: [name] Code:\n - Offers Selected:\n [offers]Created by #[user]",
 
       //Tracking Link
       'tracking_link_created' => '[type] Tracking Link: Id:[id] Created by #[user]',
@@ -215,7 +215,7 @@ class Slack {
         'attribution_model_deleted' => 'Attribution Model: [model_name] Deleted by #[user]',
 
       //Failed Login Attempt
-      'failed_login' => 'Failed Login Attempt:\n - Username: [username]\n - IP Address: [ip]',
+      'failed_login' => "Failed Login Attempt:\n - Username: [username]\n - IP Address: [ip]",
 
     ];
 
@@ -226,7 +226,7 @@ class Slack {
 	}
 
 	foreach ($vars as $key => $value) {
-		$message = str_replace('[' . $key . ']', (string)($value ?? ''), $message);
+		$message = str_replace('[' . $key . ']', \Prosper202\Notifications\SlackWebhook::escape((string)($value ?? '')), $message);
 	}
 
 	return $message;
@@ -263,9 +263,9 @@ class Slack {
   {
     $hasName = is_scalar($_SERVER['SERVER_NAME'] ?? null) && trim((string) $_SERVER['SERVER_NAME']) !== '';
 
-    return "payload=" . json_encode([
+    return \Prosper202\Notifications\SlackWebhook::body([
             "channel"  		=> "#prosper202",
-            "text"      	=> urlencode($message),
+            "text"      	=> $message,
             "username" 		=> self::senderName($_SERVER, $hasName ? null : self::installTrackingDomain()),
             "icon_url"    	=> "https://s3-us-west-2.amazonaws.com/slack-files2/avatars/2015-02-28/3879263534_1958d0336574bea6f52d_48.jpg"
     		]);

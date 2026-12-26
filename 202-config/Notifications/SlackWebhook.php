@@ -96,6 +96,25 @@ final class SlackWebhook
         return $value;
     }
 
+    /** Text Slack shows as it was written: these three characters are its markup. */
+    public static function escape(string $text): string
+    {
+        return str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], $text);
+    }
+
+    /**
+     * The body post() sends: a form field holding the JSON message.
+     *
+     * @param array<string, string> $message
+     */
+    public static function body(array $message): string
+    {
+        return 'payload=' . rawurlencode(json_encode(
+            $message,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+        ));
+    }
+
     /**
      * POST a notice's body: null when the webhook answered 2xx, else why
      * not, for the log. The reason names a host or an address at most, never

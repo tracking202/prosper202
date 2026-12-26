@@ -307,21 +307,17 @@ final class AlertNotifier
     /** The Slack body: a form field holding the JSON message. */
     public function slackBody(Alert $alert, string $domain): string
     {
-        $escape = static fn (string $text): string => str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], $text);
+        $escape = SlackWebhook::escape(...);
         $optOut = $this->settingsUrl !== null
             ? 'To turn these alerts off: <' . $escape($this->settingsUrl) . '|' . self::SETTINGS_PLACE . '>.'
             : $escape($this->optOutLine());
         $page = $this->pageUrl($alert);
         $link = $page === null ? '' : '<' . $escape($page) . '|' . $escape($alert->kind->pageLabel()) . ">\n";
-        $json = json_encode([
+
+        return SlackWebhook::body([
             'text' => '*' . $alert->kind->title() . '*: ' . $escape($alert->message) . "\n" . $link . $optOut,
             'username' => $domain !== '' ? $domain : 'Prosper202',
-        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-        if ($json === false) {
-            throw new \RuntimeException('The Slack message could not be encoded: ' . json_last_error_msg());
-        }
-
-        return 'payload=' . rawurlencode($json);
+        ]);
     }
 
     /** @param array{email: string, slack: string, domain: string} $contact */
