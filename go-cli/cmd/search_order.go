@@ -411,6 +411,14 @@ func isOrderText(text, path string) bool {
 	// A parent alone cannot identify which of its children to change.
 	// An account goal also accepts an explicit "all" campaign target.
 	switch path {
+	case "app encoding delete":
+		if o.plural["encoding"] && slices.ContainsFunc(o.words, isNumber) {
+			return false
+		}
+	case "user apikey delete":
+		if (o.plural["key"] || o.plural["apikey"]) && slices.ContainsFunc(o.words, isNumber) {
+			return false
+		}
 	case "rotator rule-delete":
 		if o.plural["rule"] {
 			return false

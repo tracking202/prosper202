@@ -386,6 +386,29 @@ func multipleRecordIDs(query, path string) bool {
 	return false
 }
 
+// An address identifies a filter to look up. Removing it needs the entry
+// ID. Match the whole subject so a request to delete clicks stays distinct.
+func clickFilterByAddress(query, verb string) bool {
+	fields := withoutPoliteSuffix(strings.Fields(strings.TrimRight(strings.ToLower(query), " .!?")))
+	if len(fields) < 3 {
+		return false
+	}
+	if _, err := netip.ParseAddr(strings.TrimRight(fields[len(fields)-1], ".!?")); err != nil {
+		return false
+	}
+	var noun []string
+	for _, word := range rawWords(strings.Join(fields[:len(fields)-1], " ")) {
+		if word != verb && !articles[word] && !intentAsking[word] {
+			noun = append(noun, word)
+		}
+	}
+	switch strings.TrimSuffix(strings.Join(noun, " "), " for") {
+	case "click filter", "click filter entry", "click filter list", "click filter list entry":
+		return true
+	}
+	return false
+}
+
 // searchRequest ranks the commands for one request, or one part of one.
 func searchRequest(tree commandTree, query string, limit int, ask searchAsk) searchAnswer {
 	words := []string{query}
@@ -502,16 +525,14 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 	if answer.named = ordered; !ordered && !containsString(asked, numberWord) {
 		answer.named = putNamedTaskFirst(tree, &ranked, terms, said) || putListFirst(tree, ranked, terms)
 	}
-	if (!ordered || ask.intent == intentRead) && invalidRecordSelection(query) && len(requestParts(query)) <= 1 {
-		// The dotted address identifies a filter to look up, not a
-		// fractional record ID. Removing a filter needs the entry ID.
-		fields := strings.Fields(query)
-		if len(fields) == 5 && strings.EqualFold(strings.Join(fields[:4], " "), "remove click filter for") {
-			if ip, err := netip.ParseAddr(fields[4]); err == nil && ip.Is4() {
-				answer.showSelection(tree, "p202 click-filter list remove", limit)
-				answer.Hint = "Use `p202 click-filter list` to find the entry ID, then check `p202 click-filter list remove --help`."
-			}
-		}
+	if ask.deletion() && !said.notToDo && clickFilterByAddress(query, ask.verb) {
+		answer.showSelection(tree, "p202 click-filter list remove", limit)
+		answer.Hint = "Use `p202 click-filter list` to find the entry ID, then check `p202 click-filter list remove --help`."
+		return answer
+	}
+	// Even a complete order can contain zero or a zero-padded ID. Check
+	// the original spelling before accepting the order parser's numbers.
+	if invalidRecordSelection(query) && (ordered || len(requestParts(query)) <= 1) {
 		return answer
 	}
 	if answer.named {
@@ -626,32 +647,40 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 			answer.GoodMatch, answer.named = true, true
 		}
 	}
-	// Discovery for groups needs the action on the requested resource,
-	// even when another command lists records in that group.
-	if (ask.verb == "change" || ask.verb == "revoke") && !literal && !said.notToDo &&
-		strings.TrimSpace(said.not) == "" && len(requestParts(query)) == 1 {
-		if ask.verb == "revoke" && ask.words["key"] && ask.words["user"] && (ask.words["for"] || ask.words["of"]) {
-			answer.showSelection(tree, "p202 user apikey delete", limit)
+	// A synonym can name the same relationship without being an
+	// executable order. "Drop a pixel on the page" is a placement.
+	if !ordered && !said.notToDo && ask.intent != intentRead && strings.TrimSpace(said.not) == "" &&
+		(ask.verb == "rid" || ask.verb == "revoke" || (said.opens == actionDelete && ask.words["drop"])) && len(requestParts(query)) == 1 {
+		action := ask
+		if ask.verb != "revoke" {
+			action.intent, action.verb = intentChange, "delete"
+		}
+		path := relatedAction(subjectWords(query), action)
+		if path != "" && !said.rulesOut(path) {
+			answer.showSelection(tree, path, limit)
 			return answer
 		}
-		if ask.verb == "change" {
-			words := subjectWords(query)
-			if len(words) > 2 && (words[1] == "all" || words[1] == "every" || selectionCount(words[1])) {
-				words[0], ask.verb = "update", "update"
-				path, _ := recordActionCandidate(tree, strings.Join(words, " "), ask, true)
-				if path == "" {
-					// This resource has no generic update. A lookup helps
-					// identify the records without proposing another write.
-					list := collectionPath(searchTokens(strings.Join(words[2:], " ")))
-					if list != "" && effectOf(list) == effectRead {
-						answer.showSelection(tree, list, limit)
-						answer.Hint = "Use `" + list + "` to inspect the records, then specify what to change."
-						return answer
-					}
+	}
+	// Discovery for groups needs the action on the requested resource,
+	// even when another command lists records in that group.
+	if ask.verb == "change" && !literal && !said.notToDo &&
+		strings.TrimSpace(said.not) == "" && len(requestParts(query)) == 1 {
+		words := subjectWords(query)
+		if len(words) > 2 && (words[1] == "all" || words[1] == "every" || selectionCount(words[1])) {
+			words[0], ask.verb = "update", "update"
+			path, _ := recordActionCandidate(tree, strings.Join(words, " "), ask, true)
+			if path == "" {
+				// This resource has no generic update. A lookup helps
+				// identify the records without proposing another write.
+				list := collectionPath(searchTokens(strings.Join(words[2:], " ")))
+				if list != "" && effectOf(list) == effectRead {
+					answer.showSelection(tree, list, limit)
+					answer.Hint = "Use `" + list + "` to inspect the records, then specify what to change."
+					return answer
 				}
-				answer.showSelection(tree, path, limit)
-				return answer
 			}
+			answer.showSelection(tree, path, limit)
+			return answer
 		}
 	}
 	// Resolve a literal target before returning alternatives. Still use
@@ -668,7 +697,14 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 		// A negative filter ("trackers with no clicks") may still identify
 		// a command. It cannot confirm the order or the selected records.
 		negated := strings.TrimSpace(said.not) != ""
-		filter := negated && !selected && path != "" && strings.Contains(strings.Join(subjectWords(query), " "), " with no ")
+		filter := false
+		if negated && !selected && path != "" {
+			words := subjectWords(query)
+			// A restriction on a child ("rules that are no longer
+			// active") must not redirect the request to its owner.
+			filter = strings.Contains(strings.Join(words, " "), " with no ") ||
+				(said.opens == actionDelete && relatedAction(words, ask) == path)
+		}
 		refused := path != "" && said.rulesOut(path)
 		if path != "" && !refused && (!negated || filter) {
 			if ordered && !filter && len(answer.Results) > 0 && !multipleRecordIDs(query, answer.Results[0].Command) && (!staged || !pluralWords(query)["change"]) {
@@ -761,6 +797,12 @@ func (a *searchAnswer) showSelection(tree commandTree, path string, limit int) {
 
 // selectionHint describes only the ID forms the command advertises.
 func selectionHint(cmd *commandInfo) string {
+	if cmd.Path == "p202 commands" {
+		return "Check the available commands with `p202 commands` and specify the records to change."
+	}
+	if effectOf(cmd.Path) == effectRead && cmd.Path != "p202 tracker bulk-urls" {
+		return "Use `" + cmd.Path + "` to inspect the records before selecting an action."
+	}
 	if cmd.Path == "p202 tracker bulk-urls" {
 		return "This command lists tracking URLs. Check `p202 tracker bulk-urls --help` for filters before choosing which links to edit."
 	}

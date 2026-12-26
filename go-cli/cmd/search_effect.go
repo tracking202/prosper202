@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"math"
+	"net/netip"
 	"regexp"
 	"slices"
 	"sort"
@@ -618,7 +619,7 @@ func requestParts(query string) []string {
 				continuation = continuation || selectionPosition(word) || word == "that" || word == stemWord("this")
 			}
 		}
-		if len(out) > 0 && (recordID.MatchString(selector) || continuation) {
+		if len(out) > 0 && (recordID.MatchString(selector) || bareMalformedID(p) || continuation) {
 			out[len(out)-1] += " and " + p
 			continue
 		}
@@ -827,23 +828,67 @@ func explicitGet(part string) bool {
 
 var recordID = regexp.MustCompile("^[1-9][0-9]*$")
 
-// Check raw ID tokens before rawWords strips punctuation. A signed
-// number or fraction must never supply a positive ID to a later step.
-var malformedID = regexp.MustCompile(`(?:^|[\s#:=])(?:[-+−][0-9]+|0[0-9]*|[0-9]+[./-][0-9]+)(?:$|[\s,;.!?])`)
+// Keep signs and punctuation until the request has established what the
+// number means. A payout of 0.25 is ordinary, a campaign ID of 0.25 is not.
+var malformedID = regexp.MustCompile(`^(?:[-+−][0-9]+|0[0-9]*|[-+−]?(?:\.[0-9]+|[0-9]+(?:[./-][0-9]+)+))$`)
+
+// Keep the bad member of "7 and 0.5 please" attached to the list. A
+// standalone step would leave the first ID eligible on its own.
+func bareMalformedID(part string) bool {
+	words := withoutPoliteSuffix(strings.Fields(strings.ToLower(part)))
+	return len(words) == 1 && malformedID.MatchString(strings.TrimPrefix(words[0], "#"))
+}
+
+// The last noun before a record number can be plural or part of a longer
+// name ("landing pages"). Include ID labels and aliases used in requests.
+var recordNouns = func() map[string]bool {
+	nouns := stemSet("id number entry rule record offer category member link key")
+	for path := range commandEffects {
+		i := strings.LastIndexByte(path, ' ')
+		switch path[i+1:] {
+		case "get", "show", "delete", "update", "erase", "remove":
+			words := rawWords(path[:i])
+			nouns[stemWord(words[len(words)-1])] = true
+		}
+	}
+	return nouns
+}()
 
 func invalidRecordSelection(part string) bool {
-	if !malformedID.MatchString(part) {
+	if !strings.ContainsAny(part, "0-+−./") {
 		return false
 	}
-	for _, word := range rawWords(part) {
-		if intentAsking[word] || intentFillers[word] {
-			continue
+	// A quoted name is not a sequence of record selections.
+	part = calledName.ReplaceAllString(part, "name")
+	tokens := strings.FieldsFunc(strings.ToLower(part), func(r rune) bool {
+		return strings.ContainsRune(" \t\n\r,#:=;&", r)
+	})
+	noun, inList := "", false
+	for _, token := range tokens {
+		word := strings.TrimRight(token, ".!?")
+		if recordNouns[noun] {
+			if (noun == "filter" || noun == "entry") && word == "for" {
+				continue
+			}
+			if malformedID.MatchString(word) {
+				if noun == "click" || noun == "filter" || noun == "entry" {
+					if _, err := netip.ParseAddr(word); err == nil {
+						continue
+					}
+				}
+				return !saysNotToDo(requestWords(part))
+			}
+			// A second ID can follow a comma, "and", or both.
+			if recordID.MatchString(word) {
+				inList = true
+				continue
+			}
+			if inList && (word == "and" || word == "or") {
+				continue
+			}
 		}
-		switch word {
-		case "get", "show", "read", "view", "see", "display", "inspect", "update", "delete", "remove", "erase", "apply", "discard":
-			return true
-		}
-		return false
+		inList = false
+		noun = stemWord(word[strings.LastIndexByte(word, '-')+1:])
 	}
 	return false
 }
@@ -871,7 +916,10 @@ func (a searchAsk) recordAction() bool {
 // A polite suffix does not change the number of records or hide a trailing ID.
 // Keep quantities and positions, even if they are filler for ranking.
 func subjectWords(clause string) []string {
-	words := rawWords(clause)
+	return withoutPoliteSuffix(rawWords(clause))
+}
+
+func withoutPoliteSuffix(words []string) []string {
 	for len(words) > 0 {
 		n := len(words)
 		if n >= 2 && words[n-2] == "for" && (words[n-1] == "me" || words[n-1] == "us") {
@@ -908,6 +956,9 @@ func recordActionCandidate(tree commandTree, clause string, ask searchAsk, stand
 	// merely because the ranker knows the resource. Leave longer task
 	// descriptions ("erase everything we hold about a customer") to ranking.
 	words := subjectWords(clause)
+	if path := relatedAction(words, ask); path != "" {
+		return path, false
+	}
 	// Keep demonstratives scoped to the prior selection. Stripping
 	// "that" as filler would change a reference into a new subject.
 	if !standalone && (slices.Contains(words, "that") || slices.Contains(words, "this")) {

@@ -5,26 +5,30 @@ import (
 	"testing"
 )
 
+var searchChildPairs = []struct{ children, parent, childAction, parentAction string }{
+	{"rules", "rotator", "rotator rule-delete", "rotator delete"},
+	{"campaigns", "goal", "goal campaign remove", "goal delete"},
+	{"conversions", "campaign", "conversion delete", "campaign delete"},
+	{"clicks", "campaign", "click delete", "campaign delete"},
+	{"trackers", "campaign", "tracker delete", "campaign delete"},
+	{"landing pages", "campaign", "landing-page delete", "campaign delete"},
+	{"text ads", "landing page", "text-ad delete", "landing-page delete"},
+	{"webhooks", "customer", "ltv webhooks delete", "ltv customer erase"},
+	{"fields", "customer", "ltv fields delete", "ltv customer erase"},
+	{"exports", "attribution model", "attribution export delete", "attribution model delete"},
+	{"aliases", "customer", "ltv customer alias remove", "ltv customer erase"},
+	{"pixels", "ppc account", "ppc-account pixel delete", "ppc-account delete"},
+	{"variables", "ppc network", "ppc-network variable delete", "ppc-network delete"},
+	{"roles", "user", "user role remove", "user delete"},
+	{"API keys", "user", "user apikey delete", "user delete"},
+	{"encodings", "app", "app encoding delete", "app delete"},
+}
+
 // A parent ID scopes a request for its children. Search can list related
 // commands, but must not make deleting the parent the suggested action.
 func TestSearchChildActionWithParentID(t *testing.T) {
 	setTestHome(t, t.TempDir())
-	for _, pair := range []struct{ children, parent, childAction, parentAction string }{
-		{"rules", "rotator", "rotator rule-delete", "rotator delete"},
-		{"campaigns", "goal", "goal campaign remove", "goal delete"},
-		{"conversions", "campaign", "conversion delete", "campaign delete"},
-		{"clicks", "campaign", "click delete", "campaign delete"},
-		{"trackers", "campaign", "tracker delete", "campaign delete"},
-		{"landing pages", "campaign", "landing-page delete", "campaign delete"},
-		{"text ads", "landing page", "text-ad delete", "landing-page delete"},
-		{"webhooks", "customer", "ltv webhooks delete", "ltv customer erase"},
-		{"fields", "customer", "ltv fields delete", "ltv customer erase"},
-		{"exports", "attribution model", "attribution export delete", "attribution model delete"},
-		{"aliases", "customer", "ltv customer alias remove", "ltv customer erase"},
-		{"pixels", "ppc account", "ppc-account pixel delete", "ppc-account delete"},
-		{"variables", "ppc network", "ppc-network variable delete", "ppc-network delete"},
-		{"roles", "user", "user role remove", "user delete"},
-	} {
+	for _, pair := range searchChildPairs {
 		child, parent := "p202 "+pair.childAction, "p202 "+pair.parentAction
 		for _, path := range []string{child, parent} {
 			if commandEffects[path] != effectDestructive {
@@ -109,5 +113,89 @@ func checkChildSearch(t *testing.T, query, want, parent string, explicit bool) {
 		}
 	} else if a.GoodMatch || err == nil || out != "" {
 		t.Errorf("%q: unresolved selection became %s, good_match=%v, quiet=%q (%v)", query, first, a.GoodMatch, out, err)
+	}
+}
+
+// Vary the relationship independently of the nouns. Modifiers between
+// the owner and what it owns do not make the owner the target.
+func TestSearchRelatedRecords(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, tc := range searchChildPairs {
+		for _, q := range []string{
+			"delete " + tc.children + " belonging to " + tc.parent + " 3",
+			"remove " + tc.children + " that belong to " + tc.parent + " 3",
+			"drop " + tc.children + " attached to " + tc.parent + " 3",
+			"get rid of " + tc.children + " linked to " + tc.parent + " 3",
+			"delete " + tc.parent + " 3’s old " + tc.children,
+			"remove all " + tc.children + " associated with the " + tc.parent + " with ID 3",
+		} {
+			t.Run(q, func(t *testing.T) {
+				a := searchJSON(t, q, "--limit", "1")
+				if len(a.Results) != 1 || a.Results[0].Command != "p202 "+tc.childAction || a.GoodMatch || a.Results[0].Try != "" {
+					t.Errorf("wanted tentative %s for %q, got %+v", tc.childAction, q, a.Results)
+				}
+				if out, _, err := executeCommand("search", "--quiet", q); err == nil || out != "" {
+					t.Errorf("unresolved relationship returned %q", out)
+				}
+			})
+		}
+	}
+}
+
+func TestSearchRelationshipScope(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, path := range map[string]string{
+		"delete notes tied to customer 3":                               "ltv customers",
+		"delete archived items belonging to campaign 3":                 "commands",
+		"remove user 3's old bookmarks":                                 "user list",
+		"delete conversion labels tied to campaign 3":                   "conversion list",
+		"delete visits from campaign 3":                                 "click delete",
+		"erase all customer 3's data":                                   "ltv customer erase",
+		"erase all of customer 3’s data":                                "ltv customer erase",
+		"erase all of customer 3’s personal data":                       "ltv customer erase",
+		"erase all of customer 3's data fields":                         "ltv fields delete",
+		"erase all of customer 3's notes":                               "ltv customers",
+		"delete rotator 3's rules that are no longer active":            "rotator rule-delete",
+		"delete rotator 3's rules without deleting the rotator":         "rotator rule-delete",
+		"delete attribution model 3's exports that have no clicks":      "attribution export delete",
+		"delete customer 3 without removing its webhooks":               "ltv customer erase",
+		"revoke user 3’s keys":                                          "user apikey delete",
+		"revoke user 4’s role on the key account":                       "user role remove",
+		"delete goal 3's campaigns":                                     "goal campaign remove",
+		"delete customer 3's custom fields":                             "ltv fields delete",
+		"remove roles assigned to user 4":                               "user role remove",
+		"revoke the user role for the key account":                      "user role remove",
+		"revoke the role for our key user":                              "user role remove",
+		"revoke keys for user 4":                                        "user apikey delete",
+		"delete links attached to campaign 4":                           "tracker list",
+		"delete ad groups belonging to campaign 4":                      "ad-campaign list",
+		"delete click filters for campaign 4":                           "click-filter list",
+		"delete goals without campaigns":                                "goal delete",
+		"delete campaigns that have no goals":                           "campaign delete",
+		"delete campaigns attached to goal 7 without deleting the goal": "goal campaign remove",
+	} {
+		t.Run(q, func(t *testing.T) {
+			a := searchJSON(t, q)
+			if a.GoodMatch || len(a.Results) == 0 || a.Results[0].Command != "p202 "+path {
+				t.Fatalf("wanted tentative %s for %q, got %+v", path, q, a.Results)
+			}
+			for i, r := range a.Results {
+				if r.Try != "" || (i > 0 && r.Effect != effectRead) {
+					t.Fatalf("unrelated write or runnable suggestion: %+v", r)
+				}
+			}
+			for _, r := range mcpCLIOnly(tree, q) {
+				if r.Effect != effectRead {
+					t.Errorf("unresolved relationship via MCP: %s", r.Command)
+				}
+			}
+		})
+	}
+	for _, q := range []string{"drop a pixel on the page", "list campaigns attached to goal 7", "don't delete webhooks belonging to customer 3", "never remove rules linked to rotator 3", "revoke access to campaign 4 for user 5"} {
+		a := searchJSON(t, q)
+		if len(a.Results) > 0 && a.Results[0].Effect == effectDestructive {
+			t.Errorf("%q suggested %s", q, a.Results[0].Command)
+		}
 	}
 }
