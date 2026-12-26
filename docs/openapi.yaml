@@ -20006,7 +20006,7 @@ paths:
                     The one the approval page was opened with. That page takes
                     http://127.0.0.1:<port>/callback,
                     http://[::1]:<port>/callback and
-                    https://app.tracking202.com/callback, and no other
+                    https://app.prosper202.com/callback, and no other
                   example: http://127.0.0.1:49152/callback
       responses:
         '200':
