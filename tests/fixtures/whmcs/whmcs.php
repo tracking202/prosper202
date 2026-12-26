@@ -125,7 +125,7 @@ namespace {
 
     function localAPI(string $command, array $values): array
     {
-        return $command === 'DecryptPassword' ? [
+        return in_array($command, ['DecryptPassword', 'EncryptPassword'], true) ? [
             'result' => 'success',
             'password' => strrev($values['password2']),
         ] : ['result' => 'error', 'message' => 'not in the stand-in'];

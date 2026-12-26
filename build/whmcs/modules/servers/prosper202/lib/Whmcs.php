@@ -60,14 +60,49 @@ final class Whmcs
             throw new Refused('WHMCS could not read the password of the Prosper202 server.');
         }
 
-        $secure = in_array((string) $server['secure'], ['on', '1'], true);
+        return self::client($server, html_entity_decode((string) $plain['password'], ENT_QUOTES));
+    }
 
+    private static function client(array $server, string $credential): Client
+    {
         return new Client(
             (string) $server['hostname'],
-            $secure,
+            in_array((string) $server['secure'], ['on', '1'], true),
             (string) ($server['port'] ?? ''),
-            html_entity_decode((string) $plain['password'], ENT_QUOTES)
+            $credential
         );
+    }
+
+    /** @return list<int> The rows of tblservers that are Prosper202's */
+    public static function servers(): array
+    {
+        return array_map('intval', array_column(
+            self::rows("SELECT id FROM tblservers WHERE type = 'prosper202' ORDER BY id", []),
+            'id'
+        ));
+    }
+
+    /**
+     * Keeps a new credential as the server's password, once it was seen to work.
+     *
+     * @param string $was The password as it was stored: one that somebody changed meanwhile is left alone
+     */
+    public static function keepCredential(int $serverId, string $was, string $credential): bool
+    {
+        $server = self::row('SELECT hostname, secure, port FROM tblservers WHERE id = ?', [$serverId]);
+        $sealed = localAPI('EncryptPassword', ['password2' => $credential]);
+        if (
+            $server === null || !is_array($sealed) || ($sealed['result'] ?? '') !== 'success'
+            || !is_string($sealed['password'] ?? null) || $sealed['password'] === ''
+        ) {
+            throw new \RuntimeException('WHMCS could not encrypt the new credential.');
+        }
+        self::client($server, $credential)->get('/v1/credential');
+
+        return self::run(
+            'UPDATE tblservers SET password = ? WHERE id = ? AND password = ?',
+            [$sealed['password'], $serverId, $was]
+        )->rowCount() === 1;
     }
 
     /**

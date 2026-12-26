@@ -18,7 +18,7 @@ use Prosper202\Whmcs\Lifecycle;
 use Prosper202\Whmcs\Refused;
 use Prosper202\Whmcs\Whmcs;
 
-foreach (['Refused', 'Unanswered', 'Client', 'Whmcs', 'Installs', 'Lifecycle'] as $prosper202_class) {
+foreach (['Refused', 'Unanswered', 'Client', 'Whmcs', 'Credentials', 'Installs', 'Lifecycle'] as $prosper202_class) {
     require_once __DIR__ . '/lib/' . $prosper202_class . '.php';
 }
 

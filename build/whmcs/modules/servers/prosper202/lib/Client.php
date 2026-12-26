@@ -39,6 +39,12 @@ final class Client
         $this->credential = $credential;
     }
 
+    /** The credential's own id, which is not a secret. */
+    public function credentialId(): string
+    {
+        return explode('_', $this->credential)[1];
+    }
+
     public function get(string $path): array
     {
         return $this->call('GET', $path, null, null);
@@ -95,8 +101,9 @@ final class Client
         $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
         $error = curl_error($curl);
         $data = json_decode($answer, true);
-        // Whoever has the owner's link owns the install, so that answer is not logged at all.
-        $logged = substr($path, -11) === '/owner-link' && $method === 'GET' ? "$status (not shown)" : "$status $answer";
+        // Whoever has the owner's link owns the install, and a new credential is in no list of secrets yet.
+        $hidden = (substr($path, -11) === '/owner-link' && $method === 'GET') || $path === '/v1/credential/rotate';
+        $logged = $hidden ? "$status (not shown)" : "$status $answer";
         Whmcs::logCall("$method $path", (string) $body, $done === false ? $error : $logged, [$this->credential]);
         if ($done === false) {
             throw new Unanswered("Prosper202 could not be reached: $error");

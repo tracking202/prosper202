@@ -7,6 +7,7 @@ namespace Tests\Install;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Whmcs\Client;
 use Prosper202\Whmcs\Refused;
+use Prosper202\Whmcs\Whmcs;
 use Tests\Support\ScratchDir;
 use WHMCS\Database\Capsule;
 use WHMCS\Service\Addon;
@@ -71,7 +72,7 @@ final class WhmcsModuleTest extends TestCase
         $pdo = Capsule::$pdo = new \PDO('sqlite::memory:', null, null, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]);
         $pdo->exec('CREATE TABLE tblconfiguration (setting TEXT, value TEXT)');
         $pdo->exec('CREATE TABLE tblservers (
-            id INTEGER PRIMARY KEY, name TEXT, hostname TEXT, secure TEXT, port TEXT, password TEXT
+            id INTEGER PRIMARY KEY, name TEXT, hostname TEXT, secure TEXT, port TEXT, password TEXT, type TEXT
         )');
         $pdo->exec('CREATE TABLE tblhosting (
             id INTEGER PRIMARY KEY, userid INTEGER, server INTEGER, domain TEXT, username TEXT, domainstatus TEXT
@@ -81,12 +82,12 @@ final class WhmcsModuleTest extends TestCase
         )');
         $pdo->exec("INSERT INTO tblconfiguration VALUES ('SystemURL', 'https://Billing.example.com/whmcs/')");
         $pdo->exec(
-            "INSERT INTO tblservers VALUES (1, 'Web 1', 'Web1.example.com', 'on', '', 'x'),
+            "INSERT INTO tblservers VALUES (1, 'Web 1', 'Web1.example.com', 'on', '', 'x', 'cpanel'),
                 (2, 'Prosper202', '127.0.0.1', '', '"
             . self::$port
             . "', '"
             . strrev('p202p_test_secret')
-            . "')"
+            . "', 'prosper202')"
         );
         $pdo->exec("INSERT INTO tblhosting VALUES (71, 55, 1, 'Track.Customer.com', '', 'Pending')");
         $pdo->exec("INSERT INTO tblhostingaddons VALUES (4821, 71, 2, 'Pending')");
@@ -112,17 +113,17 @@ final class WhmcsModuleTest extends TestCase
                 'whm' => true,
                 'status' => 'revoked',
             ],
-        ], 'deployments' => [], 'keys' => [], 'calls' => []]);
+        ], 'deployments' => [], 'keys' => [], 'calls' => [], 'looks' => [],
+            'credentials' => ['p202p_test_secret' => [time() - 86400, time() + 89 * 86400]]]);
         Addon::$welcomed = \WhmcsStandIn::$activity = \WhmcsStandIn::$calls = [];
     }
 
     protected function tearDown(): void
     {
-        self::assertStringNotContainsString(
-            'p202p_test_secret',
-            implode("\n", array_merge(\WhmcsStandIn::$calls, \WhmcsStandIn::$activity)),
-            'the credential is in a log'
-        );
+        $logged = implode("\n", array_merge(\WhmcsStandIn::$calls, \WhmcsStandIn::$activity));
+        foreach (array_keys($this->api()['credentials']) as $credential) {
+            self::assertStringNotContainsString($credential, $logged, 'the credential is in a log');
+        }
         Capsule::$pdo = null;
     }
 
@@ -512,6 +513,97 @@ final class WhmcsModuleTest extends TestCase
             $shown[0],
             'all that is printed is escaped'
         );
+    }
+
+    private function credential(int $server = 2): string
+    {
+        return strrev((string) Capsule::$pdo?->query("SELECT password FROM tblservers WHERE id = $server")
+            ->fetchColumn());
+    }
+
+    /** As if the credential had been made so many days ago, for 90. */
+    private function aged(int $days): void
+    {
+        $made = time() - $days * 86400;
+        $this->store(['credentials' => ['p202p_test_secret' => [$made, $made + 90 * 86400]]] + $this->api());
+    }
+
+    public function testTheCredentialIsReplacedInItsLastThirdAndTheInstallsGoOnWithTheNewOne(): void
+    {
+        $this->create();
+        $this->aged(59);
+        $this->cron();
+        self::assertSame(['p202p_test_secret', ['GET /v1/credential']], [$this->credential(), $this->api()['looks']]);
+
+        $this->aged(61);
+        $this->service('Active');
+        $this->cron();
+        self::assertSame('p202p_new1_fresh_secret', $this->credential());
+        self::assertSame(['POST /v1/deployments'], $this->made(), 'in the same run');
+        self::assertCount(1, \WhmcsStandIn::$activity);
+        self::assertMatchesRegularExpression(
+            '/server 2 has a new credential, good until \d{4}-\d\d-\d\d$/',
+            \WhmcsStandIn::$activity[0]
+        );
+
+        // The old one ends, and nothing needs it.
+        $state = $this->api();
+        $state['credentials']['p202p_test_secret'][1] = time() - 1;
+        $this->store($state);
+        $this->deployment(['state' => 'active']);
+        $this->cron();
+        self::assertSame(['Active', 'p202p_new1_fresh_secret'], [$this->status(), $this->credential()]);
+        self::assertCount(2, $this->api()['credentials'], 'one new one, not one each run');
+    }
+
+    public function testALostAnswerIsTheSameNewCredentialNextTimeAndSoIsAServerThatSharesIt(): void
+    {
+        $this->aged(61);
+        Capsule::$pdo?->exec("INSERT INTO tblservers SELECT 3, 'Twin', hostname, secure, port, password, type
+            FROM tblservers WHERE id = 2");
+        $this->store(['lose' => 'POST'] + $this->api());
+        $this->cron();
+        self::assertSame('p202p_test_secret', $this->credential(), 'nothing was kept of an answer that did not come');
+        self::assertSame('p202p_new1_fresh_secret', $this->credential(3));
+        $this->cron();
+        self::assertSame('p202p_new1_fresh_secret', $this->credential());
+        self::assertCount(2, $this->api()['credentials']);
+    }
+
+    public function testANewCredentialThatDoesNotWorkIsNotKept(): void
+    {
+        $this->aged(61);
+        $this->store(['broken' => true] + $this->api());
+        $this->cron();
+        self::assertSame('p202p_test_secret', $this->credential());
+        self::assertSame([], \WhmcsStandIn::$activity, 'the daily run says it');
+        (\WhmcsStandIn::$hooks['DailyCronJob'])();
+        self::assertStringContainsString(
+            'the credential of server 2 could not be looked after: '
+                . 'Prosper202 answered: this partner credential has expired',
+            implode("\n", \WhmcsStandIn::$activity)
+        );
+    }
+
+    public function testAPasswordSomebodyChangedMeanwhileIsLeftAlone(): void
+    {
+        $this->aged(61);
+        $state = $this->api();
+        $state['credentials']['p202p_new_by_hand'] = [time(), time() + 90 * 86400];
+        $this->store($state);
+        self::assertFalse(Whmcs::keepCredential(2, 'what it was', 'p202p_new_by_hand'));
+        self::assertSame('p202p_test_secret', $this->credential());
+    }
+
+    public function testACredentialThatEndedStopsNothingElseAndIsSaidOnceADay(): void
+    {
+        $this->aged(91);
+        $this->cron();
+        $this->cron();
+        self::assertSame([], \WhmcsStandIn::$activity);
+        (\WhmcsStandIn::$hooks['DailyCronJob'])();
+        self::assertCount(1, \WhmcsStandIn::$activity);
+        self::assertStringContainsString('has expired; ask Prosper202 for a new one', \WhmcsStandIn::$activity[0]);
     }
 
     public function testAProductOfItsOwnIsRefused(): void

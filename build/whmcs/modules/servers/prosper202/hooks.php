@@ -3,13 +3,14 @@
 /**
  * Follows the installs that are on their way, after each run of the WHMCS cron job: asks for one once its cPanel
  * account is there, has WHMCS mark the add-on active once Prosper202 runs, and stops one whose add-on or service is
- * stopped in WHMCS.
+ * stopped in WHMCS. Before that it replaces the partner credential when it nears its end.
  */
 
 if (!defined('WHMCS')) {
     die('This file cannot be accessed directly');
 }
 
+use Prosper202\Whmcs\Credentials;
 use Prosper202\Whmcs\Installs;
 use Prosper202\Whmcs\Lifecycle;
 use Prosper202\Whmcs\Whmcs;
@@ -59,7 +60,22 @@ function prosper202_follow(int $limit = 50, int $seconds = 60)
     }
 }
 
+/** Never throws: an install is followed whatever becomes of the credential. */
+function prosper202_credentials(bool $say)
+{
+    try {
+        Credentials::renew($say);
+    } catch (\Throwable $e) {
+        Whmcs::log('the Prosper202 servers could not be read: ' . $e->getMessage());
+    }
+}
+
+add_hook('DailyCronJob', 1, static function () {
+    prosper202_credentials(true);
+});
+
 add_hook('AfterCronJob', 1, static function () {
+    prosper202_credentials(false);
     try {
         prosper202_follow();
     } catch (\Throwable $e) {

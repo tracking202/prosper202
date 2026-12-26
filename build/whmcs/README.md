@@ -34,6 +34,10 @@ The customer's page has one button: to make the first account, later to open Pro
 has it, so it is read when the page is opened and is not stored or logged. Whoever may read this WHMCS's servers can use the
 credential: revoke it at Prosper202 if WHMCS is ever broken into.
 
+**The credential replaces itself.** It is good for 90 days unless your agreement says otherwise. In its last third the cron job asks for a
+new one, sees that it works, and stores it as the server's password; the old one works on for a day. The Activity Log says so. If the
+cron job was off until it ended, ask Prosper202 for a new one and enter it by hand; the Activity Log says that once a day.
+
 One table, `mod_prosper202_installs`, says which add-on has which deployment. Keep it when you change the module.
 
 ## What it does not do
@@ -48,6 +52,7 @@ WHMCS is closed and licensed, so this is built from its published references. `t
 entry point with stand-ins for WHMCS and for the partner API. By hand, in a WHMCS with one partner, look at:
 
 1. the add-on becoming Active from the cron job, with one welcome e-mail (`Addon::legacyProvision()` does both);
-2. the server's password being read by the cron job (`DecryptPassword`);
+2. the server's password being read and replaced by the cron job (`DecryptPassword`, `EncryptPassword`): a replaced one still passes
+   "Test Connection";
 3. the customer's page in your theme, and its "New set-up link" button;
 4. a cPanel account terminated by WHMCS taking the install with it, whichever of the two WHMCS ends first.

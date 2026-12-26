@@ -22,7 +22,8 @@ $path = (string) parse_url((string) $_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $method = (string) $_SERVER['REQUEST_METHOD'];
 $raw = (string) file_get_contents('php://input');
 $key = $_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? null;
-$state['calls'][] = "$method $path";
+// The cron job reads its credential every time, so that is counted apart.
+$state[str_starts_with($path, '/v1/credential') ? 'looks' : 'calls'][] = "$method $path";
 
 $answer = static function (int $status, array $body) use (&$state, $file, $key, $method, $path, $raw): never {
     if ($method === 'POST' && $status < 300) {
@@ -44,8 +45,10 @@ $no = static fn (int $status, string $code, string $message): never => $answer(
     ['error' => ['code' => $code, 'message' => $message, 'request_id' => 'req_1']]
 );
 
-if (($_SERVER['HTTP_AUTHORIZATION'] ?? '') !== 'Bearer p202p_test_secret') {
-    $no(401, 'unauthorized', 'the credential is not good');
+$credential = substr((string) ($_SERVER['HTTP_AUTHORIZATION'] ?? ''), 7);
+[$made, $ends] = $state['credentials'][$credential] ?? $no(401, 'unauthorized', 'the credential is not good');
+if ($ends <= time()) {
+    $no(401, 'credential_expired', 'this partner credential has expired; ask Prosper202 for a new one');
 }
 $body = [];
 if ($method === 'POST') {
@@ -66,6 +69,15 @@ if ($method === 'POST') {
     $body = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
 }
 
+if ("$method $path" === 'GET /v1/credential') {
+    $answer(200, ['created_at' => gmdate('Y-m-d\TH:i:s\Z', $made), 'expires_at' => gmdate('Y-m-d\TH:i:s\Z', $ends)]);
+}
+if ("$method $path" === 'POST /v1/credential/rotate') {
+    $new = 'p202p_new' . count($state['credentials']) . '_fresh_secret';
+    $state['credentials'][$credential][1] = min($ends, time() + 86400);
+    $state['credentials'][$new] = ($state['broken'] ?? false) ? [0, 0] : [time(), time() + 90 * 86400];
+    $answer(201, ['credential' => $new, 'expires_at' => gmdate('Y-m-d\TH:i:s\Z', time() + 90 * 86400)]);
+}
 if ("$method $path" === 'GET /v1/hosts') {
     $answer(200, ['hosts' => $state['hosts'], 'next' => null]);
 }
