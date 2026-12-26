@@ -19,8 +19,7 @@ use Tests\Support\SourceScan;
  * table that names an address column, or whose columns the scan cannot read.
  * An INSERT makes a record no rule names yet. Not seen: a statement whose
  * table is built at runtime. The v3 API's are (tableName()), so its
- * controllers are asked instead, and the other builder (TableConfig) is held
- * to having no caller. That each listed write runs inside the call is
+ * controllers are asked instead. That each listed write runs inside the call is
  * SplitWinnerServedIntegrationTest's to show, which edits a URL every way
  * there is.
  */
@@ -90,17 +89,6 @@ final class AddressWritesRestartRulesTest extends TestCase
         }
         sort($holders);
         self::assertSame(array_keys(RuleSplitTime::ADDRESS), $holders);
-    }
-
-    public function testTheGenericRepositoryWritesNoTableInTheApp(): void
-    {
-        $callers = [];
-        foreach (SourceScan::phpFiles() as $path => $source) {
-            if (preg_match('/\bnew\s+\\\\?(?:[\w\\\\]*\\\\)?(?:TableConfig|MysqlCrudRepository)\s*\(/i', self::code($source)) === 1) {
-                $callers[] = $path;
-            }
-        }
-        self::assertSame([], $callers, 'it builds its UPDATE from a table name this scan does not see');
     }
 
     public function testTheScanSeesEachShapeOfAWrite(): void

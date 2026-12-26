@@ -65,7 +65,6 @@ final class ClickValueWritersTest extends TestCase
      * Each reason is checked where it can be.
      */
     private const RUNTIME_TARGETS = [
-        '202-config/Crud/MysqlCrudRepository.php' => 'updates only the tables TableConfig lists (asserted below)',
         '202-config/Ltv/MysqlCustomerCrmRepository.php' => 'a customer merge repoints the literal customer_id column of a literal table list',
         '202-config/DataEngine/ClickRollupSql.php' => 'upserts the report rollup (202_dataengine or its _new staging copy), which is derived from 202_clicks, never 202_clicks itself',
         '202-config/class-dataengine.php' => 'upserts the report rollup tables, as above',
@@ -110,18 +109,6 @@ final class ClickValueWritersTest extends TestCase
             . ' Record or delete a '
             . "conversion through MysqlConversionRepository instead:\n" . implode("\n", $offenders)
         );
-    }
-
-    public function testTheGenericCrudRepositoryServesNoClicksTable(): void
-    {
-        $config = file_get_contents(dirname(__DIR__, 2) . '/202-config/Crud/TableConfig.php');
-        $this->assertIsString($config);
-        preg_match_all("/table:\\s*'([^']+)'/", $config, $m);
-        $this->assertNotSame([], $m[1], 'TableConfig names no tables, so this check read nothing');
-        foreach ($m[1] as $table) {
-            $this->assertStringStartsNotWith('202_clicks', $table, 'MysqlCrudRepository may update ' . $table
-                . ', and its SET columns come from the request; it must not serve a clicks table');
-        }
     }
 
     public function testTheAllowedWriterIsStillWhereTheListSays(): void

@@ -40,10 +40,9 @@ final class CustomerWritesStampUpdatedAtTest extends TestCase
     /** file => [UPDATEs whose table is built at run time, what names their tables] */
     private const TABLE_BUILT = [
         '202-config/Conversion/Ledger/MysqlConversionLedger.php' => [2, '202_clicks and 202_clicks_spy, by name'],
-        '202-config/Crud/MysqlCrudRepository.php' => [2, 'its TableConfig (testTheGenericWritersWriteNoCustomerRow)'],
         '202-config/Ltv/MysqlCustomerCrmRepository.php' => [1, 'merge() repoints customer_id in the tables it'
             . ' lists by name, which 202_customers is not one of'],
-        'api/v3/Controller.php' => [3, 'each CRUD controller\'s tableName() (testTheGenericWritersWriteNoCustomerRow)'],
+        'api/v3/Controller.php' => [3, 'each CRUD controller\'s tableName() (testTheGenericWriterWritesNoCustomerRow)'],
     ];
 
     /** The other tables GET /ltv/customers/{id} reads (MysqlCustomerCrmRepository::get()). */
@@ -140,14 +139,11 @@ final class CustomerWritesStampUpdatedAtTest extends TestCase
         }
     }
 
-    public function testTheGenericWritersWriteNoCustomerRow(): void
+    public function testTheGenericWriterWritesNoCustomerRow(): void
     {
         $controllers = RuntimeWriteTables::controllers();
-        $configs = RuntimeWriteTables::tableConfigs();
         self::assertGreaterThanOrEqual(8, count($controllers), 'every CRUD controller is read');
-        self::assertGreaterThanOrEqual(5, count($configs));
         self::assertNotContains(self::TABLE, $controllers, 'api/v3/Controller.php');
-        self::assertNotContains(self::TABLE, $configs, '202-config/Crud/MysqlCrudRepository.php');
     }
 
     /** @return array<string, array{string, list<string>}> */

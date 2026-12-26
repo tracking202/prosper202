@@ -42,7 +42,7 @@ use Tests\Support\SqlJoinScan;
  * a class's in GUARDED, with the method of the class that ties the row
  * first, which testEveryGuardedWriteRunsAfterItsGuard() holds (CallsBefore,
  * CLAUDE.md #22); the generic writers' in GENERIC, whose every table
- * testTheGenericWritersTieEveryTableTheyWrite() reads; and the rest in
+ * testTheGenericWriterTiesEveryTableItWrites() reads; and the rest in
  * REVIEWED, each with a reviewer's reason and nothing to hold it but the
  * ceiling.
  *
@@ -196,21 +196,16 @@ final class AccountScopedWriteTest extends TestCase
 
     /**
      * The generic writers' statements, whose table and tie column are named
-     * at runtime: testTheGenericWritersTieEveryTableTheyWrite() reads every
+     * at runtime: testTheGenericWriterTiesEveryTableItWrites() reads every
      * table and column they can be given.
      *
      * @var array<string, array<string, string>>
      */
     private const GENERIC = [
-        '202-config/Crud/MysqlCrudRepository.php' => [
-            'table built at runtime | {{$c->table}} | UPDATE {{$c->table}} SET {implode(\', \', $sets)} WHERE {{$c->primaryKey}} = ? AND {{$c->userIdColumn}} = ?' => 'testTheGenericWritersTieEveryTableTheyWrite',
-            'table built at runtime | {{$c->table}} | DELETE FROM {{$c->table}} WHERE {{$c->primaryKey}} = ? AND {{$c->userIdColumn}} = ?' => 'testTheGenericWritersTieEveryTableTheyWrite',
-            'table built at runtime | {{$c->table}} | UPDATE {{$c->table}} SET {{$c->deletedColumn}} = 1 WHERE {{$c->primaryKey}} = ? AND {{$c->userIdColumn}}' => 'testTheGenericWritersTieEveryTableTheyWrite',
-        ],
         'api/v3/Controller.php' => [
-            'table built at runtime | {$this->tableName()} | UPDATE {$this->tableName()} SET {implode(\', \', $sets)} WHERE {implode(\' AND \', $where)}' => 'testTheGenericWritersTieEveryTableTheyWrite',
-            'table built at runtime | {$this->tableName()} | UPDATE {$this->tableName()} SET {$this->deletedColumn()} = 1 WHERE {implode(\' AND \', $where)}' => 'testTheGenericWritersTieEveryTableTheyWrite',
-            'table built at runtime | {$this->tableName()} | DELETE FROM {$this->tableName()} WHERE {implode(\' AND \', $where)}' => 'testTheGenericWritersTieEveryTableTheyWrite',
+            'table built at runtime | {$this->tableName()} | UPDATE {$this->tableName()} SET {implode(\', \', $sets)} WHERE {implode(\' AND \', $where)}' => 'testTheGenericWriterTiesEveryTableItWrites',
+            'table built at runtime | {$this->tableName()} | UPDATE {$this->tableName()} SET {$this->deletedColumn()} = 1 WHERE {implode(\' AND \', $where)}' => 'testTheGenericWriterTiesEveryTableItWrites',
+            'table built at runtime | {$this->tableName()} | DELETE FROM {$this->tableName()} WHERE {implode(\' AND \', $where)}' => 'testTheGenericWriterTiesEveryTableItWrites',
         ],
     ];
 
@@ -368,6 +363,10 @@ final class AccountScopedWriteTest extends TestCase
         '202-config/Identity/VisitorWithdrawal.php' => [
             'no user_id tie | 202_identity_signals | withdrawn_at < ? AND visitor_key = 0' => self::R_RETENTION,
         ],
+        '202-config/License/MysqlLicenceAnswerStore.php' => [
+            // The answers kept by a licence key's hash, which no account owns.
+            'owned through its parent | 202_licence_answers | GREATEST ( COALESCE ( valid_at , 0 ) , COALESCE ( paid_at , 0 ) ) < ?' => self::R_RETENTION,
+        ],
         '202-config/Ltv/MysqlCompanyRepository.php' => [
             'OR in the WHERE | 202_customers | c.company IS NULL OR c.company <> co.name' => 'LtvMaintenance (cron): every account\'s customers, each from its own company (`co.user_id = c.user_id` in the join)',
         ],
@@ -481,7 +480,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 137;
+    private const REVIEWED_CEILING = 138;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 
@@ -1614,13 +1613,12 @@ final class AccountScopedWriteTest extends TestCase
     }
 
     /**
-     * The two generic writers name their table at runtime and tie it by a
-     * column they also name at runtime: every table they can write has the
-     * column, and the column is user_id. api/v3/Controller.php's tables
-     * are the concrete controllers' (RuntimeWriteTables::controllers());
-     * MysqlCrudRepository's are TableConfig's.
+     * The generic writer names its table at runtime and ties it by a column
+     * it also names at runtime: every table it can write has the column, and
+     * the column is user_id. api/v3/Controller.php's tables are the concrete
+     * controllers' (RuntimeWriteTables::controllers()).
      */
-    public function testTheGenericWritersTieEveryTableTheyWrite(): void
+    public function testTheGenericWriterTiesEveryTableItWrites(): void
     {
         $owned = AccountScopedJoinTest::accountTables();
         $problems = [];
@@ -1642,23 +1640,7 @@ final class AccountScopedWriteTest extends TestCase
                 $problems[] = "$class writes $table tied by " . var_export($column, true);
             }
         }
-        $configs = 0;
-        $tc = new \ReflectionClass(\Prosper202\Crud\TableConfig::class);
-        foreach ($tc->getMethods(\ReflectionMethod::IS_STATIC) as $method) {
-            if (!$method->isPublic() || $method->getNumberOfRequiredParameters() !== 0) {
-                continue;
-            }
-            $config = $method->invoke(null);
-            if (!$config instanceof \Prosper202\Crud\TableConfig) {
-                continue;
-            }
-            $configs++;
-            if ($config->userIdColumn !== 'user_id' || !isset($owned[strtolower($config->table)])) {
-                $problems[] = "TableConfig::{$method->getName()}() writes {$config->table} tied by {$config->userIdColumn}";
-            }
-        }
         self::assertGreaterThanOrEqual(10, $controllers, 'the controllers were not found');
-        self::assertGreaterThan(3, $configs, 'the table configs were not found');
         self::assertSame([], $problems, implode("\n", $problems));
     }
 
