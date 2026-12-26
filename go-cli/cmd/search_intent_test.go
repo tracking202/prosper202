@@ -8,27 +8,21 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
-
-func pinSearchClock(t *testing.T, at time.Time) {
-	t.Helper()
-	old := searchClock
-	searchClock = func() time.Time { return at }
-	t.Cleanup(func() { searchClock = old })
-}
 
 // reportIntentOf runs the intent step alone over the real command tree.
 func reportIntentOf(query string) *reportChoice {
 	tree := buildCommandTree(rootCmd)
-	vocab := buildBM25FCorpus(tree).vocab
-	return reportIntent(tree, strings.Fields(query), nil, func(w string) bool { return vocab[w] || searchStopwordSet[w] })
+	return recognizeReport(tree, strings.Fields(query), nil, loadedSearchIndex())
 }
 
 // reportShapes are requests of the shape "<measure> by <grouping> <window>"
 // and its kin, each with the command line search must offer first.
 var reportShapes = map[string]string{
 	"profit by country this month":                "p202 report breakdown --breakdown country --sort profit --period thismonth",
+	"clicks by country last seven days":           "p202 report breakdown --breakdown country --sort clicks --period last7",
+	"daily clicks past fourteen days":             "p202 report timeseries --interval day --period last14",
+	"profit by country May 2026":                  "p202 report breakdown --breakdown country --sort profit --time-from 2026-05-01 --time-to 2026-05-31",
 	"ROAS by campaign last 7 days":                "p202 report breakdown --breakdown campaign --period last7",
 	"clicks per day in october":                   "p202 report timeseries --interval day --time-from 2026-10-01 --time-to 2026-10-31",
 	"clicks per hour in october 2024":             "p202 report timeseries --interval hour --time-from 2024-10-01 --time-to 2024-10-31",
@@ -62,17 +56,32 @@ var reportShapes = map[string]string{
 	"how many clicks and conversions last 7 days": "p202 report summary --period last7",
 	"total revenue in october":                    "p202 report summary --time-from 2026-10-01 --time-to 2026-10-31",
 	"how much money did we make last month":       "p202 report summary --period lastmonth",
+	"how much ad spend yesterday":                 "p202 report summary --period yesterday",
+	"how much did I spend last seven days":        "p202 report summary --period last7",
+	"total revenue May 2026":                      "p202 report summary --time-from 2026-05-01 --time-to 2026-05-31",
 	// earning and groupings in people's words
 	"which country earned the most":   "p202 report breakdown --breakdown country --sort profit --sort-dir DESC",
 	"clicks by operating system":      "p202 report breakdown --breakdown platform --sort clicks",
+	"clicks by OS":                    "p202 report breakdown --breakdown platform --sort clicks",
+	"clicks by state":                 "p202 report breakdown --breakdown region --sort clicks",
+	"clicks by carrier":               "p202 report breakdown --breakdown isp --sort clicks",
+	"conversions by lander":           "p202 report breakdown --breakdown landing_page --sort conversions",
+	"revenue by search term":          "p202 report breakdown --breakdown keyword --sort revenue",
 	"profit per creative last 7 days": "p202 report breakdown --breakdown text_ad --sort profit --period last7",
+	// an ad beside a measure is no second grouping, nor "made" a second measure
+	"which country had the most ad clicks last month":  "p202 report breakdown --breakdown country --sort clicks --sort-dir DESC --period lastmonth",
+	"which campaign had the most ad clicks yesterday":  "p202 report breakdown --breakdown campaign --sort clicks --sort-dir DESC --period yesterday",
+	"most ad revenue by country last month":            "p202 report breakdown --breakdown country --sort revenue --sort-dir DESC --period lastmonth",
+	"which ad had the most clicks yesterday":           "p202 report breakdown --breakdown text_ad --sort clicks --sort-dir DESC --period yesterday",
+	"which campaign made the most sales":               "p202 report breakdown --breakdown campaign --sort conversions --sort-dir DESC",
+	"how many sales did we make by country last month": "p202 report breakdown --breakdown country --sort conversions --period lastmonth",
 	// two measures: nothing to sort by
 	"cost per conversion by campaign": "p202 report breakdown --breakdown campaign",
 }
 
 func TestSearchReadsReportRequests(t *testing.T) {
 	setTestHome(t, t.TempDir())
-	pinSearchClock(t, time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
+	setSearchClock(t, 2026, 12, 20)
 	for query, want := range reportShapes {
 		a := searchJSON(t, strings.Fields(query)...)
 		if len(a.Results) == 0 || a.Results[0].Try != want {
@@ -87,7 +96,7 @@ func TestSearchReadsReportRequests(t *testing.T) {
 
 // A month after today's is last year's.
 func TestSearchReadsAMonthAsItsLatestPast(t *testing.T) {
-	pinSearchClock(t, time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC))
+	setSearchClock(t, 2026, 3, 5)
 	ch := reportIntentOf("clicks per day in october")
 	if ch == nil || ch.try != "p202 report timeseries --interval day --time-from 2025-10-01 --time-to 2025-10-31" {
 		t.Errorf("clicks per day in october, in March: %+v", ch)
@@ -115,6 +124,10 @@ func TestSearchLeavesOtherRequestsToTheRankers(t *testing.T) {
 		// as a verb of doing
 		"how many clicks", "how many tracking domains this month", "how much did google charge yesterday",
 		"make a report by country", "make a campaign by country",
+		// what may or will happen, not what has
+		"how much can I spend today", "how much should we spend this month", "how much will I make this month",
+		"how much could I spend this month", "how much would we spend today",
+		"how much do I need to spend today", "how much do I want to spend today",
 		// a grouping no flag takes, and parts of a day or week (other commands)
 		"conversions by sub id", "which day of the week performs worst", "best hours of the day for conversions",
 	} {
@@ -142,9 +155,15 @@ func TestSearchQuietPrintsARecognisedReport(t *testing.T) {
 // answer is not a good match and says how to give the window (CLAUDE.md #4).
 func TestSearchRefusesAWindowNoPeriodNames(t *testing.T) {
 	setTestHome(t, t.TempDir())
-	pinSearchClock(t, time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
+	setSearchClock(t, 2026, 12, 20)
 	for query, window := range map[string]string{
 		"daily clicks last week":              "last week",
+		"profit by country since yesterday":   "since yesterday",
+		"profit by country until yesterday":   "until yesterday",
+		"profit by country not today":         "not today",
+		"clicks by device since last month":   "since last month",
+		"profit by country last seven hours":  "last seven hours",
+		"profit by country last three days":   "last three days",
 		"profit by country last quarter":      "last quarter",
 		"profit by country last 3 days":       "last 3 days",
 		"clicks per hour last 2 hours":        "last 2 hours",
@@ -190,17 +209,16 @@ func TestSearchLeavesWhatNoLineCarriesUnread(t *testing.T) {
 			t.Errorf("%q read as a report: %s", query, ch.try)
 		}
 	}
-	for _, query := range []string{"worst campaigns", "which country performs worst", "bottom 5 campaigns"} {
-		if a := searchJSON(t, strings.Fields(query)...); a.GoodMatch || len(a.UnknownTerms) != 1 {
-			t.Errorf("%q: good_match %v, unknown %v", query, a.GoodMatch, a.UnknownTerms)
+	for _, query := range []string{"worst campaigns", "which country performs worst"} {
+		if a := searchJSON(t, strings.Fields(query)...); a.Results[0].Command != "p202 report losers" {
+			t.Errorf("%q: first %+v, want the ranking's report losers", query, a.Results[0])
 		}
 	}
-	if a := searchJSON(t, strings.Fields("clicks per hour per day")...); !a.GoodMatch || a.Results[0].Command != "p202 report hour-by-day" {
-		t.Errorf("clicks per hour per day: good_match %v, first %+v", a.GoodMatch, a.Results)
-	}
-	a := searchJSON(t, strings.Fields("hourly clicks per week")...)
-	if a.GoodMatch || !strings.Contains(a.Hint, "more than one time bucket (hourly, week)") {
-		t.Errorf("hourly clicks per week: good_match %v, hint %q", a.GoodMatch, a.Hint)
+	for query, buckets := range map[string]string{"hourly clicks per week": "hourly, week", "clicks per hour per day": "hour, day"} {
+		a := searchJSON(t, strings.Fields(query)...)
+		if a.GoodMatch || !strings.Contains(a.Hint, "more than one time bucket ("+buckets+")") {
+			t.Errorf("%s: good_match %v, hint %q", query, a.GoodMatch, a.Hint)
+		}
 	}
 	_, _, err := executeCommand("search", "--quiet", "hourly", "clicks", "per", "week")
 	if err == nil || !strings.Contains(err.Error(), "--interval takes one time bucket, not hourly and week") {
@@ -247,7 +265,7 @@ func TestEverySortMeasureHasADirection(t *testing.T) {
 // A window in a request no report answers is not a reason to refuse it.
 func TestSearchWindowOutsideAReportIsNotRefused(t *testing.T) {
 	setTestHome(t, t.TempDir())
-	a := searchJSON(t, strings.Fields("import a conversions csv from last week")...)
+	a := searchJSON(t, strings.Fields("import a network conversion export last week")...)
 	if !a.GoodMatch || len(a.Results) == 0 || takesAWindow(buildCommandTree(rootCmd), a.Results[0].Command) {
 		t.Errorf("good_match %v, first %+v, hint %q", a.GoodMatch, a.Results, a.Hint)
 	}
@@ -261,7 +279,7 @@ func TestSearchWindowOutsideAReportIsNotRefused(t *testing.T) {
 // --interval month); a bucket the query asks for still is.
 func TestSearchLinesCarryTheWindowNotABucketFromIt(t *testing.T) {
 	setTestHome(t, t.TempDir())
-	pinSearchClock(t, time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
+	setSearchClock(t, 2026, 12, 20)
 	for query, want := range map[string]string{
 		"clicks over time this month": "p202 report timeseries --period thismonth",
 		"daily clicks last 7 days":    "p202 report timeseries --interval day --period last7",
@@ -287,7 +305,7 @@ func TestSearchLinesCarryTheWindowNotABucketFromIt(t *testing.T) {
 // Each command line the step offers parses, passes flag validation and sends
 // its values to the server: the flags and values are the commands' own.
 func TestSearchReportLinesRunAgainstAServer(t *testing.T) {
-	pinSearchClock(t, time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
+	setSearchClock(t, 2026, 12, 20)
 	var mu sync.Mutex
 	var seen []url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

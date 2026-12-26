@@ -6,16 +6,13 @@ import (
 
 // searchTask is one thing a person or an agent sets out to do: the command
 // line that does it, the web UI pages that do the same, and the words people
-// use when they ask for it. `p202 search` ranks a task's pages and phrases
-// with a command's own name, and offers the task's command line as the one
-// to try; `p202 commands --json` lists each command's tasks.
+// use when they ask for it. `p202 search` names a task by them and offers
+// its command line as the one to try; `p202 commands --json` lists each
+// command's tasks.
 //
-// Search matches words, so it finds a command only when the asker uses the
-// words its text uses. Measured before this table: 20 of 39 UI menu labels
-// put the right command first as a good match; "spy" did not ("Spy" was a
-// word in one flag's help), "realtime traffic", "live clicks" and "tail
-// clicks" found no click command at all, and "real-time traffic" found
-// `click list` through `--show real`, the filter for human clicks.
+// A query that is a page or phrase word for word finds its command, whatever
+// the learned table (search_index.go) says; every other wording is taught by
+// the example requests in searchdata/.
 //
 // Pages are the UI's own menu labels: a top-level label as it reads ("Spy",
 // "Settings"), a section strip's label under its section ("Analyze › Text
@@ -39,7 +36,7 @@ type searchTask struct {
 	Hint    string
 }
 
-var searchTaskTable = []searchTask{
+var searchTasks = []searchTask{
 	// Visitors and Spy
 	{Run: "p202 click list --follow", Pages: []string{"Spy"},
 		Phrases: []string{"realtime traffic", "realtime clicks", "live traffic", "live clicks", "watch clicks", "watch traffic",
@@ -198,11 +195,21 @@ var searchTaskTable = []searchTask{
 	{Run: "p202 conversion postback-auth get",
 		Phrases: []string{"postback token", "secure postbacks", "fake conversions", "forged postbacks",
 			"sign postbacks", "rotate postback token", "require token"}},
+	{Run: "p202 conversion saved-postback create",
+		Phrases: []string{"separate postback for each network", "a postback of its own for one network", "save a postback",
+			"per network postback token", "named postback"}},
+	{Run: "p202 conversion saved-postback list",
+		Phrases: []string{"which postbacks are saved", "list my postbacks"}},
+	{Run: "p202 conversion saved-postback rotate",
+		Phrases: []string{"one network's postback token leaked", "new token for one network"}},
+	{Run: "p202 conversion saved-postback apply-mode",
+		Phrases: []string{"require the token on every saved postback", "apply the postback setting to all postbacks"}},
 	{Run: "p202 conversion offline-export --format google", Pages: []string{"Setup › Offline Conversions"},
 		Phrases: []string{"offline conversions csv", "google ads offline conversions",
 			"upload conversions to google ads", "gclid upload", "microsoft ads offline conversions", "msclkid upload",
 			"bing offline conversions", "scheduled conversion upload"}},
-	{Run: "p202 destination create", Pages: []string{"Setup › Destinations"},
+	{Run: "p202 destination list", Pages: []string{"Setup › Destinations"}},
+	{Run: "p202 destination create",
 		Phrases: []string{"send conversions to google analytics", "ga4 measurement protocol", "server side conversions",
 			"conversions api", "send conversions to ad platforms", "send conversions to chatgpt ads", "openai conversions api",
 			"add a destination", "new conversion destination"}},
@@ -568,7 +575,7 @@ var searchTaskTable = []searchTask{
 	{Phrases: []string{"refresh the geoip database", "maxmind license key"},
 		Instead: "the GeoIP refresh is set up and run in the web UI, under Account › Settings › GeoIP database",
 		Hint:    "`p202 system info` shows the database's build date and age (geoip_database) and how its last refresh ended (geoip_refresh)."},
-	{Phrases: []string{"upgrade", "1-click upgrade", "upgrade prosper202", "install upgrade"},
+	{Phrases: []string{"upgrade", "1-click upgrade", "upgrade prosper202", "install upgrade", "upgrade version"},
 		Instead: "upgrades run from the web UI's upgrade page",
 		Hint:    "`p202 system info` says which version is installed and whether an upgrade is needed."},
 }

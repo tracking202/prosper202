@@ -94,64 +94,91 @@ it does with each page's command line), then the pages no command does and where
 they are done instead. It is about 6,000 tokens (`commands --json` is about
 120,000), prints as text even for an agent that gets JSON by default, and gives
 `{commands[{command, summary, ui[{page, run}]}], not_in_cli[{page, instead,
-hint}]}` with `--json`. On 30 task phrasings written before search was tuned, a
-model given only this catalog chose the right command first for all 30; search put
-it first for 16. On 36 tasks another agent phrased: 34 against 27.
+hint}]}` with `--json`. On two sets of
+task phrasings, a model given only this catalog chose the right command first for
+all 30 and for 34 of 36.
 
-`p202 search <what you want to do>` ranks commands offline by your words, matched
-against each command's name, aliases, description, examples, flags, the values its
-flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
-"Update CPC", "Analyze › IPs") and the words people use for it ("realtime traffic",
-"live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
-`real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
-dead/broken, undo/revert, link/url and create/add/new/set up match, and "per"/"by"
-ask for a breakdown. A request for a report is read for its structure first: a
-grouping after "by", "per", "for each", "which ... best" or "top", or a time bucket
-("per day", "daily"), with a measure and a window. Its words are read from the
-report commands' flags and values, and when every word of the request is one of
-these the report command that groups that way comes first with them set
-(`p202 search profit by country this month` offers
-`p202 report breakdown --breakdown country --sort profit --period thismonth`). A
-window a `--period` value names is set on every line whose command takes it, and
-its words are never another flag's value ("this month" is not `--interval month`).
-A window no value names ("last week", "last 7 hours") is never offered as another
-span: `good_match` is false, the hint lists the values and `--time-from`/`--time-to`,
-and `--quiet` refuses. A ranked request sets the order in its line: "highest" and
-"lowest" as they say, "best" and "worst" by the measure (`worst 5 campaigns by profit`
-is `--sort profit --sort-dir ASC --limit 5`, `best campaigns by cpa` is
-`--sort cpa --sort-dir ASC`). An order, row count or second time bucket that no
-report line can carry ("worst campaigns", "top 5 campaigns per day", "hourly clicks
-per week") is not read as a report. "How much", "how many" or "total" with a measure and
-a window and nothing to group by is one figure (`p202 search how much did I spend
-yesterday` offers `p202 report summary --period yesterday`), and "operating system",
-"lander", "state", "carrier", "search term", "ad" and "creative" name the grouping they
-mean. Every command has phrases people ask for it in, listed by `p202 commands --json`
-under `tasks`; a command gains the nearer one of its phrases is to the whole query, and
-gains when the query opens with the action in its name (`delete`, `create`, `import`). A
-page or phrase counts in full only when the query names all of it. Each result says
-why it matched and, when a flag value or a task matched, gives the command line to
-try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
-`{query, terms, unknown_terms, good_match, hint, results[]}` (`hint`, naming the
-catalog, only when `good_match` is false), each result with `coverage`, the share of
-the query's words it matched. An inflected word matches its
-base when the commands use the base (`imported` = `import`). There is no typo
-correction: the askers are mostly agents, and on their asks edit-distance matching
-only turned correct words into wrong ones (`came` into `name`, `tmp` into `tcp`). A
-word no command's text has is listed in `unknown_terms` (and above a table as "No
-command mentions"): the commands lack it or call it something else (`approve` where
-they say `apply`), so rephrase or check the catalog before concluding. Two rankings
-are fused (reciprocal rank fusion):
-one scored the way Cloudflare's `cf cli search` scores (MiniSearch's BM25+, each
-field on its own, summed), and one that combines a word's evidence across a
-command's fields before saturating it (BM25F). Search lists candidates, best
-first (`--limit`, default 5); `good_match` is true when the first matched more than
-three quarters of the query's words, and a table says "No confident match" above
-the list when it did not. `--quiet` prints the first path alone, for a script to
-run, and asks more than `good_match` before it does: no word in `unknown_terms`,
-and a first result scoring at least 1.25 times the next command in one of the two
-rankings, unless the words are a page's or a task's own name. Otherwise it exits 1
-with the reason and, in its hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
-on stdout) only when nothing matches, or when the query names, in full, a UI page
+`p202 search <what you want to do>` ranks commands offline by your words, with a
+small table built into the program: for each word people use, how strongly it
+speaks for or against each command. The table was learned from about 26,000 lines, most of
+them ways of asking and the rest from the commands' own help, so "who are my best customers" finds `p202 ltv customers`. The name of a web
+UI page ("Spy", "Update CPC") or one of a task's listed phrases ("realtime traffic")
+finds the command that does it. Search calls no AI model and no server, and keeps
+nothing you type.
+
+Each result says why it matched and, when a flag value or a task matched, gives the
+command line to try (`p202 search spy` offers `p202 click list --follow`); `--json`
+returns `{query, terms, unknown_terms, good_match, hint, results[]}` (`hint`, naming
+the catalog, only when `good_match` is false), each result with `coverage`, the
+share of the query's words it matched. An inflected word the table does not have
+matches its base (`confirming` = `confirm`), and every number is one word
+(`campaign 7` is `p202 campaign get`). There is no typo correction. A word neither
+the table nor any command has is listed in `unknown_terms` (and above a table as "No command
+mentions") and makes the match weaker.
+
+A request for a report is also read for its structure: a grouping after "by", "per",
+"for each", "which ... best" or "top", or a time bucket ("per day", "daily"), with a
+measure and a window. Its words are read from the report commands' flags and values.
+When every word of the request is one of these, the report command that groups that way
+comes first with them set (`p202 search profit by country this month` offers
+`p202 report breakdown --breakdown country --sort profit --period thismonth`), and it is
+a confident answer. A window a `--period` value names is set on every line whose command
+takes it, and its words are never another flag's value ("this month" is not `--interval
+month`). "Last seven days" and "last 7 days" both set `--period last7`. When a window
+has no matching period ("last week", "last 7 hours", "since yesterday" or "not today"),
+`good_match` is false. The hint lists the values and
+`--time-from`/`--time-to`, and `--quiet` refuses. A ranked request sets the order in its
+line: "highest" and "lowest" as they say, "best" and "worst" by the measure (`worst 5
+campaigns by profit` is `--sort profit --sort-dir ASC --limit 5`, `best campaigns by cpa`
+is `--sort cpa --sort-dir ASC`). An order, row count or second time bucket that no report
+line can carry ("worst campaigns", "top 5 campaigns per day", "hourly clicks per week")
+is not read as a report. "How much", "how many" or "total" with a measure and a window
+and nothing to group by is one figure (`p202 search how much did I spend yesterday` offers
+`p202 report summary --period yesterday`), unless it asks what can, should or will be.
+"Operating system", "lander", "state", "carrier", "search term", "ad" and "creative" name
+the grouping they mean.
+
+The action asked for is checked after the ranking. For a request that adds or turns
+on a thing ("add", "connect", "turn on"), whatever it is for ("to remove bots"), the
+commands that take something away move down; so does a command the request says not to
+use ("don't", "shouldn't", "nobody can", "before I apply it"). A request that adds one
+thing and takes another away may still list the taking away first.
+
+A command that takes something away, or replaces something for good (a token rotation,
+a customer merge, `change apply`), or lets the AI agent work again, is a confident
+answer only for one order that search understands to the last word: an opening
+("please", "how do I"), a verb for it, the thing's own name, which one (ids, "the
+old", `called X`) and a closing ("now", "thanks"). Any other word, and the answer is
+candidates with `good_match` false: "delete all but tracker 9", "can I delete tracker
+9", "remove tracker cost", "delete tracker 9 on Monday", "stop disabling the ISP
+lookup". That holds back some plain orders too, mostly those with a name before the
+thing ("delete the summer campaign"): give the id, or say "delete the campaign called
+summer". A name of more than one word goes in quotes, inside those of the request
+(`p202 search 'delete the campaign called "summer sale"'`), because without them
+"called summer sale" reads no differently from "called summer tonight". Old click data
+goes by "before" or "older than" a day; "delete the click data from today" is another
+request. A command that acts on everything (the kill switch, the delete of old click
+data) is no confident answer to a request for part of it ("stop this agent", "delete
+my clicks older than 90 days"). A command that changes something in another way is no
+confident answer to a request to stop something, nor to a question about it ("who
+rotated the key").
+
+A command's own name finds that command, and the name of a thing alone ("campaign")
+finds its list; a name several things share ("postback") is ranked as any other
+request is. All this reads words, not meaning, and can misread a request, so check a
+command with `--help` before a script runs it.
+
+Search lists candidates, best first (`--limit`, default 5). `good_match` is true
+when the first scores high enough to be a confident answer, and a table says "No
+confident match" above the list when it does not. On 143 tasks two writers phrased
+without seeing how search works, the first result was right for 104 and the first
+three held the right command for 123; 76 first results were confident, 68 of them
+right. Of 77 tasks no command does, 3 got a confident answer. `--quiet` prints the
+first path alone, for a script to run, and asks more than `good_match` before it
+does: no word in `unknown_terms`, and no other command as likely, unless the words
+are a page's or a task's own name. Otherwise it exits 1 with the reason and, in its
+hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
+on stdout) only when nothing matches, or when the query is the name of a UI page
 no command does (Watch TV202, Hot Deals & Discounts, VIP Perks Profile, Help,
 Home, the 1-click upgrade); it then says where that is done instead.
 
@@ -163,6 +190,31 @@ use, aliases, short and long description, examples, whether it runs, and its fla
 phrases}`: the command line for each web UI page it does). The pages no command does
 are listed once under `not_in_cli` with `instead` and `hint`. Global flags are
 listed once and hidden flags are left out. `p202 --help` points at all three.
+
+### Teaching search a new command
+
+The table is `go-cli/cmd/search.idx`, built from the readable requests in
+`go-cli/cmd/searchdata/`, one file per command group. A command without at least 12
+requests there fails `TestEveryCommandHasSearchExamples`.
+
+1. In `searchdata/<group>.txt`, add `[<command path>]` and under it one request a
+   line: 20 or more ways a person or an agent would ask, short and long, with and
+   without the command's own words. A command that takes something away or replaces it
+   also needs its verb known to `search_action.go`
+   (`TestEveryCommandThatTakesAwayIsKnownAsOne` says when it is not) and the orders it
+   answers in `search_order.go` (`TestEveryCommandThatNeedsAnOrderHasItsForms`): its
+   verbs and the names of its thing, none of which may order another command.
+   `[a | b]` is for requests two commands answer equally well. Requests no command does go under `[NONE]` in `_none.txt`; when a
+   new command does one of them, move it.
+2. Never copy a request from a test or from `tests/fixtures/agent-eval/cases/`. An IP
+   address in one is from `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` or
+   `2001:db8::/32`, which belong to nobody.
+3. Rebuild from `go-cli/` (a few seconds) and commit both:
+   `go test ./cmd -run TestSearchIndexIsCurrent -update-search-index`.
+
+The build gives the same file on every machine, and the same test without the flag
+fails when `search.idx` is not what `searchdata/` builds. When a merge conflicts in
+`search.idx`, resolve the text files and rebuild it.
 
 ## Commands
 
@@ -221,6 +273,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 conversion list` | List conversions, with their provenance (`--click-id`, `--source`, `--match-method`, `--goal` filter by click, by what produced them, by how their click was found and by goal) |
 | `p202 conversion match-methods` | Each campaign's conversions by how their click was found: `click_id` (the request named it), `ad_click_id` (a postback or pixel sent back an ad click id a click carries), `cookie`, `visitor_id`, `same_ip` (a guess from the visitor's address) or `unknown` (before 1.9.79), with how many count and their income, then every method's totals (`--aff-campaign-id`, `--period`, `--time-from`/`--time-to` over conversion times); `--json` is `GET /conversions/match-methods` |
 | `p202 conversion postback-auth` | Postback authentication (Account › API Integrations › Postback authentication): `get` prints the mode, the date an account left at off is due to require the token, or when that took effect (`token_required_from`), the token the postback and pixel URLs carry as `p202_token`, the signing secret a signed postback is keyed with (never in a URL) and how to sign; `set --mode off\|token\|signed` (token: the token or a signature; signed: a signature only, so the token alone and every unsigned pixel are refused; under token and signed a wrong token or signature is refused, and off checks nothing); `readiness` reads the last 7 days of the inbound log and says how many postbacks and pixels carried no valid token or signature and which senders they were, so `set --mode token` refuses nobody by surprise (`safe_to_require_token` is true only when every request seen carried one); `rotate --credential token\|signing_secret --grace-hours N` (0–720, 168) replaces one, the old one working that long. See the [Setup API](../api/27-setup.md#postback-authentication) |
+| `p202 conversion saved-postback` | Saved postbacks (Setup › Postback / Pixel): one per network, each with its own URL id (`p202_postback`), mode, token and signing secret. `list` (no credentials); `get <id>` with them; `create --name N [--mode off\|token\|signed\|account]`; `update <id> --name --mode`; `rotate <id> --credential token\|signing_secret --grace-hours N`; `readiness <id>`; `delete <id>` (its requests are refused from then on; `--dry-run`, `--force`); `apply-mode [--override-ids 3,5] [--dry-run]` puts the account's mode on the ones not set individually and lists the ones it left alone. Print one's URL with `p202 conversion postback-url --postback-id <id>`, and its requests with `p202 conversion inbound-log --postback-id <id>`. See the [Setup API](../api/27-setup.md#saved-postbacks) |
 | `p202 conversion inbound-log` | The postbacks, pixels and payment notifications received, newest first, with the status the sender got, the outcome and why (Setup › Inbound Log): `--outcome refused` for the ones that recorded nothing, `--endpoint`, `--limit` 1 to 500 (50), `--before` the previous page's `next_before`, `--search` a subid (click id), conversion id or transaction id given whole, `--click-id` the requests for one click. Secrets and visitor details are redacted. Each refused row says what to do (`what_to_do`) and whether its conversion can be recorded now (`can_record`): `p202 conversion inbound-log record <inbound_id>` records a refused postback or pixel (`pb`, `gpb`, `px`, `gpx`, `upx`), its event included, as it would have been, once however often it is run |
 | `p202 conversion shopify-refunds` | The Shopify refunds not recorded while their order's sale is (the panel above Setup › Inbound Log): `list` shows the ones waiting to settle or refused, with the amount each returns and the clicks of the order's sale; `record <refund-id> --amount` reverses the sale by the refund, at most what is left of it (`--click-id` when the order is on more than one click; `--currency` with the refund's `amount_currency`, its sale's, for a refund Shopify states in another, whose amount you convert yourself); `close <refund-id>` closes one with nothing recorded and asks first (`--force`). |
 | `p202 conversion offline-export` | The account's conversions as an ad platform's offline conversion import CSV (Setup › Offline Conversions' download): `--format google` (Google Ads Data Manager: gclid, gbraid and wbraid), `google_uploads` (Google's Uploads template: gclid) or `microsoft` (Microsoft Advertising: msclkid); only conversions whose click was named, at the value they count for, under each campaign's conversion name (`--conversion-name` for every line), `--days` 1 to 90 (90), `--aff-campaign-id`, Google's consent columns with `--ad-user-data`/`--ad-personalization granted\|denied`. The file goes to `--output` or stdout; `--summary` instead prints how many conversions it holds and why each other one is left out. See the [offline conversions guide](../features/offline-conversions.md) |

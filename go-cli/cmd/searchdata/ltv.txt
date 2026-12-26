@@ -1,0 +1,2866 @@
+[ltv abm]
+which companies are most engaged
+hottest b2b accounts
+rank target accounts by activity
+revenue per company
+account based marketing scores
+ABM account view — companies ranked by engagement with scores, depth metrics, revenue and MRR
+ltv abm
+hottest accounts now
+abm account ranking
+most engaged businesses
+which companies are actually engaging with us
+rank the b2b accounts by how active they are
+show me engagement scores for Northwind Traders
+who should sales call first based on activity
+what businesses browsed us the last 30 days
+is Bluepeak Logistics warming up or going cold
+my sales guy wants a list of target accounts sorted by how much they've been poking around lately
+we sell to teams not individuals, so which firms are showing the most interest over the past 180 days
+need account scores with visit depth and mrr side by side so we know where to spend outreach time
+hottest accounts first
+rank companies by engagement
+most interested businesses
+which businesses are paying us the most attention lately
+score each account on how active its people are
+show me how warm the team at Northwind is
+top B2B accounts over the past 180 days
+rank our target accounts by interest, 30 day window
+which firms keep coming back but haven't paid yet
+sales wants a call list, so i need the organizations with the busiest visitors this quarter, best first
+pull the account-based marketing view for the last 60 days with revenue and recurring revenue beside each score
+the user is asking whether Globex is a serious prospect; open that single business and see its activity and score
+which businesses seem keen
+firms poking around lately
+warmest businesses to phone
+which offices keep coming back to our site
+who should my salesperson ring first among the businesses
+is anyone at Halden Freight actually interested in us
+rank the workplaces by how interested they look
+we sell to businesses and i want to know which ones are getting excited so i can call them
+several people from the same firm looked at us this month, how hot is that firm compared to the others
+my boss wants the organisations put in order from most to least curious, with what each one pays us
+hot accounts first
+b2b intent leaderboard
+logos warming up
+rank target companies by site activity and MRR
+who in Northwind Freight is actually reading our stuff
+named accounts sorted by engagement, last 30 days
+which companies went deep on pricing pages
+sales wants a call list monday, give me the companies with the highest engagement scores this quarter
+running LinkedIn to a 200 company whitelist, need to see which of them are engaging and what they're worth
+drill into Hartwell Logistics, how deep has that account gone over the past 180 days and what have they paid
+
+[ltv breakdown]
+which campaign brings the best customers
+customer value by traffic source
+long term value per lander
+LTV by acquisition source (campaign, ppc_account, landing_page) or by product
+ltv breakdown
+ltv by campaign
+lifetime value per product
+best customers' source
+which campaign brings in customers worth the most
+customer value split by landing page
+do my TikTok buyers spend more over time
+which product do our highest value buyers purchase
+which ad account's buyers keep spending, last 90 days
+lifetime revenue per customer by ppc account this year
+cheap leads are useless if they never buy again, so which campaigns get people who spend more long term
+compare lifetime worth of people from each landing page but only the ones on plan=pro
+I signed up customers between 2026-06-01 and 2026-08-31, which traffic account produced the more valuable ones
+lifetime value by campaign
+which product earns most
+customer worth per lander
+which campaigns bring in the customers who spend most
+compare average customer revenue between our ad accounts
+do quiz lander people end up spending more
+split realized customer value by what they bought
+where did our best buyers come from, by campaign
+lifetime revenue per ad account, customers acquired last quarter
+need to tell my user which landing page attracted customers that kept buying, for people acquired since 2026-06-01
+rank items sold by how much money their buyers have brought in overall, only for customers with plan=pro
+the client thinks the Spring Detox offer attracts one-time buyers, so compare long-run customer revenue campaign by campaign
+source of big spenders
+best buyers, which ad
+item bringing loyal buyers
+do facebook people end up spending more over time
+which ad finds folks who keep on buying
+are candle kit buyers worth more later on
+which web page brought in the most valuable shoppers
+i run four ads and want to know which one brings people who spend the most in the long run
+is there a difference in how much someone ends up spending depending on what they bought from us
+the google crowd buys once and vanishes i think, compare what each crowd has spent in total since january
+LTV by lander
+buyer value per campaign
+which SKU brings whales
+front end ROAS lies, show customer value by campaign
+lifetime revenue split by ad account, last 90 days
+which LP attracts buyers who keep spending
+customer worth per product, pro plan buyers only
+native looks bad on day 0 CPA but I think those buyers spend more later, compare value by ppc account
+keto offer vs the greens offer, which campaign's customers ended up worth more since january 1st
+killing one of three landing pages tomorrow, tell me which one pulls in customers with the lowest lifetime spend
+which campaign brings the most valuable customers
+ltv per ad account
+average customer value by landing page
+which product brings in the most lifetime revenue
+customers from which source are worth the most long term
+ltv by product this year
+do customers from the quiz page spend more over time than those from the long form page
+customer worth by offer, acquired in the last 90 days
+lifetime revenue per campaign for customers on the enterprise plan
+which ad account brings repeat buyers
+long term value of people acquired in January, by campaign
+best selling products by customer value
+ltv by lander where the customer's age field is at least 40
+which campaigns bring cheap customers who never buy again
+campaign 27 looks bad on first sales, what do its customers end up spending compared with the others
+
+[ltv cohorts]
+how customer value grows by month
+revenue by signup month
+do older customers keep buying
+monthly customer groups over time
+LTV maturation by acquisition month — each cohort's revenue by months since first seen (m0..m4, m5_plus)
+ltv cohorts
+monthly acquisition cohorts
+cohort revenue table
+how much have customers from July spent since joining
+do newer customers spend like older ones did
+month 0, month 1, month 2 revenue per group
+last 12 acquisition months and what each earned
+does each month's batch of buyers keep adding revenue
+show how value builds after people first arrive
+I want a grid with the month people came in down the side and money by months later across
+our August promo pulled in a ton of people, did that batch ever spend again in later months
+actual money only no projections, grouped by when we first saw the customer, go back two full years
+last 12 acquisition months
+month zero versus three
+how much did august's new customers spend later
+are newer customer batches worth less than older ones
+table of acquisition months with m0 through m4 revenue
+when do our spring buyers bring in money
+earnings as customers age, by first seen month
+does money keep arriving after a customer's first month
+i want a simple grid: month we acquired them down the side, revenue in each following month across the top
+get the actual revenue each monthly intake produced as it aged, going back 18 months, no fitted projections needed
+before writing the report i need to see if january's new customers matured faster than february's in dollars collected
+are june's newcomers spending?
+spending by joining month
+money after month one
+do the people who joined in spring keep paying
+how fast does each month's new crowd earn money
+january newcomers against august newcomers, money brought in
+last six months of newcomers, their spending since
+i want a grid showing people who first showed up each month and what they spent in the months after
+did the people who found us in march spend more in their second and third month than the april ones
+someone told me to look at how each month's new people grow in value, going back a whole year
+m0 to m4 revenue
+backend maturation table
+cohort maturation speed
+july buyers, what did they add month over month
+revenue by months since first seen, past year
+are newer signups monetizing slower than spring's
+D30 D60 D90 backend per acquisition month
+need the triangle, acquisition month down the side and revenue at month 0, 1, 2, 3 across the top
+client keeps asking when a month's customers stop adding revenue, pull 12 acquisition months with money by age
+scaled hard in october, want to see if that batch is monetizing at month 1 and 2 like august did
+
+[ltv companies]
+company accounts with contact counts
+revenue by business account
+which businesses are our customers
+Company (ABM account) entities with live contact/revenue rollups (writes: `p202 ltv company`)
+ltv companies
+list all companies
+company records
+business accounts list
+show every company we have on file
+which businesses do we have, with contact counts
+how much revenue has each client business brought in
+what's Harbor Dental's id in our company list
+page 2 of the organizations, 100 at a time
+do we have duplicate businesses in here
+I think Acme got entered twice, pull up the whole roster of businesses so I can look at the ids
+give me all the organizations our customers belong to with contact counts and total money, no engagement scoring
+before I clean things up I want to see which company entries have zero people attached to them
+our client organizations
+business accounts and ids
+which companies do we have on file right now
+how many contacts does each business have attached
+show every organization with its total revenue
+i need the ids of all our companies
+page through the business records, 100 at a time
+what firms are saved, and with which email domains
+the user wants to tidy duplicates, so first fetch all organizations with contact counts and money earned from each
+is there already an entry for Contoso, or must i make one? pull the full set of company records
+export needs organizations 501 to 1000, including how many people belong to each and their revenue total
+businesses buying from us
+every firm we have
+which workplaces are saved
+all the businesses, and how many people at each
+how much has each business we deal with paid
+did we already save Brightwater Dental as a business
+i need the id number of each saved business
+just give me the full roll of organisations we sell to with the headcount and the money for each one
+before i add a new firm i want to look through the existing ones so i don't double up
+page through all the businesses in the system, there must be more than two hundred of them by now
+all b2b accounts
+company roster with revenue
+dump the account table
+every org on file with contact counts
+how many contacts sit under each company
+page 2 of the company records, 100 per page
+which businesses do we have and what's each paid
+need company ids and their domains before I clean up the dupes, just the plain table with contacts and revenue
+crm handoff on friday, they want every company entity we hold with its rolled up revenue, no engagement scoring
+did the import create the agency accounts, show me the company records that exist right now with their customer counts
+
+[ltv company create]
+add a company
+new company for b2b customers
+Create a company; --domain makes customers with that email domain join it automatically
+ltv company create
+new business account
+create company Foxglove Media
+set up Redwood Clinics as an account
+put everyone with a @example.com email under one business
+new org that matches people by email domain
+start a record for our new client Tidewater Roofing
+add business Pine & Co with domain example.com
+Can I register an organization before any contacts exist?
+we just signed Granite Freight, make an entry for them so their staff get grouped automatically by example.com
+the b2b view is missing Solstice Labs completely, I need to put them in by hand
+three buyers all use example.com addresses, I want one new account that picks them and future ones up
+new business record Hooli
+register organization example.com
+set up an account for Stark Industries
+make a new firm so its staff group together
+new organization that automatically groups everyone @example.com
+we signed Wayne Enterprises, put them in the system
+there's no entry for Pied Piper, make one
+start a B2B account record with domain example.com
+sales closed Vandelay yesterday; i should set up the organization now so contacts with example.com addresses get attached by themselves
+my user has five people from one new business and wants them under an organization that doesn't exist here yet
+need a fresh organization called Soylent with no email domain, because its staff all use personal gmail addresses
+add a new business
+put Kestrel Plumbing in
+new firm signed on
+set up the bakery chain we just won
+anyone from @example.com should land under a new business
+start an entry for Lumen Schools, none exists yet
+we landed a business client, where's it entered
+i want everybody who writes from example.com to be grouped together automatically, but that business isn't in the system yet
+our first ever office client came on board today and i have to put the organisation in before anything else
+make a home for the staff of a hotel group called Marisol so their purchases count as one organisation
+add Vantage Dental
+new b2b account record
+open org for example.com
+set up a company, auto attach anyone @example.com
+signed a new logo, put them in as company
+need org record for Pinecrest Media, no domain yet
+start an account that catches every example.org lead
+new ABM target closed, stand up Orbit Payroll as a company and have example.com emails fall into it automatically
+sdr team is about to import 40 contacts from Selby Foods, so add the company first with its email domain
+whitelist only has names, start a company entry called Marlowe Hospitality and I'll patch in the domain later
+new company
+create a company
+set up a company
+make a new company
+i need another company
+
+[ltv company delete]
+remove an empty company record
+get rid of a business account
+drop a company without contacts
+Delete a company with no customers attached (one with customers is merged instead)
+ltv company delete
+Refused while customers are attached:
+--dry-run shows the company and, under refused, why the delete would be turned down.
+delete a company
+remove empty business record
+drop company 14
+get rid of a business with no contacts
+I made a test company, how to remove
+can I delete company 22 or will it refuse
+wipe out organizations 31, 32 and 33, they're empty
+trash the account entry I typed wrong
+check what happens before removing the Zephyr Corp record
+nobody is attached to this organization anymore so just take it off the list for good
+someone added a fake business called asdf while testing, it has zero customers, please kill it
+clean out these empty accounts 5,9,17 in one go and don't ask me to confirm each time
+delete an empty company
+remove organization 14
+drop unused business records
+that test firm is contactless, get rid of it
+bulk remove organizations 21, 22 and 25
+would removing company 8 be refused, just check first
+clear out the business entry i made by mistake
+erase a blank organization without asking me to confirm
+why can't this firm be removed, are people attached
+a typo made an extra organization with nobody in it, so i want it gone, but preview the effect first
+cleanup step: business 31 and 32 have zero contacts and no revenue, take them off the list without prompting
+the script created placeholder firms during testing and none has a customer; they should all be removed by their ids
+remove an empty business
+bin the test firm
+bin business number 31
+i entered a firm by mistake, nobody's in it
+throw out three organisations that have no people
+that business went bust, never bought anything, remove it
+would removing firm 18 be allowed, just check
+there's a made up organisation from when i was practising, no one is linked to it, get it gone
+clean out the businesses with nobody in them, i have their numbers here: 4, 11 and 26
+somebody created Acme Testing Ltd while playing around and it's empty, please take it off the list for good
+remove empty company 14
+drop unused org record
+bin the test company
+company 88 has zero contacts, get rid of it
+would deleting company 31 be refused, check first
+clear company ids 5, 6 and 9, zero customers
+typo'd account nobody belongs to, delete it
+qa made three fake companies last week with nobody attached, wipe them in bulk without asking me each time
+the Acmee record is a misspelling and it never got a single customer, take it out of the account table
+show what goes if I remove company 52, then I'll decide, it should be an orphan with nobody under it
+remove a company
+get rid of a company
+delete company 5
+erase a company
+
+[ltv company merge]
+combine duplicate companies
+fold two business accounts together
+same company entered twice
+dedupe b2b accounts
+Merge one company into another: its customers move to the target and it is deleted (irreversible)
+ltv company merge
+Moves every customer of --from onto the target, gives the target --from's domain when it has none, and deletes --from.
+It cannot be undone, so it asks first;
+--force skips the question.
+merge two companies
+combine duplicate businesses
+fold 9 into 3
+Acme Inc and Acme LLC are the same business
+same client got added twice, put them together
+move all contacts from one org into another
+join Kestrel and Kestrel Group accounts, keep the second
+can't delete this business because it has people attached
+one client is split across two entries, fix that
+we have Birchwood and Birchwood Ltd as separate accounts and the revenue is divided, make them one
+company 41 was bought by company 12 so everything under 41 should now live under 12 and 41 can disappear
+half their staff ended up under a misspelled version of the business name, roll that one into the right one
+combine two companies
+company 9 into 3
+duplicate organization, join them
+Acme Inc and Acme LLC are one business, combine
+move everyone from firm 12 over to firm 4
+we have the same organization entered twice, unify them
+collapse a duplicate account and keep everyone's history together
+delete fails because people remain, absorb this firm elsewhere
+Initech bought Initrode, put both under one organization
+the import made a second Globex record with 6 contacts, so shift those onto the original and retire the extra
+i understand it can't be undone; put everything from business 57 under business 18 without asking for confirmation
+revenue for one client is split across two organization entries, and my user wants a single combined total instead
+same business listed twice
+combine two firms
+make both Fenwicks one
+one employer got entered twice under slightly different spellings
+fold business 22 into business 8 and keep everyone
+two firms joined in real life, copy that here
+move the duplicate firm's staff to the real one
+Orchard Foods and Orchard Foods Inc show as separate businesses and their money is split between them, make it one
+the small firm got bought by the big one so move its people there and drop the small one
+it won't let me remove a business because people are still in it, carry them over to the other firm
+fold two companies together
+dupe accounts, combine them
+Acme equals Acme Inc
+roll Lindqvist AB's contacts into Lindqvist Group
+company 21 is a dupe of 17, keep 17
+two org records split our revenue, make it one
+acquisition closed, move their whole account under the parent
+Bexley got bought by Harrow, push all Bexley customers over to Harrow's company record and kill the old one
+salesforce sync made a second entry for the same logo, collapse it into the original so account revenue adds up
+can't delete company 40 because it has customers, so move them onto company 12 and let 40 go
+
+[ltv company update]
+rename a business account
+change a company email domain
+fix a misspelled company name
+stop matching contacts by domain
+Rename a company or change its auto-attach domain (--domain "" clears it)
+ltv company update
+rename a company
+change company domain
+fix business name typo
+Hartwell Foods rebranded to Hartwell Kitchen, update the account
+stop auto attaching people with that email domain
+company 8 needs a different email domain
+the client's name is spelled wrong on their account
+clear the domain on Juniper Bank's record
+edit the business name for organization 19
+they moved from example.com to example.net so new signups should match the new address from now on
+customers with gmail addresses keep getting lumped into one business because I set its domain to example.com, remove that
+same client, just a new legal name after the merger, so change what we call them and keep everything else
+fix a misspelled organization
+change company 6's domain
+Stark rebranded, so give the business its new name
+stop auto-attaching people with that email domain
+clear the domain on organization 11
+business 5 should now pick up everyone from example.com
+firm is listed as "Gloabl Corp", correct the spelling
+swap the email domain a business account matches on
+new signups from hooli.example.org aren't landing under Hooli because its record still has the old example.com address ending, change it
+contractors keep getting grouped into the client's organization by their address ending, so blank out that setting on business 9
+after the acquisition, organization 23 should be called Tyrell Group everywhere; keep its people and revenue exactly where they are
+business changed its name
+fix a firm's spelling
+stop joining by email
+Tanner & Co are called Tanner Group now
+wrong email ending saved for one of our businesses
+gmail people keep getting put under one firm
+correct the name on business number 14
+one of our business clients rebranded last week and the old name still shows up everywhere, change it
+i saved the wrong web address for the clinic so its staff aren't being grouped, swap in the right one
+a freelancer's email ending is attached to a big firm and strangers get lumped in, take off just that ending
+rename company 7
+fix the account's domain
+rebranded, new company name
+stop auto attaching example.com people to company 11
+company 23 moved from .co to .com, change it
+clear the domain on Redwood Partners
+spelled Northwind wrong on the company record, correct it
+agency put example.com as the auto join domain on one account and now everyone lands there, blank it out
+client went from Tiller Labs to Tiller Health last month, update the name on their existing org record, same id
+new hires use the parent's email domain now, so switch what the company matches on to parent-group.eu, keep everything else
+edit a company
+update a company
+change a company
+modify a company
+edit company settings
+
+[ltv curves]
+cohort retention
+retention curve
+retention by cohort
+lifetime value by cohort
+are newer customers sticking around
+ltv curve by traffic source
+customer survival curve
+Analyze Cohort curves
+Cohort retention and LTV curves with fitted ranges, by cohort or traffic source
+ltv curves
+Customers grouped by the month they first paid:
+A customer is active until the later of their last payment and the end of what their subscription covers;
+the month in progress is left out, and so are customers refunded in full.
+Where customers pay every few months, the last months may still bring payments:
+retention is counted through window.settled_through and each cohort's months_maturing says how many of its months are not counted yet.
+A cohort of fewer than 30 customers is marked few_customers and not projected, and is left out of the trend.
+--by ppc_network, ppc_account or campaign gives one row per traffic source of the customer's first click, each with its own curve;
+a source with fewer than 30 customers is marked few_customers.
+Without --gross-margin-pct the values are revenue (columns revenue_12 to revenue_36);
+with it they are gross profit (gross_profit_12 to gross_profit_36).
+Prosper202 does not know your margin.
+Each range is meant to hold the true value 9 times in 10 (total.range_level);
+in simulations it did 89 to 97% of the time.
+The value assumes newer cohorts go on as older ones did:
+after a change for newer customers it lags behind, and the range can miss.
+The table shows expected values;
+Counts and money only:
+no customer is named.
+Analyze › Cohort curves in the app shows this.
+churn over time chart
+36 month customer value
+how long do customers stick around after first paying
+what percent are still active after six months
+which traffic source keeps paying customers the longest
+project a new customer's worth over 24 months
+do Meta customers drop off faster than Google ones
+are recent signups sticking better than last year's
+show survival of paying customers month by month with a likely range, and extend it out past what we've seen
+at a 70% gross margin, what profit does a starting customer bring over one, two and three years per cohort
+I run a subscription box and want to see where people drop off, split by the campaign they came from
+retention curves by cohort
+36 month revenue projection
+how fast customers leave
+share of paying customers still around after six months
+which traffic source brings customers who stick around longest
+fit and extend a decay line for monthly drop-off
+three year value of a starting customer, discounted 10%
+is stickiness improving with each newer batch of buyers
+staying power of google versus tiktok buyers over time
+the investor deck needs a chart of how many first-time payers stayed active each month afterwards, with the fitted range
+at 70 percent margin, how much profit does a new payer bring over 12, 24 and 36 months per campaign
+our user suspects facebook buyers churn sooner than bing's, so plot survival month by month for each network with ranges
+how long buyers stay
+when people drift away
+who stays past summer
+of 100 people who start paying, how many remain
+how quickly do people leave after their first payment
+are newer joiners leaving us faster than older ones
+what will one new buyer bring over three years
+draw how many people are still with us each month after they first paid, stretched out into the future
+do the ones who came from tiktok hang around as long as the ones who came from google
+it feels like everyone is gone by month four, show me if that's true and if it is getting better
+retention curve by source
+36 month LTV projection
+where churn flattens out
+who sticks longer, meta or taboola buyers
+fitted retention by campaign with 70 percent margin
+percent of payers still active month by month
+12, 24 and 36 month value per starting customer
+continuity offer, need the survival curve on rebills per traffic source so I know which drops off after month 3
+investor deck needs cohort decay with the likely range, going back 48 months and discounted at 10 percent a year
+are recent paying cohorts holding better than last year's or is retention trending down, small months can be ignored
+
+[ltv customer alias add]
+link another id to a customer
+attach a hashed email to someone
+match mailing list id to buyer
+connect a subid to a person
+Add an identifier that resolves to this customer from then on
+ltv customer alias add
+Later events carrying this identifier resolve to the customer.
+An identifier that already belongs to another customer is refused (the two records are one person:
+add customer alias
+link another id
+attach merchant id
+customer 42 also goes by esp id 48213
+tie this subid to an existing buyer
+same person has another identifier in our email tool
+add an md5 of their email to customer 310
+future events under this ref belong to buyer 77
+map our Mailchimp subscriber number to person 5
+their new account number isn't matching up, so attach it to buyer 208 and later purchases get credited right
+we switched email platforms and each buyer got a new id, how do I add one to an existing person
+events for ref 99-XK keep making a new person when it's really customer 64, make that ref point to them
+add a customer alias
+attach merchant id 88120
+link customer's esp id
+make mailchimp id 48213 point at customer 42
+this buyer uses a second email hash, connect it
+future events with subid 90417 belong to customer 311
+teach the system another identifier for the same person
+save buyer 77's extra shop account number as well
+hook an email md5 up to an existing buyer
+our email tool sends its own subscriber number, and that number should resolve to buyer 205 from now on
+events come in with a sha256 address we've never seen, but i know it's buyer 19, so tie them together
+the shop moved platforms and everyone got new ids; for buyer 640 keep the old and recognise the new too
+she's got another code
+link a second id
+his shop number's 5521
+same person, different number in our mailing tool
+teach the system that member 9080 is person 42
+purchases under his other id should go to him
+our till knows her by another code, connect it
+maria's orders from the new shop arrive under some other number so tie that number to her existing record
+we changed mailing tools and everyone got a fresh id, so attach the fresh one to person 310
+whenever something shows up marked BX-7741 from now on it should count as belonging to this same guy
+map klaviyo id, buyer
+tie subid to buyer
+add second email hash
+link esp id 48213 to customer 42
+network sends its own merchant_id, attach it to 310
+make this sha256 resolve to customer 77 going forward
+add another identifier on buyer 19, type custom
+rebills come in under the processor's merchant id, stick that id on customer 205 so they hit the right buyer
+one buyer uses two emails, put the md5 of the second one on record 64 so later events match
+switching ESPs next week, customer 912 needs the new list's subscriber id hung on them without touching the old one
+new customer alias
+create a customer alias
+
+[ltv customer alias remove]
+unlink an id from a customer
+detach a wrong email hash
+id mapped to the wrong person
+Remove one identifier from a customer (the customer and its revenue stay)
+ltv customer alias remove
+Only the mapping goes:
+a later event carrying the identifier no longer resolves to this customer.
+remove an alias
+unlink customer id
+detach wrong identifier
+that esp id doesn't belong to buyer 42
+take the old merchant id off buyer 118
+I linked the wrong subid to someone, undo it
+stop matching this email hash to person 90
+drop alias 7 but keep customer 42 as is
+delete several extra identifiers on one buyer
+two people share an identifier by mistake, so pull it off customer 233 without touching their purchases
+I pasted the wrong hash onto a buyer yesterday and now other people's events land on them, take it away
+show me first what goes if I unhook identifier 15 from customer 61, I don't want to lose revenue
+remove a customer alias
+unlink wrong esp id
+detach identifier 7
+merchant id is on the wrong buyer, undo it
+customer 42 should no longer match this email hash
+drop identifiers 12 and 13 from customer 88
+stop events with that subid going to this person
+take an old shop number off buyer 51
+preview what unlinking identifier 5 from customer 60 does
+someone pasted a colleague's subscriber number onto customer 119, so purchases land on the wrong person; take that number off
+the identifier was a typo, so i want only that mapping gone while the buyer's record and purchases stay put
+two people share a hash that should belong to one; break the link on customer 230 without touching anything else
+wrong id on someone
+unlink that extra number
+drop his old id
+someone else's code got attached to jane by accident
+that number is her brother's, take it off her
+person 42 has someone else's id, detach it
+stop matching orders to him through that old code
+i tied the wrong shop number to a buyer yesterday and her orders look odd, undo just that one link
+keep the person and all their purchases but stop recognising them by the email fingerprint we saved
+two flatmates share one id in our records, take it away from the one who doesn't own it
+unlink wrong subid
+detach bad esp id
+drop buyer's old alias
+that merchant id is somebody else's, take it off
+stop md5 hash resolving to customer 130
+pull aliases 3, 4 and 8 from buyer 56
+preview removing the old mailchimp identifier from 71
+someone keyed the wrong subid on a buyer and now sales credit the wrong person, cut that one identifier loose
+shared inbox hash got stuck on customer 318, I want that mapping gone but his orders have to stay
+retired the old ESP, strip its subscriber id off customer 27 and leave the email hash alone
+delete a customer alias
+take a customer alias off
+
+[ltv customer erase]
+right to be forgotten request
+anonymize a person for privacy
+wipe personal details keep sales history
+scrub someones email and phone
+Erase a customer's personal data (GDPR-style): CRM fields, aliases and field values go, revenue history stays
+ltv customer erase
+name, email, phone, company, address, aliases (and their identity-graph signals), custom field values and personalization tokens are removed, the reference becomes erased:<id> and the status anonymized.
+The customer row and its revenue events and subscriptions are kept, so LTV totals do not change.
+it asks first (--force skips the question), and --dry-run shows what would be removed and what kept.
+gdpr erase request
+delete personal data
+forget this customer
+someone emailed asking us to remove all their info
+wipe name, email and phone for buyer 512
+right to be forgotten request from Germany
+anonymize a buyer but keep their sales numbers
+privacy request, what would be scrubbed for customer 88
+scrub personal details for people 12, 40 and 41
+a customer threatened to complain to the regulator unless we remove everything identifying them, their id is 1907
+CCPA request, I need their contact details gone but my revenue totals can't change
+lawyer says we must strip the identity from customer 660 permanently, preview it for me before you do anything
+gdpr erasure request
+forget this person
+scrub customer 42's details
+a buyer asked us to wipe their personal information
+anonymize a customer but keep the revenue in totals
+right to be forgotten for customer 318
+what would honouring this privacy request remove
+strip name, email and phone from three customers
+remove personally identifiable info without changing lifetime revenue numbers
+we got a data deletion letter from a German buyer; their identity must go but accounting figures should stay in
+legal says customers 14, 15 and 90 must be unidentifiable by friday, so clear their contact data without any prompts
+before replying to a CCPA request i want a dry run of which personal fields would disappear and which remain
+buyer demands being forgotten
+wipe someone's details
+scrub person 77's info
+a man in germany demands we wipe his data
+she wants her name, phone and address removed
+legal request, forget the person, keep the sales totals
+what personal stuff goes if i forget buyer 58
+i got a privacy letter from someone who bought once and i have to blank out everything that identifies them
+an old client says we can't hold her email any more, clear it all but don't mess up my earnings
+how do i make a buyer anonymous for good so nobody can tell who it was, the money can stay
+gdpr delete for buyer
+wipe PII, keep revenue
+ccpa removal request
+right to be forgotten, customer 5521
+legal says anonymize this german buyer today
+scrub name, email and phone, leave the sales
+data deletion requests for customers 12, 48 and 90
+buyer in France invoked article 17, blank out everything personal on record 733 but my LTV numbers can't move
+show me exactly what personal data would go and what stays if I anonymize customer 209, legal wants it first
+compliance ticket came in from the EU team, purge this customer's identity for good, order history has to survive
+
+[ltv customer merge]
+combine duplicate customers
+same person has two records
+dedupe a buyer profile
+join two contact records
+Merge one customer into another: the source's aliases, revenue, subscriptions and fields move to the target (irreversible)
+ltv customer merge
+The target's own custom field values win a conflict.
+It cannot be undone, so it asks first;
+--force skips the question.
+merge duplicate customers
+combine two buyers
+fold 57 into 42
+same person bought twice with different emails, combine them
+customers 230 and 231 are the same guy
+move everything from one buyer record onto another
+she has two profiles, keep the older one
+one person's order history is split across two records
+identifier already belongs to someone else because they're duplicates
+Dana checked out as a guest then made an account, so join the guest record into her real one
+repeat rate looks low because the same people show up twice, how do I put customer 88 and 412 together
+orders and subscription are sitting on the wrong duplicate, shift it all to customer 15 and retire the other one
+same person, two records
+one woman, two emails, make her one customer
+move all purchases from profile 803 onto profile 611
+the same buyer is showing up twice, unify them
+identifier refused since both records are one person, unify
+join guest checkout record with the logged in account
+retire the duplicate person and keep their orders
+42 and 57 turned out to be the same guy, so his subscriptions and orders should all sit under 42
+lifetime value looks too low because this buyer's history is split over two profiles; put everything on the older one
+we deduped the crm and need the tracker to match: fold person 1290 into person 77, permanently, no confirmation question
+one person, two records
+bob shows up twice
+one lady bought with both work and home emails
+person 57 is really person 42, join them
+same guy counted twice so my numbers look off
+put the duplicate's orders onto the original buyer's record
+she has been buying as two different people here and i want one record with all her purchases on it
+two entries for the same dad, one has the monthly payment and the other has the orders, make them one
+it refused to add his second id because it belongs to another record, and that other record is also him
+same buyer, two records
+collapse 57 into 42
+dedupe these two customers
+guest checkout made a second profile, join them
+move orders and subs from 610 to 588
+mobile and desktop purchases are one guy, combine
+customer 14 is really customer 9, keep 9
+bought once with work email, once with gmail, put both histories on the older record and retire the other
+repeat rate is understated because one whale shows up as two people, 301 and 877, make them one buyer
+alias got refused because another customer already has it, they're the same human so fuse the records
+
+[ltv customer update]
+edit a contact email or phone
+fix a buyer address
+set a custom value on someone
+move a contact to another company
+Change a customer's CRM fields, custom fields or aliases (a flag given empty clears that field)
+ltv customer update
+Changes only what the flags name.
+A flag given empty clears that field (--phone "");
+--field key= clears a custom field;
+a flag not given is not sent.
+edit customer details
+change customer's email
+fix a phone number
+buyer 42 moved to Austin, change the address
+switch buyer 310 to plan=pro
+blank out the phone number for buyer 76
+attach customer 95 to Meridian Health
+correct the last name on existing buyer 204
+this buyer's country is wrong, should be Canada
+customer 1180 called in with a new email and shipping address, put those on their record and leave the rest
+the lead score custom field on customer 53 is stale, make it 80 and clear their region
+buyer 47 left that employer so take them off the company but keep their profile as it is
+edit customer 42
+change a buyer's phone
+fix customer's email address
+set plan=enterprise on customer 97
+she moved to Lisbon, correct her city and country
+blank out the phone number for buyer 12
+put customer 340 under the company Wonka
+buyer 61 got married, correct her last name
+clear the renewal_date custom value on one person
+support found a typo in the address of buyer 518, so correct the street and postal code, leaving the rest
+the user upgraded their account in our app; reflect that by setting the tier custom field on existing customer 73
+buyer 205 left Initech, so detach them from that organization and swap their work email for a personal one
+she moved house
+buyer's got another phone
+fix a misspelled surname
+one of our regulars changed his email address
+take the phone number off person 88, it's wrong
+mark tom as being on the gold plan
+person 203 works at a different firm now
+she got married and has a new last name, change it on her record and leave everything else alone
+the postcode we hold for buyer 416 is wrong and parcels go missing, put the right one in
+his birthday was typed in the wrong box on his record so blank that and fill in the right one
+fix buyer's email
+set plan=pro on 42
+wrong phone, customer 118
+blank out the address on customer 63
+move customer 81 to company Fennimore
+tag buyer 240 as vip in the tier field
+customer 37 got married, change her last name
+support says buyer 1190 relocated to Austin, change city, state and zip on the record, nothing else
+whitelisted reseller, set his discount custom field to 25 and take the old phone number off, customer id is 402
+detach customer 55 from the agency's company, he went freelance, and swap in his personal email
+
+[ltv customer upsert]
+add a customer
+new customer record
+bring a customer over from my crm
+Create or update a customer by --customer-ref (your id) or --customer-id
+ltv customer upsert
+Finds the customer by --customer-id, or by --customer-ref (+ --customer-ref-type), creating one when no customer has that reference, then applies the record flags in one transaction.
+A record flag given empty clears that field;
+a flag not given leaves it as it is.
+create or update customer
+push crm contact in
+sync a crm buyer using our own id
+make a customer if ORD-CUST-77 doesn't exist yet
+add Priya Shah as a new customer by hand
+save this contact by our reference, new or not
+send a shopper from my store into customers
+register a client with ref C-2201 and email lee@example.com
+my script runs nightly and doesn't know if the person is already there, it should just write them either way
+I only have an md5 of the email, find or make that person and set plan to basic
+new client signed on paper, put them in the customer list with name, city and company before they buy anything
+create a customer
+sync crm contact CUST-77
+add buyer if missing
+push a shop contact by its own reference
+save this person, making a record if none exists
+insert Ada Lovelace as a new customer, ref ORD-19
+bring in a new lead with email and name
+load a buyer using only their email's md5
+write contact details keyed on our internal user number
+nightly job: for each user in our database, make sure the tracker holds a matching person with name and country
+unsure whether reference SHOP-4410 is in there yet, so write the record either way with plan=free and city Denver
+someone signed up offline and has no clicks; make a person entry so their later purchases have somewhere to land
+save this buyer's details
+add or refresh her
+put shopper on file
+not sure he's in there, save him either way
+keep records matched to the till's own shopper numbers
+add someone called Priya, with email and city
+if C-900 exists change the email, otherwise add them
+every night my shop sends over names and addresses and i want each one added or brought up to date
+i have a name, a phone and our own membership number for someone, get them in without making a double
+a lady signed up on paper at the market so enter her as a new buyer with her town
+sync buyer by ref
+add or refresh lead
+import CUST-9041, create him if he's not there
+order system id ORD-77, write name and email
+feed shopify customers in keyed on their id
+save this buyer by md5, new or existing
+cart webhook fires on every signup, I need one call that makes the customer or refreshes them by our reference
+nightly job, for each crm contact write company and country against their merchant_id whether we've seen them or not
+call center lead with no click, get them on file under ref CC-2210 with phone and first name
+create or update customer CRM-5521 with their phone number
+save a buyer with their email and name
+new customer from the shop with shipping address in Leeds
+sync a contact from our crm by its id, whether or not we have them already
+set custom field tier to gold on ref 88410, create them if missing
+add a customer by md5 of their email
+customer record from an esp subscriber id
+link merchant id M-2290 to a customer and make one if none exists
+upsert customer details from the order webhook
+store the sha256 email and postcode for a new customer
+save the customer behind subid 7719022
+create a customer with an extra alias for our email tool
+make sure customer 60031 exists with country Spain
+register a new client named Priya Nair at priya@example.com
+
+[ltv customer upsert | ltv customer update]
+put this customer under the company Harbor & Pine
+
+[ltv customers]
+look up a buyer by email
+who are my best buyers
+find repeat purchasers
+full profile of one buyer
+people with a late subscription payment
+List customers with LTV rollups, or show one customer in full (CRM, aliases, custom fields, recent revenue)
+ltv customers
+List customers with their LTV rollups, newest-valued first, or show one in full.
+--search matches the customer reference, email, company or name.
+--cf filters by custom field:
+key=value, or key.min/key.max for number and date fields (at most 3).
+list my customers
+biggest spenders
+look up a buyer
+who are my top 20 customers by total spent
+find the customer with email jo@example.com
+show me everything on customer 42
+which people have ordered more than once
+export everyone who first came in last month
+a guy named Torres says he was charged twice, pull up his record with recent purchases
+give me every customer with plan=pro and lead score over 50, all pages, not just the first
+I want to email people who bought at least twice, so list repeat buyers sorted by most recent activity
+top customers by revenue
+find buyer ada@example.com
+who buys repeatedly
+show everything we know about customer 42
+which people are at risk over a late payment
+people with a lead score above 50, all pages
+buyers acquired last month, sorted by order count
+look up the internal id for someone named Okafor
+who are the biggest spenders we've ever had
+support has a ticket from someone at Dunder Mifflin; search people by that business name so i find their record
+i need the full profile of buyer 1184: contact details, other identifiers, custom values and what they bought recently
+make me a list of everyone on plan=pro ranked by monthly recurring amount, because the user wants to email them
+my best buyers
+everyone who ever bought
+look up mrs okafor
+which people have bought from us more than once
+sort my buyers by who bought most recently
+show me everything we know about buyer 42
+who has spent the most money with us
+a woman rang up and only gave me her email, find her and tell me what she has bought
+i want the names of everybody who joined last month sorted by how much they have spent since
+pull up all the people on the gold plan because i want to send them a thank you card
+top spenders list
+who are my whales
+everybody past due
+buyers with 2+ orders, biggest first
+find the buyer whose email has bramwell in it
+pull up customer 42 with recent orders
+active subscribers sorted by mrr, all pages
+building a lookalike seed, give me the 500 highest value buyers acquired in the last 90 days
+lead score over 50 and plan is pro, which people are those and what has each one spent
+support has a guy on the line, name is Okonkwo, need his full record with aliases and custom fields
+list my customers by lifetime revenue
+find the customer with email dana@example.com
+who are our repeat buyers
+biggest customers by monthly recurring revenue
+who ordered the most times
+customers we acquired last month
+who hasn't been active in the longest time
+show everything on customer 318
+customers on the enterprise plan by custom field
+search for people at Brightwell Logistics
+newest customers first
+customers with a score above 80
+oldest customers we have
+export every customer with what they've spent
+
+[ltv customers | ltv subscriptions]
+who are the subscribers with a failed payment
+customers with an active subscription
+customers whose payment is past due
+
+[ltv engagement]
+what has this customer been browsing
+pages and events for one person
+what to pitch this customer next
+how active is this contact
+One customer's engagement — browsing, instrumented events, and the suggested next offer
+ltv engagement
+customer 42's activity
+what did she browse
+one buyer's engagement
+what has customer 318 been looking at lately
+how active has this one person been
+how engaged is customer 77 lately, any suggested offer
+did customer 905 look at the pricing page
+browsing history for a single buyer, last 30 days
+is this particular client still interested, id 61
+I have a call with customer 140 in ten minutes, what have they done on our site recently
+one contact went quiet, show their visits and events for the past year along with what we'd offer next
+before I email buyer 2280 I want to see their activity and the suggested offer in the same place
+what's customer 42 doing
+one buyer's recent activity
+engagement for customer 118
+what has this person been browsing on our site
+has buyer 73 looked at pricing this month
+customer 9's activity plus the offer to suggest
+how interested is this one contact right now
+timeline of demo requests and visits for customer 260
+is customer 31 still active or gone quiet
+a sales call with this contact is soon, so i want their visits and events from the last 30 days
+support asks if customer 402 ever watched the webinar or opened pricing; check that individual's recorded actions over the year
+before emailing buyer 88 i'd like to see their page views together with the recommended next thing to pitch them
+what's this person into
+is dave looking around
+person 42's recent interest
+is this one buyer still interested or gone cold
+what did buyer 119 look at before going quiet
+what should i offer this lady, based on browsing
+how active was client 64 these past two months
+i'm about to phone a man called Reuben and want to know what he has been reading and clicking lately
+one particular buyer keeps visiting without buying, show me what he does and what might suit him
+before our call tomorrow tell me how often client 301 came by this quarter and which things she tried
+what's buyer 88 browsing
+customer 42's activity trail
+is this lead warm
+before I call, what has customer 305 viewed
+has buyer 71 gone quiet the last 30 days
+demos and pricing visits for customer 19
+one contact's behavior plus what to pitch next
+renewal call with a single client at 3, show his page views and logged events for six months
+customer 940 bought twice then nothing, is he still coming back to the site or is he dead
+sales rep wants everything one prospect did on site over the past year and which upsell fits them
+
+[ltv engagement-event record]
+log a demo request
+note that someone viewed pricing
+send server side lead activity
+track account activity from our backend
+Record an engagement event (demo_requested, pricing_viewed, …) on a customer for the ABM and engagement views
+ltv engagement-event record
+It is not a conversion and pays nothing;
+log demo request
+record pricing page view
+add engagement event
+customer CUST-77 just asked for a demo
+note that this buyer watched the webinar
+send a whitepaper download into someone's activity history
+have our app report when customers open the calculator
+log a feature_used event for customer 15
+they scored 85 on the quiz, save that
+sales had a call with Ivy at Larkspur, I want that to count toward the account's engagement score
+people click around in our product but abm doesn't show it, how do I push those actions in
+record that customer 402 viewed pricing yesterday afternoon, no sale happened so don't add any revenue
+customer viewed pricing page
+note webinar attendance
+CUST-77 booked a demo, put that in their history
+track that a contact downloaded the whitepaper
+send trial_started for customer 55 from our backend
+save a 340 second video watch for this buyer
+add a non-purchase action to a person's history
+mark that lead ref L-2093 opened the proposal yesterday
+our app knows when somebody invites a teammate, and i want that counted toward how warm their account looks
+the calendar tool fired for a booked call with SHOP-812; write it to that customer's activity, it isn't a sale
+salespeople want onboarding completion scores on each account, so post onboarding_done with the value 85 against customer 640
+he requested a demo
+she watched the video
+log a shop visit
+someone downloaded our brochure, put that on their record
+make a note that she read the price list
+he came to our open day, no sale yet
+client C-55 finished 80 percent of the lesson
+nobody paid anything but a person booked a call with us and i want that remembered on their record
+my quiz tells me when somebody finishes it, i'd like that to count as a sign they are interested
+she turned up to the online class on tuesday so add that to what she has done, with the date
+note webinar attended, CUST-77
+mark buyer saw pricing
+push booked_call from calendly onto customer 412
+offline touch, met lead 90 at the trade show
+quiz score 85 for customer 33, save the activity
+backdate a trial_started touch on ref K-201
+sdr had a 20 minute call with this prospect, get it into his activity history so account scoring sees it
+our app fires feature_used, I want that stored against the customer, not as a conversion and with no payout
+whitepaper download from an event booth, no click behind it, add it to the contact by email sha256
+
+[ltv fields create]
+add a custom field
+new customer field
+Define a custom field customers can carry (filter by it with --cf)
+ltv fields create
+its key (how writes and --cf filters name it), label, type, and for a select field its choices.
+The key and type cannot change later.
+add custom field
+new customer attribute
+create plan dropdown
+I want to store each customer's lead score
+add a renewal date to customer profiles
+need a place to keep industry for every buyer
+make a yes/no property for vip customers
+set up a dropdown with free, pro and enterprise
+can we track shirt size per customer
+our crm has a tier column with nowhere to put it here, make a spot with choices gold and silver
+I'd like to filter buyers by employee count later, so first I need a number property for that
+every customer must have an account manager saved, set up a mandatory text attribute called account_manager
+new lead score field
+track customer plan type
+i want a renewal date stored on every buyer
+let customers carry a dropdown of free, pro, enterprise
+define a yes/no attribute called is_vip for people
+need somewhere to keep each buyer's shoe size
+set up a mandatory industry attribute for customer records
+make a numeric attribute for filtering by score
+the crm has a tier property that our tracker doesn't know, so set one up here before syncing people
+writing plan=pro failed because no such attribute exists; make it a choice list with starter, growth and scale
+my user wants to segment buyers by signup url, so give customer records a new link type attribute labelled "Source"
+start recording shoe sizes
+new box for birthday
+keep pets' names somewhere
+a place to write each buyer's favourite colour
+add a gold silver bronze choice to people's records
+somewhere to store how each person heard about us
+need another number on every buyer, their loyalty points
+there is no spot on people's records for their renewal date, make me one that only takes dates
+my staff should pick small, medium or large for each buyer, so set up that choice and make it required
+we want to note whether somebody is a teacher, yes or no, and later look up only the teachers
+add lead score field
+new customer attribute, vertical
+dropdown for plan tier
+want a renewal date column on buyers
+custom property for affiliate manager, plain text
+number field called credit_limit on customer records
+need yes/no vip flag buyers can carry
+I segment by niche so give customers a new dropdown with nutra, finance, sweeps and gaming as the choices
+crm has a churn risk score we don't, define it here as a number so I can filter on it
+make billing_contact a mandatory email attribute on every customer, it doesn't exist in our setup yet
+new custom field
+create a custom field
+set up a custom field
+make a new custom field
+i need another custom field
+
+[ltv fields delete]
+remove a custom customer attribute
+drop a profile column and values
+get rid of extra crm property
+Delete a custom field and every customer's value for it
+ltv fields delete
+--dry-run shows the field and how many customers' values go with it.
+delete custom field
+remove lead score field
+drop customer attribute
+we don't use the shirt size property, remove it
+get rid of custom field 3 completely
+how many customers lose data deleting this field
+take favorite color off customer profiles for good
+kill off fields 4, 5 and 8
+I made a duplicate customer property, trash one
+legal says we can't keep birthdays, so remove that property and everything saved under it for every customer
+I set up a field with the wrong type and can't change it, so wipe it and I'll start over
+somebody added a junk attribute called test123, see if anyone has a value in it then remove it
+delete a custom field
+drop the score attribute
+remove field 3
+we no longer collect birthdays, take that attribute away
+how many people lose data if field 6 goes
+get rid of three unused customer attributes together
+wipe the old plan_v1 property from all buyers
+that attribute has the wrong type, scrap it
+force removal of custom attribute 12
+nobody uses the fax number attribute, so take it out along with whatever values buyers have stored in it
+i made "scroe" by mistake and the key can't be changed, so throw it away before making the right one
+privacy review says we can't hold ethnicity as an attribute; purge it and every stored answer, previewing the count first
+drop shoe size box
+stop storing favourite colour
+remove unused extra detail
+we don't need birthdays, take them off everybody's records
+how many people lose data without detail 5
+get rid of the made-up question on people's records
+nobody fills in "how did you hear", scrap it
+i added an extra bit of info for each buyer by mistake, wipe it and all the answers
+our lawyer says we shouldn't hold people's ages at all, so remove that whole box and everything typed into it
+two of the extra details, numbers 7 and 9, are never used, throw both out along with their contents
+kill the shoe_size field
+drop custom attribute 3
+remove dead customer column
+how many buyers lose values if field 6 goes
+nobody fills in fax number, take that field out
+wipe the old niche property and everything in it
+delete customer fields 4, 7 and 11 at once
+legal doesn't want us holding date of birth, so that custom field and every stored value has to go
+two fields for the same thing after the crm import, get rid of the second one for all customers
+preview first, I want to see how many people have a value in the referral_code property before I drop it
+remove a custom field
+get rid of a custom field
+delete custom field 5
+erase a custom field
+
+[ltv fields list]
+what custom customer attributes exist
+show extra crm properties
+which profile fields are required
+List the account's custom fields (key, type, options, required)
+ltv fields list
+list custom fields
+what customer attributes exist
+show field keys
+which extra properties do we store on customers
+what are the choices in the plan dropdown
+which customer fields are mandatory
+need the key names before I filter by them
+do we already have a field for industry
+what types are our custom customer properties
+I'm writing an import script and need the exact names and types of every extra column on a customer
+saving a customer failed because something required was missing, so what's required on them
+what's the id of the lead score property, I need to see all of them with their options
+what attributes exist
+valid plan options
+which extra properties can a customer record have here
+what keys can i use when filtering buyers
+is the renewal_date attribute already defined
+show the choices allowed in the tier dropdown
+which customer attributes are mandatory on save
+find the id of the lead score attribute
+before i write plan=gold on somebody, check what values that attribute accepts and how its key is spelled
+i'm mapping hubspot properties to the tracker, so i need every custom attribute with its key and data type
+saving a buyer failed over a missing mandatory value, so show me all defined attributes and which are required
+what extras are stored
+boxes on each person
+which details are compulsory
+what additional things do we keep about each buyer
+is there already somewhere for a loyalty number
+what choices did we allow for the plan question
+i forget what we called the birthday box
+before adding another bit of info for people i want to see the ones we already made and their types
+a new colleague needs to know what extra info we hold on people and which of it is compulsory
+what were the exact short names of our home-made details, i need them to look people up by those
+what custom fields exist
+customer attribute schema
+filterable customer keys
+field ids and types please
+is plan a dropdown or free text
+what are the allowed values for tier
+which customer properties are mandatory right now
+mapping our crm export, I need the exact keys and data types this account has defined for customers
+my --cf filter returns nothing, show me the real names of the custom properties so I can check my spelling
+handing off to a new integrator, dump every extra attribute we've set up on buyers with its dropdown choices
+show all custom fields
+show my custom fields
+what custom fields do i have
+which custom fields are there
+all my custom fields
+
+[ltv fields update]
+rename a custom customer attribute
+edit dropdown choices on a field
+make a profile field optional
+reorder custom crm properties
+Change a field's label, select choices, required flag or order (key and type are fixed)
+ltv fields update
+Prints the account's fields afterwards.
+--required=false makes a required field optional.
+rename custom field
+edit dropdown choices
+make field optional
+add enterprise to the plan dropdown options
+change the label on field 3 to Plan tier
+stop forcing everyone to fill in industry
+move the vip property to the top
+customer source dropdown is missing a podcast option
+make account manager mandatory from now on
+we launched a new tier called team, so the plan choices need to be free, team, pro and business now
+the display name says Lead Scr, fix the typo in the label but don't touch the saved values
+saves keep failing because birthday is required and nobody has it, switch that off on the existing property
+rename a field label
+make field 3 optional
+add an enterprise choice
+the tier dropdown needs one more option, ultimate
+show "Lead score" instead of the raw key
+stop forcing everyone to fill in the industry attribute
+move the vip attribute to the very top
+from now on every save must include field 9
+replace the plan select's choices with free and paid
+we launched a new pricing tier, so the existing plan attribute should accept starter, pro, scale and enterprise
+imports keep getting rejected because attribute 4 is mandatory; relax that without losing the values people already have
+attribute 7's label confuses the sales team, so call it "Contract end" and put it second in order
+add "platinum" as choice
+make birthday optional
+rename box, keep answers
+the plan question needs a fourth answer
+staff shouldn't be forced to fill in shoe size
+one of our extra boxes is confusing, reword it
+move the loyalty points box to the top
+we launched a new tier called family and people entering buyers can't choose it yet, add it to the options
+one of our extra details is spelled wrong and everybody sees it, correct it without losing what's typed in
+nobody should be able to save a buyer without a region, that box exists but it's not compulsory
+relabel field 3
+extend the plan dropdown
+make vertical optional
+field order is a mess, put score first
+change the display name on the tier property
+phone_verified shouldn't be required anymore, loosen it
+swap the niche choices to nutra, solar and legal
+checkout started failing because region is mandatory, keep the field but let customers save without it
+we launched a fourth plan so the existing tier dropdown needs one more choice, keep the other three
+client hates the wording lead_score on screen, show it as fit score, the key itself can stay
+edit a custom field
+update a custom field
+change a custom field
+modify a custom field
+edit custom field settings
+rename a custom field
+
+[ltv integrations create]
+add an integration record
+new billing integration
+Record an integration: its provider, a name, and provider settings as a JSON object
+ltv integrations create
+add klaviyo integration
+register stripe connection
+new integration record
+save our Mailchimp list id for customer sync
+put the hubspot settings in from a json file
+add a provider called recharge named EU store
+we now use Klaviyo, note it with its config
+hook in ActiveCampaign under customer value settings
+store braze settings with a name I'll recognize
+our dev gave me a stripe.json with the provider settings, I need to load that as a new connection
+I want a second Klaviyo entry for the VIP list next to the main one, list id is Qx81
+setting up a new email tool, where do I record its name and settings so the ltv stuff knows
+record a klaviyo integration
+add stripe connection settings
+register hubspot config
+save our klaviyo list id as a json setting
+note our recharge setup with settings from a file
+store provider entry "Main list" with its list_id
+put braintree's settings on file as a new provider
+set up a third-party provider entry for customer data
+add activecampaign to our external systems, with its config
+the email platform's list id belongs with the customer value setup, so save an entry for klaviyo with that json
+i have stripe.json with the provider settings and want it stored as a named entry called "EU billing"
+my user is moving from mailchimp to customer.io, so make a provider entry for customer.io with its workspace id
+note our mailing tool
+hook up mailchimp details
+save our stripe info
+we just started using klaviyo, save its list number
+keep a record that our shop runs on woocommerce
+add our new email sender and its settings here
+settings file for our billing service, please add it
+we use an outside newsletter service and i want this system to hold its name and list code for us
+someone set up a payments service and gave me a block of settings to paste in, where does it go
+register a second hubspot for the spanish shop, give it its own name so we can tell them apart
+register klaviyo list
+hook up stripe record
+add hubspot as provider
+save our activecampaign settings, list id XyZ
+log the recharge connection with this config json
+new esp, note its account and list ids here
+second klaviyo account, call it EU list
+we're moving mail to customer.io, add it next to the others with the workspace id from customerio.json
+store the chargebee site name and api version on the ltv side so the dev team knows what's wired
+adding a crm for the agency client, provider pipedrive, name it client crm, settings blob is in a file
+add a ltv integration
+new ltv integration
+create a ltv integration
+set up a ltv integration
+make a new ltv integration
+i need another ltv integration
+
+[ltv integrations delete]
+disconnect an email platform record
+remove a billing system connection
+drop an inbound data source
+Delete an integration record
+ltv integrations delete
+delete an integration
+remove klaviyo record
+drop integration 4
+we cancelled Mailchimp so take it off the integrations
+get rid of the old hubspot entry
+remove connections 2 and 6, both unused
+clear out the provider record from our test
+what happens if I remove integration 9
+we moved off ActiveCampaign months ago and its settings are still sitting there, please get rid of them
+the config on this provider record is all wrong, I'd rather remove it and add it fresh
+stale api settings make me nervous, take the entry for the email tool we no longer pay for off
+delete integration 4
+drop the klaviyo entry
+remove old provider settings
+we stopped using recharge, take its saved config out
+bulk remove provider entries 2, 5 and 6
+what happens if i remove the stripe settings record
+clear a duplicate hubspot entry from the external systems
+get rid of the unneeded mailchimp config
+remove saved provider 9 and don't ask
+there are two klaviyo entries and the second has the wrong list id, so throw that second one out
+we closed the braintree account last month; its settings are still stored with our customer data tools and should go
+preview then remove the test provider entry i made while trying out the json config option
+we quit mailchimp
+forget old newsletter tool
+remove unused outside service
+we left that billing service, take its entry off
+same email tool is entered twice, remove one
+strike number 6 from our outside services
+the klaviyo entry was just a trial, bin it
+we changed who sends our newsletters and the previous one is still written down here, get rid of it
+i saved a payment service with the wrong settings and want that entry gone so nobody uses it
+can i check what would go before i throw away the entry for our old help desk tool
+remove old mailchimp hookup
+left hubspot, unlist it
+kill the duplicate stripe integration record
+clear integrations 2 and 5, both dead
+what goes if I pull the sendgrid entry
+take braze off the connected systems list
+contract with the old esp ended friday, its settings are still stored here, get that entry out
+intern added klaviyo twice, number 8 is the bad one, delete it and leave the other connected
+migrated billing off chargebee in august, scrap that integration without prompting me, it's id 3
+delete a ltv integration
+remove a ltv integration
+get rid of a ltv integration
+delete ltv integration 5
+erase a ltv integration
+
+[ltv integrations list]
+which billing systems are connected
+show connected email platforms
+systems pushing customer data in
+List the account's integration records with their config
+ltv integrations list
+list ltv integrations
+connected providers
+is klaviyo set up
+which crm and email tools are recorded here
+show the config saved for our stripe entry
+what outside systems is customer data tied to
+did anyone add hubspot yet
+need the id of the mailchimp integration
+see all provider settings on the customer value side
+new agency took over and I need to know every outside tool we've registered along with its settings
+I can't remember which list id we put in for Klaviyo, show me what's saved for each provider
+before I add braze I want to check nobody has recorded it already under some other name
+which providers are configured
+saved klaviyo settings
+what external systems have we recorded for customer value
+is a stripe entry on file, and its config
+show me the list_id stored for our email platform
+what id does the hubspot provider entry have
+see every third-party provider with its json settings
+which outside billing and email tools are on record
+i need to confirm which klaviyo list the account uses before editing anything, so print all saved provider configs
+the user can't remember whether recharge was ever added; show the recorded providers and the names they were given
+auditing third-party tools: get every provider entry along with the settings object each one holds
+outside tools noted here
+what services were saved
+is klaviyo in here
+what other software have we told this thing about
+where's the list code we saved for mailchimp
+which payment service is written down, with what settings
+all the outside apps on record, please
+i took over from someone and need to know which mailing and billing services they had written down in here
+i can't remember if we stored the details for the spanish newsletter or only for the english one
+show me every outside service with whatever settings were saved for it, one of them looks out of date
+what's wired to ltv
+which esp is connected
+connected systems and configs
+is stripe on file here or not
+show provider settings for each integration
+which klaviyo list id are we storing
+ids of every crm and billing hookup
+taking over this account from another agency, tell me what outside providers they recorded and with what settings
+email dev asks which list we point at, print the integration entries with their json
+before I add recharge I want to be sure nobody did already, what integrations are recorded
+show all ltv integrations
+show my ltv integrations
+what ltv integrations do i have
+which ltv integrations are there
+all my ltv integrations
+
+[ltv mrr]
+monthly recurring revenue
+how many subscribers cancel each month
+annual run rate
+subscriber churn rate
+Subscription economics — active MRR/ARR, status counts, monthly churn with its inputs
+ltv mrr
+current mrr
+arr right now
+monthly churn rate
+how much recurring revenue do we have
+how many subscribers are active vs canceled
+what percent of subscribers did we lose this month
+are subscriptions growing or shrinking
+how many people are on a trial now
+recurring income per month and per year please
+investor call today and I need annual run rate plus churn in one shot
+it feels like a lot of people are cancelling lately, what's the actual rate and how was it worked out
+count of paused, past due and paying subscriptions, just totals, I don't need everybody's names
+what's our arr
+how much recurring revenue do we have right now
+totals of active, trialing and past due subscriptions
+is our subscription income growing or shrinking
+number of paused versus canceled plans overall
+annualised subscription revenue for the board update
+the founder wants one slide with recurring monthly income, its yearly equivalent and the rate at which subscribers leave
+i need the churn figure plus the numbers it was calculated from, since finance disputes how we got it
+give me the health of the subscription business: counts per state, monthly run rate and losses, not individual subscribers
+steady money each month
+how many members quit
+monthly total from memberships
+if nobody new joined, what's my monthly income
+are we losing more paying members than is normal
+how much comes in regularly from plans
+yearly value of everyone currently paying us monthly
+i run a paid club and my accountant asks how much predictable income it makes and what share leaves monthly
+how many people are on trial, how many pay, how many stopped, and what's it all worth monthly
+the bank wants to know our regular income from plans for the year, not the one-off sales
+sub churn this month
+recurring run rate
+are we losing subs faster than we add
+continuity book, active vs past due vs canceled
+annualized recurring and monthly churn percent
+how many live rebills and what's the run rate
+board call in an hour, I need monthly recurring, annual run rate and churn with the numbers behind it
+trial offer is scaling but the recurring line feels flat, what's our MRR and how many are still trialing
+churn looks off at 11 percent, show me the starting count and cancels that figure came from
+
+[ltv next-offer get]
+which offer to show a customer
+peek at the recommended upsell
+cross sell suggestion without counting it
+Read one eligible next offer without logging an impression
+ltv next-offer get
+next offer for customer
+what to upsell
+recommend customer's next product
+what should I pitch customer 42 next
+check 318's upsell without counting it as shown
+which offer is customer 77 eligible for
+is there anything left to sell to buyer 1204
+one cross-sell for this person from the supplements pool
+peek at someone's next best offer without logging it
+my email tool needs to know which offer fits this buyer before it builds the message, don't record anything yet
+support is on chat with customer 560 and wants one thing to suggest, what have we got
+I keep seeing the same upsell everywhere, what would customer 93 get if we asked right now, just reading
+next offer, customer 42
+what to pitch next
+recommended upsell for buyer
+which product should we show customer 88 after checkout
+peek at the suggested offer without counting it
+does buyer 310 have anything eligible left to sell
+pick this person's offer from the supplements pool
+fetch an email recommendation, don't record a view
+what would we cross-sell to customer 1502
+my email script needs one offer for this subscriber, but it hasn't been sent yet so nothing should be logged
+the thank-you page asks which deal fits customer 64; i just want to read the answer for a test
+check whether the recommender still has something for buyer 27, only the single pick, not their browsing history
+what to offer him
+pick something for sue
+suggestion for buyer 42
+what should this shopper see next, don't record it
+which product would you show client 77
+she's on the phone, what do i suggest
+just peek at the next suggestion for person 15
+my email tool needs one thing to promote to a certain buyer and i only want to know what
+he already has the starter kit so what is the best thing to show him after that, only tell me
+without counting it as shown, let me see which deal the system has in mind for buyer 230
+pitch for buyer 42
+best upsell, customer 310
+eligible cross sell, unlogged
+which offer should our email send him next
+peek at buyer 9's next offer, don't count it
+downsell for customer 77 from the nutra pool
+thank you page needs one offer per customer
+building a dynamic block in our esp, need the offer this customer qualifies for without it counting as shown
+call center rep has customer 1204 on the phone, what single offer should he read out
+testing from staging so nothing can be recorded, which upsell would customer 64 get if we asked right now
+
+[ltv next-offer impression]
+mark an offer as shown
+tell tracker we emailed an offer
+count an upsell view
+avoid repeating the same pitch
+Log that the customer was shown an offer (an email send, an external CRM), for the fatigue rule
+ltv next-offer impression
+Records that the offer reached the customer through a channel the tracker cannot see.
+when there is none, pass the campaign you delivered.
+log offer shown
+mark offer as sent
+record email offer delivery
+we emailed customer 42 the upsell, note that down
+customer 88 already saw campaign 7, count it
+note that this buyer got the promo by text
+stop repeating offers people already got by email
+count a view of the recommended upsell for 310
+our crm showed them the offer, record it
+the newsletter went out with campaign 12 in it, so save that customer 905 has been shown it
+promos sent through Klaviyo aren't tracked so people get hit too often, how do I log each one
+sales pitched the annual plan over the phone to buyer 61, that should count toward the fatigue limit
+log an offer shown
+buyer saw campaign 7
+count this email send
+we emailed buyer 88 the keto deal, note it
+tell the fatigue rule this person saw it
+record that the recommendation was delivered outside the tracker
+our crm pitched campaign 31 to customer 205 today
+avoid repeating this pitch, mark it as presented
+sms with the upsell went out to customer 9
+the newsletter went out with the recommended deal for this subscriber, which the system can't see, so register the exposure
+people get the same offer too often since outside emails aren't counted; add one for buyer 412 and campaign 15
+the sales rep mentioned the annual plan on a call with customer 73, so write down that they've seen it
+emailed her the deal
+he saw our offer
+she's seen the discount
+we posted him the garden set leaflet, note that
+don't pester her, she got that deal already
+our newsletter just showed person 9 the winter bundle
+remember that i mentioned the upgrade to client 31
+i told a buyer about the family pack by phone, so let the system know he has seen it
+people get annoyed seeing one deal ten times, so count this morning's email to buyer 88 as one showing
+the suggested deal went out through our own mailing tool, how do i tell this thing it reached her
+count the emailed offer
+log offer as shown
+mark upsell as pitched
+sms blast delivered the upsell, record the view
+tell the frequency cap buyer 310 saw it
+agent pitched him by phone, note the showing
+buyer 88 got the greens offer via klaviyo
+our esp sends the recommended offer and the tracker can't see it, so report each send for the frequency cap
+people keep getting the same upsell because opens never reach you, register that customer 19 was already shown it
+direct mail with campaign 23 hit this customer yesterday, count it as an exposure so he isn't pitched again
+
+[ltv offer-pools apply]
+publish offer pools
+assign offers
+edit cross sell rules
+Publish a complete policy at its current revision
+ltv offer-pools apply
+save offer policy
+push upsell rules live
+make my edited upsell json the live version
+put the new cross-sell setup into effect
+first time setting up upsell pools, load this file
+revision 4 is current, publish my changes on top
+go live with recs.json for recommendations
+replace the current recommendation rules with this draft
+I tested the draft and it looks right, now actually switch the recommendations over to it
+swap the winter upsells in for real, the whole policy is in winter-offers.json and we're on revision 11
+someone needs different products offered after the first purchase, here's the full policy, please save it
+save new pool policy
+push policy.json live
+make my edited cross-sell rules take effect
+first time setup of offer groups, revision 0
+go live with draft recommendation rules, revision 12
+preview looked right, now put these pools in force
+send the complete pools and offers json to production
+replace the live recommendation policy from a file
+i changed which campaigns can follow a supplements purchase and tested the draft, so make it the real policy
+someone else may have edited it meanwhile, so save my recommendation rules only if the current version is still 8
+the draft gives nutra deals their own group; the user approved it, so write it from stdin as active
+make deal rules live
+launch my new deals
+start using these offers
+put the new who-gets-what rules in place
+use this file as our real deals from now
+first time setting up which deals follow which, publish
+publish the edited deal groups, based on version 4
+i changed what we suggest after someone buys the starter kit and now i want it to actually take effect
+tested my new follow-up deals and they look right, so replace the current ones with the ones in deals.json
+my colleague gave me a finished file saying which offers go to which buyers, make the system follow that one
+publish pools.json
+activate policy revision 6
+draft looks good, make the offer policy active
+ship the updated cross sell policy from file
+replace live pool rules with my json
+first time setup of offer pools, revision 0
+client signed off on the new downsell ladder, put it into production against the revision I read this morning
+swapped two campaigns in the finance pool and previewed it, now make that the policy everyone gets
+the edited policy is on stdin, save it as the live one, revision is 11
+
+[ltv offer-pools compare]
+preview changes to recommendation rules
+who gets a different upsell
+test a draft offer policy
+Explain cohort offer changes
+ltv offer-pools compare
+compare offer policies
+who gets different offers
+draft vs live upsells
+who would see something else under the new rules
+how would recommendations change if I publish this
+difference between my draft and live recommendation rules
+before and after upsells across a group of customers
+does the new pool policy mess up anyone's recommendation
+next page of customers whose offer changes
+before I make this live I want to see whose upsell flips and the reason, 20 people at a time
+I moved the vitamins upsell to another group, so what happens to the people who were getting it
+boss wants proof the new cross-sell rules don't break things, list each buyer's old and new offer
+draft versus live pools
+how would new recommendation rules change what customers see
+which buyers would this draft offer something else
+before and after picks for a group of customers
+impact of edited cross-sell policy, 20 people a page
+next page of customers the draft affects, same revision
+explain why recommendations shift for buyers with this file
+before publishing i want to see, customer by customer, what the edited rules would recommend against what they get today
+my user worries that moving the vpn deals will change everybody's upsell; list the differences and the reason for each
+continue the difference listing from the last next_after value, keeping the same draft file and saved revision
+who'd get different deals
+what changes for buyers
+old versus new deals
+if i change the rules, who sees something else
+person by person, how do the new rules differ
+why would these buyers get something new under mine
+next batch of people affected by changed deal rules
+before switching my deal rules i want to see what real buyers get now and what they'd get after
+i moved the premium plan higher and i'm scared everyone will be shown it, how many would really change
+walk me through twenty buyers at a time and say whose suggestion would be swapped under this new version
+whose offer changes
+draft vs live offers
+diff new pool rules
+how many buyers flip offers under this policy
+explain why their upsell would change with draft.json
+next 20 customers whose recommendation moves
+old rules against new rules, side by side
+before I ship this policy I want to know which buyers in the base would see something different and why
+dropping the crypto offer from two pools, show me customer by customer what they'd get versus what they get today
+agency client is nervous about the change, walk the customer base and list what shifts between saved and proposed rules
+
+[ltv offer-pools preview]
+preview customer offers
+explain next offer
+test offer rules
+Validate a draft or explain current decisions without recording a delivery
+ltv offer-pools preview
+validate offer policy
+dry run upsell rules
+test my draft pools
+is this upsell rules json valid
+what would customer 42 get under this draft
+check my upsell policy for mistakes without saving
+simulate the upsell decision for one buyer, id 77
+why is customer 501 not getting any upsell
+try the skincare pool draft on customer 19
+I edited pools.json by hand and probably broke something, make sure it's ok before it goes anywhere
+one buyer keeps getting the wrong upsell, walk me through why each option was picked or skipped for them
+pretend customer 230 opened an email today, which offer comes out of my new rules, don't log a delivery
+validate my pool draft
+simulate customer 42's offer
+check policy.json for errors
+is this unsaved recommendation policy json valid
+why does buyer 97 get the vpn deal
+test draft rules on one person without logging anything
+explain the current upsell decision for a single customer
+dry test the pools file, nothing should be saved
+what would these new rules offer customer 610
+i hand-edited the recommendation json and want to know if the server would accept it, without publishing or counting anything
+support asks why this one buyer never sees the mattress upsell; walk me through the decision for customer 233
+try the draft from stdin against customer 18 in the finance group and tell me which deal they'd get
+deals file, any mistakes
+try rules on someone
+trial run, person 42
+check my new deal rules without switching them on
+why is this person being offered the gift box
+did i write this set of follow-up deals correctly
+pretend you're buyer 12, what deal would show
+i wrote new rules for who sees which deal and i'd like them checked for errors before they go anywhere
+one man keeps being suggested something he already owns, explain how the system decided that for him
+let me see what my unfinished version would give a single buyer, without anything being counted as shown to him
+policy json valid
+dry run pools.json
+simulate buyer 42's offer
+lint this offer policy, nothing goes live
+why did customer 19 get the solar offer
+try the draft rules on one customer
+does this cross sell file even parse
+hand edited the pools file and I don't trust my commas, validate it before I publish
+buyer 77 should qualify for the premium upsell and doesn't, explain the decision for him under the current rules
+run customer 505 through the new draft with the sweeps pool, I don't want it logged as delivered
+
+[ltv offer-pools show]
+offer pools
+cross selling
+recommendation settings
+list offers by business
+Setup Offer Pools
+Read the current revision, policy, campaigns, categories, products and subscription plans
+ltv offer-pools show
+show offer pools
+current upsell setup
+offer policy revision
+what offers are in each pool today
+which revision are we on for cross-sell rules
+let me see the cross-sell rules that are live
+dump the offer policy so I can edit it
+which campaigns and products can I put in pools
+do we have any upsell rules configured at all
+I want to change the recommendations, so give me the existing full json and its revision number to start from
+nobody remembers how the next-offer logic was set up last spring, print what's there at the moment
+what products and subscription plans are available to use when I put together recommendation rules
+current recommendation policy
+which campaigns feed upsells
+what revision is the cross-sell policy at now
+get the policy json so i can edit it
+how are our follow-up offers grouped at the moment
+which campaigns and products can a pool hold
+read the live upsell rules, no changes
+list the categories and subscription plans available for recommendations
+i need the current policy object and its revision number, because publishing an edit requires sending both back
+my user can't remember how the after-purchase deals were set up; print the groups and what each may recommend
+starting from scratch on cross-sells: see whether any setup exists and what campaigns, products and plans i can use
+what deals follow what
+current who-gets-what rules
+offers we've lined up
+what do people get suggested after buying right now
+i need our deal rules' version number before editing
+let me read the deal groups in place
+which products and plans can the deal rules use
+someone else set up what we suggest to people after a purchase and i've never seen it, show me
+give me a copy of the present deal rules so i can edit it on my computer
+are any deals lined up at all for people who bought the course, or was that never set up
+current upsell rules
+our current offer pools
+policy revision number
+which campaigns are in the nutra pool
+dump live offer policy as json
+what's our cross sell setup look like
+categories and plans I can use in pools
+need the active policy with its revision so I can edit the file and push it back up later
+inherited this install, how are the next offer rules configured and what products can they point at
+apply says my revision is stale, print the pool config that's saved now so I can rebase my edits
+
+[ltv payback]
+payback period
+cac payback
+ltv to cac ratio
+months to recover acquisition cost
+unit economics per source
+saas payback
+cac ceiling
+max acquisition cost per customer
+predicted customer value
+Analyze Payback
+Payback months and LTV:CAC per traffic source
+ltv payback
+scale, keep, unsure (its likely range spans both a gain and a loss;
+customers_to_settle says how many more would settle it) or cut.
+The cost is the reports' spend in the window over the new paying customers whose first click was through the source;
+customers on a trial widen the range rather than count as paying.
+Revenue per account (after refunds), churn and expansion are the source's own, blended with the account's while the source has little history (measured.basis:
+source, blended or account).
+Prosper202 does not know your gross margin:
+--gross-margin-pct gives it, and when left out the margin saved on Analyze › Payback is used.
+--json adds each source's levers, the account's total and a summary of the verdicts with the spend each holds.
+Analyze › Payback in the app shows the same.
+The answer's learning block says which churn model was chosen and why, each source's credibility weight, the backtest track record and the corrections.
+cac payback by source
+months to break even
+how long until Google Ads customers pay for themselves
+which traffic sources earn back their customer cost
+am I overpaying to acquire customers from Meta
+payback time per campaign with 65% margin
+max customer cost I can recover in 6 months
+ltv:cac for each ad account this year
+we lose money on the first order everywhere, so which sources earn it back later and how fast
+target is 4 to 1 lifetime value to cost, tell me which networks get there and the cost ceiling
+we also spend 8k on salaries and tools, with that added how many months until a new customer pays off
+months to recoup cost
+payback per traffic source
+which networks earn back customer cost, which don't
+is a facebook customer worth what it costs us
+customer break even time per campaign at 65% margin
+most we can pay per customer at 4:1
+include 12000 of salaries in our blended customer cost
+the cfo wants to know, for every ad network, how many months it takes to earn back a customer's cost
+my user is deciding where to spend next quarter; get customer worth against cost per ad account with likely ranges
+tiktok buyers are expensive, so tell me whether their lifetime profit covers it over 24 months for this year's buyers
+when ads earn back
+when does facebook repay
+months until breaking even
+how long before new buyers cover their ad cost
+which places i advertise should i stop paying for
+am i overspending to win each new buyer
+i keep 60% of sales, which ads are worthwhile
+i pay about forty dollars to get someone from google and i don't know if they ever make that back
+tell me which places to put more money in and which to drop, judging by what buyers bring over time
+an investor asked how many months we take to earn back what winning a buyer costs, for each advertising place
+months to recoup CAC
+LTV:CAC by network
+can I scale native
+which source pays back CAC under 6 months
+CAC recovery per ad account at 65 percent margin
+scale or cut, by campaign, on lifetime value
+is tiktok's 90 dollar CPA ever earning back
+cash is tight, tell me how many months each traffic source ties up money before a new customer is profitable
+CFO wants 3 to 1 on lifetime value to acquisition cost, which sources clear that and which should I cut
+add 12k a month in salaries and tools to spend, then what's the blended LTV to CAC and payback
+how many months until we earn back what a customer costs
+ltv to cac by traffic source
+which source pays back fastest
+payback period per campaign
+customer acquisition cost against lifetime value for each ad account
+can we afford to scale google given what customers are worth
+payback with a 70% gross margin
+the most I can pay for a new customer and still recover it in 6 months
+max acquisition cost for a 4 to 1 ltv:cac
+is facebook a scale, keep or cut on customer economics
+include 18000 a month in salaries and tools in our blended cac
+lifetime value counted over 3 years versus what we paid to get them
+CAC by channel this year
+are customers from tiktok worth what we pay for them
+which sources never earn back their acquisition cost
+how sure are we that each source's customers pay back
+
+[ltv payback refit]
+refit payback model
+retrain ltv model
+update churn forecast now
+Refit the payback model now
+ltv payback refit
+Fits the account's payback model now, as the daily maintenance does:
+the churn curve chosen by backtest, the repeat-purchase model, each source's credibility weights, the first-week signals and the corrections from past forecasts.
+It reads and stores on the server;
+the account's history never leaves the install.
+With payback sharing switched on (the web UI's Shared Benchmarks page), the shared benchmark is read and its median churn shown beside the fit;
+it is not blended into the churn curve (learning.shared_benchmark).
+It has the maintenance's 45-second budget, and one fit of an account runs at a time (a second is refused).
+recalculate payback now
+retrain churn model
+payback numbers look old, update the model
+don't wait for tonight's run, fit it now
+imported old orders, rebuild the acquisition cost recovery estimates
+force the churn curve to be learned again
+rerun the maths behind months to pay back
+added more history, so refresh how payback is estimated
+we just loaded two years of subscriptions and the payback page still says not enough data, run the fitting again
+nightly maintenance failed so the lifetime model wasn't updated, kick it off by hand for me
+the payback ranges are really wide, have it relearn from the latest customer data before I look again
+refit the payback model
+recompute churn fit now
+update payback estimates immediately
+i imported old orders, retrain the payback forecast today
+don't wait for nightly maintenance, relearn the churn curve
+payback numbers look stale, rebuild what they're based on
+run the payback model's daily fitting by hand
+make the cost recovery model learn from new sales
+force a fresh fit of the repeat purchase model
+we just loaded historical subscriptions and the months-to-recoup figures haven't moved, so have the server learn from them right away
+before i read each source's recovery time, its underlying churn and repeat-buying estimates should be calculated again from today's data
+the daily job failed last night, so trigger the fitting of customer cost recovery by hand and show the result
+earn-back numbers look old
+redo the earn-back maths
+recalculate months to recover
+i added a year of old sales, relearn everything
+don't wait for tonight, rework the earn-back estimate now
+the earn-back estimates haven't picked up yesterday's refunds
+make it relearn how quickly our buyers leave
+we loaded lots of past payments today and the time to earn back ad money still shows the earlier guess
+force the part that works out how soon a buyer pays for themselves to study our history again right away
+the daily job that learns from our payments didn't run, so i'd like to kick off that learning by hand
+retrain payback model
+recalc churn fit now
+force payback model update
+imported old rebills, rebuild the payback math
+don't wait for nightly, refit CAC recovery today
+payback figures are stale, rerun the fitting
+relearn repeat purchase rates from fresh data
+backfilled two years of orders this morning so the months to recoup numbers are junk, run the fit again
+just turned on benchmark sharing and want the model recomputed right away rather than after tonight's maintenance
+chargebacks got loaded late, so refresh the churn curve and source weights before I look at LTV to CAC again
+
+[ltv predict]
+forecast customer value
+how much will a customer spend
+future revenue per buyer by campaign
+projected worth of new customers
+Predictive LTV — deterministic projection with guards; every number ships with its inputs
+ltv predict
+predicted ltv
+future customer value
+forecast lifetime value
+what will new customers be worth eventually
+estimate final value of last month's buyers
+project customer worth per campaign, not just what's happened
+how much more will these people spend
+expected lifetime spend for plan=pro customers
+predicted worth of buyers by landing page
+people from the October launch only bought once so far, what should I expect from them in the end
+I need a projected value per customer with the inputs shown so my accountant can check it
+actual numbers are too early to judge, so give me an estimate for each product's customers acquired this year
+predict lifetime value
+expected future customer revenue
+projected value per campaign
+how much will the average customer eventually be worth
+estimate what last month's new buyers will eventually spend
+forecast customer value and show the inputs behind it
+project long-term worth for each ad account's customers
+what will pro plan customers eventually bring us
+enough history to project what buyers will be worth
+my user only has two months of sales but wants a sensible projection of customer worth, with the assumptions listed
+give me a future value estimate for buyers acquired since september, split by landing page, to set a bid ceiling
+the realized numbers understate newer customers, so i need the projected total worth instead, along with how it was calculated
+what buyers will spend
+a buyer's future worth
+guess next year's spending
+how much will a new person eventually bring us
+what will last month's new people end up worth
+which ad's buyers will spend most down the road
+how far can i trust the future spending guess
+we have only been open five months, can you estimate what an average buyer will have spent in the end
+i need a careful guess of what people already on our books will still spend, and what it's based on
+do buyers of the big bundle look likely to be worth more eventually than buyers of the small one
+projected value per buyer
+pLTV by campaign
+future worth of buyers
+expected lifetime value of november's customers
+future revenue per customer, by landing page
+forward LTV for pro plan people only
+project customer worth and show me the inputs
+bidding off day 0 revenue is killing me, give me a predicted lifetime value per ppc account I can defend
+new geo has three weeks of data, is there enough to project what those customers end up spending
+client wants an expected LTV number with the math next to it for buyers acquired last quarter
+what will new customers be worth
+predicted lifetime value
+expected value of customers acquired last month
+projected ltv per campaign
+which traffic source will bring the most valuable customers over time
+forecast customer value by landing page
+future value of buyers by product
+how much will this year's customers end up spending
+expected lifetime revenue for customers on the pro plan
+estimate ltv for people who joined between june and august
+what will last quarter's customers be worth in the long run
+projected customer worth and the inputs behind it
+predict how much more our existing buyers will spend
+lifetime value projection for customers with more than 50 employees
+customer value forecast by ad account
+long term revenue per customer, estimated not actual
+
+[ltv product delete]
+remove an item from the catalog
+drop an unsold product
+take a sku off the list
+Delete a catalog product no order line item names (refused while one does)
+ltv product delete
+--dry-run shows the product and, as refused, why the delete would be refused.
+delete a product
+remove sku from catalog
+drop product 12
+we stopped selling the hoodie, take it out
+get rid of test products nobody ever bought
+can product 30 be removed or was it ordered
+take items 8, 9, 10 out of the catalog
+duplicate mug entry in the catalog, remove one
+erase the catalog item I added by accident
+I uploaded a dummy item called TEST-SKU while setting things up, no orders on it, please clear it away
+why won't it let me remove this item, show me the reason first without deleting anything
+we never launched the travel size so it shouldn't be in the product list, take that out permanently
+delete product 12
+remove an unsold product
+drop test catalog items
+take the discontinued ebook out of the catalog
+can item 30 go or was it ever ordered
+bulk remove products 4, 7 and 19
+clean up catalog entries nobody has ever bought
+get rid of a duplicate sku in the catalog
+preview removing the "sample" item before doing it
+an import created twenty junk items with no orders behind them, so remove them all by id without confirmation
+we never launched the platinum plan and no order mentions it, so take it off the things we sell
+check why the catalog won't let go of item 55, i think an old order still names it
+we stopped selling mugs
+remove shop item 12
+delete a never-sold item
+the same item is there twice, remove one
+there's a test item called asdf, throw it out
+can item 40 be removed or was it bought
+take the two never-ordered items off our goods
+an item got typed into our range by accident and was never in an order, get rid of it
+the shop sent over some junk goods with no name and i want numbers 51, 52 and 53 gone
+tell me first whether removing the blue teapot is allowed, since i am not sure if it was ever sold
+drop unused sku
+remove catalog item 12
+kill the test product
+product 9 was never sold, get it out
+clean dead items 14, 15 and 22 from catalog
+will product 30 refuse to delete, check
+nobody bought the sampler, take it off
+fat fingered a product last night and it has no orders on it, delete the entry before anyone uses it
+we never launched the 60 count bottle so that catalog row should go, check that no order names it
+seasonal bundle got cancelled before the first sale, wipe product 41 from the list with no prompt
+remove a product
+get rid of a product
+delete product 5
+erase a product
+
+[ltv product update]
+change a product price
+rename a catalog item
+fix a wrong sku
+clear a list price
+Edit a catalog product's name, sku or list price by its id (the LTV Products tab's Edit)
+ltv product update
+Changes only the fields given.
+The name cannot be blank;
+--sku "" and --price "" clear them.
+Past order line items keep the name they were sold under.
+The external product id is the product's key and does not change (`ltv product upsert` writes by it).
+rename a product
+change list price
+fix product sku
+product 12 now costs 490
+raise the price of catalog item 7 to 59.95
+the name on item 33 has a typo
+clear the sku on product 18
+Pro plan should be called Pro Annual, id 12
+prices went up in January, edit product 5
+our supplier changed the code for the blue mug, put the new sku on item 21 and leave the price
+I need to correct the name on an existing catalog entry without messing with what old orders say
+item 44 shows a price but we quote it per client now, so blank the price out
+rename product 12
+raise price to 490
+clear an item's sku
+annual plan is now 299, correct catalog item 8
+fix the typo in the name of product 21
+blank out the list price of item 14
+give catalog entry 33 a new stock code
+Basic plan is now called Starter, edit that item
+adjust one existing catalog item by its internal id
+product 17 shows as "Protien Powder" in reports, so correct the name while leaving past orders as they were
+the user raised the price of the coaching package; its internal catalog id is 26, only the price should change
+finance switched stock codes, so item 40 needs PRO-2027 in place of the old code and nothing else touched
+candle price went up
+item 8 price wrong
+rename the starter kit
+the yoga mat should be called travel mat now
+take the price off item 15, it varies
+item 23 has the wrong stock code, correct it
+change the big box's price to 65
+i raised the cost of our soap set this week but the goods here still show the old amount
+there's a spelling mistake in the name of item 31 and it shows on every report, fix only the name
+the stock code on one of our items belongs to something we no longer sell, clear only that
+product 12 price drop
+fix product 8's name
+blank out that sku
+annual plan is 490 now, edit product 12
+catalog item 5 has the wrong sku
+rename product 19 to starter kit v2
+take the list price off product 27
+marketing renamed the flagship bottle, change it on catalog id 3 but old orders should keep the old name
+raised prices monday, product 16 goes from 39 to 47, id and sku stay as they are
+someone typed the sku with a trailing space on product 33, correct that one field and nothing else
+edit a product
+update a product
+change a product
+modify a product
+edit product settings
+
+[ltv product upsert]
+add a product
+new product in the catalog
+Create or update a product keyed by your product id (or sku); revenue line items name it the same way
+ltv product upsert
+Keyed by --external-product-id, or by --sku when there is none.
+A field not given keeps its stored value.
+create or update product
+sync product catalog
+push our store items in by our product id
+add Pro plan at 49 with sku PRO-1
+new item launching Monday, put it in the catalog
+load an item from Shopify using its id
+make sure sku TEA-250 exists with price 14
+save an item whether or not it's already there
+nightly job sends every item from our store, it should add missing ones and refresh the rest by external id
+line items come through without a proper name because the catalog is empty, how do I put products in
+we're adding a starter kit for 29 bucks, I want sales of it to show up under one product name
+sync catalog from shop
+create item sku PRO-1
+put our new Growth plan in at 79
+save a product using our own store's product id
+new thing to sell, sku TEA-250, 14.50 each
+load shopify products, creating or refreshing each one
+register the course so order lines can use it
+ensure item EXT-901 exists with this name and price
+the store launched a magnesium bundle today, so it must be in the catalog before the first orders mention it
+nightly script goes through our shop's items and writes each by our own id, whether new or already there
+i'm about to record sales with sku HOODIE-L, but no such item exists; create it as "Hoodie Large", 45 dollars
+new thing for sale
+add tea set, $35
+save item, my code
+we start selling scarves on monday, get them in
+send my shop's goods over, adding or refreshing each
+our code is LAMP-2, call it desk lamp
+orders should recognise our new gift card's code
+my shop has its own number for everything, so save this one under that number whether or not it exists
+starting a new course next month for 199, put it on file so its sales show up by name
+each time a price changes in our shop i want the same item here to follow, matched on our code
+sync sku PRO-1
+add greens tub, $49
+load product, shopify id
+register item by our sku, create if missing
+new bundle at 79, key is BND-3
+push erp product codes into the catalog
+save this item whether or not it exists
+line items come through with sku GRN-60 and it isn't in the catalog, add it with name and price
+hourly cart sync, each product goes over keyed on our external id, new ones get made, old ones refreshed
+launching a trial size next week, put it on file under our product id TS-10 at 9.95
+
+[ltv products]
+product catalog
+list products
+products by sku
+The product catalog revenue line items and `ltv product upsert` write to, newest first
+ltv products
+what do we sell
+show every item in the catalog with prices
+which skus are on file
+what's the id for the travel mug
+is the annual plan in our product list yet
+newest items added to the catalog
+see list prices for all our plans
+I need the product ids so I can fix a couple of names, print the entire list
+how many items do we have in there, I think the store sync only brought over half
+check whether the gift card item made it in, just show me what the catalog has at the moment
+catalog items with prices
+show the newest items in the product catalog
+which skus are already in the system
+find the internal id of the Pro annual plan
+is a list price saved for the starter kit
+second page of catalog items, 200 per page
+names and codes of everything we have for sale
+i need to match our shop's items against the tracker's catalog, so give me everything with sku and price
+before recording an order line i want to check how the coaching package is spelled and coded in the catalog
+the user says a product is missing after yesterday's import; print the catalog, most recent first, so we can look
+everything we sell
+which items are saved
+find the lamp's number
+which goods are saved and at what price
+latest things added to our range
+do we have the gift box saved already
+let me see our price list as stored here
+i'm not sure all the things in my shop made it over, let me look through what is stored
+give me names and prices of all our goods so i can check them against the paper list
+what did we call that course when we put it in, let me scan through the items to find it
+show the catalog
+which skus are loaded
+price list on file
+product ids, I need the one for greens
+what do we sell according to the tracker
+all products with sku and list price
+AOV looks weird, let me see every catalog item and its price to find the one that's wrong
+did last night's cart sync bring in the new bundles, show me the most recent catalog rows
+devs need our internal product numbers next to the skus for mapping, print 500 of them
+why did product 12 drop
+look at product 4
+product sales dropped, which product
+sales by product
+
+[ltv revenue record]
+add a sale without a click
+log a refund for a customer
+enter an offline order
+record a disputed charge
+manual revenue correction
+Record a purchase, one-time charge, refund, chargeback or adjustment on a customer
+ltv revenue record
+Appends one event to the customer's revenue ledger (source api) and updates their totals.
+Refunds and chargebacks are sent positive and stored negative;
+a negative amount is only an adjustment.
+--idempotency-key makes a retry safe:
+the same request again records nothing and answers with the first event (duplicate:
+A different request under a used key (another amount, customer, items, ...) is refused naming idempotency_key and what differs, and records nothing:
+a different event needs its own key.
+record a refund
+add a purchase
+log a chargeback
+customer CUST-77 paid 49 dollars, put it in
+someone bought over the phone, add the sale
+enter a one time 250 setup fee, customer 12
+bank reversed a payment, take it off this buyer
+post an order with two line items for Ana
+knock 20 off customer 305's total as an adjustment
+an old invoice was paid by wire and isn't on the customer, add 1,200 to them dated last Friday
+my store needs to send each order here with its order number so retries don't double count the money
+we gave a customer their 80 dollars back on a normal order, not a subscription, how do I reflect that
+log a $49 purchase
+chargeback on customer 88
+customer CUST-77 bought two hoodies for 90 total
+add a phone sale to buyer 93's total
+give back 25 dollars on order ORD-1001
+correct a buyer's total by minus 12.50
+post a one-time $200 setup fee to customer 14
+send our checkout backend's order with line items
+the bank reversed a payment of 119 from SHOP-552, and that should lower the customer's lifetime total, with transaction id
+our store isn't connected, so i have to push each sale myself with an order number that makes retries safe
+a wire transfer for 3400 arrived yesterday from customer 61; it belongs in their spending history, dated when it landed
+someone paid cash, $80
+gave her money back
+bank reversed a payment
+a man bought two lamps, put it against him
+i refunded client 31 thirty dollars, write it down
+phone order for $120 that the website never saw
+one-off setup fee from Marsh & Sons, add it
+a lady paid me by cheque for a hat and a scarf and it needs to count towards her spending
+the card company sided with the buyer and took the 60 back, so his total here is now too high
+i'm sending over old sales one at a time and i'm afraid of entering one twice if the connection drops
+phone order, 149 bucks
+refund buyer 42 $40
+book a wire payment on CUST-310
+offline sale with two line items, customer 77
+manual adjustment, minus 15 on buyer 204
+backend upsell sold by the call center, add revenue
+visa clawed back order ORD-8812, take 89 off that customer's ledger and make sure a retry doesn't double it
+affiliate network paid a one time bonus tied to a customer, put it on their account dated last friday
+our cart isn't integrated yet, I need each purchase posted to the customer by our ref with sku and quantity
+log a $75 purchase for customer CUST-204
+customer got a refund of $30, record it
+record a chargeback on a customer
+add a one time setup fee of $200 to a client's account
+manual adjustment of minus $12 to a customer's total
+add an offline sale to a customer's history
+a customer paid by bank transfer, add the money to them
+enter order ORD-8812 with two line items for customer 91
+put a phone order against an email hash
+log last Friday's $310 purchase for merchant id M-55
+customer disputed the payment, take it off their value
+credit $20 back to a customer's lifetime revenue
+add store sales to a buyer who isn't in the system yet
+register revenue without a click for customer 1408
+purchase with sku and quantity on a customer record
+our POS took $149 from a regular yesterday, add it to what she has spent with us
+
+[ltv subscription event]
+log a rebill
+mark a subscriber as canceled
+recurring payment received
+refund a subscription payment
+Record a subscription's renewal (extends it, adds revenue), refund (negative revenue) or cancellation
+ltv subscription event
+renewal adds a renewal to the ledger (the subscription's amount unless --amount), extends the paid-through period and reactivates it;
+refund adds negative revenue;
+cancel marks it canceled and moves no money.
+--idempotency-key (or --transaction-id) makes a retried renewal or refund safe;
+a repeat answers changed:
+A different amount, time or transaction id under a used key is refused, naming the key, and records nothing.
+renew a subscription
+cancel sub_123
+subscription refund
+sub_889 just renewed for another month, log it
+this subscriber quit today, mark it canceled
+refund last month's charge on a membership
+monthly payment went through for sub_4410, extend it
+record that a yearly plan got paid again
+customer ended their plan, stop counting it in mrr
+Stripe charged the card again for sub_72, I need the revenue added and the paid-through date moved forward
+member complained and we returned 29 on their monthly plan, put that against the subscription itself
+our billing webhook fires twice sometimes, send the renewal with the charge id so it only counts once
+subscription sub_123 renewed
+cancel a customer's subscription
+refund last subscription payment
+billing took another 29 for sub_889, extend it
+mark plan sub_4410 as canceled, no money moves
+subscriber paid again this month, add it to revenue
+stripe says invoice paid for an existing recurring plan
+give back this month's 49 on sub_702
+renew sub_55 with a paid-through date of january 31
+our billing system reported a successful monthly charge ch_889 on a plan we already track, so add that cycle
+the customer quit their recurring plan today in chargebee; reflect that here so it stops counting as active
+an annual plan was charged a discounted 240 instead of its usual price, so log this cycle's payment that way
+her monthly payment arrived
+he stopped his membership
+returned last month's fee
+sub_881 paid for another month, note it
+member quit his plan by phone, no money moves
+the yearly plan for the dentist rolled over today
+return this month's fee for plan sub_440
+a member's card was charged again for the new month and i need that payment added and her time extended
+somebody on our monthly box doesn't want it any more, so end it from today without giving any money back
+our billing service says a plan was paid again at a lower price, note it as 19 instead of 29
+rebill hit, sub_123
+cancel sub_889
+rebill refunded, log it
+customer renewed at 29, extend the sub
+card went through on retry, mark renewal
+he quit the continuity, close sub_4471
+refund last month's charge on sub_902
+processor webhook says the monthly charge cleared as ch_889, book the money and push the paid through date out
+support cancelled someone's membership today, note it on the subscription, no money moves
+third rebill on the trial offer came in at a discounted 19, add it to the existing sub, retry safe
+
+[ltv subscription upsert]
+add a subscription
+new subscription
+record a customer's plan
+Create or update a subscription keyed by your billing system's id; MRR follows from amount and interval
+ltv subscription upsert
+the same id again updates it (and may move it to another customer).
+MRR is the amount normalized to a month (a trial carries none).
+create subscription record
+change subscription plan
+customer started a 29 a month plan, add it
+import a member from Stripe by their sub id
+put sub_310 on trial status
+upgraded from 29 to 99 monthly, update sub_55
+new quarterly subscriber at 120, save it
+mark sub_207 as paused in our numbers
+mrr is missing a bunch of members from our billing system, how do I load each one in
+Lena signed up for the yearly plan at 290, billing id is sub_Yr88, get that on her profile
+this membership got transferred to another customer and the price changed, write both onto the existing billing id
+create a subscription
+new $29 monthly plan
+sync subscriptions from stripe
+CUST-77 just started a yearly plan at 290
+customer switched from monthly to quarterly billing, change it
+put sub_123 on a trial until next friday
+someone upgraded, so sub_61 now costs 99 a month
+pause status for sub_340 from our billing system
+bring all recurring plans over from chargebee
+a new buyer took the $49 monthly tier in recurly, and it must exist here so recurring revenue is right
+backfill our 300 existing recurring plans by their billing ids, each with amount, interval, start date and owner
+sub_902 belongs to the wrong person after an account transfer; write it again under customer 71 with the same price
+new monthly member, $29
+put him on yearly
+start tracking her plan
+someone signed up to pay us 15 every week
+he moved from the small plan to the big
+client is on a two week trial, add that
+she's put her membership on hold for the summer
+a new member joined our club today paying 90 every three months, get that in so monthly totals are right
+our billing service has a plan numbered sub_702 for this person and nothing about it exists here yet
+the member who paid monthly has switched to paying 300 a year, change what we hold for that plan
+new sub, $29 monthly
+load stripe sub_551
+load new trial sub
+plan upgraded to 99 monthly, same sub id
+quarterly continuity for CUST-88 at 120
+mirror chargebee subscriptions into the tracker
+pause sub_300 with its status set to paused
+moving off recurly, for every live membership I need a record here with amount, interval and paid through date
+customer switched from monthly to yearly at 290, same billing id, so MRR should drop to the right number
+give sub_777 a 10 day grace before it goes past due, that processor retries slowly
+add a subscription for a customer
+new $49 a month plan for customer 1207
+record a yearly subscription at 590
+start a trial for customer ref U-3391
+mark subscription sub_8Kq2 as paused
+set the billing status to past due for sub_44120
+quarterly subscription, 90 dollars every three months
+weekly membership of 12 for this customer
+daily pass subscription at 3 a day
+import subscriptions from stripe one at a time by their stripe id
+move sub_7710 over to another customer
+upgrade their plan to Pro at 99, same subscription id
+allow ten days of grace before the subscription counts as late
+save a sub and create the customer from their hashed email if they aren't there
+sub_9912 is active again, change its status
+log the chargebee subscription with its start date and current period end
+
+[ltv subscriptions]
+who is on a paid plan
+list subscribers behind on payment
+show customers on a trial
+canceled subscribers list
+Account-wide subscription list joined to customers, filterable by lifecycle status
+ltv subscriptions
+list subscriptions
+past due members
+who's on trial
+show every subscriber and their plan
+which members have a failed payment
+names of people who cancelled their plan
+list only the paused subscriptions please
+all active plans, 200 per page
+see who is currently subscribed and what they pay
+I want to chase people whose card didn't go through, give me the past due ones with who they are
+trials are about to end this week and I'd like the list of people still in one
+going through canceled members to send a win-back email, need each one with their customer details
+list all subscriptions
+who is past due
+canceled subscribers
+which customers are on a free trial right now
+show every paused plan with the person behind it
+whose recurring payment failed and needs chasing
+names of everyone with an active recurring plan
+find the billing id of a customer's plan
+next 100 recurring plans after the first 100
+we're about to send a win-back email, so i need the people whose plans were canceled, with their contact info
+the user wants to phone anybody with a late payment, one row per plan with amount and customer, not totals
+i need to compare the recurring plans recorded here with the billing system's export, line by line, whatever their state
+who's on a plan
+people behind on payment
+members still on trial
+who quit their membership and what did they pay
+names of everyone paying us every month
+whose monthly card payment didn't go through
+which members have put things on hold
+i want to write to everybody whose free trial is running so i need their names and when it ends
+give me a roll of all our members and what each one pays, not just the total
+a few members cancelled last week and i would like to see who they are so i can ring them
+who's past due
+every active rebill
+canceled subs, with names
+list every membership that's on pause
+trials running right now and whose they are
+which customers have declined cards on continuity
+all subs with plan and billing amount
+dunning campaign goes out at noon, get me every customer whose subscription is past_due so I can upload the list
+winback push, I need the people who canceled their membership and what plan each one was on
+one line per continuity member please, not the totals, 500 at a time so I can page through
+
+[ltv summary]
+customer lifetime value
+Analyze Customer LTV
+Realized LTV totals — customers, revenue, avg LTV, AOV, repeat rate, MRR
+ltv summary
+average customer value
+overall ltv
+repeat purchase rate
+what has a customer been worth on average
+total customers and total revenue from them
+what's our average order value this year
+how many people come back and buy again, percentage
+lifetime value totals for customers from last quarter
+one quick overview of customer worth
+someone asked for our aov, repeat rate and average lifetime spend, can I get those in one place
+only for wholesale buyers, tier=wholesale, what's the average each has spent with us in total
+give me the headline customer numbers for people acquired since 2026-09-01, no breakdown needed
+total customers and revenue
+how much has a typical buyer spent so far
+what's our average order size this year
+one-line overview of what customers have been worth
+buyer count, earnings and orders for last quarter's intake
+what portion of buyers order a second time
+key numbers for people on plan=pro as a group
+the weekly email needs a headline: number of buyers, money collected, average spend each and how many came back
+my user asks "are our customers any good?" so begin with the actual account-wide totals before splitting them by anything
+for customers acquired since 2026-10-01, get realized average spend and order value as a single set of totals
+average spend per buyer
+buyer count, total spent
+do people come back
+how much does a typical buyer spend altogether
+what share of shoppers ever buy a second time
+how big is the usual order
+overall picture of my buyers for this year
+one simple set of totals please: how many people bought, what they spent and the average worth of each
+my partner asked what a buyer is worth to us so far, not a guess, only what really came in
+of the people we won in the last ninety days, how many are there and what have they spent
+overall customer LTV
+AOV and repeat rate
+average buyer value overall
+how much does one customer bring in, sitewide
+total customers, revenue and AOV for last month
+is our repeat purchase rate any good
+headline customer numbers for buyers from thisyear
+pitch deck needs one line on customer value, average LTV, order value and percent who buy again
+just the account totals, how many buyers and what have they really paid, no projections and no per source split
+vip customers only, what's their average order value and lifetime spend compared with what I'd call normal
+
+[ltv webhooks create]
+add a webhook
+new webhook endpoint
+send customer events to my server
+Register an endpoint for signed LTV events; its secret is shown once
+ltv webhooks create
+Deliveries are signed the Standard Webhooks way (webhook-id, webhook-timestamp, webhook-signature), so a Standard Webhooks library verifies them with the whsec_ secret;
+through 1.9.82 they also carry X-P202-Signature, sha256=HMAC-SHA256(body, secret).
+The secret is in this command's output and nowhere else, ever:
+--events chooses what is sent (default every event this version sends;
+* also takes events later versions add).
+The URL must be https and must not point at a private, loopback or metadata address.
+add ltv webhook
+send customer events out
+notify our server when a customer pays
+ping my https url when a subscription changes
+register hooks.example.com for revenue events
+have Zapier hear about every new customer sale
+set up a signed callback for customer updates
+push ltv events to our data warehouse url
+our crm should find out right away when somebody cancels, I have an endpoint ready to receive it
+dev needs a signing secret and an address registered so our backend gets customer changes as they happen
+instead of polling every hour, can it post to us whenever money gets recorded, only that event
+add a revenue webhook
+notify server of sales
+send events to zapier
+ping our backend whenever a subscription changes state
+register https://hooks.example.com/ltv to receive customer updates
+we want real-time customer events pushed to our crm
+set up a signed endpoint for revenue events only
+get a signing secret for a new event receiver
+post to slack's relay when a buyer's revenue changes
+instead of polling for new sales every five minutes, have the tracker call our https address whenever one is recorded
+the data team built a receiver and needs subscription and customer changes delivered there, plus the secret to verify them
+hook up n8n so its flow starts when a customer record changes; limit it to that kind of event
+notify another app automatically
+alert my server automatically
+send buyer changes elsewhere
+tell my other website whenever someone pays
+let our chat tool know whenever a member cancels
+developer gave me an https address for purchase alerts
+push new sales to https://alerts.example.com/in
+i want another program told automatically each time money comes in so i don't copy it over by hand
+the guy building our app needs a new feed of member changes sent to his address, with a password
+only when somebody's plan changes, message our own system, and give me the secret that goes with it
+send sales to zapier
+notify crm on revenue
+new endpoint, ltv events
+post subscription changes to hooks.example.com
+want a signed push when a customer updates
+register an https listener for revenue.recorded only
+pipe customer events to our warehouse
+integrator gave me a receiver url, subscribe it to rebills and cancels and give me the signing secret
+slack bot should ping when a sale lands, add its https address so ltv events get delivered there
+data team wants everything you emit, now and later, posted to their collector, set that endpoint up with all events
+add a ltv webhook
+new ltv webhook
+create a ltv webhook
+set up a ltv webhook
+make a new ltv webhook
+i need another ltv webhook
+new webhook
+create a webhook
+set up a webhook
+make a new webhook
+i need another webhook
+
+[ltv webhooks delete]
+stop sending customer events out
+remove an outbound notification endpoint
+drop a callback url and queue
+Delete a webhook and its queue; pending deliveries are dropped
+ltv webhooks delete
+--dry-run shows the webhook and how many deliveries, by status, go with it.
+delete a webhook
+remove old endpoint
+drop webhook 3
+stop sending customer events to that server
+that Zapier hook isn't used, get rid of it
+remove hooks 2 and 5 in one go
+how many queued deliveries go if I delete this
+we shut down the crm, take its callback off
+old agency still receives our sales events, cut off
+we have two hooks pointing at the same place and everything arrives twice, take one of them away
+that endpoint belongs to a contractor who left, so permanently remove it with whatever is still waiting
+switched to a new receiver last week and the previous url just errors, clear it out for good
+delete webhook 3
+stop sending events there
+remove an old receiver
+that endpoint was shut down, quit posting to it
+drop hooks 4 and 6 in one go
+how many queued deliveries go with receiver 2 removed
+the zapier hook is unused now, take it out
+unregister the staging url from customer events
+permanently remove a receiver without confirmation
+the contractor who ran this endpoint left, so it must no longer be registered or get our customer data
+i added the same address twice and everything arrives double; one of the two registrations has to go for good
+we replaced the crm, so its event receiver and whatever is still queued for it can be thrown away
+stop alerts for good
+remove old app's feed
+unhook our dead server
+our other website shut down, stop its buyer news
+take away address 2 that gets our sales alerts
+an ex-employee's app still receives our payments, remove it
+how many waiting messages vanish if feed 3 goes
+we no longer use the program that was being told about every sale, so remove that connection completely
+i set up two places to be told about payments and one was only a trial, get rid of it
+our old developer's address is still being sent news about our buyers and i want it removed, not just paused
+kill the zapier hook
+unsubscribe old crm endpoint
+stop pushing events to that url for good
+how many queued deliveries die with webhook 6
+remove hooks 2, 4 and 5 together
+client left, tear down their event feed
+old agency still gets our customer events at their server, cut that endpoint off permanently today
+we rebuilt the listener on a new domain so the previous webhook and whatever is queued for it can go
+check what would be lost, then remove the staging receiver, it was only there for the integration test
+delete a ltv webhook
+remove a ltv webhook
+get rid of a ltv webhook
+delete ltv webhook 5
+erase a ltv webhook
+remove a webhook
+get rid of a webhook
+delete webhook 5
+erase a webhook
+switch off the webhook
+stop sending the webhook
+
+[ltv webhooks deliveries]
+why did my webhook fail
+see endpoint responses and retries
+was the customer event delivered
+notification sending history
+A webhook's delivery log, newest first: status, attempts, next retry, last response
+ltv webhooks deliveries
+What the LTV Settings tab's Log shows (its last 25 by default;
+--limit up to 100), and the last attempt's response body or error ("curl:
+…", stored cut to 1,000 bytes).
+A delivery is retried with backoff and fails after max_attempts (6), which marks the webhook dead.
+Never the secret, and not the payload.
+webhook delivery log
+failed webhook sends
+webhook response errors
+why isn't my endpoint getting the revenue events
+what did our server answer to hook 3
+show the last 100 sends for this webhook
+which deliveries are still waiting to retry
+did yesterday's subscription event reach the crm
+only the failed ones for webhook 6
+our developer says nothing arrived this morning, can we see what was sent and what came back
+customer updates stopped showing up in hubspot, check the attempts on hook 2 and the error it got
+I fixed the certificate on our side, are the retries going through now or still getting refused
+did the event arrive
+failed deliveries, webhook 3
+why isn't our crm getting the revenue events
+what did our endpoint answer to the latest post
+is anything still waiting for hook 5
+show the last 100 attempts for this receiver
+when will the next retry to our server happen
+see the errors our endpoint returned for customer events
+the developer says nothing came in since noon, so check what receiver 2 was sent and what it answered
+i fixed a certificate problem on our server and need to see whether hook 7's newest posts were accepted
+our receiver shows as dead; before bringing it back, look at which posts failed, their attempts and the error
+did my app hear
+what failed to arrive
+why no sale alerts
+was anything sent to my other site yesterday
+what did their server answer to our sales message
+show the last hundred messages sent to feed 3
+is anything still waiting to reach our app
+the developer swears our system never told his about this morning's order, can i see what was sent and when
+some of the news about buyers isn't reaching our accounts program, let me see the error it gave back
+give me only the messages that never got through to address 5, with how many times you tried each
+crm hook failing, why
+webhook 3 delivery history
+last response from endpoint
+did our listener get the refund event
+failed pushes on hook 7
+how many retries before it gives up on us
+is anything still pending for webhook 2
+devs swear they return 200, show me what their server really answered on the last 50 attempts
+warehouse is missing yesterday's sales, check the send log for that endpoint and when the next retry is due
+integrator needs proof we posted the event, pull the attempts for hook 5 with status and response body
+
+[ltv webhooks list]
+which urls receive customer events
+show outbound notification endpoints
+where are revenue events sent
+List the account's LTV webhooks (the secrets are never shown again)
+ltv webhooks list
+list ltv webhooks
+where are events sent
+webhook ids
+which urls get our customer events
+show all registered callbacks for ltv
+is any of our hooks marked dead
+which events does each endpoint receive
+what's the id of the crm webhook
+do we have a hook for subscription changes
+new developer wants to know every place we push customer and revenue updates to, and whether they're active
+I want to remove one of the endpoints but don't know its number, show me what we have
+checking for leftovers from the previous agency, what addresses are getting our ltv data at the moment
+where do events go
+registered receiver urls
+which endpoints get told about customer revenue
+is any of our event receivers dead
+what id does the zapier hook have
+which event types is our crm endpoint subscribed to
+do we already push customer updates somewhere
+see all outgoing hooks for customer and subscription events
+security review: i need every outside address this install posts customer data to, and which events each one receives
+before adding another receiver i should check that https://hooks.example.com isn't registered already, so print them all
+the user forgot which endpoint is active; show the registered ones with their status so i can pick an id
+where sale alerts go
+who hears about payments
+which addresses get told
+how many outside programs hear about our buyers
+is the feed to our accounts program still alive
+what number is the connection to my chat tool
+show every place that gets news when somebody pays
+i took over this shop and want to know which outside websites are being sent information about our buyers
+one of the feeds to our other programs has died i think, show me them all so i see which
+before i add another address for payment news let me see the ones we have and what each gets
+which endpoints get events
+hook ids and urls
+who gets our events
+is any webhook marked dead
+what's subscribed to revenue events
+every outbound hook on this account
+do we already push to make.com
+security audit, I have to name every outside url that customer and revenue events are being sent to
+need the id of the crm listener before I can rotate its key, show me all the registered hooks
+took over this install, no idea what the last guy wired up, which addresses are receiving ltv events
+show all ltv webhooks
+show my ltv webhooks
+what ltv webhooks do i have
+which ltv webhooks are there
+all my ltv webhooks
+list webhooks
+show all webhooks
+show my webhooks
+what webhooks do i have
+which webhooks are there
+all my webhooks
+
+[ltv webhooks revive]
+revive webhook
+reactivate webhook
+webhook stopped sending
+resend missed webhook deliveries
+Reactivate a dead webhook and send what it missed in the last 7 days
+ltv webhooks revive
+A webhook is marked dead when one delivery fails 6 times (about an hour of retries);
+while it is dead its deliveries are held, never tried.
+Reviving keeps its id, URL and secret (the Landing Page Optimizer's pairing goes on without pairing again).
+Every delivery it did not deliver from the last 7 days is sent, oldest first, each with its own X-P202-Delivery:
+again for the failed and held ones, and the ones still pending with their failure count back at 0;
+a delivered one never is.
+--requeue=false revives it for new events only, and holds the ones still pending too.
+An active webhook is left as it is (revived:
+A revival waits up to 20 seconds for a cron run that is sending;
+a 409 means it was still sending, and nothing changed.
+revive dead webhook
+turn webhook back on
+resend missed webhooks
+endpoint was down all weekend, send what it missed
+webhook 3 died, bring it back to life
+restart the hook but skip the old events
+our server is fixed, start delivering to it again
+hook got disabled after too many failures, re-enable it
+replay last week's undelivered customer events
+the certificate expired and the callback went dead, it's renewed now so reactivate it and catch up
+it says dead next to our crm endpoint, no new secret needed, just get the same one going again
+receiver was offline for three days and gave up, switch it back on for new events only please
+revive dead webhook 3
+endpoint is back, resend
+turn hook on again
+server was down yesterday, replay the events it missed
+receiver stopped after six failures, bring it back
+reactivate hook 5 but only for new events
+send everything undelivered from the past week again
+events have been held since the outage, release them
+restart crm deliveries without a new url or secret
+the certificate expired and the hook was marked dead; it's fixed now, so start sending again and catch up
+my user's endpoint works again, and they want the missed revenue posts rather than setting it up anew
+bring receiver 8 back to life without the backlog, because we already loaded those old events by hand
+alerts stopped, restart them
+bring back dead feed
+resend what app missed
+our server is fixed now, start sending again
+feed 3 gave up after many failures, wake it
+turn sale alerts back on, skip the old ones
+catch my other system up on this week's payments
+the program that hears about sales was broken for two days and works again, send it everything it missed
+it says the connection is dead because our site was offline, how do i restart it without setting up again
+get the stopped payment news flowing to our accounts app again, only new things, i typed the old ones
+endpoint's back, resume sending
+wake dead webhook 3
+replay missed hook events
+listener was down overnight, resend what it missed
+turn hook 6 back on, new events only
+crm hook died after six failures, restart it
+re-enable the endpoint without changing its secret
+expired cert on our server got the hook marked dead, cert is fixed, bring it back and catch it up
+don't want to recreate it and re-pair, just get the dead hook going again with the queued stuff sent
+warehouse was migrated over the weekend and refused everything, start webhook 9 again and skip the backlog
+
+[ltv webhooks rotate-secret]
+rotate webhook secret
+new webhook signing secret
+webhook secret leaked
+change webhook secret
+New signing secret, shown once; the old one also signs for --overlap-hours
+ltv webhooks rotate-secret
+For --overlap-hours (default 24, up to 168) every delivery carries a second webhook-signature by the old secret, so the receiver can change to the new one without a delivery failing;
+--overlap-hours 0 stops the old one at once.
+X-P202-Signature uses the new secret from the start.
+The Landing Page Optimizer's webhook is refused:
+connect the optimizer again instead.
+new signing secret
+change the key that signs our callbacks
+lost the whsec for hook 3, get another
+replace the signing key, old one valid 48 hours
+kill the old webhook secret immediately
+someone posted our whsec key in slack
+give hook 5 a fresh signing key
+a contractor who had our callback signing key left, so swap it and make the previous one stop right away
+security policy says we change keys every quarter, do the callback one without breaking deliveries while we deploy
+never saved the secret when I set the endpoint up and it won't show again, how do I get another
+new webhook signing key
+our signing secret leaked
+someone committed the whsec_ value to github, replace it
+i lost the secret for this receiver, issue another
+change event signature key with a 48 hour overlap
+new signing key, old one dies right away
+swap the key our endpoint uses to verify posts
+quarterly key change for the crm event receiver
+we never saved the hook's verification key and it can't be shown again, so generate a fresh one
+an engineer who knew the signing value left; give hook 4 a new one and stop honouring the old immediately
+security policy wants keys changed quarterly, but deliveries must keep verifying for a week while our servers switch over
+alert password leaked
+new password for feed
+replace feed 3's secret
+i lost the code proving sale alerts are real
+someone posted our alert signing password in public
+an ex-worker knows the feed's secret, make another
+change the feed's password without anything breaking tonight
+we never wrote down the secret shown when we connected our app and the developer needs it, make another
+our security person wants the payment messages' password swapped, with both working for two days while we change over
+the secret for the messages to our app got out, so the old one must stop working this very second
+whsec leaked in slack
+new hook signing key
+cycle the webhook secret
+dev left, change the hmac key on webhook 5
+lost the hook's secret, issue another one
+kill the old signing secret immediately, no overlap
+quarterly key rotation for our event endpoint
+contractor had the whsec in his repo, swap it now and let the old one die at once
+receiver team needs two days to deploy, issue a fresh signing key but keep the previous one valid 48 hours
+signatures stopped verifying and nobody wrote the key down, generate a new one for the crm hook, same url

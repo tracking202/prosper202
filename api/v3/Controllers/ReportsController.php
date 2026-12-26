@@ -3746,15 +3746,17 @@ class ReportsController
             LEFT JOIN 202_locations_country gcountry ON gcountry.country_id = gcity.main_country_id
             $regionJoin";
         }
-        $stmt = $this->prepare("SELECT de.{$lv['id']} AS location_id, $region AS region_id,
+        // Grouped by the region under a name no column has: a GROUP BY takes a
+        // column of the clicks before a selected name.
+        $stmt = $this->prepare("SELECT de.{$lv['id']} AS location_id, $region AS place_region_id,
                 FLOOR(de.click_time / $bucket) AS bucket, SUM($cost) AS cost, SUM(de.leads) AS sales,
                 SUM($cost * $age) / NULLIF(SUM($cost), 0) / 86400 AS mean_age_days
             FROM 202_dataengine de
             {$ledger?->join}
             $regionJoin
             WHERE " . implode(' AND ', $where) . '
-            GROUP BY location_id, region_id, bucket
-            ORDER BY location_id, region_id, bucket');
+            GROUP BY location_id, place_region_id, bucket
+            ORDER BY location_id, place_region_id, bucket');
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Geo dispersion query failed');
 
@@ -3763,7 +3765,7 @@ class ReportsController
             if (!is_numeric($r['cost'] ?? null) || !is_numeric($r['sales'] ?? null)) {
                 throw new DatabaseException('Geo dispersion cost or sales is not a number');
             }
-            $id = self::geoId(['id' => (int) $r['location_id'], 'region_id' => $r['region_id'] === null ? null : (int) $r['region_id']]);
+            $id = self::geoId(['id' => (int) $r['location_id'], 'region_id' => $r['place_region_id'] === null ? null : (int) $r['place_region_id']]);
             if (!isset($wanted[$id])) {
                 continue;
             }
@@ -3856,7 +3858,7 @@ class ReportsController
             LEFT JOIN 202_locations_country gcountry ON gcountry.country_id = gcity.main_country_id
             $regionJoin";
         }
-        $stmt = $this->prepare("SELECT de.{$lv['id']} AS location_id, $region AS region_id, ref.ppc_network_id AS source_id,
+        $stmt = $this->prepare("SELECT de.{$lv['id']} AS location_id, $region AS place_region_id, ref.ppc_network_id AS source_id,
                 CASE WHEN $age < $hourly THEN FLOOR($age / 3600) ELSE $dailyFrom + FLOOR($age / 86400) END AS bucket,
                 SUM($cost) AS cost, SUM($cost * $age) / NULLIF(SUM($cost), 0) / 86400 AS mean_age_days
             FROM 202_dataengine de
@@ -3864,7 +3866,7 @@ class ReportsController
             LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
             $regionJoin
             WHERE " . implode(' AND ', $where) . '
-            GROUP BY location_id, region_id, source_id, bucket');
+            GROUP BY location_id, place_region_id, source_id, bucket');
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Geo late sales query failed');
 
