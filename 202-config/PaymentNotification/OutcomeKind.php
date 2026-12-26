@@ -12,6 +12,8 @@ enum OutcomeKind: string
 {
     case RECORDED = 'recorded';
     case REVERSED = 'reversed';
+    /** A refund or chargeback was undone: its reversal is taken off, and the sale counts again. */
+    case RESTORED = 'restored';
     /** A retry of a payment or refund already on file, stating the same amount. */
     case DUPLICATE = 'duplicate';
     case TEST = 'test';

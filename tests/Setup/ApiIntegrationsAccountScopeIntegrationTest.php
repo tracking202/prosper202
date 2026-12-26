@@ -403,6 +403,19 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         return ['token' => 'SESSION', $flag => '1', $field => $value];
     }
 
+    /** Saving replaces the whole list, so a card with a saved one says to paste them all. */
+    public function testACardThatTakesSeveralSecretsCountsThemAndSaysTheyAreReplacedTogether(): void
+    {
+        $says = 'Saving replaces every saved one: paste them all.';
+        self::assertStringNotContainsString($says, self::page(self::PAGE), 'nothing saved, nothing replaced');
+        $two = ['whsec_PageTestSigningSecret0001', 'whsec_PageTestSigningSecret0002'];
+        \Tests\Support\StoredShopifySecret::set(self::$db, self::USER, implode("\n", $two), 'stripe_webhook_secrets');
+        $out = self::page(self::PAGE);
+        self::assertNoSecret($out, 'the Stripe card', ...$two);
+        self::assertMatchesRegularExpression('~signing secret:</span>\s*<span data-saved-secret>2 saved<~', $out);
+        self::assertSame(1, substr_count($out, $says));
+    }
+
     public function testNoIntegrationSecretReachesThePage(): void
     {
         $out = self::page(self::PAGE);

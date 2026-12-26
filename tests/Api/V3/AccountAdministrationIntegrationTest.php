@@ -531,7 +531,10 @@ final class AccountAdministrationIntegrationTest extends TestCase
         $answer = $this->admin()->integrations(['HTTPS' => 'on', 'SERVER_NAME' => 'ignored.example', 'SERVER_PORT' => 443, 'DOCUMENT_ROOT' => dirname(__DIR__, 3)])['data'];
         self::assertSame('https://track.example.com/', $answer['base_url']);
         $byKey = array_column($answer['integrations'], null, 'integration');
-        self::assertSame(['clickbank', 'jvzoo', 'jvzoo_vendor', 'paykickstart', 'shopify', 'zaxaa'], array_keys($byKey));
+        self::assertSame(
+            ['clickbank', 'digistore24', 'jvzoo', 'jvzoo_vendor', 'paykickstart', 'shopify', 'stripe', 'zaxaa'],
+            array_keys($byKey)
+        );
         self::assertSame('https://track.example.com/tracking202/static/cb202.php', $byKey['clickbank']['url']);
         self::assertSame(
             'https://track.example.com/tracking202/static/jvzoo.php?role=affiliate',
@@ -592,6 +595,15 @@ final class AccountAdministrationIntegrationTest extends TestCase
             self::assertIsInt($byKey['shopify']['secret_set_at'], 'when it was set, from the sealed store');
             self::assertNull($byKey['shopify']['previous_secret_expires_at']);
             self::assertStringNotContainsString('demo-store-webhook', (string) json_encode($answer));
+        }
+        $two = 'whsec_P202testSigningSecretNumberOne' . "\n" . 'whsec_P202testSigningSecretNumberTwo';
+        foreach ([[$two, true, 2], [null, false, 0]] as [$stored, $usable, $count]) {
+            \Tests\Support\StoredShopifySecret::set(self::$db, self::ADMIN, $stored, 'stripe_webhook_secrets');
+            $server = ['HTTPS' => 'on', 'SERVER_NAME' => 'ignored.example', 'SERVER_PORT' => 443,
+                'DOCUMENT_ROOT' => dirname(__DIR__, 3)];
+            $listed = $this->admin()->integrations($server)['data']['integrations'];
+            $stripe = array_column($listed, null, 'integration')['stripe'];
+            self::assertSame([$usable, $count], [$stripe['secret_stored'], $stripe['keys_stored']]);
         }
         self::q('UPDATE 202_users_pref SET cb_key = NULL, cb_verified = 0, paykickstart_ipn_secret_keys = NULL,'
             . ' jvzoo_ipn_secret_key = NULL WHERE user_id = ' . self::ADMIN);

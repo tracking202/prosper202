@@ -58,10 +58,13 @@ final class ClickAnswersAreWordedByTheProviderTest extends TestCase
                 . ' use for any tracker, so it names no click rather than being refused, and the answer shows the'
                 . ' value, which a Notification does not carry',
         ],
+        '202-config/PaymentNotification/Stripe/StripeAdapter.php' => [
+            'NO_CLICK' => 'deliveryStatus() reads the Processor\'s answer to choose the HTTP status; it words none',
+        ],
     ];
 
     /** Words of a click field that are English, not a provider's names. */
-    private const PLAIN_WORDS = ['in', 'or', 'no', 'the', 'tracking', 'code'];
+    private const PLAIN_WORDS = ['in', 'or', 'no', 'the', 'tracking', 'code', 'starting', 'with'];
 
     /** The tokens a class name is written in. */
     private const NAMES = [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED];

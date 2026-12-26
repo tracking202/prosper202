@@ -22,7 +22,7 @@ final class ConversionSourceListsTest extends TestCase
     /** @return list<string> */
     private static function quoted(string $list): array
     {
-        preg_match_all('/"([a-z_]+)"|\'([a-z_]+)\'/', $list, $m);
+        preg_match_all('/"([a-z0-9_]+)"|\'([a-z0-9_]+)\'/', $list, $m);
         $out = [];
         foreach ($m[1] as $i => $double) {
             $out[] = $double !== '' ? $double : $m[2][$i];

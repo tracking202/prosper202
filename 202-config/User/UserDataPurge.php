@@ -169,6 +169,7 @@ final class UserDataPurge
         'DELETE FROM 202_inbound_log_prune WHERE user_id = ?',
         'DELETE FROM 202_postback_queue WHERE user_id = ?',
         'DELETE FROM 202_held_payment_notifications WHERE user_id = ?',
+        'DELETE FROM 202_payment_references WHERE user_id = ?',
         'DELETE FROM 202_shopify_pending_refunds WHERE user_id = ?',
         'DELETE FROM 202_shopify_refund_transactions WHERE user_id = ?',
     ];

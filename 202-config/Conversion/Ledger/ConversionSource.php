@@ -24,6 +24,8 @@ enum ConversionSource: string
     case JVZOO = 'jvzoo';
     case SHOPIFY = 'shopify';
     case ZAXAA = 'zaxaa';
+    case STRIPE = 'stripe';
+    case DIGISTORE24 = 'digistore24';
     case APP_INSTALL = 'app_install';
     case GOAL = 'goal';
     case LEGACY_BASELINE = 'legacy_baseline';

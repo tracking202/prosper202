@@ -302,6 +302,7 @@ function RunHourlyCronJob()
         PruneInboundLog();
         PruneContactHashes();
         PruneLicenceAnswers();
+        PrunePaymentReferences();
         PruneWaitingPostbacks();
 
         // The audit log's lines past the days an administrator keeps them; none by default.
@@ -925,6 +926,21 @@ function PruneLicenceAnswers(): void
         }
     } catch (\Throwable $e) {
         error_log('Licence answers prune failed: ' . $e->getMessage());
+    }
+}
+
+/** Which sale a platform's payment belongs to, once it is too old to be refunded or disputed (PaymentReferences). */
+function PrunePaymentReferences(): void
+{
+    try {
+        $deleted = (new \Prosper202\PaymentNotification\PaymentReferences(
+            new \Prosper202\Database\Connection(getDatabaseConnection())
+        ))->prune(time());
+        if ($deleted > 0) {
+            echo 'Payment platforms: ' . $deleted . ' old payment reference(s) deleted<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Payment references prune failed: ' . $e->getMessage());
     }
 }
 

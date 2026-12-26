@@ -136,8 +136,7 @@ refund is converted first and then taken off each goal's amount in turn.
   destination, rather than sent under a currency it may not be in. Once you
   record the currency of those conversions (below), what was held back from
   a destination is sent at the next run.
-- **Refunds from a payment platform** (Shopify, PayKickstart, JVZoo, Zaxaa)
-  are held to the currency of the sale they take back, not to your
+- **Refunds from a payment platform** are held to the currency of the sale they take back, not to your
   account's currency of the day: a sale recorded in dollars is refunded in
   dollars after your account moved to euros, and the two net. A refund
   stated in any other currency than its sale's is refused.

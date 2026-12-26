@@ -9,6 +9,7 @@ use Prosper202\Database\SchemaVersion;
 use Prosper202\InboundLog\Entry;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\InboundLog\Redactor;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\Shopify\SettlementCoordinator;
 use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 
@@ -65,6 +66,10 @@ final class Receiver
                     . ' Send it again once it has run.');
             }
         }
+        if ($outcome->accountId === null && count($this->verifiedFor) === 1) {
+            // One that names no click, or none of the account's: its account finds it in its own inbound log.
+            $outcome = new Outcome($outcome->kind, $outcome->message, $outcome->conversionId, $this->verifiedFor[0]);
+        }
         error_log($this->logLine($request, $outcome, $notification));
         try {
             $endpoint = $this->provider->source()->value;
@@ -109,11 +114,11 @@ final class Receiver
         try {
             $secrets = $this->provider->storedSecrets(new Connection($this->db));
         } catch (\Throwable $e) {
-            error_log($name . ' notification: the stored secret keys could not be read: ' . $e->getMessage());
+            error_log($name . ' notification: the stored secrets could not be read: ' . $e->getMessage());
 
             return [new Outcome(
                 OutcomeKind::FAILED,
-                'The stored secret keys could not be read just now; nothing was recorded. Send it again.'
+                'The stored secrets could not be read just now; nothing was recorded. Send it again.'
             ), null];
         }
         $verification = null;
@@ -123,7 +128,11 @@ final class Receiver
                 return [new Outcome(
                     OutcomeKind::UNVERIFIED,
                     'The notification\'s ' . $this->provider->signatureField() . ' does not verify with any '
-                    . $name . ' secret key stored in'
+                    . (
+                        Registry::ofSource($this->provider->source())?->secret?->label
+                        ?? $name
+                        . ' secret'
+                    ) . ' stored in'
                     . ' Prosper202 (Account > API integrations > ' . $name . '); nothing was recorded.'
                 ), null];
             }
@@ -160,6 +169,15 @@ final class Receiver
 
         $sale = null;
         try {
+            if ($this->provider instanceof KeepsPaymentReferences) {
+                // Kept before the sale, so a refund sent right after it finds them; kept again unchanged by a retry.
+                (new PaymentReferences(new Connection($this->db)))->keep(
+                    $verification->accounts(),
+                    $this->provider->source(),
+                    $this->provider->paymentReferences(),
+                    time()
+                );
+            }
             if ($this->provider instanceof ShopifyAdapter && $this->provider->settlement() !== null) {
                 $outcome = (new SettlementCoordinator($this->db, $this->provider))
                     ->accept($this->provider->settlement(), $verification, $request);

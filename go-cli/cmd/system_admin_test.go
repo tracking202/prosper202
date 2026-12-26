@@ -714,7 +714,7 @@ func TestRecordHeldSendsTheIntegrationAndRefusesAnythingElseBeforeAnyRequest(t *
 			sent := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })
 			_, _, err := executeCommand(args...)
 			assertValidationError(t, err)
-			if !strings.Contains(err.Error(), "paykickstart, shopify, zaxaa") || !strings.Contains(hintFor(err), "p202 system integrations") {
+			if !strings.Contains(err.Error(), "digistore24, paykickstart, shopify, stripe, zaxaa") || !strings.Contains(hintFor(err), "p202 system integrations") {
 				t.Errorf("error %q / hint %q", err, hintFor(err))
 			}
 			if len(*sent) != 0 {

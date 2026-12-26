@@ -51,7 +51,7 @@ uploading a revenue report — the UI's Update section — are in the
 | `time_from` | string | — | Start, inclusive: unix seconds, a date (`2026-10-01`, from its first second in the account's timezone) or a time with its offset (`2026-10-01T09:30:00Z`) |
 | `time_to` | string | — | End, inclusive: the same forms; a date runs through its last second |
 | `click_id` | integer | — | Only this click's conversions |
-| `source` | string | — | Only conversions this source produced (`pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `app_install`, `goal`, `legacy_baseline`) |
+| `source` | string | — | Only conversions this source produced (`pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `stripe`, `digistore24`, `app_install`, `goal`, `legacy_baseline`) |
 | `match_method` | string | — | Only conversions whose click was found this way (`click_id`, `ad_click_id`, `cookie`, `visitor_id`, `visitor_cookie`, `same_ip`, `unknown`; [below](#how-each-conversions-click-was-found)) |
 | `goal` | integer | — | Only this goal's outcomes, under every version of it |
 
@@ -308,7 +308,7 @@ consent, a transaction id already on file, a click that has converted (when
 there is no transaction id), and a click whose traffic source has a browser
 pixel on `gpb.php`. A bad click id, campaign or token is refused before
 anything is kept, with the same status as ever. Pixels and payment platforms
-(ClickBank, JVZoo, PayKickstart, Shopify, Zaxaa) are not changed.
+are not changed.
 
 **What differs when it is on.**
 

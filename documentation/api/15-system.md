@@ -631,13 +631,14 @@ The base is the one tracker links use: the caller's own tracking domain (or,
 when none is set, the host the request arrived at) and the install's path, as
 the API integrations page builds it for the signed-in user. `secret_stored`
 says whether the caller has stored the key each notification is checked with (null: it needs
-none); PayKickstart's `keys_stored` counts its IPN secret keys, one for each
-PayKickstart campaign. The secrets are never served — `PUT
+none); `keys_stored`, for an integration that takes a list, counts them:
+PayKickstart's IPN secret keys, one for each PayKickstart campaign, and
+Stripe's signing secrets, one for each webhook endpoint. The secrets are never served — `PUT
 /users/{id}/preferences` sets them, and its `GET` answers each only as
 `{"stored": true}` or `{"stored": false}`.
 
-Shopify's secret is kept sealed in the integration secrets store
-(`documentation/features/integration-secrets.md`): its entry also says when
+Shopify's, Stripe's and Digistore24's secrets are kept sealed in the integration secrets store
+(`documentation/features/integration-secrets.md`): the entry also says when
 it was set (`secret_set_at`, Unix seconds, null when none is) and, after a
 rotation on Account › API integrations, until when the secret it replaced
 still verifies webhooks (`previous_secret_expires_at`, else null). A stored

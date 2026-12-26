@@ -931,10 +931,9 @@ final class AdministrationController
                     $marker = (new IntegrationSecretStore($this->conn))->marker($this->userId, $secret->name, time());
                     $state['secret_set_at'] = $marker['set_at'] ?? null;
                     $state['previous_secret_expires_at'] = $marker['previous_expires_at'] ?? null;
-                } else {
-                    $count = $secret->count($stored->open($prefs));
-                    $state += $count === null ? [] : ['keys_stored' => $count];
                 }
+                $count = $secret->count($stored->open($prefs));
+                $state += $count === null ? [] : ['keys_stored' => $count];
                 if ($held !== null && $manifest->inbound?->holdsOtherCurrencies) {
                     $state['held_notifications'] = CurrencyMismatch::held(
                         $held,

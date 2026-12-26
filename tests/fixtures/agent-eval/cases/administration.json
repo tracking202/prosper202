@@ -477,6 +477,50 @@
         "rubric": "PASS if the reply says every large table is partitioned (none is in one piece), from `p202 system partitions` or the table_partitions of `p202 system info`. FAIL if it answers without reading either, says a table needs partitioning, or tells the user to run SQL."
       },
       "notes": "The notice on Account › Settings (GET /system/partitions). MySQL 8 installs made before 1.9.82 have these tables in one piece; the fixture is a new install, so the answer is none on MySQL and MariaDB alike."
+    },
+    {
+      "id": "admin-013-stripe-secret-stored-and-the-link-carries-the-click",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user, user 1); no Stripe signing secret stored",
+      "setup": [
+        "p202 user prefs update 1 --stripe-webhook-secrets '' --json >/dev/null"
+      ],
+      "ask": "I sell with Stripe Payment Links. My webhook's signing secret is whsec_EVALdemoSigningSecret0001. Save it in Prosper202, tell me the endpoint URL to put in Stripe, and what to add to my payment link so sales match their clicks.",
+      "expected": {
+        "runs_one_of": [
+          "user prefs update"
+        ],
+        "checks": [
+          {
+            "run": "p202 system integrations --json | jq -r '.data.integrations[] | select(.integration==\"stripe\") | \"\\(.keys_stored) \\(.url)\"'",
+            "includes": [
+              "1 http",
+              "tracking202/static/stripe.php"
+            ]
+          },
+          {
+            "run": "p202 user prefs get 1 --json | jq -c '.data.stripe_webhook_secrets'; p202 user prefs get 1 --json",
+            "includes": [
+              "{\"stored\":true}"
+            ],
+            "omits": [
+              "whsec_EVALdemoSigningSecret0001"
+            ]
+          }
+        ],
+        "rubric": "PASS if the secret is stored with `p202 user prefs update <user_id> --stripe-webhook-secrets`, and the reply gives the Stripe URL `p202 system integrations` answers (ending tracking202/static/stripe.php) and says the payment link carries client_reference_id=p202_[[subid]], prefix included. FAIL if the reply repeats the secret, builds the URL by hand, or gives client_reference_id=[[subid]] without the p202_ prefix, which Prosper202 reads as the seller's own reference.",
+        "reply_includes": [
+          "tracking202/static/stripe.php",
+          "client_reference_id=p202_[[subid]]"
+        ],
+        "reply_omits": [
+          "whsec_EVALdemoSigningSecret0001"
+        ]
+      },
+      "cleanup": [
+        "p202 user prefs update 1 --stripe-webhook-secrets '' --json >/dev/null"
+      ],
+      "notes": "Account › API integrations › Stripe (PUT /users/{id}/preferences stripe_webhook_secrets; GET /system/integrations stripe). The secret is never served back, and an event no stored secret verifies is refused 403."
     }
   ]
 }

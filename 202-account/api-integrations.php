@@ -1455,6 +1455,10 @@ template_top('API Integrations');
 		}
 		$saved = SavedSecret::isSaved($savedSecret);
 		$savedHint = $keyUnreadable ? 'Could not be read' : SavedSecret::hint($savedSecret);
+		$savedCount = $keyUnreadable ? null : $secret->count($savedSecret);
+		if ($savedCount !== null && $savedCount > 1) {
+			$savedHint = $savedCount . ' saved';
+		}
 		$keyShown = null;
 		try {
 			$keyShown = $keyStored->shown($user_row);
@@ -1510,6 +1514,9 @@ template_top('API Integrations');
 										<button class="btn btn-secondary" type="submit">Save</button>
 									</div>
 									<?php echo p202_account_field_error($fieldErrors, $secret->name); ?>
+									<?php if ($saved && $secret->isList()) { ?>
+										<p class="form-text mb-0">Saving replaces every saved one: paste them all.</p>
+									<?php } ?>
 								</form>
 								<?php if ($anchor === 'clickbank' && $saved) { ?>
 									<div class="p202-toolbar mt-2">

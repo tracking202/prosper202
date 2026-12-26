@@ -1061,7 +1061,7 @@ starts names the one it meant, the same block twice is a 409 naming the entry.
 ```
 p202 conversion list   [--limit 50] [--offset 0] [--campaign-id N] [--all]
                        [--time-from T] [--time-to T] [--click-id N]
-                       [--source pixel|postback|universal_pixel|api|subid_upload|revenue_upload|legacy_pixel|clickbank|paykickstart|jvzoo|shopify|zaxaa|app_install|goal|legacy_baseline]
+                       [--source pixel|postback|universal_pixel|api|subid_upload|revenue_upload|legacy_pixel|clickbank|paykickstart|jvzoo|shopify|zaxaa|stripe|digistore24|app_install|goal|legacy_baseline]
                        [--match-method click_id|ad_click_id|cookie|visitor_id|visitor_cookie|same_ip|unknown]   # how the click was found; visitor_cookie, same_ip = inferred
                        [--goal N] [--json]
 p202 conversion match-methods [--aff-campaign-id N] [--period P] [--time-from T] [--time-to T] [--json]
@@ -1081,7 +1081,7 @@ p202 conversion offline-export --format google|google_uploads|microsoft [--days 
                        [--output FILE] [--summary] [--json]
                        # Setup › Offline Conversions: the Google Ads / Microsoft Advertising import CSV;
                        # --summary says how many conversions it holds and why each other one is left out
-p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint pb|gpb|px|gpx|upx|clickbank|jvzoo|paykickstart|shopify|zaxaa]
+p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint pb|gpb|px|gpx|upx|clickbank|digistore24|jvzoo|paykickstart|shopify|stripe|zaxaa]
                        [--search SUBID|TXID] [--click-id N] [--postback-id N] [--limit 1-500] [--before ID] [--json]
                        # Setup › Inbound Log: postbacks, pixels and IPNs received, newest first, with why each was refused,
                        # what to do about it (fix) and whether it can be recorded now (can_record)
@@ -1714,7 +1714,7 @@ p202 system traffic-source-owners repair --all [--force]                        
 p202 system traffic-source-owners split <ppc_network_id> [--force]                  # a copy of its own for each named_by user; their accounts move onto it
 # Admin and a role with access_to_api_integrations:
 p202 system integrations [--json]   # notification URLs per integration; secret_stored, never the secret; held_notifications (recordable, waiting) and jvzoo no_role_url
-p202 system integrations record-held <paykickstart|shopify|zaxaa> [--json]   # record the notifications held for their currency, once the account counts in it; run again while left > 0
+p202 system integrations record-held <digistore24|paykickstart|shopify|stripe|zaxaa> [--json]   # record the notifications held for their currency, once the account counts in it; run again while left > 0
 ```
 
 - A key whose user is not an Admin or the Super user gets exit 2 with

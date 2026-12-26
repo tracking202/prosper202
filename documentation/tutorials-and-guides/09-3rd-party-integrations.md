@@ -7,11 +7,13 @@ Currently inside your Prosper202 Install, we support a number of 3rd party integ
 | Integration | Direction | What the secret does | Secret | URLs to give the provider | Holds a sale in another currency |
 | ----------- | --------- | -------------------- | ------ | ------------------------- | -------------------------------- |
 | [ClickBank](#clickbank-sales-notification) | inbound | decrypts each notification | `cb_key` | INS URL (`tracking202/static/cb202.php`) |  |
+| [Digistore24](#digistore24) | inbound | verifies the signature of each notification | `digistore24_passphrase` | IPN URL (`tracking202/static/digistore24.php`) | yes |
 | [IPQualityScore](#ipqualityscore) | outbound | sent to the provider with each request | `ipqs_api_key` |  |  |
 | [JVZoo](#jvzoo) | inbound | verifies the signature of each notification | `jvzoo_ipn_secret_key` | Affiliate IPN URL (`tracking202/static/jvzoo.php?role=affiliate`), Vendor JVZIPN URL (`tracking202/static/jvzoo.php?role=vendor`) |  |
 | [PayKickstart](#paykickstart) | inbound | verifies the signature of each notification | `paykickstart_ipn_secret_keys` | IPN URL (`tracking202/static/paykickstart.php`) | yes |
 | [Shopify](#shopify) | inbound | verifies the signature of each notification | `shopify_webhook_secret` | Webhook URL (`tracking202/static/shopify.php`) | yes |
 | [Slack](#slack-integration) | outbound | the address each message is sent to | `user_slack_incoming_webhook` |  |  |
+| [Stripe](#stripe) | inbound | verifies the signature of each notification | `stripe_webhook_secrets` | Webhook URL (`tracking202/static/stripe.php`) | yes |
 | [Zaxaa](#zaxaa) | inbound | verifies the signature of each notification | `zaxaa_api_signature` | ZPN URL (`tracking202/static/zpn.php`) | yes |
 
 Each secret is saved on **Account › API integrations**, with `p202 user prefs update <user_id>` or with `PUT /users/{id}/preferences`, under the name in the table, and is never shown back. A URL starts with your tracking domain; the page and `p202 system integrations` give it whole.
@@ -494,6 +496,126 @@ Prosper202 records Zaxaa sales from Zaxaa Payment Notifications (ZPN).
 3. Send buyers to the Zaxaa order link through a Prosper202 tracker with `?custom=[[subid]]` on it, so the click id comes back in the notification.
 
 A notification is accepted only when its `hash_key` verifies with your saved API signature. `SALE` and `FIRST_BILL` record a conversion at `trans_amount` under the Zaxaa receipt number, `REBILL` records another, `REFUND` reverses the sale its receipt names, and `CANCELED` and test-mode notifications record nothing.
+
+## Stripe
+
+For a **seller** taking payments with Stripe: Prosper202 records each one-time
+payment and each subscription payment on the click that sent the buyer, and a
+refund or a lost dispute takes it back, from Stripe's webhooks. It works with
+Payment Links, the buy button, the pricing table and Checkout sessions your own
+code makes. Under **Account › API integrations › Stripe**:
+
+1. Make the campaign's offer URL your Payment Link with
+   `client_reference_id=p202_[[subid]]` added, such as
+   `https://buy.stripe.com/abc123?client_reference_id=p202_[[subid]]`. A
+   tracker fills `[[subid]]` with the click id. Keep the `p202_`: a reference
+   without it is taken for one of your own and names no click. For a
+   subscription, set the campaign's **When a click converts more than once**
+   (under Advanced) to **Add them up**: with **Keep the latest**, each renewal
+   replaces the click's value rather than adding to it.
+2. In Stripe, open **Workbench › Webhooks** and create an event destination for
+   your account with the **Snapshot** payload style, of the type **Webhook
+   endpoint**, with the page's webhook URL
+   (`https://<your tracking domain>/tracking202/static/stripe.php`). Send these
+   events:
+   - `checkout.session.completed` and `checkout.session.async_payment_succeeded`
+   - `invoice.paid` and `invoice_payment.paid`, for subscriptions
+   - `refund.created`, `refund.updated` and `refund.failed`
+   - `charge.dispute.funds_withdrawn` and `charge.dispute.funds_reinstated`
+   - `payment_intent.succeeded`, only if your own code makes payments (below)
+3. Reveal the endpoint's **signing secret** (it starts with `whsec_`) and store
+   it on the page. Every endpoint has its own, and a sandbox's is another than
+   the live one's: to use several, paste them all, with a space between them.
+   What you save replaces every secret stored before. Prosper202 verifies each
+   webhook's `Stripe-Signature` with them, and the account whose secret verifies
+   it is the one it records for.
+
+**On your own page or in your own code.** A buy button or pricing table takes
+the reference in its `client-reference-id` attribute: `p202_` and the click id,
+which your landing page has as `t202subid`. Code that makes a Checkout session
+can set `client_reference_id` the same way, or put the click id in
+`metadata[t202subid]`. Code that makes the payment itself puts it in the
+PaymentIntent's `metadata[t202subid]`, or for a subscription in the
+subscription's.
+
+What each event does, and what Stripe shows as the answer:
+
+| Event | Prosper202 | Status |
+| ----- | ---------- | ------ |
+| `checkout.session.completed`, paid once | a conversion on the click, source `stripe`, under the payment's id (`pi_…`), worth `amount_total` | `200 recorded` |
+| `checkout.session.completed` for a subscription | a conversion under its first invoice's id (`in_…`). The click is kept for the renewals, also when a free trial means nothing is paid yet | `200 recorded` / `200 ignored` |
+| `checkout.session.completed` not paid yet (a bank debit) | nothing; `checkout.session.async_payment_succeeded` records it when the money comes | `200 ignored` |
+| `invoice.paid` for a subscription | a conversion under the invoice's id, worth `amount_paid`: the first payment, unless the checkout already recorded it, or a renewal | `200 recorded` / `200 duplicate` |
+| `invoice.paid` for a subscription whose checkout named no click | nothing: no click to credit | `200 no_click` |
+| `payment_intent.succeeded` with `metadata[t202subid]` | a conversion under the payment's id | `200 recorded` |
+| a refund that succeeded | a reversal of the payment's sale by the refund's amount. Several partial refunds each count | `200 reversed` |
+| a refund that is still pending | nothing until it succeeds | `200 ignored` |
+| a refund that failed, or was canceled | its reversal is taken off, so the sale counts again | `200 restored` |
+| `charge.dispute.funds_withdrawn` | a reversal of the payment's sale by the disputed amount | `200 reversed` |
+| `charge.dispute.funds_reinstated` (you won) | its reversal is taken off, so the sale counts again | `200 restored` |
+| a refund or dispute of a payment that is not on file | nothing. In its first hour Stripe is asked to send it again, since the sale's own webhook may still be on its way | `404`, then `200 no_click` |
+| an event from a sandbox or test mode | nothing | `200 test` |
+| every other event | nothing | `200 ignored` |
+| a reference such as `p202_abc`, or a click that is not the account's | nothing; the answer and Setup › Inbound Log say why | `200` |
+| a signature no stored secret verifies, or one made over 5 minutes ago | nothing | `403` |
+| a webhook that arrives while the database's upgrade has not run | nothing | `503`, naming the upgrade |
+| a webhook that could not be recorded just now | nothing that a retry would double | `500` |
+
+Stripe sends anything but a `200` again for three days, so a webhook Prosper202
+refuses for good is answered `200`; the answer's text and Setup › Inbound Log
+still call it refused.
+
+Amounts are what the buyer paid, tax and shipping included and Stripe's fee not
+taken off, in the currency they paid in. A payment is dated when it happened,
+not when its webhook came. Only the event's type and id are kept of a webhook
+in Setup › Inbound Log, never the buyer's details.
+
+A subscription started before you set this up has no click on file, so its
+renewals are not recorded.
+
+## Digistore24
+
+For a **vendor** selling through Digistore24: Prosper202 records each payment on
+the click that sent the buyer, and a refund or chargeback takes it back, from
+Digistore24's generic IPN. Under **Account › API integrations › Digistore24**:
+
+1. Make the campaign's offer URL your order form link with `custom=[[subid]]`
+   added, such as `https://www.digistore24.com/product/12345?custom=[[subid]]`.
+   A tracker fills `[[subid]]` with the click id, and Digistore24 sends it back
+   as `custom`. For a subscription or instalments, set the campaign's **When a
+   click converts more than once** (under Advanced) to **Add them up**.
+2. Make up a passphrase of at least 8 letters and digits and store it on the
+   page.
+3. In Digistore24, open **Settings › Integrations (IPN)** and add a connection
+   of the type **Generic** with the page's IPN URL
+   (`https://<your tracking domain>/tracking202/static/digistore24.php`) and the
+   same **SHA passphrase**, for the events payment, refund and chargeback. Its
+   connection test should answer `OK`.
+
+What each notification does. Digistore24 reads the answer's text: `OK` ends the
+delivery, and it sends one answered with anything else again for ten days.
+
+| Notification | Prosper202 | Answer |
+| ------------ | ---------- | ------ |
+| `on_payment` | a conversion on the click, source `digistore24`, under its `transaction_id`, worth its `transaction_amount`; a later payment of the same order is a rebill | `OK` |
+| the same payment again | nothing | `OK` |
+| `on_refund`, `on_chargeback` | a reversal of the payment it names, by its amount | `OK` |
+| a refund of a payment that is not on file | nothing | `OK` |
+| the connection test, or an order in test mode | nothing | `OK` |
+| every other event | nothing | `OK` |
+| a payment with no `custom`, or one that is not a click of the account | nothing | `OK` |
+| a signature your passphrase does not verify | nothing | `403`, saying so |
+| one that arrives while the database's upgrade has not run | nothing | `503`, naming the upgrade |
+| one that could not be recorded just now | nothing that a retry would double | `500` |
+
+`OK` for a payment that was not recorded only stops the retries: Setup › Inbound
+Log lists it as refused, with the reason.
+
+Amounts are what the buyer paid, VAT included, not your share after Digistore24
+and affiliates took theirs. Digistore24 does not say which time zone its times
+are in, so a payment is dated when its notification arrives. An order with
+several products sends one notification for each, and each is a conversion of its
+own.
 
 ## Slack Integration
 

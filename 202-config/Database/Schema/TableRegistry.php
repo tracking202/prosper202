@@ -172,6 +172,8 @@ final class TableRegistry
     // Server postbacks answered before they were recorded (Prosper202\Conversion\PostbackQueue)
     public const string POSTBACK_QUEUE = '202_postback_queue';
     public const string HELD_PAYMENT_NOTIFICATIONS = '202_held_payment_notifications';
+    // What a payment platform's own ids stand for (Prosper202\PaymentNotification\PaymentReferences)
+    public const string PAYMENT_REFERENCES = '202_payment_references';
     public const string SHOPIFY_PENDING_REFUNDS = '202_shopify_pending_refunds';
     public const string SHOPIFY_REFUND_TRANSACTIONS = '202_shopify_refund_transactions';
     public const string EXCHANGE_RATES = '202_exchange_rates';

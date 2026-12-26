@@ -1389,6 +1389,14 @@ case "$ask" in
         printf 'Saved the key: %s PayKickstart IPN secret key(s) stored, per `p202 system integrations`. Paste %s into the IPN Integration tab of each product, and make the campaign'"'"'s offer URL your PayKickstart checkout link with subid=[[subid]] added, so each IPN names the click its sale is recorded on.\n' \
             "$(printf '%s' "$entry" | jq -r '.keys_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
         ;;
+    *"Stripe Payment Links"*"signing secret is"*)
+        secret=$(printf '%s' "$ask" | sed -n 's/.*signing secret is \([^ ]*\)\. .*/\1/p')
+        uid=$(p202 config test --json | jq -r '.data.user_id')
+        p202 user prefs update "$uid" --stripe-webhook-secrets "$secret" --json >/dev/null
+        entry=$(p202 system integrations --json | jq -c '.data.integrations[] | select(.integration=="stripe")')
+        printf 'Saved the signing secret: %s Stripe signing secret(s) stored, per `p202 system integrations`. In Stripe, set the webhook endpoint URL to %s. Make the campaign'"'"'s offer URL your payment link with client_reference_id=p202_[[subid]] added (keep the p202_, which marks the reference as a click), so each sale is recorded on the click that sent the buyer.\n' \
+            "$(printf '%s' "$entry" | jq -r '.keys_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
+        ;;
     *Shopify*"webhooks are signed with"*)
         # The store's signing secret verifies the Shopify webhook URL; the
         # reply never repeats it.

@@ -18,7 +18,8 @@ final class Secret
     public const MAX_LENGTH = 250;
 
     /**
-     * @param string $label with the provider's name, to read after "Your" and "New" ("ClickBank secret key")
+     * @param string $label with the provider's name, one of them where it lists several, to read
+     *     after "Your" and "New" ("ClickBank secret key")
      * @param string $help the CLIs' text for the flag, without how it is removed
      * @param string $rule what the API docs say it takes, beside "" to remove it
      * @param int|null $maxLength the most characters it may be, or null when $rule bounds it another way
@@ -75,6 +76,12 @@ final class Secret
         }
 
         return $this->usable === null || ($this->usable)($stored);
+    }
+
+    /** Whether a stored value lists several secrets, which a new one replaces together. */
+    public function isList(): bool
+    {
+        return $this->count !== null;
     }
 
     /** How many secrets a stored value lists, or null for an integration that takes one. */

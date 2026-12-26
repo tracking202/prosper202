@@ -179,6 +179,7 @@ final class AuditTables
         '202_postback_queue' => self::RECORDS_OF_IT,
         '202_refused_sales' => self::RECORDS_OF_IT,
         '202_conversion_contact_hashes' => self::RECORDS_OF_IT,
+        '202_payment_references' => self::RECORDS_OF_IT,
         '202_revenue_reference_repairs' => self::RECORDS_OF_IT,
         '202_setup_checks' => self::RECORDS_OF_IT,
         '202_backup_runs' => self::RECORDS_OF_IT,

@@ -252,7 +252,7 @@ final class InboundLogIntegrationTest extends TestCase
     public function testTheControllerRefusesAFilterItDoesNotKnow(): void
     {
         $controller = new InboundLogController(self::requireScratch(), self::ACCOUNT, false);
-        foreach ([['endpoint' => 'stripe'], ['outcome' => 'Refused!'], ['since' => '1'], ['limit' => '0']] as $params) {
+        foreach ([['endpoint' => 'paypal'], ['outcome' => 'Refused!'], ['since' => '1'], ['limit' => '0']] as $params) {
             try {
                 $controller->list($params);
                 self::fail('refused: ' . json_encode($params));

@@ -38,7 +38,7 @@ final class ConnectionsIntegrationTest extends TestCase
     private const SECRETS = [
         'clickbank' => 'CBSECRETVALUE1', 'jvzoo' => 'JVSECRETVALUE1', 'paykickstart' => 'PKSECRETVALUE1,PKSECRETVALUE2',
         'shopify' => 'shpss_SECRETVALUE1234', 'zaxaa' => 'ZXSECRETVALUE1', 'slack' => 'https://hooks.example/services/SECRETVALUE1',
-        'ipqs' => 'IQSECRETVALUE1',
+        'ipqs' => 'IQSECRETVALUE1', 'stripe' => 'whsec_SECRETVALUE1234567890', 'digistore24' => 'DSSECRETVALUE1',
     ];
     private const TABLES = ['202_ltv_webhooks', '202_outbox', '202_notification_pending', '202_destination_deliveries', '202_destinations',
         '202_inbound_log', '202_slack_notices', '202_ipqs_progress', '202_app_registrations', '202_app_postbacks', '202_app_installs',

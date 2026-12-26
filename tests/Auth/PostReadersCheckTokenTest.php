@@ -74,6 +74,10 @@ final class PostReadersCheckTokenTest extends TestCase
             . ' (no session to forge a request from)',
         'tracking202/static/shopify.php' => 'Shopify\'s order webhooks, posted by its server and authenticated by'
             . ' their HMAC signature with a stored webhook secret (no session to forge a request from)',
+        'tracking202/static/stripe.php' => 'Stripe\'s webhooks, posted by its server and authenticated by their'
+            . ' Stripe-Signature with a stored signing secret (no session to forge a request from)',
+        'tracking202/static/digistore24.php' => 'Digistore24\'s IPN, posted by its server and authenticated by its'
+            . ' sha_sign with a stored SHA passphrase (no session to forge a request from)',
         'tracking202/static/zpn.php' => 'Zaxaa\'s ZPN, posted by its server and authenticated by its hash_key'
             . ' with a stored Zaxaa API signature (no session to forge a request from)',
         'tracking202/static/p13n.php' => 'a public endpoint authenticated by a personalization bearer token, cross-origin by design (no session to forge a request from)',

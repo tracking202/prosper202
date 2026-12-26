@@ -33,8 +33,9 @@ final class IntegrationsAreListedOnlyByTheirManifestsTest extends TestCase
             ['clickbank', 'ipqs', 'jvzoo', 'paykickstart', 'slack', 'zaxaa'],
             'the columns that hold a secret stored in one; a new secret is sealed and has none'],
         '202-config/Privacy/OutboundFlows.php' => [['ipqs', 'slack'], 'what each is sent, in words, not every integration'],
-        '202-config/Setup/LinkAssistant.php' => [['clickbank', 'jvzoo', 'paykickstart', 'zaxaa'],
-            'affiliate networks\' link shapes, most of them no integration'],
+        '202-config/Setup/LinkAssistant.php' => [
+            ['clickbank', 'digistore24', 'jvzoo', 'paykickstart', 'stripe', 'zaxaa'],
+            'selling platforms\' link shapes, most of them no integration'],
         '202-config/User/UserDataPurge.php' => [['ipqs', 'shopify'], 'tables of theirs'],
         '202-config/functions-tracking202.php' => [['clickbank', 'slack'], 'help articles\' addresses'],
         '202-config/functions-upgrade.php' => [
@@ -49,8 +50,6 @@ final class IntegrationsAreListedOnlyByTheirManifestsTest extends TestCase
 
     /** Lists in the docs that are of something else than the integrations, by the words of the list. */
     private const DOC_LISTS = [
-        'documentation/features/conversion-currency.md: shopify, paykickstart, jvzoo, zaxaa'
-            => 'the platforms whose refunds state a currency; ClickBank\'s take back the sale\'s own',
         'documentation/features/measurement-rewrite-plan.md: clickbank, paykickstart, jvzoo'
             => 'a plan, as it was written',
     ];

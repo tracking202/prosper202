@@ -45,14 +45,16 @@ final class InboundLog
     public const PRUNE_BATCH = 5000;
 
     /** Outcomes that leave nothing to fix; every other one is listed as refused. */
-    public const ACCEPTED_OUTCOMES = ['queued', 'recorded', 'reversed', 'duplicate', 'test', 'ignored', 'event_recorded', 'counted'];
+    public const ACCEPTED_OUTCOMES = [
+        'queued', 'recorded', 'reversed', 'restored', 'duplicate', 'test', 'ignored', 'event_recorded', 'counted',
+    ];
 
     /**
      * Accepted outcomes that wrote a conversion or event, or a receipt that is
      * to become one (the accepted column is 1). The others, a replayed transaction id included, wrote nothing and
      * can be sent at any rate, so they are capped and pruned with the refusals.
      */
-    public const BACKED_OUTCOMES = ['queued', 'recorded', 'reversed', 'event_recorded'];
+    public const BACKED_OUTCOMES = ['queued', 'recorded', 'reversed', 'restored', 'event_recorded'];
 
     /**
      * Refusals of a conversion that named no click of the account: an unknown

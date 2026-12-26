@@ -61,7 +61,9 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
     ];
 
     /** Classes whose COLUMN (or, for a secret in the sealed store, NAME) constant names a secret. */
-    private const COLUMN_CLASSES = ['JVZooKey', 'PayKickstartKeys', 'ShopifyWebhookSecret'];
+    private const COLUMN_CLASSES = [
+        'JVZooKey', 'PayKickstartKeys', 'ShopifyWebhookSecret', 'StripeWebhookSecrets', 'Digistore24Passphrase',
+    ];
 
     /** The calls that hand back a secret opened from IntegrationSecretStore. */
     private const STORE_OPENS = ['open', 'openEach'];
@@ -80,6 +82,7 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         'DimensionSync::pushForUser' => 'how many dimensions it sent the optimizer',
         'getAllDniNetworks' => 'the hosted service\'s list of networks, asked with the install hash',
         'count' => 'how many',
+        '$secret->count' => 'how many secrets a stored value lists (Prosper202\Integrations\Secret)',
         'p202_account_shown_field' => 'an HMAC of what the form shows, under the session\'s secret (ShownSettings)',
     ];
 
@@ -177,6 +180,10 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         yield 'an integration\'s, opened wherever it is kept' => [$o . '$s = $keyStored->open($user_row); echo $e($s);'];
         yield 'every account\'s, opened' => [$o . 'foreach ($store->openEach(\'x\', 1) as $v) { echo $v->current; }'];
         yield 'a store secret by its name' => [$o . 'echo $_POST[ShopifyWebhookSecret::NAME];'];
+        yield 'what a method answers from one' => [$o . '$s = $keyStored->open($user_row); echo $list->count($s);'];
+        yield 'Stripe\'s and Digistore24\'s by their names' => [
+            $o . 'echo $_POST[\Prosper202\PaymentNotification\Stripe\StripeWebhookSecrets::NAME];',
+        ];
         yield 'a sanitizer\'s answer used beside the value' => [
             $o . 'echo SavedSecret::hint($x) . $user_row[\'cb_key\'];',
         ];
@@ -206,6 +213,10 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         yield 'a posted value that is not a secret' => [$o . 'echo $e($_POST[\'dni_network_name\'] ?? \'\');'];
         yield 'when the store\'s secret was set' => [$o . '$m = $store->marker(1, ShopifyWebhookSecret::NAME, 1); echo $m[\'set_at\'];'];
         yield 'how many keys' => [$o . '$pk = explode(",", $user_row[PayKickstartKeys::COLUMN]); echo count($pk);'];
+        yield 'how many a list lists' => [
+            $o
+            . '$s = $keyStored->open($user_row); $n = $secret->count($s); echo $n . \' saved\';'
+        ];
         yield 'a foreach key' => [$o . '$stored = explode(",", $user_row[PayKickstartKeys::COLUMN]);'
             . ' foreach ($stored as $place => $key) { echo PayKickstartKeys::hint($key), $place; }'];
     }
@@ -233,7 +244,10 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
     private static function filesThatNameASecret(): array
     {
         $names = implode('|', array_map('preg_quote', self::secretNames(false)));
-        $pattern = '/\b(?:' . $names . ')\b|\b(?:JVZooKey|PayKickstartKeys)::COLUMN\b|\bShopifyWebhookSecret::NAME\b'
+        $pattern = '/\b(?:'
+            . $names
+            . ')\b|\b(?:JVZooKey|PayKickstartKeys)::COLUMN\b'
+            . '|\b(?:ShopifyWebhookSecret|StripeWebhookSecrets|Digistore24Passphrase)::NAME\b'
             . '|\bIntegrationSecretStore\b/';
 
         return array_filter(
@@ -305,6 +319,11 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
     private static function sanitizerOpen(array $tokens, int $i): ?int
     {
         $t = $tokens[$i];
+        [$arrow, $method] = [$tokens[$i + 1] ?? null, $tokens[$i + 2] ?? null];
+        $onVariable = is_array($t) && $t[0] === T_VARIABLE && is_array($arrow) && is_array($method);
+        if ($onVariable && ($tokens[$i + 3] ?? null) === '(') {
+            return isset(self::SANITIZERS[$t[1] . $arrow[1] . $method[1]]) ? $i + 3 : null;
+        }
         if (!is_array($t) || !in_array($t[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)) {
             return null;
         }

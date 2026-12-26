@@ -465,7 +465,8 @@ final class ClickBankInsIntegrationTest extends TestCase
             . ' recorded.', $outcome->message);
         self::assertSame([], self::conversions());
         self::assertStringContainsString(
-            'ClickBank notification: no_click (200), SALE (sale), transaction CWOGBZLN: Verified. The SALE',
+            'ClickBank notification: no_click (200), SALE (sale), transaction CWOGBZLN, account ' . self::FIRST
+                . ': Verified. The SALE',
             (string) file_get_contents($this->log)
         );
         self::assertOutcome(
@@ -1379,7 +1380,7 @@ final class ClickBankInsIntegrationTest extends TestCase
         self::assertOutcome(OutcomeKind::NO_CLICK, 200, $foreign);
         self::assertSame('Verified. The CGBK notification of transaction SECONDR1 carries no tracking code or extclid'
             . ' (the HopLink had no tid=[[subid]] or extclid=[[subid]]), so it names no click and there is no'
-            . ' ClickBank sale under it to reverse in the account whose secret key verified it.', $foreign->message);
+            . ' ClickBank sale under it to reverse in the account whose secret verified it.', $foreign->message);
 
         $this->post(['receipt' => 'DELETED1'], self::FIRST_KEY);
         self::conversionRepository()->softDelete((int) self::conversionIds()[0], self::FIRST);
@@ -1453,10 +1454,10 @@ final class ClickBankInsIntegrationTest extends TestCase
         self::assertSame(
             'Verified. The RFND notification of transaction CWOGBZLN carries no tracking code or extclid (the HopLink'
             . ' had no tid=[[subid]] or extclid=[[subid]]), so it names no click and there is no ClickBank sale under'
-            . ' it to reverse in the account whose secret key verified it.',
+            . ' it to reverse in the account whose secret verified it.',
             $answers['a refund with no click']
         );
-        self::assertSame('There is no click ' . $missing . ' in the account whose secret key verified this'
+        self::assertSame('There is no click ' . $missing . ' in the account whose secret verified this'
             . ' notification; nothing was recorded. The click is the notification\'s tracking code or extclid, which'
             . ' the HopLink\'s tid=[[subid]] or extclid=[[subid]] carries when the buyer comes through a tracker of'
             . ' that account.', $answers['a sale on a click that is not there']);
