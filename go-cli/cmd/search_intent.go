@@ -396,11 +396,12 @@ type dimRef struct {
 type dimReading struct{ words, before, after string }
 
 type reportParse struct {
-	tokens   []string
-	used     []bool
-	dims     []dimRef
-	interval string
-	measure  []string
+	reportPath string // a named report with no grouping or bucket
+	tokens     []string
+	used       []bool
+	dims       []dimRef
+	interval   string
+	measure    []string
 	// The query's own words for the bucket, measure and window, for
 	// "matched".
 	intervalText, measureText string
@@ -428,6 +429,35 @@ func isDigits(s string) bool {
 		}
 	}
 	return true
+}
+
+const reportTotalsCommand = "p202 report summary"
+
+// namedWindowReport recognizes a dashboard or summary requested for the
+// parsed period. Qualifiers such as "campaign" or "delete" leave the
+// request to the ranker.
+func (p *reportParse) namedWindowReport() string {
+	if p.period == "" {
+		return ""
+	}
+	var name []string
+	for i, word := range p.tokens {
+		if p.used[i] {
+			continue
+		}
+		switch word {
+		case "show", "display", "get", "give", "me", "my", "our", "a", "an", "the", "for", "over", "please":
+			continue
+		}
+		name = append(name, word)
+	}
+	switch strings.Join(name, " ") {
+	case "dashboard", "overview", "dashboard overview":
+		return "p202 dashboard"
+	case "summary", "report summary", "summary report":
+		return reportTotalsCommand
+	}
+	return ""
 }
 
 // parseReport reads the query's report structure, or nil when it has none.
@@ -530,6 +560,11 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 				return nil // a window the period values did not read
 			}
 		}
+	}
+
+	if path := p.namedWindowReport(); path != "" {
+		p.reportPath = path
+		return p
 	}
 
 	// dimAt matches a grouping's words at i, with a word before or after
@@ -942,6 +977,9 @@ func reportIntent(tree commandTree, words []string, rankedOrder map[string]int, 
 	if p == nil {
 		return nil
 	}
+	if p.reportPath != "" {
+		return ungroupedReport(tree, p)
+	}
 	type cand struct {
 		rc    *reportCommand
 		named bool
@@ -981,6 +1019,28 @@ func reportIntent(tree commandTree, words []string, rankedOrder map[string]int, 
 	ch := &reportChoice{rc: best.rc}
 	ch.try, ch.reasons = best.rc.commandLine(p)
 	return ch
+}
+
+// ungroupedReport checks the named command itself. Its period values may
+// be a subset of the ones the other report commands take.
+func ungroupedReport(tree commandTree, p *reportParse) *reportChoice {
+	for i := range tree.Commands {
+		c := &tree.Commands[i]
+		if c.Path != p.reportPath || !searchable(c) {
+			continue
+		}
+		rc := &reportCommand{info: c, flags: map[string]*flagInfo{}}
+		for j := range c.Flags {
+			rc.flags[c.Flags[j].Name] = &c.Flags[j]
+		}
+		if p.period != "" && flagValueFor(rc.flags["period"], p.period) == "" {
+			return nil
+		}
+		ch := &reportChoice{rc: rc}
+		ch.try, ch.reasons = rc.commandLine(p)
+		return ch
+	}
+	return nil
 }
 
 // commandLine is the command line that answers p, and why each flag is set.

@@ -19,6 +19,11 @@ func reportIntentOf(query string) *reportChoice {
 // reportShapes are requests of the shape "<measure> by <grouping> <window>"
 // and its kin, each with the command line search must offer first.
 var reportShapes = map[string]string{
+	"overview this month":                         "p202 dashboard --period thismonth",
+	"show my dashboard for the last seven days":   "p202 dashboard --period last7",
+	"report summary last 30 days":                 "p202 report summary --period last30",
+	"show me a summary for last 7 days":           "p202 report summary --period last7",
+	"summary yesterday":                           "p202 report summary --period yesterday",
 	"profit by country this month":                "p202 report breakdown --breakdown country --sort profit --period thismonth",
 	"clicks by country last seven days":           "p202 report breakdown --breakdown country --sort clicks --period last7",
 	"daily clicks past fourteen days":             "p202 report timeseries --interval day --period last14",
@@ -110,6 +115,36 @@ func TestSearchLeavesOtherRequestsToTheRankers(t *testing.T) {
 }
 
 // --quiet prints a report request's command: every word was read.
+func TestSearchOnlyNamesAReportThatTakesTheWindow(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, query := range []string{"open campaign summary this month", "remove dashboard last 7 days"} {
+		a := searchJSON(t, strings.Fields(query)...)
+		if a.GoodMatch || quietRefusal(a) == "" || reportIntentOf(query) != nil {
+			t.Errorf("%q became a report or a confident answer: %+v", query, a)
+		}
+	}
+	a := searchJSON(t, strings.Fields("import a network conversion export last 7 days")...)
+	if !a.GoodMatch || len(a.Results) == 0 || a.Results[0].Command != "p202 conversion import" || strings.Contains(a.Results[0].Try, "--period") {
+		t.Errorf("import request changed: %+v", a)
+	}
+
+	// An install with no such period on its dashboard gets no invented flag.
+	tree := buildCommandTree(rootCmd)
+	for i := range tree.Commands {
+		c := &tree.Commands[i]
+		if c.Path == "p202 dashboard" {
+			for j := range c.Flags {
+				if c.Flags[j].Name == "period" {
+					c.Flags[j].AllowedValues = []string{"today"}
+				}
+			}
+		}
+	}
+	if ch := recognizeReport(tree, strings.Fields("overview this month"), nil, loadedSearchIndex()); ch != nil {
+		t.Errorf("dashboard cannot take this month: %s", ch.try)
+	}
+}
+
 func TestSearchQuietPrintsARecognisedReport(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	stdout, _, err := executeCommand("search", "--quiet", "profit", "by", "country", "this", "month")
@@ -125,6 +160,9 @@ func TestSearchRefusesAWindowNoPeriodNames(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	setSearchClock(t, 2026, 12, 20)
 	for query, window := range map[string]string{
+		"overview since yesterday":            "since yesterday",
+		"summary until yesterday":             "until yesterday",
+		"report summary not yesterday":        "not yesterday",
 		"daily clicks last week":              "last week",
 		"profit by country since yesterday":   "since yesterday",
 		"profit by country until yesterday":   "until yesterday",
