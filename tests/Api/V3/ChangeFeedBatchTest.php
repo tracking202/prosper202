@@ -194,6 +194,29 @@ final class ChangeFeedBatchTest extends TestCase
         self::assertSame(202, self::feed($store)[200]['record']['aff_campaign_id']);
     }
 
+    public function testAnInterruptedRotationPreservesTheFullFeedUntilTheNextCommit(): void
+    {
+        $store = $this->store();
+        $store->recordChanges('campaigns', self::changes(1, self::RETENTION), 9);
+        $recent = end($this->dirs) . '/changes/campaigns.json';
+        $before = (string) file_get_contents($recent);
+
+        // Model a stop after publishing the older file but before replacing the recent one.
+        $store->recordChanges('campaigns', self::changes(5001, 5300), 9);
+        file_put_contents($recent, $before);
+        self::assertSame(range(1, 5000), array_column(self::feed($store), 'seq'));
+
+        $store->recordChange('campaigns', 'create', ['aff_campaign_id' => 9001], 9);
+        $feed = self::feed($store);
+        self::assertSame(range(2, 5001), array_column($feed, 'seq'));
+        self::assertSame(9001, end($feed)['record']['aff_campaign_id']);
+
+        $store->recordChanges('campaigns', self::changes(9002, 9301), 9);
+        $feed = self::feed($store);
+        self::assertSame(range(302, 5301), array_column($feed, 'seq'));
+        self::assertSame(range(9001, 9301), array_column(array_column(array_slice($feed, -301), 'record'), 'aff_campaign_id'));
+    }
+
     public function testABatchThatCannotBeStoredDropsNothingFromAFullFeed(): void
     {
         $store = $this->store();

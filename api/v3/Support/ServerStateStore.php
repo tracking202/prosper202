@@ -794,6 +794,7 @@ class ServerStateStore implements QuotaStore
         $epoch = $this->noteRestoreSensitiveWrite();
         $path = $this->changesPath($entity);
         $this->mutateJsonFile($path, ['next_seq' => 1, 'items' => []], function (array $state) use ($entity, $changes, $actorUserId, $epoch): array {
+            $committedRecent = count($state['items']);
             foreach ($changes as [$operation, $record]) {
                 $json = json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
                 if ($json === false) {
@@ -816,9 +817,13 @@ class ServerStateStore implements QuotaStore
             }
 
             if (count($state['items']) > 2 * self::RECENT_CHANGES) {
-                $older = [...$this->olderChanges($entity, $state), ...array_slice($state['items'], 0, -self::RECENT_CHANGES)];
+                // The recent file commits the batch. Until it is replaced, its readers
+                // still need the entire previous window, even if this write fails.
+                $keep = self::DEFAULT_RETENTION - $committedRecent;
+                $older = $keep > 0 ? array_slice($this->olderChanges($entity, $state), -$keep) : [];
+                $moved = array_slice($state['items'], -self::DEFAULT_RETENTION, -self::RECENT_CHANGES);
                 $this->writeJsonFileAtomic($this->olderChangesPath($entity), [
-                    'items' => array_slice($older, self::RECENT_CHANGES - self::DEFAULT_RETENTION),
+                    'items' => [...$older, ...$moved],
                 ]);
                 $state['items'] = array_slice($state['items'], -self::RECENT_CHANGES);
             }
