@@ -832,11 +832,11 @@ var recordID = regexp.MustCompile("^[1-9][0-9]*$")
 // number means. A payout of 0.25 is ordinary, a campaign ID of 0.25 is not.
 var malformedID = regexp.MustCompile(`^(?:[-+−][0-9]+|0[0-9]*|[-+−]?(?:\.[0-9]+|[0-9]+(?:[./-][0-9]+)+))$`)
 
-// Keep the bad member of "7 and 0.5 please" attached to the list. A
-// standalone step would leave the first ID eligible on its own.
+// Keep the bad member of "7 and 0.5 with no clicks" attached to the list.
+// A standalone step would leave the first ID eligible on its own.
 func bareMalformedID(part string) bool {
-	words := withoutPoliteSuffix(strings.Fields(strings.ToLower(part)))
-	return len(words) == 1 && malformedID.MatchString(strings.TrimPrefix(words[0], "#"))
+	words := strings.Fields(part)
+	return len(words) > 0 && malformedID.MatchString(strings.TrimPrefix(words[0], "#"))
 }
 
 // The last noun before a record number can be plural or part of a longer
@@ -854,23 +854,81 @@ var recordNouns = func() map[string]bool {
 	return nouns
 }()
 
+var (
+	// Keep list boundaries and explicit ID markers in the same token stream
+	// as the numbers. Fields handles ordinary and non-breaking spaces alike.
+	selectionPunctuation = strings.NewReplacer(",", " and ", "&", " and ", "#", " id ", ";", " then ", ":", " : ", "=", " : ")
+	selectionDate        = regexp.MustCompile(`^[0-9]{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12][0-9]|3[01]))?$`)
+	shortDate            = regexp.MustCompile(`^[0-9]{1,2}/[0-9]{1,2}(?:/[0-9]{2,4}|-[0-9]{1,2}/[0-9]{1,2})?$`)
+	selectionAmount      = regexp.MustCompile(`^(?:0|[0-9]*\.[0-9]+)$`)
+	creationVerbs        = wordSet("record create add log send new")
+	valueVerbs           = wordSet("set update change edit modify")
+	amountFields         = wordSet("amount value payout cost cpc cpa cpm price bid budget rate revenue refund spend fee commission")
+	saleNouns            = wordSet("conversion event lead purchase refund revenue sale")
+	ownerLinks           = wordSet("for on of to from by under in with")
+)
+
+// An amount can precede an owner ("record 12.50 for click 5") or follow
+// an ID ("set tracker 5 0.25 cpc"). Explicit IDs and lists still require
+// whole positive numbers. Short dates filter collections, not single IDs.
+func selectionValue(part, word, subject, verb string, creating, haveID bool) bool {
+	noun := stemWord(subject)
+	if !haveID && idWords[noun] {
+		return false
+	}
+	isDate := selectionDate.MatchString(word)
+	if selectionAmount.MatchString(word) || isDate {
+		words := rawWords(part)
+		sale := creationVerbs[verb] && slices.ContainsFunc(words, func(w string) bool { return saleNouns[w] })
+		if creating && !haveID {
+			return true
+		}
+		if !isDate {
+			// A bare second number, even after a valid ID, does not say
+			// what to update. Require an amount field or a sale.
+			return haveID && (sale || valueVerbs[verb] && slices.ContainsFunc(words, func(w string) bool { return amountFields[w] }))
+		}
+	}
+	// "Clicks 2026-12" needs no opening verb. A request to change a
+	// record still needs its ID, even when the number resembles a date.
+	if isDate || !haveID && subject != noun && shortDate.MatchString(word) {
+		intent, _ := requestIntent(part, intentUnstated)
+		return intent != intentChange && !statedActions(requestWords(part)).takes
+	}
+	return false
+}
+
 func invalidRecordSelection(part string) bool {
 	if !strings.ContainsAny(part, "0-+−./") {
 		return false
 	}
 	// A quoted name is not a sequence of record selections.
 	part = calledName.ReplaceAllString(part, "name")
-	tokens := strings.FieldsFunc(strings.ToLower(part), func(r rune) bool {
-		return strings.ContainsRune(" \t\n\r,#:=;&", r)
-	})
-	noun, inList := "", false
-	for _, token := range tokens {
+	tokens := strings.Fields(selectionPunctuation.Replace(strings.ToLower(part)))
+	verb := firstVerb(tokens)
+	creating := creationVerbs[verb]
+	subject, haveID, idList := "", false, false
+	for i, token := range tokens {
+		noun := stemWord(subject)
 		word := strings.TrimRight(token, ".!?")
+		if word == ":" {
+			continue
+		}
+		if ownerLinks[word] {
+			creating = false
+		}
 		if recordNouns[noun] {
 			if (noun == "filter" || noun == "entry") && word == "for" {
 				continue
 			}
 			if malformedID.MatchString(word) {
+				// "Add user 3 to role 4" relates existing records. In "add
+				// conversion 12.50 to click 4" the amount is part of the sale.
+				assigning := verb == "add" && !saleNouns[noun] && slices.Contains(tokens[i+1:], "to")
+				if !idList && !assigning && selectionValue(part, word, subject, verb, creating, haveID) {
+					subject, haveID, creating = "", false, false
+					continue
+				}
 				if noun == "click" || noun == "filter" || noun == "entry" {
 					if _, err := netip.ParseAddr(word); err == nil {
 						continue
@@ -880,15 +938,22 @@ func invalidRecordSelection(part string) bool {
 			}
 			// A second ID can follow a comma, "and", or both.
 			if recordID.MatchString(word) {
-				inList = true
+				haveID, idList = true, idList || haveID
 				continue
 			}
-			if inList && (word == "and" || word == "or") {
+			if haveID && (word == "and" || word == "or") {
+				idList = true
+				continue
+			}
+			// "update tracker 4 campaign: 0" sets a field of tracker 4.
+			// Keep "tracker ID: 0" and "tracker: 0" in the ID position.
+			if haveID && !idList && valueVerbs[verb] && !idWords[stemWord(word)] && i+1 < len(tokens) && tokens[i+1] == ":" {
+				subject, haveID = "", false
 				continue
 			}
 		}
-		inList = false
-		noun = stemWord(word[strings.LastIndexByte(word, '-')+1:])
+		subject = word[strings.LastIndexByte(word, '-')+1:]
+		haveID, idList = false, valueVerbs[verb] && subject != stemWord(subject)
 	}
 	return false
 }
@@ -956,6 +1021,9 @@ func recordActionCandidate(tree commandTree, clause string, ask searchAsk, stand
 	// merely because the ranker knows the resource. Leave longer task
 	// descriptions ("erase everything we hold about a customer") to ranking.
 	words := subjectWords(clause)
+	if path := fieldUpdate(tree, words, ask); path != "" {
+		return path, singleFieldValue(clause)
+	}
 	if path := relatedAction(words, ask); path != "" {
 		return path, false
 	}
@@ -1068,6 +1136,8 @@ func childAction(child string, parent []string, ask searchAsk) string {
 	switch {
 	case child == "conversion" && first == "subid" && ask.deletion():
 		return "p202 conversion delete-subids"
+	case child == "rule" && (first == "rotator" || first == "redirector") && ask.verb == "update":
+		return "p202 rotator rule-update"
 	case child == "rule" && (first == "rotator" || first == "redirector") && ask.deletion():
 		return "p202 rotator rule-delete"
 	case child == "link" && first == "landing" && ask.verb == "update":
@@ -1757,6 +1827,11 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 				}
 			} else if previousList && pointsBack(clause) {
 				hasScopedAction = true
+			}
+		}
+		if !parentList && ask.verb == "update" && len(a.Steps) > 0 {
+			if path := fieldAfterLookup(tree, a.Steps[len(a.Steps)-1], clause, ask); path != "" {
+				target, scoped = path, true
 			}
 		}
 		// A decision about one list member leaves the original list

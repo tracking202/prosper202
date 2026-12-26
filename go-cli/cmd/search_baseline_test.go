@@ -23,6 +23,28 @@ func TestSearchPreservesCommandDiscovery(t *testing.T) {
 		{"delete click filter 192.0.2.4", "p202 click-filter list remove"},
 		{"remove click filter for 2001:db8::1", "p202 click-filter list remove"},
 
+		// Dates, amounts and names can immediately follow a resource or ID.
+		{"show clicks 2026-12-01 to 2026-12-25", "p202 click list"},
+		{"list conversions 2026-12-01", "p202 conversion list"},
+		{"list clicks 12/25", "p202 click list"},
+		{"show campaign 4 2026-12-01", "p202 campaign get"},
+		{"top 10 campaigns 2026-12", "p202 report breakdown"},
+		{"export clicks 2026-12-01 to 2026-12-02", "p202 click list"},
+		{"record a conversion 12.50 for click 5", "p202 conversion create"},
+		{"record 49.99 purchase for customer 3", "p202 ltv revenue record"},
+		{"send event 12.50", "p202 event send"},
+		{"create campaign 2.0", "p202 campaign create"},
+		{"set campaign 4: 12.50 payout", "p202 campaign update"},
+		{"set cpc of tracker 4 0.25", "p202 tracker update"},
+		{"change goal 4 0.25 value", "p202 goal update"},
+
+		// An assignment changes the record that owns the field.
+		{"update tracker 4 campaign to 7", "p202 tracker update"},
+		{"update tracker 4 landing page to 7", "p202 tracker update"},
+		{"update tracker 4 rotator to 7", "p202 tracker update"},
+		{"update landing page 4 link to https://example.com/a", "p202 landing-page update"},
+		{"update campaign 4's link", "p202 campaign update"},
+
 		// Keep the action on the named child or relationship.
 		{"delete conversions of campaign 4", "p202 conversion delete"},
 		{"delete rules of rotator 5", "p202 rotator rule-delete"},

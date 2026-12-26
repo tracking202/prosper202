@@ -73,6 +73,20 @@ func relatedAction(words []string, ask searchAsk) string {
 		slices.Contains(between, "s") {
 		child, owner = owner, child
 	}
+	// "Remove user 5 from role 2" requests detachment. When the
+	// relationship has no detach operation, offer inspection only.
+	if ask.verb == "remove" && slices.Contains(between, "from") {
+		switch child + "/" + owner {
+		case "user/role":
+			return "p202 user role remove"
+		case "customer/webhook":
+			return "p202 ltv webhooks list"
+		case "rotator/rule":
+			return "p202 rotator get"
+		case "app/encoding":
+			return "p202 app encoding list"
+		}
+	}
 	if ask.verb == "revoke" {
 		// A key account may have a role. Revoking that role does not
 		// remove a key, a user, or the account.
@@ -167,4 +181,170 @@ func inspectRecord(name string) string {
 		return path
 	}
 	return "p202 commands"
+}
+
+// An update can assign a reference to a different record. In "update
+// tracker 4 campaign to 7" the campaign is a field, not the object being
+// changed. Require a singular field that the owner's update command accepts.
+func fieldUpdate(tree commandTree, words []string, ask searchAsk) string {
+	if ask.intent != intentChange || !valueVerbs[ask.verb] {
+		return ""
+	}
+	nouns := make([]string, len(words))
+	for i, w := range words {
+		if w == "all" || w == "every" || w == "not" || w == "never" || quantityWords[w] {
+			return ""
+		}
+		nouns[i] = recordNoun(w)
+		switch nouns[i] {
+		case "category":
+			nouns[i] = "aff network"
+		case "url":
+			nouns[i] = "link"
+		}
+	}
+	first, _, end := nextRecord(nouns)
+	second, start, stop := nextRecord(nouns[end:])
+	if first == "" || second == "" {
+		return ""
+	}
+	start += end
+	stop += end
+	if recordNoun(words[end-1]) != words[end-1] || recordNoun(words[stop-1]) != words[stop-1] {
+		return ""
+	}
+	owner, field := first, second
+	between := nouns[end:start]
+	if len(between) > 0 && between[0] == "id" {
+		between = between[1:]
+	}
+	if stop < len(words) && words[stop] == "id" {
+		stop++
+	}
+	secondID := stop < len(words) && recordID.MatchString(words[stop])
+	switch {
+	case ask.verb == "set" && len(between) == 2 && recordID.MatchString(between[0]) && between[1] == "for" && secondID:
+		owner, field = second, first
+	case len(between) > 0 && recordID.MatchString(between[0]):
+		for _, w := range between[1:] {
+			if w != "s" && w != "the" && w != "default" {
+				return ""
+			}
+		}
+	case len(between) > 0 && (between[0] == "of" || between[0] == "on" || between[0] == "for") && secondID:
+		owner, field = second, first
+	default:
+		return ""
+	}
+	if owner == "rotator" && field == "rule" {
+		return "p202 rotator rule-update"
+	}
+	if field == "click" && stop < len(words) && (words[stop] == "cpc" || words[stop] == "cpa") {
+		field += "-" + words[stop]
+	}
+	ask.verb = "update"
+	path := singleActionTarget("", owner, ask)
+	field = strings.ReplaceAll(field, " ", "-")
+	for _, doc := range tree.Commands {
+		if doc.Path != path {
+			continue
+		}
+		for _, flag := range doc.Flags {
+			name := "-" + flag.Name
+			if flag.Name == field || strings.HasSuffix(name, "-"+field+"-id") || (field == "link" && strings.HasSuffix(name, "-url")) ||
+				(field == "app" && flag.Name == "app-registration-id") ||
+				(field == "campaign" && flag.Name == "default-campaign") ||
+				(field == "landing-page" && flag.Name == "default-lp") {
+				return path
+			}
+		}
+	}
+	return ""
+}
+
+// An assignment has one owner and one value. Scan the complete clause
+// before discarding punctuation. A trailing "please" cannot hide a bad
+// value, and commas and conjunctions can all introduce another number.
+func singleFieldValue(clause string) bool {
+	words := strings.Fields(selectionPunctuation.Replace(strings.ToLower(clause)))
+	remaining := 2
+	if len(words) > 1 && words[1] == "its" {
+		remaining-- // The previous lookup identified the owner.
+	}
+	cost := false
+	for _, w := range words {
+		word := strings.TrimRight(w, "!?.")
+		switch {
+		case word == "cpc" || word == "cpa":
+			cost = true
+		case recordID.MatchString(word) || word == "0" || (cost && selectionAmount.MatchString(word)):
+			remaining--
+			if remaining < 0 {
+				return false
+			}
+		case malformedID.MatchString(word):
+			return false
+		}
+	}
+	return true
+}
+
+// Resolve "its campaign" only after a successful, literal lookup of
+// one record. A previous list, ambiguous lookup or unsupported field
+// cannot authorize an update.
+func fieldAfterLookup(tree commandTree, previous searchStep, clause string, ask searchAsk) string {
+	if !previous.GoodMatch || len(previous.Results) == 0 || !strings.HasSuffix(previous.Results[0].Command, " get") {
+		return ""
+	}
+	ref := subjectWords(clause)
+	if len(ref) < 5 || ref[0] != "update" || ref[1] != "its" || ref[len(ref)-2] != "to" || !recordID.MatchString(ref[len(ref)-1]) || !singleFieldValue(clause) {
+		return ""
+	}
+	subject := subjectWords(previous.Part)
+	if len(subject) < 3 || !recordID.MatchString(subject[len(subject)-1]) {
+		return ""
+	}
+	resource := strings.TrimSuffix(previous.Results[0].Command, " get")
+	if strings.Join(subject[1:len(subject)-1], " ") != strings.Join(rawWords(strings.TrimPrefix(resource, "p202 ")), " ") {
+		return ""
+	}
+	words := append([]string{"update"}, subject[1:]...)
+	path := fieldUpdate(tree, append(words, ref[2:]...), ask)
+	if path != resource+" update" {
+		return ""
+	}
+	return path
+}
+
+// setAmountTarget recognizes a complete numeric assignment to an existing
+// record. In particular, "set goal 8 value to 2.75" is not an instruction
+// to create something else that happens to mention goal values.
+func setAmountTarget(query string) string {
+	words := withoutPoliteSuffix(strings.Fields(strings.ToLower(query)))
+	if len(words) < 5 || words[0] != "set" {
+		return ""
+	}
+	owner, id, field, value := "", "", "", ""
+	switch {
+	case len(words) == 6 && words[2] == "of":
+		field, owner, id, value = words[1], words[3], words[4], words[5]
+	case len(words) == 6 && words[4] == "to":
+		owner, id, field, value = words[1], words[2], words[3], words[5]
+	case len(words) == 5:
+		owner, id, value, field = words[1], words[2], words[3], words[4]
+	default:
+		return ""
+	}
+	if !recordID.MatchString(strings.TrimSuffix(id, ":")) || (!recordID.MatchString(value) && !selectionAmount.MatchString(value)) {
+		return ""
+	}
+	switch owner + " " + field {
+	case "campaign payout":
+		return "p202 campaign update"
+	case "goal value":
+		return "p202 goal update"
+	case "tracker cost", "tracker cpc", "tracker cpa":
+		return "p202 tracker update"
+	}
+	return ""
 }

@@ -366,6 +366,11 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 // A relationship can carry both a child ID and a parent ID. Only
 // accept that interpretation for a complete, already parsed order.
 func multipleRecordIDs(query, path string) bool {
+	// The order parser already required one valid cutoff. The day,
+	// month and year are not separate identifiers.
+	if path == "p202 system retention delete-before" {
+		return false
+	}
 	// Count a structured ID once, using the same command-specific rules
 	// as the order parser. The components of an address are not click IDs.
 	if pattern := idsOf[strings.TrimPrefix(path, "p202 ")]; pattern != nil {
@@ -549,6 +554,10 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 		topic = read
 	} else if ask.customerErasure() {
 		topic = "p202 ltv customer erase"
+	} else if ask.verb == "set" {
+		if target := setAmountTarget(query); target != "" {
+			topic, line = target, ""
+		}
 	}
 	if !ordered && !said.notToDo && commands[topic] != nil && !said.rulesOut(topic) {
 		putFirst(&ranked, topic)
@@ -683,11 +692,22 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 			return answer
 		}
 	}
+	// A supported field assignment has the same target under "set",
+	// "change" and "update". Keep unrelated settings in normal ranking.
+	var assignment string
+	if !ordered && !said.notToDo && !ask.recordAction() && valueVerbs[ask.verb] {
+		assignment = fieldUpdate(tree, subjectWords(query), ask)
+	}
 	// Resolve a literal target before returning alternatives. Still use
 	// the rankers' real scores and unknown words for the quiet-output gate.
 	staged := ask.words["change"] && (ask.verb == "discard" || ask.verb == "apply" || (ask.deletion() && ask.words["staged"]))
-	if !literal && !said.notToDo && (ask.recordAction() || staged) && (ask.single || len(requestParts(query)) == 1) {
-		path, selected := recordActionCandidate(tree, query, ask, true)
+	if !literal && !said.notToDo && (ask.recordAction() || staged || assignment != "") && (ask.single || len(requestParts(query)) == 1) {
+		path, selected := assignment, false
+		if assignment != "" {
+			selected = singleFieldValue(query)
+		} else {
+			path, selected = recordActionCandidate(tree, query, ask, true)
+		}
 		if staged && path == "" {
 			path = "p202 change discard"
 			if ask.verb == "apply" {

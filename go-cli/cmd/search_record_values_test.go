@@ -24,6 +24,34 @@ func TestSearchValuesOutsideTheRecordID(t *testing.T) {
 		{"show clicks from 2026-12-25", "click get"},
 		{"show campaigns with 0 clicks", "campaign list"},
 		{"show conversions under 1.50", "conversion get"},
+		{"show clicks 2026-12-01 to 2026-12-25", "click list"},
+		{"latest clicks 2026-12-01", "click list"},
+		{"what were my clicks 2026-12-01", "click list"},
+		{"daily clicks 12/25", "report timeseries"},
+		{"list conversions 2026-12-01", "conversion list"},
+		{"list clicks 12/25", "click list"},
+		{"show clicks 12/24/2026", "click list"},
+		{"show clicks 12/25-12/26", "click list"},
+		{"show campaign 4 2026-12-01", "campaign get"},
+		{"export clicks 2026-12-01 to 2026-12-02", "click list"},
+		{"top 10 campaigns 2026-12", "report breakdown"},
+		{"record a conversion 12.50 for click 5", "conversion create"},
+		{"record a conversion for click 5 12.50", "conversion create"},
+		{"record 49.99 purchase for customer 3", "ltv revenue record"},
+		{"record revenue for customer 3 49.99", "ltv revenue record"},
+		{"create campaign 2.0", "campaign create"},
+		{"set cpc of tracker 4 0.25", "tracker update"},
+		{"set tracker\u00a04\u20090.25 cpc", "tracker update"},
+		{"change goal 4 0.25 value", "goal update"},
+		{"update campaign 4 0 payout", "campaign update"},
+		{"send event 12.50", "event send"},
+		{"create landing page 2.0", "landing-page create"},
+		{"send lead event 12.50 for click 9", "event send"},
+		{"record purchase for customer 3 12.50", "ltv revenue record"},
+		{"send event 12.50 for click 3 then show campaigns", "event send"},
+		{"update payout of campaign 8 0", "campaign update"},
+		{"add user 3 to role 4", "user role assign"},
+		{"add role 4 to user 3", "user role assign"},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			a := searchJSON(t, tc.query)
@@ -31,6 +59,12 @@ func TestSearchValuesOutsideTheRecordID(t *testing.T) {
 				t.Errorf("expected a confident %s, got good_match=%v, results=%+v", tc.command, a.GoodMatch, a.Results)
 			}
 		})
+	}
+	// A lookup may outrank the update, but 1.9.81 still lists the write.
+	for _, q := range []string{"set campaign 4: 12.50 payout", "set\u2003campaign 4:\u00a012.50 payout"} {
+		if a := searchJSON(t, q); rankOf(a, "p202 campaign update") == 0 {
+			t.Errorf("%s: campaign update absent from %v", q, a.Results)
+		}
 	}
 	for q, path := range map[string]string{
 		"delete campaigns with 0 clicks":                         "campaign delete",
@@ -58,6 +92,31 @@ func TestSearchValuesOutsideTheRecordID(t *testing.T) {
 	}
 }
 
+// These date-like names and reporting periods all returned candidates in
+// 1.9.81. A report may rank a collection ahead of a single-record lookup.
+func TestSearchDatesInNamesAndReports(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for q, command := range map[string]string{
+		"create campaign 2026-12":                "campaign create",
+		"add landing page 2026-12-25":            "landing-page create",
+		"new text ad 2026-12":                    "text-ad create",
+		"create conversion 2026-12-25":           "conversion create",
+		"send lead event 2026-12-01 for click 9": "event send",
+		"list trackers 12/25":                    "tracker list",
+		"show campaigns 12/25":                   "campaign list",
+		"list goals 12/25":                       "goal list",
+		"export goals 12/25":                     "goal get",
+		"top 10 campaigns 12/25":                 "report breakdown",
+	} {
+		t.Run(q, func(t *testing.T) {
+			a := searchJSON(t, q)
+			if rankOf(a, "p202 "+command) == 0 {
+				t.Errorf("expected %s among %v", command, a.Results)
+			}
+		})
+	}
+}
+
 // Malformed IDs must not become valid orders after punctuation is stripped.
 // Check both sides of a list and a bad ID followed by a legitimate amount.
 func TestSearchRejectsMalformedSelectionsBeforeRanking(t *testing.T) {
@@ -72,6 +131,21 @@ func TestSearchRejectsMalformedSelectionsBeforeRanking(t *testing.T) {
 		"update campaign -4 payout to 12.50", "update tracker ID 4.2 cpc to 0.25",
 		"delete click 7 from campaign -3", "remove campaign 3.5 from goal 2",
 		"show landing page 12/5", "show user -7 then update it",
+		"delete click 1/2", "delete clicks 7 0", "delete tracker 7 2.5", "show tracker ID 2026-12-25",
+		"delete campaign 2026-12-01", "remove click 12/25", "update clicks 1/2",
+		"update users 7,0", "update users 7 , 0", "update users 7 & 2.5", "update users 7 or 2.5",
+		"update users 7,\u00a00", "update users 7\u2009and\u00a02.5", "delete\u00a0user\u2009-3",
+		"record 12.50 revenue for click 0", "record conversion 9.99 for click 1.5",
+		"create campaign 2.0 for user 0", "create campaign ID 0", "add campaign -3",
+		"set campaign 0 12.50 payout", "set campaign 4, 12.50", "update campaign 4 #0",
+		"update tracker 0 campaign to 7",
+		"update users 7 0", "delete users 7 and 0 with no clicks", "delete campaigns 1 and 2.5 with no clicks",
+		"update tracker: 0", "update tracker ID: 0", "update tracker 4 ID: 0",
+		"update user 7 0", "update user 7 0.2", "update tracker 7 0.2",
+		"add user 0 to role 4", "add role 0 to user 3", "add user 3 to role 0", "add role 4 to user 0",
+		"add campaign 0 to goal 3", "add user 0.25 to role 4",
+		"show campaign 12/25", "list campaigns ID 12/25", "show users 7 12/5",
+		"send event 2026-12-01 for click 0", "create campaign ID 2026-12",
 	} {
 		t.Run(q, func(t *testing.T) {
 			a := runSearch(tree, []string{q}, 5)
