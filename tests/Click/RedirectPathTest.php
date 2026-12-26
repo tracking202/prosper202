@@ -125,6 +125,7 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Click/PurLinkPageview.php::script' => [1, self::OWN],
         'calls a value 202-config/Consent/ConsentProof.php::script' => [1, self::OWN],
         'calls a value 202-config/Consent/Signals/SignalPolicy.php::apply' => [1, self::OWN],
+        'calls a value 202-config/Conversion/ContactHashes.php::ifThere' => [1, self::OWN],
         'calls a value 202-config/Conversion/Ledger/MysqlConversionLedger.php::clickTransaction' => [1, self::OWN],
         'calls a value 202-config/Database/Connection.php::bind' => [1, 'mysqli_stmt::bind_param(), with the'
             . ' values by reference.'],
@@ -175,6 +176,7 @@ final class RedirectPathTest extends TestCase
             . ' visitor and the keys merged into it.'],
         'unbounded 202-config/Identity/IdentityGraph.php::forgetClicks' => [2, self::REFUSED],
         'unbounded 202-config/Identity/IdentityGraph.php::deleteUnusedVisitors' => [3, self::REFUSED],
+        'unbounded 202-config/Conversion/ContactHashes.php::forget' => [2, self::REFUSED],
         'unbounded 202-config/Identity/IdentityGraph.php::merge' => [1, 'By the primary key and an index, one'
             . ' visitor and the keys merged into it.'],
         'unbounded 202-config/Click/PublisherCredit.php::grantingInstall' => [1, self::FEW],

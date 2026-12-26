@@ -448,6 +448,7 @@ final class MysqlCustomerCrmRepository
             // The identity graph links clicks by a keyed hash of the same
             // aliases, so it is reached before they go.
             $this->eraseIdentitySignals($userId, $customerId);
+            \Prosper202\Conversion\ContactHashes::forget($this->conn, $userId, 'customer_id', [$customerId]);
 
             // Aliases, personalization tokens (sealed PII snapshots) and
             // custom-field values go outright; see ERASED_TABLES.

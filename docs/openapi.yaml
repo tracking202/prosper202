@@ -4695,8 +4695,8 @@ paths:
         campaign records a row each time.
 
         A repeat is that sale only when it states what was recorded: a
-        `payout` (as the ledger stores it), `conv_time`, customer or `items`
-        it sends that differ from the recorded conversion's is a `422`
+        `payout` (as the ledger stores it), `currency`, `conv_time`, customer,
+        `items`, `hashed_email` or `hashed_phone` it sends that differ from the recorded conversion's is a `422`
         naming `transaction_id`, with what differs in the message; nothing
         is written and an `Idempotency-Key` sent with it is not spent.
 
@@ -4738,6 +4738,9 @@ paths:
                       idempotent_replay:
                         type: boolean
                         description: Present (`true`) when the response is an `Idempotency-Key` replay.
+                      contact_hashes_not_kept:
+                        type: string
+                        description: Present only when a hashed email or phone was sent and not kept, with why (the visitor refused consent).
         "409":
           description: |
             Either the conversion repeats one that was deleted (its ledger key
@@ -4767,6 +4770,92 @@ paths:
                             enum: [true]
         "422":
           $ref: "#/components/responses/ValidationError"
+        "503":
+          description: |
+            A refund named a currency there is no kept exchange rate from to
+            its sale's (`upstream_unavailable`). Nothing was written; send it
+            again after `Retry-After`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /conversions/signed:
+    post:
+      tags: [Conversions]
+      summary: Create a conversion with a signature instead of an API key
+      description: |
+        `POST /conversions` for a sender that holds no API key (from 1.9.84).
+        The body is the same; the request is signed with the postback signing
+        secret of the account that owns the click. `X-P202-Signature` is the
+        hex HMAC-SHA256, keyed with that secret, of
+        `P202-CONVERSION-V1`, the timestamp and the body exactly as sent,
+        joined by newlines. A click that does not exist and a signature that
+        does not match are the same `401`. `dry_run` and `staged` are refused.
+        Rate-limited per peer address (600 a minute).
+      operationId: createSignedConversion
+      security: []
+      parameters:
+        - name: X-P202-Timestamp
+          in: header
+          required: true
+          description: Unix seconds, within 300 seconds of the server's clock.
+          schema:
+            type: string
+            pattern: "^[0-9]{1,12}$"
+        - name: X-P202-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-fA-F]{64}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConversionCreate"
+      responses:
+        "201":
+          description: Conversion created, or the existing one it repeats (`duplicate`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      conv_id: {type: integer}
+                      click_id: {type: integer}
+                      transaction_id: {type: string, nullable: true}
+                      click_payout: {type: number}
+                      currency: {type: string, nullable: true}
+                      conv_time: {type: integer}
+                  duplicate: {type: boolean}
+                  contact_hashes_not_kept: {type: string}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: It repeats a conversion that was deleted; nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Too many requests from one address; see `Retry-After`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: A refund has no kept exchange rate to its sale's currency yet; send it again after `Retry-After`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /conversions/match-methods:
     get:
@@ -5756,6 +5845,10 @@ paths:
                             why: {type: string}
                       clicks: {type: array, items: {type: object}}
                       conversions: {type: array, items: {type: object}}
+                      hashed_contacts:
+                        type: array
+                        description: The SHA-256 hashes of an email or phone sent with a sale.
+                        items: {type: object}
                       consent: {type: array, items: {type: object}}
                       identity: {type: array, items: {type: object}}
                       app_installs: {type: array, items: {type: object}}
@@ -37047,6 +37140,23 @@ components:
         type: string
         enum: [aff-networks, ppc-networks, ppc-accounts, campaigns, landing-pages, text-ads, rotators, trackers]
 
+    ContactHashes:
+      description: |
+        The buyer's email or phone as a SHA-256 in hex, or a list of up to two
+        (one per clean-up the ad platforms use), for the destinations that
+        send user data. A value that is not a SHA-256 is a 422 naming the
+        field. Kept 90 days; not kept for a visitor who refused consent.
+        Refused with `status: reversed`.
+      oneOf:
+        - type: string
+          pattern: "^[0-9a-fA-F]{64}$"
+        - type: array
+          minItems: 1
+          maxItems: 2
+          items:
+            type: string
+            pattern: "^[0-9a-fA-F]{64}$"
+
     ConversionCreate:
       type: object
       required: [click_id]
@@ -37067,6 +37177,20 @@ components:
             click's current value in a `replace` campaign, the campaign payout
             in an `accumulate` campaign. For a reversal, the amount reversed
             (default: all of the sale).
+        currency:
+          type: string
+          pattern: "^[A-Za-z]{3}$"
+          description: |
+            The currency `payout` is in (from 1.9.84): one an account can
+            count in, else a 422 listing them. Omitted: the account's. A sale
+            is recorded in the currency it names, never converted; a refund
+            named in another currency than its sale's is converted into it at
+            the kept rate, or answered 503 when there is none. Only with
+            `payout`.
+        hashed_email:
+          $ref: "#/components/schemas/ContactHashes"
+        hashed_phone:
+          $ref: "#/components/schemas/ContactHashes"
         transaction_id:
           type: string
           maxLength: 255

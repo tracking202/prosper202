@@ -300,6 +300,7 @@ function RunHourlyCronJob()
 
         // The inbound log keeps each account's newest requests (InboundLog::KEEP_PER_ACCOUNT).
         PruneInboundLog();
+        PruneContactHashes();
         PruneWaitingPostbacks();
 
         // The audit log's lines past the days an administrator keeps them; none by default.
@@ -889,6 +890,22 @@ function PruneInboundLog(): void
         }
     } catch (\Throwable $e) {
         error_log('Held payment notifications prune failed: ' . $e->getMessage());
+    }
+}
+
+/** Hashed emails and phone numbers sent with a sale, once no ad platform would take it (ContactHashes::KEEP_DAYS). */
+function PruneContactHashes(): void
+{
+    try {
+        $deleted = \Prosper202\Conversion\ContactHashes::prune(
+            new \Prosper202\Database\Connection(getDatabaseConnection()),
+            time()
+        );
+        if ($deleted > 0) {
+            echo 'Sales: ' . $deleted . ' hashed contact detail(s) past their keeping time deleted<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Hashed contact details prune failed: ' . $e->getMessage());
     }
 }
 

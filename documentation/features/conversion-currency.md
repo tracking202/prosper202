@@ -11,7 +11,8 @@ change of your account's currency does not relabel what you already earned.
 | The campaign's payout, or the click's own value | Your account's currency. A campaign paid in another currency keeps its payout converted into yours (Setup › Campaigns). |
 | A postback or pixel that sends its own amount (`amount=`), on a campaign in your account's currency | Your account's currency. |
 | A postback or pixel that sends its own amount, on a campaign **paid in another currency** | The amount is read as that campaign's currency and converted into yours at the kept exchange rate. The conversion keeps both: the converted amount, and the amount and currency that were sent. |
-| The API, an upload, a goal | Your account's currency. |
+| The API with a `currency` (from 1.9.84) | The currency it names, as sent. |
+| The API without one, an upload, a goal | Your account's currency. |
 | A payment provider that states every amount in one currency (ClickBank: USD) while your account counts in another | The provider's currency, as sent: a ClickBank sale on an account that counts in euros is recorded, shown and exported as USD. |
 | A refund or chargeback | The currency of the sale it takes back ([below](#refunds)). |
 
@@ -80,7 +81,9 @@ refund is converted first and then taken off each goal's amount in turn.
   for it is deleted: the same refund is one with the same `reversal_id` or,
   with none, the same amount. Another refund of a part of the sale leaves
   that row, and one that takes back all that is left of the sale deletes it.
-- **The API** states a refund in its sale's currency.
+- **The API** states a refund in its sale's currency, unless it names another
+  (`currency`, from 1.9.84): that one is converted as above, and with no rate
+  it is answered `503`, to be sent again later.
 - **A sale with no currency recorded**, or a campaign Prosper202 cannot tell
   the currency of (one deleted before you changed your account's currency):
   the amount is recorded as stated.

@@ -158,6 +158,8 @@ final class TableRegistry
     public const string POSTBACK_AUTH = '202_postback_auth';
     public const string SAVED_POSTBACKS = '202_saved_postbacks';
     public const string REFUSED_SALES = '202_refused_sales';
+    // Hashed emails and phone numbers sent with a sale (Prosper202\Conversion\ContactHashes)
+    public const string CONVERSION_CONTACT_HASHES = '202_conversion_contact_hashes';
     public const string DESTINATIONS = '202_destinations';
     public const string GOOGLE_ADS_GEO_RECEIPTS = '202_google_ads_geo_receipts';
     public const string DESTINATION_DELIVERIES = '202_destination_deliveries';

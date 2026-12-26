@@ -9,6 +9,7 @@ use Prosper202\Click\FirstVisit;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\OpenAiBrowserRef;
 use Prosper202\Conversion\BotHold;
+use Prosper202\Conversion\ContactHashes;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\ConversionSource;
@@ -1780,7 +1781,8 @@ final class DestinationQueue
                 $destination['adapter'],
                 $destination['settings'],
                 (int) ($conv['customer_id'] ?? 0),
-                $userId
+                $userId,
+                $convId
             )
             : [null, [], []];
         // The visitor's address and browser go under one rule: user data on, the campaign capturing identity, a browser signal with the latest visit.
@@ -1925,6 +1927,7 @@ final class DestinationQueue
                 $destination['settings'],
                 (int) ($fresh['customer_id'] ?? 0),
                 $userId,
+                $convId,
                 current: true
             ) !== $preparedCustomer) {
                 throw new DestinationSaleChanged();
@@ -2201,7 +2204,9 @@ final class DestinationQueue
 
     /**
      * The customer's id and, when the destination sends user data and the
-     * account has not stated ad_user_data denied, their hashed email and phone.
+     * account has not stated ad_user_data denied, the hashed emails and
+     * phones: the customer's, then the ones stated with the sale itself
+     * (Conversion\ContactHashes), each once.
      *
      * @param array<string, mixed> $settings
      * @return array{0: int|null, 1: list<string>, 2: list<string>}
@@ -2211,27 +2216,30 @@ final class DestinationQueue
         array $settings,
         int $customerId,
         int $userId,
+        int $convId,
         bool $current = false
     ): array {
-        if ($customerId <= 0) {
-            return [null, [], []];
-        }
-        $stmt = $this->conn->prepareWrite('SELECT email, phone FROM `' . TableRegistry::CUSTOMERS . '`
-            WHERE customer_id = ? AND user_id = ? LIMIT 1' . ($current ? ' LOCK IN SHARE MODE' : ''));
-        $this->conn->bind($stmt, 'ii', [$customerId, $userId]);
-        $row = $this->conn->fetchOne($stmt);
-        if ($row === null) {
-            return [null, [], []];
-        }
         // The id goes only where the hashes may.
         if (!self::sendsUserData($settings)) {
             return [null, [], []];
         }
+        $row = null;
+        if ($customerId > 0) {
+            $stmt = $this->conn->prepareWrite('SELECT email, phone FROM `' . TableRegistry::CUSTOMERS . '`
+                WHERE customer_id = ? AND user_id = ? LIMIT 1' . ($current ? ' LOCK IN SHARE MODE' : ''));
+            $this->conn->bind($stmt, 'ii', [$customerId, $userId]);
+            $row = $this->conn->fetchOne($stmt);
+        }
         // Each platform's own normalisation (CLAUDE.md #30).
-        $email = $adapter->hashEmail($row['email'] ?? null);
-        $phone = $adapter->hashPhone($row['phone'] ?? null);
+        $email = $row === null ? null : $adapter->hashEmail($row['email'] ?? null);
+        $phone = $row === null ? null : $adapter->hashPhone($row['phone'] ?? null);
+        $stated = ContactHashes::of($this->conn, $userId, $convId, $current);
 
-        return [$customerId, $email === null ? [] : [$email], $phone === null ? [] : [$phone]];
+        return [
+            $row === null ? null : $customerId,
+            array_values(array_unique([...($email === null ? [] : [$email]), ...$stated['email']])),
+            array_values(array_unique([...($phone === null ? [] : [$phone]), ...$stated['phone']])),
+        ];
     }
 
     /**

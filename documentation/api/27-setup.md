@@ -690,6 +690,9 @@ gpb
 amount=9.99&p202_ts=1800000000&subid=123&txid=A-1
 ```
 
+To send a sale as JSON with the same secret, use
+[`POST /conversions/signed`](10-conversions.md#signed-conversions).
+
 A PurLink SubID's signature says which click and offer the SubID names; it
 does not authenticate the postback, and the mode applies all the same.
 Payment notifications, and Shopify order webhooks on `gpb.php`, verify their

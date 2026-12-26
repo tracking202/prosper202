@@ -364,6 +364,49 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertArrayNotHasKey('user_id', $this->bodies[1], 'nor the customer\'s id');
     }
 
+    public function testTheHashesStatedWithASaleGoBesideItsCustomersAndUnderTheSameRule(): void
+    {
+        $sale = fn (int $click): int => (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => $click, 'payout' => '19.90', 'transaction_id' => 'ORD-' . $click, 'source' => 'api',
+            'contact_hashes' => [
+                'email' => [hash('sha256', 'jane.doe@example.com'), str_repeat('b', 64)],
+                'phone' => [str_repeat('c', 64)],
+            ],
+        ], MatchMethod::CLICK_ID)['convId'];
+        $id = $this->destination(['send_user_data' => true]);
+        foreach ([100, 101, 102] as $click) {
+            $this->click($click);
+        }
+        $sale(100);
+        $this->worker()->sendDue(10, 5, time() + 1);
+        self::assertSame(
+            [
+                'sha256_email_address' => [hash('sha256', 'jane.doe@example.com'), str_repeat('b', 64)],
+                'sha256_phone_number' => [str_repeat('c', 64)],
+            ],
+            $this->bodies[0]['user_data'],
+            'with no customer at all'
+        );
+
+        self::fixture("INSERT INTO 202_customers SET customer_id=9, user_id=1, primary_ref='x',"
+            . " email='Jane.Doe@Example.com', phone='+1 555 123 4567',
+            first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+        $second = $sale(101);
+        self::fixture("UPDATE 202_conversion_logs SET customer_id=9 WHERE conv_id=$second");
+        $this->worker()->sendDue(10, 5, time() + 1);
+        self::assertSame(
+            ['sha256_email_address' => [hash('sha256', 'jane.doe@example.com'), str_repeat('b', 64)],
+                'sha256_phone_number' => [hash('sha256', '+15551234567'), str_repeat('c', 64)]],
+            $this->bodies[1]['user_data'],
+            'the customer\'s first, each once'
+        );
+
+        $this->store()->update(1, $id, ['settings' => ['measurement_id' => 'G-ABC123']], time());
+        $sale(102);
+        $this->worker()->sendDue(10, 5, time() + 1);
+        self::assertArrayNotHasKey('user_data', $this->bodies[2], 'nothing where user data is off');
+    }
+
     public function testDeletesCancelWhatWasNotSent(): void
     {
         $id = $this->destination();

@@ -149,7 +149,8 @@ says "we keep our records for 90 days" is wrong about them:
 - **Conversions**, each with the click's number, its transaction id, and the
   IP address and browser of the request that reported it, and the ads credited
   with it. A sale from a payment platform also keeps a hash of its receipt
-  number.
+  number. A sale your own server sent with the buyer's hashed email or phone
+  keeps those hashes for 90 days.
 - **Customers**, with their orders, subscriptions and what they did on your
   pages.
 - **App installs**. One that could not be matched to a real click is removed

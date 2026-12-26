@@ -413,6 +413,29 @@ try {
         Bootstrap::errorResponse(\Prosper202\Install\HostPause::MESSAGE, 403, ['code' => ErrorCode::INSTALL_PAUSED]);
         exit;
     }
+    // A conversion signed with the account's postback signing secret, by a sender that holds no API key.
+    if ($path === \Api\V3\Support\SignedConversion::PATH) {
+        \Api\V3\Apps\PublicIntake::preflight(1_048_576, ['POST']);
+        \Api\V3\Apps\PublicIntake::rateLimit('conversions-signed', \Api\V3\Support\SignedConversion::PER_MINUTE, 60);
+        $withheld = \Api\V3\Support\AiConnect::withheldFlag($queryParams);
+        if ($withheld !== null) {
+            Bootstrap::errorResponse(
+                $withheld . ' is not supported on ' . $path . '; it writes or does nothing',
+                422,
+                ['code' => ErrorCode::DRY_RUN_UNSUPPORTED]
+            );
+            exit;
+        }
+        Bootstrap::jsonResponse(\Api\V3\Support\SignedConversion::record(
+            $db,
+            (string) ($raw ?? ''),
+            $payload,
+            RequestContext::header(\Api\V3\Support\SignedConversion::TIMESTAMP),
+            RequestContext::header(\Api\V3\Support\SignedConversion::SIGNATURE),
+            time()
+        ), 201);
+        exit;
+    }
     $signedInBySession = \Api\V3\SessionSignIn::applies($headers, $_COOKIE);
     $auth = $signedInBySession
         ? \Api\V3\SessionSignIn::authenticate($method, $headers, $db)

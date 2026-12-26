@@ -7,6 +7,7 @@ namespace Api\V3\Controllers;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
+use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
@@ -17,7 +18,10 @@ use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
 use Api\V3\Support\QueryInt;
+use Prosper202\Conversion\ContactHashes;
 use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
+use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\MatchMethod;
@@ -442,7 +446,8 @@ class ConversionsController
     {
         $data = $this->conversionData($payload);
 
-        return isset($data['payout']) ? ['payout' => Amount::fromUnits(Amount::toUnits($data['payout']))] : [];
+        return (isset($data['payout']) ? ['payout' => Amount::fromUnits(Amount::toUnits($data['payout']))] : [])
+            + (isset($data['currency']) ? ['currency' => $data['currency']] : []);
     }
 
     /**
@@ -459,6 +464,7 @@ class ConversionsController
         PayloadKeys::refuseUnknown($payload, [
             'click_id', 'transaction_id', 'conv_time', 'payout', 'status', 'reversal_id',
             'customer_id', 'customer_ref', 'customer_ref_type', 'customer_crm', 'items',
+            'currency', ...array_keys(ContactHashes::FIELDS),
         ], 'a conversion');
         // And the objects inside it, as strictly: the repository read the
         // keys of a line item and of customer_crm it knew and cast them, so
@@ -490,7 +496,6 @@ class ConversionsController
             // Provenance: written through the API, by this key (a digest of
             // it; the breakdown names the key from it).
             'source' => \Prosper202\Conversion\Ledger\ConversionSource::API->value,
-            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::ACCOUNT,
         ];
         $keyRef = \Api\V3\RequestContext::apiKeyRef();
         if ($keyRef !== '') {
@@ -544,6 +549,29 @@ class ConversionsController
             ]);
         }
 
+        if (isset($payload['currency'])) {
+            $data['currency'] = self::currency($payload['currency']);
+            if (!array_key_exists('payout', $payload)) {
+                throw new ValidationException('currency is read only with payout', [
+                    'currency' => 'It says what payout is in; without a payout the conversion takes the campaign\'s,'
+                        . ' in your account\'s currency',
+                ]);
+            }
+        }
+        [$hashes, $hashErrors] = ContactHashes::read($payload);
+        if (isset($data['reversal'])) {
+            // A refund is matched by its sale, so an ad platform is never sent these with one.
+            foreach (array_keys(ContactHashes::FIELDS) as $field) {
+                if (isset($payload[$field])) {
+                    $hashErrors[$field] = 'is read with a sale, not a reversal';
+                }
+            }
+        }
+        if ($hashErrors !== []) {
+            throw new ValidationException('Invalid hashed contact details', $hashErrors);
+        }
+        $data['contact_hashes'] = $hashes;
+
         // LTV: optional customer identity + product line items, whose shape
         // was checked above, with customer_ref and customer_ref_type
         // (LtvBody::identity()); the repository keeps its own refusal of a
@@ -588,9 +616,24 @@ class ConversionsController
         return $data;
     }
 
-    public function create(array $payload): array
+    /** The code of a currency an account or a campaign can be in; anything else is refused by name. */
+    private static function currency(mixed $sent): string
+    {
+        $code = RowCurrency::read($sent);
+        if (!in_array($code, UsersController::SUPPORTED_CURRENCIES, true)) {
+            throw new ValidationException('currency is not one Prosper202 records', [
+                'currency' => 'One of ' . implode(', ', UsersController::SUPPORTED_CURRENCIES),
+            ]);
+        }
+
+        return $code;
+    }
+
+    /** @param ConfirmedBy $confirmedBy what the request proved: an API key's account, or its signature */
+    public function create(array $payload, ConfirmedBy $confirmedBy = ConfirmedBy::ACCOUNT): array
     {
         $data = $this->conversionData($payload);
+        $data['confirmed_by'] = $confirmedBy;
         $clickId = $data['click_id'];
 
         // Delegate to the single canonical conversion writer so the V3 API and the
@@ -607,6 +650,10 @@ class ConversionsController
         } catch (\Prosper202\Conversion\Ledger\ReversalException $e) {
             if ($e->kind === \Prosper202\Conversion\Ledger\ReversalException::NO_TARGET) {
                 throw new NotFoundException($e->getMessage());
+            }
+            if ($e->kind === \Prosper202\Conversion\Ledger\ReversalException::NO_RATE) {
+                // As gpb.php answers it: the same request works once the rate is kept.
+                throw new UpstreamUnavailableException($e->getMessage(), 3600, [], $e, true);
             }
             throw new ValidationException($e->getMessage(), ['transaction_id' => $e->getMessage()]);
         } catch (\Prosper202\Conversion\LtvDataWithoutCustomer $e) {
@@ -693,6 +740,9 @@ class ConversionsController
         if ($duplicate) {
             $response['duplicate'] = true;
         }
+        if (!empty($recorded['hashesLeftOut'])) {
+            $response['contact_hashes_not_kept'] = 'the visitor refused consent';
+        }
 
         return $response;
     }
@@ -702,8 +752,9 @@ class ConversionsController
      * states a different sale, naming what differs; nothing was written.
      *
      * Compared when the request states it (each is stored as sent): the
-     * payout (negated for a reversal, as the writer negates it), conv_time,
-     * the customer it names (Prosper202\Ltv\RevenueReplay, merges followed)
+     * payout (negated for a reversal, as the writer negates it), its
+     * currency, conv_time, the hashed email and phone, the customer it names
+     * (Prosper202\Ltv\RevenueReplay, merges followed)
      * and its line items, against the conversion's revenue event. Left out,
      * the payout and the time mean the campaign's or the click's payout and
      * now, which a retry cannot be held to; customer_crm only describes a
@@ -726,14 +777,14 @@ class ConversionsController
     ): void {
         $statesConvTime = array_key_exists('conv_time', $payload) && $payload['conv_time'] !== null;
         $statesAnything = array_key_exists('payout', $data) || $statesConvTime || isset($data['customer_id'])
-            || isset($data['customer_ref']) || isset($data['items']);
+            || isset($data['customer_ref']) || isset($data['items']) || $data['contact_hashes'] !== [];
         if (!$statesAnything) {
             return; // it states nothing a recorded sale could differ in
         }
         $conn = new \Prosper202\Database\Connection($this->db);
         $stmt = $conn->prepareWrite(
-            'SELECT click_payout, conv_time, customer_id, reverses_conv_id FROM 202_conversion_logs
-             WHERE conv_id = ? AND user_id = ? LIMIT 1'
+            'SELECT click_payout, conv_time, customer_id, reverses_conv_id, ingested_at, ' . RowCurrency::COLUMNS
+                . ' FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? LIMIT 1'
         );
         $conn->bind($stmt, 'ii', [$convId, $this->userId]);
         $row = $conn->fetchOne($stmt);
@@ -750,6 +801,17 @@ class ConversionsController
                 $sent = -abs($sent);
             }
             $kept = $refundUnits ?? \Prosper202\Conversion\Ledger\Amount::toUnits((string) $row['click_payout']);
+            $in = $data['currency'] ?? null;
+            $recordedIn = RowCurrency::read($row['currency']);
+            if ($in !== null && $recordedIn !== RowCurrency::UNKNOWN && $in !== $recordedIn) {
+                // Converted when it was recorded: the row keeps what was sent beside it.
+                if ($in !== RowCurrency::read($row['stated_currency'])) {
+                    $differences['currency'] = 'recorded ' . $recordedIn . ', sent ' . $in;
+                }
+                // Each of several goals' rows keeps its part, so the amount sent is on none of them.
+                $kept = $refundUnits === null && !isset($differences['currency'])
+                    ? \Prosper202\Conversion\Ledger\Amount::toUnits((string) $row['stated_amount']) : $sent;
+            }
             if ($sent !== $kept) {
                 $differences['payout'] = 'recorded ' . \Prosper202\Conversion\Ledger\Amount::fromUnits($kept)
                     . ', sent ' . \Prosper202\Conversion\Ledger\Amount::fromUnits($sent);
@@ -757,6 +819,20 @@ class ConversionsController
         }
         if ($statesConvTime && (int) $data['conv_time'] !== (int) $row['conv_time']) {
             $differences['conv_time'] = 'recorded ' . (int) $row['conv_time'] . ', sent ' . (int) $data['conv_time'];
+        }
+
+        if ($data['contact_hashes'] !== []) {
+            $recordedHashes = array_filter(ContactHashes::of($conn, $this->userId, $convId));
+            $changed = array_filter(
+                array_keys($data['contact_hashes']),
+                static fn (string $kind): bool => ($recordedHashes[$kind] ?? []) !== $data['contact_hashes'][$kind]
+            );
+            // None are kept for a visitor who refused, nor past KEEP_DAYS: the same request again is the same sale.
+            $noneKept = $recordedHashes === [] && ((int) $row['ingested_at'] < time() - ContactHashes::KEEP_DAYS * 86400
+                || ConsentWithheld::ofConversion($conn, $this->userId, $clickId, $convId));
+            foreach ($noneKept ? [] : $changed as $kind) {
+                $differences['hashed_' . $kind] = isset($recordedHashes[$kind]) ? 'recorded another' : 'recorded none';
+            }
         }
 
         $replay = new \Prosper202\Ltv\RevenueReplay(new \Prosper202\Ltv\MysqlCustomerRepository($conn));

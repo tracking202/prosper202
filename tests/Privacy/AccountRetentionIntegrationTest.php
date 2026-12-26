@@ -45,7 +45,8 @@ final class AccountRetentionIntegrationTest extends TestCase
             ['202_clicks', '202_clicks_advance', '202_clicks_spy', '202_clicks_record', '202_clicks_site', '202_clicks_tracking', '202_dataengine',
             '202_click_latest_visits', '202_conversion_logs', '202_identity_visitors', '202_identity_signals', '202_identity_observations',
             '202_identity_merges', '202_clicks_visitor', '202_ip_retention', '202_outbox', '202_ltv_webhook_deliveries', '202_goal_outcomes', '202_goal_events',
-            '202_goal_subjects', '202_attribution_pending', '202_ledger_records', '202_users_pref'] as $table
+            '202_goal_subjects', '202_attribution_pending', '202_ledger_records', '202_users_pref',
+            '202_conversion_contact_hashes'] as $table
         ) {
             self::q("TRUNCATE TABLE $table");
         }
@@ -196,11 +197,15 @@ final class AccountRetentionIntegrationTest extends TestCase
             self::q("DELETE FROM 202_clicks WHERE click_id = $click");
             self::q("INSERT INTO 202_ledger_records SET user_id = $user, click_id = $click, conv_id = $conv, nonce = UNHEX(MD5('$conv')),"
                 . " record = '{}', commitment = UNHEX(SHA2('$conv', 256)), recorded_at = 1");
+            self::q("INSERT INTO 202_conversion_contact_hashes SET conv_id = $conv, kind = 'email',"
+                . " digest = UNHEX(SHA2('$conv', 256)), position = 0, user_id = $user, stored_at = 1");
         }
         self::set(self::USER, Windows::CONVERSIONS, 30);
 
         self::assertSame(1, self::sweep()['done'][Windows::CONVERSIONS]);
-        self::assertSame([(string) $convs[1], (string) $convs[2]], self::column('SELECT conv_id FROM 202_ledger_records ORDER BY conv_id'));
+        $kept = [(string) $convs[1], (string) $convs[2]];
+        self::assertSame($kept, self::column('SELECT conv_id FROM 202_ledger_records ORDER BY conv_id'));
+        self::assertSame($kept, self::column('SELECT conv_id FROM 202_conversion_contact_hashes ORDER BY conv_id'));
     }
 
     public function testOldAddressesAreShortenedOnTheClickItsReportCopyAndTheConversion(): void

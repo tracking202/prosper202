@@ -86,6 +86,7 @@ final class ConversionTables
             self::postbackAuth(),
             self::savedPostbacks(),
             self::refusedSales(),
+            self::contactHashes(),
             self::destinations(),
             self::googleAdsGeoReceipts(),
             self::destinationDeliveries(),
@@ -610,6 +611,25 @@ final class ConversionTables
                 `without_amount` int(10) unsigned NOT NULL DEFAULT '0',
                 `amount` decimal(18,5) NOT NULL DEFAULT '0.00000',
                 PRIMARY KEY (`user_id`,`sale_day`,`aff_campaign_id`,`currency`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** The SHA-256 digests of a buyer's email and phone, as the sender of the sale stated them (Conversion\ContactHashes). */
+    public static function contactHashes(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CONVERSION_CONTACT_HASHES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CONVERSION_CONTACT_HASHES . "` (
+                `conv_id` int(11) unsigned NOT NULL,
+                `kind` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `digest` binary(32) NOT NULL,
+                `position` tinyint(3) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `stored_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`conv_id`,`kind`,`digest`),
+                KEY `user_digest` (`user_id`,`digest`),
+                KEY `stored_at` (`stored_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

@@ -438,6 +438,7 @@ final class IdentityGraph
             $this->conn->executeUpdate($stmt);
         }
         $this->deleteUnusedVisitors($userId, $keys);
+        \Prosper202\Conversion\ContactHashes::forget($this->conn, $userId, 'click_id', $clicks);
 
         return $keys;
     }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -210,7 +211,9 @@ var conversionCreateCmd = &cobra.Command{
 		"--customer-id or --customer-ref (+ --customer-ref-type, --customer-crm) links it to an LTV\n" +
 		"customer; --item / --items-file add product line items to that customer's revenue event, so\n" +
 		"they need a customer: one named here, one already linked to the click, or the account's\n" +
-		"customer c-param. The server refuses items that find none, and records nothing.\n\n" +
+		"customer c-param. The server refuses items that find none, and records nothing.\n" +
+		"--hashed-email and --hashed-phone help an ad platform match the sale to the person who bought;\n" +
+		"they are sent only where the destination has user data on.\n\n" +
 		"  p202 conversion create --click-id 123 --payout 49 --transaction-id ORD-1 --customer-ref CUST-77 \\\n" +
 		"      --item '{\"sku\":\"PRO-1\",\"quantity\":1,\"unit_price\":49}'\n" +
 		"  p202 conversion create --click-id 123 --status reversed --transaction-id ORD-1",
@@ -236,6 +239,13 @@ var conversionCreateCmd = &cobra.Command{
 		} else if v, _ := cmd.Flags().GetString("conversion_payout"); v != "" {
 			body["payout"] = v
 		}
+		if cmd.Flags().Changed("currency") {
+			if _, hasPayout := body["payout"]; !hasPayout {
+				return validationError("--currency says what --payout is in, and no --payout was given").
+					WithHint("Add --payout, or drop --currency to record the campaign's payout.")
+			}
+			body["currency"], _ = cmd.Flags().GetString("currency")
+		}
 		if v, _ := cmd.Flags().GetString("transaction_id"); v != "" {
 			body["transaction_id"] = v
 		}
@@ -258,6 +268,24 @@ var conversionCreateCmd = &cobra.Command{
 			}
 			v, _ := cmd.Flags().GetString("reversal-id")
 			body["reversal_id"] = v
+		}
+		for flag, field := range conversionContactHashFlags {
+			if !cmd.Flags().Changed(flag) {
+				continue
+			}
+			if _, reversal := body["status"]; reversal {
+				return validationError("--%s goes with a sale, not a reversal", flag).
+					WithHint("Drop --%s: ad platforms match a refund by its sale.", flag)
+			}
+			hashes, _ := cmd.Flags().GetStringSlice(flag)
+			for _, h := range hashes {
+				if !sha256Hex.MatchString(h) {
+					// The value is not repeated: it may be the address itself.
+					return validationError("--%s takes a SHA-256 written as 64 hex characters", flag).
+						WithHint("Hash it first: trim and lower-case an email; write a phone as digits with its country code. For example: printf %%s jane@example.com | sha256sum")
+				}
+			}
+			body[field] = hashes
 		}
 		if err := conversionCustomer(cmd, body); err != nil {
 			return err
@@ -290,6 +318,12 @@ var conversionCreateCmd = &cobra.Command{
 		return nil
 	},
 }
+
+// conversionContactHashFlags are the buyer's hashed contact details, and the
+// body field each one is.
+var conversionContactHashFlags = map[string]string{"hashed-email": "hashed_email", "hashed-phone": "hashed_phone"}
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 // hintConversionCreateError names the flags that supply a customer when the
 // server refuses line items or CRM fields because none resolved: the click is
@@ -405,6 +439,9 @@ func init() {
 	conversionCreateCmd.Flags().String("click_id_public", "", "Legacy alias for --click-id")
 	conversionCreateCmd.Flags().String("payout", "", "Payout amount")
 	conversionCreateCmd.Flags().String("conversion_payout", "", "Legacy alias for --payout")
+	conversionCreateCmd.Flags().String("currency", "", "Currency --payout is in, such as EUR (default: your account's)")
+	conversionCreateCmd.Flags().StringSlice("hashed-email", nil, "SHA-256 of the buyer's email, for the ad platforms you send sales to (up to 2)")
+	conversionCreateCmd.Flags().StringSlice("hashed-phone", nil, "SHA-256 of the buyer's phone number, likewise (up to 2)")
 	conversionCreateCmd.Flags().String("transaction_id", "", "Transaction ID for deduplication")
 	conversionCreateCmd.Flags().String("conv-time", "", "When it converted, unix seconds (default now)")
 	conversionCreateCmd.Flags().String("status", "", "Record a reversal of the click's conversion with this --transaction-id")
