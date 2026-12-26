@@ -15148,10 +15148,14 @@ paths:
         cost per goal, verdicts and gap warnings. When filtered
         to an OpenAI campaign, only OpenAI's count is narrowed and the
         answer gives no delivery-gap warning. `attribution` shows last-click
-        beside multi-touch for ChatGPT traffic sources. Each model reports
-        conversions, revenue and its ledger currency. When the credited amounts
-        cannot be verified in one known currency, revenue and currency are null
-        and a note explains why. Conversion counts remain available.
+        beside multi-touch for ChatGPT traffic sources. Source costs use
+        billed spend where available and click CPC elsewhere. When the window
+        includes spend ledger rows, `attribution.spend_ledger` gives coverage,
+        account currency, excluded currency rows and unallocated account spend.
+        Each model reports conversions, revenue and its ledger currency.
+        When the credited amounts cannot be verified in one known currency,
+        revenue and currency are null and a note explains why. Conversion
+        counts remain available.
         When the strategy is off, every part
         is read as if it were switched on with its defaults (`read_as`).
         Custom events cannot be bidding goals. In that case the preview is null,
@@ -15187,7 +15191,13 @@ paths:
                       target: {type: array, description: "One target per goal event type.", items: {type: object, additionalProperties: true}}
                       ad_groups: {type: object, nullable: true, additionalProperties: true}
                       goal_counts: {type: object, nullable: true, additionalProperties: true}
-                      attribution: {type: object, nullable: true, additionalProperties: true}
+                      attribution:
+                        type: object
+                        nullable: true
+                        additionalProperties: true
+                        properties:
+                          spend_ledger:
+                            $ref: "#/components/schemas/SpendLedgerNote"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
