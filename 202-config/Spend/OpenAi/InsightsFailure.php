@@ -45,6 +45,11 @@ final class InsightsFailure extends \RuntimeException
         return $this->getCode() === self::KEY_REFUSED;
     }
 
+    public function unavailable(): bool
+    {
+        return $this->getCode() === self::UNAVAILABLE;
+    }
+
     /** The run's outcome this failure is: rate_limited, key_refused, unavailable, request_refused or unreadable_answer. */
     public function outcome(): string
     {

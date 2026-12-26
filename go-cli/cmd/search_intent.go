@@ -20,9 +20,6 @@ import (
 // word is left over the request is not read as a report, and search answers
 // as it did without this step.
 
-// searchClock is today, for a month named without its year.
-var searchClock = time.Now
-
 // Flags read by what their names say. A grouping flag says it groups rows;
 // a report command has a reporting window and a grouping or bucket flag.
 var (
@@ -60,6 +57,14 @@ var (
 	reportLastWords = stemmedSet("last", "past", "previous")
 	reportThisWords = stemmedSet("this", "current")
 	reportTimeUnits = stemmedSet("hour", "day", "week", "month", "quarter", "year")
+	// A boundary or exclusion does not ask for the whole named period.
+	reportWindowModifiers = stemmedSet("since", "until", "through", "before", "after", "not", "except", "excluding")
+	reportWindowCounts    = map[string]string{
+		"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+		"ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14", "fifteen": "15", "sixteen": "16",
+		"seventeen": "17", "eighteen": "18", "nineteen": "19", "twenty": "20", "thirty": "30", "forty": "40", "fifty": "50",
+		"sixty": "60", "seventy": "70", "eighty": "80", "ninety": "90",
+	}
 	reportMonthPrep = stemmedSet("in", "during", "for", "of")
 	reportMonths    = map[string]time.Month{
 		"january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4, "apr": 4, "may": 5,
@@ -432,15 +437,19 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 	for _, pf := range v.periods {
 		periods[pf.value] = true
 	}
+	p := &reportParse{tokens: toks, used: make([]bool, len(toks))}
 	for _, w := range timeWindowsOf(toks, written, periods) {
-		if w.period == "" {
+		if w.period == "" || (p.period != "" && p.period != w.period) {
 			return nil // no line can carry the window (runSearch says so)
+		}
+		p.period, p.timeText = w.period, w.text
+		for i := w.at; i < w.end; i++ {
+			p.used[i] = true
 		}
 	}
 	if len(bucketsOf(toks, written, v.intervals)) > 1 {
 		return nil // no line takes two buckets
 	}
-	p := &reportParse{tokens: toks, used: make([]bool, len(toks))}
 	n := len(toks)
 	asWritten := func(i, j int) string { return strings.Join(written[i:j], " ") }
 	norm := func(i int) string {
@@ -488,7 +497,9 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 		if p.used[i] {
 			continue
 		}
-		if m, ok := reportMonths[toks[i]]; ok && i > 0 && reportMonthPrep[toks[i-1]] {
+		afterPrep := i > 0 && reportMonthPrep[toks[i-1]]
+		hasYear := i+1 < n && len(toks[i+1]) == 4 && isDigits(toks[i+1])
+		if m, ok := reportMonths[toks[i]]; ok && (afterPrep || hasYear) {
 			if p.from != "" || p.period != "" {
 				return nil
 			}
@@ -497,14 +508,17 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 				year--
 			}
 			k := 1
-			if i+1 < n && len(toks[i+1]) == 4 && isDigits(toks[i+1]) {
+			if hasYear {
 				year, _ = strconv.Atoi(toks[i+1])
 				k = 2
 			}
 			first := time.Date(year, m, 1, 0, 0, 0, 0, time.UTC)
 			p.from, p.to = first.Format("2006-01-02"), first.AddDate(0, 1, -1).Format("2006-01-02")
 			p.timeText = asWritten(i, i+k)
-			mark(i-1, k+1)
+			mark(i, k)
+			if afterPrep {
+				p.used[i-1] = true
+			}
 			continue
 		}
 		if reportLastWords[toks[i]] || reportThisWords[toks[i]] {
@@ -916,9 +930,9 @@ func lastWord(s string) string {
 }
 
 // reportIntent is the command for a reporting request and its command line,
-// or nil when the query is not one. fusedOrder breaks a tie between
+// or nil when the query is not one. The ranking breaks a tie between
 // commands equally fit.
-func reportIntent(tree commandTree, words []string, fusedOrder map[string]int, known func(string) bool) *reportChoice {
+func reportIntent(tree commandTree, words []string, rankedOrder map[string]int, known func(string) bool) *reportChoice {
 	rcs := reportCommandsOf(tree)
 	if len(rcs) == 0 {
 		return nil
@@ -944,10 +958,10 @@ func reportIntent(tree commandTree, words []string, fusedOrder map[string]int, k
 		return nil
 	}
 	order := func(path string) int {
-		if i, ok := fusedOrder[path]; ok {
+		if i, ok := rankedOrder[path]; ok {
 			return i
 		}
-		return len(fusedOrder) + 1
+		return len(rankedOrder) + 1
 	}
 	sort.SliceStable(cands, func(i, j int) bool {
 		a, b := cands[i], cands[j]
@@ -1030,35 +1044,47 @@ func (rc *reportCommand) commandLine(p *reportParse) (string, []string) {
 	return strings.Join(line, " "), why
 }
 
-// recognizeReport is reportIntent over runSearch's index: the fused order
-// breaks ties, and a window value splits into words the index knows.
-func recognizeReport(tree commandTree, words []string, fused []fusedCommand, c *rankCorpus) *reportChoice {
+// recognizeReport is reportIntent over runSearch's ranking, which breaks
+// ties, and its index: a window value splits into words the index knows.
+func recognizeReport(tree commandTree, words []string, ranked []tableScore, ix *searchIndex) *reportChoice {
 	order := map[string]int{}
-	for i, f := range fused {
-		if f.cmd != nil {
-			if _, ok := order[f.key]; !ok {
-				order[f.key] = i
-			}
-		}
+	for i, r := range ranked {
+		order[r.command] = i
 	}
-	return reportIntent(tree, words, order, func(w string) bool { return c.vocab[w] || searchStopwordSet[w] })
+	return reportIntent(tree, words, order, func(w string) bool { return ix.has(w) || searchStopwordSet[w] })
 }
 
-// intentFirst puts the report's command first with its command line,
-// matching every word of the query.
-func intentFirst(fused []fusedCommand, ch *reportChoice, docs map[string]*rankDoc) []fusedCommand {
-	key := ch.rc.info.Path
-	head := fusedCommand{rankedCommand: rankedCommand{key: key, cmd: ch.rc.info, doc: docs[key]}}
-	out := []fusedCommand{head}
-	for _, f := range fused {
-		if f.key == key {
-			out[0] = f
+// intentFirst puts the report's command first.
+func intentFirst(ranked []tableScore, ch *reportChoice) []tableScore {
+	first := tableScore{command: ch.rc.info.Path}
+	out := []tableScore{first}
+	for _, r := range ranked {
+		if r.command == first.command {
+			out[0] = r
 			continue
 		}
-		out = append(out, f)
+		out = append(out, r)
 	}
-	out[0].try, out[0].coverage = ch.try, 1
 	return out
+}
+
+// refuseWindowOrBuckets takes the confidence from an answer whose command
+// line cannot carry the query's window or its two time buckets: a line
+// without them would report another span's totals.
+func refuseWindowOrBuckets(tree commandTree, a *searchAnswer, words []string, unread string) {
+	first := a.Results[0].Command
+	if unread != "" && takesAWindow(tree, first) {
+		a.GoodMatch, a.unreadWindow = false, unread
+		a.Hint = fmt.Sprintf("No --period value covers %q, so no command line here carries it. "+
+			"The report commands take --period %s, or --time-from and --time-to (YYYY-MM-DD): "+
+			"add the window as one of those, or ask again with one.",
+			unread, strings.Join(sortedSetKeys(periodValuesOf(reportCommandsOf(tree))), ", "))
+	}
+	if b := twoBuckets(tree, words, first); b != nil {
+		a.GoodMatch, a.buckets = false, b
+		a.Hint = fmt.Sprintf("The query asks for more than one time bucket (%s), and --interval takes one: "+
+			"ask again with one of them.", strings.Join(b, ", "))
+	}
 }
 
 // timeWindow is a window a query names with a last or this word, an optional
@@ -1078,14 +1104,24 @@ type timeWindow struct {
 func timeWindowsOf(toks, written []string, periods map[string]bool) []timeWindow {
 	var out []timeWindow
 	for i := 0; i < len(toks); i++ {
+		modified := i > 0 && reportWindowModifiers[toks[i-1]]
+		if modified && periods[toks[i]] {
+			out = append(out, timeWindow{at: i - 1, end: i + 1, text: strings.Join(written[i-1:i+1], " ")})
+			continue
+		}
 		last, this := reportLastWords[toks[i]], reportThisWords[toks[i]]
 		if !last && !this {
 			continue
 		}
 		j, count := i+1, ""
-		if j < len(toks) && isDigits(toks[j]) {
-			count = toks[j]
-			j++
+		if j < len(toks) {
+			count = reportWindowCounts[toks[j]]
+			if isDigits(toks[j]) {
+				count = toks[j]
+			}
+			if count != "" {
+				j++
+			}
 		}
 		if j >= len(toks) || !reportTimeUnits[toks[j]] {
 			continue
@@ -1099,10 +1135,14 @@ func timeWindowsOf(toks, written []string, periods map[string]bool) []timeWindow
 		case count == "" && this:
 			value = "this" + toks[j]
 		}
-		if !periods[value] {
+		start := i
+		if modified {
+			start--
+		}
+		if modified || !periods[value] {
 			value = ""
 		}
-		out = append(out, timeWindow{at: i, end: j + 1, text: strings.Join(written[i:j+1], " "), period: value})
+		out = append(out, timeWindow{at: start, end: j + 1, text: strings.Join(written[start:j+1], " "), period: value})
 		i = j
 	}
 	return out

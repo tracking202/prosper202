@@ -122,15 +122,19 @@ final class DestinationStore
      * Change what $patch names: name, enabled, settings (replaced whole) and
      * credentials (replaced whole; with $keepUnnamedCredentials, a credential
      * the patch leaves out keeps its stored value, as a form whose blank
-     * secret means "keep" needs). Null when the account has no such destination.
+     * secret means "keep" needs; with $keepUnnamedSettings, the same of a
+     * setting). A setting kept as stored is not asked again whether the
+     * campaigns and traffic source account it names are the account's: they
+     * were when it was stored, and one deleted since does not stand in the
+     * way of a new key. Null when the account has no such destination.
      *
      * @param array<string, mixed> $patch
      * @return array<string, mixed>|null
      */
-    public function update(int $userId, int $destinationId, array $patch, int $now, bool $keepUnnamedCredentials = false): ?array
+    public function update(int $userId, int $destinationId, array $patch, int $now, bool $keepUnnamedCredentials = false, bool $keepUnnamedSettings = false): ?array
     {
         // Read and written under one row lock, so two concurrent changes cannot lose one (CLAUDE.md #36).
-        $updated = $this->atomically(function () use ($userId, $destinationId, $patch, $now, $keepUnnamedCredentials): bool {
+        $updated = $this->atomically(function () use ($userId, $destinationId, $patch, $now, $keepUnnamedCredentials, $keepUnnamedSettings): bool {
             $lock = $this->conn->prepareWrite('SELECT ' . self::COLUMNS . ' FROM `' . TableRegistry::DESTINATIONS . '` WHERE destination_id = ? AND user_id = ? AND deleted_at IS NULL LIMIT 1 FOR UPDATE');
             $this->conn->bind($lock, 'ii', [$destinationId, $userId]);
             $row = $this->conn->fetchOne($lock);
@@ -149,7 +153,6 @@ final class DestinationStore
                 $enabled = $patch['enabled'];
             }
             $settings = self::decode((string) $row['settings']);
-            $storedSettings = $settings;
             $credentials = null;
             if (array_key_exists('optimize', $patch)) {
                 // The strategy alone (setStrategy()): the stored settings, read under this lock, keep the rest.
@@ -160,6 +163,7 @@ final class DestinationStore
                 $settings = $this->withStrategy($userId, $row, $patch['optimize'], $now);
             } elseif (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
                 // A null is refused below, never read as "keep" (CLAUDE.md #4).
+                $held = $settings;
                 $settings = array_key_exists('settings', $patch) ? $patch['settings'] : $settings;
                 if (array_key_exists('credentials', $patch) && !is_array($patch['credentials'])) {
                     throw new DestinationInputException('credentials', 'credentials must be an object; leave it out to keep the stored ones.');
@@ -167,6 +171,13 @@ final class DestinationStore
                 $given = $patch['credentials'] ?? null;
                 if (!is_array($settings) || ($given !== null && !is_array($given))) {
                     throw new DestinationInputException(is_array($settings) ? 'credentials' : 'settings', 'settings and credentials must be objects.');
+                }
+                $kept = [];
+                if (!array_key_exists('settings', $patch)) {
+                    $kept = array_keys($held);
+                } elseif ($keepUnnamedSettings) {
+                    $kept = array_keys(array_diff_key($held, $settings));
+                    $settings += $held;
                 }
                 $adapter = $this->type((string) $row['type']);
                 // The key is read (and minted, as writeCredentials() would) outside the forgiving decode, so a
@@ -177,8 +188,8 @@ final class DestinationStore
                 if ($given !== null && $keepUnnamedCredentials) {
                     $given += array_intersect_key($stored, array_flip($adapter->credentialKeys()));
                 }
-                [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $given);
-                $settings = self::strategySince($adapter, $storedSettings, $settings, $now);
+                [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $given, $kept);
+                $settings = self::strategySince($adapter, $held, $settings, $now);
                 if ($credentials !== null && $adapter instanceof AuthorisedDestination && $stored !== []) {
                     // Typed credentials never carry the grant; it stays while it is the same client's.
                     $credentials = $adapter->keptOnReplace($stored, $credentials);
@@ -355,6 +366,16 @@ final class DestinationStore
         $this->conn->executeUpdate($due);
     }
 
+    /** How many conversions the destination has still to send; what is sent is read from its settings then. */
+    public function queued(int $userId, int $destinationId): int
+    {
+        $stmt = $this->conn->prepareWrite('SELECT COUNT(*) AS n FROM `' . TableRegistry::DESTINATION_DELIVERIES
+            . "` WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind = 'conversion'");
+        $this->conn->bind($stmt, 'ii', [$destinationId, $userId]);
+
+        return (int) ($this->conn->fetchOne($stmt)['n'] ?? 0);
+    }
+
     /** The key OAuth states are signed with: derived from the credential key, never the key itself. */
     public function stateKey(): string
     {
@@ -392,9 +413,10 @@ final class DestinationStore
      *
      * @param array<string, mixed> $settings
      * @param array<string, mixed>|null $credentials
+     * @param list<int|string> $kept the settings that are as stored: whose the ids in them are is not asked again
      * @return array{0: array<string, mixed>, 1: array<string, mixed>|null}
      */
-    private function settings(int $userId, DestinationType $adapter, array $settings, ?array $credentials): array
+    private function settings(int $userId, DestinationType $adapter, array $settings, ?array $credentials, array $kept = []): array
     {
         // A key nobody reads is refused, not dropped (CLAUDE.md #4).
         foreach ([['settings', $settings, [...self::COMMON_SETTINGS, ...$adapter->settingKeys()]], ['credentials', $credentials ?? [], $adapter->credentialKeys()]] as [$what, $given, $known]) {
@@ -422,11 +444,17 @@ final class DestinationStore
             }
             $ids[$id] = $id;
         }
-        $this->ownCampaigns($userId, array_values($ids), 'settings.campaign_ids');
         // A type's per-campaign mapping names campaigns too (Google Ads' conversion action, ChatGPT Ads' event type).
-        $this->ownCampaigns($userId, array_map('intval', array_keys((array) ($own['campaign_conversion_actions'] ?? []))), 'settings.campaign_conversion_actions');
-        $this->ownCampaigns($userId, array_map('intval', array_keys((array) ($own['event_types'] ?? []))), 'settings.event_types');
-        if (isset($own['ppc_account_id'])) {
+        foreach ([
+            'campaign_ids' => array_values($ids),
+            'campaign_conversion_actions' => array_map('intval', array_keys((array) ($own['campaign_conversion_actions'] ?? []))),
+            'event_types' => array_map('intval', array_keys((array) ($own['event_types'] ?? []))),
+        ] as $key => $named) {
+            if (!in_array($key, $kept, true)) {
+                $this->ownCampaigns($userId, $named, 'settings.' . $key);
+            }
+        }
+        if (isset($own['ppc_account_id']) && !in_array('ppc_account_id', $kept, true)) {
             $this->ownTrafficSource($userId, (int) $own['ppc_account_id']);
         }
         // Absent takes the default; a null is refused, never read as one (CLAUDE.md #4).

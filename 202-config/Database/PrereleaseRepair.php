@@ -1,0 +1,210 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Database;
+
+use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Database\Schema\SchemaDefinition;
+use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\Database\Tables\AdNetworkTables;
+use Prosper202\Database\Tables\AppTables;
+use Prosper202\Database\Tables\AttributionTables;
+use Prosper202\Database\Tables\BenchmarkTables;
+use Prosper202\Database\Tables\CampaignTables;
+use Prosper202\Database\Tables\ClickTables;
+use Prosper202\Database\Tables\ConversionTables;
+use Prosper202\Database\Tables\CoreTables;
+use Prosper202\Database\Tables\GoalTables;
+use Prosper202\Database\Tables\IdentityTables;
+use Prosper202\Database\Tables\LtvTables;
+use Prosper202\Database\Tables\MiscTables;
+use Prosper202\Database\Tables\RotatorTables;
+use Prosper202\Database\Tables\SecretTables;
+use Prosper202\Database\Tables\SyncTables;
+use Prosper202\Database\Tables\TrackingTables;
+use Prosper202\Database\Tables\UserTables;
+
+/**
+ * Takes a database an earlier build of this version stamped through the
+ * version's upgrade step again. The ladder compares versions, so without this
+ * such a database never gets what the step gained after it was stamped.
+ *
+ * 202_schema_repairs holds, under trigger(), the revision() of the last build
+ * whose step finished here; the installer and a finished upgrade write it.
+ * Another revision, or none, is a repair to run: upgrade_needed() says so and
+ * UPGRADE::ladder() starts at REPLAY_FROM, under the upgrade lock.
+ *
+ * A later change registers itself:
+ *  - a table: its definition is part of the revision. List it in the step, as
+ *    for any upgrade.
+ *  - a data step: name its function in DATA_STEPS, and raise the number when
+ *    what it does changes. The step has to be safe to run twice.
+ * PrereleaseRepairTest holds the upgrade step to both.
+ */
+final class PrereleaseRepair
+{
+    /** The stored version whose step is the first one taken again. */
+    public const string REPLAY_FROM = '1.9.80';
+
+    /** The untagged versions a build can have stamped; the last is the code's. */
+    public const array STAMPED = ['1.9.81'];
+
+    /** What the step does besides making tables, and which form of it. */
+    public const array DATA_STEPS = [
+        '_upgrade_openai_pixel_type' => 1,
+        '_upgrade_shopify_secret_into_store' => 1,
+        '_upgrade_publisher_grants' => 1,
+        '_upgrade_retire_hide_login' => 1,
+        '_upgrade_schedule_postback_token' => 1,
+        '_upgrade_trim_rotator_criteria' => 1,
+        'SettlementSchema::repair' => 1,
+        'NotificationSchema::repair' => 1,
+        'IngestionTime::repair' => 1,
+        'ProviderReceiptSchema::repair' => 1,
+        'SavedPostbackSchema::repair' => 1,
+        'OpenAiDeliverySchema::repair' => 1,
+    ];
+
+    private const string PREFIX = 'schema-';
+
+    private static ?string $revision = null;
+
+    private function __construct()
+    {
+    }
+
+    /** The name this version's repair is recorded under. */
+    public static function trigger(): string
+    {
+        return self::PREFIX . self::version();
+    }
+
+    private static function version(): string
+    {
+        return self::STAMPED[count(self::STAMPED) - 1];
+    }
+
+    /** What this build's step brings a database to. */
+    public static function revision(): string
+    {
+        if (self::$revision === null) {
+            $parts = array_map(
+                static fn (SchemaDefinition $table): string => $table->createStatement,
+                self::definitions()
+            );
+            foreach (self::DATA_STEPS as $step => $form) {
+                $parts[] = $step . '/' . $form;
+            }
+            self::$revision = self::fingerprint($parts);
+        }
+
+        return self::$revision;
+    }
+
+    /** @param list<string> $parts */
+    public static function fingerprint(array $parts): string
+    {
+        $hash = hash_init('sha256');
+        foreach ($parts as $part) {
+            hash_update($hash, strlen($part) . ':' . $part);
+        }
+
+        return hash_final($hash);
+    }
+
+    /**
+     * Whether a database stored at $storedVersion has to take the step again.
+     * False for any version not in STAMPED: an older one climbs the ladder
+     * anyway, and a newer one is not this code's to change. Nor is one a newer
+     * build finished and an older one then set back: its record says so.
+     *
+     * @throws QueryException when the record cannot be read
+     */
+    public static function needed(\mysqli $db, string $storedVersion): bool
+    {
+        if (!in_array($storedVersion, self::STAMPED, true)) {
+            return false;
+        }
+        $recorded = self::recorded($db);
+        foreach (array_keys($recorded) as $trigger) {
+            if (version_compare(substr($trigger, strlen(self::PREFIX)), self::version(), '>')) {
+                return false;
+            }
+        }
+
+        return ($recorded[self::trigger()] ?? null) !== self::revision();
+    }
+
+    /** needed() for a caller already answering a failure: null when it cannot tell. */
+    public static function neededOrUnknown(\mysqli $db, string $storedVersion): ?bool
+    {
+        try {
+            return self::needed($db, $storedVersion);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Record that this build's step finished here. The caller has seen it finish.
+     *
+     * @throws QueryException when the record cannot be written
+     */
+    public static function record(\mysqli $db): void
+    {
+        $conn = new Connection($db);
+        $stmt = $conn->prepareWrite('INSERT INTO `' . TableRegistry::SCHEMA_REPAIRS . '`'
+            . ' (`repair`, `revision`, `completed_at`) VALUES (?, ?, ?)'
+            . ' ON DUPLICATE KEY UPDATE `revision` = VALUES(`revision`), `completed_at` = VALUES(`completed_at`)');
+        $conn->bind($stmt, 'ssi', [self::trigger(), self::revision(), time()]);
+        $conn->executeUpdate($stmt);
+    }
+
+    /** @return list<SchemaDefinition> every table the installer makes */
+    private static function definitions(): array
+    {
+        return array_values([
+            ...CoreTables::getDefinitions(),
+            ...SyncTables::getDefinitions(),
+            ...UserTables::getDefinitions(),
+            ...ClickTables::getDefinitions(),
+            ...TrackingTables::getDefinitions(),
+            ...CampaignTables::getDefinitions(),
+            ...ConversionTables::getDefinitions(),
+            ...IdentityTables::getDefinitions(),
+            ...AttributionTables::getDefinitions(),
+            ...LtvTables::getDefinitions(),
+            ...RotatorTables::getDefinitions(),
+            ...AdNetworkTables::getDefinitions(),
+            ...AppTables::getDefinitions(),
+            ...GoalTables::getDefinitions(),
+            ...SecretTables::getDefinitions(),
+            ...MiscTables::getDefinitions(),
+            ...BenchmarkTables::getDefinitions(),
+        ]);
+    }
+
+    /** @return array<string, string> trigger => revision; none when there is no table to hold one (1146) */
+    private static function recorded(\mysqli $db): array
+    {
+        try {
+            $result = $db->query('SELECT `repair`, `revision` FROM `' . TableRegistry::SCHEMA_REPAIRS . '`');
+        } catch (\mysqli_sql_exception $e) {
+            if ($e->getCode() === 1146) {
+                return [];
+            }
+            throw $e;
+        }
+        if (!$result instanceof \mysqli_result) {
+            if ($db->errno === 1146) {
+                return [];
+            }
+            throw new QueryException('the schema repair record could not be read: ' . $db->error . ' [errno ' . $db->errno . ']');
+        }
+        $recorded = array_column($result->fetch_all(MYSQLI_ASSOC), 'revision', 'repair');
+        $result->free();
+
+        return $recorded;
+    }
+}

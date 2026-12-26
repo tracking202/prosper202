@@ -158,20 +158,13 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 38,675 for `p202 learning`'s 4 commands, bringing it to 38,578.
 // Price Tests brings it to 38,565.
 // Raised to 38,900 when both merged, bringing it to 38,819.
-// The combined Offer Pools, MCP install, and Maxx experiment catalog uses 39,523 bytes.
-// ChatGPT Ads strategy brings the combined catalog to 39,751 bytes.
-// Cohort next-offer comparisons bring the combined brief catalog to 39,585 bytes.
-// Raised to 39,850 when 1.9.81 merged into ChatGPT Ads strategy, bringing it to 39,813.
-// Cohort offer comparisons and click deletion bring the combined catalog to 39,674 bytes.
-// Raised to 39,950 when 1.9.81 merged into ChatGPT Ads strategy again, bringing it to 39,902.
-// Raised to 40,090 for the ChatGPT Ads ad group commands (3), bringing it to 40,004.
-// Raised to 40,175 for `p202 skill updates`, bringing it to 40,089.
-// Raised to 40,150 when 1.9.81 merged into the ad group commands, bringing it to 40,066.
-// Raised to 40,235 when 1.9.81 merged into the playbook updates, bringing it to 40,151.
-// Raised to 40,240 when 1.9.81 merged into the ad group commands again, bringing it to 40,155.
-// Raised to 40,325 when 1.9.81 merged into the playbook updates again, bringing it to 40,240.
-// 1.9.81's geographic bids, merged into the ad group commands, bring it to 40,320.
-const briefCatalogBudget = 40325
+// Offer Pools, MCP install, Maxx experiments, geographic bids, cohort
+// next-offer comparisons and click deletion use 39,845 bytes.
+// Saved postbacks' eight commands bring it to 40,623.
+// ChatGPT Ads strategy brings it to 40,751.
+// The ChatGPT Ads ad group commands (3) bring it to 41,004.
+// `p202 skill updates` brings it to 41,089.
+const briefCatalogBudget = 41125
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

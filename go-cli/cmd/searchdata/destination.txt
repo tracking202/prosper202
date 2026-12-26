@@ -1,0 +1,1218 @@
+[destination accounts]
+which google ads accounts are available
+find my google ads customer id
+see accounts under my manager login
+Google Ads accounts a connected destination can send to
+destination accounts
+Reads, from Google, the accounts the Google user you connected can open:
+each with its customer ID, its name and, when it is reached through a manager account, that manager (its login customer ID).
+which adwords accounts available
+google customer ids
+adwords my login sees
+what google ads accounts can i send sales to
+show accounts under our manager login for destination 2
+is Northside Plumbing in my linked adwords list
+i linked google, now which customers can it open
+need the customer id for the google hookup
+does destination 4 see all our mcc clients
+linked my google login ok but i manage nine businesses, list them so i know which one to pick
+where do i find the login customer id thats needed when an account sits under a manager, for destination 3
+before i choose where uploads go i wanna see every google ads account this connection has access to
+accessible google ads accounts
+which customer ids available
+list linked adwords accounts
+what google ads accounts can destination 2 upload to
+find the customer id for the shoe store
+show everything under our google manager login
+does my google sign-in reach the acme business
+get names and customer ids before choosing one
+which mcc is the harbor bikes customer reached through
+i've finished the google consent step, so now i need to see every ads account that login can open
+user doesn't know their ten digit customer id, so read the available ones back from google
+the upload goes to the wrong company, so list the other google ads accounts this connection could use instead
+which google accounts appeared
+my google customer numbers
+reachable google businesses
+i linked google, now which accounts can it see
+where do i find the ten digit google number
+does it see my client's google account too
+names of every google account behind my login
+i run ads for four shops under one google login, show them all before i choose where sales go
+after giving google permission i expected to see the flower shop account, show me what it can actually open
+my manager login has lots of little accounts underneath, list their numbers so i can copy the right one
+mcc child accounts visible
+reachable google customer ids
+google accounts, destination 2
+which client accounts does this google login see
+need the 10-digit cid for the upload target
+did the mcc link give us acme's account
+login customer id per account under destination 5
+agency mcc has thirty clients, list which ones the oauth user can open so i choose the right one
+upload keeps going to the wrong client, show me every google ads account available on this connection
+before i map anything, what account names and manager ids does google return for the hookup we authorized
+
+[destination backfill]
+send earlier conversions to a new destination
+backfill conversions
+Queue recent conversions a destination has no delivery for
+destination backfill
+GA4 takes 1 to 3 days (it refuses an event more than 72 hours old);
+ChatGPT Ads 1 to 7;
+Meta and TikTok 1 (they drop a repeat of their pixel's event only within 48 hours, so an older sale would be counted twice);
+Google Ads and LinkedIn 1 to 90 (LinkedIn drops a repeat of an Insight Tag event only when the tag sent the same event id).
+They go out with the cron job's runs.
+send old conversions too
+queue missed sales
+backfill last 30 days
+push last weeks sales into google ads
+hooked up google today, can it get older orders
+sales from before i connected never went to linkedin
+destination 2 never got octobers sales, queue them
+catch ga4 up on the past 3 days
+fill the gap of unsent orders on destination 5
+i set this up on friday but had been selling all month, get those earlier orders over to google
+chatgpt ads only knows about new sales, can you also send the ones from the last 7 days
+some conversions were never queued at all for this destination, find the ones with no log row and send them
+send past conversions
+catch up missed sales
+queue last 30 days
+push older orders to google ads that never went
+new linkedin feed needs last week's leads too
+yesterday's purchases aren't in ga4, add them now
+include sales from before facebook was hooked up
+fill the gap for conversions with no delivery record
+send three days of history to analytics
+we only turned on the google upload today, but the past 60 days of sales should be sent as well
+destination 5 was off over the weekend, so queue whatever sales it has no log entry for since friday
+conversions recorded before i added the meta connection were never sent, so queue the last day of them for it
+send older sales too
+facebook missed yesterday's orders
+catch up past orders
+i switched it on today, what about last week
+google never heard about sales from before setup
+pass along the last 30 days of orders
+fill the gap from before i linked tiktok
+i only set up the google link this morning, let it have the orders of the past month too
+the sales that happened before this connection existed were never passed on, can they go out now as well
+three days of purchases aren't in google analytics because i hadn't added it yet, please line them up to go
+backfill older capi sales
+fill the ga4 gap
+seed gclids, 60 days
+hooked up tiktok today, send yesterday's purchases too
+queue past conversions that never got a delivery
+get last month's sales into google for bidding
+linkedin has none of our october leads, enqueue them
+just connected google and smart bidding has no history, feed it the last 90 days of paid conversions
+destination was off for two days so ga4 missed those orders, queue the ones it has no record of
+more than 5000 sales to load into google ads, run the next batch of what was never queued
+
+[destination campaigns]
+see my google ads campaigns
+find a google ads campaign id
+which google campaigns allow bid changes
+check google campaign bidding type
+Google Ads campaigns a connected destination can change
+destination campaigns
+Reads, from Google, the campaigns of the destination's account:
+each with its ID, name, status, type and bidding, and a note when location bid changes would not be made to it (smart bidding takes exclusions only).
+google campaign ids
+list adwords campaigns
+google campaigns, destination 2
+whats running in my linked adwords
+whats the adwords id for Spring Roofing search
+which campaigns can take location bid changes
+is Brand Search on smart bidding or manual
+need the id google uses, not the prosper one
+see enabled and paused campaigns through the google connection
+im about to push state level bids and need the google id of the search one that accepts them
+list whats in the linked google ads account with status and type, not the ones i set up in here
+does the google login on destination 3 let me touch the brand campaign, and what bidding does it use
+editable google ads campaigns
+campaign ids from google
+find google campaign id
+which ones in google ads use smart bidding
+names and status of what runs in google ads
+what google number do i pass for location bids
+everything running in the connected google ads, with type
+what on google would only accept location exclusions
+show what's paused and enabled on google's side
+before applying geo bid changes i need the google ads campaign ids and whether each one allows bid adjustments
+user calls it winter boots search, so look up its id in the linked google ads setup
+pull the live list from google of what this connection can modify, along with type and bidding strategy
+adjustable google campaigns
+google campaign numbers list
+see google's campaigns here
+what is my christmas campaign's number inside google
+names of what's running in my linked google account
+can this thing change my google campaigns, which ones
+which google campaigns set their own prices automatically
+i want to change what i pay per town, but which google campaigns is it able to touch
+google is linked now, so read back the campaigns over there with whether each is on or paused
+it wants a campaign id from google and i have no idea what mine are, show me the choices
+google campaign ids, bidding
+campaigns accepting geo mods
+search campaigns, destination 2
+what's running in the connected google account
+is brand search on tcpa or manual cpc
+need google's id for the pmax campaign
+status and type of each remote google campaign
+i want to write location bids but smart bidding ignores them, show which campaigns in google are still manual
+our tracker names don't match google's, pull google's own list with ids off destination 4
+client added campaigns in adwords last week, see what's there now through our upload connection
+
+[destination check-payload]
+check my conversions api payload
+why did meta reject my event
+validate capi payload
+is my events api request valid
+conversion payload checker
+Check a conversions API payload for what the platform would refuse (sends nothing)
+destination check-payload
+an unhashed email, a hash of the wrong clean-up, a time in the future or too old, a missing event id.
+A curl command wrapping the body is read too.
+The install checks it and nothing is sent to the platform or stored.
+Prosper202's own destinations check every event this way before it goes.
+verdict is ok, warnings, rejected or unreadable;
+findings name each field (data.0.event_time).
+validate capi json
+check my event body
+will facebook reject this
+is this meta conversions request formatted right
+tiktok events json, look for errors before posting it
+did i hash the emails wrong in body.json
+look over this curl to linkedins conversion api
+why would google refuse this upload request body
+missing event_id or bad time in my payload?
+my developer wrote his own server events for meta, look at the json and say whats wrong without sending
+i have a file with the request we post to tiktok and match quality is awful, whats costing us matches
+paste of our purchase event data here, tell me if any field like event_time is too old or invalid
+lint conversions api request
+meta rejected our event
+is the email in this event body hashed properly
+check my tiktok events request before i send it
+look over body.json for missing event ids
+does this curl to facebook have a bad timestamp
+review a linkedin conversion body without sending it
+find field errors in a data manager upload request
+our developer built their own server-side purchase event, so tell me what facebook would refuse in this json
+i pasted the request we post to google's conversion upload, check the formatting and hashes but don't transmit anything
+match quality on our own integration is poor, so inspect a sample request body and say which fields hurt it
+inspect message for meta
+will tiktok refuse this
+proofread my data file
+my developer wrote this code for facebook, any mistakes
+google keeps rejecting what we send, inspect the text
+look this over without actually sending it
+is the customer's email scrambled properly in this file
+my cousin built something that tells meta about each purchase, here is what it sends, spot what's wrong
+i copied the whole command our programmer uses for linkedin, tell me if they'd turn it away and why
+before we go live, read the file of purchases we'll post to tiktok and point out any bad dates
+lint tiktok events body
+will meta reject this
+dev built his own s2s, check the request body
+is the em field hashed right in this payload
+curl to linkedin's api returns 400, inspect it
+event_time looks stale, would google drop this upload?
+integrator sent me body.json for the purchase event, find what kills match quality before we fire it live
+emq is stuck at 3, look over the json we post to facebook and say which fields are wrong
+don't send anything, just tell me if this data manager request is missing an event id or bad timestamps
+
+[destination connect]
+link my google ads account
+sign in with google for uploads
+authorize google ads access
+reconnect google ads
+Connect a Google Ads destination to your Google account (prints a consent link)
+destination connect
+Prints the link to Google's consent screen for the destination's OAuth client.
+Open it within 10 minutes in a browser signed in to Prosper202 as the same user;
+Google sends it back to this install, which stores the refresh token.
+Register the redirect_uri it prints on the OAuth client first.
+link my google account
+google consent link
+authorize google ads
+give permission so sales can upload to google
+finish the oauth thing for destination 2
+google says not authorized, sign in again
+where do i click allow for google ads
+conversions are waiting because google isnt hooked up yet
+reconnect destination 6, the google token expired
+i already added the google ads one with my developer token, now i need the page where i approve access
+changed my google password and uploads stopped, need a fresh approval link for that destination
+print the url i open in my browser to let this thing send conversions into our adwords, its destination 4
+authorize google uploads
+google oauth consent link
+link my google login
+give me the url to grant google permission
+google ads destination 4 still isn't authorized
+renew the expired google sign-in for our uploads
+finish hooking destination 2 to my google account
+get the redirect uri and approval address for google
+refresh token was revoked, sign in to google again
+i created the google ads destination and conversions are stuck waiting, so i need the link where access is approved
+the person who approved google access has left, so redo the sign-in with someone else for upload 6
+print the page address the owner has to open to let this install upload conversions to their google ads
+give google permission
+google link needs sign-in
+allow google ads access
+it says waiting for google, what do i click
+where's the page where i press allow
+google permission ran out, let me approve again
+finish linking my google ads login
+google is added but the sales sit waiting because i never signed in, get me the sign-in address
+i have to say yes on google's own screen before anything goes across, how do i open it
+i changed my google password and now it can't get in any more, let me approve it again
+oauth google ads uploads
+need google consent link
+reauthorize the google destination
+refresh token died, get me the approval url
+sign destination 3 into our mcc login
+what redirect uri goes on the oauth client
+google uploads stuck waiting for authorization, start it
+made the google ads destination with the dev token, now give me the url to grant access
+client changed the google login that owned access, redo the authorization for destination 6 with the new user
+conversions say pending because nobody approved access at google, print the page i have to open
+
+[destination conversion-actions]
+which google conversions accept uploads
+find google ads conversion action id
+see import goals in google ads
+List the conversion actions of a Google Ads account that take uploaded clicks
+destination conversion-actions
+Reads, from Google, the enabled conversion actions that take uploaded click conversions (source Import):
+of the destination's own account, or of --customer-id (with --login-customer-id when it is reached through a manager).
+google conversion actions list
+import type actions
+adwords import goals
+names of the goals set up in google ads
+which goal in google should my sales go into
+does 482-119-3370 have an upload conversion
+is there one at google for phone leads
+actions available on destination 2s google account
+need the conversion action id from google
+i made one called Booked Job over in google but not sure it takes imports, can you see it
+client account sits under our manager, show which of its conversion actions can receive offline clicks
+before picking where purchases get recorded in google ads i want to see all the enabled import options
+importable google goals
+google conversion action ids
+which actions accept uploads
+find the id for our purchase goal in google
+what goals can google import offline sales into
+show uploadable actions for customer 412-555-7788
+is there a lead goal with source import
+names of enabled import actions in the client's account
+look up import goals through manager 100-200-3000
+i need to know which google ads conversion types take offline clicks so i can choose one for this destination
+the client says they made an import goal called qualified lead, so check that google lists it as enabled
+before mapping campaigns to different actions, read back every action in this google ads account that accepts uploaded clicks
+what can google count
+available google goals
+purchase or signup choices
+google wants to know what kind of sale, options?
+see what my google account calls a sale
+which of google's goals accept orders from outside
+is there a "phone order" goal in google already
+last night i made something called store purchase inside google, does it show up as a choice yet
+before i choose what google should count each sale as, read me everything that account has available
+for the account numbered 412-555-0199, what kinds of results could my orders be filed under over at google
+which import actions exist
+uploadable google conversions list
+ctId for offline upload
+any import type action on the client's account
+conversion actions on 123-456-7890 under our mcc
+names of goals google will accept clicks into
+is 'qualified lead' enabled for click upload there
+uploads need an import-source conversion, see whether the client's account has any before i ask them to make one
+two actions both called purchase in google, get me the ids so i know which takes offline clicks
+agency manager is 555-010-2222, what can i upload to on the sub account 444-888-1212
+
+[destination create]
+send conversions to google analytics
+ga4 measurement protocol
+server side conversions
+conversions api
+send conversions to ad platforms
+send conversions to chatgpt ads
+openai conversions api
+add a destination
+new conversion destination
+Setup Destinations
+meta conversions api
+facebook conversions api
+send conversions to meta
+facebook capi
+tiktok events api
+send conversions to tiktok
+linkedin conversions api
+send conversions to linkedin
+anonymize ip for conversions api
+truncate ip in server side conversions
+leave ip out of server side conversions
+Add a GA4, Google Ads, ChatGPT Ads, Meta, TikTok or LinkedIn destination
+destination create
+each new conversion goes to a GA4 web stream as an event (purchase by default) with its value, currency and transaction id.
+GA4's validation endpoint says what is wrong without recording anything.
+--type google_ads uploads each new conversion as a click conversion with your own developer token and OAuth client (--credentials-file, a JSON file).
+until then conversions wait.
+--type openai_ads sends each new conversion to ChatGPT Ads through OpenAI's Conversions API with --pixel-id and --conversions-api-key-file.
+By default only conversions whose click was on a ChatGPT ad (it carries oppref) go;
+--scope all sends every conversion.
+OpenAI keeps the first event it gets for a conversion and takes nothing older than 7 days.
+--type meta_capi, tiktok_events or linkedin_capi delivers each new conversion to that platform's conversions API, with --access-token-file and --pixel-id (Meta), --event-source-id (TikTok) or --conversion-rule-id (LinkedIn).
+A visitor who refused consent, or who may be in the EEA, the UK or Switzerland, never reaches them.
+With --send-user-data the visitor's IP address goes too (--ip-address truncated sends its network only, which never counts as an identifier a platform requires;
+none leaves it out).
+A Meta website event needs the visitor's browser, which only a conversion a pixel in that browser reported has;
+without --action-source the server picks website or system_generated from its campaigns' recent sales.
+None of the four takes a refund back, so a sale goes net of the refunds recorded before it is sent, times one minus the expected refund share (--refund-rate;
+left out, the account's own, learned from its refunds once it predicts better than none, else 0);
+one refunded in full, or that replaces a sale already sent, is not sent.
+GA4 and Google Ads get each later refund as a correction instead:
+GA4 a refund event, Google Ads the order's value restated.
+send sales to ga4
+hook up meta capi
+add tiktok destination
+i want facebook to get my conversions server side
+start sending leads to linkedin automatically
+push every new purchase to google ads, new setup
+chatgpt ads should receive my sales, have pixel id
+need google analytics to see our orders
+new ga4 stream for campaign 12 only
+ios killed my facebook tracking so i want the server to tell meta about each sale from now on
+got my measurement id and api secret, make google analytics get a purchase event with value every time we sell
+we just started on tiktok and theres nothing going back to them yet, heres the token and pixel code
+send conversions to ga4
+set up facebook capi
+add tiktok events api
+hook up linkedin conversions with an access token
+start forwarding sales to google analytics
+new google ads upload using my developer token
+report purchases to meta server side, pixel 88213377
+send chatgpt ad conversions back to openai
+wire campaign 12's leads to google analytics only
+we want facebook to learn from real sales, so set up a server connection with our dataset id and token
+i have a ga4 measurement id and api secret file and want every new conversion to show up there
+the user just started linkedin ads and needs each lead reported back, so add that platform as a new receiver
+tell facebook about sales
+send orders to google
+hook up tiktok reporting
+i want google analytics to see every purchase
+let linkedin know when somebody signs up
+start passing my orders on to chatgpt's ads
+facebook doesn't know who bought, set that up
+facebook keeps showing my ad to people who never buy because it isn't told who did, so start telling it
+i have a secret code from tiktok in a file and want new orders to go there from now on
+my marketing friend said google works better when it learns about each sale, please add that for only one offer
+hook up facebook capi
+set up linkedin server-side
+new ga4 conversion feed
+send tiktok our sales, events api token attached
+add google offline conversion upload with dev token
+wire conversions into chatgpt ads pixel
+start posting leads to meta from our server
+pixel loses 30 percent on ios, get server events going to facebook with this access token file
+client's ga4 property needs our purchases with value and transaction id, measurement id g-7k2, add it
+onboarding a b2b client, need their form leads pushed into linkedin's conversions api from now on
+send my conversions to google analytics
+connect meta conversions api
+push sales back to tiktok
+upload conversions to google ads automatically
+set up linkedin conversion tracking from our sales
+report sales to chatgpt ads
+add a ga4 stream with measurement id G-7KD20QXL
+new facebook capi destination for pixel 88213377 with the token in a file
+start feeding google ads our click conversions using our own developer token
+send every sale to openai, not only ones from chatgpt ads clicks
+only send openai conversions that came from an ad click on chatgpt
+send conversions to openai just for one traffic source account
+forward new leads to chatgpt ads as lead_created events
+send signups to openai as registration completed
+tell chatgpt ads when someone starts a trial
+openai conversions as appointment scheduled for the dental campaign
+custom event name demo_booked for chatgpt ads conversions
+different openai event per campaign, checkout started for one and order created for the rest
+add tiktok offline events from our store to an event set
+tiktok crm leads feed, event source id from events manager
+tiktok web events with a test code so I can check it first
+facebook server side events with hashed email and phone
+meta destination but don't send the visitor's ip address
+send meta only a truncated ip along with the hashed customer data
+mark facebook conversions as system generated since ours come by postback
+meta website purchase events for thank you page pixel sales
+new google ads feed where each campaign has its own conversion action
+google ads uploads through our manager account 555-201-9981 into customer 410-882-3307
+set up google uploads with ad user data consent stated as granted
+add google as a conversion destination with ad personalization denied
+add a ga4 destination whose events are named generate_lead instead of purchase
+new google analytics hookup that includes utm_source and keyword as event parameters
+set up analytics sending, our ga client id is stored in c2
+connect ga4 and pass a user id for known customers
+send only the sales of campaigns 14 and 19 to analytics
+new destination that covers all campaigns
+linkedin insights needs our closed deals, conversion rule id is 1920044
+start sending sales to meta with 12% knocked off for expected refunds
+hook up tiktok and lower sale values by our real refund history
+want facebook to optimise on real purchases, so hook our tracker up to it
+get bidding algorithms our conversion data, starting with google
+where do I enter our measurement id and api secret so sales show up in google analytics
+second ga4 property for the uk store called UK Shop
+send add to cart as items added to openai ads
+subscription sales should go to chatgpt ads as subscription created
+add a conversion destination
+create a conversion destination
+set up a conversion destination
+make a new conversion destination
+i need another conversion destination
+
+[destination delete]
+stop sending sales to meta
+remove an ad platform integration
+disconnect server side conversion sending
+cancel queued uploads to ad platform
+Delete a destination (unsent conversions cancelled; the log stays)
+destination delete
+remove ga4 destination
+trash ga4 hookup
+remove old tiktok hookup
+stop for good sending conversions to linkedin, remove it
+drop destinations 4,5 and 6 in one go
+we dont use meta anymore, take that connection out
+what gets cancelled if i remove destination 2
+wipe the duplicate google analytics one, no prompt
+bin the test conversions feed i made, number 8
+client left us so trash the google ads thing that sends his sales, whatever hasnt gone out can be cancelled
+made two for facebook by mistake and orders show up twice, delete the second one completely
+preview first what goes away if i delete the ga4 one, then ill do it for real
+drop the tiktok connection
+delete destinations 3,4,5
+stop using the old facebook capi for good
+get rid of the duplicate google ads upload
+what would be lost if i removed destination 7
+permanently remove the linkedin conversion feed, no prompt
+we left tiktok, take its conversions connection out
+clear out the test analytics destination
+the old agency's google upload shouldn't exist any more, so remove it entirely and cancel whatever is still queued
+preview what goes away if we take out the meta connection, because i want to keep the delivery log
+there are two ga4 streams getting the same sale, so remove the one with id 8 without asking for confirmation
+stop telling linkedin forever
+ditch the tiktok link
+remove facebook sending
+i closed my tiktok account, take that connection out
+erase the google analytics one, don't just pause it
+we don't share orders with meta any more, remove
+throw away the three test connections i made
+a customer objected to us telling facebook about purchases, i want that link gone for good, not switched off
+i set up google analytics twice by accident and orders arrive double, remove the second one please
+what would i lose if i threw out the linkedin link, show me first before you really do it
+kill the tiktok feed
+drop destination 7
+remove old ga4 hookup
+client churned, wipe their capi connection for good
+bin destinations 3, 5 and 8 together
+dry run removing the linkedin one, what goes
+get rid of duplicate google upload target
+two meta connections are double posting, remove number 4 permanently and leave the other alone
+offboarding the realtor account, tear out the google ads feed, unsent stuff can die with it
+staging ga4 stream shouldn't exist on prod, take it out with no prompt since this is scripted
+delete a conversion destination
+remove a conversion destination
+get rid of a conversion destination
+delete conversion destination 5
+erase a conversion destination
+
+[destination deliveries]
+ga4 delivery log
+why did a conversion not reach google analytics
+test ga4 destination
+A destination's delivery log: sent, pending, failed, withheld, cancelled
+destination deliveries
+did meta get my sales
+failed conversion sends
+google upload log
+what actually went to tiktok today
+why wasnt conversion 88213 passed to google
+show withheld ones for destination 2
+anything stuck for ga4?
+facebook shows less purchases, what did we send them
+delivery log for number 5, last 200 rows
+order came in this morning but google ads doesnt show it, was it sent or did it get refused
+want to see every sale that errored on its way to linkedin and the reason it gives
+client swears we never passed his leads to google, pull the record of what went out
+conversion delivery log
+failed ga4 sends
+did meta get it
+which sales did google refuse and why
+check whether conversion 9120 reached tiktok
+show everything still waiting to go to linkedin
+what's been held back from destination 1
+list the last 200 events sent to facebook
+have the refund corrections gone out to google
+facebook shows fewer purchases than we do, so look at what was sent, what failed and the error on each
+the user asked whether order 5541's conversion ever left for analytics, so find its row in the sending history
+i need to see which conversions were withheld for destination 3 before deciding whether to send them again
+google received my orders?
+anything not go through?
+facebook sending history
+order 5521, did tiktok ever get it
+what's still waiting to be sent to google
+why were some purchases held back from meta
+look up what got turned away and the reason
+i sold nine things yesterday but google shows six, let me see what was sent and what happened to each
+is it actually passing my orders along, i'd like a log of every attempt with whether it worked
+a buyer said no to tracking and i want to make sure their purchase was not passed on to facebook
+did meta receive it
+failed capi sends, why
+upload log, destination 1
+what error did google give on these uploads
+was conv 88213 pushed to tiktok or withheld
+anything stuck pending on the ga4 feed
+show the refund adjustments sent to google
+google shows 40 fewer imports than we have, let me see which ones went and which bounced
+no gclid means it gets held back right? list the withheld ones for destination 2 with reasons
+client says linkedin got nothing since friday, pull the send history so i can prove otherwise
+
+[destination geo-bids]
+apply location bids to google ads
+push geo bid adjustments to a google ads campaign
+exclude locations in google ads
+write bid adjustments to google ads
+google ads campaigns to change
+Write geo report bid changes to a Google Ads campaign
+destination geo-bids
+a bid change on a location the campaign targets, a new location with its bid, or an exclusion.
+Targeting is never widened, and smart bidding campaigns get exclusions only.
+--dry-run changes nothing, asks Google whether it would take the changes, and answers a plan.
+Applying takes that plan, and is refused if the campaign or the figures moved since.
+push googles location adjustments
+update state bids live
+geo bids into adwords
+raise and lower cities right inside google ads
+write the country bid changes to campaign 7742
+exclude the bad states in google for me
+dry run region bids on google campaign 5520
+stop typing location adjustments by hand, send them over
+apply that geo plan 77ab12 i just previewed
+the location report says cut nevada and raise utah, can you make those changes in google ads itself
+preview what would change at google if we used last30 results per state, dont touch anything yet
+i want adwords to use the location percentages from our own sales instead of the ones its got now
+push location bids google
+exclude losing regions automatically
+write country bid adjustments
+change google campaign 9001's bids by state
+block losing countries in google ads directly
+dry run of region bid changes on google
+apply plan 7c2e91aa04b6d3f8 to google
+pay more in our best cities through google's api
+send last 30 days' location findings to google ads
+i don't want to paste the location list by hand, so make those adjustments on google itself
+preview the exact country bid changes google would accept for campaign 77120, judged on roas, without changing anything
+the preview looks right and the owner approved it, so carry out the location adjustments in google ads
+change google town prices
+block weak google states
+update google location prices
+pay more in ohio, do it in google
+lower what google charges me for bad cities
+stop my google campaign showing in losing countries
+try the location changes first without doing them
+i've seen which regions are poor and won't type fifty changes into google by hand, make them there
+apply the plan you just showed me so my google campaign offers less in florida and more in maine
+only go up by thirty percent at most when you raise the good cities inside my google campaign
+push geo mods live
+apply location bids, google
+exclude losers, campaign 9001
+dry run our geo changes against google first
+write the region bid cuts into brand search
+apply plan 1f0c9a2b7d3e4f50 to the google campaign
+set location modifiers from last30 at $55 cpa
+tired of pasting location bids by hand, have the tool make the changes in the client's google campaign directly
+pmax won't take modifiers so just add the country exclusions to campaign 7781 through the connection
+preview what would change on targeting for the texas campaign, then i'll approve the write
+push location bid changes to google ads
+preview the country bid adjustments for google campaign 77120
+apply the geo bid plan from the dry run
+raise bids in good states and lower them in bad ones on my google ads campaign
+exclude the losing countries in google ads for me
+set google ads bid modifiers by city from our own sales data
+update location bids to hit a $35 cpa
+adjust google region bids based on return on ad spend
+dry run of google location bid changes
+don't raise any location's bid by more than 20%
+send the geo report's bids to google ads
+let bids go up as much as 100 percent in the best countries on google campaign 4410
+apply plan 8e21bb70c4 to our google campaign locations
+block cities that don't sell in the search campaign on google
+change google bids by state using last 90 days of clicks
+use clicks from every traffic source to decide the google location bids
+bid up texas and down florida in google ads if the numbers back it
+write location exclusions to our performance max campaign
+which location bids would google accept if I pushed them now, change nothing
+make google spend less in countries with a bad cost per sale
+sync geo bid adjustments to google for mobile clicks only
+aim for a 400% roas and set country bids in google accordingly
+fix my google ads location targeting bids using this month's results
+region level bid changes for destination 5
+add the profitable cities as locations with their own bids in google
+cap geo bid increases at 30 and judge on google account clicks only
+I approved the location bid preview, go ahead and make it live
+automatic bid adjustments per country on google ads campaign from tracked profit
+
+[destination get]
+view one ad platform integration
+check settings for server side sending
+details of a single conversion feed
+Show one destination and its settings
+destination get
+show destination 2
+settings for destination 4
+whats destination 7 doing
+is my ga4 one turned on
+which campaigns feed destination 3
+what conversion action is number 2 set to
+pull up the details of the facebook conversion feed
+check scope on the chatgpt ads one, id 5
+does number 6 send emails along or not
+i cant remember how i configured the tiktok one, open it up so i can see the pixel and options
+before i edit it let me see everything stored for the google ads destination, id 2
+want to confirm that destination 9 only covers the roofing campaign and is enabled, just look at that one
+destination 4 settings
+view one ga4 setup
+is destination 2 enabled
+which campaigns does the meta connection cover
+show the event name used by destination 6
+what conversion action is our google upload set to
+open the details of the linkedin feed, id 9
+is user data turned on for destination 3
+read back the configuration i saved for destination 11
+before i change anything on the tiktok connection, let me see how that one is set up right now
+the user wants to know which measurement id and campaigns destination 1 uses, so look up that single record
+uploads go under the wrong action, so pull up feed 5 alone and check the account and mapping on it
+sales link 3's setup
+show tiktok link settings
+is meta sending on
+show me everything about the google one
+which offers does my facebook link cover
+does the linkedin one pass customer emails along
+open the details of sales sending number 2
+i set up the google analytics link months ago and forgot what i chose, just let me read it
+before changing anything i'd like to look at how the tiktok one is configured, that one only
+my colleague says the facebook link is limited to two offers, pull that one up so i can check
+show destination 4 config
+is meta feed on
+ga4 stream's current settings
+which campaigns does destination 2 cover
+check whether user data is on for destination 3
+look up conversion action mapped on number 6
+does the tiktok one send all or paid only
+dev is asking which pixel id and action source we saved on the facebook hookup, pull that one up
+before i edit number 5, let me see its current settings, consent flags, scope, the works
+handover doc needs the measurement id and event name from our ga4 connection, id 1
+show one conversion destination
+look up a conversion destination by id
+conversion destination details
+details of conversion destination 12
+open conversion destination 7
+
+[destination hash-match]
+which hash does meta expect
+check a hashed email
+sha256 email normalization
+hashed phone number format
+Which platform's clean-up of an email or phone gives a hash (sends nothing)
+destination hash-match
+Cleans up an email address or phone number the way each ad platform asks before hashing (Meta, TikTok and LinkedIn lowercase an email;
+Google also drops a Gmail address's dots and +tag;
+Google and TikTok hash a phone with its +, Meta and LinkedIn without) and compares each SHA-256 with --hash.
+Without --hash it lists each platform's version and its hash.
+nothing is stored or sent.
+verdict is match (matched names the clean-up), no_cleanup (the hash is of the value as typed:
+clean it up first), no_match, not_a_hash, unreadable or listed.
+does this hash match
+sha256 of my gmail
+which cleanup made this
+scramble (212) 555-0187 the way tiktok wants
+is 9f3c... the right hash for this gmail
+plus sign or no plus before sha256 on phones
+meta wont match my customers, did i hash wrong
+compare my hashed phone number with googles rules
+gmail dots and plus tags, who strips them
+my dev encoded maria.lopez@example.com and got a different code than googles, whose rules did he follow
+got a customer list with sha256 codes and no idea if emails were lowercased first, test one for me
+show me what each ad network would expect the scrambled version of this email to look like, uk phone too
+verify sha256 email hash
+hash a phone number
+sha256 address mismatch
+which network's formatting produced this sha256 value
+how would google normalize jo.smith+ads@example.com first
+is this 64 character string our customer's address
+does meta want the plus sign on mobile numbers
+hashes for a uk phone number per ad platform
+our value doesn't match facebook's, was it lowercased first
+developer hashed the customer's email and match rates are zero, so find out which clean-up rule that hash came from
+show what +1 415 555 0100 turns into for meta, tiktok, google and linkedin so we can compare
+given a raw email in a file and a hash from our logs, tell me whether both are one person
+scrambled email doesn't match
+my email, facebook's version
+customer codes don't match
+turn a phone number into google's secret code
+is this long code really jane@example.com
+the scrambled address looks different at google and meta
+do dots in a gmail address matter to google
+facebook says it can't recognise my customers, and i suspect we scramble their emails the wrong way round
+i have a customer's phone number and the 64 letter code our system made, tell me whose rules it follows
+which way does tiktok want a phone number written before it is scrambled, show me the result for mine
+why won't emails match
+sha256 for this phone
+gmail dots, google hash
+does this hash equal jo@example.com for meta
+right hash of 4155550100 with us country code
+was the crm hashing before lowercasing the address
+which platform's normalization made this digest
+crm vendor sends pre-hashed emails and match rate is garbage, tell me if this one was cleaned google style
+plus sign or no plus sign before hashing a uk mobile, show me every network's version
+have the raw address and the 64-char string from the client's feed, prove whether they go together
+
+[destination list]
+which ad platforms get my conversions
+see all server side integrations
+where are my sales being sent
+List destinations (credentials never shown)
+destination list
+list destinations
+where do conversions go
+all my destinations
+which ad platforms are getting my sales now
+is anything set up for facebook or just google
+every conversion feed we have, on or off
+what id is our linkedin one
+do we have ga4 connected twice
+everything that receives our sale data
+new here, took over from someone, and need to know which outside platforms this install reports conversions to
+i need the numbers for all the server side hookups so i can turn one off, show them all
+are we sending purchases anywhere besides tiktok? just give me the full rundown of whats configured
+show all destinations
+list connected conversion apis
+which ad platforms are we reporting sales to
+find the id of our ga4 connection
+every place this install forwards conversions
+are any of the conversion feeds switched off
+what receivers are set up besides facebook
+all outgoing conversion integrations with their ids
+i need to know which platforms currently get our sales data before adding another one for the same pixel
+user mentioned a tiktok connection but gave no id, so list everything we send conversions to and find it
+take inventory of the server-side conversion connections on this install, with name, type and whether each is on
+where my orders go
+who hears about sales
+all sales sending links
+which companies are we sharing purchases with
+do i already have facebook hooked up
+the places that receive my sales, with numbers
+is anything set to receive orders at all
+our lawyer wants to know every outside company we pass purchase information to, give me the full rundown
+i took this over from a former employee and don't know which ad companies are being told about our sales
+i need the number of the tiktok link but can't remember it, show them all and i'll spot it
+which platforms get conversions
+all s2s feeds out
+outbound conversion connections, everything
+are we posting to meta, tiktok or both
+ids of every place conversions get sent
+inventory our capi and ga4 hookups
+which of our feeds are switched off
+took over this install from another agency, where is it shipping conversion data and to whom
+privacy audit: need a rundown of each third party platform our server forwards sales to
+i forgot whether google was number 2 or 3, give me the full set with names
+list conversion destinations
+show all conversion destinations
+show my conversion destinations
+what conversion destinations do i have
+which conversion destinations are there
+all my conversion destinations
+
+[destination pick]
+choose which google ads account
+set google conversion action by name
+change where google uploads land
+Set a Google Ads destination's account and conversion action by name
+destination pick
+Chooses from what Google lists for the connected Google user, so no ID has to be looked up:
+A name is matched whole, ignoring case;
+an ID works too.
+Without --account the destination keeps its account, or takes the only one there is;
+without --action it keeps its action or takes the account's only one.
+When there are several, the error lists them.
+The manager an account is reached through is set as its login customer ID.
+Another account takes none of the old one's conversion actions with it.
+use store purchase action
+switch google conversion action
+set the adwords account
+point google uploads at Lakeside Dental instead
+make google uploads count as Qualified Lead
+choose which google customer gets the uploads
+only one google customer and goal, take both
+wrong google customer selected, use Online Store instead
+point number 3 at the sign-up conversion by name
+i dont know the ids but the business is called Peak Fitness and the goal is Trial Start, use those
+google login is connected, now tell destination 4 to go with the action called phone booking
+keep the same google account but record sales under a different conversion, its named Paid Order
+choose google ads account
+set upload conversion action
+use store purchase goal
+point destination 2 at the online store account
+switch google uploads to the sign-up goal
+select customer 555-120-9981 for this google feed
+upload into acme instead of the test one
+choose the conversion action by name, not number
+only one google customer exists, just take it
+google access is approved, now tell destination 3 to use the account called harbor bikes and its purchase action
+leads are landing under the wrong google goal, so keep the login but have uploads use booked call instead
+i know the names but not the ids, so assign the google ads account and action to destination 2
+use bakery's google account
+google goal: store purchase
+choose right google account
+it found four google accounts, go with garden shop
+make google file my orders under sign-ups instead
+wrong google account chosen, switch to my own one
+just take the only google account i have
+i've signed in to google and now have to say which business the sales belong to, it's called riverside pets
+orders are arriving at google as newsletter signups, which is wrong, set it to the one named purchase
+i don't know any numbers, but the google account is named blue lantern and the goal is order placed
+upload to 'store purchase'
+use acme's cid
+switch action to sign-up
+only one account in google, just take it
+send clicks into 'qualified lead' from now on
+wrong client account on the google feed, choose bluepeak
+oauth is done, now lock the google destination to the client's account and their purchase action by name
+don't have the ids handy, set it to the account called northside roofing with action call booked
+media lead wants bidding on deposits not signups, keep the account and change which google conversion we upload to
+
+[destination resend]
+send failed conversions again
+retry failed deliveries
+resend conversions to google ads
+conversions missing in the ad platform after fixing the token
+Resend failed or withheld conversions: one delivery, or every one of a status
+destination resend
+After you fix what the platform refused (a token, an account, a conversion action), the conversions that ran out of tries stay failed until they are sent again.
+--status takes the deliveries of the last 90 days, 5,000 a call (the answer's `more` says to run it again);
+a withheld one is checked again and withheld again if it is still held back.
+A conversion already sent is never sent twice.
+retry failed conversions
+resend delivery 5307
+send withheld ones again
+fixed the token, now push the failed sales again
+google refused 40 sales, try them all again
+redo everything that errored on number 1
+that one linkedin send that bounced, do it over
+meta was down yesterday, retry what didnt go
+release the held back ones on number 6
+i corrected the mapping so all the ones that ran out of tries should go out again now
+will sending again double count? just want the failures on destination 3 to have another shot
+new access token is in place, there are about 200 stuck as failed for tiktok, get them moving
+send withheld sales again
+redo delivery 4812
+token is fixed, push the rejected facebook events again
+retry everything that errored for destination 1
+give the refused google uploads another go
+one linkedin event bounced, try just that one
+re-check the held back sales and send if allowed
+get last month's failures delivered to ga4
+meta refused about 300 purchases while the token was expired, and now it's renewed, so try those once more
+i corrected the conversion action on the google destination, so every delivery that ran out of tries should go again
+the log shows a single stuck delivery, number 20773, and the user wants only that one attempted a second time
+try failed orders again
+google fixed, send again
+sale 4812, second attempt
+the password was wrong, now it's right, retry them
+forty orders never reached meta, push them once more
+send the held-back ones after i changed the setting
+give that one stuck purchase another go
+my tiktok code had expired, i put in a new one and want everything that bounced to go again
+google turned away a pile of orders because i'd chosen the wrong account, that's sorted so please redo those
+don't send anything twice, but whatever got refused last month should have another try now that it's repaired
+retry failed uploads
+refire delivery 4812
+requeue withheld capi events
+token's fixed, push the bounced ones again
+send everything google rejected one more time
+replay the failures on the meta feed
+gclids were backfilled, recheck the ones held back
+conversion action got deleted and 300 uploads errored, it's back now so give them another shot
+expired linkedin token killed a week of leads, new one's in, shove the dead ones through again
+just the one sale for the vip client bounced, id 9917, try that delivery again
+
+[destination set-strategy]
+destination set-strategy
+turn the strategy on
+switch the optimization strategy on
+enable the optimization strategy
+turn the strategy off again
+stop using the optimization strategy
+set the strategy's hold days
+delete the strategy's settings
+have openai optimise for profit
+change what the strategy counts as a good sale
+switch the strategy off for now
+Edit ChatGPT Ads optimization rules
+turn on the chatgpt ads optimization strategy
+chatgpt ads strategy off
+switch the optimization rules on for destination 3
+only first orders should count for openai
+tell openai about new customers only
+repeat buyers should not teach chatgpt ads anything
+don't report a sale to openai until the return period is over
+hold sales four days before chatgpt ads hears about them
+refunded orders keep training the chatgpt campaign, make it wait before it counts them
+wait six days before a sale is reported as the goal
+set the holding days to 2
+a sale refunded by more than 30 percent should not count for openai
+change the refund share that disqualifies a sale
+ignore orders under 25 dollars in chatgpt ads bidding
+minimum order value for the openai goal
+only count orders that make at least 10 in profit
+clear the minimum profit rule
+remove the smallest order limit from the strategy
+report profit instead of revenue to chatgpt ads
+send margin as the value to openai
+send openai the sale's revenue again, not the profit
+our gross margin is 35 percent, use it for the value chatgpt ads gets
+use the campaign's own margin for the profit we report to openai
+sales that don't qualify should go as a custom event
+hold back the sales that fail the rules completely
+stop the strategy on destination 4 but keep its rules for later
+take the optimization strategy off with all its rules
+count every sale, not only a customer's first
+preview what the new rules would have done before saving them
+try the strategy without changing anything first
+stage a strategy change so my boss can approve it
+i sell mattresses and people send them back within the week, so openai should only learn from the ones they keep
+a third of our orders are from people who already bought, chatgpt ads should optimise for fresh buyers
+the cheap sample packs make the openai campaign look great, leave those out of what it optimises for
+our trial sign ups that cancel in three days shouldn't count toward the chatgpt goal
+change hold days to 5 on destination 2
+raise the lowest order value to 40 for the chatgpt destination
+make chatgpt ads chase profitable orders instead of any order
+edit the rules for which sales openai optimises toward
+set up goal rules for our chatgpt ads destination
+withhold sales that miss the bar
+openai strategy settings
+qualified sales rules
+turn the qualification rules back on
+pause the goal rules for chatgpt ads this week
+only good customers should count for the chatgpt ads goal
+value sales by what we earn, not what they pay, in what openai receives
+
+[destination strategy]
+how much can i pay openai for a sale
+destination strategy
+Preview ChatGPT Ads strategy and CPA
+Reads the strategy (on or off) against your own data
+show the chatgpt ads optimization strategy
+which sales would count as the goal for openai
+why were some sales left out of the chatgpt ads goal
+how many of last month's orders would qualify
+what target cpa should i set for chatgpt ads
+suggest a target cost per sale for openai
+how sure is the suggested cpa
+work out breakeven cost per order for chatgpt ads
+chatgpt ads target if my breakeven is 40
+do i have enough sales for a chatgpt ads target
+is there enough data to optimise the openai campaign
+read chatgpt ads groups by theme
+which hint theme brings the best customers
+clicks sales and spend for each chatgpt ad group
+one theme per ad group, how are they doing
+compare the goal events we sent with what openai counted
+did openai count as many conversions as we sent
+last click against multi touch for chatgpt ads
+does multi-touch give chatgpt ads more credit than last click
+what are the strategy rules on destination 3 right now
+is the optimization strategy on
+look at the strategy for the last 60 days
+only the target part of the strategy
+only show ad groups of campaign cmpn_204
+which orders were held back from openai and why
+what would happen if i switched the goal rules on
+how many sales are waiting out the hold
+we just started advertising in chatgpt and i need to know what a customer may cost us there
+openai says 12 conversions and i count 20 sent, line them up for me
+before i turn the rules on i want to see which of my recent sales they would have dropped
+explain which of our sales chatgpt ads gets told about as the goal
+affordable cost per new customer on chatgpt ads
+which chatgpt ad group theme loses money
+openai goal counts versus ours
+share of sales that were refunded during the wait
+how much can i bid per conversion on chatgpt ads
+strategy report for the chatgpt destination
+my numbers on last click and on shared credit for openai side by side
+new customers share among chatgpt ads sales
+tell me if there are too few sales to trust a target
+strategy preview
+cpa advice for chatgpt ads
+chatgpt ads optimization check
+
+[destination test]
+send a test event to meta
+try out server side tracking
+check ga4 accepts my events
+debug tiktok events setup
+how many sales would be rejected
+Send a made-up conversion to the platform's validation endpoint
+destination test
+Without --real nothing is saved:
+GA4's /debug/mp/collect, Google Ads' validateOnly, ChatGPT Ads' validate_only.
+Meta and TikTok send a test event only with a test event code (their test events tool keeps it out of reports);
+without one, and always for LinkedIn, which has no test mode, the event is built and checked and not sent.
+For Meta, TikTok and LinkedIn the answer's forecast puts the newest 200 paid sales of the last 30 days through the same checks, sending nothing:
+would_fail and reasons say how many real sales these settings would lose.
+Every --real sends one more counted conversion.
+read again with --check-sent-at <sent_at from that answer>, which only reads and sends nothing (OpenAI lists events from the last 15 minutes).
+A check whose read fails is an error, never not_listed.
+the ad account's event stream is off, so look in Ads Manager.
+send fake conversion
+test ga4 destination
+is meta setup working
+try a dummy sale to google without saving it
+make sure number 3 works before going live
+does tiktok accept what we send, quick trial run
+how many real sales would these meta settings lose
+send one real test event to chatgpt ads
+did the chatgpt ads test event show up yet
+just finished setting up google analytics and dont wanna wait for an actual order to know it works
+do a pretend purchase on destination 5 and tell me if the platform complains about anything
+nervous about linkedin, can you check it with a made up lead before i turn the campaign on
+test the ga4 connection
+send a dummy conversion
+would google accept uploads
+check that the meta setup works before going live
+fire a fake purchase at destination 2
+make sure the linkedin settings are right
+how many real sales would these settings lose
+real test event to chatgpt ads, confirm it arrived
+try a sample event against the api secret
+i just added the analytics connection and want to try it with a made-up sale that won't be recorded
+before we rely on the tiktok feed, run a trial event with our code and see what it complains about
+check on the live chatgpt test event sent at 1765900000 and tell me whether openai lists it yet
+pretend sale to google
+is tiktok link working
+fake order to facebook
+make sure facebook accepts what we send
+practice run before real customers buy
+check my google analytics link without making a sale
+will meta reject my real orders with these settings
+i just finished setting up linkedin and haven't sold anything yet, how can i tell whether it will work
+send a dummy purchase to chatgpt's side and tell me whether it arrived there, i accept that it counts
+i'm nervous that the first real order will get lost, so do a rehearsal with an invented one first
+fire dummy purchase, ga4
+smoke test the capi
+is google upload valid
+fake lead to linkedin before we go live
+how many real sales would meta reject right now
+validate-only hit on the chatgpt ads hookup
+events manager test tab is open, send one
+just saved the tiktok token, prove it works with a made-up sale before i spend a dime
+send a real counted event to openai and confirm it shows up in the account's recent events
+client launch is at noon, run a sample conversion through destination 3 and show me any errors
+
+[destination update]
+send every conversion to chatgpt ads instead
+chatgpt ads view through conversions
+credit people who saw a chatgpt ad
+openai destination scope all
+Update a destination's name, on/off, settings or API secret
+destination update
+Only the flags you give are applied;
+the rest of the settings stay as they are.
+turn off destination 1
+rename tiktok destination
+new api secret ga4
+pause sending to meta but dont delete it
+only send campaigns 12 and 14 to google
+facebook token changed, swap it on number 5
+include hashed emails with what goes to google
+campaign 30 should use a different google conversion action
+switch destination 2 back on
+right now it sends every campaign and i want just the roofing ones going to ga4, edit that
+call the google one Main Store Uploads so my team stops mixing it up with the other
+set ad user data consent to granted on number 4, leave the rest of the settings how they are
+rename the ga4 destination
+swap the meta token
+limit destination 4 to campaigns 12 and 14
+pause sending sales to tiktok for now
+replace the analytics api secret with a new file
+switch the linkedin feed back on
+start including hashed emails for the facebook destination
+campaign 12 should use google action 987655
+facebook issued a new access token, so put it on the existing connection without touching any of its other settings
+the ga4 feed should cover every campaign from now on instead of only the two it was limited to
+state ad user data consent as granted on our google upload and leave ad personalization unset for the time being
+pause facebook sending
+new tiktok secret code
+rename the google one
+stop passing orders to meta just for now
+only tell google about the vitamin offer
+switch the linkedin link back on
+start including customer emails for facebook
+the code tiktok gave me ran out yesterday and i have a fresh one in a file, swap it in
+i want to keep the google analytics link but give it a clearer name, something like main shop
+right now facebook hears about every sale, but from today it should only hear about offers 12 and 14
+swap expired meta token
+pause the ga4 feed
+rename destination 2
+turn on hashed emails for the facebook connection
+restrict tiktok feed to campaigns 12 and 14
+new api secret for our ga4 stream
+flip consent to granted on the google upload
+offer 30 should upload to its own conversion action, 987655, leave everything else on destination 2 alone
+client paused linkedin for the holidays, disable that feed but don't delete it, we're back in january
+currently every sale goes to chatgpt ads, change it so only clicks from their ads are sent
+turn off the GA4 destination
+pause sending conversions to tiktok
+enable the meta destination again and report page views as ViewContent
+rename destination 4 to "Main pixel"
+replace the expired facebook access token
+new linkedin token for conversions, swap it in
+the ga4 api secret changed, update it
+load the new chatgpt ads conversions key
+swap in new google ads developer credentials
+send every campaign's sales to google instead of just two
+only pass campaign 12 and 14 to meta
+add hashed emails and phones to what we send facebook
+stop sending the ip address with conversions
+cut visitor ips short before they go out to google
+pass the full ip to meta along with customer data
+change the measurement id on our analytics destination
+point google ads uploads at a different conversion action
+campaign 12 needs its own google conversion action
+remove the special conversion action for campaign 9
+sales go to the wrong google ads customer id, fix it
+our google access goes through a manager account now, set that
+mark ad_user_data consent as granted for google
+set ad personalization consent to denied
+leave the google consent signals unset
+send leads to tiktok as SubmitForm instead of Purchase
+ga4 should receive generate_lead, not purchase
+tiktok events come from our crm, change the source
+switch the tiktok destination to offline events
+use another tiktok pixel code
+new meta pixel id for the existing destination
+change the linkedin conversion rule we report against
+tell meta these conversions are system generated
+openai should count these as leads, except campaign 3 which books appointments
+campaign 7 sells trials and campaign 8 subscriptions, map each to the right chatgpt ads event
+chatgpt ads should hear about started checkouts and added items, not finished orders
+use our own custom event name for sign ups in the chatgpt ads destination
+only send openai the conversions that came from its own clicks
+send chatgpt ads all conversions, whatever the source
+limit the openai destination to conversions from one traffic account
+take the google analytics client id from c3
+include customer id as user_id in GA4 events
+attach utm_campaign and keyword as event parameters
+assume 8% refunds and send sale values net of that
+learn the refund rate from our own refunds for the facebook feed
+set the test event code for meta so i can check it in events manager
+edit a conversion destination
+update a conversion destination
+change a conversion destination
+modify a conversion destination
+edit conversion destination settings
+rename a conversion destination

@@ -20,6 +20,10 @@ use Prosper202\Database\Connection;
  * and nothing is written. The click's value, the sum of its conversions in
  * an accumulating campaign, is held to the same bound.
  *
+ * Every endpoint that reads an amount reads it the same way (SentAmount): a
+ * decimal number however it is written, the campaign's payout when none was
+ * sent, and a refusal on the Inbound Log for anything else.
+ *
  * @group integration
  */
 final class ConversionAmountBoundsServedIntegrationTest extends TestCase
@@ -96,6 +100,7 @@ final class ConversionAmountBoundsServedIntegrationTest extends TestCase
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN'
             . " (SELECT conv_id FROM 202_conversion_logs WHERE click_id IN ($clicks))");
         self::q("DELETE FROM 202_conversion_logs WHERE click_id IN ($clicks)");
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::USER);
         foreach (['202_clicks', '202_clicks_spy'] as $table) {
             self::q("UPDATE $table SET click_payout = 3, click_lead = 0 WHERE click_id IN ($clicks)");
         }
@@ -213,5 +218,98 @@ final class ConversionAmountBoundsServedIntegrationTest extends TestCase
         self::assertStringContainsString('click value 1000004.00000 is out of range', $body);
         self::assertSame(['999999.00000'], self::amounts(self::SUM_CLICK), 'the second is not recorded');
         self::assertSame('999999.00000', self::clickValue(self::SUM_CLICK), 'and the click keeps its value');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function endpoints(): iterable
+    {
+        yield 'the global postback' => ['gpb'];
+        yield 'the global pixel' => ['gpx'];
+        yield 'the universal pixel' => ['upx'];
+    }
+
+    private static function send(string $endpoint, string $amount, string $txid): array
+    {
+        return self::get('/tracking202/static/' . $endpoint . '.php?subid=' . self::CLICK . '&amount=' . $amount . '&txid=' . $txid);
+    }
+
+    /** @return list<array{string, int}> what the Inbound Log kept, oldest first */
+    private static function logged(): array
+    {
+        $result = self::$db->query('SELECT outcome, http_status FROM 202_inbound_log WHERE user_id = ' . self::USER . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $result, (string) self::$db->error);
+
+        return array_map(static fn (array $r): array => [$r[0], (int) $r[1]], $result->fetch_all());
+    }
+
+    /** @dataProvider endpoints */
+    public function testAnAmountIsRecordedHoweverTheDecimalIsWritten(string $endpoint): void
+    {
+        foreach (['.50', '5.', '%2B5', '+5', '7.25', '-.25'] as $n => $amount) {
+            [$status, $body] = self::send($endpoint, $amount, "AMT-$endpoint-$n");
+            self::assertRecordedAnswer($status, $amount . ': ' . $body . $this->serverLog());
+        }
+
+        self::assertSame(['0.50000', '5.00000', '5.00000', '5.00000', '7.25000', '-0.25000'], self::amounts(self::CLICK));
+    }
+
+    /** @dataProvider endpoints */
+    public function testNoAmountIsTheCampaignsPayout(string $endpoint): void
+    {
+        foreach (['', '%7Bpayout%7D', '%5B%5Bpayout%5D%5D'] as $n => $amount) {
+            [$status, $body] = self::send($endpoint, $amount, "NONE-$endpoint-$n");
+            self::assertRecordedAnswer($status, $amount . ': ' . $body . $this->serverLog());
+        }
+
+        self::assertSame(['3.00000', '3.00000', '3.00000'], self::amounts(self::CLICK));
+    }
+
+    /** @dataProvider endpoints */
+    public function testAnAmountThatCannotBeReadIsRefusedAndSaidOnTheInboundLog(string $endpoint): void
+    {
+        $unreadable = ['12,50', '%2412.50', '1e1', 'abc'];
+        foreach ($unreadable as $n => $amount) {
+            [$status, $body] = self::send($endpoint, $amount, "BAD-$endpoint-$n");
+            if ($endpoint === 'gpb') {
+                self::assertSame(422, $status, $amount . ': ' . $body . $this->serverLog());
+                self::assertStringContainsString('amount must be a decimal number', $body);
+            } else {
+                self::assertRecordedAnswer($status, 'the pixel answers as it does for every refusal: ' . $body . $this->serverLog());
+            }
+        }
+
+        self::assertSame([], self::amounts(self::CLICK), 'nothing recorded, never the campaign\'s payout');
+        self::assertSame('3.00000', self::clickValue(self::CLICK));
+        self::assertSame(array_fill(0, count($unreadable), ['invalid_amount', $endpoint === 'gpb' ? 422 : 200]), self::logged());
+    }
+
+    /**
+     * A refund in another currency than its sale, with no rate kept between
+     * the two, is answered as a failure to retry, and recorded once there is
+     * a rate.
+     */
+    public function testARefundWithNoRateYetIsAskedForAgain(): void
+    {
+        $campaign = 'WHERE aff_campaign_id = ' . self::CAMPAIGN;
+        self::q("DELETE FROM 202_exchange_rates WHERE from_currency = 'JPY' OR to_currency = 'JPY'");
+        self::q("UPDATE 202_aff_campaigns SET aff_campaign_currency = 'JPY', aff_campaign_foreign_payout = 500 $campaign");
+        try {
+            self::assertRecordedAnswer(...self::send('gpb', '', 'RATE-1'));
+            self::q("UPDATE 202_aff_campaigns SET aff_campaign_payout = 6, aff_campaign_foreign_payout = 1000 $campaign");
+
+            [$status, $body] = self::send('gpb', '-500', 'RATE-1');
+            self::assertSame(503, $status, $body . $this->serverLog());
+            self::assertStringContainsString('no exchange rate between the two is kept', $body);
+            self::assertSame(['3.00000'], self::amounts(self::CLICK));
+            self::assertSame(['failed', 503], self::logged()[1]);
+
+            self::q("INSERT INTO 202_exchange_rates SET from_currency = 'JPY', to_currency = 'USD', rate = 0.006, fetched_at = " . time());
+            [$status, $body] = self::send('gpb', '-500', 'RATE-1');
+            self::assertRecordedAnswer($status, $body . $this->serverLog());
+            self::assertSame(['3.00000', '-3.00000'], self::amounts(self::CLICK));
+        } finally {
+            self::q("DELETE FROM 202_exchange_rates WHERE from_currency = 'JPY'");
+            self::q("UPDATE 202_aff_campaigns SET aff_campaign_currency = 'USD', aff_campaign_payout = 3, aff_campaign_foreign_payout = 3 $campaign");
+        }
     }
 }

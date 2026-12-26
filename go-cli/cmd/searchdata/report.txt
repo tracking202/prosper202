@@ -1,0 +1,3007 @@
+[report account-health]
+account health
+audit my google ads account
+ad account audit
+google ads export
+google ads keyword report
+audit pasted campaign or ad group data
+google ads keywords spending without converting
+keywords with no sales
+missing negative keywords
+match types and negatives
+quality score check
+Analyze Account Health
+Check a Google Ads export for waste and setup problems
+report account-health
+Each check passes, needs a review, needs a fix, or could not be checked from what the export holds;
+the answer scores the account from 0 to 100 once 8 checks could run, and lists the fixes biggest first.
+With --ppc-network-id, the traffic source the account's clicks were sent through, the waste checks judge spend on the sales Prosper202 tracked from that source, not on Google's conversion count:
+a matched row is expected sales on the share of its clicks Prosper202 saw.
+The dates are the export's own, or --time-from and --time-to (or --period), read in --export-time-zone (the Google Ads account's zone) or else the Prosper202 account's.
+Without --ppc-account-id, the account the export's Account or Customer ID column names is read when it is one of the source's.
+tracked in the answer says what was matched;
+each check's judged_on says whose count it used.
+its money is its spend less what its sales are still likely to be worth.
+Nothing is stored and nothing is changed in Google Ads, and no AI model is asked:
+the checks are rules.
+The command exits 0 whatever was found.
+Needs a role with access_to_campaign_data;
+a read-only key may run it.
+audit my adwords csv
+grade my adwords
+google ads account checkup
+score my google ads export out of 100
+whats set up wrong in my adwords file
+got a csv from ads editor, find mistakes
+missing negatives and bad match types, check my download
+run the 55 checks on keywords.csv
+is my search account a mess? heres the file
+downloaded everything from google for the dentist client, tell me the biggest fixes first
+i inherited this adwords thing from an old agency, want a list of whats broken from the csv
+check our google ads export but judge the spend on sales we tracked from source 3, not googles numbers
+audit google ads export
+grade my adwords csv
+google ads checkup score
+go through this adwords editor file for mistakes
+client sent a search terms csv, find what's misconfigured
+score the google account from 0 to 100
+which adwords settings are wrong in this file
+run the 55 checks on export.csv
+does this adwords download show missing negatives or tracking
+i have a downloaded keyword and campaign report from google and need a prioritized list of what to fix
+take the google ads export and judge its waste using the sales we tracked from traffic source 4
+new client handed over their adwords data as a csv, so look it over and tell me what's broken
+google setup look okay?
+grade my google file
+mistakes in google settings
+i downloaded my google stuff, what's wrong
+did my nephew set up google ads badly
+rate this google download out of 100
+which google settings should i fix first
+an agency ran our google ads for a year and i want someone to look over the file
+i saved a spreadsheet out of google and need a plain list of problems, worst ones on top
+before i hire anybody, inspect the file google gave me and say if the basics are done right
+audit adwords account csv
+grade this google account
+ppc audit, inherited account
+new client's google ads dump, what's broken?
+score the ads editor file out of 100
+are negatives and match types a mess here
+run the 55-point sanity pass on this csv
+pitching a dentist group friday, need a teardown of their google ads setup from the export they sent
+last agency left broad match everywhere, take the search terms download and tell me what to fix first
+judge the google account's spend on our own tracked sales from source 3, not google's inflated conv column
+check this Google Ads export for wasted spend
+score my Google Ads setup out of 100
+what's wrong with my adwords account
+review keywords and match types in the csv from google
+find problems in my Google Ads Editor export
+is conversion tracking set up right in my google ads, here's the export
+which negatives am I missing according to this search terms file
+ppc audit from campaign report csv
+google ads checkup using our own tracked sales instead of google's
+health score for google account export, New York time zone
+top fixes for my google ads structure and bidding
+I downloaded the keyword report, what should I fix first
+grade a prospect's google ads account from their files
+check ads and budgets in export.csv for mistakes
+new client's Google Ads download, list the setup problems and money leaks, biggest first
+
+[report bids]
+target bid
+target cpc
+target cpa
+target cpm
+target roas
+how much can i bid
+what can i pay per click
+max cpc from lifetime value
+bid from customer lifetime value
+payback period
+bid calculator
+what moves the target bid
+Analyze Target Bids
+Target CPC, CPA and CPM per platform from a campaign's lifetime value, with payback
+report bids
+Works out what a campaign can pay for a click, a customer and 1,000 views from what a customer is worth over their lifetime:
+a subscription with monthly churn, or orders with repeat purchases, over --horizon-months.
+Margin, payment fees, refunds, a fixed cost per customer and the close rate come off it, and the target keeps --keep-profit-pct of each customer's profit;
+Each input comes from the first of:
+inputs says which, and assumptions names each default that stands in for something only you know.
+A figure's flag holds for this report only;
+`campaign economics set` saves it.
+the order value is the first sale per lead (a subscription's price, or its average payment), with the share of income refunded as the refund rate (taken off once);
+repeat orders come from all the campaign's customers once 20 are tracked;
+churn is an exposure hazard over the last 90 days (past-due subscriptions still at risk) taken at its 80th percentile, so none lost yet is not 0%.
+Revenue after the first sale is discounted at 10% a year, the repeat-order rate halves every 12 months, and a refunded customer buys nothing after.
+current compares the campaign's own average CPC (or --current-cpc) with the target;
+traffic_sources does the same for each traffic source at its own conversion rate, weighed with the campaign's;
+a verdict of too_few_sales means fewer than 10 sales stand behind the rate.
+platforms lists a target CPM for each ad platform saved with its CTR (`campaign economics set --platform`);
+drivers ranks the inputs by how far a 20% change moves the target.
+Requires --aff-campaign-id (the INTERNAL id from `campaign list`) and a role that sees the campaign's figures.
+max cpc from ltv
+what can i bid
+target cpa from churn
+how much can i pay to get a subscriber
+members stay 8 months, whats a safe click price
+customers reorder 3 times, how high can i go
+target bids for campaign 14 with 60% margin
+whats my cpm ceiling on meta given lifetime value
+days until a customer pays back my ads
+subscription is $29 a month and 7% cancel monthly, so what should i pay per signup on google and facebook
+i want to keep 30% of the profit from each customer, how much should i offer for a click
+we close 1 in 5 leads and a job is worth 2 grand, whats a sane cost per lead
+affordable customer acquisition cost
+subscription bid targets
+what can we pay per click at 6% churn
+how much is a new subscriber worth spending on
+what cpm can i afford for campaign 14
+target cpa over a 24 month customer lifetime
+payback time if we pay $3 a click
+set bid ceilings using 70% margin and repeat orders
+user sells a $49 monthly plan and wants to know what to offer for clicks given how long customers stay
+figure out the highest cost per signup we can stomach while still keeping 30 percent of each customer's profit
+customers reorder about four times a year, so translate that into a click price and cost per customer goal
+afford per visitor?
+top offer for google
+what's one visitor worth
+members stay about eight months, what can i bid
+people reorder candles, so how much per visitor
+how much may winning one new customer cost
+price per thousand views i can live with
+my yoga app is 12 a month and some people quit, so what should i offer for each visitor
+each customer comes back three times a year on average, what's the top price for getting one
+i keep forty cents of every dollar and want half left over, what goes in the bid box
+allowable cpa, 12mo horizon
+affordable cpm on lifetime
+churn's 6%, margin 70, what's my target cpa
+subscription offer: how high can i bid per click
+months to recoup if we pay $48 per customer
+bid ceiling for meta and google off lifetime value
+rebill offer, $39 a month, half cancel by month three, tell me what a click is worth on each platform
+client keeps 20% profit per customer after refunds and stripe fees, what tcpa do i set in google
+repeat buyers order 2.4 times a year, so front-end cpa can run hot, how hot before we never recoup
+what cpc can I afford given customer lifetime value
+target cpa for a subscription at $29 a month with 6% churn
+how much can I pay to get a customer
+target cpm for Facebook from my campaign economics
+how long until a new customer pays back the ad cost
+what should I bid if customers reorder three times a year
+bid targets keeping 30% of the profit
+max cost per lead if only 20% of leads close
+what cost per click works for campaign 6 over 12 months of customer value
+am I paying too much per click compared with what customers are worth
+allowable acquisition cost for the coffee subscription
+work out target bids with a 60% gross margin
+target cpc after card fees of 3% and 8% refunds
+which input matters most to the price I can pay
+if churn went to 10% what could I still bid
+what can I pay for 1,000 views on YouTube
+target cpc, cpa and cpm for campaign 18
+is $2.10 a click ok on a $90 order
+bids based on ltv not first sale
+we give each new customer a $15 gift, what can we spend to win one
+payback period on ad spend for campaign 4
+how much is a visitor worth over two years
+which traffic sources are bidding above what lifetime value supports
+what conversion rate do I need for my current cpc to pay off
+suggest a target cost per acquisition
+we sell one time orders averaging $120 with 40% margin, what should a click cost
+customer worth vs what I'm paying, campaign 22, 24 month view
+$49 a month plan, about 5% cancel monthly, what target costs do I type into the ad platforms
+
+[report bot-clicks]
+bot clicks
+click fraud
+invalid clicks
+bot traffic
+suspicious clicks
+data centre clicks
+Analyze Bot Clicks
+exclusion list for bots
+block bot placements
+invalid click refund
+refund request
+invalid click investigation
+Score clicks for bot likelihood, with exclusions and a review request
+report bot-clicks
+Scores every click in the window (default the last 30 days, at most 200,000 clicks) from what this install recorded:
+A click scoring 5 or more is a likely bot, 3 or 4 suspect;
+one that converted loses 3, unless the bot check caught it.
+A masked address skips the address checks and is never excluded.
+The table lists the addresses with likely or suspect clicks, the costliest likely ones first (--placements for the placements), and a note sums up.
+Costs are the clicks' own;
+--cpc prices clicks with none recorded.
+--platform picks the ad platform the exclusions and the review request are written for;
+--print request, exclusions (the addresses) or placement-exclusions prints that text alone, one entry a line.
+Nothing is sent and nothing is changed on any platform.
+are these clicks fake
+click fraud check
+bot traffic last week
+competitor keeps hitting my ads all day
+which ip addresses should i block in google
+junk visits from datacenters, what did they cost
+write up a refund claim for invalid clicks
+find sketchy placements sending robots on tiktok
+same person keeps clicking over and over, who
+200 clicks at 3am and zero sales, something smells off, can you score how real they are
+need the list of bad ips plus the letter to send microsoft asking for my money back
+i only target canada but the visits look automated and foreign, show the suspicious ones from the last 14 days
+find fake clicks
+suspicious ip addresses
+click fraud evidence
+are we paying google for non-human traffic
+which ips should be excluded from the ads
+prepare an invalid click refund request for microsoft
+list placements sending junk robot visits, last 14 days
+score last month's visitors for being automated
+clicks from data centers are eating the budget
+someone may be hammering our ads from one address, so rank visitors by how likely they are to be fake
+need something to send the google rep proving invalid traffic, with the addresses and what they cost us in november
+we only target canada and australia, so flag clicks from anywhere else that also look like crawlers or hosting networks
+are these visitors real?
+robots eating my money
+same address clicking repeatedly
+is a competitor clicking my ad on purpose
+hundreds of visits at 3am, looks fake
+list suspicious visitors so google can block them
+i want a refund letter for junk visits
+someone in a server farm somewhere seems to be opening my ad all day, can you prove it
+two hundred people came yesterday and nobody even scrolled, how many of them were actually human
+i'd like to complain to microsoft about phony visits and need the evidence and the addresses to block
+invalid traffic refund claim
+datacenter ips eating budget
+click fraud, which ips
+need an ip exclusion list for google ads
+native widget sending junk, flag the bot placements
+how much spend went to likely fake clicks
+draft the ivt dispute for our microsoft rep
+ctr is 9% and zero time on lander, score last week's clicks and give me placements to block
+competitor is hammering our brand terms from the same few addresses, get me ips to blacklist and proof for google
+only targeting us and ca but seeing vietnam hosting ranges, how much of this pop traffic is non-human
+how many of my clicks are bots
+am I getting click fraud
+which IP addresses look like bots
+suspicious clicks this week and what they cost me
+list of bad IPs to block in Google Ads
+give me ip exclusions for Microsoft Ads
+write a refund request to Google for invalid clicks
+draft an invalid click complaint for Meta
+invalid traffic claim for TikTok, account 7781
+which placements are sending fake clicks
+placements to exclude because of bots
+suspicious sites sending me junk traffic
+someone keeps clicking my ads over and over
+is a competitor clicking my ads
+clicks coming from data centers
+clicks from outside the US when I only target the US
+flag visitors from countries other than GB and IE as suspect
+fake traffic on campaign 8
+how much money did I lose to bots last month
+bot likelihood of yesterday's clicks
+are the clicks from Taboola real people
+repeat clicks from the same address within a minute
+clicks at 3am with nobody going past the landing page
+score my traffic for fraud
+which utm content placements look automated
+check c1 for bot placements
+check c3 site ids for fraud and print the ones to exclude
+junk clicks by utm source
+price unrecorded clicks at 0.35 and tell me what bots cost
+fraudulent mobile clicks last 14 days
+is the traffic from this ISP fake
+did bots hit the pricing landing page today
+does 203.0.113.44 look like a bot from its clicks
+print just the addresses to block, one per line
+invalid clicks refund letter with my account id 12345678 in it
+suspect clicks between 1 and 9 November
+which keywords contain bot traffic, check the ones with "free"
+our ad rep wants evidence of invalid activity
+clicks are way up but nobody buys, could it be bots
+how many likely bots versus merely suspicious ones
+crawlers and hosting networks clicking my ads
+costliest fake clickers all time
+block list for the ad platform from this month's fake clicks
+are direct link clicks getting hit by click farms
+spend doubled with no extra sales, I suspect a click farm, who do I block
+
+[report breakdown]
+campaign performance
+stats per campaign
+Overview Campaign Overview
+count different keywords that sent clicks
+how many keywords sent clicks
+Analyze Keywords
+Analyze Text Ads
+Analyze Referers
+clicks by ip address
+clicks by ip addresses
+ips that clicked
+which ips clicked
+Analyze IPs
+Analyze Countries
+Analyze Regions
+Analyze Cities
+Analyze ISP/Carrier
+Analyze Landing Pages
+Analyze Devices
+Analyze Browsers
+Analyze Platforms
+c1 c2 c3 c4
+custom variable breakdown
+Analyze Custom Variables
+publisher link report
+clicks and conversions by publisher
+what a publisher's links did
+Analyze Publishers
+clicks per publisher link
+links of a publisher
+tracking link of a publisher's clicks
+Get stats broken down by a dimension (campaign, traffic source, country, landing page, etc.)
+report breakdown
+sources with over 100 clicks and zero leads
+per campaign, show how many people reached each step of goals 4, 7 and 9 and where they drop
+top referring domains by cost, 500 clicks minimum
+table of cities with roi below zero
+pull one row per mobile carrier with clicks, leads and income so i can see which ones are worth keeping
+get goal funnel drop-off for goals 3, 7 and 9 with a separate row for each landing page this quarter
+phone or computer visitors?
+which countries came
+sales per web page
+are the buyers mostly on iphones
+what did people type before finding me
+does chrome or safari bring more buyers
+my shop sells in several cities and i just want to see how each one did, side by side
+i have six different web pages running and can't tell which one people actually buy from this month
+show me the websites my visitors were on right before they landed on mine, with the sales from each
+epc by carrier
+stats per lander
+roi by placement c2
+which subids drove leads, last 7 days
+cpa per keyword, 100 clicks minimum
+split out ios vs android performance yesterday
+rank referring domains by net this month
+pull conv rate by city for the solar offer, anything over $50 spend, i'm building a geo target list
+show step drop-off from optin to sale per traffic source account, goals 4 then 9
+isp level numbers for the pin submit campaign, thinking of going carrier-only if tmobile holds up
+keywords with at least 100 clicks and an roi below zero
+countries where I spent over $200, sorted by cost per sale
+landing pages with more than 500 clicks, best conversion rate first
+which keywords spent money and never got a single sale
+placements in c1 that cost me something but brought zero conversions
+ad accounts with a cpa above 40
+show only states with more than 10 sales
+cities with fewer than 1% converting and 50 or more clicks
+funnel drop off by traffic source, from signup to trial to purchase
+for each landing page, how many visitors reached goal 4 and then goal 7
+which country gets furthest through my signup steps
+browsers where epc is over 0.50
+text ads that have had at least 1,000 clicks, by profit
+ISPs with cost but no leads this month
+campaigns with over $1,000 spend, ranked by return
+the boss only cares about rows that cost over $50, so list keywords above that with their profit
+download report
+download the report
+export the report as csv
+get the report out to the client
+report csv
+why did clicks drop on mobile
+traffic dropped, which source was it
+get the numbers by country out before lunch
+which campaign had the drop
+
+[report breakdown | analytics]
+stats by campaign
+clicks per country
+which browser converts
+how did each keyword do this month
+numbers for every landing page yesterday
+iphone vs desktop vs tablet, last30
+what sites are sending me visitors
+split my results by c1 value please
+i wanna see each traffic source on its own line with spend and roi for last month
+my boss asked which cities our visitors came from in october, just give me a table of cities
+stats by country
+revenue per landing page
+performance by browser
+how did each campaign do last 30 days
+show clicks and profit for every keyword
+which device type converts best this month
+split yesterday's numbers by traffic source account
+the user asked how each offer performed last month, so i need totals per campaign sorted by net profit
+which of my products sold most last month
+profit by campaign last 30 days
+which campaign makes the most money
+top 5 offers by revenue this month
+what's my cheapest offer on cost per conversion
+cost per category of campaigns over the last 90 days
+which category of offers has the best roi
+compare my categories on earnings per click
+revenue per ad account this week
+which ad account is bringing in the most sales
+spend by ad account yesterday
+Google vs Meta vs TikTok on roas
+which ad platform converts best
+cpa for each traffic source, last 14 days
+how much did we spend on each network last month
+Taboola or Outbrain, which one made more profit this year
+which landing page converts best
+conversion rate by lander
+earnings per click for each pre-sell page
+worst landing page by profit since June
+keywords ranked by profit
+which search terms bring in the most sales
+top 20 keywords by clicks
+cost per conversion for every keyword
+what keyword has the highest epc
+how do countries compare on conversion rate
+which country is most profitable
+sales by country this month
+Germany vs France vs Spain revenue
+geo stats for yesterday
+average cpc per country
+which cities send the most buyers
+revenue by city
+top cities by clicks for the plumbing campaign
+conversions by state
+which US states have the lowest cost per lead
+how is Texas doing against Florida and California on profit
+is Safari converting worse than Chrome
+stats by browser
+which browser do my buyers use
+roi for Firefox, Chrome and Edge visitors
+iOS vs Android profit
+how do Windows users compare with Mac users on sales
+clicks by operating system
+conversion rate on each OS last 7 days
+which phone models convert best
+iPhone vs Samsung Galaxy revenue
+most common devices among my visitors
+mobile vs desktop conversion rate
+are tablets worth paying for
+how much profit comes from phones compared to computers
+desktop, mobile and tablet cost per sale
+which carriers convert best
+Verizon vs T-Mobile vs AT&T earnings
+top ISPs by click volume this week
+which ad copy gets the most conversions
+rank my text ads by click-throughs to the offer
+ad creatives by roi
+which headline is earning the most per click
+clicks per IP address today
+which IPs clicked the most last month
+what sites are sending me traffic
+top referring domains by conversions
+which exact referring pages bring buyers
+profit per c1 value
+break down c2 by conversion rate
+which subid in c3 is making money
+c4 stats, last 30 days
+revenue by utm source
+email vs social vs cpc by utm medium
+which utm campaign drove the most sales
+cost by utm term
+utm content performance, sorted by cpa
+clicks and income for each redirector
+which rotator earns the most
+how is each redirector rule doing on profit
+which rule in my split sends the best buyers
+commissions earned per publisher
+who are my top publishers by revenue
+which partner link brings the most leads
+compare the publisher links on conversion rate
+how many bot clicks came from each country
+filtered clicks per traffic source this week
+real clicks only, by campaign
+converted clicks grouped by city
+for campaign 12, which devices lose money
+my US traffic only, split by browser
+mobile visitors by country, most profitable first
+direct link clicks vs landers, show direct link traffic by keyword
+desktop only: which landing page gets the best epc
+keywords containing "insurance", their cost and revenue
+visitors from reddit by landing page
+traffic with no source attached, by campaign
+which offers lost money yesterday
+least profitable countries last month
+who converts better, Android tablets or iPads, by device name
+bottom 10 ad accounts by net profit
+total income by lander between 1 October and 15 October
+margin per campaign for last year
+all time revenue by country
+today's leads for each source
+which regions of Canada buy the most
+a table of every offer with clicks, sales, cost, income and roi for the last two weeks
+client wants to know what share of clicks each ad network brought in this month
+I'm deciding where to spend next, so show me the best earning countries for the keto offer
+quick numbers by campaign for the last 45 days
+stats per country over the past 10 days
+how did every source do in the last 3 days
+last 48 hours by landing page
+give me earnings per click by device for the past 21 days
+just show performance grouped by offer
+numbers per keyword this week please
+roi by network, highest first
+sales by region over the last 60 days
+referrers ranked by income this month
+how's each platform performing on cpa, windows, ios, android
+most clicked ad creatives lately
+clicks per browser past week
+which category sold the most yesterday
+c3 values by profit, past month
+average cost per click for each ad account
+utm medium performance over the last 5 days
+publishers by net profit last month
+top carriers for sales on phones this year
+clicks by campaign
+roi per campaign
+income for each campaign
+revenue by campaign
+cpa per campaign
+sales for each campaign
+breakdown by campaign
+top campaigns
+best campaigns by profit
+which campaign makes the most revenue
+revenue per category
+cpa for each category
+sales by category
+cost per category
+leads for each category
+conversions by category
+breakdown by category
+top categories
+best categories by cost
+stats by category
+which category makes the most money
+cost for each traffic source account
+leads by traffic source account
+conversions per traffic source account
+epc for each traffic source account
+roas by traffic source account
+profit per traffic source account
+breakdown by traffic source account
+top traffic source accounts
+best traffic source accounts by roi
+stats by traffic source account
+which traffic source account makes the most money
+epc by traffic source
+roas per traffic source
+profit for each traffic source
+conversion rate by traffic source
+clicks per traffic source
+roi for each traffic source
+breakdown by traffic source
+top traffic sources
+best traffic sources by epc
+stats by traffic source
+which traffic source makes the most money
+conversion rate per landing page
+clicks for each landing page
+roi by landing page
+income per landing page
+revenue for each landing page
+cpa by landing page
+breakdown by landing page
+top landing pages
+best landing pages by cpa
+stats by landing page
+which landing page makes the most conversions
+income for each keyword
+revenue by keyword
+cpa per keyword
+sales for each keyword
+cost by keyword
+leads per keyword
+breakdown by keyword
+top keywords
+best keywords by conversion rate
+stats by keyword
+which keyword makes the most money
+sales by country
+cost per country
+leads for each country
+conversions by country
+epc per country
+roas for each country
+breakdown by country
+top countries
+best countries by leads
+which country makes the most money
+conversions per city
+epc for each city
+roas by city
+profit per city
+conversion rate for each city
+clicks by city
+breakdown by city
+top cities
+best cities by income
+stats by city
+which city makes the most income
+profit for each region
+conversion rate by region
+clicks per region
+roi for each region
+income by region
+revenue per region
+breakdown by region
+top regions
+best regions by roas
+stats by region
+which region makes the most clicks
+roi by browser
+income per browser
+revenue for each browser
+cpa by browser
+sales per browser
+cost for each browser
+breakdown by browser
+top browsers
+best browsers by sales
+which browser makes the most profit
+cpa per operating system
+sales for each operating system
+cost by operating system
+leads per operating system
+conversions for each operating system
+epc by operating system
+breakdown by operating system
+top operating systems
+best operating systems by clicks
+stats by operating system
+which operating system makes the most money
+leads for each device
+conversions by device
+epc per device
+roas for each device
+profit by device
+conversion rate per device
+breakdown by device
+top devices
+best devices by conversions
+stats by device
+which device makes the most leads
+roas by isp
+profit per isp
+conversion rate for each isp
+clicks by isp
+roi per isp
+income for each isp
+breakdown by isp
+top isps
+best isps by revenue
+stats by isp
+which isp makes the most sales
+clicks per carrier
+roi for each carrier
+income by carrier
+revenue per carrier
+cpa for each carrier
+sales by carrier
+breakdown by carrier
+top carriers
+best carriers by profit
+stats by carrier
+which carrier makes the most revenue
+revenue for each text ad
+cpa by text ad
+sales per text ad
+cost for each text ad
+leads by text ad
+conversions per text ad
+breakdown by text ad
+top text ads
+best text ads by cost
+stats by text ad
+which text ad makes the most money
+cost by ip address
+leads per ip address
+conversions for each ip address
+epc by ip address
+roas per ip address
+profit for each ip address
+breakdown by ip address
+top ip addresses
+best ip addresses by roi
+stats by ip address
+which ip address makes the most money
+epc per referrer
+roas for each referrer
+profit by referrer
+conversion rate per referrer
+clicks for each referrer
+roi by referrer
+breakdown by referrer
+top referrers
+best referrers by epc
+stats by referrer
+which referrer makes the most money
+conversion rate for each referring url
+clicks by referring url
+roi per referring url
+income for each referring url
+revenue by referring url
+cpa per referring url
+breakdown by referring url
+top referring urls
+best referring urls by cpa
+stats by referring url
+which referring url makes the most conversions
+income by device type
+revenue per device type
+cpa for each device type
+sales by device type
+cost per device type
+leads for each device type
+breakdown by device type
+top device types
+best device types by conversion rate
+stats by device type
+which device type makes the most money
+sales per c1
+cost for each c1
+leads by c1
+conversions per c1
+epc for each c1
+roas by c1
+breakdown by c1
+top c1s
+best c1s by leads
+stats by c1
+which c1 makes the most money
+conversions for each c2
+epc by c2
+roas per c2
+profit for each c2
+conversion rate by c2
+clicks per c2
+breakdown by c2
+top c2s
+best c2s by income
+stats by c2
+which c2 makes the most income
+profit by c3
+conversion rate per c3
+clicks for each c3
+roi by c3
+income per c3
+revenue for each c3
+breakdown by c3
+top c3s
+best c3s by roas
+stats by c3
+which c3 makes the most clicks
+roi per sub id
+income for each sub id
+revenue by sub id
+cpa per sub id
+sales for each sub id
+cost by sub id
+breakdown by sub id
+top sub ids
+best sub ids by sales
+stats by sub id
+which sub id makes the most profit
+cpa for each utm source
+sales by utm source
+cost per utm source
+leads for each utm source
+conversions by utm source
+epc per utm source
+breakdown by utm source
+top utm sources
+best utm sources by clicks
+stats by utm source
+which utm source makes the most money
+leads by utm medium
+conversions per utm medium
+epc for each utm medium
+roas by utm medium
+profit per utm medium
+conversion rate for each utm medium
+breakdown by utm medium
+top utm mediums
+best utm mediums by conversions
+stats by utm medium
+which utm medium makes the most leads
+roas per utm campaign
+profit for each utm campaign
+conversion rate by utm campaign
+clicks per utm campaign
+roi for each utm campaign
+income by utm campaign
+breakdown by utm campaign
+top utm campaigns
+best utm campaigns by revenue
+stats by utm campaign
+which utm campaign makes the most sales
+clicks for each utm term
+roi by utm term
+income per utm term
+revenue for each utm term
+cpa by utm term
+sales per utm term
+breakdown by utm term
+top utm terms
+best utm terms by profit
+stats by utm term
+which utm term makes the most revenue
+revenue by utm content
+cpa per utm content
+sales for each utm content
+cost by utm content
+leads per utm content
+conversions for each utm content
+breakdown by utm content
+top utm contents
+best utm contents by cost
+stats by utm content
+which utm content makes the most money
+cost per rotator
+leads for each rotator
+conversions by rotator
+epc per rotator
+roas for each rotator
+profit by rotator
+breakdown by rotator
+top rotators
+best rotators by roi
+stats by rotator
+which rotator makes the most money
+epc for each rotator rule
+roas by rotator rule
+profit per rotator rule
+conversion rate for each rotator rule
+clicks by rotator rule
+roi per rotator rule
+breakdown by rotator rule
+top rotator rules
+best rotator rules by epc
+stats by rotator rule
+which rotator rule makes the most money
+conversion rate by publisher
+clicks per publisher
+roi for each publisher
+income by publisher
+revenue per publisher
+cpa for each publisher
+breakdown by publisher
+top publishers
+best publishers by cpa
+stats by publisher
+which publisher makes the most conversions
+income per geo
+revenue for each geo
+cpa by geo
+sales per geo
+cost for each geo
+leads by geo
+breakdown by geo
+top geos
+best geos by conversion rate
+stats by geo
+which geo makes the most money
+sales for each offer
+cost by offer
+leads per offer
+conversions for each offer
+epc by offer
+roas per offer
+breakdown by offer
+top offers
+best offers by leads
+stats by offer
+which offer makes the most money
+conversions by lander
+epc per lander
+roas for each lander
+profit by lander
+conversion rate per lander
+clicks for each lander
+breakdown by lander
+top landers
+best landers by income
+stats by lander
+which lander makes the most income
+profit per platform
+conversion rate for each platform
+clicks by platform
+roi per platform
+income for each platform
+revenue by platform
+breakdown by platform
+top platforms
+best platforms by roas
+stats by platform
+which platform makes the most clicks
+roi for each ad
+income by ad
+revenue per ad
+cpa for each ad
+sales by ad
+cost per ad
+breakdown by ad
+top ads
+best ads by sales
+stats by ad
+which ad makes the most profit
+
+[report breakeven]
+break even cpc
+break even cost per click
+highest profitable cost per click
+Break-even CPC per row: max biddable click price (payout × conversion rate)
+report breakeven
+Computes the maximum profitable cost-per-click for each breakdown row.
+breakeven_cpc = campaign payout × (conversions / clicks);
+margin = breakeven_cpc − avg_cpc.
+click_conv_rate is conversions / clicks × 100, the rate breakeven_cpc uses;
+every other figure is the breakdown's, unchanged (conv_rate is conversions / click-throughs, which differs on landing-page traffic).
+Requires --aff-campaign-id (the INTERNAL id from `campaign list`) to read the payout;
+a payout that cannot be read fails the command, never reads as 0.
+One page, as in `report breakdown` (--limit, --offset), ranked by margin;
+true says rows remain.
+breakeven cpc by keyword
+max click price
+overpaying per visitor?
+most i can pay per visit before losing money
+payout is $42, what bid per keyword breaks even
+margin between my cpc and the ceiling, by country
+ceiling per visit in each geo, campaign 22
+highest profitable bid on each device for keto offer
+how much room do i have to raise bids
+offer pays 18 bucks a lead and i dont wanna go upside down, top bid for each placement please
+for campaign 7 take the payout times the conversion rate and tell me the click limit per ad account
+someone said im paying 60 cents when i can only afford 45, check that per landing page for last week
+max profitable click price
+margin per click
+what can each country's click cost before losing money
+payout times conversion rate per traffic source, campaign 22
+am i paying more for visitors than payout supports
+rank keywords by headroom between cpc and zero profit
+highest bid that still pays on the keto offer
+compare average cpc with the no-loss price per device
+the offer pays $38 per lead, so tell me per keyword the amount at which we stop making money
+before raising bids on campaign 31 i need each region's ceiling based on how often its visitors turn into leads
+for every landing page on this offer show what a visit is worth and how far below that we pay
+visitor price, zero profit
+visitors priced past profit
+paying over the limit?
+at what price do i stop making money
+offer pays 40 dollars, highest visitor price per word
+the most each search word can cost without losing
+how much room is left before germany loses money
+i earn a fixed 22 dollars per signup and want the exact visitor price where i neither win nor lose
+for every phrase i bid on, compare what i pay now with the point where the profit becomes nothing
+my friend says i overpay for visitors on the mattress offer, show the ceiling next to what i really pay
+ceiling cpc per keyword
+be cpc by geo
+headroom over avg cpc
+payout's $32, most each kw can bear per click
+which placements am i paying above breakeven on
+zero-profit click price by country, campaign 77
+bid margin per device on offer 14
+payout got bumped to 45 bucks, recalc the top cpc on every term so i know where to push bids
+state-level view of what a click can cost before the auto insurance offer goes red, most room at top
+network rep offered a private payout of 28, plug that rate in and show the highest cpc each lander supports
+what's the most I can pay per click on each keyword for campaign 14
+max cpc by country for the diet offer
+break-even bid per traffic source
+am I overpaying per click on any keywords for campaign 7
+highest click price each state can support without losing money
+how much headroom do I have on cpc, by landing page
+at what click cost do I stop making money on Android
+break even cpc by device type
+which cities are priced above what they earn per click
+margin between what I pay per click and what I can afford, per ad account
+max profitable click price for iOS vs Android
+what can I bid on mobile in Brazil and still not lose
+payout is $32, what click price breaks even for every keyword
+affordable cpc per ad group stored in c2
+break-even click cost for each text ad
+which browsers can take a higher bid on campaign 3
+use 0.45 as my ceiling and show which keywords are over it
+set the max click price at $1.20 and compare every placement against it
+how far under break even is each referrer
+what's my ceiling cpc on Taboola versus Outbrain for the vpn offer
+max bid by utm term
+break even cost per click by utm campaign, last 30 days
+click price limit per carrier for the ringtone offer
+which regions still have room before clicks get too expensive
+top bid each publisher's traffic is worth
+break-even cpc on desktop only, by keyword
+for traffic that skips the lander, what can I pay per click by source
+excluding bots, what's a safe cpc in each country
+how much is a click worth to me on each lander
+is $0.80 a click too much for Canada on offer 21
+payout times conversion rate by keyword
+every keyword's break even price this month
+max affordable click cost by internet provider
+break even by phone model
+rotator rules and the most I should pay per click on each
+where is my average cpc higher than break even
+click price each network can bear, last 90 days
+what would I need to get clicks for to break even in the UK
+break even cpc per c1 placement yesterday
+how low does my bid need to go on each keyword to stop bleeding money
+the network cut our payout, so what's the most I can now pay per click in each country
+what's a click from each referring page worth against what it costs
+bid ceilings by OS for campaign 9 since the first of the month
+which utm sources are over the price where they'd pay for themselves
+setting bids by state for the roofing campaign, what's the highest click cost that won't lose money
+
+[report budget]
+budget curves
+returns curve
+diminishing returns
+where to move budget
+reallocate budget between traffic sources
+how much more would more spend bring
+marginal roas
+where each source stops returning its cost
+what the next dollar brings
+scale or cut each source
+am i overspending
+max cpa per source
+Analyze Budget Curves
+Budget curves: where each source's next dollar earns more
+report budget
+Fits a curve per traffic source account (or --group-by campaign or ppc_network) to its own days:
+Each source is also held to a break-even:
+--break-even, the revenue a dollar has to bring back (default 1;
+2.5 at a 40% margin), or with --goal conversions --max-cpa, the most a conversion may cost (no default:
+without it no source is raised or cut).
+cut when, even if its returns stay flat, its next dollar very likely brings less than 90% of the break-even;
+scale when, even if they fall off fast, it very likely brings more than 110%;
+hold otherwise (chance_pays is how sure its fitted curve alone is).
+advice is the one thing to do first:
+verdict is move, keep (the gain is too small or too unsure), not_enough (fewer than two sources with 7 days of spend and something back) or no_spend.
+A source without enough days keeps its budget (state held or paused, and a note saying why);
+one with spend and nothing back (no_outcome) can give budget but takes none.
+The 20 costliest sources are planned;
+left_out counts the rest (at least that many when left_out.more is true, as only the 500 costliest are read).
+The window is whole days ending yesterday:
+the last 42 by default, or 14 to 90 with --period or --time-from/--time-to.
+Nothing is changed on any ad platform.
+where to add spend
+split $500 a day
+shift money between accounts
+which source gets the extra hundred bucks
+have i maxed out facebook, diminishing returns?
+best way to divide my daily money across campaigns
+if i spend more on bing will it pay
+got $1200 per day, whats the ideal split
+$35 a conversion tops, who should get more
+i dont wanna spend more overall just move it around so i make more, whats the best next step
+feels like taboola stopped earning on every new dollar i put in, at what daily spend does it stop paying
+compare my campaigns and tell me how much to raise or cut each one per day, 20% steps max
+move budget between accounts
+diminishing returns by source
+next dollar allocation
+where should an extra $200 a day go
+which ad account is maxed out, which can grow
+split $1,500 a day across campaigns for most revenue
+shift daily spend toward whatever earns more per dollar
+chance a reallocated budget beats today's split
+spread spend for more conversions, max $40 each
+user has a fixed daily total and wants to know which accounts to raise and which to trim
+fit a spend versus return curve to each campaign and suggest the next 20 percent step from today's budgets
+facebook seems tapped out past $800 a day, so check if those dollars would bring back more somewhere else
+where extra money goes
+split my daily money
+fund google or facebook?
+i have 300 a day, how to divide it
+would another 50 dollars on tiktok be worth it
+shift some money between my ad accounts sensibly
+is one account already getting too much money
+i can't spend more in total, but maybe moving some from one place to another would earn more each day
+my boss handed me an additional 100 dollars a day and i have no idea which place deserves it
+at some point throwing money at the same ads stops helping, have i reached that on any of them
+where's marginal roas highest
+rebalance daily spend, accounts
+got $2k/day total, how should accounts split it
+which campaign is saturated and which has room
+shift budget 20% max per step, what's the lift
+40% margin, where does the next dollar still pay
+meta looks flat past 800 a day, show the spend curve per account and where that money should go
+lead gen, not revenue, cap is $25 a lead, reallocate today's total across sources to get more volume
+boss wants proof before i pull money off bing, what are the odds the new split beats the current one
+where should my next dollar go
+which source should get more budget
+how should I split $500 a day across my ad accounts
+am I overspending on any traffic source
+reallocate budget between campaigns
+diminishing returns by ad account
+at what daily spend does Facebook stop paying off
+best way to divide a $2,000 daily budget between networks
+should I scale, hold or cut each source
+move money between campaigns to get more sales
+budget split that gets the most conversions at under $30 each
+spend more or less on Bing
+how much extra would I make by shifting budget
+is TikTok maxed out
+where am I hitting saturation
+rebalance spend but change nothing by more than 10%
+I need $2.50 back for every dollar, which accounts can take more spend
+optimal daily budget per campaign
+which networks still have room to scale, last 60 days
+is my current budget split right
+how likely is a new split to beat today's
+marginal return on each ad account
+not enough data to set budgets?
+take budget from which account and give it to which
+daily spend where Google breaks even
+allocate spend for the most leads instead of revenue, max $18 a lead
+spend curve per traffic source
+I've got another $300 a day, where will it bring in the most extra revenue
+
+[report channel-mix]
+channel mix
+marketing mix
+media mix
+mix model
+incrementality
+incremental sales
+beyond last click
+budget allocation
+where to move budget
+which channel to cut
+diminishing returns
+Overview Channel Mix
+What each traffic source's spend adds to total sales, and the budget move that pays
+report channel-mix
+Fits a weekly channel-mix model to the account's own weeks:
+For each traffic source it gives the sales its spend adds, through whichever clicks, beside the sales its own clicks are credited with;
+what $1 returns on average and what the next $1 returns;
+and an 80% range from reruns of the model (on test weeks with a known answer, it held the true return about 8 times in 10).
+Then the one budget move the model can stand behind, if any:
+with --margin, a source whose next $1 clearly falls short of break-even or clearly clears it.
+A source whose spend rises and falls with demand is given no budget:
+the weeks cannot tell its return from demand's.
+Nothing is read from an ad platform.
+The weeks are whole weeks (Monday to Sunday, in the account's timezone) back from this one, so it takes the report filters but no window and no --ppc-network-id:
+it splits sales across every traffic source.
+The table gives each source;
+--weekly lists each week's sales split into base and paid traffic.
+--json answers everything the server serves.
+marketing mix model
+does youtube actually help
+true lift by channel
+what is facebook bringing in beyond tracked clicks
+sales nobody clicked for, which channel caused them
+if i kill tiktok does everything else drop too
+weekly spend vs total sales, whats really driving it
+is brand awareness money doing anything for us
+incremental return on the next dollar at 40% margin
+people see our ads then buy later without clicking so credited sales look low, estimate what each source really adds
+orders go up whenever podcasts run but the tracker gives them nothing, can you model that over the year
+my partner wants an mmm style answer with ranges for each platform before we move next years money
+incremental sales by channel
+mmm on weekly spend
+does facebook lift sales beyond its own clicks
+true contribution of each channel, including carryover
+weekly regression of spend against total revenue
+what would we lose if we stopped youtube ads
+halo effect of tiktok on total orders
+what does one more dollar on each network return
+the cfo doubts last-click numbers, so model each week's orders against what we put into each network, with a range
+brand search takes all the credit, so estimate how many orders each source adds that its tracked clicks never show
+using a couple of years of weeks with seasonality, tell me which channel's budget should move and in what direction
+does facebook really help
+would sales happen anyway
+hidden effect of youtube
+if i quit tiktok would total sales drop
+people see my video and buy weeks later
+how much of our growth came from each place
+sales rise when i spend, clicks don't explain it
+nobody clicks my youtube ads yet the whole shop seems busier in those weeks, is that a real effect
+i want to know what we'd truly lose overall by switching one of the places off, going by past weeks
+we earn 40 percent on each order, so across the whole year which place is honestly pulling its weight
+run an mmm
+incremental sales per channel
+adstock and saturation model
+is retargeting actually incremental or just stealing credit
+youtube halo effect on total weekly sales
+what does tiktok add beyond its own clicks
+media mix read, 45 margin, one budget move
+ctv looks dead on last click but brand sales climb, model total revenue against each source's weekly spend
+turned meta up all q3 and google conversions rose too, how much of the overall lift came from meta
+two years of weekly data here, tell me carryover per channel and whether the next buck in search clears breakeven
+is my facebook spend really adding sales
+which channel actually drives revenue
+media mix model for my account
+what do i get back for the next dollar on each channel
+how many sales would we have without ads
+should i move budget from google to tiktok given a 40% margin
+base sales versus paid sales each week
+incremental sales by traffic source
+mmm on the last three years of weeks
+channel contribution counted in conversions instead of revenue
+is youtube helping sales that other channels get credit for
+diminishing returns by channel, does spend carry over to later weeks
+which source has stopped paying for itself at our margin
+weekly breakdown of organic and ad driven sales
+channel effect using only the last 52 weeks
+long term effect of each channel's budget on total sales
+
+[report claims]
+platform claims
+ad platform over-claiming
+platforms claim more conversions than sales
+compare facebook conversions with my own
+view-through conversions
+attribution reality check
+Analyze Platform Claims
+What each ad platform claims it drove, beside the sales Prosper202 counted from that traffic source
+report claims
+over_claim is the claim divided by Prosper202's count, extra_conversions the difference.
+Each purchase counts, as the platforms count purchases (a click that bought twice is two, and a refunded sale stays counted);
+--counting one counts each click that bought once, for a platform set to count one conversion per click.
+Claimed revenue is compared with Prosper202's revenue before refunds.
+likely_share is what the claims alone suggest each platform drove when the sales they both claim are split evenly, with likely_share_low and likely_share_high the bounds.
+--claimed-revenue and --claimed-view-through take the same form for sources that are claimed;
+--click-only takes each claim's view-through (and the same share of its revenue) out before comparing.
+Nothing is read from or sent to any ad platform.
+facebook overreporting sales
+platforms double counting
+google says 512 conversions
+meta claims 275 sales, how many were real
+google and fb both taking credit for same orders
+ad manager numbers dont match my tracker
+take view-through out and compare what tiktok says
+source 5 reports $9k revenue, whats ours
+how inflated are the platform numbers for november
+google says 310 and meta says 190 but i only had 350 orders total, whos lying and by how much
+each network counts one conversion per click, put their totals next to what we counted for last30
+add up what every ad platform took credit for against our own sales, my cfo wants the gap
+platform overcounting check
+meta reports 480 purchases
+duplicate credit across networks
+facebook and google together report more orders than happened
+compare tiktok ads manager's numbers with our own
+how inflated are the ad networks' revenue numbers
+networks claim 3:480 and 5:260, how many are extra
+remove view-through credit from meta's number and compare
+who earned the orders both networks take credit for
+google reports 260 conversions and meta reports 480 this month, but we only recorded 510 orders, so line them up
+the ads manager screenshot shows far more revenue than ours, so put its figure next to ours per traffic source
+user pasted conversion totals from three ad platforms and wants to see how much each one exaggerates for last month
+facebook is exaggerating
+google's sales look inflated
+both take credit
+facebook says 480 sales, i only see 300
+their totals add up to more than i sold
+is tiktok lying about how many it sold
+who really deserves credit for those overlapping sales
+google told me 260 buyers and meta 480 but my bank account says otherwise, line them up
+the ad companies' own screens show far more orders than we shipped, how big is the gap for each one
+some of the orders meta brags about are people who only saw the ad, take those out and compare again
+platform reported vs tracked
+facebook overcounting conversions
+dedupe meta/google credit
+meta says 480 sales, we logged maybe 300
+strip view-throughs from tiktok's number and compare
+how inflated is in-platform revenue this month
+sum of platform conversions exceeds our actual orders
+google claims 260, facebook claims 480, how many of those sales are both of them grabbing the same buyer
+in-platform roas is 4.1 but the bank account disagrees, stack their revenue figure against what our tracker counted
+client is quoting ads manager numbers at me, i need the overclaim ratio by source for september
+Google says 480 sales but I only see 300
+Facebook claims more conversions than I actually got
+how much are the ad platforms over-reporting
+compare Meta's reported purchases with my real sales
+platforms' numbers add up to more than total orders
+Google claims 210 and TikTok claims 95, what did they really drive
+double counted conversions between Google and Meta
+is Meta taking credit for sales it didn't bring
+check $18,400 of claimed revenue from Google against what I tracked
+claimed vs actual conversions last month
+view-through conversions inflating Meta's count
+remove view through from the platform numbers and compare again
+Ads Manager shows 60 purchases, does that match mine
+which ad platform exaggerates most
+true share of sales when two platforms claim the same order
+reconcile ad platform conversions with tracked ones
+Pinterest reports $5,000 in revenue, how much did we count
+count one conversion per click like Google's setting and compare its claim
+sum of platform reported sales is 140% of real
+how many extra conversions did each platform claim
+my ads dashboards don't agree with my tracker
+overclaiming by source in October
+split the overlapping credit between Meta and Google fairly
+source 3 says 512, source 5 says 288, how far off are they
+does LinkedIn's reported lead count hold up for campaign 16
+how inflated is the platform reported roas compared with ours
+click-only version of what Snapchat says it sold
+client has a Meta screenshot with 730 purchases, show what we really counted from that source
+
+[report client]
+client report
+report for a client
+monthly report for a client
+write up the month
+plain english summary of the month
+report for my manager
+Analyze Client Report
+A date range written up for a client: what happened, why, what next
+report client
+The Client Report page:
+a window written up in plain sentences against the window before it.
+A change too small for the traffic behind it is marked as one that could be chance.
+With no window it covers last month, whole:
+--period (lastmonth, last30, ...) or --time-from and --time-to choose another.
+--show real leaves filtered clicks out, as the Overview does under Show:
+the report says which it counted.
+It reads totals only:
+no visitor or customer details.
+Prints the report as text to paste into an email;
+--html prints it as a standalone HTML document to save, send or print to PDF;
+--json answers the figures behind it as well.
+monthly report for client
+write up last month
+client summary in html
+explain october to my customer in plain english
+something i can send the boss about results
+what happened, why, and whats next, in words
+nice writeup for Harbor Dental, call them leads
+end of month recap, prepared by Dana
+turn last week into a story for the owner
+i run ads for a plumber and he hates spreadsheets, give me sentences about how last month went
+need a standalone page to email Brightside Gyms that covers why cost per lead went up and next steps
+agency needs the lastmonth write-up judged on roas, with the campaigns that drove the change and whether its just luck
+monthly client report
+write up november results
+client-ready html summary
+plain english recap of last month for acme dental
+draft the agency's end of month write-up
+explain to the customer why cost per lead rose
+narrative report with next steps, prepared by dana
+printable page of last quarter's results for a client
+sum up last week in sentences, calling conversions trials
+i have a call with northwind on friday and need a readable account of what happened, why, and what's next
+generate an html document titled for bright smiles that explains last month's results and judges them by roas
+turn last month's figures into a few paragraphs my customer can read without knowing any ad jargon
+summary to email customer
+explain results in sentences
+i need something readable for the bakery owner
+no charts, just tell the story of march
+a page i can print for my client's meeting
+put my name and hers on a monthly write-up
+the dentist i run ads for hates numbers, so describe in ordinary words how september went and what comes next
+my client keeps asking why things got worse, write a polite document that explains it and suggests what's next
+every month i spend hours typing up what happened for the gym owner, can it be written for me
+monthly recap for client
+write the qbr narrative
+white-label results writeup html
+explain october to the client in plain english
+why did cpa move, wording for stakeholders
+eom writeup, call conversions leads, judge on cpa
+need a prepared-by agency doc for the plumbing account
+retainer call at 2pm, give me last month in sentences with drivers and next steps, not another table
+send-ready html for bright smile dental covering q3 versus q2, our agency name under the title
+client doesn't read dashboards, just say what went up, what went down, and whether it's noise
+write last month up for my client
+client report for Acme
+monthly report i can email to a customer
+turn november into a report for the client
+html report to print as pdf for a client
+explain in plain english what happened with the ads last month
+summary for the boss: what changed, why and what we do next
+write up the last 30 days with sales called leads
+report for Bluefin Dental, prepared by Priya
+quarterly write up from october 1 to december 31
+report on whether we hit a $25 cost per lead, for the client
+client report judged on roas, target 3
+why did results drop, written so a non marketer gets it
+last week's write up for an agency client
+one campaign's monthly report for its owner
+trial signups report to send the startup founder
+put the agency name on the monthly report
+plain sentences, not tables, about how the account did
+year in review for a client
+what do i tell the client about this month
+write a performance recap with next steps
+send ready recap of campaign 5 for last month
+client summary leaving out filtered clicks
+report of facebook results only, for the client meeting
+wording for the monthly update email
+save a client report as a web page
+end of month narrative with the campaigns that drove the change
+i have a client call at 3, prepare a readable account review
+
+[report crosstab]
+pivot table of profit
+compare countries across traffic sources
+two way split of one metric
+matrix of keywords by device
+Two-dimension breakdown (e.g. traffic source × country) for one metric
+report crosstab
+Pivots one metric across two dimensions by fanning out a breakdown per row.
+Each cell is that breakdown's figure for the column, as `report breakdown` shows it.
+the --limit-rows with the highest --metric over every row;
+true says more remain.
+report crosstab --rows ppc_account --cols country --metric profit --aff-campaign-id 90008
+country by device table
+campaign x browser matrix
+pivot profit two ways
+traffic sources down the side, countries across the top
+roi grid of keyword against device
+landing page by country, laid out as a grid
+leads per campaign on every platform side by side
+epc by ad account and region in one table
+pivot table: rows sources, columns os, cost
+i want one metric only, profit, with my accounts as rows and geos as columns for the last 30 days
+does the quiz page do better on phones and the long page on desktop? lay out conv rate both ways
+like an excel pivot, take top 20 keywords by clicks and spread them across browsers to spot weird combos
+country by device matrix
+source versus country pivot
+two-way profit table
+grid of roi with campaigns down and browsers across
+epc for each landing page in each country
+heatmap data, keyword rows against device columns
+pivot conversion rate by traffic source and region
+which offer and country pairings make the most profit
+matrix of cost, accounts by operating system, last week
+i want one figure, net profit, laid out with ad accounts as rows and countries as columns for campaign 12
+make a grid so the user can spot which landing page works on which device, with conversion rate inside
+cross two dimensions and fill the cells with leads, top 15 traffic sources down the side, countries along the top
+countries across, pages down
+table of two things
+phones versus countries grid
+one table, ad accounts against countries, showing profit
+which page works in which country
+do iphone people buy differently in each state
+grid with browsers on one side, products on other
+the red page does well in canada but badly in france i think, lay out every pairing for me
+like a spreadsheet with cities along the top, search words down the side and earnings in the boxes
+i just want one number, the profit, in every box where an ad account meets a kind of device
+source x device matrix
+pivot epc, lander/geo
+heatmap: keyword against country
+profit grid with campaigns down and browsers across
+two-way table of cr by lander and carrier
+which geo works on which source, one grid
+pivot leads, ppc account rows, region columns
+need a matrix of net by traffic source and os to see which combos deserve their own campaigns
+top 20 placements on the left, countries along the top, roi in each cell, last 30 days
+lander a might win on mobile and lose on desktop, lay epc out both ways for offer 31
+profit by traffic source and country in one grid
+clicks per device type for each campaign, as a table
+matrix of landing pages against countries, conversion rate in the cells
+which offer works in which country? show roi for every combination
+revenue by category across browsers
+cost of each traffic source account split across cities
+pivot leads by campaign and c1
+campaign vs keyword, epc in each cell
+how does each lander convert on mobile, desktop and tablet
+cross country with operating system and show me profit
+isp by landing page conversions
+text ads down the side, countries across the top, cpa inside
+average cpc for each ad network by region
+roi for each country on every kind of device
+publisher by campaign revenue
+publishers against countries, number of sales
+which carrier makes money with which offer
+browser by platform click counts
+regions vs campaigns, income only, last month
+clickthroughs from each landing page per traffic source
+sales by offer and utm_source
+utm_campaign across traffic accounts, spend in the cells
+does utm_medium change conversion rate for each landing page
+c3 values against each ad, profit
+two way table of traffic source and c4 with leads
+compare my text ads across placements in c2, cost per conversion
+ad accounts by utm_content, return on spend
+utm_term for each campaign with epc
+clicks by country and referring domain
+which referrer urls send buyers to which offer, pivoted
+rotator by country profit grid
+redirector rule against device type, how many conversions each
+offers by phone model, earnings per click
+landing page by city revenue for the last 90 days
+top 10 campaigns across every country, sorted by profit
+is Android or iOS better on each of my ad networks, by cpa
+spreadsheet of spend with networks as rows and countries as columns
+profit for campaign 14 only, sources down and countries across
+real clicks only, campaign by browser
+ip addresses against campaigns, clicks in each cell
+category by traffic network net profit this year
+where do my facebook accounts beat google accounts, country by country, on roi
+i need one number, cpa, for every source and country pair
+which publisher link brings sales on which landing page
+clicks by campaign and city
+campaign by city table
+conversions by category and isp
+category by isp table
+revenue by traffic source account and referring url
+traffic source account by referring url table
+profit by traffic source and sub id
+traffic source by sub id table
+cost by landing page and utm content
+landing page by utm content table
+roi by keyword and landing page
+keyword by landing page table
+epc by country and browser
+country by browser table
+cpa by city and text ad
+city by text ad table
+conversion rate by region and c1
+region by c1 table
+leads by browser and utm medium
+browser by utm medium table
+income by operating system and category
+operating system by category table
+roas by device and country
+device by country table
+sales by isp and device
+isp by device table
+clicks by carrier and referrer
+carrier by referrer table
+conversions by text ad and c3
+text ad by c3 table
+revenue by ip address and utm term
+ip address by utm term table
+profit by referrer and traffic source
+referrer by traffic source table
+cost by referring url and region
+referring url by region table
+roi by device type and carrier
+device type by carrier table
+epc by c1 and device type
+c1 by device type table
+cpa by c2 and utm source
+c2 by utm source table
+conversion rate by c3 and campaign
+c3 by campaign table
+leads by sub id and keyword
+sub id by keyword table
+income by utm source and operating system
+utm source by operating system table
+roas by utm medium and ip address
+utm medium by ip address table
+sales by utm campaign and c2
+utm campaign by c2 table
+clicks by utm term and utm campaign
+utm term by utm campaign table
+conversions by utm content and traffic source account
+utm content by traffic source account table
+
+[report crosstab | report groups]
+break yesterday's leads down by traffic source and by device at once
+
+[report daypart]
+dayparting
+time of day
+Overview Day Parting
+Get stats grouped by hour of day (0-23) to find best-performing hours
+report daypart
+best hours of day
+sales by hour
+when do people buy
+what time do leads usually come in
+are my night clicks worth anything
+morning vs evening performance since november
+which hours lose money on the solar campaign
+clicks and profit 0 to 23, this month
+is lunchtime any good for us
+thinking of turning ads off overnight, show me how each hour did across the whole last 90 days
+we only answer phones 9 to 5, want to see roi hour by hour on mobile only
+just total everything up by clock hour, dont care what weekday, i need to know when leads come in
+results by hour
+best time of day
+traffic around the clock
+when in the morning or evening do people buy
+is traffic after midnight worth anything
+conversion rate for each hour 0 to 23
+profit by hour for mobile visitors last month
+do mornings outperform evenings on campaign 8
+at what time does our cpc peak
+add up the last 30 days into 24 hourly rows so i can see when people actually buy
+user suspects lunchtime converts better than late night, so get leads and income around the clock to check
+i just need the raw numbers for each hour across all days combined, no bid advice, for traffic from brazil
+do evenings sell better?
+lunchtime or midnight?
+people seem to buy after dinner, is that true
+what o'clock do most orders come in
+are my early mornings a waste of money
+sales by the clock, any day of the week
+i sleep from eleven to seven and wonder whether the ads should be sleeping during those hours too
+if i could only run ads for five hours a day, which hours have been the good ones so far
+my coffee offer should do well at breakfast, let me see all twenty-four hours with the takings next to them
+best hours to run
+overnight traffic converting?
+epc by hour, last30
+what time of day do leads come in
+cpa at 3am vs 3pm for sweeps
+hourly roi curve across the month, android only
+do lunch hours beat evenings on push
+call center closes at 6, show me 0 to 23 performance so i can see how bad evening leads are
+thinking of pausing overnight on the dating offer, average the hours together over last 90 first
+buyers in the uk are asleep when i spend most, line up conversion rate against clock hour for that geo
+best hours of the day
+what time of day do I make the most profit
+conversion rate by hour
+clicks per hour of day for the last 30 days
+which hours lose money
+epc by hour for the keto campaign
+roi per hour of day, highest first
+what hour has the cheapest cost per acquisition
+cost by hour of the day last month
+do people buy more in the morning or the evening
+average cpc by hour on google
+revenue for each hour 0 to 23 since october
+does mobile traffic convert better at night
+sales by time of day for the UK only
+which hour gets the most leads
+worst hours to run ads
+dayparting report this year
+is it worth advertising between midnight and 6am
+click throughs from the landing page by hour of day
+hours ranked by income
+bot clicks by hour of the day
+late night performance for landing page 3
+when in the day do real visitors arrive
+hour of day stats for keywords with loans in them
+lowest converting hours, last 14 days
+9 to 5 versus evening profit across all campaigns
+lunchtime sales, are they any good
+hourly pattern of direct link traffic over all time
+
+[report fatigue]
+ad fatigue
+creative fatigue
+which ads are wearing out
+when to refresh an ad
+creative refresh dates
+is my ad worn out
+Analyze Ad Fatigue
+Which ads are wearing out and when to replace each one
+report fatigue
+Analyze › Ad Fatigue:
+Each ad gets a status (worn, also for a rate that stepped down to half or less and stayed there;
+past the target, not falling;
+wearing, holding, rising, thin:
+too little data, off:
+Today is left out while its sales come in;
+the window is the 30 days before today unless --period or --time-from says otherwise.
+--by ad (the default when the spend ledger has impressions and no filter is given) reads the spend ledger and takes no click filter.
+The target is what a sale brings in (the account's revenue per sale), or with no revenue recorded the average cost per sale plus 20%, unless --target says otherwise.
+Nothing is changed on any platform.
+With --by ad the report reads with what this account's own ledger taught it:
+the model replayed on up to 180 past days and graded by what happened next.
+The note under the table gives that track record;
+the server learns weekly, and --learn learns now (up to about 90 seconds on a large account).
+tired ads
+which creatives are dying
+ads need refresh
+people are sick of my ad, which one
+when should i swap out each creative
+ctr keeps sliding on some ads, find them
+is video ad 3 worn out or just unlucky
+new ads take 10 days, what gets replaced first
+any creative that used to work and doesnt anymore
+my facebook ads always die after a few weeks, tell me the date each one goes past our target cost
+we name ads in utm_content, check which ones are burning out versus holding steady vs still climbing
+designer has time for two new images this week so which old ones are closest to dying
+ads losing steam
+which creatives are stale
+our ads' click rate keeps dropping week after week
+when will the summer campaign need new banners
+which videos have people gotten tired of
+list worn out ads named in utm_content
+how many days before this ad's cost passes target
+is ad performance decay real or account-wide
+designer needs a week to make new creative, so tell me which ads need a replacement and by what date
+compare each ad's recent response rate with its launch and mark the ones that are wearing down versus holding
+facebook ads that did great in october are now weak, so check whether the audience has seen them too often
+people bored of ad
+ad stopped working lately
+time for new pictures?
+my best ad gets fewer clicks every week
+how long until this video stops pulling people in
+when should i have the next ad ready
+same picture since august, is it getting stale
+the ad with the dog was amazing at launch and now hardly anyone reacts, has everybody already seen it
+my designer needs a week to make something new, so tell me which ads will need replacing and by when
+is that ad dying or was it just a slow week, compare it with how it began
+creative burnout check
+which ads need replacing
+ctr decay per creative
+refresh date for ad 14b on meta
+is my hook dying or just a slow week
+creative team needs 10 days, when's the deadline
+which utm_content variants are past their peak
+cpm's flat but ctr halved since launch, tell me which creatives are cooked and which are still holding
+ugc video three carried the account for a month, how many days before its cpa blows through target
+building the q1 creative pipeline, i want each live ad's status and the day its replacement must be up
+is my creative getting tired
+ads that need replacing soon
+when should I have a new ad ready
+ad fatigue by utm_content
+creative burnout for the ads named in c1
+which text ads are losing steam
+people have seen this ad too many times, which one do I refresh
+ads whose click rate dropped since launch
+days left before each ad's cost per sale goes over $50
+it takes us ten days to make a new video, which ads do I replace first
+which creatives are still holding up
+any ads improving week over week
+ads already over target cost per sale and not falling, just expensive
+performance decay per creative, c3 holds the ad name
+worn out facebook ads, last 90 days
+our best ad stopped working, is it fatigue
+c2 creatives going stale on mobile
+relearn the ad wear settings from our spend history then show it
+creative refresh schedule
+ads with too little data to say if they are tired
+how fast is each ad's rate falling per week
+ad in c4 dying, replacement date please
+is the holiday video fatigued
+which ads on the taboola account have run their course
+declining creatives in the skincare campaign
+tell the designer which banner to redo first and by what date
+do any ads look worn if my target is 25 per sale and new ones take 3 days
+
+[report geo]
+location bid adjustments
+geo bid adjustments
+which countries to scale
+countries to exclude
+how sure is a country's cpa
+region bid adjustments
+city bid adjustments
+geo opportunities
+Analyze Geo Confidence
+How sure each location's results are, and its bid change
+report geo
+Judges each country, region or city with cost or a sale in the window against a target cost per sale (--metric cpa) or return on spend (--metric roas).
+estimate, with a 10th-90th percentile range, and chance_beats_target.
+Each gets a class:
+no estimate when no cost is recorded) or keep.
+Below 10 sales in the account every location is early, and the prior is worth at least 5 sales.
+A keep or early location carries a test budget:
+stop_at, the most it can spend with no further sale before it is pulled back, and call_at, about where its pace so far calls it (call_toward:
+scale or pull), each its total spend in the window.
+totals.move_to_scale prices the spend on pull and exclude locations at the winners' pace:
+likely_sales (likely_income under roas) with a 10th-90th percentile range.
+These count sales still to come, so read them beside sales plus sales_to_come (income plus income_to_come).
+A bid change is (performance - 1) / performance, where the next dollar there just earns the target:
+a location 50% ahead gets +35% (a third, rounded to 5 points), one at two thirds of the target -50%.
+Under roas a location with fewer than 10 sales is never scaled (its sale value rests on too few sales):
+it is judged at the higher of its own sale value and the account's, so a pull or exclude still holds.
+Its chance and range also carry the doubt in its sale value, a sale taken to stray as order values do.
+Locations are judged on the sales kept after refunds (kept_sales;
+sales_to_come is what that cost will still bring.
+The note under the table says when the cost is one set CPC rather than what was paid, when cost is recorded only on sales (most of it:
+not judged), when the GeoIP database is old and when a proxy nobody listed is placing visitors at its own address.
+break_even, account or set).
+Traffic GeoIP could not place is summed apart (unplaced) and judged nowhere.
+--compare previous adds each location's class in the window before (previous_class, judged against this window's target;
+null with no traffic then).
+--export prints the lists to paste:
+google-ads or microsoft-ads location bid adjustments, exclusions, or budget-moves for platforms without location bids (Meta, TikTok);
+Nothing is changed on any platform.
+bid down which states
+is texas really bad or just unlucky
+how sure are we germany is a winner
+which cities deserve a higher bid, target cpa 40
+paste-ready location bid list for google ads
+3 sales in ohio, enough to trust it?
+regions missing my 2x roas goal, with confidence
+i dont wanna cut florida on a bad week, whats the chance it actually misses the target cost per sale
+give me a percent up or down for every country, capped at 25, plus the ones to shut off completely
+compare where we stood last period by state and print the microsoft ads list so i can import it
+confidence per region
+which states should i bid up, how much
+are germany's results real or just lucky sales
+judge cities against a $45 cost per sale
+geo exclusions list to paste into google ads
+is there enough data to drop indonesia yet
+region bid changes capped at 30 percent, roas goal
+texas had three sales last week and looks amazing, so how likely is that to hold before i raise bids
+give me a paste-ready list for microsoft ads of locations to bid down or block based on cost per sale
+for each country say whether to scale it, pull back, exclude it, or wait because it's too early to tell
+drop texas or not
+spain, luck or real
+which states deserve more
+three sales in peru, should i get excited
+which places should i stop showing ads in
+enough visitors from ohio to judge it yet?
+towns where i should offer a bit more
+norway looks brilliant but it was only a handful of orders, how confident can i be before raising it
+a list of places to block that i can copy straight into google, only the clearly bad ones please
+i need each order to cost under 30 dollars, which countries are safely below that and which aren't
+geo bid modifiers, cpa
+which states to exclude
+location adjustments for bing
+is ohio really a winner or just lucky
+scale, hold or kill verdict per country
+roas by dma confident enough to bid up?
+google ads location bid paste sheet, target $40 cpa
+two sales from montana at 12 bucks each, that's noise, shrink the small ones and tell me what's real
+want exclusions only for cities at least 90 percent likely to miss target, then a list i can paste
+did any region flip from scale to pull since the prior window, cap increases at 30 percent
+which countries should I raise bids on
+bid adjustments by state for Google Ads
+location bid changes I can paste into Microsoft Ads
+which cities should I exclude
+is Ohio really a winner or did it just get lucky
+how confident are we that Italy beats my target cpa
+how sure are we about each region's results
+states to scale and states to pull back
+judge countries against a $25 cost per sale
+which locations beat a roas of 3
+how much more should I bid in Denver
+too early to call which countries?
+how much more can Portugal spend before I should give up on it
+move budget from bad countries to good ones on Meta, give me the list
+countries to stop advertising in
+location exclusions list for campaign 11
+did any states change from good to bad since the previous period
+city level bid changes, never more than 30% up
+geo targeting recommendations
+should I cut Quebec or give it more time
+what would I gain by moving spend from losing locations to winning ones
+chance each city beats break even
+print every location list, bids, exclusions and budget moves
+regions with enough data to act on, mobile only
+which locations are safe to scale over the last 90 days
+bid modifiers per country based on return on spend
+only four sales in Nevada, is that enough to trust it
+updating location bids today, which places are proven winners and how much do I raise them
+
+[report groups]
+nested report
+group by several dimensions
+Overview Group Overview
+Traffic grouped by up to four dimensions, nested, each group with its totals (Group Overview)
+report groups
+The Overview's Group Overview:
+traffic grouped by up to four dimensions, one inside the other, every group with its clicks, leads, income, cost, net and ratios.
+A group is the sum of its children:
+the clicks a level has no value for (no keyword, no landing page) are its `[no keyword]` row.
+Takes every report filter and period.
+--json answers the tree as the server serves it (each group's `children`);
+the table, CSV and --ndjson give one row per group, marked by level (› per level), then a Total row.
+nested traffic report
+source then campaign, indented
+drill down with subtotals
+campaign, then device, then country, all in one tree
+break it out four levels deep with totals
+keywords inside campaigns inside traffic sources, last7
+each ad account and under it each landing page
+hierarchical view of clicks, real ones only
+stack network then campaign then text ad with stats
+open up each ad account and see its campaigns and then the keywords below, each with cost and net
+one report where every source has a subtotal and its referers are listed underneath, sorted by clicks
+need the overview page thing where you pick several dimensions and they stack inside each other, as json
+source, campaign, keyword tree
+multi-level drilldown totals
+group by campaign, then country, then device with subtotals
+tree of ad network, offer and landing page numbers
+show keywords inside each campaign inside each source
+four-level rollup of last week's clicks and profit
+hierarchical breakdown as json with children
+subtotals per category and each campaign under it
+user wants to open each traffic source, see its campaigns, and under those the landing pages, all in one report
+break real clicks down by campaign and within each campaign by device, with a grand total row at the bottom
+export a csv where every campaign row is followed by its country rows and each of those by its browsers
+nested totals please
+folders inside folders view
+country, then device, page
+show each source, then its ads, then its words
+open up totals layer by layer
+products first, inside them phones and computers
+subtotals at every level like an outline
+start from the ad company, go down into each campaign, and then show the search words inside it
+like a family tree of my visitors, where every branch adds up to the number on the branch above it
+three layers deep would help me most, first country, then city, then which page they saw, each with a sum
+nest source, campaign, kw
+nested drilldown with subtotals
+rollup: network, offer, lander
+three levels deep: account, geo, device
+expandable tree of traffic, clicks and net per node
+i want c1 inside campaign inside source
+csv with subtotals under each category and offer
+show me each affiliate network, its offers under it, then landers under those, totals at every level
+drill last week by traffic source then campaign then keyword then os, sort by cost so the big spenders surface
+the flat report hides it, i need device under country under campaign with parent rows that add up
+drill down from traffic source to campaign to keyword
+campaign, then device type inside it, with totals at each level
+nested report by country, region and city
+clicks and profit by category, then campaign, then landing page
+for every traffic source show its campaigns and under those the text ads
+four level breakdown: network, campaign, landing page, keyword
+group overview for last month
+cost and income per publisher and each of their links underneath
+break each campaign down by browser and then operating system
+utm source, medium and campaign nested with subtotals
+which countries under each campaign lose the most, worst net first within each group
+c1 inside c2 inside campaign with revenue
+subid values c3 and c4 under each traffic source account, sorted by clicks
+rotators and their rules with clicks, leads and net under each
+under each referrer domain, the exact pages that sent us visitors and what they earned
+carrier inside country for mobile traffic only, best conversion rate first
+show me keywords under each landing page, most leads at the top
+tree of campaign > country > device sorted by ROI
+within every ad account list campaigns by cost per acquisition
+utm term under utm content under utm campaign, last 14 days
+ip addresses grouped under isp to spot repeat visitors
+only real clicks, grouped by source then campaign then region
+bot-filtered clicks nested by isp and browser
+direct link traffic only, campaign then keyword then device
+landing page traffic by page, then text ad, then keyword
+epc per country inside each category this year
+how much did each account spend, split into campaigns and then ads, yesterday
+average cpc for each keyword within each campaign inside each network
+converted clicks only, by campaign, city and browser
+device model under platform under country, sorted by total clicks
+multi level summary table with child rows adding up to parents
+one report with traffic source outside, landing page in the middle and utm content inside
+click throughs by landing page then campaign then country
+campaigns in alphabetical order with states underneath and landing pages under those, since november 1
+all time revenue tree by category and offer and publisher
+clicks with no traffic source, broken into referrer then landing page then country
+export a nested campaign, ad, keyword breakdown to csv
+who are the top publishers and what campaigns do they send to, plus devices under that
+net by rotator rule, then country, then device type
+break Black Friday week into source, campaign and creative with totals for each
+stack up to four breakdowns in the same report
+spend by ppc account, broken out further by region and city, highest cost first
+lowest converting browsers under each landing page under each campaign
+keywords containing insurance, under campaign, under traffic source
+
+[report groups | report crosstab]
+profit by offer and then by the traffic source feeding it, with subtotals
+
+[report hour-by-day]
+hour by day
+ad schedule
+bid adjustments by hour
+best hours to run ads
+hours to switch off
+dayparting schedule
+Analyze Hour by Day
+google ads ad schedule
+paste ad schedule
+microsoft ads ad schedule
+meta dayparting
+tiktok dayparting
+Bids and ad schedules for each hour of each weekday, judged against a target
+report hour-by-day
+Judges every hour of every weekday (7 x 24, in the account's timezone, a sale counted in the hour of its click) on this install's own conversions and revenue:
+an hour is switched off at 90% sure and twice as bad as the target;
+each day keeps at most six running blocks, the most Google Ads takes, and an hour takes its block's adjustment.
+Recent hours have sales still to come:
+Without --period or a window it reads the last 28 whole days.
+An hour with no exposure (no cost for cpa and roas, no click-throughs for conv_rate) is not judged:
+verdict no_traffic, or not_judged when it had clicks, no bid, and its sales count toward no other hour.
+it then shows their adjustment).
+not_scheduled_reason names the hours it missed, and --paste fails.
+A week of window reaches every hour, two weeks across a spring-forward change.
+--metric picks what is judged:
+cpa (cost per conversion;
+the default when there is cost), roas, conv_rate (conversions per click-through, in percent;
+the default without cost) or epc.
+The target is the account's average unless --target is given, in the metric's unit, so --target needs --metric.
+--same-every-day reads the hours across the week together, for a thin account.
+--wide or --fields lists the 168 hours with every figure.
+--paste prints the schedule to paste into Google Ads, Microsoft Advertising, or Meta and TikTok (the hours to run).
+Nothing is changed on any platform.
+ad schedule heatmap
+is tuesday 3pm good
+hour and weekday grid
+which hours on which days should i shut off
+build me a google ads schedule with bid adjustments
+is sunday night a loser or just thin data
+friday afternoons vs monday mornings, hit $50 cpa?
+percent to raise or lower for all 168 slots
+when in the week do we clear 3x roas
+weekends are weird for us, mornings good and nights awful, so work out when ads should run
+i need the dayparting blocks to paste, max six a day, with how sure you are each one loses
+every weekday and hour slot thats way above target cost should be switched off, raise winners by 30 max
+ad schedule bids
+168 hour bid grid
+paste-ready dayparting
+which weekday time slots should ads be switched off
+build a google ads schedule from our conversions
+are late saturday nights losing money, should ads stop
+bid adjustments per hour for each day, cpa goal
+turn ads off when tuesday 3am never converts
+meta ad timing by weekday, raises capped at 25%
+make me a weekday by hour table of bid changes and tell me how certain each losing hour really is
+the user wants ads running only at times that hit roas, monday through sunday, formatted for microsoft ads
+sunday evenings look great but wednesday mornings look awful, so propose when to run and what to pay then
+friday nights versus mondays
+google schedule to paste
+switch off which hours
+is sunday at 2am worth paying for
+timetable of the week, good and bad slots
+when during the week should my ads be off
+raise what i pay on tuesday evenings?
+i need a weekly timetable for microsoft saying when to pay more, when less and when to stop
+saturday afternoons feel dead and thursday nights feel great, but is that real or did i just imagine it
+my order cost has to stay below 25 dollars, so which slots on which weekdays should i turn off
+dayparting bid schedule
+168-hour bid grid
+ad schedule for google
+friday nights bleed, should i shut those hours
+which weekday-hour slots should get bid down
+tuesday 9am vs sunday 9am bid modifiers
+max 25% raises, build me the weekly schedule
+legal leads are junk saturday after midnight, tell me which slots to switch off against a $90 cpa
+google only allows six blocks a day, give me a schedule that fits that with percent adjustments
+don't cut quiet hours on two clicks of data, i want on/off per hour of the week with certainty
+ad schedule for google ads from my data
+which hours of which days should i switch off
+bid adjustments by hour and weekday
+dayparting schedule i can paste into microsoft ads
+when should my facebook ads run during the week
+hours to run on tiktok, monday to sunday
+should i turn ads off sunday nights
+raise bids friday evenings? how much
+heatmap of hours and weekdays by cost per sale
+168 hour grid of performance
+which weekday hours beat a $30 cpa
+hourly roas for every weekday against a 2.0 target
+conversion rate by hour for each day of the week
+epc per hour per weekday
+bid schedule but never raise more than 20 percent
+small account, use the same hours every day
+are 2am to 5am clicks worth paying for on weekdays
+time slots that lose money, with confidence
+best time slots in the week for campaign 44
+ad schedule for US mobile traffic
+make me a schedule based on the last 90 days
+what times on saturday work and what times don't
+i want bids lower when leads cost twice the average
+hour and day bid plan for bing
+is thursday lunch really our best slot or just luck
+build the google ad schedule using return on ad spend
+list every hour of the week with its verdict
+schedule for the account with bots filtered out
+
+[report late-sales]
+sales still to come
+late conversions
+conversion lag
+delayed sales
+expected final cpa
+true roi of recent days
+conversions that have not arrived yet
+time to convert
+Overview Late Sales
+Recent days' sales still to come, with cost per sale and ROI as expected
+report late-sales
+A click today may buy next week, so the last days' cost per sale reads too high and their ROI too low until their sales are in.
+Each traffic source's delay is measured from its own clicks and sales over the --history days before the horizon;
+a source with few sales leans on the account's delay, and the account's on --fallback-curve (each curve's basis says which).
+A source with no sale yet in the days is projected at its sales per click over the history.
+With no history and clicks too young to measure their own rate, the expected figures are empty (estimate_known false), never a 0 that reads as final.
+The days end now, so it takes the report filters but not --period.
+The table is one row per day then a Total;
+--by-source lists each traffic source with its delay.
+--json answers everything the server serves (days, sources each with its days, the curves).
+sales not in yet
+conversions still coming
+yesterday looks terrible, wait?
+how many more orders from this weeks clicks
+is my cpa high just because its early
+real roi for last 3 days once everything lands
+how long after clicking do people buy, per source
+expected final numbers for the past 10 days
+dont judge monday yet, whatll it end up at
+trials take two weeks to turn into money so recent days look awful, estimate where theyll finish
+i almost paused bing because of the last few days, is that just lag between the click and the purchase
+show recent days with sales so far, sales we should still get, and what each sale ends up costing
+conversions still coming in
+delayed conversion estimate
+conversion lag forecast
+is yesterday's roi low only because sales arrive later
+how many more orders will this week's clicks bring
+adjust recent cost per sale for slow buyers
+expected final sales for the last 10 days
+don't judge monday's cpa yet, show the projected one
+people take about two weeks to buy, so recent days look terrible and i need the numbers they'll settle at
+estimate final roi for each of the last seven days, including trials that have not turned into purchases yet
+one row per traffic source with its typical click to purchase delay and how many more orders should come
+sales haven't arrived yet?
+yesterday looks awful, normal?
+people buy days later
+should i panic about the last three days
+how many more orders will monday's visitors make
+customers think it over for a week before buying
+this week looks unprofitable, but maybe it's too soon
+folks click today and order next wednesday, so what will the last few days look like once they've all decided
+i nearly switched everything off because recent days lose money, are there orders still on the way for them
+how long do my google visitors usually wait before they buy compared with the ones from facebook
+conversion lag, recent days
+is yesterday's cpa final
+projected roi after lag
+trial offer converts day 5, adjust recent cpa
+how many more sales will monday's clicks bring
+click-to-sale delay for each traffic source
+last three days look ugly, just attribution lag?
+high ticket funnel closes over ten days, show this week's spend with the sales still expected to land
+about to kill a campaign on 48h numbers, sanity check me with what roi should be once stragglers arrive
+taboola buyers take a week, google's same day, i need the delay per source before comparing cpas
+how many sales are still coming from this week's clicks
+this week's roi looks low, is it just because sales haven't landed yet
+expected cost per sale for the last few days once delayed conversions arrive
+conversion lag per traffic source
+yesterday looks bad, will more sales come in
+adjust the last 14 days for delayed conversions
+how long do buyers from each source take to convert
+our trial takes two weeks to pay, what will recent days end up at
+projected final sales for clicks from the past 5 days
+long sales cycle, estimate roi for recent clicks assuming about four weeks to close
+give clicks 45 days to convert and tell me what the last month will finish at
+most of our customers buy the same day, how complete are today's numbers
+late conversions forecast for the facebook account
+measure the sales delay on half a year of clicks
+range of sales likely still due from the past week
+
+[report losers]
+what should i stop buying
+keywords wasting money
+spend with no sales
+which keywords to turn off
+bids above break even
+Rows to CUT: over-bid keywords/geos and zero-conversion spend; rows that start sales come back as TEST
+report losers
+Rows to CUT from the classic (last-click) report:
+zero conversions with spend, or CPC above break-even.
+Break-even is --max-cpc, or a payout × the row's own conversions per click:
+--payout (your revenue per conversion) or the payout of --aff-campaign-id (a payout that cannot be read fails the command).
+Without one, only zero-conversion spend is CUT:
+a row that sells at a loss is WATCH and isn't listed.
+--payout doesn't filter the report, so the attribution check below still runs, and it values every sale the command reports at that payout:
+payout_net, and the first-touch ROI below.
+Each CUT row is then checked against the attribution report for the same dimension and range.
+A row that starts sales comes back as TEST, with its first-touch ROI and assists:
+it pays for itself as a first click (first-touch ROI 0% or better), or it had a click in at least --min-assists sales (default 1) that another row closed.
+Cutting it on last-click numbers would likely lose those sales, so test a cut on part of its traffic first.
+The check runs for campaign, ppc_account (traffic source), landing_page, keyword and country.
+ROI comes from the first active First touch model (or --first-touch-model);
+without one, rows are checked on assists only.
+It needs an attribution:read key;
+when it can't run, the command still lists the classic losers and says why on stderr.
+A filter other than the breakdown itself (an entity id, --keyword, --show, --ip, ...) turns the check off:
+the attribution report is account-wide.
+On a server that can't page the attribution report, rows past the first page are marked attribution_checked:
+--no-attribution-check turns it off.
+total_clicks, total_leads, total_cost, total_net and avg_cpc are the breakdown's, as `report breakdown` shows them;
+payout_net (sales × payout − total_cost, with --payout) is the command's own.
+Each row also says how sure the waste model is that it loses money (sure_over_target, a whole percent to 99, and in its reason):
+A row with a few clicks starts out as the breakdown's typical row and its own traffic moves it, so it is not called a loser on noise.
+Rows under --min-sure (default 90) aren't listed;
+a stderr note counts them.
+--min-sure is applied to each row on its own:
+the largest set, surest first, expected to hold at most one in ten within the target, which admits some rows under 90% that this list leaves out.
+On a server without the waste report, or a key whose role may not read it, the rows are listed without odds.
+It reads up to the 5000 rows with the most clicks;
+true says there were more.
+keywords to cut
+what should i kill
+spend with zero sales
+which placements ate money and gave nothing
+drop countries where my cpc is above breakeven
+trim the fat on campaign 31 please
+payout 25, which keywords are overbid
+list the duds by landing page this month
+what do i turn off first
+before i pause stuff, which rows look bad on last click but are actually starting the sales somewhere else
+got a hundred keywords and most never converted, which ones do i drop based on last30 and an $18 payout
+bleeding on this solar offer, show the geos that cost money with no conversions so i can cut them today
+spend without conversions
+zero-sale placements
+what should i pause because it never converts
+countries where cpc is above breakeven
+kill list for campaign 17, at least 100 clicks
+keywords costing money that may start sales elsewhere
+rows losing money at a $60 payout
+which landing pages do we drop, 90% sure
+make a list of keywords to stop buying, but warn me about any that open the journey for later sales
+i'm trimming campaign 9 today, so show everything with cost and no leads after at least 50 clicks
+find the countries where we pay more per click than they earn back at $25 per conversion, last 30 days
+what should i stop
+money spent, nothing sold
+turn off which words
+search words that never sold a thing
+i pay 90 cents, it earns 40, name them
+countries that took my money and gave nothing
+trim my list, which ones go first
+i have two hundred search words, give me the ones to switch off today because they never sell
+each sale gives me 35 dollars, so point at every place where i'm paying more per visitor than that allows
+don't let me kill something that quietly starts people off, but otherwise name everything that deserves to be cut
+keywords to kill
+geos bleeding, zero leads
+cut list by placement
+pause candidates on campaign 22, last 14
+spend with no conversions, which landers
+overbid terms at a $18 payout
+what do i blacklist on zeropark today
+weekly cull: anything over breakeven cpc or spending with nothing back, minus the ones that open the path
+trim the fat on the keto campaign, but don't cut kws that introduce buyers who convert on brand later
+c3 is site id, tell me which ones burned money at 60 dollars a sale so i can drop them
+which keywords should I cut
+landing pages I should kill
+turn off list of placements in c1 with no conversions
+ads to pause because they lose money
+which traffic sources are losing at a $45 payout
+cut list of keywords with cpc above what a sale is worth
+campaigns I should stop, but warn me if they start sales that close elsewhere
+cities to exclude, zero leads and at least 100 clicks
+browsers we pay for that bring nothing
+worst publishers to drop this month
+bad utm_content creatives to shut down, last 14 days
+over-bid regions if my break-even cpc is 0.80
+isps or carriers to block because they only cost money
+which device types should I exclude on campaign 7
+operating systems to cut since they never pay back
+which rotator rules are bleeding money
+text ads to switch off, only ones you're 95% sure about
+list of losing keywords no matter how sure, show every one
+kill list for my Taboola account by site id in c2
+what can I safely cut without killing sales it assisted
+utm campaigns to drop given average order value of 120 dollars
+utm source rows that cost more than they make at break-even, to cut
+I need to trim 20% of spend, which geos go first
+bleeding cities on mobile only
+cut the dead weight from this year's landing pages
+which offers in the nutra category need to be paused for losing money
+which affiliate networks should we stop running
+skip the assisted sale check and just give me last click losers
+pages with traffic from facebook that never made a sale and should go
+keywords to test cutting because they only show up as the first touch
+IP addresses that cost us clicks and never buy, to cut
+publisher links with spend and no leads
+referring urls to blacklist, no conversions yesterday to today
+phone models to exclude, they get clicks but never convert
+utm_medium values that should be cut at a 30 dollar payout
+utm_term losers for lastmonth, only human clicks
+c3 values wasting money, need at least 3 assisted sales before you spare one
+c4 subids to drop, looking only at direct link clicks
+worst performing campaigns this month
+which campaigns perform worst
+campaigns losing money
+sources losing money this month
+keywords that are losing money
+ads that lose money
+offers that are losing money
+
+[report losers | report breakeven]
+where am I overbidding by country
+bids too high for the payout, which keywords
+
+[report losers | report waste]
+keywords that spent money and never converted
+countries burning budget with zero sales last 30 days
+referrers eating spend with no return
+money losers among keywords with 50 clicks or more
+unprofitable search terms worth turning off since october 15
+
+[report pacing]
+spend pacing
+budget pacing
+monthly budget
+month end spend
+spend forecast
+on track for budget
+over budget
+underspend
+daily budget to set
+target cost per sale
+Overview Pacing
+Month-end spend at today's pace, and the daily budget that meets a monthly budget or target cost per sale
+report pacing
+Sales still to come on recent clicks count in the conversions and the cost per sale, and days the spend data has not finished importing are forecast rather than read.
+With --budget it gives the chance the month passes it, and the average daily budget for the days left (today included) that lands on it;
+with --target-cpa as well, the daily spend that keeps the month at that cost per sale, which sets the daily budget where it binds first.
+Nothing is read from an ad platform.
+The month is the current one, so it takes the report filters but no window.
+The table gives the figures;
+--schedule lists the spend to expect each day left at the daily budget.
+--json answers everything the server serves.
+gonna blow the budget
+projected december ad bill
+monthly budget on track
+how much per day to finish at 38k
+will we overspend before the 31st
+$8000 cap for december, are we under or over
+daily amount that keeps december at $30 per sale
+where will total ad cost land by months end
+what daily budget for the rest of the month
+client gave me 12 grand this month and weve been heavy, whats the chance we go past it
+google can run over on any one day, so with 300 set where do we land on the 31st
+its the 15th and ive only used a third, how much per day to use it all up
+month-end spend projection
+are we overspending
+daily budget for remainder
+will we go past $45,000 by the 31st
+how much can we burn each day until january
+on track to use up december's money?
+projected cost per sale when the month closes
+daily limit that lands on 20k at $35 cpa
+probability of blowing the monthly google ads budget
+client approved 12000 dollars through the 31st and it's the 18th, so how much should go out each day
+at the current rate where does this month's spend end up, and what range should i tell the finance team
+we're underspending on meta, so work out the daily amount that still uses the full allowance under meta's rules
+broke before the 31st?
+spending too fast
+will i pass 2000
+it's the 12th and half my money is gone
+how much per day for the rest of december
+am i going to have leftover budget this month
+dad gave me 1500 for the month, on track?
+we promised the owner no more than 4500 this month and i'm scared we'll blow past it by the 25th
+what will the bill be on the last day at this speed, and what daily amount lands it right
+google sometimes spends more than i told it to on a day, so how bad could this month get
+overspending this month?
+eom spend projection
+daily to hit 45k
+will we underspend the client's io
+daily budget that lands $30k by the 31st
+month's cpa at current run rate, sales included
+odds we blow through the monthly cap
+client signed for 60k in november and we're at 21 on the 14th, what do i set the daily at
+need to finish the month at a 35 dollar cpa, how much a day can i spend from here
+google can go double on a day, so project month-end with its overdelivery rule and our 1500 daily
+will we go over budget this month
+how much will i have spent by month end
+am i on track for the $45,000 monthly budget
+what daily budget lands us on 8k for the month
+we're underspending, how much a day should we spend from here
+projected month end cost per sale
+daily spend that keeps the month at a $30 cpa
+odds of blowing past the monthly budget
+google can overspend a day, what does that do to our monthly total at 1500 a day
+meta budget pacing for december
+microsoft ads budget, where will it end up this month
+spend i should expect each day left this month
+budget pacing for traffic source 3
+is campaign 21 burning through its monthly money too fast
+how many sales will this month finish with at the current pace
+run rate for ad spend
+
+[report summary]
+compare with the previous period
+period over period
+versus last week
+against yesterday
+change from last month
+up or down from before
+combined total
+several campaigns together
+total for a set of campaigns
+unique visitors
+how many people
+different people who clicked
+distinct visitors
+refunds and chargebacks
+refund rate
+conversions that matched no click
+totals for a period
+Get aggregate totals — clicks, conversions, revenue, cost, profit, ROI for a period
+report summary
+total cost and leads for campaign 9 only
+today vs yesterday so far, totals only
+all my installs at once, clicks and revenue
+bottom line for traffic from germany, last30
+quick one, did we do better or worse than the previous 7 days overall? clicks leads and profit
+dont need it broken out by anything, just one line of spend, income and roi for mobile clicks in november
+last week's totals versus the week before
+grand total of leads and cost for campaign 5
+combined numbers across all our installs this year
+total income from mobile clicks, last 14 days
+user asked how we're doing this month compared with the previous period, so fetch the overall totals for both
+get single total figures for real clicks only on landing page 11 from december 1 to december 15
+was today better than yesterday so far
+no lists or tables, only whether last month was good or bad overall compared with the one before
+i look after several installations and want this week's grand totals for every one of them in one go
+blended roas, last week
+total p&l yesterday
+overall epc this month
+just the topline: spend, rev, net
+account-wide roi for q2 versus the prior window
+total leads across every client install today
+how'd we do today against yesterday same time
+no splits, no charts, one line of clicks, conversions, cost and profit for the finance guy
+quick gut check before standup, are we up or down in total since monday versus the week before
+sum everything on offer 12 for the last 90 days, i only care about the net number
+this week's totals compared with the week before
+are we up or down versus last month
+report totals for all my installs together
+combined numbers for the us and eu profiles
+how many conversions did campaign 12 get in total last week
+total cost of traffic source 3 in november
+one line of totals for the last 90 days
+sum of clicks and leads this month
+total sales from phones last month
+account wide conversion rate last year
+total clicks without any traffic source this month
+totals for landing page traffic only, not direct links
+how many real clicks did we get in total last month
+how many clicks were filtered out in total this week
+bot clicks total for the last 7 days
+grand total spend for keywords containing "insurance"
+overall epc and average cpc last quarter
+profit so far this month against the same stretch before
+how did canada do in total last month
+total income from chrome users this year
+what did publisher 6 bring in altogether last month
+
+[report summary | dashboard]
+total profit today
+how am i doing
+overall roi last month
+just the grand totals for this week
+did i make money yesterday
+my accountant wants one number each for ad cost and income for last year, no breakdown needed
+overall totals today
+last month's profit
+clicks and spend yesterday
+how much money did we make yesterday
+what's our roi so far this month
+i just need the headline figures for the period, clicks, conversions, revenue, cost and profit, not split by anything
+did i make money
+am i losing money
+just the totals
+how much did i spend this week altogether
+one line, what came in and what went out
+total earned minus total spent since january
+my wife asked if this ad thing is paying off, give me overall figures for the last ninety days
+total profit last month
+how much did we spend and earn this year
+overall roi last 30 days
+all time revenue
+overall numbers between november 24 and december 1
+net profit for the last 14 days
+just the bottom line for yesterday please, one row
+
+[report test-plan]
+sample size calculator
+how many visitors do i need for a split test
+how long should a split test run
+test duration calculator
+plan a split test
+statistical power
+minimum detectable effect
+Analyze Test Planner
+Size a split test
+report test-plan
+Sizes a test that does not exist yet from the figures given, from GET /reports/test-plan.
+A test plan says how big a split test has to be before it starts:
+With --end it checks the power at that day (power_check);
+with clicks already in, how far along it is (progress, by the version furthest behind).
+The visitors are what the split test results need to call the lift at --confidence (default 95) with --power (default 80):
+their sequential test, read as often as you like, two-sided, challengers sharing the confidence (Bonferroni), no call before a week and 30 conversions a version (settings.rule).
+Over 4 weeks is status warn, over 8 bad:
+long tests drift with seasons and cookie loss.
+--variants counts the control (default 2);
+--weights gives each version's share, control first (70,30):
+the smallest share sets the pace.
+--per-variant reads --visitors-per-day as one version's.
+Needs a key with read scope on reports.
+ab test sample size
+how long to test
+visitors needed for test
+3.2% converts now, catch 15% lift, how many people
+is 400 visits a day enough for three versions
+must end by jan 15, will that be enough
+what would the experiment cost at 80 cents each
+before launching a split test, how big is enough
+2% baseline, 90% confidence, days to run?
+havent built the pages yet but want to know how much traffic id need to prove a 10 percent bump
+getting about 1500 people a day and converting at 4, can i test five headlines before the holidays end
+i always stop tests too early so tell me the date i can call it, starting monday with 2 versions
+ab test duration
+visitors needed per variant
+how long to detect a 15% lift from 3.2%
+how much traffic does a three-way test need
+is 400 visitors a day enough for testing
+power check for a test ending january 31
+price of running an experiment at $0.80 a visitor
+smallest improvement i could detect in two weeks
+nothing is running yet, so how many people does each version need if we convert at 2 percent
+plan a 70/30 split starting monday with 1200 visitors daily and tell me what day it can be stopped
+before we build the new checkout, check whether a five percent lift is detectable with our traffic at 90% power
+how many visitors enough?
+length of an experiment
+is 200 people enough?
+want to compare two headlines, how long for
+three in a hundred buy, visitors needed to compare
+could i finish a comparison before christmas
+what will trying two versions cost me
+i haven't started yet, but trying a green button against a red one, when could i trust the answer
+only about 80 people visit each day, is it even worth trying two versions against each other or hopeless
+i'd be happy to spot a one-fifth improvement, how many people must see each version to be sure
+visitors for 15% lift
+ab test duration estimate
+2.1% baseline, how long to detect ten percent
+is two weeks enough power at 800 visits daily
+cost of a three-variant test at $0.60 clicks
+mde if i must stop by the 20th
+no test live yet, base cr is 4 percent, how many clicks per arm before i can trust a winner
+client wants four headlines tested on 300 visitors a day, prove to them that takes all winter
+95 confidence, 80 power, lander converts at 6.5, what's the smallest bump worth chasing with 20k visits
+
+[report timeseries]
+performance over time
+daily stats
+trend
+Overview Breakdown Analysis
+trend per campaign
+daily stats by campaign
+a series per traffic source
+over time by campaign
+each campaign over time
+Get stats over time — daily/hourly buckets of clicks, conversions, revenue, etc.
+report timeseries
+profit per day
+clicks over time
+monthly revenue trend
+show me each day of the last two weeks
+when did conversions start falling off
+clicks in each hour of today so far
+week by week spend this year
+daily leads, one line per campaign
+is revenue going up or down since october
+something broke around the 12th, give me day by day clicks and conversions so i can see the drop
+want to make a chart of cost and income by week for last90, split out by traffic source
+every month of this year with its clicks, sales and roi in order so i can compare them
+daily revenue trend
+clicks per day
+weekly profit chart data
+plot conversions day by day for last 90 days
+when did our click volume start falling
+month by month cost and income this year
+hourly clicks for today in order
+how has epc moved over the past few weeks
+spend per day with one line for each campaign
+i need data points for a line graph of leads and cost for every day in november
+something dropped around the 9th, so pull the daily numbers either side of it to see exactly when it happened
+give me a weekly series for the whole year with a separate series per country so i can chart growth
+day by day numbers
+is it going up?
+when did sales drop
+something broke last thursday, show each day around it
+month by month since january
+has business grown week over week this summer
+hour by hour for today, orders and spending
+there was a really good spell in spring, show me every week so i can find when it was
+my cousin changed the website on the 9th, let me see the daily orders before and after that date
+how much came in each day this month, so i can draw a line of the ups and downs
+daily spend trend
+leads by day, 30d
+chart epc over time
+when did cr tank on offer 9
+hour by hour revenue for black friday
+week over week cost curve on push traffic
+date rows with clicks, conv, net for excel
+network says tracking broke around the 11th, line up conversions per day so i can spot the hole
+we swapped landers on tuesday, give me day-level conversion rate either side of it for the uk
+plot monthly profit since january, i want to see if the account's growing or i'm just busier
+clicks per day this month
+daily revenue for the last 30 days
+hourly clicks today
+sales by week this year
+monthly profit since January
+show me the trend in conversion rate day by day
+how has spend moved over the last 90 days
+chart income by day, one line per campaign
+daily clicks for each traffic source, last 14 days
+month by month cost last year
+when did my traffic drop off
+what day did sales spike this month
+is revenue going up or down lately
+day by day numbers for offer 9
+weekly leads by country
+daily conversions per ad account since the first
+profit over time per landing page
+clicks hour by hour yesterday
+mobile clicks per day last week
+filtered bot clicks per day over the past month
+stats for every day between 5 and 20 November
+daily figures by campaign category
+how did epc change week to week this quarter
+revenue history all time, by month
+did anything come in between midnight and 6am today, hour by hour
+trend line of cpa for the last two weeks
+daily totals for Canadian visitors only
+plot clicks and sales for each day of last month to see when things went wrong
+clicks by hour
+clicks by week
+clicks per month
+daily clicks
+conversions by day
+conversions per hour
+conversions per week
+conversions by month
+daily conversions
+conversions over time
+revenue per day
+revenue by hour
+revenue by week
+revenue per month
+daily revenue
+revenue over time
+profit by day
+profit per hour
+profit per week
+profit by month
+daily profit
+profit over time
+cost per day
+cost by hour
+cost by week
+cost per month
+daily cost
+cost over time
+roi by day
+roi per hour
+roi per week
+roi by month
+daily roi
+roi over time
+epc per day
+epc by hour
+epc by week
+epc per month
+daily epc
+epc over time
+cpa by day
+cpa per hour
+cpa per week
+cpa by month
+daily cpa
+cpa over time
+conversion rate per day
+conversion rate by hour
+conversion rate by week
+conversion rate per month
+daily conversion rate
+conversion rate over time
+leads by day
+leads per hour
+leads per week
+leads by month
+daily leads
+leads over time
+income per day
+income by hour
+income by week
+income per month
+daily income
+income over time
+roas by day
+roas per hour
+roas per week
+roas by month
+daily roas
+roas over time
+sales per day
+sales by hour
+sales by week
+sales per month
+daily sales
+sales over time
+clicks dropped off last week, show me the days
+revenue drop day by day
+did conversions stop on monday
+
+[report waste]
+wasted spend
+wasted ad spend
+placement exclusions
+exclusion list
+how sure is it wasting money
+Analyze Wasted Spend
+google ads negatives
+paste negatives into google ads
+meta exclusions
+tiktok exclusions
+microsoft ads negatives
+Wasted ad spend: how sure each row is over its target, and fix lists to paste
+report waste
+Judges each row of a breakdown on this install's own conversions and revenue, late sales too:
+waste, watch (70% sure or more and not called waste), winner, or ok.
+A row with little spend starts out as the breakdown's typical row and its own traffic moves it, so a small row is not called a loser on noise.
+Rows are called waste together:
+the largest set, surest first, expected to hold at most one row in ten within its target (totals.false_share), each with matured spend (matured_cost:
+clicks whose sales are in, by the account's click-to-sale delay) of at least its target cost per conversion.
+A row that made a sale is bid down, never cut, so it is on no list that stops its traffic.
+Only real clicks are judged unless --show says otherwise:
+the owner's own clicks, filtered addresses, crawlers and repeat visits carry cost but are left out, and a row whose left-out clicks converted is not cut.
+The target is break-even on recorded revenue by default;
+--target-roas, --payout (a fixed value per conversion) or --target-cpa change it.
+overspend is what a row is expected to waste, not its spend beyond its sales, and totals.wasted adds it for the waste rows only.
+--fixes prints the lists to paste into Google Ads, Meta, TikTok and Microsoft Advertising (exclusions, negative keywords, pauses and bid changes), one platform per --platform.
+Nothing is changed on any platform.
+It judges the 5000 costliest rows;
+true says there were more.
+The totals and lists cover every row judged, whatever --limit, --offset and --verdict list.
+Advance offset by listed until offset + listed reaches matching or listed is zero.
+No negative keyword is offered that would also block a row past that cut, and past 100000 rows no exact negatives are.
+search terms to negative
+money down the drain
+which keywords are surely over my $40 target
+how much am i throwing away each month
+give me the negative list to paste into google
+bid down or drop each keyword, how much
+placements that probably wont ever hit target cpa
+only definite money pits, skip tiny data
+i suspect a third of the budget does nothing, find it and say how confident you are for each row
+need copy paste block lists for each ad platform of the placements over target cost, using c2 as the placement
+which search terms cost more per sale than 55 bucks even after late orders come in, and total burned
+negative keyword candidates
+wasted spend fix lists
+which search terms are almost certainly over target cost
+placements to block in tiktok, ready to paste
+how much did we burn on bad clicks lately
+how sure are we that this keyword loses money
+bid down or cut, by percentage, per search term
+overspending ad accounts when a sale is worth $160
+total up spend that is very likely unprofitable and give me lists i can paste into google and meta
+small rows shouldn't be blamed on noise, so only flag placements we can confidently say cost too much per conversion
+clean up the search campaign by listing the terms to add as negatives and those that only need lower bids
+plug the leaks
+surely useless search words
+which searches should i block, with a paste list
+i'm burning cash somewhere, how certain can we be
+lower which offers and by how much
+don't blame a word that's had bad luck
+i need a blocklist i can drop into google and facebook of everything we're nearly certain is not paying off
+about a third of my spending seems pointless, how much exactly, and give me text to copy into tiktok
+a sale is worth 160 to me, so which searches almost definitely cost more, and how sure are you
+negative keyword paste list
+wasted spend by placement
+search terms burning cash
+how much money's down the drain at $50 cpa
+bid-down percentages for terms over target
+placement exclusions that are statistically safe to make
+which kws are over tcpa and how sure
+i don't want to negate on noise, only show terms almost certainly above target once late sales are counted
+total up what we lost to off-target queries last quarter and hand me the negatives formatted for google
+taking over a sloppy account, need dollars recoverable by site id plus the exclude list for microsoft
+how much of my ad budget is being wasted
+which keywords am I throwing money away on, and how sure are you
+give me negative keywords to paste into Google Ads
+placement exclusions for meta, ready to paste
+list of tiktok ads to pause because they lose money
+microsoft advertising exclusions from my own data
+search terms that are almost certainly over my $25 cost per sale
+what's not hitting a 1.5 roas, statistically
+total dollars burned last month on stuff that doesn't pay
+wasted spend by city
+wasted spend by landing page
+any campaigns that are clearly unprofitable rather than just unlucky
+is this keyword bad or did it just not get enough clicks yet
+show only the rows worth watching, not the certain losers
+traffic sources wasting money over the last 30 days
+ads that eat budget and never make it back, with confidence
+wasted money per device type
+do tablets waste my spend
+browsers where i'm overpaying for conversions
+operating systems with cost per lead above target
+carriers losing money on my pin submit offer
+c1 placements to block
+placements from referer data i should exclude in google display
+spend with no return by c3
+which utm_content is a money pit
+utm_term values costing more than a sale is worth at $160 a conversion
+utm_campaign waste check for this quarter
+where is utm_source spend leaking
+publishers costing more than they bring, sure enough to act on
+regions overspending against break-even
+offer categories dragging down the account, how much did each waste
+rotator rules bleeding money
+wasted ad spend from particular ip addresses
+phones and models that never pay back
+fix list for google and microsoft together, please
+bid down percentages for keywords over a $40 CPA target
+count filtered clicks too when working out wasted spend
+wasted spend on direct link campaigns only
+i want cuts that hold up statistically, not a hunch from two bad days
+which referring urls waste spend
+
+[report waste | report geo]
+which countries should get lower bids and by how many percent
+judge each country against a 2x return target and tell me what to cut
+
+[report waste | report losers]
+which ad accounts burn the most cash with nothing to show
+c4 zones to blacklist
+publisher links to cut
+
+[report weekpart]
+weekparting
+weekday performance
+Overview Week Parting
+Get stats grouped by day of week (Mon-Sun) to find best-performing days
+report weekpart
+best day of week
+weekends vs weekdays
+is saturday worth it
+which days make the most profit
+do mondays suck for everyone or just me
+total up sales by weekday for last90
+should i pause ads on sundays
+tuesday vs thursday conversion rate on mobile
+mon to sun breakdown for the roofing campaign
+im closed on weekends and wonder if those clicks turn into anything, group results by the day name
+lately fridays feel slow, add up all the mondays, all the tuesdays and so on for this year
+want to see roi for each day of the week, not each date, so i know when to push harder
+performance by weekday
+weekends versus weekdays
+best day to advertise
+which day of the week sells most
+is sunday traffic any good
+leads and cost for monday through sunday
+do fridays convert worse than tuesdays for campaign 6
+seven rows, one per weekday, last 90 days
+profit by weekday for visitors from france
+add together all the mondays, all the tuesdays and so on so i can see which ones earn the most
+the user thinks saturdays lose money, so check total net by day of week over the last three months
+i want to know if business buyers only show up midweek, using conversion rate grouped by the day they clicked
+weekends worth it?
+best day for orders
+are mondays always bad
+tuesday against saturday, who wins
+do people shop more on payday fridays
+sales added up per weekday, monday to sunday
+is there a day i should skip
+our restaurant is closed sundays and mondays and i wonder if ads on those two days ever brought anyone
+which day of the week has done best for the running shoes over the last three months, ignoring the hour
+i only want ads four days a week, help me choose by showing how each weekday usually does
+cr by weekday, last90
+does b2b traffic die on saturday
+which days have the best roas on push
+monday to sunday split for the insurance offer
+sundays feel weak, show cost and leads per weekday
+planning email drops, which weekday has the top epc over the last three months across all sources
+payday effect on friday for the loan offer? average each weekday so i can see it
+buyer takes weekends off and nobody optimizes, does profit actually dip on those two days
+best day of the week
+which weekday makes the most money
+are weekends worth running
+profit by weekday
+monday vs friday sales
+which day has the lowest cost per conversion
+roi by day of week, last 90 days
+do people buy more on sundays
+conversion rate for each weekday
+clicks by day of week
+spend per weekday this month
+worst day of the week for revenue
+earnings per click by weekday
+average cpc, monday through sunday
+is tuesday always bad or does it just feel that way
+saturday and sunday performance for campaign 17
+day of week stats for mobile only
+which days get the most leads in Canada
+weekday pattern for google traffic
+does this landing page do better midweek
+click throughs to the offer by weekday
+sort weekdays by profit, best first
+rank days of the week from cheapest to most expensive clicks
+weekday performance for the whole of last year
+weekday numbers with bots left out
+days of the week where i should trim budget
+tablet traffic by weekday since october
+what weekday do my iphone visitors buy on most
+
+[report winners]
+what should i scale
+best keywords to spend more on
+profitable traffic worth more budget
+which geos make money
+Rows to SCALE: profitable, converting keywords/geos; closers come back as CLOSER
+report winners
+Rows to SCALE from the classic (last-click) report:
+total_clicks, total_leads, total_cost, total_net and avg_cpc are the breakdown's, as `report breakdown` shows them.
+Each SCALE row is then checked against the attribution report under a first-touch model, for the same dimension and range.
+A row that loses money under first touch comes back as CLOSER, with its first-touch ROI and assists:
+last-click credits it with sales other rows started (retargeting, brand search and email often look like this), so more budget won't bring more new buyers.
+Check what feeds it before scaling.
+The check runs for campaign, ppc_account (traffic source), landing_page, keyword and country, and needs a First touch model (the first active one, or --first-touch-model) and an attribution:read key.
+When it can't run, the classic winners are still listed with the reason on stderr.
+A filter other than the breakdown itself (an entity id, --keyword, --show, ...) turns it off;
+It reads up to the 5000 rows with the most clicks;
+true says there were more.
+keywords making money
+best geos to push
+which placements are profitable enough to pour more into
+show me the good stuff in campaign 5
+top converting countries that earn more than they cost
+devices worth raising bids on this month
+im ready to spend more, on which keywords
+$30 payout, what sources come out ahead
+im looking for the few things carrying the account so i can put more behind them, by landing page
+some of these look great but i bet its just brand search closing, separate real money makers from closers
+last month was good and i wanna double down, list only the rows that are both converting and in profit
+keywords worth scaling
+best performers to push
+profitable countries list
+what's making money that i should put more behind
+top converting placements to raise bids on
+winning landing pages with 200+ clicks
+which profitable keywords only close sales others started
+best ad accounts to expand at $80 per sale
+rows clearly in profit on campaign 19
+user wants to grow the skincare offer, so list the keywords that convert at a profit and deserve more budget
+show me the good performers to push harder, and separate retargeting that just collects the final click
+which regions earned more than they cost last month with enough clicks that i can safely scale them up
+what's working, do more
+which deserve more money
+best search words, proven
+i want to grow, what gets more money
+countries making a profit that i should expand
+name the few things that really earn
+where am i already ahead and could go bigger
+i finally have some savings to grow this with, so list the words that already bring buyers at a profit
+every order is worth 48 to me, which places are clearly in the plus and could handle more spending
+some things look great only because they get the last click, show me the good ones and flag those
+what do i scale
+keywords to push budget
+top converting geos, profitable
+scale candidates on campaign 40 by placement
+which subs are in profit and really converting
+winning creatives at $22 payout this month
+are my best performers really just closing others' sales
+making a whitelist campaign, give me every site id that's green and converting over last 30
+have 5k extra to deploy, which traffic source accounts earned it, excluding ones that only pick up retargeting sales
+kws that print money on last click, but tell me which ones first touch says are freeloading
+which keywords deserve more budget
+countries making money that I should push harder
+top campaigns to put more spend behind
+best performing ads worth scaling this month
+which landing page should get more traffic
+profitable traffic sources to grow
+ad networks that are ready for a bigger budget
+offer categories to double down on
+cities that make a profit and convert
+winning regions in the last 90 days
+which browser is a winner for us
+is iOS worth scaling
+winning operating systems by profit
+phone models that bring profitable sales
+mobile, desktop or tablet: which should i raise bids on
+isps and carriers with profitable conversions
+c1 values to scale
+best c2 placements to raise budgets on
+winning zones, they're stored in c3
+creative ids in c4 that earn their keep
+sites sending profitable buyers, so i can buy more there
+exact referring pages worth targeting directly
+utm_source winners
+which utm_medium should get more money
+utm campaigns to scale up next week
+search terms from utm_term that are making profit
+winning ad variations from utm_content
+redirectors that are profitable enough to grow
+which redirect rule is a keeper
+best publishers to give more traffic to
+publisher links that make money
+ips that keep buying
+is my retargeting really a winner or is it just closing sales others started
+what looks profitable on last click but loses on first touch
+winners with at least 200 clicks, ignore the tiny ones
+profitable keywords if an average order is worth $85
+keywords under a $0.60 max cpc that turn a profit
+just the last click winners, skip the attribution check
+good performers on campaign 22 from the last 14 days
+scale candidates counting only genuine clicks
+countries that turned a profit this year and can take a bigger budget
+who are the stars in my account right now
+which converting search terms can i safely raise bids on
+best performing campaigns this month
+top performing campaigns
+which campaigns perform best
+my strongest offers
+best performing traffic sources
+
+[report winners | report breakeven]
+how high can i bid on the rows that already make money
