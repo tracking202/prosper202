@@ -12,6 +12,10 @@ namespace Prosper202\Database;
  */
 final class ConnectionFactory
 {
+    /** MySQL's "no connection to spare": max_connections, max_user_connections, a user's own limit. */
+    private const FULL_ERRNOS = [1040, 1203, 1226];
+    private const RELEASE_WAITS_US = [2_000, 8_000, 30_000, 60_000];
+
     private static ?Connection $instance = null;
 
     /**
@@ -93,6 +97,51 @@ final class ConnectionFactory
         }
 
         return true;
+    }
+
+    /**
+     * How many connections this process has been given so far; one that was
+     * refused is not counted. Returns 0 where client statistics are unavailable.
+     */
+    public static function opened(): int
+    {
+        if (!function_exists('mysqli_get_client_stats')) {
+            return 0;
+        }
+
+        return (int) (mysqli_get_client_stats()['connect_success'] ?? 0);
+    }
+
+    /**
+     * Opens a connection. MySQL gives a closed connection's place back a
+     * moment after the close (about a millisecond), and until then refuses the
+     * next one at its limit: when this request has $closedOne, such a refusal
+     * is asked again, for a tenth of a second in all. Any other, and any to a
+     * request that has no place coming back, is thrown at once.
+     *
+     * @param callable(): \mysqli $open
+     * @param (callable(int): void)|null $wait takes microseconds
+     * @throws \mysqli_sql_exception
+     */
+    public static function openOnceReleased(callable $open, bool $closedOne, ?callable $wait = null): \mysqli
+    {
+        // A host can disable usleep. Still try the primary once, without waiting or retrying.
+        $wait ??= function_exists('usleep') ? usleep(...) : null;
+        $waits = $closedOne ? self::RELEASE_WAITS_US : [];
+        while (true) {
+            try {
+                $connection = $open();
+                if ($connection->connect_errno === 0) {
+                    return $connection;
+                }
+                throw new \mysqli_sql_exception((string) $connection->connect_error, $connection->connect_errno);
+            } catch (\mysqli_sql_exception $refused) {
+                if ($wait === null || $waits === [] || !in_array($refused->getCode(), self::FULL_ERRNOS, true)) {
+                    throw $refused;
+                }
+                $wait(array_shift($waits));
+            }
+        }
     }
 
     /**

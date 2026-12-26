@@ -36,12 +36,42 @@ final class RetainedConfigClickIntegrationTest extends TestCase
     private const PUBLIC_OFFSET = 100000;
     private const CLICKS = 30;
 
+    /**
+     * The retained config, and then the place of the connection it closed is
+     * taken for 20 ms: a close that is slow to be seen. By another process,
+     * since the request counts the connections it was given itself.
+     */
+    private const TAKEN = <<<'PHP'
+        <?php
+        include __DIR__ . '/retained.php';
+        $taker = proc_open(
+            [PHP_BINARY, __DIR__ . '/taker.php', $dbhost, $dbuser, $dbpass],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $takerPipes
+        );
+        fgets($takerPipes[1]);
+        PHP;
+    private const TAKER = <<<'PHP'
+        <?php
+        for ($try = 0; $try < 200; $try++) {
+            try {
+                $taken = new mysqli($argv[1], $argv[2], $argv[3]);
+                echo "taken\n";
+                usleep(20_000);
+                break;
+            } catch (mysqli_sql_exception) {
+                usleep(1_000);
+            }
+        }
+        PHP;
+
     /** @var resource|null */
     private static $server = null;
     private static string $base = '';
     private static string $log = '';
     private static string $tree = '';
     private static string $limitedUser = '';
+    private static string $limitedPassword = '';
     private static ?string $notServed = null;
 
     public static function setUpBeforeClass(): void
@@ -68,7 +98,7 @@ final class RetainedConfigClickIntegrationTest extends TestCase
 
         $dbname = (string) $db->query('SELECT DATABASE()')->fetch_row()[0];
         self::$limitedUser = 'p202one' . bin2hex(random_bytes(4));
-        $password = bin2hex(random_bytes(12));
+        $password = self::$limitedPassword = bin2hex(random_bytes(12));
         try {
             self::q('CREATE USER ' . self::str(self::$limitedUser) . "@'%' IDENTIFIED BY " . self::str($password)
                 . ' WITH MAX_USER_CONNECTIONS 1');
@@ -90,41 +120,64 @@ final class RetainedConfigClickIntegrationTest extends TestCase
         self::copyTree($root . '/tracking202', self::$tree . '/tracking202', []);
         symlink($root . '/vendor', self::$tree . '/vendor');
         $host = (string) getenv('P202_TEST_DB_HOST') . ':' . (string) (getenv('P202_TEST_DB_PORT') ?: 3306);
-        file_put_contents(self::$tree . '/202-config.php', strtr(
-            (string) file_get_contents($root . '/tests/Config/fixtures/202-config-sample-1.9.79.php.txt'),
-            [
-                "'putyourdbnamehere'" => var_export($dbname, true),
-                "'usernamehere'" => var_export(self::$limitedUser, true),
-                "'yourpasswordhere'" => var_export($password, true),
-                "'localhosthere'" => var_export($host, true),
-                "'localhostreplica'" => var_export($host, true),
-                "'localhostmemcache'" => var_export('127.0.0.1', true),
-            ]
-        ));
+        $settings = [
+            "'putyourdbnamehere'" => var_export($dbname, true),
+            "'usernamehere'" => var_export(self::$limitedUser, true),
+            "'yourpasswordhere'" => var_export($password, true),
+            "'localhosthere'" => var_export($host, true),
+            "'localhostreplica'" => var_export($host, true),
+            "'localhostmemcache'" => var_export('127.0.0.1', true),
+        ];
+        foreach (
+            ['retained' => '/tests/Config/fixtures/202-config-sample-1.9.79.php.txt',
+            'current' => '/202-config-sample.php'] as $name => $sample
+        ) {
+            file_put_contents(
+                self::$tree . "/$name.php",
+                strtr((string) file_get_contents($root . $sample), $settings)
+            );
+        }
+        file_put_contents(self::$tree . '/taken.php', self::TAKEN);
+        file_put_contents(self::$tree . '/taker.php', self::TAKER);
+        // A request names the config it runs under.
+        file_put_contents(
+            self::$tree . '/202-config.php',
+            "<?php\ninclude __DIR__ . '/' . (\$_SERVER['HTTP_X_TEST_CONFIG'] ?? 'retained') . '.php';\n"
+        );
 
+        self::$log = (string) tempnam(sys_get_temp_dir(), 'p202srv');
+        [self::$server, self::$base] = self::serve();
+    }
+
+    /** @return array{resource, string} */
+    private static function serve(string $disabled = ''): array
+    {
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         $name = (string) stream_socket_get_name($probe, false);
         fclose($probe);
         $port = (int) substr($name, strrpos($name, ':') + 1);
-        self::$log = (string) tempnam(sys_get_temp_dir(), 'p202srv');
-        self::$server = proc_open(
+        $options = $disabled === '' ? [] : ['-d', "disable_functions=$disabled"];
+        $server = proc_open(
             [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log,
-                '-S', "127.0.0.1:$port", '-t', self::$tree],
+                ...$options, '-S', "127.0.0.1:$port", '-t', self::$tree],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
             null,
             // Visitors stand in through X-Forwarded-For from this machine (TrustedProxies).
             ['P202_TRUSTED_PROXIES' => '127.0.0.1'] + getenv()
         );
+        self::assertIsResource($server);
         for ($i = 0; $i < 50; $i++) {
             $socket = @fsockopen('127.0.0.1', $port);
             if ($socket !== false) {
                 fclose($socket);
-                self::$base = "http://127.0.0.1:$port";
-                break;
+                return [$server, "http://127.0.0.1:$port"];
             }
             usleep(100000);
         }
+        proc_terminate($server);
+        proc_close($server);
+        self::fail('php -S did not answer');
     }
 
     public static function tearDownAfterClass(): void
@@ -229,15 +282,7 @@ final class RetainedConfigClickIntegrationTest extends TestCase
         for ($try = 0; $try < self::CLICKS; $try++) {
             $clicks = self::clicks();
             $before = self::connections();
-            $ch = curl_init(
-                self::$base . '/tracking202/redirect/dl.php?t202id=' . (self::TRACKER + self::PUBLIC_OFFSET)
-            );
-            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 20,
-                CURLOPT_HTTPHEADER => ['X-Forwarded-For: 198.51.100.' . (20 + $try)],
-                CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36']);
-            $out = (string) curl_exec($ch);
-            $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-            curl_close($ch);
+            [$status, $out] = self::click('retained', 20 + $try);
             $fewest = min($fewest, self::connections() - $before);
             $answers[] = $status;
             if (
@@ -259,5 +304,126 @@ final class RetainedConfigClickIntegrationTest extends TestCase
         // refused, with the click's report row left to the cron job.
         self::assertSame(3, $fewest, 'connections one click asked for, the least of ' . self::CLICKS);
         self::assertStringNotContainsString('Uncaught', $log);
+    }
+
+    /**
+     * MySQL gives a closed connection's place back a moment after the close,
+     * and refuses the next one until then: the click is saved by a later try.
+     * The request asks for a tenth of a second, which a busy machine can miss,
+     * so it is done until one click makes it; without a later try none does.
+     */
+    public function testAClickIsSavedWhenTheClosedConnectionsPlaceIsFreeAMomentLater(): void
+    {
+        self::requireServed();
+        $saved = 0;
+        for ($try = 0; $try < 10 && $saved === 0; $try++) {
+            $clicks = self::clicks();
+            self::click('taken', 100 + $try);
+            $saved = self::clicks() - $clicks;
+        }
+
+        self::assertSame(1, $saved, "clicks saved in $try tries\n" . (string) file_get_contents(self::$log));
+    }
+
+    /**
+     * A request that was given no connection has closed none, so there is no
+     * place to wait for: at a full MySQL it gives up after the config's try
+     * and one of its own, under a retained config and a current one alike.
+     */
+    public function testARequestThatClosedNoConnectionDoesNotWaitForOne(): void
+    {
+        self::requireServed();
+        $holder = $this->onlyPlace();
+        $clicks = self::clicks();
+        $asked = [];
+        foreach (['retained', 'current'] as $config) {
+            $asked[$config] = PHP_INT_MAX;
+            for ($try = 0; $try < 5; $try++) {
+                $before = self::connections();
+                self::click($config, 150 + $try);
+                $asked[$config] = min($asked[$config], self::connections() - $before);
+            }
+        }
+        $holder->close();
+
+        self::assertSame(['retained' => 2, 'current' => 2], $asked, 'connections one click asked for, the least of 5');
+        self::assertSame($clicks, self::clicks(), 'no click could be saved while the place was held');
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function restrictedHosts(): array
+    {
+        return [
+            'ordinary connection without statistics' => ['mysqli_get_client_stats', 'current'],
+            'primary fallback without delays' => ['usleep', 'retained'],
+        ];
+    }
+
+    /** @dataProvider restrictedHosts */
+    public function testClickStillRedirectsAndIsSavedWithoutEachRetryHelper(string $disabled, string $config): void
+    {
+        self::requireServed();
+        [$server, $base] = self::serve($disabled);
+        try {
+            $before = self::clicks();
+            // Without waits the retained config can still lose a click to a slow release.
+            for ($try = 0; $try < 5; $try++) {
+                [$status, $out] = self::click($config, 180 + $try, $base);
+                if ($config === 'current' || $status !== 503) {
+                    break;
+                }
+            }
+            self::assertSame(302, $status, "disabled $disabled\n" . (string) file_get_contents(self::$log));
+            self::assertMatchesRegularExpression('~^Location: https://shop\.example\.com/winter\?sid=\d+~mi', $out);
+            self::assertSame(1, self::clicks() - $before);
+        } finally {
+            proc_terminate($server);
+            proc_close($server);
+        }
+    }
+
+    private static function requireServed(): void
+    {
+        self::requireScratch();
+        if (self::$notServed !== null || self::$base === '') {
+            self::fail('the click script could not be served: ' . (self::$notServed ?? 'php -S did not answer'));
+        }
+    }
+
+    /** @return array{int, string} HTTP status and response including headers */
+    private static function click(string $config, int $visitor, ?string $base = null): array
+    {
+        $url = ($base ?? self::$base) . '/tracking202/redirect/dl.php?t202id=' . (self::TRACKER + self::PUBLIC_OFFSET);
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 20,
+            CURLOPT_HTTPHEADER => ["X-Forwarded-For: 198.51.100.$visitor", "X-Test-Config: $config"],
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36']);
+        $out = curl_exec($ch);
+        self::assertIsString($out, curl_error($ch));
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+
+        return [$status, $out];
+    }
+
+    /** The limited user's one connection, once the last request's is gone. */
+    private function onlyPlace(): \mysqli
+    {
+        for ($try = 0;; $try++) {
+            try {
+                return new \mysqli(
+                    (string) getenv('P202_TEST_DB_HOST'),
+                    self::$limitedUser,
+                    self::$limitedPassword,
+                    null,
+                    (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+                );
+            } catch (\mysqli_sql_exception $e) {
+                if ($try >= 200) {
+                    throw $e;
+                }
+                usleep(10_000);
+            }
+        }
     }
 }

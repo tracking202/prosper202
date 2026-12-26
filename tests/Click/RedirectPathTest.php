@@ -102,6 +102,9 @@ final class RedirectPathTest extends TestCase
         'waits api/v3/Support/ServerStateStore.php::unlinkIdleBucket' => [1, self::LOCAL],
         'waits api/v3/Support/ServerStateStore.php::unlinkUnheldLock' => [1, self::LOCAL],
         'waits api/v3/Support/ServerStateStore.php::writeJsonFileAtomic' => [1, self::LOCAL],
+        'waits 202-config/Database/ConnectionFactory.php::openOnceReleased' => [1, 'For MySQL to give back the place of'
+            . ' the connection this request just closed: a tenth of a second at most, and only when it was given one'
+            . ' and would otherwise take its outage path and the click be lost.'],
         'waits tracking202/redirect/rtr.php::rtr_record_visit' => [1, 'A re-click whose write deadlocked is tried'
             . ' again, at most three times, after 5 to 90 ms.'],
 
@@ -129,6 +132,7 @@ final class RedirectPathTest extends TestCase
         'calls a value 202-config/Database/Connection.php::begun' => [1, self::OWN],
         'calls a value 202-config/Database/ConnectionFactory.php::adoptPrimary' => [1, 'The DB class of the'
             . ' operator\'s 202-config.php.'],
+        'calls a value 202-config/Database/ConnectionFactory.php::openOnceReleased' => [2, self::OWN],
         'calls a value 202-config/Database/InstallIdCache.php::resolve' => [3, self::OWN],
         'calls a value 202-config/Http/EgressProxy.php::configured' => [1, self::OWN],
         'calls a value 202-config/Http/EuropeanVisitor.php::mayBe' => [1, self::OWN],

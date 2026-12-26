@@ -217,8 +217,14 @@ final class LazyReadConnectionTest extends TestCase
 
         self::assertMatchesRegularExpression(
             '~try \{\s*\$database = DB::getInstance\(\);\s*\$db = \$database->getConnection\(\);\s*(?://[^\n]*\s*)*'
-                . 'if \(\$db instanceof \\\\mysqli\) \{\s*require_once __DIR__ \. \'/Database/ConnectionFactory\.php\';\s*'
+                . 'if \(\$db instanceof \\\\mysqli\) \{\s*'
                 . '\\\\Prosper202\\\\Database\\\\ConnectionFactory::releaseReadConnection\(\$database, \$db\);\s*\}~',
+            $bootstrap
+        );
+        // No autoloader runs yet: the class is loaded by name, before the config.
+        self::assertMatchesRegularExpression(
+            '~^require_once __DIR__ \. \'/Database/ConnectionFactory\.php\';$(?s:.*?)'
+                . '^include_once\(ROOT_PATH \. \'/202-config\.php\'\);$~m',
             $bootstrap
         );
     }
