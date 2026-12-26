@@ -2053,6 +2053,12 @@ func TestSearchKeepsQualificationsWhenSplittingSteps(t *testing.T) {
 		"can I delete campaign 42 and campaign 43?",
 		"can I delete user 42 and user 43",
 		"delete user 42, but only if inactive",
+		"delete user 42, only after I approve",
+		"once I approve, delete user 42",
+		"delete user 42, on Monday",
+		"delete user 42 on Monday",
+		"stop the agent, once I confirm",
+		"apply change 4 4",
 		"delete campaign 42, but only if it is inactive",
 		"show campaign 42. Delete it?",
 		"show user 42 then delete it?",
@@ -2062,15 +2068,15 @@ func TestSearchKeepsQualificationsWhenSplittingSteps(t *testing.T) {
 	} {
 		a := runSearch(tree, []string{q}, 3)
 		for _, step := range a.Steps {
-			if step.GoodMatch && len(step.Results) > 0 && step.Results[0].Effect == effectDestructive {
+			if step.GoodMatch && len(step.Results) > 0 && requiresExplicitOrder(step.Results[0]) {
 				t.Errorf("%q: split the condition away from %s", q, step.Results[0].Command)
 			}
 		}
-		if a.GoodMatch && len(a.Results) > 0 && a.Results[0].Effect == effectDestructive {
+		if a.GoodMatch && len(a.Results) > 0 && requiresExplicitOrder(a.Results[0]) {
 			t.Errorf("%q: confirmed %s", q, a.Results[0].Command)
 		}
 		for _, r := range mcpCLIOnly(tree, q) {
-			if r.Effect == effectDestructive {
+			if r.Effect == effectDestructive || r.Command == "p202 agent-guard kill" {
 				t.Errorf("%q: MCP offered %s", q, r.Command)
 			}
 		}
@@ -2121,6 +2127,22 @@ func TestSearchKeepsAnOrderedRelationshipOrQuotedNameWhole(t *testing.T) {
 			if r.Effect == effectDestructive && r.Command != want {
 				t.Errorf("%q: MCP offered %s", q, r.Command)
 			}
+		}
+	}
+}
+
+func TestSearchDistinguishesFetchingAndCheckingLinks(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for query, want := range map[string]string{
+		"show tracking URL":              "p202 tracker get-url",
+		"show all tracking URLs":         "p202 tracker bulk-urls",
+		"are these tracker links broken": "p202 tracker check-links",
+		"are these tracker URLs valid":   "p202 tracker check-links",
+	} {
+		a := runSearch(tree, []string{query}, 1)
+		if len(a.Results) != 1 || a.Results[0].Command != want || a.Results[0].Effect != effectRead {
+			t.Errorf("%q: want %s, got %+v", query, want, a.Results)
 		}
 	}
 }

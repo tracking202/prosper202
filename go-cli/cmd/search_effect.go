@@ -351,13 +351,30 @@ func (a searchAsk) lookupTopic() string {
 	case w["postback"] && !w["saved"] && (w[stemWord("status")] || w["mode"] || w[stemWord("readiness")]) && (w["auth"] || w["authentication"] || w["token"]):
 		return "p202 conversion postback-auth readiness"
 	case (w["tracker"] || w["tracking"]) && (w["link"] || w["url"]) && !w["postback"] && !a.requestsCheck:
-		return "p202 tracker get-url"
+		switch {
+		case w["work"] || w["working"] || w["broken"] || w["valid"]:
+			return "p202 tracker check-links"
+		case w["all"] || w["multiple"] || w["several"]:
+			return "p202 tracker bulk-urls"
+		case a.verb == "show" || a.verb == "display" || a.verb == "get" || a.verb == "read":
+			return "p202 tracker get-url"
+		}
 	case w["customer"] && w["profile"]:
 		return "p202 ltv customers"
 	case w["engagement"] && (w["ltv"] || w["customer"] || a.group == "ltv"):
 		return "p202 ltv engagement"
 	}
 	return ""
+}
+
+// A customer erasure request can describe the personal information to
+// remove in prose. Keep the command discoverable without treating that
+// description as an executable order or an instruction about a subresource.
+func (a searchAsk) customerErasure() bool {
+	w := a.words
+	return a.intent == intentChange && a.verb == "erase" && w["customer"] &&
+		(w["gdpr"] || w[stemWord("personal")] || w[stemWord("everything")]) &&
+		!w["alias"] && !w["field"] && !w["event"] && !w["product"] && !w["revenue"]
 }
 
 // A setup request can name the thing to install without the command's
@@ -1214,6 +1231,15 @@ func referencedAction(resource, part string, ask searchAsk) string {
 	return ""
 }
 
+func opensWithGet(part string) bool {
+	for _, word := range searchTokens(part) {
+		if !intentAsking[word] && !intentFillers[word] {
+			return word == "get"
+		}
+	}
+	return false
+}
+
 // In "delete one webhook and one integration" only the first part
 // supplies the verb. Resolve each named object independently so a
 // change-intent search cannot substitute an unrelated write.
@@ -1227,17 +1253,8 @@ func continueDeletion(tree commandTree, previous, part string) string {
 	}
 	// A quantity can be unsupported. It still belongs to the deletion.
 	// Leave explicit lookups to their own resolution below.
-	if explicitGet(part) {
+	if opensWithGet(part) {
 		return ""
-	}
-	for _, word := range searchTokens(part) {
-		if intentAsking[word] || intentFillers[word] {
-			continue
-		}
-		if word == "get" {
-			return ""
-		}
-		break
 	}
 	// A qualifier following a comma need not be a second task. Require
 	// a known noun, an ID or an explicit quantity to count a new step.
@@ -1414,6 +1431,14 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 	collectionOnly, previousList := false, false
 	hasScopedAction := false
 	qualified := qualifiedOrder(a.Query)
+	// An unrecognized fragment may constrain an earlier or later order.
+	// "Once I approve" contains a verb but does not give an instruction.
+	for _, clause := range clauses {
+		if _, verb := openingVerb(searchTokens(clause)); verb == "" && !opensWithGet(clause) {
+			qualified = true
+			break
+		}
+	}
 	for i, p := range parts {
 		ask := askOf(clauses[i], intent)
 		if (i == 0 && initialGet) || (i > 0 && explicitGet(clauses[i])) {
@@ -1537,8 +1562,10 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 			}
 		}
 		if qualified && len(part.Results) > 0 && requiresExplicitOrder(part.Results[0]) {
+			// Keep the whole request's ranking available as a suggestion,
+			// without endorsing the action from an incomplete clause.
 			part.GoodMatch, part.Results = false, nil
-			hasScopedAction = true
+			a.GoodMatch, a.named, a.share = false, false, 0
 		}
 		step := searchStep{Part: p, Intent: ask.intent, GoodMatch: part.GoodMatch, UnknownTerms: part.UnknownTerms, Results: part.Results}
 		if t := part.notInCLI; t != nil {

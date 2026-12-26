@@ -507,6 +507,8 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 	topic, line := ask.setupTopic()
 	if read := ask.lookupTopic(); read != "" {
 		topic = read
+	} else if ask.customerErasure() {
+		topic = "p202 ltv customer erase"
 	}
 	if !ordered && !said.notToDo && commands[topic] != nil && !said.rulesOut(topic) {
 		putFirst(&ranked, topic)

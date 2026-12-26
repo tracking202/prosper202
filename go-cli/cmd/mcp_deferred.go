@@ -787,8 +787,20 @@ func mcpCLIOnly(tree commandTree, task string) []mcpCLICommand {
 		return out
 	}
 	for i, r := range answer.Results {
-		if requiresExplicitOrder(r) && (i != 0 || (!answer.GoodMatch && !said.mentions(r.Command))) {
-			continue
+		if requiresExplicitOrder(r) {
+			if i != 0 {
+				continue
+			}
+			// A bare resource or supported quantity can identify a command
+			// without authorizing execution. Do not infer one from a partial
+			// match, e.g. an action with a schedule the CLI cannot honor.
+			if !answer.GoodMatch {
+				ask := askOf(task, intentUnstated)
+				path, known := namedRecordAction(tree, task, ask, true)
+				if !ask.recordAction() || !known || path != r.Command || !said.mentions(path) {
+					continue
+				}
+			}
 		}
 		if len(answer.Steps) > 0 && r.Effect != effectRead {
 			continue
