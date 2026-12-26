@@ -35,15 +35,6 @@ final readonly class PartitionInstaller
 
         $partitionStart = time();
 
-        // Create range partitions
-        foreach (PartitionStrategy::getRangePartitionTables() as $config) {
-            $this->createRangePartitions(
-                $config['table'],
-                $config['column'],
-                $config['increment']
-            );
-        }
-
         // Create time-based partitions
         foreach (PartitionStrategy::getTimePartitionTables() as $config) {
             $this->createTimePartitions(
@@ -63,20 +54,11 @@ final readonly class PartitionInstaller
     }
 
     /**
-     * Create range partitions for a table.
-     */
-    private function createRangePartitions(string $tableName, string $column, int $increment): void
-    {
-        $sql = PartitionStrategy::byRange($tableName, $column, 100, $increment);
-        $this->executePartitionSql($tableName, $sql);
-    }
-
-    /**
      * Create time-based partitions for a table.
      */
     private function createTimePartitions(string $tableName, string $column, int $startTime): void
     {
-        $sql = PartitionStrategy::byTime($tableName, $column, $startTime, 156); // 3 years
+        $sql = PartitionStrategy::byTime($tableName, $column, $startTime);
         $this->executePartitionSql($tableName, $sql);
     }
 

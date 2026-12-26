@@ -1,0 +1,343 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Database;
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Connection;
+use Prosper202\Database\PartitionInstaller;
+use Prosper202\Database\PartitionMaintenance;
+use Prosper202\Database\Schema\PartitionStrategy;
+
+/**
+ * PartitionMaintenance on a real server, on tables partitioned as installs
+ * made before 1.9.80 are: 100 by id, or 3 years of weeks. Each test makes its
+ * own layout on the emptied tables; the last leaves them whole.
+ *
+ * @group integration
+ */
+final class PartitionMaintenanceIntegrationTest extends TestCase
+{
+    use \Tests\Report\ScratchReportDatabase;
+
+    private const NOW = 1_790_000_000;
+    private const WEEK = 604800;
+    private const BY_ID = '202_tracking_c1';
+    private const BY_WEEK = '202_dataengine';
+    private const TABLES = [self::BY_ID, self::BY_WEEK, '202_clicks'];
+
+    public static function setUpBeforeClass(): void
+    {
+        self::connectScratch();
+    }
+
+    protected function setUp(): void
+    {
+        self::requireScratch();
+        self::whole();
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$db !== null) {
+            self::whole();
+        }
+    }
+
+    private static function whole(): void
+    {
+        foreach (self::TABLES as $table) {
+            self::q("TRUNCATE TABLE `$table`");
+            if (self::layout($table) !== []) {
+                self::q("ALTER TABLE `$table` REMOVE PARTITIONING");
+            }
+        }
+    }
+
+    /** @return array<string, string> the partitions in order: name => upper bound */
+    private static function layout(string $table): array
+    {
+        $result = self::$db->query('SELECT PARTITION_NAME, PARTITION_DESCRIPTION'
+            . ' FROM INFORMATION_SCHEMA.PARTITIONS'
+            . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$table' AND PARTITION_NAME IS NOT NULL"
+            . ' ORDER BY PARTITION_ORDINAL_POSITION');
+        self::assertInstanceOf(\mysqli_result::class, $result);
+
+        return array_column($result->fetch_all(), 1, 0);
+    }
+
+    /** @param array<string, int|string> $bounds */
+    private static function partition(string $table, string $column, array $bounds): void
+    {
+        $parts = [];
+        foreach ($bounds as $name => $below) {
+            $parts[] = "PARTITION `$name` VALUES LESS THAN " . ($below === 'MAXVALUE' ? $below : "($below)");
+        }
+        self::q("ALTER TABLE `$table` PARTITION BY RANGE (`$column`) (" . implode(', ', $parts) . ')');
+    }
+
+    private static function byId(): void
+    {
+        $bounds = [];
+        for ($i = 1; $i <= 100; $i++) {
+            $bounds["p$i"] = $i * 500000;
+        }
+        self::partition(self::BY_ID, 'c1_id', $bounds + ['p101' => 'MAXVALUE']);
+    }
+
+    /** @param int $from the first bound, in weeks from NOW */
+    private static function byWeek(string $table, int $from, int $to): void
+    {
+        $bounds = [];
+        for ($i = $from; $i <= $to; $i++) {
+            $bounds['p' . ($i - $from)] = self::NOW + $i * self::WEEK;
+        }
+        self::partition($table, 'click_time', $bounds + ['last' => 'MAXVALUE']);
+    }
+
+    private static function ids(int ...$ids): void
+    {
+        foreach ($ids as $id) {
+            self::q('INSERT INTO `' . self::BY_ID . "` (c1_id, c1) VALUES ($id, 'v$id')");
+        }
+    }
+
+    private static function clicks(int $count, int $time): void
+    {
+        self::row('202_clicks', [
+            'click_id' => 1, 'user_id' => 1, 'aff_campaign_id' => 0, 'ppc_account_id' => 0, 'landing_page_id' => 0,
+            'click_cpc' => 0, 'click_payout' => 0, 'click_time' => $time,
+        ]);
+        for ($have = 1; $have < $count; $have *= 2) {
+            self::q("INSERT INTO 202_clicks (click_id, user_id, aff_campaign_id, ppc_account_id, landing_page_id,"
+                . " click_cpc, click_payout, click_time)"
+                . " SELECT click_id + $have, 1, 0, 0, 0, 0, 0, click_time FROM 202_clicks"
+                . ' LIMIT ' . min($have, $count - $have));
+        }
+        self::assertSame($count, self::rowsIn('202_clicks'));
+    }
+
+    private static function rowsIn(string $table, string $partition = ''): int
+    {
+        return (int) self::$db->query("SELECT COUNT(*) FROM `$table`$partition")->fetch_row()[0];
+    }
+
+    /** @return array{changed: array<string, array{int, int}>, stopped: ?string, failed: array<string, string>} */
+    private static function keep(int $now = self::NOW, float $seconds = 60, float $slow = INF): array
+    {
+        $report = (new PartitionMaintenance(new Connection(self::$db), $now, $slow))
+            ->runExclusive(microtime(true) + $seconds);
+        self::assertNotNull($report);
+
+        return $report;
+    }
+
+    public function testATableByIdKeepsTheRowsPartitionsAndOneMore(): void
+    {
+        self::byId();
+        self::ids(1, 700000, 1200000);
+
+        self::assertSame(
+            ['changed' => [self::BY_ID => [101, 4]], 'stopped' => null, 'failed' => []],
+            self::keep()
+        );
+        self::assertSame(
+            ['p1' => '500000', 'p2' => '1000000', 'p3' => '1500000', 'p101' => 'MAXVALUE'],
+            self::layout(self::BY_ID)
+        );
+        self::assertSame(3, self::rowsIn(self::BY_ID));
+        self::ids(1500000, 60000000);
+        self::assertSame(2, self::rowsIn(self::BY_ID, ' PARTITION (p101)'));
+
+        self::assertSame([], self::keep()['changed'], 'a second run finds nothing to do');
+    }
+
+    public function testAnEmptyTableByIdKeepsOnePartition(): void
+    {
+        self::byId();
+        self::assertSame([self::BY_ID => [101, 1]], self::keep()['changed']);
+        self::assertSame(['p101' => 'MAXVALUE'], self::layout(self::BY_ID));
+        self::assertSame([], self::keep()['changed']);
+    }
+
+    public function testATableWhoseLastPartitionHoldsRowsIsLeft(): void
+    {
+        self::byId();
+        self::ids(50000000);
+        self::assertSame([], self::keep()['changed']);
+        self::assertCount(101, self::layout(self::BY_ID));
+    }
+
+    public function testAnEmptyPartitionBeforeOneWithRowsIsLeft(): void
+    {
+        self::byId();
+        self::ids(49000000);
+        self::assertSame([self::BY_ID => [101, 100]], self::keep()['changed']);
+        self::assertSame(1, self::rowsIn(self::BY_ID, ' PARTITION (p99)'));
+    }
+
+    public function testThreeYearsOfWeeksBecomeEight(): void
+    {
+        self::byWeek(self::BY_WEEK, -2, 150);
+        self::byWeek('202_clicks', -2, 150);
+        self::clicks(5, self::NOW - 10);
+
+        self::assertSame(['202_clicks' => [154, 12], self::BY_WEEK => [154, 12]], self::keep()['changed']);
+        foreach (['202_clicks', self::BY_WEEK] as $table) {
+            $layout = self::layout($table);
+            self::assertSame('MAXVALUE', $layout['last']);
+            self::assertSame((string) (self::NOW + 8 * self::WEEK), array_values($layout)[10]);
+        }
+        self::assertSame(5, self::rowsIn('202_clicks', ' PARTITION (p2)'));
+        self::assertSame([], self::keep()['changed']);
+        self::assertSame([], self::keep(self::NOW + 4 * self::WEEK)['changed'], 'four weeks are still left');
+    }
+
+    public function testWeeksAreAddedBeforeTheyRunOut(): void
+    {
+        self::byWeek('202_clicks', 0, 8);
+        $later = self::NOW + 5 * self::WEEK;
+
+        self::assertSame(['202_clicks' => [10, 15]], self::keep($later)['changed']);
+        $bounds = array_values(self::layout('202_clicks'));
+        self::assertSame((string) (self::NOW + 9 * self::WEEK), $bounds[9]);
+        self::assertSame((string) (self::NOW + 13 * self::WEEK), $bounds[13]);
+        self::assertSame('MAXVALUE', $bounds[14]);
+        self::assertSame([], self::keep($later)['changed']);
+    }
+
+    /** The cron did not run for months: the clicks since are in the last partition. */
+    public function testASmallLastPartitionIsSplitAndItsRowsKept(): void
+    {
+        self::byWeek('202_clicks', 0, 8);
+        $later = self::NOW + 20 * self::WEEK;
+        self::clicks(PartitionMaintenance::SPLIT_ROWS, $later - 60);
+
+        self::assertSame(['202_clicks' => [10, 18]], self::keep($later)['changed']);
+        self::assertSame(PartitionMaintenance::SPLIT_ROWS, self::rowsIn('202_clicks'));
+        self::assertSame(0, self::rowsIn('202_clicks', ' PARTITION (last)'));
+        self::assertSame((string) (self::NOW + 21 * self::WEEK), array_values(self::layout('202_clicks'))[9]);
+    }
+
+    public function testALargeLastPartitionIsLeft(): void
+    {
+        self::byWeek('202_clicks', 0, 8);
+        $later = self::NOW + 20 * self::WEEK;
+        self::clicks(PartitionMaintenance::SPLIT_ROWS + 1, $later - 60);
+
+        self::assertSame([], self::keep($later)['changed']);
+        self::assertCount(10, self::layout('202_clicks'));
+    }
+
+    public function testABusyTableEndsTheRunAndTheNextOneChangesIt(): void
+    {
+        self::byId();
+        $reader = self::another();
+        self::assertTrue($reader->query('START TRANSACTION'));
+        self::assertInstanceOf(\mysqli_result::class, $reader->query('SELECT COUNT(*) FROM `' . self::BY_ID . '`'));
+
+        $started = microtime(true);
+        $report = self::keep();
+        self::assertLessThan(5, microtime(true) - $started);
+        self::assertSame(['changed' => [], 'stopped' => self::BY_ID . ' was busy', 'failed' => []], $report);
+        self::assertCount(101, self::layout(self::BY_ID));
+
+        self::assertTrue($reader->query('COMMIT'));
+        self::assertSame([self::BY_ID => [101, 1]], self::keep()['changed']);
+        $reader->close();
+    }
+
+    public function testARunPastItsTimeChangesNothingAndSaysSo(): void
+    {
+        self::byId();
+        self::assertSame(['changed' => [], 'stopped' => 'out of time', 'failed' => []], self::keep(self::NOW, -1));
+        self::assertCount(101, self::layout(self::BY_ID));
+    }
+
+    public function testASlowChangeEndsTheRunAndTheNextOneGoesOn(): void
+    {
+        self::byWeek('202_clicks', -2, 150);
+        self::byId();
+
+        $report = self::keep(slow: 0.0);
+        self::assertSame(['202_clicks'], array_keys($report['changed']));
+        self::assertStringStartsWith('202_clicks took ', (string) $report['stopped']);
+        self::assertCount(101, self::layout(self::BY_ID));
+
+        self::assertSame([self::BY_ID], array_keys(self::keep(slow: 0.0)['changed']));
+    }
+
+    public function testATableTheServerRefusesDoesNotStopTheOthers(): void
+    {
+        self::byId();
+        // 202_clicks comes first, and already has a partition of the name its next week would take.
+        $taken = 'w' . gmdate('Ymd', self::NOW + self::WEEK);
+        self::partition('202_clicks', 'click_time', [
+            $taken => self::NOW - self::WEEK,
+            'p1' => self::NOW,
+            'last' => 'MAXVALUE',
+        ]);
+
+        $report = self::keep();
+        self::assertSame(['202_clicks'], array_keys($report['failed']));
+        self::assertStringContainsString('[errno 1517]', $report['failed']['202_clicks']);
+        self::assertSame([self::BY_ID => [101, 1]], $report['changed']);
+        self::assertCount(3, self::layout('202_clicks'));
+    }
+
+    public function testTheSessionIsPutBackAndASecondRunIsKeptOut(): void
+    {
+        self::q('SET SESSION lock_wait_timeout = 77');
+        self::keep();
+        self::assertSame('77', (string) self::$db->query('SELECT @@SESSION.lock_wait_timeout')->fetch_row()[0]);
+
+        $lock = 'p202_partitions_' . sha1((string) self::$db->query('SELECT DATABASE()')->fetch_row()[0]);
+        $other = self::another();
+        self::assertSame('1', (string) $other->query("SELECT GET_LOCK('$lock', 0)")->fetch_row()[0], 'the run let go');
+        self::assertNull((new PartitionMaintenance(new Connection(self::$db), self::NOW))
+            ->runExclusive(microtime(true) + 5));
+        $other->close();
+    }
+
+    public function testALayoutTheInstallerDidNotMakeIsLeft(): void
+    {
+        self::q('ALTER TABLE `' . self::BY_ID . '` PARTITION BY HASH (c1_id) PARTITIONS 4');
+        self::partition('202_clicks', 'click_id', ['a' => 10, 'b' => 20, 'c' => 'MAXVALUE']);
+        self::assertSame(['changed' => [], 'stopped' => null, 'failed' => []], self::keep());
+        self::assertCount(4, self::layout(self::BY_ID));
+        self::assertCount(3, self::layout('202_clicks'));
+    }
+
+    public function testANewInstallPartitionsByWeekOnlyAndNeedsNothing(): void
+    {
+        $installer = new PartitionInstaller(self::$db);
+        $installer->install();
+        self::q(self::$strict);
+        if (!$installer->isPartitioningSupported()) {
+            self::assertSame([], self::layout('202_clicks'));
+
+            return;
+        }
+        self::assertCount(PartitionStrategy::WEEKS_AHEAD + 2, self::layout('202_clicks'));
+        self::assertCount(PartitionStrategy::WEEKS_AHEAD + 2, self::layout(self::BY_WEEK));
+        foreach (PartitionStrategy::formerIdPartitionTables() as ['table' => $table]) {
+            self::assertSame([], self::layout($table), $table);
+        }
+        self::assertSame([], self::keep(time())['changed']);
+    }
+
+    private static function another(): \mysqli
+    {
+        $db = mysqli_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        self::assertInstanceOf(\mysqli::class, $db);
+
+        return $db;
+    }
+}
