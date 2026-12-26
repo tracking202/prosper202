@@ -73,7 +73,7 @@ function p202_alerts_post(\mysqli $db, int $userId, array $post): array
     if ($settings === null) {
         $labels = [
             'enabled' => 'Alerts', 'notify_slack' => 'Slack', 'notify_telegram' => 'Telegram',
-        'notify_email' => 'Email',
+            'notify_email' => 'Email',
             'notify_webhook' => 'Webhooks',
             'gap_multiple' => 'The multiple of the usual gap', 'min_conversions' => 'The converting hours a week',
             'daily_cost_cap' => 'The daily cost cap',

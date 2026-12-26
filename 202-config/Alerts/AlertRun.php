@@ -12,8 +12,8 @@ use Prosper202\Database\Connection;
  * alert sent once per incident.
  *
  * An alert is recorded as sent once a channel took it, or when the account
- * has nowhere to send it (no email, no Slack webhook, no subscribed
- * webhook), which is quiet. A channel's failure is logged; when every
+ * has nowhere to send it (no email, no Slack webhook, no Telegram bot, no
+ * subscribed webhook), which is quiet. A channel's failure is logged; when every
  * channel tried failed, the next run tries again, up to MAX_ATTEMPTS runs
  * per incident, so a server that cannot send mail logs a few lines per
  * incident rather than one an hour. One account's failure is logged and
