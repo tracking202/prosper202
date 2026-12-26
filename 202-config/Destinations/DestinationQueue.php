@@ -701,29 +701,44 @@ final class DestinationQueue
     /**
      * What the event id checks read of the rows' clicks: each conversion's
      * first replaced conversion (DestinationEventId::firstReplaced()), and
-     * the click's conversions already sent to the destination, in conv_id
-     * order, as replacedAndSent() and sentUnderEventId() select them.
+     * the sent conversions that could answer replacedAndSent() or
+     * sentUnderEventId(), in conv_id order.
      *
      * @param array<int, array<string, mixed>> $rows
      * @return array{0: array<int, array<int, array{conv_id: int, transaction_id: ?string, source: string}>>, 1: array<int, list<array<string, mixed>>>}
      */
     private function lookEarlierSends(int $destinationId, int $userId, array $rows): array
     {
-        $clickIds = array_values(array_unique(array_map(static fn (array $r): int => (int) $r['click_id'], $rows)));
+        $requested = [];
+        foreach ($rows as $id => $row) {
+            $requested[(int) $row['click_id']][$id] = $row['transaction_id'];
+        }
         $replaced = [];
         $sent = [];
-        foreach (array_chunk($clickIds, 500) as $ids) {
+        foreach (array_chunk(array_keys($requested), 500) as $ids) {
             $in = implode(',', array_fill(0, count($ids), '?'));
             $stmt = $this->conn->prepareWrite("SELECT conv_id, click_id, transaction_id, source, superseded_by FROM 202_conversion_logs
                 WHERE user_id = ? AND click_id IN ($in) AND superseded_by IS NOT NULL AND superseded_reason IN ('replace', 'batch')
                 ORDER BY conv_id");
             $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)), [$userId, ...$ids]);
-            foreach ($this->conn->fetchAll($stmt) as $row) {
+            $this->conn->eachRow($stmt, static function (array $row) use (&$replaced): void {
                 $replaced[(int) $row['click_id']][(int) $row['superseded_by']] ??= [
                     'conv_id' => (int) $row['conv_id'],
                     'transaction_id' => isset($row['transaction_id']) ? (string) $row['transaction_id'] : null,
                     'source' => (string) $row['source'],
                 ];
+            });
+            // A click can have years of sent orders. A look needs the first
+            // sent order it replaced and the first other send under its event
+            // id. Keep two matches in case the first is the sale's own send.
+            $events = [];
+            $replacements = [];
+            foreach ($ids as $click) {
+                foreach ($requested[$click] as $id => $transactionId) {
+                    $event = self::eventIdAfter($replaced[$click][$id] ?? null, $transactionId, $id);
+                    $events[$click][$event] = 2;
+                    $replacements[$click][$id] = true;
+                }
             }
             $stmt = $this->conn->prepareWrite("SELECT cl.conv_id, cl.click_id, cl.transaction_id, cl.conv_time, cl.campaign_id, cl.superseded_by, cl.superseded_reason,
                     q.sent_at, q.summary FROM 202_conversion_logs cl
@@ -732,9 +747,24 @@ final class DestinationQueue
                 WHERE cl.user_id = ? AND cl.click_id IN ($in)
                 ORDER BY cl.conv_id");
             $this->conn->bind($stmt, 'ii' . str_repeat('i', count($ids)), [$destinationId, $userId, ...$ids]);
-            foreach ($this->conn->fetchAll($stmt) as $row) {
-                $sent[(int) $row['click_id']][] = $row;
-            }
+            $this->conn->eachRow($stmt, static function (array $row) use (&$sent, &$events, &$replacements, $replaced): void {
+                $click = (int) $row['click_id'];
+                $id = (int) $row['conv_id'];
+                $by = (int) $row['superseded_by'];
+                $replacement = isset($replacements[$click][$by]) && in_array($row['superseded_reason'], ['replace', 'batch'], true);
+                $event = self::handedOffEventId(json_decode((string) $row['summary'], true))
+                    ?? self::eventIdAfter($replaced[$click][$id] ?? null, $row['transaction_id'], $id);
+                $match = ($events[$click][$event] ?? 0) > 0;
+                if ($match) {
+                    --$events[$click][$event];
+                }
+                if ($replacement) {
+                    unset($replacements[$click][$by]);
+                }
+                if ($match || $replacement) {
+                    $sent[$click][] = $row;
+                }
+            });
         }
 
         return [$replaced, $sent];
@@ -2757,9 +2787,8 @@ final class DestinationQueue
         foreach ($sent as $row) {
             $id = (int) $row['conv_id'];
             $summary = json_decode((string) $row['summary'], true);
-            $handedOffId = $summary['ga4_purchase']['transaction_id'] ?? $summary['order_id'] ?? null;
-            $originalId = is_string($handedOffId) ? $handedOffId
-                : self::eventIdAfter($firstReplaced($id), isset($row['transaction_id']) ? (string) $row['transaction_id'] : null, $id);
+            $originalId = self::handedOffEventId($summary)
+                ?? self::eventIdAfter($firstReplaced($id), isset($row['transaction_id']) ? (string) $row['transaction_id'] : null, $id);
             if ($originalId === $eventId) {
                 $target = is_array($summary) ? ($summary['correction_target'] ?? null) : null;
                 return [
@@ -2774,6 +2803,13 @@ final class DestinationQueue
         }
 
         return null;
+    }
+
+    private static function handedOffEventId(mixed $summary): ?string
+    {
+        $id = $summary['ga4_purchase']['transaction_id'] ?? $summary['order_id'] ?? null;
+
+        return is_string($id) ? $id : null;
     }
 
     /**

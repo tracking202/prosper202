@@ -21,7 +21,7 @@ final class StrategyLookBatch
      *        a click whose first visit is not the account's (as TrafficSourcePixels::clickTokens() answers)
      * @param array<int, array<int, array{conv_id: int, transaction_id: ?string, source: string}>> $replaced by click_id, then
      *        the replacing conv_id: the first conversion it replaced
-     * @param array<int, list<array<string, mixed>>> $sent by click_id: its conversions sent to the destination, by conv_id
+     * @param array<int, list<array<string, mixed>>> $sent by click_id: relevant sent conversions, by conv_id
      */
     public function __construct(
         public readonly array $rows,

@@ -962,6 +962,27 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $all = $reader->read(1, $dest, ['preview'], null, null, 30, $now)['preview'];
         self::assertSame(['n' => 33, 'amount' => ['USD' => '412.50000']], $all['goal']);
         self::assertSame(0, $all['excluded']['n']);
+
+        // These same clicks have years of sent orders. The most recent one for
+        // click 101 shares today's event id, so only that sale should be withheld.
+        self::fixture("UPDATE 202_conversion_logs SET transaction_id='today-101' WHERE transaction_id='prior-101-32'");
+        self::fixture("INSERT INTO 202_destination_deliveries
+            (user_id, destination_id, conv_id, kind, status, next_attempt_at, summary, created_at, sent_at)
+            SELECT user_id, $dest, conv_id, 'conversion', 'sent', conv_time,
+                JSON_OBJECT('event', 'order_created', 'id', transaction_id), conv_time, conv_time
+            FROM 202_conversion_logs WHERE dedupe_key LIKE 'prior-%'");
+        // A sale's own send comes first by conv_id. It cannot hide the other
+        // send under the same id, and by itself does not rule out click 102.
+        self::fixture("UPDATE 202_destination_deliveries SET status='sent', sent_at=$now
+            WHERE destination_id=$dest AND status='pending'");
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $sent = $reader->read(1, $dest, ['preview'], null, null, 30, $now)['preview'];
+        $used = memory_get_peak_usage() - $before;
+        self::assertSame(['n' => 32, 'amount' => ['USD' => '400.00000']], $sent['goal']);
+        self::assertSame(1, $sent['not_sent']['n']);
+        self::assertStringContainsString('under event id today-101', $sent['not_sent']['reasons'][0]['reason']);
+        self::assertLessThan(4 * 1024 * 1024, $used, 'Only the earlier orders sharing an event id should be kept');
     }
 
     public function testPreviewSeparatesFirstRefundTimingFromActualGoalExclusions(): void
