@@ -35272,6 +35272,17 @@ components:
           type: integer
         aff_campaign_name:
           type: string
+        aff_network_id:
+          type: integer
+          nullable: true
+          description: The campaign's category, the network that pays it. Null when the campaign is not one of the account's. From 1.9.84.
+        click_ad_id:
+          type: string
+          nullable: true
+          description: >-
+            The ad the conversion's click carried in its traffic source's
+            `ad_id` variable, the id the spend ledger lists as `ad_ref`. Null
+            when the click carried none, or two different ones. From 1.9.84.
         source:
           $ref: "#/components/schemas/ConversionSource"
         match_method:
@@ -35706,6 +35717,13 @@ components:
           properties:
             click_id:
               type: integer
+            click_time:
+              type: integer
+              description: When the click arrived, in unix seconds. From 1.9.84.
+            ad_id:
+              type: string
+              nullable: true
+              description: The ad its traffic source's `ad_id` variable named, as `click_ad_id` on GET /conversions. From 1.9.84.
             campaign_id:
               type: integer
             campaign_name:

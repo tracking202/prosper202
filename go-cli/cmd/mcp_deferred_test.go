@@ -132,7 +132,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Raised to 152,050 when 1.9.82's last tools merged on top, bringing it to 151,988.
 	// Raised to 154,550 when its winner tools and visitors' text merged on top, bringing it to 154,475.
 	// Raised to 158,100 when its delivery and integration tools merged on top, bringing it to 158,022.
-	const budget = 158100
+	// Raised for the click's ad id, a visitor's text, bringing it to 158,120.
+	const budget = 158200
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}

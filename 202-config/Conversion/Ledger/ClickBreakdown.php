@@ -162,6 +162,7 @@ final class ClickBreakdown
         return [
             'click' => [
                 'click_id' => (int) $click['click_id'],
+                'click_time' => (int) $click['click_time'],
                 'campaign_id' => (int) $click['aff_campaign_id'],
                 'campaign_name' => $click['aff_campaign_name'] !== null ? (string) $click['aff_campaign_name'] : null,
                 'payout_mode' => $terms['mode']->value,

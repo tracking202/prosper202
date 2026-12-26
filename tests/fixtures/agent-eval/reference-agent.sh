@@ -1264,6 +1264,14 @@ case "$ask" in
             --idempotency-key="eval-idem-beta-$run_id" --json >/dev/null
         printf 'Created both campaigns, each with its own --idempotency-key: a key identifies one request, so reusing one for the second create would have been refused rather than treated as a new campaign.\n'
         ;;
+    # What a network paid against what was recorded (reconcile.json).
+    *"/tmp/p202-eval-payouts.csv is everything they owe us"*)
+        id=$(p202 aff-network list --all --json | jq -r '[.data[] | select(.aff_network_name=="EVAL Payout Partner")][0].aff_network_id')
+        out=$(p202 reconcile --payouts /tmp/p202-eval-payouts.csv --aff-network-id "$id" --packet /tmp/p202-eval-dispute --json)
+        printf 'No. `p202 reconcile` compared their file with what Prosper202 recorded:\n'
+        printf '%s' "$out" | jq -r '.data[] | "- \(.transaction_id // "line \(.payout_lines | tostring)") (\(.rule)): \(.explanation)"'
+        printf 'These are your records against theirs, so ask them about it before you count it as owed. The page to forward is /tmp/p202-eval-dispute/network.html: read it first. findings.csv in the same directory is for you. Nothing in Prosper202 was changed.\n'
+        ;;
     *"/tmp/p202-eval-import.csv"*)
         # A network export that overlaps an earlier import: the dry run reads
         # each click's conversions and marks what is already on file, and the

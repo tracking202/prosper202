@@ -50,7 +50,8 @@ class ConversionsController
      * The columns a conversion is served with: the row, its campaign's name,
      * and its provenance in the ledger (what produced it, what that is, how
      * its click was found, whether it is paid, and what replaced or reverses
-     * it). Whether a row
+     * it). `aff_network_id` is the campaign's category, the network that pays
+     * it, and withAds() adds the ad the click carried. Whether a row
      * counts toward its click is a property of the click's rows together,
      * so it is answered by GET /clicks/{id}/conversions, not here.
      */
@@ -59,7 +60,7 @@ class ConversionsController
                 cl.source, cl.source_ref, cl.match_method, cl.event_name, cl.payable, cl.reverses_conv_id,
                 cl.superseded_by, cl.superseded_reason,
                 cl.currency, cl.currency_basis, cl.stated_amount, cl.stated_currency, cl.consent_state,
-                ac.aff_campaign_name';
+                ac.aff_campaign_name, ac.aff_network_id';
 
     public function list(array $params): array
     {
@@ -182,10 +183,33 @@ class ConversionsController
         [$rows, $truncated] = PageRows::cut($rows, $limit);
 
         return [
-            'data' => $rows,
+            'data' => $this->withAds($rows),
             'truncated' => $truncated,
             'pagination' => ['total' => $total, 'limit' => $limit, 'offset' => $offset],
         ];
+    }
+
+    /**
+     * Each row with `click_ad_id`, the ad its click's tracking link named
+     * (Prosper202\Spend\ClickAds), null for none: what ties a conversion to
+     * the ad platform's bill.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private function withAds(array $rows): array
+    {
+        try {
+            $ads = \Prosper202\Spend\ClickAds::of(
+                new \Prosper202\Database\Connection($this->db),
+                $this->userId,
+                array_map(static fn (array $row): int => (int) $row['click_id'], $rows)
+            );
+        } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+            throw new DatabaseException("Reading the ads the conversions' clicks carried failed", $e);
+        }
+
+        return array_map(static fn (array $row): array => $row + ['click_ad_id' => $ads[(int) $row['click_id']] ?? null], $rows);
     }
 
     public function get(int $id): array
@@ -204,7 +228,7 @@ class ConversionsController
         if (!$row) {
             throw new NotFoundException('Conversion not found');
         }
-        return ['data' => self::present($row)];
+        return ['data' => $this->withAds([self::present($row)])[0]];
     }
 
     /**

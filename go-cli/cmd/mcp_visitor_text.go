@@ -42,7 +42,7 @@ var operatorDimensions = []string{
 var visitorFields = []string{
 	"keyword", "c1", "c2", "c3", "c4", "referer", "landing", "outbound", "ip_address",
 	"region_name", "city_name", "isp_name", "platform_name", "browser_name", "device_name",
-	"gclid", "gbraid", "wbraid", "ttclid", "msclkid", "fbclid", "oppref",
+	"gclid", "gbraid", "wbraid", "ttclid", "msclkid", "fbclid", "oppref", "click_ad_id",
 	"transaction_id", "external_ref", "event_name", "event_id",
 }
 

@@ -1121,7 +1121,7 @@ func TestConversionImportRefusesBadInputBeforeAnyRequest(t *testing.T) {
 		{"JSON object", `{"subid": 1}`, nil, "holds a JSON object", "Wrap the conversions"},
 		{"malformed JSON", `[{"subid": 1},`, nil, "not a JSON array of objects", "Each element"},
 		{"empty JSON array", `[]`, nil, "empty JSON array", "Export"},
-		{"header only", "subid,payout\n", nil, "no conversions", "Export"},
+		{"header only", "subid,payout\n", nil, "no rows under it", "Export"},
 		{"broken quote", "subid,payout\n1,\"4\n2,\"5\"x\n", nil, "not a readable CSV", "unbalanced quote"},
 		{"no subid column", "user,payout\n1,2\n", nil, "no subid column", "--subid-column"},
 		{"override names nothing", "subid,payout\n1,2\n", []string{"--payout-column", "commission"}, `the file's headers are: "subid", "payout"`, "Pass one of those headers"},
