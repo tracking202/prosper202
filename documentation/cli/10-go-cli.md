@@ -194,7 +194,12 @@ and a test fails for a command that is not on it. Search orders by it:
   sentence ends and "and", "then", "plus", "also"; a part with no verb keeps the
   intent of the part before it, and one that points back ("then apply it") prefers
   the command group the part before it found. A table prints the parts below the
-  list.
+  list. Date ranges such as "between December 1 and yesterday" stay together.
+  If search cannot express the entire range, it withholds the suggested command.
+  Choose a report that accepts both `--time-from` and `--time-to` and set both
+  dates as `YYYY-MM-DD`. In "list campaigns then show revenue last week",
+  "last week" specifies the report period. "Show the last one" still selects
+  a campaign.
 
 `good_match` is still about words, with one addition: it is false for a read request
 whose first result is not one of its reads. The verb lists are word lists, not understanding. On 52

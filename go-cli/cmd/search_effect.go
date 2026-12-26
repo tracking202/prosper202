@@ -474,11 +474,44 @@ const (
 
 var stepSeparator = regexp.MustCompile(`(?i)\s*(?:[,;]|[.?!]\s|\b(?:and then|and also|and|then|plus|also|after that)\b)\s*`)
 
+// A date range is one condition on a task. Recognize its shape without
+// assigning dates: search must not pick just one endpoint as the period.
+const (
+	rangeMonth = `(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
+	rangeDay   = `\d{1,2}(?:st|nd|rd|th)?`
+	rangeDate  = `(?:\d{4}-\d{2}-\d{2}|today|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day|` +
+		`(?:` + rangeMonth + `(?:\s+` + rangeDay + `)?|` + rangeDay + `\s+` + rangeMonth + `)(?:,?\s+\d{4})?)`
+)
+
+var taskDateRange = regexp.MustCompile(`(?i)\b(?:between|from)\s+` + rangeDate + `\s+(?:and|to|through)\s+` + rangeDate + `\b`)
+
+// splitTaskClauses keeps commas and conjunctions inside date ranges.
+// Use the original text for step names, including capitalization.
+func splitTaskClauses(query string) []string {
+	windows := taskDateRange.FindAllStringIndex(query, -1)
+	if len(windows) == 0 {
+		return stepSeparator.Split(query, -1)
+	}
+	var parts []string
+	start := 0
+	for _, sep := range stepSeparator.FindAllStringIndex(query, -1) {
+		for len(windows) > 0 && windows[0][1] <= sep[0] {
+			windows = windows[1:]
+		}
+		if len(windows) > 0 && sep[0] >= windows[0][0] && sep[1] <= windows[0][1] {
+			continue
+		}
+		parts = append(parts, query[start:sep[0]])
+		start = sep[1]
+	}
+	return append(parts, query[start:])
+}
+
 // requestParts splits a request at its commas and conjunctions; a part with
 // no word to search for is dropped.
 func requestParts(query string) []string {
 	var out []string
-	for _, p := range stepSeparator.Split(query, -1) {
+	for _, p := range splitTaskClauses(query) {
 		p = strings.Trim(p, " \t\n.?!:")
 		// A bare ID or ordinal after a comma or "and" extends the preceding
 		// selection. It cannot be a separate task.
@@ -1148,7 +1181,22 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	singular, plural, member := false, false, false
 	var subject []string
 	lookup, _ := lookupWords(clause)
-	for _, word := range positionWords(lookup) {
+	lookup = positionWords(lookup)
+	for i := 0; i < len(lookup); i++ {
+		word := lookup[i]
+		// A report for "last week" or "last 7 days" names a time span,
+		// not a position or a count in the previous list.
+		if word == "last" {
+			j := i + 1
+			if j < len(lookup) && (quantityDigits.MatchString(lookup[j]) || quantityWords[lookup[j]]) {
+				j++
+			}
+			if j < len(lookup) && daySpans[strings.TrimSuffix(lookup[j], "s")] {
+				subject = append(subject, lookup[i:j+1]...)
+				i = j
+				continue
+			}
+		}
 		switch {
 		case word == ask.verb || intentAsking[word]:
 		case word == "one" || word == "single" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word) || relativePositions[stemWord(word)]:

@@ -2146,3 +2146,58 @@ func TestSearchDistinguishesFetchingAndCheckingLinks(t *testing.T) {
 		}
 	}
 }
+
+// "And" joins the endpoints of one report window. A following verb may
+// still start a separate request with its own answer.
+func TestSearchPreservesDateRangesInCompoundRequests(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	setSearchClock(t, 2026, 12, 26)
+	for _, query := range []string{
+		"what did we spend between December 1 and yesterday",
+		"clicks by country between December 1 and yesterday",
+		"revenue between Monday and Friday",
+		"total spend between 2026-12-01 and 2026-12-07",
+		"ad spend between Dec 1 and Dec 7",
+		"clicks between January 1, 2025 and March 31, 2025",
+	} {
+		a := searchJSON(t, query)
+		if len(a.Steps) != 0 || a.GoodMatch || len(a.Results) == 0 || a.Results[0].Try != "" || !strings.Contains(a.Hint, "--time-from") {
+			t.Errorf("%q: %d tasks, good_match %v, hint %q, results %+v", query, len(a.Steps), a.GoodMatch, a.Hint, a.Results)
+		}
+		if out, _, err := executeCommand("search", "--quiet", query); err == nil || out != "" {
+			t.Errorf("%q: printed %q for an unresolved range", query, out)
+		}
+	}
+	window := "what did we spend between December 1 and yesterday"
+	for _, join := range []string{" and ", " then ", ", "} {
+		a := searchJSON(t, window+join+"list users")
+		if len(a.Steps) != 2 || a.Steps[0].Part != window || a.Steps[0].GoodMatch ||
+			a.Steps[1].Part != "list users" || len(a.Steps[1].Results) == 0 || a.Steps[1].Results[0].Command != "p202 user list" {
+			t.Errorf("%q: got %d tasks, expected one date range and one user list", join, len(a.Steps))
+		}
+	}
+	named := searchJSON(t, `create a campaign named "between Monday and Friday"`)
+	if strings.Contains(named.Hint, "--time-from") || len(named.Steps) != 0 {
+		t.Errorf("a campaign name became a report window: %q", named.Hint)
+	}
+	oneDay := searchJSON(t, "clicks by country yesterday")
+	if !oneDay.GoodMatch || len(oneDay.Results) == 0 || !strings.Contains(oneDay.Results[0].Try, "--period yesterday") {
+		t.Error("lost the single-day report")
+	}
+}
+
+func TestSearchKeepsLastWeekSeparateFromTheLastRecord(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, q := range []string{"show total revenue last week", "show clicks last month", "show total revenue last 7 days"} {
+		one := searchJSON(t, q)
+		both := searchJSON(t, "list campaigns then "+q)
+		if len(both.Steps) != 2 || len(both.Steps[1].Results) == 0 || len(one.Results) == 0 ||
+			both.Steps[1].Results[0].Command != one.Results[0].Command {
+			t.Errorf("%q no longer finds the same report after a campaign list", q)
+		}
+	}
+	last := searchJSON(t, "list campaigns then show the last one")
+	if len(last.Steps) != 2 || len(last.Steps[1].Results) == 0 || last.Steps[1].Results[0].Command != "p202 campaign get" {
+		t.Error("lost the last campaign selection")
+	}
+}
