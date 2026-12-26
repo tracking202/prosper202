@@ -248,6 +248,39 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         $reader->close();
     }
 
+    public function testATableThatIsAlwaysBusyDoesNotKeepTheRestWaiting(): void
+    {
+        self::byWeek('202_clicks', -2, 150);
+        self::byId();
+        $reader = self::another();
+        self::assertTrue($reader->query('START TRANSACTION'));
+        self::assertInstanceOf(\mysqli_result::class, $reader->query('SELECT COUNT(*) FROM 202_clicks'));
+
+        $busy = '202_clicks was busy';
+        self::assertSame(['changed' => [], 'stopped' => $busy, 'failed' => []], self::keep());
+        self::assertSame(
+            ['changed' => [self::BY_ID => [101, 1]], 'stopped' => $busy, 'failed' => []],
+            self::keep(self::NOW + 3600)
+        );
+        self::assertTrue($reader->query('COMMIT'));
+        $reader->close();
+    }
+
+    public function testABoundBelowZeroIsReadAndTheOthersAreDone(): void
+    {
+        self::byId();
+        self::q('ALTER TABLE 202_clicks MODIFY click_time INT NOT NULL');
+        try {
+            self::partition('202_clicks', 'click_time', ['old' => -1, 'last' => 'MAXVALUE']);
+            $report = self::keep();
+            self::assertSame([], $report['failed']);
+            self::assertSame(['202_clicks', self::BY_ID], array_keys($report['changed']));
+        } finally {
+            self::q('ALTER TABLE 202_clicks REMOVE PARTITIONING');
+            self::q('ALTER TABLE 202_clicks MODIFY click_time INT UNSIGNED NOT NULL');
+        }
+    }
+
     public function testARunPastItsTimeChangesNothingAndSaysSo(): void
     {
         self::byId();

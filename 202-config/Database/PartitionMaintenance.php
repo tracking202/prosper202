@@ -21,8 +21,10 @@ use Prosper202\Database\Schema\PartitionStrategy;
  * partition, never lost: REORGANIZE PARTITION copies what it finds. Clicks
  * wait while a table changes (0.1 s as a rule, 1 to 3 s while the server is
  * busy writing), so a run ends at the first change over SLOW_SECONDS, or the
- * first table not free within LOCK_SECONDS, and the next run goes on. Folding
- * a few partitions at a time was no shorter a wait, and more of them.
+ * first table not free within LOCK_SECONDS, and the next run goes on. Each
+ * hour starts at another table, so one that is always busy does not keep the
+ * rest waiting. Folding a few partitions at a time was no shorter a wait, and
+ * more of them.
  */
 final class PartitionMaintenance
 {
@@ -84,9 +86,12 @@ final class PartitionMaintenance
     private function run(float $deadline): array
     {
         $report = ['changed' => [], 'stopped' => null, 'failed' => []];
-        foreach ($this->tables() as $table => $partitions) {
+        $tables = $this->tables();
+        $first = $tables === [] ? 0 : intdiv($this->now, 3600) % count($tables);
+        foreach (array_slice($tables, $first) + $tables as $table => $below) {
             $byWeek = self::columns()[$table]['week'];
             try {
+                $partitions = self::partitions($below);
                 $change = $this->statement($table, $partitions, $byWeek);
                 if ($change === null) {
                     continue;
@@ -212,7 +217,7 @@ final class PartitionMaintenance
      * The tables still partitioned as the installer did it. One an operator
      * partitioned another way is left alone.
      *
-     * @return array<string, non-empty-list<array{name: string, below: ?int}>>
+     * @return array<string, non-empty-array<string, string>> table => partition => its upper bound, in order
      */
     private function tables(): array
     {
@@ -230,17 +235,27 @@ final class PartitionMaintenance
         ));
         $tables = [];
         foreach ($rows as $row) {
-            $below = (string) $row['below'];
-            if ($below !== 'MAXVALUE' && preg_match('/^\d+$/D', $below) !== 1) {
-                throw new QueryException('Partition ' . $row['name'] . ' of ' . $row['tbl'] . ' ends at ' . $below);
-            }
-            $tables[(string) $row['tbl']][] = [
-                'name' => (string) $row['name'],
-                'below' => $below === 'MAXVALUE' ? null : (int) $below,
-            ];
+            $tables[(string) $row['tbl']][(string) $row['name']] = (string) $row['below'];
         }
 
         return $tables;
+    }
+
+    /**
+     * @param non-empty-array<int|string, string> $below
+     * @return non-empty-list<array{name: string, below: ?int}>
+     */
+    private static function partitions(array $below): array
+    {
+        $partitions = [];
+        foreach ($below as $name => $bound) {
+            if ($bound !== 'MAXVALUE' && preg_match('/^-?\d+$/D', $bound) !== 1) {
+                throw new QueryException('partition ' . $name . ' ends at ' . $bound);
+            }
+            $partitions[] = ['name' => (string) $name, 'below' => $bound === 'MAXVALUE' ? null : (int) $bound];
+        }
+
+        return $partitions;
     }
 
     /** @return array<string, array{column: string, week: bool}> */
