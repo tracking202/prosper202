@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 
 	"p202/internal/api"
 	"p202/internal/output"
@@ -106,10 +108,36 @@ var changeApplyCmd = &cobra.Command{
 
 		data, err := c.Post("staged-changes/"+args[0]+"/apply", nil)
 		if err != nil {
+			if hint := adGroupCreateReconcileHint(err, "", ""); hint != "" {
+				return withHint(err, "%s", hint)
+			}
+			if applyAnswerLost(err) {
+				return withHint(err, "The change may have been applied. Run `p202 change show %s --json` and read its status and last_error before applying it again.", args[0])
+			}
 			return err
 		}
 		return render(data)
 	},
+}
+
+// A proxy may have lost the server's answer to a write. A structured 503
+// from the server (e.g. an upgrade is pending) keeps its own guidance.
+func writeGatewayError(err error) *api.APIError {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusBadGateway || apiErr.Status == http.StatusGatewayTimeout ||
+		(apiErr.Status == http.StatusServiceUnavailable && apiErr.Raw == nil)) {
+		return apiErr
+	}
+	return nil
+}
+
+func applyAnswerLost(err error) bool {
+	apiErr := writeGatewayError(err)
+	if apiErr == nil {
+		return false
+	}
+	details, _ := apiErr.Raw["details"].(map[string]interface{})
+	return details["upstream"] == nil
 }
 
 var changeDiscardCmd = &cobra.Command{

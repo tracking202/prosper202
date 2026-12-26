@@ -1176,10 +1176,21 @@ and sends nothing. With `--staged` a write is proposed for a person to apply. `a
 replaces it whole); `unchanged: true` means nothing was sent, `previous` what a write replaced. A 404 is an id
 this ad account does not have; a 422 naming `api_key` a key OpenAI refused (`ad-connection update --api-key-file`),
 naming `id` an archived object (or activating an ended campaign); a 409 OpenAI refusing it (do not send it again
-unchanged); a 429 its rate limit (exit 7: wait `retry_after_seconds`, nothing was changed). A 503 (no answer) or a
-502 with `details.reason` `unconfirmed` on a write may have been applied: run `p202 ad-campaign get` before sending
-it again. Spend is in major units of the ad account's currency; an answer it cannot read is a 502, never a 0. Spend is as OpenAI reports it now:
-the last days can still change.
+unchanged). A 409 with `details.reason` `stale` means the settings changed. Read the group and preview again.
+For a 429 (exit 7), wait `retry_after_seconds`. Nothing was changed.
+
+If `--like` has an incomplete or unsupported bid, choose another group or set `--target` explicitly.
+The billing event and any audience bid multipliers must still be readable. A 502 with `details.reason`
+`unreadable_answer` during this check means nothing was sent.
+
+If the response to a write is lost or a 502 reports `details.reason` `unconfirmed`, check what happened before retrying.
+
+- For `create-ad-group`, run `p202 ad-campaign list <conn> --level ad-groups --campaign-id <cmpn_…> --json`
+  and look for the new group. Follow `meta.after` with `--after` if there are more pages.
+- For updates, run `p202 ad-campaign get <conn> <id> --json`. Include `--level ad-groups` or `--level ads` as appropriate.
+- If `change apply` lost its response, run `p202 change show <id> --json` and check `status` and `last_error`.
+
+Spend is in major units of the ad account's currency. An unreadable answer returns a 502. Recent days can still change.
 
 ### Reports
 

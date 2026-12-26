@@ -164,3 +164,101 @@ func TestCreateAdGroupGoesToItsCampaignAndStages(t *testing.T) {
 		t.Errorf("body %v", got)
 	}
 }
+
+func TestCreateAdGroupUnconfirmedHintsReconcileDirectAndStagedWrites(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+		args []string
+	}{
+		{"direct", "/api/v3/ad-connections/3/campaigns/cmpn_1/ad-groups",
+			[]string{"ad-campaign", "create-ad-group", "3", "cmpn_1", "--name", "Budget trips", "--theme", "budget", "--like", "adgrp_2", "--hint", "budget trips", "--json"}},
+		{"staged apply", "/api/v3/staged-changes/chg_1/apply", []string{"change", "apply", "chg_1", "--force", "--json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != tc.path {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadGateway)
+				w.Write([]byte(`{"error":true,"status":502,"message":"OpenAI did not confirm this creation.","details":{"upstream":"openai_ads","reason":"unconfirmed","action":"create-ad-group","connection_id":3,"campaign_id":"cmpn_1"}}`))
+			}))
+			t.Cleanup(srv.Close)
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			writeTestConfig(t, tmp, srv.URL, "test-key")
+			_, _, err := executeCommand(tc.args...)
+			if err == nil || exitCodeForError(err) != ExitServer {
+				t.Fatalf("expected an upstream error, got %v", err)
+			}
+			hint := hintFor(err)
+			if !strings.Contains(hint, "p202 ad-campaign list 3 --level ad-groups --campaign-id cmpn_1 --json") ||
+				!strings.Contains(hint, "reconcile the result before resubmitting") || strings.Contains(hint, "Wait a minute") {
+				t.Errorf("unsafe or unscoped recovery hint: %q", hint)
+			}
+		})
+	}
+}
+
+// Any write can be staged, so a lost answer to an apply is not about ads: the
+// change's record says what happened. A platform's own answer keeps its hint.
+func TestALostAnswerToAnApplyPointsAtTheChange(t *testing.T) {
+	const page = "<html><head><title>Bad Gateway</title></head></html>"
+	upstream := func(platform, action string) string {
+		return `{"error":true,"status":502,"message":"Not confirmed.","details":{"upstream":"` + platform + `","reason":"unconfirmed","action":"` + action + `","connection_id":3}}`
+	}
+	apply := []string{"change", "apply", "chg_1", "--force", "--json"}
+	create := []string{"ad-campaign", "create-ad-group", "3", "cmpn_1", "--name", "Budget trips", "--theme", "budget", "--like", "adgrp_2", "--hint", "budget trips", "--json"}
+	const ofChange = "p202 change show chg_1"
+	const checkGroups = "p202 ad-campaign list 3 --level ad-groups --campaign-id cmpn_1 --json"
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		args       []string
+		want       string
+	}{
+		{"a proxy's 502", page, http.StatusBadGateway, apply, ofChange},
+		{"a proxy's 503", page, http.StatusServiceUnavailable, apply, ofChange},
+		{"an upgrade is pending", `{"code":"upgrade_pending","message":"Upgrade required."}`, http.StatusServiceUnavailable, apply, "202-config/upgrade.php"},
+		{"a proxy's 504", page, http.StatusGatewayTimeout, apply, ofChange},
+		{"OpenAI on a target", upstream("openai_ads", "set-target"), http.StatusBadGateway, apply, "OpenAI's Advertiser API did not confirm it"},
+		{"Google Ads", upstream("google_ads", ""), http.StatusBadGateway, apply, "Google Ads did not confirm it"},
+		{"a 503 on a direct create", page, http.StatusServiceUnavailable, create, checkGroups},
+		{"a 504 on a direct create", page, http.StatusGatewayTimeout, create, checkGroups},
+		{"a preview cannot create a group", page, http.StatusBadGateway, append(create, "--dry-run"), "p202 system health"},
+		{"a proposal cannot create a group", page, http.StatusBadGateway, append(create, "--staged"), "p202 system health"},
+		{"a direct target update", upstream("openai_ads", "set-target"), http.StatusBadGateway,
+			[]string{"ad-campaign", "set-target", "3", "adgrp_2", "--target", "42.50", "--json"},
+			"p202 ad-campaign get 3 adgrp_2 --level ad-groups --json"},
+		{"the target changed", `{"error":true,"status":409,"message":"The bid changed.","details":{"reason":"stale"}}`, http.StatusConflict,
+			[]string{"ad-campaign", "set-target", "3", "adgrp_2", "--target", "42.50", "--json"},
+			"preview the change again with --dry-run"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(srv.Close)
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			writeTestConfig(t, tmp, srv.URL, "test-key")
+			_, _, err := executeCommand(tc.args...)
+			exit := ExitServer
+			if tc.status == http.StatusConflict {
+				exit = ExitValidation
+			}
+			if err == nil || exitCodeForError(err) != exit {
+				t.Fatalf("expected exit %d, got %v", exit, err)
+			}
+			hint := hintFor(err)
+			if !strings.Contains(hint, tc.want) || (tc.want != ofChange) == strings.Contains(hint, ofChange) {
+				t.Errorf("hint %q, want %q", hint, tc.want)
+			}
+			if tc.want == ofChange && strings.Contains(hint, "ad group") {
+				t.Errorf("speaks of an ad: %q", hint)
+			}
+		})
+	}
+}

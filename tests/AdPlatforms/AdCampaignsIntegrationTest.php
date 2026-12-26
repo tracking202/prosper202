@@ -609,10 +609,11 @@ final class AdCampaignsIntegrationTest extends TestCase
         self::assertSame([['weekend getaways'], ['cheap flights'], 1], [$preview['change']['context_hints']['added'], $preview['change']['context_hints']['removed'], $preview['change']['context_hints']['kept']]);
         self::assertSame(['budget trips', 'cheap flights'], $preview['expected']);
 
-        foreach ([
+        $refusals = [
             'no expected' => [null, 'expected is required'],
             'stale' => [['budget trips'], 'changed at OpenAI since'],
-        ] as $what => [$expected, $words]) {
+        ];
+        foreach ($refusals as $what => [$expected, $words]) {
             try {
                 $this->campaigns()->setHints(1, $id, 'adgrp_1', ['budget trips', 'weekend getaways'], $expected, false);
                 self::fail($what);
@@ -643,6 +644,55 @@ final class AdCampaignsIntegrationTest extends TestCase
                 self::assertSame('hints', $e->field);
             }
         }
+    }
+
+    /** An empty list is allowed as the snapshot of a new group, never as a replacement. */
+    public function testReplacingHintsNeedsOneHintEvenWhenTheOldListIsEmpty(): void
+    {
+        $id = $this->connect();
+        $controller = new AdCampaignsController(self::$db, 1, $this->api());
+        foreach ([true, false] as $dryRun) {
+            try {
+                $controller->setHints($id, 'adgrp_2', ['hints' => [], 'expected' => ['family travel']], $dryRun);
+                self::fail('An empty replacement was accepted.');
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey('hints', $e->getFieldErrors());
+            }
+        }
+        self::assertSame([], $this->writes());
+        $this->adGroups['adgrp_2']['context_hints'] = [];
+        $body = ['hints' => ['weekend trips'], 'expected' => []];
+        $saved = $controller->setHints($id, 'adgrp_2', $body, false)['data'];
+        self::assertSame($body['hints'], $saved['record']['context_hints']);
+        self::assertCount(1, $this->writes());
+    }
+
+    /** Changing a target still copies the existing audience multipliers. */
+    public function testAnUnreadableAudienceMultiplierCannotBeDroppedByAnExplicitTarget(): void
+    {
+        $id = $this->connect();
+        $this->adGroups['adgrp_1']['bidding_config']['custom_audience_bid_multipliers'] = [
+            ['custom_audience_id' => 'aud_9', 'bid_multiplier_micros' => 'unknown'],
+        ];
+        $spec = [
+            'like' => 'adgrp_1', 'name' => 'Weekend trips', 'hints' => ['weekend trips'],
+            'theme' => 'weekend', 'target' => '20',
+        ];
+        foreach ([true, false] as $dryRun) {
+            foreach (['create', 'edit'] as $action) {
+                try {
+                    if ($action === 'create') {
+                        $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, $dryRun);
+                    } else {
+                        $this->campaigns()->setTarget(1, $id, 'adgrp_1', '20', false, $dryRun);
+                    }
+                    self::fail("The $action dropped an audience bid multiplier.");
+                } catch (AdPlatformUnavailable $e) {
+                    self::assertSame(AdPlatformUnavailable::UNREADABLE, $e->reason);
+                }
+            }
+        }
+        self::assertSame([], $this->writes());
     }
 
     public function testATargetIsSentInExactMicrosAndKeepsTheBillingEventAndMultipliers(): void
@@ -732,6 +782,94 @@ final class AdCampaignsIntegrationTest extends TestCase
         self::assertCount(1, $this->writes());
     }
 
+    /** Source bids that cannot safely be copied to a new group. */
+    public static function incompleteBidCases(): iterable
+    {
+        yield 'fixed bid without cap' => [['strategy' => 'fixed_bid']];
+        yield 'fixed bid with an unreadable cap' => [['strategy' => 'fixed_bid', 'max_bid_micros' => '900000']];
+        yield 'fixed bid with a zero cap' => [['strategy' => 'fixed_bid', 'max_bid_micros' => 0]];
+        yield 'target bid without amount' => [['target_strategy' => 'target_cpa']];
+        yield 'target bid with an unreadable amount' => [
+            ['target_strategy' => 'target_cpc', 'target_micros' => '25000000'],
+        ];
+        yield 'unsupported target bid' => [['target_strategy' => 'another_target', 'target_micros' => 25_000_000]];
+        yield 'unknown strategy' => [['strategy' => 'unknown_bid']];
+        yield 'strategy field could not be decoded' => [['strategy' => false]];
+    }
+
+    /** @dataProvider incompleteBidCases */
+    public function testCopyRefusesAnIncompleteBidBeforePreviewOrCreateUnlessExplicitlyOverridden(array $bid): void
+    {
+        $id = $this->connect();
+        $this->adGroups['adgrp_2']['bidding_config'] = ['billing_event_type' => 'click'] + $bid;
+        $spec = [
+            'name' => 'Budget trips', 'hints' => ['budget trips'], 'theme' => 'budget',
+            'like' => 'adgrp_2', 'status' => 'active',
+        ];
+        foreach ([true, false] as $dryRun) {
+            try {
+                $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, $dryRun);
+                self::fail('a partial or unsupported source bid was treated as AutoBid');
+            } catch (AdPlatformUnavailable $e) {
+                self::assertSame(AdPlatformUnavailable::UNREADABLE, $e->reason);
+                self::assertStringContainsString('Nothing was sent', $e->getMessage());
+            }
+        }
+        self::assertSame([], $this->writes());
+
+        $expected = ['billing_event_type' => 'click', 'strategy' => 'target_cpa', 'target_micros' => 25_000_000];
+        $override = $spec + ['target' => '25'];
+        $preview = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $override, true);
+        self::assertSame($expected, $preview['create']['bidding_config']);
+        $done = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $override, false);
+        self::assertTrue($done['verified']);
+        self::assertSame([$expected], array_column(array_column($this->writes(), 'body'), 'bidding_config'));
+    }
+
+    /** Complete, supported bids keep their strategy in both preview and submission. */
+    public function testCompleteBidsAreCopiedWithoutChangingTheAmountOrStrategy(): void
+    {
+        $id = $this->connect();
+        $spec = ['hints' => ['budget trips'], 'theme' => 'budget', 'like' => 'adgrp_2'];
+        $bids = [
+            ['strategy' => 'fixed_bid', 'max_bid_micros' => 900_001],
+            ['strategy' => 'maximize_clicks'],
+            ['strategy' => 'maximize_conversions'],
+            ['strategy' => 'target_cpc', 'target_micros' => 200_001],
+        ];
+        foreach ($bids as $index => $bid) {
+            $source = $bid;
+            if ($bid['strategy'] === 'target_cpc') {
+                $source = ['target_strategy' => 'target_cpc', 'target_micros' => $bid['target_micros']];
+            }
+            $this->adGroups['adgrp_2']['bidding_config'] = ['billing_event_type' => 'click'] + $source;
+            $expected = ['billing_event_type' => 'click'] + $bid;
+            $spec['name'] = 'Budget trips ' . $index;
+            $preview = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, true);
+            self::assertSame($expected, $preview['create']['bidding_config']);
+            self::assertCount($index, $this->writes());
+            $done = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, false);
+            self::assertTrue($done['verified']);
+            self::assertSame($expected, $this->writes()[$index]['body']['bidding_config']);
+        }
+    }
+
+    /** Automatic bidding omits the strategy and amount on the wire. */
+    public function testCopyKeepsIntentionalAutomaticBidding(): void
+    {
+        $id = $this->connect();
+        $spec = ['name' => 'Budget trips', 'hints' => ['budget trips'], 'theme' => 'budget', 'like' => 'adgrp_2'];
+        foreach ([[], ['strategy' => 'automated_bid']] as $source) {
+            $this->adGroups['adgrp_2']['bidding_config'] = ['billing_event_type' => 'click'] + $source;
+            $preview = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, true);
+            self::assertSame(['billing_event_type' => 'click'], $preview['create']['bidding_config']);
+        }
+        self::assertSame([], $this->writes());
+        $done = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, false);
+        self::assertTrue($done['verified']);
+        self::assertSame(['billing_event_type' => 'click'], $this->writes()[0]['body']['bidding_config']);
+    }
+
     public function testAStagedCreateKeepsItsPreviewAndKeyOnRetry(): void
     {
         $id = $this->connect();
@@ -751,6 +889,13 @@ final class AdCampaignsIntegrationTest extends TestCase
             self::fail('the uncertain write must be reported');
         } catch (UpstreamUnavailableException $e) {
             self::assertSame(AdPlatformUnavailable::UNCONFIRMED, $e->getDetails()['reason']);
+            self::assertSame('create-ad-group', $e->getDetails()['action']);
+            self::assertSame($id, $e->getDetails()['connection_id']);
+            self::assertSame('cmpn_101', $e->getDetails()['campaign_id']);
+            self::assertStringContainsString(
+                "p202 ad-campaign list $id --level ad-groups --campaign-id cmpn_101 --json",
+                $e->getMessage()
+            );
         }
         $first = $this->createIdempotencyHeader();
         unset($this->routes['POST ad_groups'], $this->adGroups['adgrp_1']);

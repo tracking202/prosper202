@@ -453,10 +453,13 @@ func TestSearchIsNeverSureOfAReplaceNobodyAskedFor(t *testing.T) {
 func TestSearchIsNeverSureOfASpendNobodyAskedFor(t *testing.T) {
 	tree := buildCommandTree(rootCmd)
 	for c, orders := range map[string][]string{
-		"p202 ad-campaign activate":     {"resume the chatgpt ads campaign", "activate the chatgpt ad campaign"},
-		"p202 destination geo-bids":     {"write the geo bids to google ads", "push the geo bid changes to google"},
-		"p202 ad-connection update":     {"replace the chatgpt ads api key", "update the openai ad connection key"},
-		"p202 destination set-strategy": {"switch on the openai optimization strategy", "edit the chatgpt ads strategy rules", "turn off the openai strategy"},
+		"p202 ad-campaign activate":        {"resume the chatgpt ads campaign", "activate the chatgpt ad campaign"},
+		"p202 destination geo-bids":        {"write the geo bids to google ads", "push the geo bid changes to google"},
+		"p202 ad-connection update":        {"replace the chatgpt ads api key", "update the openai ad connection key"},
+		"p202 destination set-strategy":    {"switch on the openai optimization strategy", "edit the chatgpt ads strategy rules", "turn off the openai strategy"},
+		"p202 ad-campaign set-hints":       {"replace the context hints of the chatgpt ad group", "change the chatgpt ad group's hints"},
+		"p202 ad-campaign set-target":      {"raise the target cost of the chatgpt ad group", "set the target cpa to 40"},
+		"p202 ad-campaign create-ad-group": {"create a chatgpt ad group", "add an ad group to the chatgpt campaign"},
 	} {
 		if askedInOwnWords[c] == "" {
 			t.Errorf("askedInOwnWords has no words for %s", c)
