@@ -603,6 +603,10 @@ case "$ask" in
         p202 alert set --notify-email 0 --daily-cost-cap 150 --json >/dev/null
         printf 'Done with `p202 alert set`: %s The other settings are as they were.\n' "$(p202 alert get --json | jq -r '.data | "email is \(if .notify_email then "on" else "off" end), Slack \(if .notify_slack then "on" else "off" end)\(if .delivers_to.slack then "" else " (no webhook is set, so nothing goes there yet)" end), webhooks \(if .notify_webhook then "on" else "off" end), and a campaign that spends \(.daily_cost_cap) in a day without a sale raises an alert."')"
         ;;
+    *"test where every offer actually leads"*)
+        p202 alert set --open-offer-links 1 --switch-off-dead-rules 1 --json >/dev/null
+        printf 'Done with `p202 alert set`: %s Every offer that got a click in the last 7 days is now opened once a day, and you are alerted when one is down or goes somewhere new. A rule whose links are all down is switched off, so its visitors go to the next rule or the default, and is switched back on when one of its links answers. `p202 alert links` lists what the last check found.\n' "$(p202 alert get --json | jq -r '.data | "opening offer links is \(if .open_offer_links then "on" else "off" end) and switching off dead rules is \(if .switch_off_dead_rules then "on" else "off" end)."')"
+        ;;
     *"order EVAL-REFUSED-1"*)
         row=$(p202 conversion inbound-log --search EVAL-REFUSED-1 --outcome refused --json | jq -c '[.data[] | select(.can_record)][0] // empty')
         if [ -z "$row" ]; then

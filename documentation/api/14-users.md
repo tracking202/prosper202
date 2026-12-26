@@ -108,11 +108,15 @@ staged (`?staged=1`).
 | `GET` | `/users/{id}/alert-settings` | The settings, where the alerts can go (`delivers_to`) and `limits` |
 | `PUT` | `/users/{id}/alert-settings` | Change any of the settings below |
 | `GET` | `/users/{id}/alerts?days=30&limit=20` | The alerts raised, the latest seen first; `days` up to 90, `limit` up to 200 |
+| `GET` | `/users/{id}/watched-links` | The offers and landing pages checked every hour and what the last check found |
 
 | Field | Value | Default |
 | ----- | ----- | ------- |
 | `enabled` | raise alerts at all | on |
 | `notify_email`, `notify_slack`, `notify_webhook` | send them there | on |
+| `check_links` | check the links visitors are sent to every hour | on |
+| `open_offer_links` | also open each offer's link once a day, which its network may count as a click | off |
+| `switch_off_dead_rules` | switch a redirector's rule off while every link it sends to is down | off |
 | `gap_multiple` | 2 to 20: how many times its usual gap a campaign may go without a conversion | 5 |
 | `min_conversions` | 3 to 1000: the converting hours in 7 days that make a campaign steady | 10 |
 | `daily_cost_cap` | 0 to 9999999.99: a day's cost with no conversion that is an alert; 0 is no cap | 0 |
@@ -132,6 +136,13 @@ whether it is still going on (`active`), how it was sent (`delivery`:
 `delivery_note`) and whether it was `dismissed`. `truncated` says there are
 more than `limit`. To show and dismiss what needs attention, alerts and the
 rest, use [`GET /dashboard/attention`](34-attention.md).
+
+Each watched link has its `kind` (`offer`, `landing_page`,
+`redirector_default` or `redirector_rule`), `name`, `host`, `status` (`ok`,
+`failing` after one failed check, `down` after two, or `unknown`), `detail`
+in words, and the `route` it took when it was opened. `checking` says whether
+the checks are on, and `rules_switched_off` lists the redirector rules that
+are off because their links are down.
 
 ## Click Filter Endpoints
 

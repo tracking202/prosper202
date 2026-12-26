@@ -40,6 +40,8 @@
         "alert.spend_without_conversions",
         "alert.postback_refusals_spiked",
         "alert.click_ids_missing",
+        "alert.link_down",
+        "alert.link_changed",
         "alert.test"
       ]
     },
@@ -202,6 +204,44 @@
           },
           "data": {
             "$ref": "#/$defs/click_ids_missing"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "alert.link_down"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "alert.link_down.v1"
+          },
+          "data": {
+            "$ref": "#/$defs/link_down"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "alert.link_changed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "alert.link_changed.v1"
+          },
+          "data": {
+            "$ref": "#/$defs/link_changed"
           }
         }
       }
@@ -503,6 +543,114 @@
           "description": "JSON text: a list, one entry per traffic source.",
           "type": "string",
           "minLength": 2
+        }
+      }
+    },
+    "link_down": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alert",
+        "campaign_id",
+        "campaign_name",
+        "message",
+        "url",
+        "incident",
+        "links",
+        "links_down",
+        "rules_switched_off"
+      ],
+      "properties": {
+        "alert": {
+          "const": "link_down"
+        },
+        "campaign_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "campaign_name": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "description": "The page about it; null when the install has no tracking domain.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "links": {
+          "description": "JSON text: a list of at most 50, one entry per link.",
+          "type": "string",
+          "minLength": 2
+        },
+        "links_down": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rules_switched_off": {
+          "description": "Redirector rules switched off until their links answer.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "link_changed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alert",
+        "campaign_id",
+        "campaign_name",
+        "message",
+        "url",
+        "incident",
+        "links",
+        "links_changed"
+      ],
+      "properties": {
+        "alert": {
+          "const": "link_changed"
+        },
+        "campaign_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "campaign_name": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "description": "The page about it; null when the install has no tracking domain.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "incident": {
+          "description": "Names the problem, the same in every delivery about it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "links": {
+          "description": "JSON text: a list of at most 50, one entry per link.",
+          "type": "string",
+          "minLength": 2
+        },
+        "links_changed": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },

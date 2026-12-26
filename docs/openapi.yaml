@@ -19858,7 +19858,7 @@ paths:
       tags: [Users]
       summary: Change the money-loss alert settings
       description: >-
-        Any of the seven settings; the rest keep their values. A body GET
+        Any of the settings; the rest keep their values. A body GET
         answered can be sent back whole: `delivers_to` and `limits` are
         accepted unchanged and refused changed. Applies from the next hourly
         run. Stageable.
@@ -19940,6 +19940,57 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
+
+  /users/{id}/watched-links:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Users]
+      summary: List the links the hourly check watches
+      description: >-
+        The offers and landing pages clicks went to in the last 7 days, and
+        the redirectors' destinations, as the last hourly check found them,
+        and the redirector rules it switched off. The same permission as the
+        alert settings.
+      operationId: listWatchedLinks
+      responses:
+        "200":
+          description: The links
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, checking, days, rules_switched_off]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WatchedLink"
+                  checking:
+                    type: boolean
+                    description: Whether the account's alerts and `check_links` are on.
+                  days:
+                    type: integer
+                    description: How recent a click makes a link one to watch.
+                  rules_switched_off:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        rule_id:
+                          type: integer
+                        rule_name:
+                          type: string
+                        rotator_id:
+                          type: integer
+                        rotator_name:
+                          type: string
+                        switched_off_at:
+                          type: integer
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   # ─── What needs attention ────────────────────────────────────────────
   /dashboard/attention:
@@ -26063,7 +26114,7 @@ paths:
                     type: string
                   description: The events to deliver, each one this install sends — `customer.updated`,
                     `revenue.recorded`, `subscription.changed`, `conversion.recorded`, `engagement.recorded`,
-                    `alert.conversions_stopped`, `alert.spend_without_conversions`, `alert.postback_refusals_spiked`, `alert.click_ids_missing`, `alert.test` — or `["*"]` alone, which also takes the events later versions add. Omitted, null or [] is every event
+                    `alert.conversions_stopped`, `alert.spend_without_conversions`, `alert.postback_refusals_spiked`, `alert.click_ids_missing`, `alert.link_down`, `alert.link_changed`, `alert.test` — or `["*"]` alone, which also takes the events later versions add. Omitted, null or [] is every event
                     this version sends. Any other name is a 422 naming it by position (`events.0`) with the list (a
                     name checked only for its form, `revenue.recoded`, made a hook that received nothing), and
                     anything but a list of strings is a 422 (a lone string was read as no list, and subscribed the
@@ -34204,6 +34255,21 @@ components:
           type: boolean
         notify_webhook:
           type: boolean
+        check_links:
+          type: boolean
+          description: Check the offers and landing pages visitors are sent to every hour (default on).
+        open_offer_links:
+          type: boolean
+          description: >-
+            Also open each offer's link once a day, which its network may
+            count as a click (default off). Off, only whether its host
+            answers is checked.
+        switch_off_dead_rules:
+          type: boolean
+          description: >-
+            Switch a redirector's rule off while every link it sends to is
+            down and the redirector's default answers, and on again when one
+            answers (default off).
         gap_multiple:
           type: integer
           minimum: 2
@@ -34239,6 +34305,64 @@ components:
               type: object
               description: Each number's min and max, and the defaults.
 
+    WatchedLink:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [offer, landing_page, redirector_default, redirector_rule]
+        id:
+          type: integer
+          description: The campaign's, landing page's or redirector's id, or the rule destination's.
+        url_number:
+          type: integer
+          description: 1 to 5 for a campaign that rotates its offer URLs, else 1.
+        campaign_id:
+          type: integer
+          nullable: true
+        name:
+          type: string
+        host:
+          type: string
+          description: The URL's host. The rest of it is not said, since it can carry a network's key.
+        status:
+          type: string
+          enum: [ok, failing, down, unknown]
+          description: >-
+            failing is one failed check and down two in a row; unknown is an
+            answer that may be only for this check, or a link that could not
+            be asked.
+        detail:
+          type: string
+        http_status:
+          type: integer
+          nullable: true
+          description: null when the link was not opened or nothing answered.
+        down_since:
+          type: integer
+          nullable: true
+        route:
+          type: array
+          nullable: true
+          items:
+            type: string
+          description: The hosts it goes through; null for a link never opened.
+        carries_click_values:
+          type: boolean
+          nullable: true
+          description: Whether the address it ends on still has the click's values; null when it has none.
+        changed_at:
+          type: integer
+          nullable: true
+        change:
+          type: string
+          nullable: true
+        checked_at:
+          type: integer
+        opened_at:
+          type: integer
+          nullable: true
+
     RaisedAlert:
       type: object
       properties:
@@ -34246,7 +34370,7 @@ components:
           type: integer
         kind:
           type: string
-          description: conversions_stopped, spend_without_conversions, postback_refusals_spiked, click_ids_missing, or one a later version adds.
+          description: conversions_stopped, spend_without_conversions, postback_refusals_spiked, click_ids_missing, link_down, link_changed, or one a later version adds.
         title:
           type: string
         message:

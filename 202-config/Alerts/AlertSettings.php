@@ -15,6 +15,11 @@ namespace Prosper202\Alerts;
  * minConversions distinct hours of the last LOOKBACK_DAYS; its usual gap is
  * the time between its first and last converting hour over the gaps between
  * (ConversionsStoppedDetector). dailyCostCap 0 is no cap.
+ *
+ * checkLinks is the hourly check of the links visitors are sent to
+ * (Prosper202\Links\LinkWatch). openOfferLinks has it open an offer's link
+ * once a day, which the offer's network may count as a click, so it is off
+ * until asked for. switchOffDeadRules is RuleFailover.
  */
 final class AlertSettings
 {
@@ -26,6 +31,12 @@ final class AlertSettings
     public const MIN_CONVERSIONS_MAX = 1000;
     public const COST_CAP_MAX = 9999999.99;
 
+    /** The settings that are on or off, as a form, the API and the CLI name them. */
+    public const SWITCHES = [
+        'enabled', 'notify_slack', 'notify_email', 'notify_webhook', 'check_links', 'open_offer_links',
+        'switch_off_dead_rules',
+    ];
+
     public function __construct(
         public readonly bool $enabled = true,
         public readonly bool $notifySlack = true,
@@ -34,6 +45,9 @@ final class AlertSettings
         public readonly int $gapMultiple = 5,
         public readonly int $minConversions = 10,
         public readonly string $dailyCostCap = '0.00',
+        public readonly bool $checkLinks = true,
+        public readonly bool $openOfferLinks = false,
+        public readonly bool $switchOffDeadRules = false,
     ) {
         if ($gapMultiple < self::GAP_MULTIPLE_MIN || $gapMultiple > self::GAP_MULTIPLE_MAX) {
             throw new \InvalidArgumentException('Not a gap multiple: ' . $gapMultiple);
@@ -66,14 +80,14 @@ final class AlertSettings
      * switch is '1' or '0'; anything else, a list included, is refused.
      *
      * @param array<string, mixed> $input enabled, notify_slack, notify_email, notify_webhook,
-     *        gap_multiple, min_conversions, daily_cost_cap
+     *        check_links, open_offer_links, switch_off_dead_rules, gap_multiple, min_conversions, daily_cost_cap
      * @return array{0: ?self, 1: array<string, string>}
      */
     public static function fromInput(array $input): array
     {
         $errors = [];
         $switches = [];
-        foreach (['enabled', 'notify_slack', 'notify_email', 'notify_webhook'] as $name) {
+        foreach (self::SWITCHES as $name) {
             $value = $input[$name] ?? null;
             if ($value !== '0' && $value !== '1') {
                 $errors[$name] = 'must be on or off';
@@ -118,6 +132,9 @@ final class AlertSettings
             $gap,
             $min,
             $cap,
+            $switches['check_links'],
+            $switches['open_offer_links'],
+            $switches['switch_off_dead_rules'],
         ), []];
     }
 
@@ -136,6 +153,7 @@ final class AlertSettings
 
     /**
      * @return array{enabled: bool, notify_slack: bool, notify_email: bool, notify_webhook: bool,
+     *     check_links: bool, open_offer_links: bool, switch_off_dead_rules: bool,
      *     gap_multiple: int, min_conversions: int, daily_cost_cap: string}
      */
     public function toArray(): array
@@ -145,6 +163,9 @@ final class AlertSettings
             'notify_slack' => $this->notifySlack,
             'notify_email' => $this->notifyEmail,
             'notify_webhook' => $this->notifyWebhook,
+            'check_links' => $this->checkLinks,
+            'open_offer_links' => $this->openOfferLinks,
+            'switch_off_dead_rules' => $this->switchOffDeadRules,
             'gap_multiple' => $this->gapMultiple,
             'min_conversions' => $this->minConversions,
             'daily_cost_cap' => $this->dailyCostCap,

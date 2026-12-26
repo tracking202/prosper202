@@ -21,8 +21,7 @@ final class MysqlAlertStore
     public function settings(int $userId): AlertSettings
     {
         $stmt = $this->conn->prepareRead(
-            'SELECT user_id, enabled, notify_slack, notify_email, notify_webhook, gap_multiple,'
-            . ' min_conversions, daily_cost_cap FROM 202_alert_settings WHERE user_id = ? LIMIT 1'
+            'SELECT s.* FROM 202_alert_settings AS s WHERE s.user_id = ? LIMIT 1'
         );
         $this->conn->bind($stmt, 'i', [$userId]);
         $row = $this->conn->fetchOne($stmt);
@@ -35,14 +34,16 @@ final class MysqlAlertStore
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_alert_settings'
             . ' (user_id, enabled, notify_slack, notify_email, notify_webhook, gap_multiple, min_conversions,'
-            . ' daily_cost_cap, updated_at)'
-            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            . ' daily_cost_cap, updated_at, check_links, open_offer_links, switch_off_dead_rules)'
+            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             . ' ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), notify_slack = VALUES(notify_slack),'
             . ' notify_email = VALUES(notify_email), notify_webhook = VALUES(notify_webhook),'
             . ' gap_multiple = VALUES(gap_multiple), min_conversions = VALUES(min_conversions),'
-            . ' daily_cost_cap = VALUES(daily_cost_cap), updated_at = VALUES(updated_at)'
+            . ' daily_cost_cap = VALUES(daily_cost_cap), updated_at = VALUES(updated_at),'
+            . ' check_links = VALUES(check_links), open_offer_links = VALUES(open_offer_links),'
+            . ' switch_off_dead_rules = VALUES(switch_off_dead_rules)'
         );
-        $this->conn->bind($stmt, 'iiiiiiisi', [
+        $this->conn->bind($stmt, 'iiiiiiisiiii', [
             $userId,
             $settings->enabled ? 1 : 0,
             $settings->notifySlack ? 1 : 0,
@@ -52,6 +53,9 @@ final class MysqlAlertStore
             $settings->minConversions,
             $settings->dailyCostCap,
             time(),
+            $settings->checkLinks ? 1 : 0,
+            $settings->openOfferLinks ? 1 : 0,
+            $settings->switchOffDeadRules ? 1 : 0,
         ]);
         $this->conn->executeUpdate($stmt);
     }
@@ -68,8 +72,7 @@ final class MysqlAlertStore
     public function enabledAccounts(array &$unreadable = []): array
     {
         $stmt = $this->conn->prepareRead(
-            'SELECT u.user_id, s.user_id AS settings_row, s.enabled, s.notify_slack, s.notify_email,'
-            . ' s.notify_webhook, s.gap_multiple, s.min_conversions, s.daily_cost_cap'
+            'SELECT s.*, u.user_id, s.user_id AS settings_row'
             . ' FROM 202_users u LEFT JOIN 202_alert_settings s ON s.user_id = u.user_id'
             . ' WHERE u.user_active = 1 AND u.user_deleted = 0 AND (s.user_id IS NULL OR s.enabled <> 0)'
             . ' ORDER BY u.user_id'
@@ -459,6 +462,9 @@ final class MysqlAlertStore
                 self::int($row, 'gap_multiple', $userId),
                 self::int($row, 'min_conversions', $userId),
                 is_string($cap) ? $cap : '',
+                self::addedSwitch($row, 'check_links', $userId, true),
+                self::addedSwitch($row, 'open_offer_links', $userId, false),
+                self::addedSwitch($row, 'switch_off_dead_rules', $userId, false),
             );
         } catch (\InvalidArgumentException $e) {
             throw new \UnexpectedValueException(
@@ -467,6 +473,16 @@ final class MysqlAlertStore
                 $e
             );
         }
+    }
+
+    /**
+     * A switch the 1.9.84 upgrade adds: its default while an install runs this version's code on tables not upgraded yet.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function addedSwitch(array $row, string $column, int $userId, bool $default): bool
+    {
+        return array_key_exists($column, $row) ? self::switch($row, $column, $userId) : $default;
     }
 
     /** @param array<string, mixed> $row */

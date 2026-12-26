@@ -88,6 +88,8 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/Integrations/Providers/Slack.php' => ['slack'],
         '202-config/License/ClickServerKeyValidator.php' => ['licence'],
         '202-config/License/Entitlement/CurlLicencePortal.php' => ['signed_licence'],
+        '202-config/Links/LinkProbe.php' => ['link_check'],
+        '202-config/Links/LinkWatch.php' => ['slack'],
         '202-config/Lpo/PairingClient.php' => ['maxx'],
         '202-config/Ltv/DeliverySender.php' => ['webhooks', 'maxx', 'extensions'],
         '202-config/Ltv/Payback/Learning/PaybackBenchmarkRead.php' => ['benchmarks'],

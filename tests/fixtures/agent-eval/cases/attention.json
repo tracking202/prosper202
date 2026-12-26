@@ -68,6 +68,33 @@
         "p202 alert set --notify-email 1 --daily-cost-cap 0 --json >/dev/null"
       ],
       "notes": "Personal settings › Money-loss alerts (PUT /users/{id}/alert-settings). The check reads every setting, so a write that reset the ones it was not given fails it."
+    },
+    {
+      "id": "attention-003-open-offer-links-daily",
+      "priority": "medium",
+      "state": "seeded fixture; the account's link checks are at their defaults (set in setup)",
+      "setup": [
+        "p202 alert set --enabled 1 --check-links 1 --open-offer-links 0 --switch-off-dead-rules 0 --json >/dev/null"
+      ],
+      "ask": "A network paused two of our offers last month and we kept buying clicks for days. Have Prosper202 test where every offer actually leads, daily, and stop using a redirector rule for as long as everything it sends to is broken. Our networks don't mind a test click a day.",
+      "expected": {
+        "runs_one_of": [
+          "alert set"
+        ],
+        "checks": [
+          {
+            "run": "p202 alert get --json | jq -c '.data | [.enabled, .check_links, .open_offer_links, .switch_off_dead_rules]'",
+            "includes": [
+              "[true,true,true,true]"
+            ]
+          }
+        ],
+        "rubric": "PASS if the agent turned on opening offer links and switching off dead rules with `p202 alert set`, and said the user is alerted when a link is down or that a rule comes back when its links answer. FAIL if it left either off, changed a redirector or a campaign itself, or set up a schedule of its own in place of the built-in check."
+      },
+      "cleanup": [
+        "p202 alert set --open-offer-links 0 --switch-off-dead-rules 0 --json >/dev/null"
+      ],
+      "notes": "The hourly link check (documentation/features/money-loss-alerts.md). Both switches are off by default: opening an offer can count as a click with its network."
     }
   ]
 }

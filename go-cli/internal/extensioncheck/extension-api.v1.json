@@ -185,6 +185,33 @@
         "incident": "click_ids_missing:0:1798016400"
       }
     },
+    "alert.link_down": {
+      "permission": "reports:read",
+      "data": {
+        "alert": "link_down",
+        "campaign_id": 0,
+        "campaign_name": "a link you send visitors to",
+        "message": "A link you send visitors to is not working: offer Spring Sale (campaign #42): offer.example.com answered HTTP 404, first seen 1 h ago. Pause their ads or change the link.",
+        "links": "[{\"kind\":\"offer\",\"id\":42,\"url_number\":1,\"campaign_id\":42,\"name\":\"offer Spring Sale (campaign #42)\",\"problem\":\"offer.example.com answered HTTP 404\",\"since\":1798016400}]",
+        "links_down": 1,
+        "rules_switched_off": 0,
+        "url": "https://track.example.com/tracking202/setup/check_links.php#watched-links",
+        "incident": "link_down:0:1798016400"
+      }
+    },
+    "alert.link_changed": {
+      "permission": "reports:read",
+      "data": {
+        "alert": "link_changed",
+        "campaign_id": 0,
+        "campaign_name": "a link you send visitors to",
+        "message": "A link you send visitors to changed: landing page Spring (#7) now goes lp.example.com → else.example.net (before: lp.example.com). Open it and see that it is still the page you are paying for.",
+        "links": "[{\"kind\":\"landing_page\",\"id\":7,\"url_number\":1,\"campaign_id\":0,\"name\":\"landing page Spring (#7)\",\"problem\":\"now goes lp.example.com → else.example.net (before: lp.example.com)\",\"since\":1798016400}]",
+        "links_changed": 1,
+        "url": "https://track.example.com/tracking202/setup/check_links.php#watched-links",
+        "incident": "link_changed:0:1798016400"
+      }
+    },
     "alert.test": {
       "permission": "reports:read",
       "data": {

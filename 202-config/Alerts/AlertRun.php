@@ -78,19 +78,31 @@ final class AlertRun
             new ConversionsStoppedDetector(),
             new SpendWithoutConversionsDetector(),
             new PostbackRefusalSpikeDetector(),
+            ...self::linkDetectors(),
             new ClickIdsMissingDetector(),
         ];
     }
 
+    /** @return list<AlertDetector> what LinkWatch's checks can raise, which it asks for as soon as they are done */
+    public static function linkDetectors(): array
+    {
+        return [new LinkDownDetector(), new LinkChangedDetector()];
+    }
+
     /**
+     * @param ?list<int> $only these accounts alone, for a run beside the hourly one; every account when null
      * @return array{accounts: int, sent: int, failed: int, unsent: int, errors: int}
      */
-    public function run(int $now, int $deadline): array
+    public function run(int $now, int $deadline, ?array $only = null): array
     {
         $report = ['accounts' => 0, 'sent' => 0, 'failed' => 0, 'unsent' => 0, 'errors' => 0];
         $store = new MysqlAlertStore($this->conn);
         $unreadable = [];
         $accounts = $store->enabledAccounts($unreadable);
+        if ($only !== null) {
+            $accounts = array_intersect_key($accounts, array_flip($only));
+            $unreadable = array_intersect_key($unreadable, array_flip($only));
+        }
         foreach ($unreadable as $userId => $why) {
             error_log('Money-loss alerts: account ' . $userId . ' skipped: ' . $why);
             $report['errors']++;
@@ -120,7 +132,7 @@ final class AlertRun
                     . get_class($e) . ': ' . $e->getMessage());
             }
         }
-        if ($reached !== null) {
+        if ($reached !== null && $only === null) {
             $store->saveCursor($reached, $now);
         }
 

@@ -88,6 +88,7 @@ final class AlertsApiIntegrationTest extends TestCase
         $data = self::api()->settings(self::USER)['data'];
 
         $defaults = ['enabled' => true, 'notify_slack' => true, 'notify_email' => true, 'notify_webhook' => true,
+            'check_links' => true, 'open_offer_links' => false, 'switch_off_dead_rules' => false,
             'gap_multiple' => 5, 'min_conversions' => 10, 'daily_cost_cap' => 0.0];
         self::assertSame($defaults, array_diff_key($data, ['delivers_to' => 1, 'limits' => 1]));
         self::assertSame($defaults, $data['limits']['defaults']);

@@ -19,6 +19,7 @@ final class AlertSettingsTest extends TestCase
     private static function valid(): array
     {
         return ['enabled' => '1', 'notify_slack' => '1', 'notify_email' => '0', 'notify_webhook' => '1',
+            'check_links' => '1', 'open_offer_links' => '0', 'switch_off_dead_rules' => '1',
             'gap_multiple' => '6', 'min_conversions' => '25', 'daily_cost_cap' => '150.5'];
     }
 
@@ -29,6 +30,8 @@ final class AlertSettingsTest extends TestCase
         self::assertTrue($defaults->enabled);
         self::assertTrue($defaults->notifyEmail && $defaults->notifySlack && $defaults->notifyWebhook);
         self::assertFalse($defaults->hasCostCap());
+        self::assertTrue($defaults->checkLinks);
+        self::assertFalse($defaults->openOfferLinks || $defaults->switchOffDeadRules, 'one can count a click, one changes a redirector');
         self::assertSame(5, $defaults->gapMultiple);
         self::assertSame(10, $defaults->minConversions);
     }
@@ -41,6 +44,7 @@ final class AlertSettingsTest extends TestCase
         self::assertNotNull($settings);
         self::assertSame([
             'enabled' => true, 'notify_slack' => true, 'notify_email' => false, 'notify_webhook' => true,
+            'check_links' => true, 'open_offer_links' => false, 'switch_off_dead_rules' => true,
             'gap_multiple' => 6, 'min_conversions' => 25, 'daily_cost_cap' => '150.50',
         ], $settings->toArray());
         self::assertTrue($settings->hasCostCap());

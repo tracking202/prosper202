@@ -58,6 +58,12 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             . " PostbackSender's options (" . self::ROUTED . '), body capped',
             self::GUARDED,
         ],
+        '202-config/Links/LinkProbe.php' => [
+            1,
+            "a link the account sends visitors to (Prosper202\\Links\\LinkWatch): WebhookGuard::checkPage() at every hop,"
+            . " PostbackSender's options (" . self::ROUTED . '), body capped',
+            self::GUARDED,
+        ],
         '202-config/Setup/TrackingCheck/InstallRequests.php' => [
             1,
             "the tracking check's requests to this install: the stored tracking domain, WebhookGuard::checkPostback()"
@@ -288,7 +294,7 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 "$path takes its route from neither EgressProxy::routeOptions() nor PostbackSender::curlOptions()"
             );
         }
-        self::assertSame(9, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, InstallRequests,'
+        self::assertSame(10, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, LinkProbe, InstallRequests,'
             . ' PreflightProbe, GuardedCurlTransport, S3Client, RemoteApiClient, CurlLicencePortal');
     }
 

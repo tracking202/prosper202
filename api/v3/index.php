@@ -2459,6 +2459,11 @@ try {
                 $liveUser(PathId::of($ctx));
                 return $alerts()->list(PathId::of($ctx), $queryParams);
             });
+            $r->get('/{id}/watched-links', function ($ctx) use ($auth, $alerts, $db, $liveUser) {
+                $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
+                $liveUser(PathId::of($ctx));
+                return $alerts()->links(PathId::of($ctx));
+            });
         });
 
         // ── What needs attention ─────────────────────────────────────────
@@ -2623,7 +2628,7 @@ try {
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
-                'users'         => '/users[/{id}[/alert-settings|/alerts]]',
+                'users'         => '/users[/{id}[/alert-settings|/alerts|/watched-links]]',
                 'dashboard'     => '/dashboard/attention[/{item}/dismiss|/{item}/restore]',
                 'system'        => '/system/{health|version|db-stats|partitions|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|licence|licence/renew|autocron|host-survey|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split|edge[/key|/refusals]}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',

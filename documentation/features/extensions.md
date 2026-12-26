@@ -143,7 +143,7 @@ extension's signing secret. The type carries its version:
 | --- | --- |
 | `conversion.recorded` | `conversions:read` |
 | `customer.updated`, `revenue.recorded`, `subscription.changed`, `engagement.recorded` | `ltv:read` |
-| `alert.conversions_stopped`, `alert.spend_without_conversions`, `alert.postback_refusals_spiked`, `alert.click_ids_missing`, `alert.test` | `reports:read` |
+| `alert.conversions_stopped`, `alert.spend_without_conversions`, `alert.postback_refusals_spiked`, `alert.click_ids_missing`, `alert.link_down`, `alert.link_changed`, `alert.test` | `reports:read` |
 
 Two more go to their own paths, signed the same way. Answer them with 2xx
 within 10 seconds, only once the work is done, and expect that one may come

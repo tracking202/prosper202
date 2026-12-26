@@ -278,6 +278,15 @@ final class OutboundFlows
             'when' => 'When you check a page.',
             'group' => self::IN_USE,
         ],
+        'link_check' => [
+            'title' => 'Checks of the links you send visitors to',
+            'to' => 'The sites of your offers and landing pages',
+            'sends' => 'A visit to each landing page, and for an offer a connection with no request in it. If you turn on opening'
+                . ' offer links, also a visit to the offer. The address has made-up click values, never a visitor\'s.',
+            'when' => 'Hourly, for the links with a click in the last 7 days; an offer is opened once a day.',
+            'group' => self::UNTIL_OFF,
+            'switch' => ['Personal Settings › Money-loss alerts', '202-account/account.php#money-loss-alerts'],
+        ],
         'address_check' => [
             'title' => 'Address check during setup',
             'to' => 'This install\'s own address, wherever it leads',

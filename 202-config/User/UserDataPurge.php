@@ -231,6 +231,8 @@ final class UserDataPurge
         'DELETE FROM 202_alert_settings WHERE user_id = ?',
         'DELETE FROM 202_alert_state WHERE user_id = ?',
         'DELETE FROM 202_alert_log WHERE user_id = ?',
+        'DELETE FROM 202_link_checks WHERE user_id = ?',
+        'DELETE FROM 202_link_rule_switches WHERE user_id = ?',
         // Whether the user is told of proposed changes, and the ones waiting for a notice.
         'DELETE FROM 202_proposal_notices WHERE user_id = ?',
         // The AI agent limits and the log of what they decided.

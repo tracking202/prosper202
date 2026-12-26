@@ -630,6 +630,8 @@ var searchTasks = []searchTask{
 	{Run: "p202 attention list",
 		Phrases: []string{"what needs attention", "what is wrong with my account", "problems to look at", "campaigns losing money right now",
 			"are my postbacks being sent"}},
+	{Run: "p202 alert links",
+		Phrases: []string{"which offers are down", "broken landing page", "link monitor", "offer link stopped working"}},
 	{Run: "p202 alert set --daily-cost-cap 150",
 		Phrases: []string{"money-loss alerts", "alert settings"}},
 	{Run: "p202 click-filter get",

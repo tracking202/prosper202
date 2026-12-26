@@ -80,6 +80,8 @@ final class ExtensionApi
         'alert.spend_without_conversions' => 'reports:read',
         'alert.postback_refusals_spiked' => 'reports:read',
         'alert.click_ids_missing' => 'reports:read',
+        'alert.link_down' => 'reports:read',
+        'alert.link_changed' => 'reports:read',
         'alert.test' => 'reports:read',
     ];
 

@@ -40,6 +40,8 @@ final class UserTables
             self::proposalNotices(),
             self::alertState(),
             self::alertLog(),
+            self::linkChecks(),
+            self::linkRuleSwitches(),
             self::currencyChanges(),
         ];
     }
@@ -544,6 +546,9 @@ final class UserTables
                 `min_conversions` smallint(5) unsigned NOT NULL DEFAULT '10',
                 `daily_cost_cap` decimal(12,2) NOT NULL DEFAULT '0.00',
                 `updated_at` int(10) unsigned NOT NULL,
+                `check_links` tinyint(1) unsigned NOT NULL DEFAULT '1',
+                `open_offer_links` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `switch_off_dead_rules` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`user_id`),
                 KEY `enabled` (`enabled`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
@@ -640,6 +645,59 @@ final class UserTables
                 PRIMARY KEY (`alert_id`),
                 UNIQUE KEY `incident` (`user_id`, `aff_campaign_id`, `alert_kind`, `incident_key`),
                 KEY `user_seen` (`user_id`, `last_seen_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What the last hourly check of each link an account sends visitors to
+     * found (Prosper202\Links\LinkWatchStore): the address checked, since a
+     * change of it starts the link over; how it stands and since when; and
+     * the routes it is known to take (LinkState). From 1.9.84.
+     */
+    public static function linkChecks(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LINK_CHECKS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LINK_CHECKS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `link_kind` varchar(20) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `link_id` int(10) unsigned NOT NULL,
+                `slot` tinyint(3) unsigned NOT NULL,
+                `campaign_id` int(10) unsigned NOT NULL DEFAULT '0',
+                `label` varchar(500) NOT NULL,
+                `checked_url` text NOT NULL,
+                `link_status` varchar(10) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `detail` varchar(500) NOT NULL,
+                `failures` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `down_since` int(10) unsigned DEFAULT NULL,
+                `http_status` smallint(5) unsigned DEFAULT NULL,
+                `routes` text NOT NULL,
+                `new_route` text DEFAULT NULL,
+                `changed_at` int(10) unsigned DEFAULT NULL,
+                `change_detail` varchar(500) NOT NULL DEFAULT '',
+                `checked_at` int(10) unsigned NOT NULL,
+                `opened_at` int(10) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`user_id`, `link_kind`, `link_id`, `slot`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The redirector rules the link check switched off, to be switched on
+     * again (Prosper202\Links\RuleFailover). From 1.9.84.
+     */
+    public static function linkRuleSwitches(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LINK_RULE_SWITCHES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LINK_RULE_SWITCHES . "` (
+                `rule_id` int(10) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `rotator_id` int(10) unsigned NOT NULL,
+                `switched_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`rule_id`),
+                KEY `user_id` (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

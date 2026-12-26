@@ -14,6 +14,9 @@ use Prosper202\Alerts\AlertRun;
 use Prosper202\Alerts\AlertSettings;
 use Prosper202\Alerts\MysqlAlertStore;
 use Prosper202\Database\Connection;
+use Prosper202\Links\LinkProbe;
+use Prosper202\Links\LinkWatchStore;
+use Prosper202\Links\WatchedLinks;
 
 /**
  * /users/{id}/alert-settings and /users/{id}/alerts: an account's money-loss
@@ -23,7 +26,7 @@ use Prosper202\Database\Connection;
  */
 final class AlertsController
 {
-    private const SWITCHES = ['enabled', 'notify_slack', 'notify_email', 'notify_webhook'];
+    private const SWITCHES = AlertSettings::SWITCHES;
     private const NUMBERS = ['gap_multiple', 'min_conversions', 'daily_cost_cap'];
     /** What GET answers beside the settings, accepted back unchanged by PUT. */
     private const READ_ONLY = ['delivers_to', 'limits'];
@@ -172,6 +175,58 @@ final class AlertsController
             'days' => $days,
             'limit' => $limit,
             'truncated' => count($alerts) > $limit,
+        ];
+    }
+
+    /**
+     * The links the hourly check watches, as Setup › Check Links lists them,
+     * and the redirector rules it switched off. A link's address is said as
+     * its host: the rest can carry a network's key.
+     *
+     * @return array{data: list<array<string, mixed>>, checking: bool, days: int, rules_switched_off: list<array<string, mixed>>}
+     */
+    public function links(int $userId): array
+    {
+        $settings = $this->store->settings($userId);
+        $store = new LinkWatchStore($this->conn);
+        $links = [];
+        foreach ($store->rows($userId) as ['link' => $link, 'state' => $state]) {
+            $route = $state->routes === [] ? null : $state->routes[count($state->routes) - 1];
+            $links[] = [
+                'kind' => $link->kind,
+                'id' => $link->id,
+                'url_number' => $link->slot,
+                'campaign_id' => $link->campaignId > 0 ? $link->campaignId : null,
+                'name' => $link->label,
+                'host' => LinkProbe::hostOf($link->url),
+                'status' => $state->status,
+                'detail' => $state->detail,
+                'http_status' => $state->httpStatus,
+                'down_since' => $state->downSince,
+                'route' => $route['hosts'] ?? null,
+                'carries_click_values' => $route['kept'] ?? null,
+                'changed_at' => $state->changedAt,
+                'change' => $state->changedAt === null ? null : $state->change,
+                'checked_at' => $state->checkedAt,
+                'opened_at' => $state->openedAt > 0 ? $state->openedAt : null,
+            ];
+        }
+        $rules = [];
+        foreach ($store->switchedOff($userId) as $ruleId => $rule) {
+            $rules[] = [
+                'rule_id' => $ruleId,
+                'rule_name' => $rule['rule'],
+                'rotator_id' => $rule['redirector_id'],
+                'rotator_name' => $rule['redirector'],
+                'switched_off_at' => $rule['since'],
+            ];
+        }
+
+        return [
+            'data' => $links,
+            'checking' => $settings->enabled && $settings->checkLinks,
+            'days' => WatchedLinks::DAYS,
+            'rules_switched_off' => $rules,
         ];
     }
 

@@ -907,8 +907,8 @@ network is admitted by `P202_WEBHOOK_ALLOW_NETWORKS` in `202-config.php`, the
 export webhooks' setting; link-local and metadata addresses never are.
 
 `alert.conversions_stopped`, `alert.spend_without_conversions`,
-`alert.postback_refusals_spiked` and `alert.click_ids_missing` are the
-money-loss alerts (Account ›
+`alert.postback_refusals_spiked`, `alert.click_ids_missing`,
+`alert.link_down` and `alert.link_changed` are the money-loss alerts (Account ›
 Personal settings › Money-loss alerts). The cron job's hourly run queues
 them for webhooks subscribed to them, or to every event, unless the account
 turned the alerts or their webhook channel off. All carry `{alert,
@@ -918,7 +918,7 @@ install that shows the problem (the Inbound Log, the campaign, or Check
 Links), `null`
 when the run does not know the install's address.
 `alert.test` is the settings card's "Send a test alert": it goes to every
-webhook subscribed to any of the four alerts (or to every event), carries
+webhook subscribed to any of these alerts (or to every event), carries
 `test: 1` and `campaign_id` 0, and reports no problem.
 `conversions_stopped` adds `last_conversion_at`,
 `seconds_without_conversion`, `usual_gap_seconds` (between converting
@@ -942,8 +942,14 @@ adds), `hours` (the last hours the drop was found in), `clicks` and
 (shares from 0 to 1; the usual one is the median of the days before at the
 same hours), `p_value` (the exact binomial chance of so few clicks with the
 ID at half the usual share) and `since` (the Unix time of the hour the
-incident opened). It is sent once per incident, not once a day. See
-[Money-loss alerts](../features/money-loss-alerts.md).
+incident opened). It is sent once per incident, not once a day.
+`link_down` and `link_changed` are about the account too, and add `links`: a
+JSON list with one object per link, at most 50, carrying `kind` (`offer`,
+`landing_page`, `redirector_default` or `redirector_rule`), `id`,
+`url_number` (1 to 5, for an offer that rotates), `campaign_id` (0 for
+none), `name`, `problem` (what the check found, in words) and `since` (Unix
+time). `link_down` also has `links_down` and `rules_switched_off`;
+`link_changed` has `links_changed`. See [Money-loss alerts](../features/money-loss-alerts.md).
 
 `subscription.changed` carries `{subscription_id, customer_id, action, status,
 previous_status}`. `action` is `upsert`, `renewal`, `cancel` or `refund` for a
@@ -967,7 +973,7 @@ Deliveries can arrive out of order. Read the subscription for its status now.
 `revenue.recorded`, `subscription.changed`, `conversion.recorded`,
 `engagement.recorded`, `alert.conversions_stopped`,
 `alert.spend_without_conversions`, `alert.postback_refusals_spiked`,
-`alert.click_ids_missing`, `alert.test` — or `["*"]` alone, which also takes the events later
+`alert.click_ids_missing`, `alert.link_down`, `alert.link_changed`, `alert.test` — or `["*"]` alone, which also takes the events later
 versions add. Left out (or `[]`) it is every event this version sends. Any
 other name is a `422` naming it by position (`events.0`) with the list: a
 misspelled `revenue.recoded` used to make a webhook that received nothing,

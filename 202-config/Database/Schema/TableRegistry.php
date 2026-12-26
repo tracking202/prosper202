@@ -57,6 +57,9 @@ final class TableRegistry
     public const string PROPOSAL_NOTICES = '202_proposal_notices';
     public const string ALERT_STATE = '202_alert_state';
     public const string ALERT_LOG = '202_alert_log';
+    // The hourly check of the links visitors are sent to (Prosper202\Links\LinkWatch)
+    public const string LINK_CHECKS = '202_link_checks';
+    public const string LINK_RULE_SWITCHES = '202_link_rule_switches';
     public const string CURRENCY_CHANGES = '202_currency_changes';
     public const string USER_DATA_FEEDBACK = 'user_data_feedback';
 

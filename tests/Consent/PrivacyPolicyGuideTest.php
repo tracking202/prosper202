@@ -113,6 +113,8 @@ final class PrivacyPolicyGuideTest extends TestCase
         'alert.spend_without_conversions' => 'money-loss alerts',
         'alert.postback_refusals_spiked' => 'money-loss alerts',
         'alert.click_ids_missing' => 'money-loss alerts',
+        'alert.link_down' => 'money-loss alerts',
+        'alert.link_changed' => 'money-loss alerts',
         'alert.test' => 'money-loss alerts',
     ];
 

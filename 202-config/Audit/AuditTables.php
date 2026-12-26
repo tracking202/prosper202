@@ -208,6 +208,8 @@ final class AuditTables
         '202_messaging_events' => self::QUEUE,
         '202_messaging_attributes' => self::QUEUE,
         '202_alert_state' => self::QUEUE,
+        '202_link_checks' => self::QUEUE,
+        '202_link_rule_switches' => self::QUEUE,
         '202_ipqs_progress' => self::QUEUE,
         '202_ipqs_scores' => self::QUEUE,
         '202_reclick_backfill' => self::QUEUE,

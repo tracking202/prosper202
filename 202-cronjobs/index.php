@@ -372,6 +372,10 @@ function RunHourlyCronJob()
         // recorded, as the GeoIP refresh is: these are outbound fetches.
         RecheckLandingPageCode();
 
+        // The links each account sends visitors to: one that stopped working
+        // or goes somewhere new is told at once. Outbound fetches, as above.
+        WatchLinks();
+
         // ChatGPT Ads spend, for the connections whose sync is on: the
         // trailing 72 hours from OpenAI into the spend ledger. After the hour
         // is recorded: these are outbound fetches.
@@ -1029,6 +1033,23 @@ function RecheckLandingPageCode(): void
         }
     } catch (\Throwable $error) {
         error_log('Landing page code checks failed: ' . $error->getMessage());
+    }
+}
+
+/**
+ * The hourly check of the links visitors are sent to (Prosper202\Links\LinkWatch),
+ * for up to a minute and a half, with the alerts of what it found. A failure is logged and the tier goes on.
+ */
+function WatchLinks(): void
+{
+    try {
+        $line = \Prosper202\Links\LinkWatch::hourly(getDatabaseConnection(), $_SERVER, dirname(__DIR__));
+        if ($line !== null) {
+            echo 'Links: ' . htmlspecialchars($line, ENT_QUOTES) . '<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $error) {
+        error_log('Link checks failed: ' . $error->getMessage());
     }
 }
 
