@@ -27,15 +27,29 @@ final class LinkStateTest extends TestCase
         $once = (new LinkState('u'))->after(self::down(), true, 100);
         self::assertSame([LinkState::FAILING, 1, 100], [$once->status, $once->failures, $once->downSince]);
         $twice = $once->after(self::down(), true, 3700);
-        self::assertSame([LinkState::DOWN, 2, 100, 500], [$twice->status, $twice->failures, $twice->downSince, $twice->httpStatus]);
+        self::assertSame(
+            [LinkState::DOWN, 2, 100, 500],
+            [$twice->status, $twice->failures, $twice->downSince, $twice->httpStatus]
+        );
         $back = $twice->after(self::opened(['a']), true, 7300);
-        self::assertSame([LinkState::OK, 0, null, 7300], [$back->status, $back->failures, $back->downSince, $back->checkedAt]);
-        self::assertSame(LinkState::DOWN, (new LinkState('u'))->after(self::down(true), true, 100, 2)->status, 'asked twice at once');
+        self::assertSame(
+            [LinkState::OK, 0, null, 7300],
+            [$back->status, $back->failures, $back->downSince, $back->checkedAt]
+        );
+        self::assertSame(
+            LinkState::DOWN,
+            (new LinkState('u'))->after(self::down(true), true, 100, 2)->status,
+            'asked twice at once'
+        );
     }
 
     public function testAnAnswerThatIsNoVerdictEndsTheRowOfFailures(): void
     {
-        $asked = (new LinkState('u'))->after(self::down(), true, 1)->after(new LinkAnswer(LinkAnswer::UNKNOWN, 'HTTP 403', true), true, 2);
+        $asked = (new LinkState('u'))->after(self::down(), true, 1)->after(
+            new LinkAnswer(LinkAnswer::UNKNOWN, 'HTTP 403', true),
+            true,
+            2
+        );
         self::assertSame([LinkState::UNKNOWN, 0, null], [$asked->status, $asked->failures, $asked->downSince]);
         self::assertSame(LinkState::FAILING, $asked->after(self::down(), true, 3)->status);
     }
@@ -48,7 +62,11 @@ final class LinkStateTest extends TestCase
             self::assertSame($expected, $state->status, "check $i");
         }
         $down = (new LinkState('u'))->after(self::down(), true, 1)->after(self::down(), true, 2);
-        self::assertSame(LinkState::DOWN, $down->after(self::down(), true, 3, 1, 4)->status, 'one already down stays down');
+        self::assertSame(
+            LinkState::DOWN,
+            $down->after(self::down(), true, 3, 1, 4)->status,
+            'one already down stays down'
+        );
     }
 
     public function testANewRouteIsAChangeWhenItIsFoundTwice(): void
@@ -60,7 +78,10 @@ final class LinkStateTest extends TestCase
         self::assertNotNull($once->newRoute);
         $twice = $once->after(self::opened(['track.example.com', 'other.example.net']), true, 3);
         self::assertSame(3, $twice->changedAt);
-        self::assertSame('now goes track.example.com → other.example.net (before: track.example.com → shop.example.com)', $twice->change);
+        self::assertSame(
+            'now goes track.example.com → other.example.net (before: track.example.com → shop.example.com)',
+            $twice->change
+        );
         self::assertNull($twice->newRoute);
         $again = $twice->after(self::opened(['track.example.com', 'shop.example.com']), true, 4);
         self::assertSame(3, $again->changedAt, 'a route it was seen to take before is no change');
@@ -80,14 +101,20 @@ final class LinkStateTest extends TestCase
     {
         $state = (new LinkState('u'))->after(self::opened(['a.example'], true), true, 1)
             ->after(self::opened(['a.example'], false), true, 2)->after(self::opened(['a.example'], false), true, 3);
-        self::assertSame([3, 'no longer carries your click\'s values to the page it ends on'], [$state->changedAt, $state->change]);
+        self::assertSame(
+            [3, 'no longer carries your click\'s values to the page it ends on'],
+            [$state->changedAt, $state->change]
+        );
     }
 
     public function testWwwAndHttpsOnOneHostAreTheSameRoute(): void
     {
         $state = (new LinkState('u'))->after(self::opened(['Shop.example.com']), true, 1)
             ->after(self::opened(['shop.example.com', 'www.shop.example.com']), true, 2);
-        self::assertSame([[['hosts' => ['shop.example.com'], 'kept' => true]], null], [$state->routes, $state->newRoute]);
+        self::assertSame(
+            [[['hosts' => ['shop.example.com'], 'kept' => true]], null],
+            [$state->routes, $state->newRoute]
+        );
     }
 
     public function testACheckThatOnlyConnectedLeavesTheRouteAlone(): void
@@ -102,7 +129,11 @@ final class LinkStateTest extends TestCase
     {
         $state = new LinkState('u');
         for ($i = 0; $i < 14; $i++) {
-            $state = $state->after(self::opened(["h$i.example"]), true, 2 * $i)->after(self::opened(["h$i.example"]), true, 2 * $i + 1);
+            $state = $state->after(self::opened(["h$i.example"]), true, 2 * $i)->after(
+                self::opened(["h$i.example"]),
+                true,
+                2 * $i + 1
+            );
         }
         self::assertCount(10, $state->routes);
         self::assertSame(['h13.example'], $state->routes[9]['hosts']);

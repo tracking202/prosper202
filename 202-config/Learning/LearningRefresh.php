@@ -192,8 +192,10 @@ final class LearningRefresh
             $before = null; // unreadable: listed again, and what comes of it replaces it
         }
         $failedBefore = $before !== null && $before->failures > 0;
-        if (!$force && $failedBefore && $before->learnerVersion === $setting->version()
-            && $before->nextCheckAt > $ctx->now->getTimestamp()) {
+        if (
+            !$force && $failedBefore && $before->learnerVersion === $setting->version()
+            && $before->nextCheckAt > $ctx->now->getTimestamp()
+        ) {
             return ['outcome' => self::NOT_DUE];
         }
         $started = microtime(true);
@@ -211,7 +213,9 @@ final class LearningRefresh
         }
         $answer = $reason !== null ? ['outcome' => self::ERROR, 'reason' => $reason] : ['outcome' => self::LEFT];
         if ($outOfTime && $this->firstOfRun) {
-            $reason = 'Listing what to learn ran out of time after ' . (int) round(microtime(true) - $started) . ' seconds';
+            $reason = 'Listing what to learn ran out of time after '
+                . (int) round(microtime(true) - $started)
+                . ' seconds';
             error_log("{$what} were not listed in time: {$reason}");
         }
         try {

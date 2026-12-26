@@ -1,5 +1,8 @@
 <?php
 declare(strict_types=1);
+
+use Prosper202\Notifications\SlackWebhook;
+
 class Slack {
 
     /**
@@ -8,7 +11,7 @@ class Slack {
      */
     public function __construct(
         private $webhook_url,
-        private ?\Prosper202\Notifications\SlackWebhook $webhook = null,
+        private ?SlackWebhook $webhook = null,
         private ?\Prosper202\Notifications\SlackNoticeQueue $queue = null,
         private int $accountId = 0,
         private ?\Prosper202\Database\Connection $conn = null
@@ -25,7 +28,7 @@ class Slack {
     {
         try {
             $conn = new \Prosper202\Database\Connection($db);
-            $url = \Prosper202\Notifications\SlackWebhook::ofAccount($conn, $accountId);
+            $url = SlackWebhook::ofAccount($conn, $accountId);
         } catch (\Throwable $e) {
             error_log('Slack: the webhook of account ' . $accountId . ' could not be read: ' . $e->getMessage());
             return null;
@@ -226,7 +229,7 @@ class Slack {
 	}
 
 	foreach ($vars as $key => $value) {
-		$message = str_replace('[' . $key . ']', \Prosper202\Notifications\SlackWebhook::escape((string)($value ?? '')), $message);
+		$message = str_replace('[' . $key . ']', SlackWebhook::escape((string)($value ?? '')), $message);
 	}
 
 	return $message;
@@ -263,7 +266,7 @@ class Slack {
   {
     $hasName = is_scalar($_SERVER['SERVER_NAME'] ?? null) && trim((string) $_SERVER['SERVER_NAME']) !== '';
 
-    return \Prosper202\Notifications\SlackWebhook::body([
+    return SlackWebhook::body([
             "channel"  		=> "#prosper202",
             "text"      	=> $message,
             "username" 		=> self::senderName($_SERVER, $hasName ? null : self::installTrackingDomain()),
@@ -301,7 +304,7 @@ class Slack {
     private function sendMessage(string $message): ?string
     {
         $url = is_string($this->webhook_url) ? $this->webhook_url : '';
-        $this->webhook ??= new \Prosper202\Notifications\SlackWebhook();
+        $this->webhook ??= new SlackWebhook();
 
         return $this->webhook->post($url, $this->payload($message));
     }

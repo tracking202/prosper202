@@ -163,7 +163,10 @@ final class MysqlLicenceAnswerStoreIntegrationTest extends TestCase
         ShellAccessCache::write($this->key, true);
         ShellAccessCache::recordTypedKey($store, $this->key, $no);
         self::assertNull($store->lastAnswer($hash, ShellAccessCache::QUESTION_VALID));
-        self::assertFalse(ShellAccessCache::validWithinGrace($store, $this->key), 'the refusal replaced the cached yes');
+        self::assertFalse(
+            ShellAccessCache::validWithinGrace($store, $this->key),
+            'the refusal replaced the cached yes'
+        );
 
         ShellAccessCache::recordTypedKey($store, $this->key, null);
         ShellAccessCache::recordTypedKey($store, $this->key, ['valid' => true, 'paid' => null]);
@@ -183,13 +186,15 @@ final class MysqlLicenceAnswerStoreIntegrationTest extends TestCase
         $store = new MysqlLicenceAnswerStore(self::$db);
         $now = 1_800_000_000;
         $before = $now - ShellAccessCache::GRACE_SECONDS;
-        foreach ([
+        foreach (
+            [
             'old' => [$before - 1, null],
             'at the edge' => [$before, null],
             'paid later' => [$before - 1, $before],
             'only paid, old' => [null, $before - 1],
             'refused, old' => [$before - 2, $before - 2],
-        ] as $key => [$valid, $paid]) {
+            ] as $key => [$valid, $paid]
+        ) {
             $hash = hash('sha256', $key);
             if ($valid !== null) {
                 $store->saveAnswer($hash, ShellAccessCache::QUESTION_VALID, $key !== 'refused, old', $valid);

@@ -9,7 +9,8 @@ use Prosper202\Database\Connection;
 /** What the last check of each watched link found (202_link_checks), and the rules RuleFailover switched off (202_link_rule_switches). */
 final class LinkWatchStore
 {
-    private const COLUMNS = 'link_kind, link_id, slot, campaign_id, label, checked_url, link_status, detail, failures, down_since,'
+    private const COLUMNS = 'link_kind, link_id, slot, campaign_id, label, checked_url, link_status, detail,'
+        . ' failures, down_since,'
         . ' http_status, routes, new_route, changed_at, change_detail, checked_at, opened_at';
 
     public function __construct(private readonly Connection $conn)
@@ -20,7 +21,8 @@ final class LinkWatchStore
     public function isThere(): bool
     {
         $rows = $this->ifThere(fn (): array => $this->conn->fetchAll($this->conn->prepareRead(
-            'SELECT COUNT(*) AS n FROM (SELECT user_id FROM 202_link_checks UNION ALL SELECT user_id FROM 202_link_rule_switches LIMIT 1) AS t'
+            'SELECT COUNT(*) AS n FROM (SELECT user_id FROM 202_link_checks'
+            . ' UNION ALL SELECT user_id FROM 202_link_rule_switches LIMIT 1) AS t'
         )));
 
         return $rows !== [];
@@ -68,11 +70,18 @@ final class LinkWatchStore
             . ' routes = VALUES(routes), new_route = VALUES(new_route), changed_at = VALUES(changed_at),'
             . ' change_detail = VALUES(change_detail), checked_at = VALUES(checked_at), opened_at = VALUES(opened_at)'
         );
-        $json = static fn (array $value): string => json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        $json = static fn (array $value): string => json_encode(
+            $value,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE
+        );
         $this->conn->bind($stmt, 'isiiissssiiissisii', [
-            $userId, $link->kind, $link->id, $link->slot, $link->campaignId, mb_substr($link->label, 0, 500), $state->url,
-            $state->status, $state->detail, $state->failures, $state->downSince, $state->httpStatus, $json($state->routes),
-            $state->newRoute === null ? null : $json($state->newRoute), $state->changedAt, $state->change, $state->checkedAt,
+            $userId, $link->kind, $link->id, $link->slot, $link->campaignId,
+            mb_substr($link->label, 0, 500), $state->url,
+            $state->status, $state->detail, $state->failures, $state->downSince, $state->httpStatus,
+            $json($state->routes),
+            $state->newRoute === null
+                ? null
+                : $json($state->newRoute), $state->changedAt, $state->change, $state->checkedAt,
             $state->openedAt,
         ]);
         $this->conn->executeUpdate($stmt);

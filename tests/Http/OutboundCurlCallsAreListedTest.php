@@ -54,13 +54,15 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         ],
         '202-config/Setup/LandingPageCheck.php' => [
             1,
-            "a landing page's saved URL (Get LP Code's Check my page): WebhookGuard::checkPage() at every hop,"
+            "a landing page's saved URL (Get LP Code's Check my page): WebhookGuard::checkPage() at every"
+                . ' hop,'
             . " PostbackSender's options (" . self::ROUTED . '), body capped',
             self::GUARDED,
         ],
         '202-config/Links/LinkProbe.php' => [
             1,
-            "a link the account sends visitors to (Prosper202\\Links\\LinkWatch): WebhookGuard::checkPage() at every hop,"
+            "a link the account sends visitors to (Prosper202\\Links\\LinkWatch): WebhookGuard::checkPage() at every"
+                . ' hop,'
             . " PostbackSender's options (" . self::ROUTED . '), body capped',
             self::GUARDED,
         ],
@@ -294,7 +296,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 "$path takes its route from neither EgressProxy::routeOptions() nor PostbackSender::curlOptions()"
             );
         }
-        self::assertSame(10, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, LinkProbe, InstallRequests,'
+        self::assertSame(10, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck,'
+            . ' LinkProbe, InstallRequests,'
             . ' PreflightProbe, GuardedCurlTransport, S3Client, RemoteApiClient, CurlLicencePortal');
     }
 

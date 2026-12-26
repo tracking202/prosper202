@@ -45,8 +45,12 @@ final class FailInBroadCatchTest extends TestCase
         yield 'a guard after the broad catch is no guard' => [sprintf($try, '$this->fail(\'x\')',
             'catch (\\RuntimeException $e) {} catch (\\PHPUnit\\Framework\\AssertionFailedError $f) { throw $f; }'), true];
         $failure = '\\PHPUnit\\Framework\\AssertionFailedError';
-        foreach ([
-            'its subclass guards nothing' => ['catch (\\PHPUnit\\Framework\\ExpectationFailedException $f) { throw $f; }', true],
+        foreach (
+            [
+            'its subclass guards nothing' => [
+                'catch (\\PHPUnit\\Framework\\ExpectationFailedException $f) { throw $f; }',
+                true,
+            ],
             'an empty body' => ["catch ($failure \$f) {}", true],
             'no variable' => ["catch ($failure) {}", true],
             'another exception thrown' => ["catch ($failure \$f) { throw new \\LogicException('x', 0, \$f); }", true],
@@ -55,20 +59,26 @@ final class FailInBroadCatchTest extends TestCase
             'a return above the rethrow' => ["catch ($failure \$f) { return; throw \$f; }", true],
             'a guard named with another type' => ["catch ($failure|\\LogicException \$f) { throw \$f; }", true],
             'a narrow catch between' => ["catch (\\LogicException \$l) {} catch ($failure \$f) { throw \$f; }", false],
-        ] as $name => [$guard, $found]) {
-            yield "guard: $name" => [sprintf($try, '$this->fail(\'x\')', $guard . ' catch (\\RuntimeException $e) {}'), $found];
+            ] as $name => [$guard, $found]
+        ) {
+            yield "guard: $name" => [
+                sprintf($try, '$this->fail(\'x\')', $guard . ' catch (\\RuntimeException $e) {}'),
+                $found,
+            ];
         }
         yield 'swallowed by its own type' => [sprintf($try, '$this->fail(\'x\')', "catch ($failure \$f) {}"), true];
         foreach (['PHPUnit\\Exception', 'Stringable', 'PHPUnit\\Framework\\SelfDescribing'] as $type) {
             yield "the interface $type" => [sprintf($try, '$this->fail(\'x\')', "catch (\\$type \$e) {}"), true];
         }
         $catch = '{ try { $this->fail(\'x\'); } catch (%s $e) {} }';
-        foreach ([
+        foreach (
+            [
             'use RuntimeException as Boom;' => 'Boom',
             'use PHPUnit\\Framework\\{TestCase, AssertionFailedError as Failed};' => 'Failed',
             'use PHPUnit\\Framework\\{Exception as One, TestCase};' => 'One',
             'use LogicException, RuntimeException as Two;' => 'Two',
-        ] as $import => $type) {
+            ] as $import => $type
+        ) {
             yield "imported: $import" => ["<?php\n$import\n" . sprintf($catch, $type) . "\n", true];
         }
         yield 'an import of another class of a broad name' => [

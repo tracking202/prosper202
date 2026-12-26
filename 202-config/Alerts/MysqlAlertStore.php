@@ -476,7 +476,8 @@ final class MysqlAlertStore
     }
 
     /**
-     * A switch the 1.9.84 upgrade adds: its default while an install runs this version's code on tables not upgraded yet.
+     * A switch the 1.9.84 upgrade adds: its default while an install runs this
+     * version's code on tables not upgraded yet.
      *
      * @param array<string, mixed> $row
      */

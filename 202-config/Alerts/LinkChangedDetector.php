@@ -47,7 +47,12 @@ final class LinkChangedDetector implements AlertDetector
             AlertKind::LinkChanged,
             count($lines) === 1 ? 'a link you send visitors to' : count($lines) . ' links you send visitors to',
             $newest,
-            (count($lines) === 1 ? 'A link you send visitors to changed: ' : count($lines) . ' links you send visitors to changed: ')
+            (
+                count($lines) === 1
+                ? 'A link you send visitors to changed: '
+                : count($lines)
+                . ' links you send visitors to changed: '
+            )
                 . LinkDownDetector::named($lines) . '. Open it and see that it is still the page you are paying for.',
             ['links' => LinkDownDetector::facts($links), 'links_changed' => count($lines)]
         )];

@@ -183,7 +183,8 @@ final class AlertsController
      * and the redirector rules it switched off. A link's address is said as
      * its host: the rest can carry a network's key.
      *
-     * @return array{data: list<array<string, mixed>>, checking: bool, days: int, rules_switched_off: list<array<string, mixed>>}
+     * @return array{data: list<array<string, mixed>>, checking: bool, days: int,
+     *     rules_switched_off: list<array<string, mixed>>}
      */
     public function links(int $userId): array
     {

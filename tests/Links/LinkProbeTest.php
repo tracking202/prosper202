@@ -43,7 +43,13 @@ final class LinkProbeTest extends TestCase
             $next = array_shift($answers);
             self::assertIsArray($next, 'no more transfers were expected');
 
-            return $next + ['status' => 200, 'errno' => 0, 'error' => null, 'primary_ip' => self::PUBLIC, 'redirect_url' => null];
+            return $next + [
+                'status' => 200,
+                'errno' => 0,
+                'error' => null,
+                'primary_ip' => self::PUBLIC,
+                'redirect_url' => null,
+            ];
         });
     }
 
@@ -69,7 +75,10 @@ final class LinkProbeTest extends TestCase
             [LinkAnswer::OK, 200, ['net.example.com', 'shop.example.net'], true],
             [$answer->status, $answer->httpStatus, $answer->hosts, $answer->kept]
         );
-        $dropped = $this->probe([['status' => 301, 'redirect_url' => 'https://shop.example.net/p'], []])->open('https://net.example.com/c?s=[[subid]]');
+        $dropped = $this->probe([
+            ['status' => 301, 'redirect_url' => 'https://shop.example.net/p'],
+            [],
+        ])->open('https://net.example.com/c?s=[[subid]]');
         self::assertFalse($dropped->kept);
         self::assertNull($this->probe([[]])->open('https://net.example.com/c')->kept, 'no values to keep');
     }
@@ -83,11 +92,26 @@ final class LinkProbeTest extends TestCase
         yield 'refused to a robot' => [['status' => 403], LinkAnswer::UNKNOWN, false, true];
         yield 'too many requests' => [['status' => 429], LinkAnswer::UNKNOWN, false, true];
         yield 'a redirect to nowhere' => [['status' => 302], LinkAnswer::DOWN, true, true];
-        yield 'too slow' => [['status' => 0, 'errno' => CURLE_OPERATION_TIMEDOUT, 'error' => 'x'], LinkAnswer::DOWN, false, false];
-        yield 'nothing listening' => [['status' => 0, 'errno' => CURLE_COULDNT_CONNECT, 'error' => 'x'], LinkAnswer::DOWN, false, false];
+        yield 'too slow' => [
+            ['status' => 0, 'errno' => CURLE_OPERATION_TIMEDOUT, 'error' => 'x'],
+            LinkAnswer::DOWN,
+            false,
+            false,
+        ];
+        yield 'nothing listening' => [
+            ['status' => 0, 'errno' => CURLE_COULDNT_CONNECT, 'error' => 'x'],
+            LinkAnswer::DOWN,
+            false,
+            false,
+        ];
         yield 'a bad certificate' => [['status' => 0, 'errno' => 60, 'error' => 'x'], LinkAnswer::DOWN, true, true];
         yield 'an answer from another address' => [['primary_ip' => '192.0.2.1'], LinkAnswer::UNKNOWN, false, false];
-        yield 'a body cut at the cap' => [['status' => 200, 'errno' => CURLE_WRITE_ERROR, 'error' => 'x'], LinkAnswer::OK, false, true];
+        yield 'a body cut at the cap' => [
+            ['status' => 200, 'errno' => CURLE_WRITE_ERROR, 'error' => 'x'],
+            LinkAnswer::OK,
+            false,
+            true,
+        ];
     }
 
     /**
@@ -97,17 +121,24 @@ final class LinkProbeTest extends TestCase
     public function testWhatEachAnswerSays(array $reply, string $status, bool $certain, bool $reached): void
     {
         $answer = $this->probe([$reply])->open('https://net.example.com/secret-key?k=1');
-        self::assertSame([$status, $certain, $reached], [$answer->status, $answer->certain, $answer->reached], $answer->detail);
+        self::assertSame(
+            [$status, $certain, $reached],
+            [$answer->status, $answer->certain, $answer->reached],
+            $answer->detail
+        );
         self::assertStringNotContainsString('secret-key', $answer->detail);
         self::assertStringEndsNotWith('.', $answer->detail);
     }
 
     public function testWhatCannotBeAskedIsNoVerdict(): void
     {
-        foreach ([
-            'https://inside.example.com/x' => 'inside.example.com', 'https://[[c1]].example.com/' => 'filled in for each click',
+        foreach (
+            [
+            'https://inside.example.com/x' => 'inside.example.com',
+            'https://[[c1]].example.com/' => 'filled in for each click',
             'ftp://net.example.com/' => 'http', 'not a url' => 'URL',
-        ] as $url => $why) {
+            ] as $url => $why
+        ) {
             foreach (['open', 'connect'] as $how) {
                 $answer = $this->probe([])->$how($url);
                 self::assertSame(LinkAnswer::UNKNOWN, $answer->status, $url);
@@ -116,17 +147,33 @@ final class LinkProbeTest extends TestCase
             }
         }
         $gone = $this->probe([])->connect('https://gone.example.com/');
-        self::assertSame([LinkAnswer::DOWN, false, 'gone.example.com could not be looked up'], [$gone->status, $gone->reached, $gone->detail]);
-        $later = $this->probe([['status' => 302, 'redirect_url' => 'https://gone.example.com/']])->open('https://net.example.com/');
-        self::assertSame([LinkAnswer::DOWN, true, 'gone.example.com, where it redirects, could not be looked up'], [$later->status, $later->reached, $later->detail]);
-        $inside = $this->probe([['status' => 302, 'redirect_url' => 'http://inside.example.com/']])->open('https://net.example.com/');
+        self::assertSame(
+            [LinkAnswer::DOWN, false, 'gone.example.com could not be looked up'],
+            [$gone->status, $gone->reached, $gone->detail]
+        );
+        $later = $this->probe([[
+            'status' => 302,
+            'redirect_url' => 'https://gone.example.com/',
+        ]])->open('https://net.example.com/');
+        self::assertSame(
+            [LinkAnswer::DOWN, true, 'gone.example.com, where it redirects, could not be looked up'],
+            [$later->status, $later->reached, $later->detail]
+        );
+        $inside = $this->probe([[
+            'status' => 302,
+            'redirect_url' => 'http://inside.example.com/',
+        ]])->open('https://net.example.com/');
         self::assertSame(LinkAnswer::UNKNOWN, $inside->status, 'a redirect inward is not followed');
         self::assertCount(2, $this->sent);
     }
 
     public function testRedirectsStopAfterTheLimit(): void
     {
-        $answer = $this->probe(array_fill(0, 11, ['status' => 302, 'redirect_url' => 'https://net.example.com/']))->open('https://net.example.com/');
+        $answer = $this->probe(array_fill(
+            0,
+            11,
+            ['status' => 302, 'redirect_url' => 'https://net.example.com/']
+        ))->open('https://net.example.com/');
         self::assertSame([LinkAnswer::DOWN, 'it redirects more than 10 times'], [$answer->status, $answer->detail]);
         self::assertCount(11, $this->sent);
     }
@@ -163,7 +210,11 @@ $got = (string) fread($conn, 4096);
 if ($got !== '') { fwrite($conn, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); }
 echo strlen($got), "\n";
 PHP);
-        $proc = proc_open([PHP_BINARY, $script, $tls ? 'tls' : 'plain'], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        $proc = proc_open(
+            [PHP_BINARY, $script, $tls ? 'tls' : 'plain'],
+            [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes
+        );
         self::assertIsResource($proc);
         $port = trim((string) fgets($pipes[1]));
         $this->listeners[] = [$proc, $pipes[1], $script];
@@ -174,7 +225,10 @@ PHP);
 
     private static function real(): LinkProbe
     {
-        return new LinkProbe(new WebhookGuard(static fn (string $host): array => $host === 'offer.example.com' ? ['127.0.0.1'] : [], self::LOOPBACK));
+        return new LinkProbe(new WebhookGuard(
+            static fn (string $host): array => $host === 'offer.example.com' ? ['127.0.0.1'] : [],
+            self::LOOPBACK
+        ));
     }
 
     public function testTheRealConnectionSendsTheOfferNothing(): void
@@ -194,7 +248,11 @@ PHP);
     {
         [$port] = $this->listen(true);
         $answer = self::real()->connect('https://offer.example.com:' . $port . '/');
-        self::assertSame([LinkAnswer::DOWN, true, true], [$answer->status, $answer->certain, $answer->reached], $answer->detail);
+        self::assertSame(
+            [LinkAnswer::DOWN, true, true],
+            [$answer->status, $answer->certain, $answer->reached],
+            $answer->detail
+        );
         self::assertStringContainsString('certificate', $answer->detail);
 
         $closed = stream_socket_server('tcp://127.0.0.1:0');
@@ -202,6 +260,10 @@ PHP);
         $free = substr((string) strrchr((string) stream_socket_get_name($closed, false), ':'), 1);
         fclose($closed);
         $answer = self::real()->connect('http://offer.example.com:' . $free . '/');
-        self::assertSame([LinkAnswer::DOWN, false, false], [$answer->status, $answer->certain, $answer->reached], $answer->detail);
+        self::assertSame(
+            [LinkAnswer::DOWN, false, false],
+            [$answer->status, $answer->certain, $answer->reached],
+            $answer->detail
+        );
     }
 }

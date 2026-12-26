@@ -52,8 +52,13 @@ final class LinkState
      * @param int $checks how many checks this answer stands for
      * @param int $downAfter failed checks in a row that make it down this time
      */
-    public function after(LinkAnswer $answer, bool $opened, int $now, int $checks = 1, int $downAfter = self::DOWN_AFTER): self
-    {
+    public function after(
+        LinkAnswer $answer,
+        bool $opened,
+        int $now,
+        int $checks = 1,
+        int $downAfter = self::DOWN_AFTER
+    ): self {
         $failures = $answer->status === LinkAnswer::DOWN ? min(65535, $this->failures + $checks) : 0;
         $status = match (true) {
             $failures > 0 && ($failures >= $downAfter || $this->status === self::DOWN) => self::DOWN,

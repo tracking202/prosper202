@@ -191,12 +191,22 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
             ['Revoke an API key of', 'user', 'served' . self::ADMIN],
             [$review['review']['action'], $review['review']['noun'], $review['review']['record_name']]
         );
-        self::assertContains('Old laptop', array_column($review['review']['removed'], 'value'), (string) json_encode($review));
+        self::assertContains(
+            'Old laptop',
+            array_column($review['review']['removed'], 'value'),
+            (string) json_encode($review)
+        );
         self::assertStringNotContainsString($old, (string) json_encode($review));
 
         // The key itself, in either place, is never stored.
         $before = count(self::api('GET', '/staged-changes', $admins)[1]['data']);
-        foreach (["$keys/$old" => 422, "$keys/by-ref/$old" => 404, "$keys/by-ref/" . substr($old, 1) => 422] as $path => $status) {
+        foreach (
+            [
+            "$keys/$old" => 422,
+            "$keys/by-ref/$old" => 404,
+            "$keys/by-ref/" . substr($old, 1) => 422,
+            ] as $path => $status
+        ) {
             [$answered, , $raw] = self::api('DELETE', "$path?staged=1", $admins);
             self::assertSame($status, $answered, $raw);
         }
@@ -376,12 +386,14 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
 
         // A split test starts over where the write can move visitors, and is not said to where it cannot.
         $page = self::make('/landing-pages', ['landing_page_nickname' => 'Page', 'landing_page_url' => 'https://lp.example/', 'aff_campaign_id' => $campaign], $all)['landing_page_id'];
-        foreach ([
+        foreach (
+            [
             ["/rotators/$rotator/rules/$rule", ['rule_name' => 'USA'], false], ["/rotators/$rotator/rules/$rule", ['status' => 0], true],
             ["/rotators/$rotator/rules", ['rules' => [['id' => $rule] + $ruleBody]], true], ["/rotators/$rotator", ['name' => 'Geo'], false],
             ["/campaigns/$campaign", ['aff_campaign_name' => 'Summer'], false], ["/campaigns/$campaign", ['aff_campaign_url' => 'https://moved.example/'], true],
             ["/landing-pages/$page", ['landing_page_nickname' => 'P'], false], ["/landing-pages/$page", ['landing_page_url' => 'https://moved.example/'], true],
-        ] as [$path, $body, $over]) {
+            ] as [$path, $body, $over]
+        ) {
             $note = (string) self::review(self::stage('PUT', $path, $body, $all), $all)['review']['note'];
             self::assertSame($over ? 1 : 0, preg_match('/starts? (its split test )?over/', $note), $path . ' ' . json_encode($body) . ' ' . $note);
         }

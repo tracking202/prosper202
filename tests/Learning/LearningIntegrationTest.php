@@ -74,7 +74,8 @@ final class LearningIntegrationTest extends TestCase
         $db->query("SET SESSION sql_mode=''");
         (new SchemaInstaller($db))->install();
         // From here as a MySQL 8 server runs it, ONLY_FULL_GROUP_BY above all.
-        $db->query("SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO'");
+        $db->query("SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,"
+            . "ERROR_FOR_DIVISION_BY_ZERO'");
         self::$db = $db;
     }
 
@@ -192,7 +193,11 @@ final class LearningIntegrationTest extends TestCase
         $setting = new FakeLearnedSetting();
         $t0 = time();
         self::refresh($setting)->account(self::OWNER, $t0, microtime(true) + 30, null, null, false);
-        $view = new \Prosper202\Learning\LearningView(self::conn(), new Registry([$setting]), new LearnedSettingStore(self::conn()));
+        $view = new \Prosper202\Learning\LearningView(
+            self::conn(),
+            new Registry([$setting]),
+            new LearnedSettingStore(self::conn())
+        );
         $until = static fn (int $at): ?int => $view->entries(self::OWNER, $at)[0]['stale_until'];
         $due = $t0 + 7 * 86400;
         self::assertSame([null, null, $t0 + 21 * 86400], [$until($t0), $until($due + 7200), $until($due + 7201)]);
@@ -305,7 +310,8 @@ final class LearningIntegrationTest extends TestCase
         pcntl_waitpid($pid, $status);
 
         self::assertTrue($held);
-        self::assertSame('held_default', self::one('SELECT status FROM 202_learned_settings WHERE user_id = ' . self::OWNER
+        self::assertSame('held_default', self::one('SELECT status FROM 202_learned_settings'
+            . ' WHERE user_id = ' . self::OWNER
             . " AND subject_kind = 'ppc_network' AND subject_id = " . self::NETWORK)['status']);
     }
 
@@ -389,7 +395,10 @@ final class LearningIntegrationTest extends TestCase
         $setting = new FakeLearnedSetting();
         $setting->slowListingFor = self::OWNER;
         $setting->listsLate = $listsLate;
-        $listings = static fn (): array => [$setting->listingsFor[self::OWNER] ?? 0, $setting->listingsFor[self::OTHER] ?? 0];
+        $listings = static fn (): array => [
+            $setting->listingsFor[self::OWNER] ?? 0,
+            $setting->listingsFor[self::OTHER] ?? 0,
+        ];
         $row = static fn (): ?array => self::one('SELECT failures, next_check_at, checked_at FROM 202_learned_settings'
             . ' WHERE user_id = ' . self::OWNER . " AND setting_key = 'test.threshold.listing'");
         $budget = 3.0;
@@ -400,7 +409,10 @@ final class LearningIntegrationTest extends TestCase
         self::assertSame([[1, 0], [0, 0]], [$listings(), self::ours($setting)]);
         self::assertSame(['1', (string) ($t1 + 3600), (string) $t1], array_values((array) $row()));
         self::assertSame(1, $tally['outcomes'][LearningRefresh::LEFT] ?? 0);
-        self::assertStringContainsString('Listing what to learn ran out of time after', (string) file_get_contents($this->log));
+        self::assertStringContainsString(
+            'Listing what to learn ran out of time after',
+            (string) file_get_contents($this->log)
+        );
 
         // Before the backoff ends the owner is not listed, and the other account is learned.
         self::refresh($setting)->due($t1 + 3599, microtime(true) + $budget);
@@ -414,7 +426,10 @@ final class LearningIntegrationTest extends TestCase
 
         // A refresh a person asks for does not wait, and a run without the whole budget is not counted.
         $asked = self::refresh($setting)->account(self::OWNER, $t2 + 60, microtime(true) + $budget, null, null, true);
-        self::assertSame([['key' => 'test.threshold', 'subject' => null, 'outcome' => LearningRefresh::LEFT]], $asked['results'] ?? null);
+        self::assertSame(
+            [['key' => 'test.threshold', 'subject' => null, 'outcome' => LearningRefresh::LEFT]],
+            $asked['results'] ?? null
+        );
         self::assertSame([[3, 1], '2'], [$listings(), $row()['failures'] ?? null]);
 
         // Once it answers in time the record is cleared and the account is learned.
@@ -439,7 +454,14 @@ final class LearningIntegrationTest extends TestCase
         $works = new FakeLearnedSetting();
         $t0 = time();
         $run = static fn (int $at, bool $force = false): array => array_column(
-            self::refresh($broken, $works)->account(self::OWNER, $at, microtime(true) + 30, null, null, $force)['results'] ?? [],
+            self::refresh($broken, $works)->account(
+                self::OWNER,
+                $at,
+                microtime(true) + 30,
+                null,
+                null,
+                $force
+            )['results'] ?? [],
             'outcome',
             'key'
         );
@@ -449,7 +471,8 @@ final class LearningIntegrationTest extends TestCase
         $broken->setVersion(2);
         self::assertSame('error', $run($t0 + 3599)['test.broken'], 'a new version is not held back by the old one');
         self::assertSame('error', $run($t0 + 3600, true)['test.broken']);
-        $row = self::one('SELECT status, failures, failure_reason FROM 202_learned_settings WHERE user_id = ' . self::OWNER
+        $row = self::one('SELECT status, failures, failure_reason FROM 202_learned_settings'
+            . ' WHERE user_id = ' . self::OWNER
             . " AND setting_key = 'test.broken.listing'");
         self::assertSame(['failed', '2', 'the fake listing failed'], array_values((array) $row));
     }

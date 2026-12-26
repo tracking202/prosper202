@@ -281,9 +281,11 @@ final class OutboundFlows
         'link_check' => [
             'title' => 'Checks of the links you send visitors to',
             'to' => 'The sites of your offers and landing pages',
-            'sends' => 'A visit to each landing page, and for an offer a connection with no request in it. If you turn on opening'
-                . ' offer links, also a visit to the offer. The address has made-up click values, never a visitor\'s.',
-            'when' => 'Hourly, for the links with a click in the last 7 days; an offer is opened once a day, and hourly while it is down.',
+            'sends' => 'A visit to each landing page, and for an offer a connection with no request in it.'
+                . ' If you turn on opening offer links, also a visit to the offer.'
+                . ' The address has made-up click values, never a visitor\'s.',
+            'when' => 'Hourly, for the links with a click in the last 7 days; an offer is opened once a day,'
+                . ' and hourly while it is down.',
             'group' => self::UNTIL_OFF,
             'switch' => ['Personal Settings › Money-loss alerts', '202-account/account.php#money-loss-alerts'],
         ],

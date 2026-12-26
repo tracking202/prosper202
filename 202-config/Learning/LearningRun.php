@@ -182,22 +182,33 @@ final class LearningRun
         $now = $ctx->now->getTimestamp();
         $key = self::listingKey($setting->key());
         $version = $setting->version();
-        $this->store->recordOutcome($ctx->userId, $key, Subject::account(), $now,
+        $this->store->recordOutcome(
+            $ctx->userId,
+            $key,
+            Subject::account(),
+            $now,
             static function (?LearnedRow $prev) use ($ctx, $key, $version, $now, $reason): LearnedRow {
                 $before = $prev !== null && $prev->learnerVersion === $version ? $prev->failures : 0;
                 $failures = $reason === null ? 0 : $before + 1;
 
                 return new LearnedRow(
-                    $ctx->userId, $key, Subject::account(), $version,
+                    $ctx->userId,
+                    $key,
+                    Subject::account(),
+                    $version,
                     $reason === null ? LearnedStatus::DEFAULT : LearnedStatus::FAILED,
-                    null, [], null, null,
+                    null,
+                    [],
+                    null,
+                    null,
                     $reason,
                     $now,
                     null,
                     $failures,
                     $reason === null ? null : $now + self::backoffSeconds($failures),
                 );
-            });
+            }
+        );
     }
 
     /**

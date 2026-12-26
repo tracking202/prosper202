@@ -56,7 +56,10 @@ final class FailInBroadCatch
                     }
                 }
                 [$close] = self::block($t, $p + 1);
-                $body = array_map(static fn (\PhpToken $x): string => $x->text, array_slice($t, $p + 2, $close - $p - 2));
+                $body = array_map(
+                    static fn (\PhpToken $x): string => $x->text,
+                    array_slice($t, $p + 2, $close - $p - 2)
+                );
                 if ($types === [self::FAILURE] && $body === ['throw', $variable, ';']) {
                     break;
                 }
@@ -93,7 +96,10 @@ final class FailInBroadCatch
                     $prefix = $name . '\\';
                     continue;
                 }
-                $alias = ($t[$k + 1]->id ?? 0) === T_AS ? $t[$k + 2]->text : substr($name, (int) strrpos('\\' . $name, '\\'));
+                $alias = ($t[$k + 1]->id ?? 0) === T_AS ? $t[$k + 2]->text : substr(
+                    $name,
+                    (int) strrpos('\\' . $name, '\\')
+                );
                 $imports[$alias] = $prefix . $name;
                 $k += ($t[$k + 1]->id ?? 0) === T_AS ? 2 : 0;
             }

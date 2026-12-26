@@ -22,7 +22,7 @@ use Prosper202\Notifications\PostbackSender;
  * WebhookGuard and pinned to the address it approved. A refusal there says
  * nothing about the link, so it answers unknown.
  *
- * @phpstan-type Reply array{status: int, errno: int, error: string|null, primary_ip: string|null, redirect_url: string|null}
+ * @phpstan-type Reply array{status: int, errno: int, error: ?string, primary_ip: ?string, redirect_url: ?string}
  */
 final class LinkProbe
 {
@@ -87,7 +87,14 @@ final class LinkProbe
             try {
                 $target = $this->guard->checkPage($hop, $deadline);
             } catch (WebhookUnresolved) {
-                return new LinkAnswer(LinkAnswer::DOWN, $where . $by . ' could not be looked up', $redirects > 0, false, null, $hosts);
+                return new LinkAnswer(
+                    LinkAnswer::DOWN,
+                    $where . $by . ' could not be looked up',
+                    $redirects > 0,
+                    false,
+                    null,
+                    $hosts
+                );
             } catch (WebhookRefused $e) {
                 return self::unknown(rtrim(str_replace('landing page URL', 'URL', $e->getMessage()), '.'));
             }
@@ -114,7 +121,11 @@ final class LinkProbe
 
                 return new LinkAnswer(
                     LinkAnswer::DOWN,
-                    $where . $by . ($certificate ? ' has a certificate browsers refuse' : ' could not be reached') . $why,
+                    $where . $by . (
+                        $certificate
+                        ? ' has a certificate browsers refuse'
+                        : ' could not be reached'
+                    ) . $why,
                     $certificate || $redirects > 0,
                     $certificate,
                     null,
@@ -135,19 +146,48 @@ final class LinkProbe
             if ($status >= 300 && $status < 400) {
                 $next = $reply['redirect_url'];
                 if ($next === null || $next === '') {
-                    return new LinkAnswer(LinkAnswer::DOWN, $said . ' without saying where to go', true, true, $status, $hosts);
+                    return new LinkAnswer(
+                        LinkAnswer::DOWN,
+                        $said . ' without saying where to go',
+                        true,
+                        true,
+                        $status,
+                        $hosts
+                    );
                 }
                 if ($redirects >= self::MAX_REDIRECTS) {
-                    return new LinkAnswer(LinkAnswer::DOWN, 'it redirects more than ' . self::MAX_REDIRECTS . ' times', true, true, $status, $hosts);
+                    return new LinkAnswer(
+                        LinkAnswer::DOWN,
+                        'it redirects more than ' . self::MAX_REDIRECTS . ' times',
+                        true,
+                        true,
+                        $status,
+                        $hosts
+                    );
                 }
                 $hop = $next;
                 continue;
             }
             if ($status >= 200 && $status < 300) {
-                return new LinkAnswer(LinkAnswer::OK, $said, true, false, $status, $hosts, $sent ? str_contains($hop, self::STAND_IN) : null);
+                return new LinkAnswer(
+                    LinkAnswer::OK,
+                    $said,
+                    true,
+                    false,
+                    $status,
+                    $hosts,
+                    $sent ? str_contains($hop, self::STAND_IN) : null
+                );
             }
             if (in_array($status, self::NOT_A_VERDICT, true)) {
-                return new LinkAnswer(LinkAnswer::UNKNOWN, $said . ', which it may answer only this check', true, false, $status, $hosts);
+                return new LinkAnswer(
+                    LinkAnswer::UNKNOWN,
+                    $said . ', which it may answer only this check',
+                    true,
+                    false,
+                    $status,
+                    $hosts
+                );
             }
 
             return new LinkAnswer(LinkAnswer::DOWN, $said, true, $status >= 400 && $status < 500, $status, $hosts);
@@ -157,7 +197,14 @@ final class LinkProbe
     /** @param list<string> $hosts */
     private static function slow(string $where, bool $reached, array $hosts): LinkAnswer
     {
-        return new LinkAnswer(LinkAnswer::DOWN, $where . ' did not answer within ' . self::TIMEOUT . ' seconds', $reached, false, null, $hosts);
+        return new LinkAnswer(
+            LinkAnswer::DOWN,
+            $where . ' did not answer within ' . self::TIMEOUT . ' seconds',
+            $reached,
+            false,
+            null,
+            $hosts
+        );
     }
 
     private static function unknown(string $why): LinkAnswer
@@ -191,7 +238,13 @@ final class LinkProbe
      */
     public static function send(array $options): array
     {
-        $none = ['status' => 0, 'errno' => CURLE_FAILED_INIT, 'error' => 'curl could not be initialised', 'primary_ip' => null, 'redirect_url' => null];
+        $none = [
+            'status' => 0,
+            'errno' => CURLE_FAILED_INIT,
+            'error' => 'curl could not be initialised',
+            'primary_ip' => null,
+            'redirect_url' => null,
+        ];
         $ch = curl_init();
         if ($ch === false) {
             return $none;

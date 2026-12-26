@@ -68,12 +68,30 @@ final class LearningRunTest extends TestCase
 
     public function testAGainThatIsOnlyRoundingIsATie(): void
     {
-        $rounded = PairedGate::judge(new Backtest(array_fill(0, 8, 0.1 + 0.2), array_fill(0, 8, 0.3), 'week', 'absolute error'));
-        self::assertSame([false, 'not better than the expert default on past data'], [$rounded->accepted, $rounded->reason]);
+        $rounded = PairedGate::judge(new Backtest(
+            array_fill(0, 8, 0.1 + 0.2),
+            array_fill(0, 8, 0.3),
+            'week',
+            'absolute error'
+        ));
+        self::assertSame(
+            [false, 'not better than the expert default on past data'],
+            [$rounded->accepted, $rounded->reason]
+        );
         self::assertGreaterThan(0.0, $rounded->meanGain);
         // The same gain on every unit has no spread, and is a gain.
-        self::assertTrue(PairedGate::judge(new Backtest(array_fill(0, 8, 0.3), array_fill(0, 8, 0.25), 'week', 'absolute error'))->accepted);
-        self::assertFalse(PairedGate::judge(new Backtest(array_fill(0, 8, 0.0), array_fill(0, 8, 0.0), 'week', 'absolute error'))->accepted);
+        self::assertTrue(PairedGate::judge(new Backtest(
+            array_fill(0, 8, 0.3),
+            array_fill(0, 8, 0.25),
+            'week',
+            'absolute error'
+        ))->accepted);
+        self::assertFalse(PairedGate::judge(new Backtest(
+            array_fill(0, 8, 0.0),
+            array_fill(0, 8, 0.0),
+            'week',
+            'absolute error'
+        ))->accepted);
     }
 
     public function testASettingsKeyLeavesRoomForItsListing(): void

@@ -72,7 +72,12 @@ final class LinkWatch
         }
         $report = (new self($conn))->run(time(), time() + self::RUN_SECONDS);
         if ($report['tell'] !== []) {
-            $notifier = new AlertNotifier($conn, new SlackWebhook(), null, AlertNotifier::settingsUrl($conn, $server, $installRoot));
+            $notifier = new AlertNotifier(
+                $conn,
+                new SlackWebhook(),
+                null,
+                AlertNotifier::settingsUrl($conn, $server, $installRoot)
+            );
             (new AlertRun($conn, $notifier, AlertRun::linkDetectors()))->run(time(), time() + 30, $report['tell']);
         }
         if ($report['offline']) {
@@ -90,7 +95,15 @@ final class LinkWatch
      */
     public function run(int $now, int $deadline): array
     {
-        $report = ['checked' => 0, 'down' => 0, 'changed' => 0, 'off' => 0, 'on' => 0, 'offline' => false, 'tell' => []];
+        $report = [
+            'checked' => 0,
+            'down' => 0,
+            'changed' => 0,
+            'off' => 0,
+            'on' => 0,
+            'offline' => false,
+            'tell' => [],
+        ];
         /** @var array<int, WatchedLinks> $watched */
         $watched = [];
         $due = [];
@@ -104,7 +117,14 @@ final class LinkWatch
                 array_push($due, ...$this->due($userId, $watched[$userId], $settings, $now));
             } catch (\Throwable $e) {
                 unset($watched[$userId]);
-                error_log('Link checks: account ' . $userId . '\'s links could not be read: ' . get_class($e) . ': ' . $e->getMessage());
+                error_log(
+                    'Link checks: account '
+                    . $userId
+                    . '\'s links could not be read: '
+                    . get_class($e)
+                    . ': '
+                    . $e->getMessage()
+                );
             }
         }
         usort($due, static fn (array $a, array $b): int => $a['state']->checkedAt <=> $b['state']->checkedAt);
@@ -112,11 +132,24 @@ final class LinkWatch
         [$answers, $report['offline']] = $this->ask($due, $deadline);
         foreach ($answers as $i => [$answer, $checks]) {
             ['user' => $userId, 'link' => $link, 'state' => $before, 'open' => $open] = $due[$i];
-            $after = $before->after($answer, $open, $now, $checks, $report['offline'] ? self::DOWN_AFTER_OFFLINE : LinkState::DOWN_AFTER);
+            $after = $before->after(
+                $answer,
+                $open,
+                $now,
+                $checks,
+                $report['offline'] ? self::DOWN_AFTER_OFFLINE : LinkState::DOWN_AFTER
+            );
             try {
                 $this->store->save($userId, $link, $after);
             } catch (\Throwable $e) {
-                error_log('Link checks: account ' . $userId . '\'s ' . $link->key() . ' could not be recorded: ' . $e->getMessage());
+                error_log(
+                    'Link checks: account '
+                    . $userId
+                    . '\'s '
+                    . $link->key()
+                    . ' could not be recorded: '
+                    . $e->getMessage()
+                );
                 continue;
             }
             $report['checked']++;
@@ -151,7 +184,11 @@ final class LinkWatch
                 continue;
             }
             $open = $link->kind === WatchedLink::LANDING_PAGE || ($settings->openOfferLinks
-                && ($state->failures > 0 || $state->newRoute !== null || $state->openedAt <= $now - self::OPEN_OFFER_SECONDS));
+                && (
+                    $state->failures > 0
+                    || $state->newRoute !== null
+                    || $state->openedAt <= $now - self::OPEN_OFFER_SECONDS
+                ));
             $due[] = ['user' => $userId, 'link' => $link, 'state' => $state, 'open' => $open];
         }
 
@@ -211,7 +248,10 @@ final class LinkWatch
             $asked[$what] = [$again, $again->status === LinkAnswer::DOWN && $again->certain ? 2 : 1];
         }
 
-        return [array_map(static fn (string $what): array => $asked[$what], $of), !$reached && count($hosts) >= self::OFFLINE_HOSTS];
+        return [
+            array_map(static fn (string $what): array => $asked[$what], $of),
+            !$reached && count($hosts) >= self::OFFLINE_HOSTS,
+        ];
     }
 
     /**
@@ -239,7 +279,14 @@ final class LinkWatch
                 $off += $done['off'];
                 $on += $done['on'];
             } catch (\Throwable $e) {
-                error_log('Link checks: account ' . $userId . '\'s redirector rules could not be switched: ' . get_class($e) . ': ' . $e->getMessage());
+                error_log(
+                    'Link checks: account '
+                    . $userId
+                    . '\'s redirector rules could not be switched: '
+                    . get_class($e)
+                    . ': '
+                    . $e->getMessage()
+                );
             }
         }
 

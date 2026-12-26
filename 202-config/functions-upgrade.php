@@ -6586,7 +6586,8 @@ class UPGRADE
             $step_ok = _upgrade_measurement_tables([
                 // Hashed emails and phone numbers sent with a sale.
                 \Prosper202\Database\Tables\ConversionTables::contactHashes(),
-                // The hourly check of the links visitors are sent to: its switches, what it found, the rules it switched off.
+                // The hourly check of the links visitors are sent to: its switches, what
+        // it found, the rules it switched off.
                 \Prosper202\Database\Tables\UserTables::alertSettings(),
                 \Prosper202\Database\Tables\UserTables::linkChecks(),
                 \Prosper202\Database\Tables\UserTables::linkRuleSwitches(),

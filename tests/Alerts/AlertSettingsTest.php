@@ -31,7 +31,10 @@ final class AlertSettingsTest extends TestCase
         self::assertTrue($defaults->notifyEmail && $defaults->notifySlack && $defaults->notifyWebhook);
         self::assertFalse($defaults->hasCostCap());
         self::assertTrue($defaults->checkLinks);
-        self::assertFalse($defaults->openOfferLinks || $defaults->switchOffDeadRules, 'one can count a click, one changes a redirector');
+        self::assertFalse(
+            $defaults->openOfferLinks || $defaults->switchOffDeadRules,
+            'one can count a click, one changes a redirector'
+        );
         self::assertSame(5, $defaults->gapMultiple);
         self::assertSame(10, $defaults->minConversions);
     }

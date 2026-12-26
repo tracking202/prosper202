@@ -35,7 +35,11 @@ final class PathIdsAreReadStrictlyTest extends TestCase
         ['#^/ltv/subscriptions/\{ref\}/events$#', 'ref', "the caller's own external subscription id"],
         ['#^/apps/\{id\}/installs/\{uuid\}$#', 'uuid', "an Android install's uuid"],
         ['#^/users/\{id\}/api-keys/\{keyId\}$#', 'keyId', 'an API key is a string'],
-        ['#^/users/\{id\}/api-keys/by-ref/\{ref\}$#', 'ref', "an API key's ref, held to ApiKeyStore::isRef() before it is looked up"],
+        [
+            '#^/users/\{id\}/api-keys/by-ref/\{ref\}$#',
+            'ref',
+            "an API key's ref, held to ApiKeyStore::isRef() before it is looked up",
+        ],
         ['#^/deliveries/\{channel\}/\{id\}/replay$#', 'channel', 'a delivery channel, checked by DeliveriesController::replay() against DeliveryLog::CHANNELS'],
         ['#^/integrations/\{key\}(/|$)#', 'key', "a connection's key (webhook-3), read by Connections::parse(); anything else is a 404"],
         ['#^/ad-connections/\{id\}/(campaigns|ad-groups|ads)/\{objectId\}(/|$)#', 'objectId', "an ad platform's own id (cmpn_…), checked by OpenAiAdsCampaigns::objectId() before it reaches a request"],

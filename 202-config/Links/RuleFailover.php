@@ -43,7 +43,11 @@ final class RuleFailover
             $dead = array_filter($rule->destinations, static fn (array $keys): bool => $is($keys, LinkState::DOWN));
             $answers = array_filter($rule->destinations, static fn (array $keys): bool => $keys === [] || array_filter(
                 $keys,
-                static fn (string $key): bool => !in_array($statuses[$key] ?? null, [LinkState::OK, LinkState::UNKNOWN], true)
+                static fn (string $key): bool => !in_array(
+                    $statuses[$key] ?? null,
+                    [LinkState::OK, LinkState::UNKNOWN],
+                    true
+                )
             ) === []);
             if (isset($switched[$rule->id])) {
                 if ($answers !== [] || $rule->destinations === []) {
@@ -82,14 +86,16 @@ final class RuleFailover
     private function switchOff(int $userId, WatchedRule $rule, int $now): bool
     {
         return $this->conn->transaction(function () use ($userId, $rule, $now): bool {
-            $stmt = $this->conn->prepareWrite('UPDATE 202_rotator_rules AS ru JOIN 202_rotators AS ro ON ro.id = ru.rotator_id'
-                . ' AND ro.user_id = ? SET ru.status = 0 WHERE ru.id = ? AND ru.rotator_id = ? AND ru.status = 1');
+            $stmt = $this->conn->prepareWrite('UPDATE 202_rotator_rules AS ru'
+                . ' JOIN 202_rotators AS ro ON ro.id = ru.rotator_id AND ro.user_id = ?'
+                . ' SET ru.status = 0 WHERE ru.id = ? AND ru.rotator_id = ? AND ru.status = 1');
             $this->conn->bind($stmt, 'iii', [$userId, $rule->id, $rule->redirectorId]);
             if ($this->conn->executeUpdate($stmt) !== 1) {
                 return false;
             }
-            $stmt = $this->conn->prepareWrite('INSERT INTO 202_link_rule_switches (rule_id, user_id, rotator_id, switched_at)'
-                . ' VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE switched_at = VALUES(switched_at)');
+            $stmt = $this->conn->prepareWrite('INSERT INTO 202_link_rule_switches'
+                . ' (rule_id, user_id, rotator_id, switched_at) VALUES (?, ?, ?, ?)'
+                . ' ON DUPLICATE KEY UPDATE switched_at = VALUES(switched_at)');
             $this->conn->bind($stmt, 'iiii', [$rule->id, $userId, $rule->redirectorId, $now]);
             $this->conn->executeUpdate($stmt);
 
@@ -101,8 +107,9 @@ final class RuleFailover
     private function switchOn(int $userId, int $ruleId): bool
     {
         return $this->conn->transaction(function () use ($userId, $ruleId): bool {
-            $stmt = $this->conn->prepareWrite('UPDATE 202_rotator_rules AS ru JOIN 202_rotators AS ro ON ro.id = ru.rotator_id'
-                . ' AND ro.user_id = ? SET ru.status = 1 WHERE ru.id = ? AND ru.status = 0');
+            $stmt = $this->conn->prepareWrite('UPDATE 202_rotator_rules AS ru'
+                . ' JOIN 202_rotators AS ro ON ro.id = ru.rotator_id AND ro.user_id = ?'
+                . ' SET ru.status = 1 WHERE ru.id = ? AND ru.status = 0');
             $this->conn->bind($stmt, 'ii', [$userId, $ruleId]);
             $wasOff = $this->conn->executeUpdate($stmt) === 1;
             $stmt = $this->conn->prepareWrite('DELETE FROM 202_link_rule_switches WHERE rule_id = ? AND user_id = ?');
@@ -119,6 +126,9 @@ final class RuleFailover
         $stmt = $this->conn->prepareRead('SELECT rule_id FROM 202_link_rule_switches WHERE user_id = ?');
         $this->conn->bind($stmt, 'i', [$userId]);
 
-        return array_fill_keys(array_map(static fn (array $row): int => (int) $row['rule_id'], $this->conn->fetchAll($stmt)), true);
+        return array_fill_keys(
+            array_map(static fn (array $row): int => (int) $row['rule_id'], $this->conn->fetchAll($stmt)),
+            true
+        );
     }
 }

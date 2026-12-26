@@ -38,7 +38,10 @@ final class LinkChecksUpgradeIntegrationTest extends TestCase
         self::q('INSERT INTO 202_alert_settings SET user_id = ' . self::USER . ', gap_multiple = 7, updated_at = 1');
         $store = new MysqlAlertStore(new Connection(self::$db));
         $before = $store->settings(self::USER);
-        self::assertSame([7, true, false, false], [$before->gapMultiple, $before->checkLinks, $before->openOfferLinks, $before->switchOffDeadRules]);
+        self::assertSame(
+            [7, true, false, false],
+            [$before->gapMultiple, $before->checkLinks, $before->openOfferLinks, $before->switchOffDeadRules]
+        );
         try {
             foreach ([0, 1] as $rerun) {
                 self::q('DELETE FROM 202_version');
@@ -49,7 +52,10 @@ final class LinkChecksUpgradeIntegrationTest extends TestCase
                 self::assertSame($installed, array_map(self::shape(...), $tables));
                 self::assertSame([['version' => '1.9.84']], self::rows('SELECT version FROM 202_version'));
                 $kept = $store->settings(self::USER);
-                self::assertSame([7, true, $rerun === 1, false], [$kept->gapMultiple, $kept->checkLinks, $kept->openOfferLinks, $kept->switchOffDeadRules]);
+                self::assertSame(
+                    [7, true, $rerun === 1, false],
+                    [$kept->gapMultiple, $kept->checkLinks, $kept->openOfferLinks, $kept->switchOffDeadRules]
+                );
                 self::q('UPDATE 202_alert_settings SET open_offer_links = 1 WHERE user_id = ' . self::USER);
             }
         } finally {

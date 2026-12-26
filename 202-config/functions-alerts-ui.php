@@ -375,7 +375,10 @@ function p202_alerts_card(
     $emailHelp = $contact['email'] === ''
         ? 'Your account has no valid email address; set one under your profile above.'
         : 'To ' . $e($contact['email']) . ', sent by this server\'s mail().';
-    $events = array_map(static fn (AlertKind $kind): string => '<code>' . $e($kind->value) . '</code>', AlertKind::DETECTED);
+    $events = array_map(
+        static fn (AlertKind $kind): string => '<code>' . $e($kind->value) . '</code>',
+        AlertKind::DETECTED
+    );
     $last = array_pop($events);
     $webhookHelp = 'Queued for your account\'s webhooks subscribed to ' . implode(', ', $events) . ' or ' . $last
         . ' (or to every event).';
@@ -440,11 +443,21 @@ function p202_alerts_card(
         . $switch(
             'check_links',
             'Check my links every hour',
-            'Every offer and landing page with a click in the last ' . WatchedLinks::DAYS . ' days. See them under <a href="'
-                . $e(get_absolute_url() . 'tracking202/setup/check_links.php#watched-links') . '">Setup › Check Links</a>.'
+            'Every offer and landing page with a click in the last '
+                . WatchedLinks::DAYS
+                . ' days. See them under <a href="'
+                . $e(
+                    get_absolute_url()
+                    . 'tracking202/setup/check_links.php#watched-links'
+                ) . '">Setup › Check Links</a>.'
         )
         . '<details class="p202-disclosure mb-3" data-p202-remember="alerts-links-advanced"'
-        . (isset($errors['alerts_open_offer_links']) || isset($errors['alerts_switch_off_dead_rules']) ? ' open' : '') . '>'
+        . (
+            isset($errors['alerts_open_offer_links'])
+            || isset($errors['alerts_switch_off_dead_rules'])
+            ? ' open'
+            : ''
+        ) . '>'
         . '<summary>Advanced <span class="p202-disclosure__hint">open offers, switch off dead rules</span></summary>'
         . '<div class="p202-disclosure__body">'
         . $switch(
@@ -524,7 +537,12 @@ function p202_watched_links_panel(\mysqli $db, int $userId, string $base): strin
         $rows = $store->rows($userId);
         $rules = $store->switchedOff($userId);
     } catch (\Throwable $error) {
-        error_log('check_links.php: the watched links could not be read: ' . get_class($error) . ': ' . $error->getMessage());
+        error_log(
+            'check_links.php: the watched links could not be read: '
+            . get_class($error)
+            . ': '
+            . $error->getMessage()
+        );
 
         return $panel('Your watched links could not be read just now. Reload the page to see them.');
     }
@@ -539,7 +557,10 @@ function p202_watched_links_panel(\mysqli $db, int $userId, string $base): strin
             . ' because its links are down. It is switched back on when one answers.</p>';
     }
     if ($rows === []) {
-        return $panel($body . '<p class="mb-0">None yet. Links are listed here after the cron job\'s next hourly run.</p>');
+        return $panel(
+            $body
+            . '<p class="mb-0">None yet. Links are listed here after the cron job\'s next hourly run.</p>'
+        );
     }
     $pills = [
         LinkState::DOWN => ['p202-pill--bad', 'Down'],
@@ -548,19 +569,27 @@ function p202_watched_links_panel(\mysqli $db, int $userId, string $base): strin
         LinkState::OK => ['p202-pill--good', 'Works'],
     ];
     $rank = array_flip(array_keys($pills));
-    usort($rows, static fn (array $a, array $b): int => ($rank[$a['state']->status] ?? 9) <=> ($rank[$b['state']->status] ?? 9)
+    usort($rows, static fn (array $a, array $b): int =>
+        ($rank[$a['state']->status] ?? 9) <=> ($rank[$b['state']->status] ?? 9)
         ?: ($b['state']->changedAt ?? 0) <=> ($a['state']->changedAt ?? 0));
     $lines = '';
     foreach ($rows as ['link' => $link, 'state' => $state]) {
         [$class, $word] = $pills[$state->status] ?? ['', $state->status];
         $lines .= '<tr><td class="text-nowrap"><span class="p202-pill ' . $class . '">' . $e($word) . '</span></td>'
-            . '<td><strong>' . $e(mb_strtoupper(mb_substr($link->label, 0, 1)) . mb_substr($link->label, 1)) . '</strong><div>'
+            . '<td><strong>' . $e(
+                mb_strtoupper(mb_substr($link->label, 0, 1))
+                . mb_substr($link->label, 1)
+            ) . '</strong><div>'
             . $e($state->detail)
             . ($state->downSince === null ? '' : ', since ' . $e(date('Y-m-d H:i', $state->downSince))) . '</div>'
-            . ($state->changedAt === null ? '' : '<div>' . $e(date('Y-m-d H:i', $state->changedAt) . ': ' . $state->change) . '</div>')
+            . ($state->changedAt === null ? '' : '<div>' . $e(date(
+                'Y-m-d H:i',
+                $state->changedAt
+            ) . ': ' . $state->change) . '</div>')
             . '</td><td class="text-nowrap">' . $e(date('Y-m-d H:i', $state->checkedAt)) . '</td></tr>';
     }
 
-    return $panel($body . '<div class="p202-table-wrap"><table class="table p202-table"><thead><tr><th>Now</th><th>Link</th>'
+    return $panel($body . '<div class="p202-table-wrap"><table class="table p202-table"><thead><tr><th>Now</th>'
+        . '<th>Link</th>'
         . '<th>Last checked</th></tr></thead><tbody>' . $lines . '</tbody></table></div>');
 }

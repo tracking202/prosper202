@@ -37,7 +37,11 @@ final class WatchedLinks
             . ' GROUP BY aff_campaign_id, landing_page_id, rotator_id'
         );
         $conn->bind($stmt, 'iii', [$userId, $now - self::DAYS * 86400, $now]);
-        $used = AccountActivity::withTimeLimit($conn, AccountActivity::READ_MS, static fn (): array => $conn->fetchAll($stmt));
+        $used = AccountActivity::withTimeLimit(
+            $conn,
+            AccountActivity::READ_MS,
+            static fn (): array => $conn->fetchAll($stmt)
+        );
 
         $redirectors = array_fill_keys(self::ids($used, 'rotator_id'), true);
         $stmt = $conn->prepareRead('SELECT DISTINCT rotator_id FROM 202_link_rule_switches WHERE user_id = ?');
@@ -56,15 +60,31 @@ final class WatchedLinks
         }
         foreach ($redirectors as $r) {
             if (self::isUrlOnly($r, 'default_url')) {
-                $link = new WatchedLink(WatchedLink::REDIRECTOR_DEFAULT, (int) $r['id'], 1, (string) $r['default_url'],
-                    'the default of redirector ' . $r['name'] . ' (#' . (int) $r['id'] . ')');
+                $link = new WatchedLink(
+                    WatchedLink::REDIRECTOR_DEFAULT,
+                    (int) $r['id'],
+                    1,
+                    (string) $r['default_url'],
+                    'the default of redirector ' . $r['name'] . ' (#' . (int) $r['id'] . ')'
+                );
                 $byKey[$link->key()] = $link;
             }
         }
         foreach ($destinations as $d) {
             if (self::isUrlOnly($d, 'redirect_url')) {
-                $link = new WatchedLink(WatchedLink::REDIRECTOR_RULE, (int) $d['id'], 1, (string) $d['redirect_url'],
-                    'rule ' . $d['rule_name'] . ' of redirector ' . $d['redirector_name'] . ' (#' . (int) $d['rotator_id'] . ')');
+                $link = new WatchedLink(
+                    WatchedLink::REDIRECTOR_RULE,
+                    (int) $d['id'],
+                    1,
+                    (string) $d['redirect_url'],
+                    'rule '
+                        . $d['rule_name']
+                        . ' of redirector '
+                        . $d['redirector_name']
+                        . ' (#'
+                        . (int) $d['rotator_id']
+                        . ')'
+                );
                 $byKey[$link->key()] = $link;
             }
         }
@@ -78,9 +98,11 @@ final class WatchedLinks
      */
     private static function redirectors(Connection $conn, int $userId, array $wanted): array
     {
-        $rows = self::own($conn, $userId, 'SELECT ro.id, ro.name, ro.default_url, ca.aff_campaign_id, lp.landing_page_id'
+        $rows = self::own($conn, $userId, 'SELECT ro.id, ro.name, ro.default_url, ca.aff_campaign_id,'
+            . ' lp.landing_page_id'
             . ' FROM 202_rotators AS ro'
-            . ' LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = ro.default_campaign AND ca.user_id = ro.user_id'
+            . ' LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = ro.default_campaign'
+            . ' AND ca.user_id = ro.user_id'
             . ' LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = ro.default_lp AND lp.user_id = ro.user_id'
             . ' WHERE ro.user_id = ?');
         $redirectors = array_values(array_filter($rows, static fn (array $r): bool => isset($wanted[(int) $r['id']])));
@@ -88,13 +110,19 @@ final class WatchedLinks
             . ' FROM 202_rotators AS ro JOIN 202_rotator_rules AS ru ON ru.rotator_id = ro.id'
             . ' LEFT JOIN 202_link_rule_switches AS sw ON sw.rule_id = ru.id AND sw.user_id = ro.user_id'
             . ' WHERE ro.user_id = ? AND (ru.status = 1 OR sw.rule_id IS NOT NULL)');
-        $rules = array_values(array_filter($rows, static fn (array $r): bool => isset($wanted[(int) $r['rotator_id']])));
+        $rules = array_values(array_filter(
+            $rows,
+            static fn (array $r): bool => isset($wanted[(int) $r['rotator_id']])
+        ));
         $live = array_fill_keys(self::ids($rules, 'id'), true);
-        $rows = self::own($conn, $userId, 'SELECT rr.id, rr.rule_id, rr.redirect_url, rr.redirect_campaign, rr.redirect_lp,'
-            . ' rr.auto_monetizer, ca.aff_campaign_id, lp.landing_page_id, ru.rule_name, ru.rotator_id, ro.name AS redirector_name'
+        $rows = self::own($conn, $userId, 'SELECT rr.id, rr.rule_id, rr.redirect_url, rr.redirect_campaign,'
+            . ' rr.redirect_lp,'
+            . ' rr.auto_monetizer, ca.aff_campaign_id, lp.landing_page_id, ru.rule_name, ru.rotator_id,'
+            . ' ro.name AS redirector_name'
             . ' FROM 202_rotators AS ro JOIN 202_rotator_rules AS ru ON ru.rotator_id = ro.id'
             . ' JOIN 202_rotator_rules_redirects AS rr ON rr.rule_id = ru.id'
-            . ' LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = rr.redirect_campaign AND ca.user_id = ro.user_id'
+            . ' LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = rr.redirect_campaign'
+            . ' AND ca.user_id = ro.user_id'
             . ' LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rr.redirect_lp AND lp.user_id = ro.user_id'
             . ' WHERE ro.user_id = ? ORDER BY rr.id');
         $destinations = array_values(array_filter(
@@ -117,7 +145,8 @@ final class WatchedLinks
         $wanted = array_fill_keys($ids, true);
         $links = [];
         foreach (
-            self::own($conn, $userId, 'SELECT aff_campaign_id, aff_campaign_name, aff_campaign_rotate, aff_campaign_url,'
+            self::own($conn, $userId, 'SELECT aff_campaign_id, aff_campaign_name, aff_campaign_rotate,'
+            . ' aff_campaign_url,'
             . ' aff_campaign_url_2, aff_campaign_url_3, aff_campaign_url_4, aff_campaign_url_5'
             . ' FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_deleted = 0') as $row
         ) {
@@ -128,8 +157,9 @@ final class WatchedLinks
             $urls = CampaignUrls::inRotation($row);
             foreach ($urls as $i => $url) {
                 if (trim((string) $url) !== '') {
-                    $links[] = new WatchedLink(WatchedLink::OFFER, $id, $i + 1, (string) $url, 'offer ' . $row['aff_campaign_name']
-                        . ' (campaign #' . $id . (count($urls) > 1 ? ', URL ' . ($i + 1) . ' of ' . count($urls) : '') . ')', $id);
+                    $place = count($urls) > 1 ? ', URL ' . ($i + 1) . ' of ' . count($urls) : '';
+                    $label = 'offer ' . $row['aff_campaign_name'] . ' (campaign #' . $id . $place . ')';
+                    $links[] = new WatchedLink(WatchedLink::OFFER, $id, $i + 1, (string) $url, $label, $id);
                 }
             }
         }
@@ -154,8 +184,14 @@ final class WatchedLinks
         ) {
             $id = (int) $row['landing_page_id'];
             if (isset($wanted[$id]) && trim((string) $row['landing_page_url']) !== '') {
-                $links[] = new WatchedLink(WatchedLink::LANDING_PAGE, $id, 1, (string) $row['landing_page_url'],
-                    'landing page ' . $row['landing_page_nickname'] . ' (#' . $id . ')', (int) $row['aff_campaign_id']);
+                $links[] = new WatchedLink(
+                    WatchedLink::LANDING_PAGE,
+                    $id,
+                    1,
+                    (string) $row['landing_page_url'],
+                    'landing page ' . $row['landing_page_nickname'] . ' (#' . $id . ')',
+                    (int) $row['aff_campaign_id']
+                );
             }
         }
 
