@@ -73,7 +73,21 @@ var (
 	}
 	// reportMeasureWords are measures the flags spell another way: a sale
 	// is a conversion, and to convert best is the highest conversion rate.
-	reportMeasureWords = map[string]string{"conversion rate": "conv rate", "convert": "conv rate", "converting": "conv rate", "sale": "conversion"}
+	reportMeasureWords = map[string]string{"conversion rate": "conv rate", "convert": "conv rate", "converting": "conv rate", "sale": "conversion",
+		// "how much money did I make", "which campaign earned the most"
+		"money": "profit", "make": "profit", "made": "profit", "earn": "profit", "earned": "profit"}
+	// reportGroupingWords are groupings people name in other words than the
+	// flags' values.
+	reportGroupingWords = map[string]string{"operating system": "platform", "os": "platform", "lander": "landing page",
+		"state": "region", "carrier": "isp", "search term": "keyword", "ad": "text ad", "creative": "text ad"}
+	// reportEarnWords are a measure only beside an amount or a ranking:
+	// "how much did I make", never "make a report by country".
+	reportEarnWords = stemmedSet("make", "made", "earn", "earned")
+	// reportAmountWords ask for a total ("how much did I spend today").
+	reportAmountWords = stemmedSet("much", "many", "total", "totals")
+	// reportWishWords ask what will or may happen ("how much can I spend
+	// today"), which no report of what has happened answers.
+	reportWishWords = stemmedSet("will", "would", "can", "could", "should", "need", "want")
 )
 
 // The ways a request ranks rows. rankTop is "top", which any other word
@@ -307,6 +321,12 @@ func buildReportVocab(tree commandTree, rcs []*reportCommand, known func(string)
 				w := tokenJoin(a)
 				addMeasure(w, w)
 			}
+		}
+	}
+	for _, w := range sortedKeys(reportGroupingWords) {
+		if k := tokenJoin(w); !seenDim[k] {
+			seenDim[k] = true
+			v.dims = append(v.dims, strings.Fields(k))
 		}
 	}
 	phrases := make([]string, 0, len(v.measures))
@@ -671,10 +691,26 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 	}
 
 	// Measures, longest phrase first.
+	ranks := p.asksAmount()
+	for _, t := range toks {
+		ranks = ranks || reportSuperlatives[t]
+	}
+	// "Made the most sales" is measured in sales: an earning word is the
+	// measure only when no other is named.
+	measured := false
+	for i := range toks {
+		for _, m := range v.measureBy {
+			measured = measured || !grouping[i] && !reportEarnWords[m[0]] && matchAt(i, m)
+		}
+	}
 	measureAt := make([]bool, n)
 	for i := 0; i < n; i++ {
+		if ranks && measured && reportEarnWords[toks[i]] {
+			p.used[i] = true
+			continue
+		}
 		for _, m := range v.measureBy {
-			if grouping[i] || !matchAt(i, m) {
+			if grouping[i] || !matchAt(i, m) || (reportEarnWords[m[0]] && !ranks) {
 				continue
 			}
 			measureAt[i] = true
@@ -761,6 +797,12 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 			shape = true
 		}
 	}
+	// "Which country had the most ad clicks" is one grouping, not two.
+	for i := 0; i+1 < n; i++ {
+		if toks[i] == "ad" && !p.used[i] && measureAt[i+1] && (len(p.dims) > 0 || p.asksAmount()) {
+			p.used[i] = true
+		}
+	}
 	for _, s := range sups {
 		j := s + 1
 		for j < n && ((!p.used[j] && isReportStop(toks[j])) || (j == s+1 && p.used[j] && isDigits(toks[j])) || reportCueWords[toks[j]]) {
@@ -785,10 +827,34 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 		}
 	}
 	if len(p.dims) == 0 && p.interval == "" {
-		return nil
+		if !p.asksForTotals() {
+			return nil
+		}
+		p.reportPath = reportTotalsCommand
+		return p
 	}
 	p.cue = p.cue || shape || p.period != "" || p.from != ""
 	return p
+}
+
+// asksForTotals reports whether p, which names no grouping and no bucket,
+// asks how much or how many of a measure over a window, and nothing else.
+func (p *reportParse) asksForTotals() bool {
+	for _, t := range p.tokens {
+		if reportWishWords[t] {
+			return false
+		}
+	}
+	return p.asksAmount() && p.measureText != "" && len(p.ranks) == 0 && (p.period != "" || p.from != "") && len(p.residual()) == 0
+}
+
+func (p *reportParse) asksAmount() bool {
+	for _, t := range p.tokens {
+		if reportAmountWords[t] {
+			return true
+		}
+	}
+	return false
 }
 
 func rankKind(word string) string {
@@ -954,6 +1020,14 @@ func (rc *reportCommand) valueFor(g *flagInfo, d dimRef) string {
 		if val := flagValueFor(g, r.words); val != "" {
 			return val
 		}
+		for _, w := range sortedKeys(reportGroupingWords) {
+			if tokenJoin(w) != r.words {
+				continue
+			}
+			if val := flagValueFor(g, tokenJoin(reportGroupingWords[w])); val != "" {
+				return val
+			}
+		}
 	}
 	return ""
 }
@@ -1034,6 +1108,9 @@ func ungroupedReport(tree commandTree, p *reportParse) *reportChoice {
 			rc.flags[c.Flags[j].Name] = &c.Flags[j]
 		}
 		if p.period != "" && flagValueFor(rc.flags["period"], p.period) == "" {
+			return nil
+		}
+		if p.from != "" && (rc.flags["time-from"] == nil || rc.flags["time-to"] == nil) {
 			return nil
 		}
 		ch := &reportChoice{rc: rc}

@@ -1,0 +1,1 @@
+-- Changed: `p202 search` reads a total over a window as one figure: "how much did I spend yesterday" and "how many clicks last 7 days" offer `p202 report summary` with the window set. "Clicks by operating system" and "profit per creative" group by platform and by text ad.

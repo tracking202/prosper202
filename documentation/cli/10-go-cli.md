@@ -133,7 +133,11 @@ line: "highest" and "lowest" as they say, "best" and "worst" by the measure (`wo
 campaigns by profit` is `--sort profit --sort-dir ASC --limit 5`, `best campaigns by cpa`
 is `--sort cpa --sort-dir ASC`). An order, row count or second time bucket that no report
 line can carry ("worst campaigns", "top 5 campaigns per day", "hourly clicks per week")
-is not read as a report.
+is not read as a report. "How much", "how many" or "total" with a measure and a window
+and nothing to group by is one figure (`p202 search how much did I spend yesterday` offers
+`p202 report summary --period yesterday`), unless it asks what can, should or will be.
+"Operating system", "lander", "state", "carrier", "search term", "ad" and "creative" name
+the grouping they mean.
 
 The action asked for is checked after the ranking. For a request that adds or turns
 on a thing ("add", "connect", "turn on"), whatever it is for ("to remove bots"), the
