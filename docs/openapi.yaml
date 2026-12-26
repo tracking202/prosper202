@@ -9310,8 +9310,8 @@ paths:
         The media buyer skills: each one a SKILL.md (the Agent Skills format
         Claude Code and claude.ai read) that tells an AI assistant how to do
         one job with this install's report tools: an ad account audit, a
-        weekly performance review, a search terms cleanup or a creative
-        fatigue check. A skill is written for the settings sent and the
+        weekly performance review, a search terms cleanup, a creative
+        fatigue check or ChatGPT Ads optimization. A skill is written for the settings sent and the
         account's currency; it holds no figure from the account's data, which
         the assistant reads itself through its own connection, so the route
         asks for no permission beyond reports:read. Every setting is
@@ -9325,6 +9325,7 @@ paths:
         - $ref: "#/components/parameters/skillConversion"
         - $ref: "#/components/parameters/skillLateDays"
         - $ref: "#/components/parameters/skillWeekStart"
+        - $ref: "#/components/parameters/skillSource"
       responses:
         "200":
           description: The settings read and each skill's summary
@@ -9785,6 +9786,7 @@ paths:
         - $ref: "#/components/parameters/skillConversion"
         - $ref: "#/components/parameters/skillLateDays"
         - $ref: "#/components/parameters/skillWeekStart"
+        - $ref: "#/components/parameters/skillSource"
       responses:
         "200":
           description: The skill, written for the settings
@@ -9807,6 +9809,144 @@ paths:
                             description: The SKILL.md, front matter (name, description) first
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/skills/updates:
+    get:
+      tags: [Reports]
+      summary: Signed skill updates in use
+      description: >-
+        For each skill that takes signed updates: its update mode, the
+        version shipped, the version served and why a stored update is not
+        used. An update is a skill text signed by a key this release trusts;
+        it is checked again each time it is served, and a skill whose update
+        fails is served as shipped. While the server cannot check an update
+        (`ready` false: no sodium extension, or no key the release trusts)
+        nothing is fetched or used.
+      operationId: reportSkillUpdates
+      responses:
+        "200":
+          description: The update status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SkillUpdateStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /reports/skills/updates/check:
+    post:
+      tags: [Reports]
+      summary: Check for skill updates now
+      description: >-
+        Checks every skill in auto mode or just the named `skill`.
+        A pinned or disabled skill is skipped even when named. A check
+        that overlaps a mode change or a newer installation leaves the
+        newer state intact. The hourly cron checks my.tracking202.com
+        once a day. An update is installed only when its
+        signature, its format, its version (newer than the one served) and
+        the Prosper202 version it needs all pass. Admins only.
+      operationId: reportSkillUpdatesCheck
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                skill:
+                  type: string
+                  nullable: true
+                  description: One skill to check; a skill that takes no updates is a 422
+      responses:
+        "200":
+          description: What each check found, and the status after it
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/SkillUpdateStatus"
+                      - type: object
+                        required: [results]
+                        properties:
+                          results:
+                            type: array
+                            items:
+                              type: object
+                              required: [skill, result]
+                              properties:
+                                skill:
+                                  type: string
+                                result:
+                                  type: string
+                                  enum: [installed, none_newer, refused, failed, skipped]
+                                version:
+                                  type: string
+                                problem:
+                                  type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /reports/skills/updates/{id}:
+    patch:
+      tags: [Reports]
+      summary: Set a skill's update mode
+      description: >-
+        auto checks once a day and serves a verified update; pinned keeps the
+        update in use and fetches nothing; off serves the skill as shipped.
+        Admins only. An id that names no skill taking updates is a 404.
+      operationId: reportSkillUpdateMode
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The skill's name
+          schema:
+            type: string
+            pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode:
+                  type: string
+                  enum: [auto, pinned, off]
+      responses:
+        "200":
+          description: The update status after the change
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SkillUpdateStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -24512,6 +24652,16 @@ components:
         type: string
         enum: [mon, sun]
         default: mon
+    skillSource:
+      name: source
+      in: query
+      description: >-
+        current (default) serves a skill as a signed update has changed it,
+        where one is in use; bundled serves it as this release shipped it
+      schema:
+        type: string
+        enum: [current, bundled]
+        default: current
     changeId:
       name: changeId
       in: path
@@ -25772,6 +25922,72 @@ components:
           description: Things to say to the assistant that start the skill
           items:
             type: string
+        proposes:
+          type: array
+          description: >-
+            The connector tools that make changes the skill may propose, each
+            previewed with dry_run first and made only on the user's yes;
+            empty for a skill that only reads
+          items:
+            type: string
+        version:
+          type: string
+          nullable: true
+          description: The version of a skill that takes signed updates; null for one that does not
+        source:
+          type: string
+          enum: [bundled, update]
+          description: bundled is the skill as this release shipped it; update is a signed update in use
+    SkillUpdateStatus:
+      type: object
+      required: [ready, not_ready, skills]
+      properties:
+        ready:
+          type: boolean
+          description: Whether this release trusts a signing key, without which no update is fetched or used
+        not_ready:
+          type: string
+          nullable: true
+          description: Why updates cannot be used, when ready is false
+        skills:
+          type: array
+          items:
+            type: object
+            required: [skill, mode, shipped_version, served_version, source, stored_version, not_used, installed_at, checked_at, last_problem]
+            properties:
+              skill:
+                type: string
+              mode:
+                type: string
+                enum: [auto, pinned, off]
+                description: >-
+                  auto checks once a day and uses a verified update; pinned
+                  keeps the update in use and fetches nothing; off serves the
+                  skill as shipped
+              shipped_version:
+                type: string
+              served_version:
+                type: string
+              source:
+                type: string
+                enum: [bundled, update]
+              stored_version:
+                type: string
+                nullable: true
+              not_used:
+                type: string
+                nullable: true
+                description: Why a stored update is not served (updates off, or it no longer verifies)
+              installed_at:
+                type: integer
+                nullable: true
+              checked_at:
+                type: integer
+                nullable: true
+              last_problem:
+                type: string
+                nullable: true
+                description: What the last check could not do, if anything
     LateSalesFigures:
       type: object
       description: >-

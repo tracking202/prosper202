@@ -95,6 +95,34 @@
          "set": {"time_from": "the first day of each of the last 4 to 6 weeks", "time_to": "its last day"},
          "why": "Conversion rate and cost per sale by creative, a week at a time, from whichever dimension carries the ad."}
       ]
+    },
+    {
+      "id": "chatgpt-ads",
+      "title": "ChatGPT Ads optimization",
+      "summary": "What OpenAI's bidding learns from, a target cost the numbers support, and one theme of context hints to an ad group.",
+      "description": "Sets up and runs ChatGPT Ads (OpenAI's ads in ChatGPT) from Prosper202. Checks that billed and tracked clicks agree, chooses which sales OpenAI learns from (new customers, a minimum value or profit, no refund during a wait), suggests a target cost per conversion from breakeven and customer value with its range, splits context hints into one theme per ad group, and shows last click beside multi-touch. Every change is previewed and waits for the user's yes. Use for ChatGPT Ads, OpenAI ads, context hints or a target cost on ChatGPT.",
+      "version": "1.0.0",
+      "asks": [
+        "Set up my ChatGPT Ads so OpenAI learns from the right sales, and tell me what target cost to use.",
+        "Which of my ChatGPT Ads ad groups make money, and should any be split by theme?"
+      ],
+      "calls": [
+        {"tool": "destination_list", "args": {},
+         "why": "The ChatGPT Ads destination, its goal event type and whether the optimization strategy is on."},
+        {"tool": "ad_connection_list", "args": {},
+         "why": "The connected ad account: its id, currency, time zone and status."},
+        {"tool": "destination_strategy", "args": {"days": 30}, "set": {"id": "the ChatGPT Ads destination's id"},
+         "why": "What the strategy would send and why not the rest, the suggested target with its range, ad groups by theme with verdicts, goal events sent beside those OpenAI counted, and last click beside multi-touch. With the strategy off, it reads as if switched on with the defaults."},
+        {"tool": "ad_campaign_list", "args": {"level": "ad-groups"}, "set": {"connection_id": "the ad connection's id"},
+         "why": "Each ad group's bidding, target and context hints as OpenAI has them now."},
+        {"tool": "ad_spend", "args": {"period": "last30", "platform": "openai_ads"},
+         "why": "What OpenAI billed per ad and day, the clicks it billed, and spend no tracked click carried."},
+        {"tool": "report_summary", "args": {"period": "last30", "show": "real"}, "set": {"ppc_account_id": "the traffic source account the ad connection tracks"},
+         "why": "The clicks and sales Prosper202 recorded from ChatGPT Ads over the same days, to set beside what OpenAI billed."},
+        {"tool": "change_list", "args": {"status": "staged"},
+         "why": "Changes already proposed and waiting for a person, so you don't propose one twice."}
+      ],
+      "proposes": ["destination_set_strategy", "ad_campaign_set_target", "ad_campaign_set_hints", "ad_campaign_create_ad_group", "ad_campaign_pause"]
     }
   ]
 }

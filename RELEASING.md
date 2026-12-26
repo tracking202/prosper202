@@ -156,6 +156,73 @@ a manual upgrade to learn a new one). The portal must serve each install the
 `-upgrade.zip` byte for byte, with its `.sig` in the feed: a rebuilt zip,
 however identical its files, does not verify.
 
+## Signed skill updates: a playbook can change between releases
+
+A skill in `202-config/Skills/skills.json` that carries a `version` (today
+`chatgpt-ads`) takes signed updates, so its steps can follow an ad platform's
+changes without a release. An install's hourly cron asks
+`https://my.tracking202.com/api/v3/skill-updates/<skill>?after=<version>&prosper202=<version>`
+once a day and expects `{"data": {"envelope": "…"}}`. Return HTTP 200 with
+`{"data": {"envelope": null}}` when there is no newer version. A missing
+endpoint (HTTP 404) records a failed check in `last_problem` and leaves
+the served version unchanged. `Prosper202\Skills\SkillUpdate` checks the
+envelope as follows.
+
+- The envelope is `{"format": "p202-skill-update/1", "key_id", "payload",
+  "signature"}`. `payload` is base64 of the payload's JSON bytes; `signature`
+  is a detached Ed25519 signature of `p202-skill-update/1`, a newline and
+  those bytes, by the key `key_id` names in `SkillUpdate::TRUSTED_KEYS`.
+- The payload is `{"format", "skill", "text", "min_prosper202",
+  "published_at", "notes"}`: the skill's `skills.json` entry, its
+  `skill-text/<id>.md`, the oldest Prosper202 it is for, when and what
+  changed.
+- It is installed only when the signature verifies, the entry's id is the
+  skill asked for, the release ships that skill with a version, the update's
+  version is newer than the one served, the running Prosper202 is at least
+  `min_prosper202`, the text holds each placeholder once and the rendered
+  `SKILL.md` passes the skill format. It is checked again each time it is
+  served, so a key retired in a later release stops an update already stored.
+  A skill whose update fails is served as shipped.
+
+`SkillUpdate::TRUSTED_KEYS` holds the public half of `skill-2027a`, made as
+below; the owner keeps the secret half offline. With no key that decodes,
+nothing is fetched or used, and the skills are served as shipped. The skill
+key is not the release key, so a leak of one does not sign the other.
+
+Creating the key, once, on a trusted machine (the secret key never goes into
+a repository, an issue or a chat):
+
+```bash
+umask 077
+php build/scripts/sign-skill-update.php keygen ~/p202-skill-signing-2027a.key   # prints the public key
+```
+
+Put the public key in `SkillUpdate::TRUSTED_KEYS` under an id that names it
+(`'skill-2027a' => '…'`) in a release, and keep an offline copy of the key
+file. Publishing an update, after the skill's text and a higher `version`
+are merged:
+
+```bash
+skills_dir="$(mktemp -d)"
+git archive v1.9.81 202-config/Skills | tar -x -C "$skills_dir"
+P202_SKILL_SIGNING_KEY="$(cat ~/p202-skill-signing-2027a.key)" P202_SKILL_SIGNING_KEY_ID=skill-2027a \
+  php build/scripts/sign-skill-update.php sign chatgpt-ads \
+  --against "$skills_dir/202-config/Skills" --min-prosper202 1.9.81 \
+  --notes "Step 7: OpenAI's new hint limit" --out chatgpt-ads-1.1.0.json
+```
+
+`--against` is the skills folder of the oldest release the update is for: the
+script refuses to write an envelope that release would refuse. The portal
+stores the file byte for byte and serves it to installs that ask after an
+older version.
+
+Rotating: add the new key's id to `TRUSTED_KEYS` beside the old one in a
+release, sign new updates with the new key once that release is out, and drop
+the old id in a later release. A key that leaked is dropped in the next
+release: installs on that release stop serving updates it signed, and older
+releases keep trusting it until they upgrade, so a leak also means pulling
+its updates from the portal.
+
 ## The single source of truth: `202-config/version.php`
 
 The version lives in **one** place — the `$version_string` in

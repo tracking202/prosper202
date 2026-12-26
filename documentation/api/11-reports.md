@@ -1908,8 +1908,11 @@ connector: `report_late_sales`; in the app: Overview › Late Sales.
 /reports/skills/{id}` answers one, written for the settings sent. A skill is
 a `SKILL.md` in the Agent Skills format that Claude Code and claude.ai read:
 instructions for an AI assistant to do one job with this install's report
-tools. The four are `ad-account-audit`, `weekly-performance-review`,
-`search-terms-cleanup` and `creative-fatigue-check`.
+tools. The five are `ad-account-audit`, `weekly-performance-review`,
+`search-terms-cleanup`, `creative-fatigue-check` and `chatgpt-ads`. A skill
+that may propose changes lists their tools in `proposes`; it has the
+assistant preview each with `dry_run: true` and make it only on the user's
+yes.
 
 | Parameter | Meaning |
 | --------- | ------- |
@@ -1919,6 +1922,7 @@ tools. The four are `ad-account-audit`, `weekly-performance-review`,
 | `conversion` | What the account calls the conversion that counts (`booked call`); default lead, purchase, trial or install |
 | `late_days` | 0 to 90 (default 3): how long after the click a sale can arrive; the latest days are read as incomplete |
 | `week_start` | `mon` (default) or `sun` |
+| `source` | `current` (default): a signed update where one is in use; `bundled`: the skill as this release shipped it |
 
 ```json
 {"data": {"id": "search-terms-cleanup", "folder": "search-terms-cleanup", "file": "search-terms-cleanup/SKILL.md",
@@ -1943,6 +1947,34 @@ whether it matches `folder`, the description's length and the body's length.
 It stores nothing, so it is a read although it is a `POST`. Servers that
 serve these routes list `features.report_skills` in `/capabilities` (1.9.81
 and later).
+
+### Signed skill updates
+
+A skill with a `version` (today `chatgpt-ads`) can be updated between
+releases, so its steps keep up with the ad platform it works on. An update is
+the skill's text signed with a key this release trusts; Prosper202 installs it
+only when the signature, the format, a version newer than the one served and
+the Prosper202 version it needs all pass, and checks it again each time it is
+served. A skill whose update fails is served as shipped. The hourly cron asks
+my.tracking202.com once a day. While the server cannot check an update
+(`ready` false: no sodium extension, or no key the release trusts), nothing
+is fetched or used.
+
+- `GET /reports/skills/updates`: each skill's `mode`, `shipped_version`,
+  `served_version`, `source`, and `not_used` or `last_problem` when an update
+  is not served.
+- `POST /reports/skills/updates/check` with `{}` or `{"skill": "chatgpt-ads"}`
+  checks now and answers what each check found (`installed`, `none_newer`,
+  `refused`, `failed` or `skipped`). Only skills in auto mode are fetched,
+  even when named. If the mode or stored update changes while the request
+  is in flight, the answer is `skipped` and the newer state is kept. Admins only.
+- `PATCH /reports/skills/updates/{id}` with `{"mode": "pinned"}`: `auto`
+  (default) checks and serves a verified update, `pinned` keeps the update in
+  use and fetches nothing, `off` serves the skill as shipped. Admins only.
+
+Servers that serve these routes list `features.report_skill_updates` in
+`/capabilities` (1.9.81 and later). The format and how signing keys are added
+and retired are in `RELEASING.md` under "Signed skill updates".
 
 ## Metrics Returned
 

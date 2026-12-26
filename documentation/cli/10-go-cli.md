@@ -919,9 +919,9 @@ exits 4 saying it may have been made: look before running it again.
 
 ## Media Buyer Skills
 
-`p202 skill` hands an AI assistant four media buying jobs as skills: an ad
-account audit, a weekly performance review, a search terms cleanup and a
-creative fatigue check. Each is a `SKILL.md` the server writes for your
+`p202 skill` hands an AI assistant five media buying jobs as skills: an ad
+account audit, a weekly performance review, a search terms cleanup, a
+creative fatigue check and ChatGPT Ads optimization. Each is a `SKILL.md` the server writes for your
 settings ([Reports API](../api/11-reports.md#media-buyer-skills)); the
 assistant then reads your figures itself with the report tools.
 
@@ -944,6 +944,16 @@ is given; its answer says of each skill `written`, `unchanged` or
 `p202 skill check ./my-skill && …` stops at a `SKILL.md` that fails. Given a
 folder it also checks that the skill's name is the folder's; given a file, it
 checks the name against `--folder` when that is set. For claude.ai, download the ZIPs from My Account › AI Skills.
+
+A skill with a version (`chatgpt-ads`) can be replaced between releases by an
+update signed with a key the server's release trusts, so its steps keep up
+with the ad platform. `p202 skill updates` lists each such skill's mode and
+the version served; `--check` checks now, and `p202 skill updates chatgpt-ads
+--mode pinned` sets `auto`, `pinned` (keep the update in use, fetch nothing)
+or `off` (as shipped); both need an admin's key. `--bundled` on `list`,
+`show` and `install` asks for the skills as the release shipped them. An
+update that calls a tool this CLI's connector does not have yet is set aside
+for the skill as shipped, with a note on stderr.
 
 ## Config Defaults
 

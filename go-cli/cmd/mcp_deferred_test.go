@@ -126,8 +126,10 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// With the next-offer explanations tools the catalogue measures 126,869.
 	// Raised to 130,100 when 1.9.81 merged into ChatGPT Ads strategy, bringing it to 130,084.
 	// Raised to 133,150 for the three ad group writes, bringing it to 133,066.
+	// The skill tools' bundled option brings it to 133,083.
 	// Raised to 134,550 when 1.9.81 merged into the ad group writes, bringing it to 134,493.
-	const budget = 134550
+	// Raised to 134,600 when 1.9.81 merged into the playbook updates, bringing it to 134,510.
+	const budget = 134600
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}

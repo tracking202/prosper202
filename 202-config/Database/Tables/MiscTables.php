@@ -64,6 +64,8 @@ final class MiscTables
             // Learned settings
             self::learnedSettings(),
             self::learnedSettingHistory(),
+            // Signed updates of the bundled media buyer skills
+            self::skillUpdates(),
             // DNI tables
             self::dniNetworks(),
             // Slack notices waiting to be sent
@@ -866,6 +868,30 @@ final class MiscTables
                 `next_check_at` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`user_id`, `setting_key`, `subject_kind`, `subject_id`),
                 KEY `next_check_at` (`next_check_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Signed updates of the media buyer skills that ship with the app
+     * (Prosper202\Skills\SkillUpdateStore): per skill, whether updates are
+     * fetched (`mode`: auto, pinned or off), the verified envelope in use and
+     * its version, and the last check. Install-wide: a skill is the
+     * install's, not an account's. From 1.9.81, added by its rung.
+     */
+    public static function skillUpdates(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::SKILL_UPDATES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::SKILL_UPDATES . "` (
+                `skill_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `mode` varchar(8) NOT NULL DEFAULT 'auto',
+                `version` varchar(32) DEFAULT NULL,
+                `envelope` mediumtext DEFAULT NULL,
+                `installed_at` int(10) unsigned DEFAULT NULL,
+                `checked_at` int(10) unsigned DEFAULT NULL,
+                `last_problem` varchar(255) DEFAULT NULL,
+                PRIMARY KEY (`skill_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

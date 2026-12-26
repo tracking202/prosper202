@@ -1069,10 +1069,22 @@ try {
         // for the settings sent and the account's currency. They hold no
         // figure from the account's data (the assistant reads that through
         // its own connection), so they ask for no permission and mask nothing.
-        $router->group('/reports/skills', function (Router $r) use ($crud, $queryParams, $payload) {
+        // Which version of each skill is served (as shipped, or a signed
+        // update) is anyone's to read; fetching updates now and choosing
+        // whether a skill takes them is the install's admin's.
+        $router->group('/reports/skills', function (Router $r) use ($crud, $queryParams, $payload, $auth) {
             $cls = \Api\V3\Controllers\SkillsController::class;
             $r->get('', fn() => $crud($cls)->list($queryParams));
             $r->post('/check', fn() => $crud($cls)->check($payload));
+            $r->get('/updates', fn() => $crud($cls)->updates());
+            $r->post('/updates/check', function () use ($crud, $cls, $payload, $auth) {
+                $auth->requireAdmin();
+                return $crud($cls)->checkUpdates($payload);
+            });
+            $r->patch('/updates/{id}', function ($ctx) use ($crud, $cls, $payload, $auth) {
+                $auth->requireAdmin();
+                return $crud($cls)->setUpdateMode((string) $ctx['id'], $payload);
+            });
             $r->get('/{id}', fn($ctx) => $crud($cls)->show((string) $ctx['id'], $queryParams));
         });
 
