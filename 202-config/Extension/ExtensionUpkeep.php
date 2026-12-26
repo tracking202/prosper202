@@ -22,7 +22,8 @@ final class ExtensionUpkeep
             throw new \RuntimeException($swept['failed'] . ' could not be checked against this version');
         }
         $stmt = $conn->prepareWrite(
-            "SELECT COUNT(*) AS enabled, COUNT(CASE WHEN status = 'quarantined' OR health_status = 'failing' THEN 1 END) AS failing
+            "SELECT COUNT(*) AS enabled,
+                COUNT(CASE WHEN status = 'quarantined' OR health_status = 'failing' THEN 1 END) AS failing
              FROM 202_extensions WHERE status IN ('active', 'quarantined')"
         );
         $row = $conn->fetchOne($stmt) ?? throw new \RuntimeException('they could not be counted');

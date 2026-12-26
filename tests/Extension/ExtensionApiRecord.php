@@ -46,7 +46,10 @@ final class ExtensionApiRecord
 
     public static function assertSlotToken(string $claims): void
     {
-        Assert::assertSame([], self::missing(self::read()['slot_token'], json_decode($claims, true, 64, JSON_THROW_ON_ERROR), 'claims'));
+        Assert::assertSame(
+            [],
+            self::missing(self::read()['slot_token'], json_decode($claims, true, 64, JSON_THROW_ON_ERROR), 'claims')
+        );
     }
 
     /**
@@ -67,7 +70,10 @@ final class ExtensionApiRecord
                 ? []
                 : [$at . ' was ' . get_debug_type($recorded) . ' and is ' . get_debug_type($sent)];
         }
-        if (!is_array($sent) || ($recorded !== [] && $sent !== [] && array_is_list($recorded) !== array_is_list($sent))) {
+        if (
+            !is_array($sent)
+            || ($recorded !== [] && $sent !== [] && array_is_list($recorded) !== array_is_list($sent))
+        ) {
             return [$at . ' was ' . (array_is_list($recorded) ? 'a list' : 'an object') . ' and is not'];
         }
         if (array_is_list($recorded)) {
@@ -75,7 +81,14 @@ final class ExtensionApiRecord
         }
         $missing = [];
         foreach ($recorded as $key => $value) {
-            $missing = [...$missing, ...(array_key_exists($key, $sent) ? self::missing($value, $sent[$key], "$at.$key") : ["$at.$key is gone"])];
+            $missing = [
+                ...$missing,
+                ...(array_key_exists($key, $sent) ? self::missing(
+                    $value,
+                    $sent[$key],
+                    "$at.$key"
+                ) : ["$at.$key is gone"]),
+            ];
         }
 
         return $missing;
@@ -84,7 +97,14 @@ final class ExtensionApiRecord
     /** @param array<string, mixed> $data */
     private static function assertMessage(string $name, array $data, string $body): void
     {
-        $recorded = ['type' => $name . '.v1', 'timestamp' => '', 'data' => $data, 'id' => '', 'event' => $name, 'occurred_at' => 0];
+        $recorded = [
+            'type' => $name . '.v1',
+            'timestamp' => '',
+            'data' => $data,
+            'id' => '',
+            'event' => $name,
+            'occurred_at' => 0,
+        ];
         $sent = json_decode($body, true, 64, JSON_THROW_ON_ERROR);
         Assert::assertSame([], self::missing($recorded, $sent, $name));
         Assert::assertSame([$name . '.v1', $name], [$sent['type'], $sent['event']]);

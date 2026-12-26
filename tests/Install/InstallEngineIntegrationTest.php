@@ -238,7 +238,10 @@ final class InstallEngineIntegrationTest extends TestCase
 
         $again = $this->cli(['install'], ['P202_SECRETS_KEY' => str_repeat('0', 64)]);
         self::assertSame(0, $again['exit'], $again['raw']);
-        self::assertFalse($again['json']['installed'], 'a run before there is an owner carries on, a sample key or not');
+        self::assertFalse(
+            $again['json']['installed'],
+            'a run before there is an owner carries on, a sample key or not'
+        );
         self::assertNotSame($first['json']['claim_code'], $again['json']['claim_code']);
 
         self::assertNotNull($this->admin);
@@ -306,17 +309,26 @@ final class InstallEngineIntegrationTest extends TestCase
         $manifest = ManifestFixture::json(['requires' => ['core_api' => 'v3']]);
         foreach (
             [
-                [1, 'active', "'ok'", $manifest], [2, 'active', "'failing'", $manifest], [3, 'active', "'ok'", '{"manifest_version": 9}'],
+                [1, 'active', "'ok'", $manifest], [2, 'active', "'failing'", $manifest], [
+                    3,
+                    'active',
+                    "'ok'",
+                    '{"manifest_version": 9}',
+                ],
                 [4, 'installed', 'NULL', '{}'],
             ] as [$id, $status, $health, $text]
         ) {
             foreach (
                 [
-                    "INSERT INTO `{$this->name}`.`202_extensions` SET installation_id = {$id}, user_id = 1, extension_key = 'com.example.e{$id}',
-                        version = '1.0.0', status = '{$status}', granted_scopes = '[]', requests_per_minute = 60, health_status = {$health},
+                    "INSERT INTO `{$this->name}`.`202_extensions` SET"
+                        . " installation_id = {$id}, user_id = 1, extension_key = 'com.example.e{$id}',
+                        version = '1.0.0', status = '{$status}', granted_scopes = '[]',
+                        requests_per_minute = 60, health_status = {$health},
                         installed_by = 1, created_at = 1, updated_at = 1",
-                    "INSERT INTO `{$this->name}`.`202_extension_versions` SET installation_id = {$id}, version = '1.0.0', user_id = 1,
-                        manifest = '" . $this->admin->real_escape_string($text) . "', granted_scopes = '[]', installed_at = 1",
+                    "INSERT INTO `{$this->name}`.`202_extension_versions` SET"
+                        . " installation_id = {$id}, version = '1.0.0', user_id = 1,
+                        manifest = '" . $this->admin->real_escape_string($text) . "',
+                        granted_scopes = '[]', installed_at = 1",
                 ] as $sql
             ) {
                 self::assertTrue($this->admin->query($sql), $this->admin->error);
@@ -329,14 +341,20 @@ final class InstallEngineIntegrationTest extends TestCase
         $zip->addFromString('prosper202/202-config/version.php', $new);
         $zip->addFromString("prosper202/{$core}", '<?php // as released next');
         self::assertTrue($zip->close());
-        $upgraded = $this->cli(['upgrade', "--zip={$file}", '--sha256=' . hash_file('sha256', $file), '--backup-taken'], []);
+        $upgraded = $this->cli(
+            ['upgrade', "--zip={$file}", '--sha256=' . hash_file('sha256', $file), '--backup-taken'],
+            []
+        );
         self::assertSame(3, $upgraded['exit'], $upgraded['raw']);
         $json = $upgraded['json'];
         self::assertSame(
             ['release' => 'done', 'release-files' => 'done', 'upgrade' => 'done', 'extensions' => 'unconfirmed'],
             array_column($json['steps'], 'status', 'step')
         );
-        self::assertSame([1, 3, 2], [$json['core_files_changed'], $json['extensions_enabled'], $json['extensions_failing']]);
+        self::assertSame(
+            [1, 3, 2],
+            [$json['core_files_changed'], $json['extensions_enabled'], $json['extensions_failing']]
+        );
         self::assertStringContainsString($core, $upgraded['raw']);
         self::assertSame('<?php // as released next', file_get_contents("{$this->directory}/{$core}"));
         $stored = $this->admin->query("SELECT version FROM `{$this->name}`.`202_version`");
@@ -354,11 +372,21 @@ final class InstallEngineIntegrationTest extends TestCase
         $zip->addFromString('prosper202/bin/p202-install', '<?php fwrite(STDERR, "out of memory"); exit(255);');
         self::assertTrue($zip->close());
         $installer = (string) file_get_contents($this->directory . '/bin/p202-install');
-        $stopped = $this->cli(['upgrade', "--zip={$file}", '--sha256=' . hash_file('sha256', $file), '--backup-taken'], []);
+        $stopped = $this->cli(
+            ['upgrade', "--zip={$file}", '--sha256=' . hash_file('sha256', $file), '--backup-taken'],
+            []
+        );
         self::assertSame(1, $stopped['exit'], $stopped['raw']);
-        self::assertStringContainsString('ended with status 255 and no answer. out of memory', $stopped['json']['error']['message']);
+        self::assertStringContainsString(
+            'ended with status 255 and no answer. out of memory',
+            $stopped['json']['error']['message']
+        );
         self::assertNotFalse(file_put_contents($this->directory . '/bin/p202-install', $installer));
-        self::assertSame(3, $this->cli(['upgrade-database'], [])['exit'], 'it carries on, and still names the extensions');
+        self::assertSame(
+            3,
+            $this->cli(['upgrade-database'], [])['exit'],
+            'it carries on, and still names the extensions'
+        );
     }
 
     /**

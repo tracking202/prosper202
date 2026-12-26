@@ -168,7 +168,11 @@ final readonly class TerminalUpgrade
         try {
             ['enabled' => $enabled, 'failing' => $failing] = ExtensionUpkeep::after(new Connection($db), time());
         } catch (\Throwable $e) {
-            $report->add('extensions', InstallReport::UNCONFIRMED, 'The extensions were not all checked: ' . $e->getMessage());
+            $report->add(
+                'extensions',
+                InstallReport::UNCONFIRMED,
+                'The extensions were not all checked: ' . $e->getMessage()
+            );
 
             return;
         }

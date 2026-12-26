@@ -213,7 +213,12 @@ final class ReleaseTree
         if ($tracked !== null) {
             $problems = array_merge($problems, $this->verifyTrackedPaths($stage, $tracked));
         }
-        if (@file_get_contents("{$stage}/" . ReleaseFileList::PATH) !== ReleaseFileList::of($stage, self::files($stage))) {
+        if (
+            @file_get_contents("{$stage}/" . ReleaseFileList::PATH) !== ReleaseFileList::of(
+                $stage,
+                self::files($stage)
+            )
+        ) {
             $problems[] = "'" . ReleaseFileList::PATH . "' is missing or is not the tree's own list of files";
         }
         $problems = array_merge($problems, self::verifyVendor($stage), self::verifyPermissions($stage));
@@ -254,7 +259,8 @@ final class ReleaseTree
             if (!array_key_exists($name, $known)) {
                 $problems[] = "'{$name}' (referenced at {$site}) is not declared in the shipped code and"
                     . ' does not resolve through the shipped vendor/autoload.php; the name is wrong, a runtime'
-                    . ' dependency is missing from composer.json "require", or shipped code depends on a dev-only class';
+                    . ' dependency is missing from composer.json "require", or shipped code depends on a'
+                    . ' dev-only class';
             }
         }
         foreach (array_keys($known) as $name) {
@@ -441,7 +447,11 @@ final class ReleaseTree
                 $problems[] = '... further permission problems not listed';
                 break;
             }
-            $problems[] = sprintf("'%s' is group- or world-writable (%o); shared hosts running suPHP answer 500 for it", $path, $perms);
+            $problems[] = sprintf(
+                "'%s' is group- or world-writable (%o); shared hosts running suPHP answer 500 for it",
+                $path,
+                $perms
+            );
         }
 
         return $problems;
@@ -1081,7 +1091,8 @@ final class ReleaseTree
                 default:
                     fwrite(
                         STDERR,
-                        "usage: release-tree.php check-manifest | check-refs | prune <stage> | list <stage> | verify <stage>"
+                        "usage: release-tree.php check-manifest | check-refs | prune <stage> |"
+                            . " list <stage> | verify <stage>"
                         . " | vendor <app directory> <lock file>\n"
                     );
                     return 2;

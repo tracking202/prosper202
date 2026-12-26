@@ -24,8 +24,10 @@ final class ReleaseFileListTest extends TestCase
         mkdir($this->root, 0700);
         foreach (
             [
-                'index.php', 'robots.txt', 'README.md', 'api/v3/.htaccess', '202-config/connect.php', '202-config/a b.php',
-                '202-config/geo/GeoLite2-City.mmdb', 'vendor/autoload.php', 'sdk/a.swift', 'bin/p202', 'tracking202/notes.txt',
+                'index.php', 'robots.txt', 'README.md', 'api/v3/.htaccess',
+                '202-config/connect.php', '202-config/a b.php',
+                '202-config/geo/GeoLite2-City.mmdb', 'vendor/autoload.php', 'sdk/a.swift',
+                'bin/p202', 'tracking202/notes.txt',
             ] as $file
         ) {
             $this->write($file, "the release's {$file}");
@@ -59,7 +61,11 @@ final class ReleaseFileListTest extends TestCase
     public function testTheListIsWhatSha256sumReads(): void
     {
         $this->packaged();
-        exec('cd ' . escapeshellarg($this->root) . ' && sha256sum -c --strict ' . ReleaseFileList::PATH . ' 2>&1', $said, $status);
+        exec(
+            'cd ' . escapeshellarg($this->root) . ' && sha256sum -c --strict ' . ReleaseFileList::PATH . ' 2>&1',
+            $said,
+            $status
+        );
         self::assertSame(0, $status, implode("\n", $said));
         self::assertCount(11, $said, 'every file, and not the list itself');
     }
@@ -73,7 +79,15 @@ final class ReleaseFileListTest extends TestCase
     public function testAChangedAndADeletedFileOfTheCoreAreNamedAndTheOwnersOwnAreNot(): void
     {
         $this->packaged();
-        foreach (['robots.txt', 'README.md', 'api/v3/.htaccess', '202-config/geo/GeoLite2-City.mmdb', 'sdk/a.swift'] as $file) {
+        foreach (
+            [
+            'robots.txt',
+            'README.md',
+            'api/v3/.htaccess',
+            '202-config/geo/GeoLite2-City.mmdb',
+            'sdk/a.swift',
+            ] as $file
+        ) {
             $this->write($file, 'mine');
         }
         $this->write('202-config.php', 'not in a release');
@@ -92,7 +106,12 @@ final class ReleaseFileListTest extends TestCase
     /** @return array<string, array{?string}> */
     public static function unreadable(): array
     {
-        return ['none' => [null], 'empty' => [''], 'cut short' => [str_repeat('a', 64) . "  index.php\nabc"], 'a page' => ['<html>']];
+        return [
+            'none' => [null],
+            'empty' => [''],
+            'cut short' => [str_repeat('a', 64) . "  index.php\nabc"],
+            'a page' => ['<html>'],
+        ];
     }
 
     /** @dataProvider unreadable */
@@ -126,13 +145,17 @@ final class ReleaseFileListTest extends TestCase
         }
         $changed = $check();
         self::assertSame([7, true, false], [$changed['core_files_changed'], $changed['ok'], $changed['complete']]);
-        self::assertStringContainsString('api/1.php, api/2.php, api/3.php, api/4.php, api/5.php and 2 more', $changed['steps'][0]['detail']);
+        self::assertStringContainsString(
+            'api/1.php, api/2.php, api/3.php, api/4.php, api/5.php and 2 more',
+            $changed['steps'][0]['detail']
+        );
     }
 
     public function testThePackagedTreeIsRefusedWithoutItsOwnList(): void
     {
         $tree = new ReleaseTree([
-            'ship' => ['*', '.*'], 'exclude' => [], 'keep_only' => [], 'exclude_nested' => [], 'go_binaries' => [], 'known_unresolved' => [],
+            'ship' => ['*', '.*'], 'exclude' => [], 'keep_only' => [],
+            'exclude_nested' => [], 'go_binaries' => [], 'known_unresolved' => [],
         ]);
         $about = fn (): array => array_values(preg_grep('/release-files/', $tree->verify($this->root)) ?: []);
         self::assertCount(1, $about(), 'none yet');
