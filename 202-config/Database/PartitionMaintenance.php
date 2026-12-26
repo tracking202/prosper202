@@ -137,6 +137,9 @@ final class PartitionMaintenance
         if ($count < 2 || $last['below'] !== null) {
             return null;
         }
+        if (!self::installedRanges($partitions, $byWeek)) {
+            return null;
+        }
 
         if ($byWeek) {
             $weeks = self::weeksToAdd((int) $partitions[$count - 2]['below'], $this->now);
@@ -161,6 +164,51 @@ final class PartitionMaintenance
         }
 
         return count($empty) < 2 ? null : [self::reorganize($table, $empty, []), $count - count($empty) + 1];
+    }
+
+    /**
+     * A matching column alone also finds operator-defined tiers, months or days.
+     * The installer named each finite range pN. The cron adds wYYYYMMDD
+     * boundaries, sometimes after a long gap, and keeps the MAXVALUE name.
+     *
+     * @param non-empty-list<array{name: string, below: ?int}> $partitions
+     */
+    private static function installedRanges(array $partitions, bool $byWeek): bool
+    {
+        $last = array_pop($partitions);
+        if (!$byWeek && $last['name'] !== 'p101') {
+            return false;
+        }
+        if ($byWeek && count($partitions) < 2) {
+            return false;
+        }
+        $previous = null;
+        foreach ($partitions as $i => ['name' => $name, 'below' => $below]) {
+            if ($below === null) {
+                return false;
+            }
+            if (!$byWeek) {
+                if ($name !== 'p' . ($i + 1) || $below !== ($i + 1) * 500000) {
+                    return false;
+                }
+                continue;
+            }
+            if ($name !== 'p' . $i && preg_match('/^w[0-9]{8}$/D', $name) !== 1) {
+                return false;
+            }
+            if ($previous !== null) {
+                $span = $below - $previous;
+                // The installer counts calendar weeks in local time, including
+                // daylight saving changes. A cron extension counts whole weeks.
+                $calendarWeek = abs($span - self::WEEK) <= 2 * 3600;
+                $extension = $name === 'w' . gmdate('Ymd', $below) && $span % self::WEEK === 0;
+                if (!$calendarWeek && !$extension) {
+                    return false;
+                }
+            }
+            $previous = $below;
+        }
+        return true;
     }
 
     /**

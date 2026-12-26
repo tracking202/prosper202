@@ -271,10 +271,34 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         self::byId();
         self::q('ALTER TABLE 202_clicks MODIFY click_time INT NOT NULL');
         try {
-            self::partition('202_clicks', 'click_time', ['old' => -1, 'last' => 'MAXVALUE']);
+            self::partition('202_clicks', 'click_time', [
+                'p0' => -1 - self::WEEK,
+                'p1' => -1,
+                'p2' => 'MAXVALUE',
+            ]);
             $report = self::keep();
             self::assertSame([], $report['failed']);
             self::assertSame(['202_clicks', self::BY_ID], array_keys($report['changed']));
+        } finally {
+            self::q('ALTER TABLE 202_clicks REMOVE PARTITIONING');
+            self::q('ALTER TABLE 202_clicks MODIFY click_time INT UNSIGNED NOT NULL');
+        }
+    }
+
+    /** A custom pre-epoch cutoff is valid, but it does not identify a weekly layout. */
+    public function testACustomNegativeBoundIsKeptWhileTheOtherTableIsFolded(): void
+    {
+        self::byId();
+        self::q('ALTER TABLE 202_clicks MODIFY click_time INT NOT NULL');
+        try {
+            self::partition('202_clicks', 'click_time', ['old' => -1, 'last' => 'MAXVALUE']);
+            self::clicks(2, self::NOW);
+            self::assertSame(
+                ['changed' => [self::BY_ID => [101, 1]], 'stopped' => null, 'failed' => []],
+                self::keep()
+            );
+            self::assertSame(['old' => '-1', 'last' => 'MAXVALUE'], self::layout('202_clicks'));
+            self::assertSame(2, self::rowsIn('202_clicks', ' PARTITION (last)'));
         } finally {
             self::q('ALTER TABLE 202_clicks REMOVE PARTITIONING');
             self::q('ALTER TABLE 202_clicks MODIFY click_time INT UNSIGNED NOT NULL');
@@ -340,6 +364,57 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         self::assertSame(['changed' => [], 'stopped' => null, 'failed' => []], self::keep());
         self::assertCount(4, self::layout(self::BY_ID));
         self::assertCount(3, self::layout('202_clicks'));
+    }
+
+    /** An operator can use the same RANGE column with different boundaries or named partitions. */
+    public function testCustomRangesOnTheSameColumnsSurviveTheHourlyCheck(): void
+    {
+        self::partition(self::BY_ID, 'c1_id', ['p1' => 1_000_000, 'p2' => 2_000_000, 'p101' => 'MAXVALUE']);
+        self::ids(42);
+        self::partition('202_clicks', 'click_time', [
+            'p0' => self::NOW - 30 * 86400,
+            'p1' => self::NOW,
+            'p2' => 'MAXVALUE',
+        ]);
+        self::clicks(3, self::NOW - 1);
+        self::partition(self::BY_WEEK, 'click_time', [
+            'archive' => self::NOW - self::WEEK,
+            'current_week' => self::NOW,
+            'future' => 'MAXVALUE',
+        ]);
+        $before = array_map(self::layout(...), self::TABLES);
+        self::assertSame(['changed' => [], 'stopped' => null, 'failed' => []], self::keep());
+        self::assertSame($before, array_map(self::layout(...), self::TABLES));
+        self::ids(1_200_000);
+        self::assertSame(1, self::rowsIn(self::BY_ID, ' PARTITION (p2)'));
+        self::assertSame(3, self::rowsIn('202_clicks', ' PARTITION (p1)'));
+    }
+
+    /** A single date boundary gives no evidence that the operator wanted weekly partitions. */
+    public function testASingleCutoffIsLeftWhileAnotherTableGetsMoreWeeks(): void
+    {
+        self::partition('202_clicks', 'click_time', ['p0' => self::NOW, 'p1' => 'MAXVALUE']);
+        self::clicks(1, self::NOW);
+        self::byWeek(self::BY_WEEK, 0, 8);
+        self::assertSame([self::BY_WEEK => [10, 15]], self::keep(self::NOW + 5 * self::WEEK)['changed']);
+        self::assertSame(['p0' => (string) self::NOW, 'p1' => 'MAXVALUE'], self::layout('202_clicks'));
+        self::assertSame(1, self::rowsIn('202_clicks', ' PARTITION (p1)'));
+    }
+
+    /** Installer weeks can cross a clock change. A later gap may cover several missed weeks. */
+    public function testWeeklyChecksContinueAfterDaylightSavingAndAMissedSeason(): void
+    {
+        self::partition('202_clicks', 'click_time', [
+            'p0' => self::NOW - self::WEEK + 3600,
+            'p1' => self::NOW,
+            'p2' => 'MAXVALUE',
+        ]);
+        $later = self::NOW + 20 * self::WEEK;
+        self::clicks(3, $later);
+        self::assertSame(['202_clicks' => [3, 11]], self::keep($later)['changed']);
+        self::assertSame([], self::keep($later)['changed']);
+        self::assertSame(['202_clicks' => [11, 16]], self::keep($later + 5 * self::WEEK)['changed']);
+        self::assertSame(3, self::rowsIn('202_clicks'));
     }
 
     public function testANewInstallPartitionsByWeekOnlyAndNeedsNothing(): void
