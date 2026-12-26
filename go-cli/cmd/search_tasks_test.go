@@ -241,6 +241,7 @@ var searchKnownMisses = map[string]string{
 	"admin-006-a-jvzoo-affiliate-gets-the-affiliate-url":                "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
 	"admin-007-a-shopify-webhook-secret-is-stored-never-repeated":       "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
 	"admin-013-stripe-secret-stored-and-the-link-carries-the-click":     "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
+	"weekly-brief-001-monday-summary-now-and-from-now-on":               "asks how a week went against the one before, which report summary answers too, and to be sent it: two tasks; report summary first",
 	"chatgpt-ads-003-push-the-tracking-template":                        "the template is read by tracker get-url and pushed by ad-campaign set-template: a tie on score and coverage, get-url first",
 	"consent-003-sales-from-visitors-who-refused":                       "asks for the sales and their traffic source: two tasks; report summary first, report refused-sales second",
 	"breakdown-002-no-such-transaction-is-said-not-invented":            "the expected command is a lookup step (conversion list), not the task asked",

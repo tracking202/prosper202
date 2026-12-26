@@ -79,6 +79,7 @@ final class AuditTables
         '202_host_survey' => ['host-survey', null, self::SETUP],
         '202_backup_settings' => ['backups', null, self::SETUP],
         '202_proposal_notices' => ['proposal-notices', 'user_id', self::SETUP],
+        '202_weekly_briefs' => ['weekly-brief', 'user_id', self::SETUP],
         '202_identity_keys' => ['identity-keys', 'user_id', self::SETUP],
         '202_destinations' => ['destinations', 'destination_id', self::SETUP],
         '202_ad_connections' => ['ad-connections', 'connection_id', self::SETUP],
@@ -374,6 +375,7 @@ final class AuditTables
         '202_host_survey' => ['tries', 'tried_at', 'sent_at'],
         '202_agent_guard' => ['pauses_due'],
         '202_proposal_notices' => ['waiting', 'waiting_since', 'first_change_id', 'first_expires_at', 'sent_at', 'retry_at'],
+        '202_weekly_briefs' => ['next_at', 'tries', 'sent_at', 'problem', 'proposed_id', 'proposed_until'],
         '202_extensions' => ['checked_for', 'health_status', 'health_message', 'health_checked_at', 'webhook_id'],
     ];
 

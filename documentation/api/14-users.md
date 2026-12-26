@@ -144,6 +144,21 @@ in words, and the `route` it took when it was opened. `checking` says whether
 the checks are on, and `rules_switched_off` lists the redirector rules that
 are off because their links are down.
 
+## Weekly Brief Endpoints
+
+Account › **Weekly brief** ([what it says](../features/weekly-brief.md)).
+Both ask what the preferences ask: your own with
+`access_to_personal_settings`, or a user you may manage. The `PUT` can be
+staged (`?staged=1`).
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| `GET` | `/users/{id}/weekly-brief` | `enabled`, `next_at`, `sent_at`, `problem` (why the last one due was not sent) and `sent_to` |
+| `PUT` | `/users/{id}/weekly-brief` | `{"enabled": true}` or `{"enabled": false}` |
+
+A user whose role may not see campaign figures cannot be sent one: turning it
+on for them is a 422. The channels are the alert settings' own.
+
 ## Click Filter Endpoints
 
 Personal settings › **Click filtering**: which clicks are marked filtered

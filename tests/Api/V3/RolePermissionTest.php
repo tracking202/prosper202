@@ -231,17 +231,23 @@ final class RolePermissionTest extends TestCase
      */
     public function testTheAttentionListAsksWhatEachSignalsPageAsks(): void
     {
-        $src = (string) preg_replace('/\s+/', '', self::indexSource());
+        $list = (string) file_get_contents(dirname(__DIR__, 3) . '/202-config/Attention/AttentionList.php');
+        $src = (string) preg_replace('/\s+/', '', $list);
         $lacks = static fn (string $p): string => "!\$auth->hasPermission(\$db,'$p')";
         foreach ([
-            'if(' . $lacks('access_to_api_integrations') . "){\$refused['postback_token']=",
-            'if(' . $lacks('access_to_setup_section') . '||' . $lacks('access_to_campaign_data') . "){\$refused['google_feed']=",
-            'if(' . $lacks('access_to_campaign_data') . "){\$refused['losing_campaigns']=",
-            "}elseif(!\$auth->hasScope('reports:read')){\$refused['losing_campaigns']=",
-            "returnnew\\Api\\V3\\Controllers\\AttentionController(\$db,\$actorUserId,\$refused);",
+            'if(' . $lacks('access_to_api_integrations') . ')' . '{$refused[AttentionSignals::POSTBACK_TOKEN]=',
+            'if(' . $lacks('access_to_setup_section') . '||' . $lacks('access_to_campaign_data')
+                . ')' . '{$refused[AttentionSignals::GOOGLE_FEED]=',
+            'if(' . $lacks('access_to_campaign_data') . ')' . '{$refused[AttentionSignals::LOSING_CAMPAIGNS]=',
+            "}elseif(!\$auth->hasScope('reports:read')){\$refused[AttentionSignals::LOSING_CAMPAIGNS]=",
         ] as $asked) {
             self::assertSame(1, substr_count($src, $asked), $asked);
         }
+        self::assertSame(1, substr_count(
+            (string) preg_replace('/\s+/', '', self::indexSource()),
+            'new\Api\V3\Controllers\AttentionController($db,$actorUserId,'
+                . '\Prosper202\Attention\AttentionList::refusedTo($auth,$db))'
+        ));
         $home = (string) preg_replace('/\s+/', '', (string) file_get_contents(dirname(__DIR__, 3) . '/202-account/index.php'));
         self::assertMatchesRegularExpression("/p202_postback_auth_home_notice\(\\\$db,[^;]*hasPermission\('access_to_api_integrations'\)/", $home);
         self::assertMatchesRegularExpression(

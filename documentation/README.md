@@ -122,6 +122,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Cookie declaration template](features/cookie-declaration.md) — each visitor cookie's name, purpose, duration and party, to copy into a banner or cookie policy
 - [Maxx direct-visit attribution](features/maxx-direct-attribution.md)
 - [Money-loss alerts](features/money-loss-alerts.md) — Slack, Telegram, email or webhook when a steady campaign stops converting while it buys clicks, or passes a daily cost cap with no conversion
+- [Weekly brief](features/weekly-brief.md) — last week in one page, sent on Mondays by email, Slack or Telegram
 - [PurLinks](features/purlinks.md) — landing page links straight to the offer with no tracker redirect, the click-out still recorded, and the deferred pixel
 - [Dynamic content](features/dynamic-content.md) — the visit's country, keyword, `c1` and other values in your page's text and form fields, and 1.9.56's `dcs` API
 - [Split tests](features/split-tests.md) — one variant per visitor on a landing page, picked by weight and recorded as the click's C4, so reports grouped by C4 compare the variants

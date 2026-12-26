@@ -323,6 +323,9 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	if ($can('access_to_personal_settings')) {
 		$menu[] = ['id' => 'AgentLimitsPage', 'href' => '202-account/agent-limits.php', 'label' => 'AI agent limits', 'active' => $nav2 === 'agent-limits.php'];
 		$menu[] = ['id' => 'ProposedChangesPage', 'href' => '202-account/proposed-changes.php', 'label' => 'Proposed changes', 'active' => $nav2 === 'proposed-changes.php'];
+		if ($can('access_to_campaign_data')) {
+			$menu[] = ['id' => 'WeeklyBriefPage', 'href' => '202-account/weekly-brief.php', 'label' => 'Weekly brief', 'active' => $nav2 === 'weekly-brief.php'];
+		}
 		$menu[] = ['id' => 'KeyActivityPage', 'href' => '202-account/key-activity.php', 'label' => 'Key activity', 'active' => $nav2 === 'key-activity.php'];
 	}
 	if ($can('access_to_api_integrations')) {

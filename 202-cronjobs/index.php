@@ -347,6 +347,10 @@ function RunHourlyCronJob()
         // report and records the rows past its action points.
         RunReviewPlans();
 
+        // The weekly brief, for the users who turned it on: Mondays from
+        // 06:00 in their own zone.
+        SendWeeklyBriefs();
+
         // The key registry, when this install serves one: entries a day old
         // are read again from their domains.
         RefreshReferralRegistry();
@@ -622,6 +626,25 @@ function RunReviewPlans(): void
         }
     } catch (\Throwable $e) {
         error_log('Review plans failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The weekly briefs that are due (Prosper202\Brief\BriefRun), for up to two
+ * minutes; the ones the time did not reach go out next hour. Slack's and
+ * Telegram's join the notice queue, email goes out here.
+ */
+function SendWeeklyBriefs(): void
+{
+    try {
+        $tally = \Prosper202\Brief\BriefRun::forInstall(getDatabaseConnection(), $_SERVER, dirname(__DIR__))
+            ->run(time(), time() + 120);
+        if ($tally['sent'] + $tally['failed'] > 0) {
+            echo 'Weekly briefs: ' . $tally['sent'] . ' sent, ' . $tally['failed'] . ' failed<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Weekly briefs failed: ' . $e->getMessage());
     }
 }
 

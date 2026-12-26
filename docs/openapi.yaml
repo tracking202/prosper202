@@ -7228,6 +7228,41 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/weekly-brief:
+    get:
+      tags: [Reports]
+      summary: Weekly brief
+      description: >-
+        The last whole week, Monday to Sunday in the account's time zone,
+        against the week before, as Account › Weekly brief shows it and as it
+        is sent on Mondays: cost, revenue, profit and conversions, the
+        campaigns that made and lost the most, what needs a look, the changes
+        a person can approve now, and what to do next. The sentences come from
+        fixed rules over the account's own reports. Reading it sends, proposes
+        and changes nothing. It takes no parameters. Asks
+        access_to_campaign_data. Servers that serve it say
+        `features.weekly_brief` in /capabilities (1.9.84 and later).
+      operationId: reportWeeklyBrief
+      responses:
+        "200":
+          description: The brief's parts (`data`) and the brief as text (`text`)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, text]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/WeeklyBrief"
+                  text:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/client:
     get:
       tags: [Reports]
@@ -19996,6 +20031,68 @@ paths:
                 properties:
                   data:
                     $ref: "#/components/schemas/AlertSettingsRead"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /users/{id}/weekly-brief:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Users]
+      summary: Get whether a user is sent the weekly brief
+      description: >-
+        Account › Weekly brief's switch: your own with the
+        `access_to_personal_settings` permission, or a user you may manage.
+        Off until turned on.
+      operationId: getWeeklyBriefSetting
+      responses:
+        "200":
+          description: The setting
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/WeeklyBriefSetting"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [Users]
+      summary: Turn a user's weekly brief on or off
+      description: >-
+        Turned on, the first one goes out the next Monday from 06:00 in the
+        account's time zone, to the channels the alert settings have on. A
+        user whose role lacks access_to_campaign_data is refused, since every
+        line is campaign figures. A body GET answered can be sent back whole;
+        the other fields are read-only. Stageable.
+      operationId: updateWeeklyBriefSetting
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: The setting as saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/WeeklyBriefSetting"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -34444,6 +34541,166 @@ components:
             limits:
               type: object
               description: Each number's min and max, and the defaults.
+
+    WeeklyBriefSetting:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        next_at:
+          type: integer
+          nullable: true
+          description: When the next one is due, in Unix seconds; null while it is off.
+        sent_at:
+          type: integer
+          nullable: true
+          description: When one last went out, in Unix seconds.
+        problem:
+          type: string
+          nullable: true
+          description: Why the last one due was not sent; null when it was.
+        sent_to:
+          type: object
+          description: The channels it goes to, as PUT /users/{id}/alert-settings turns them on.
+          properties:
+            email:
+              type: string
+              nullable: true
+            slack:
+              type: boolean
+            telegram:
+              type: boolean
+
+    WeeklyBriefCampaign:
+      type: object
+      properties:
+        aff_campaign_id:
+          type: integer
+        name:
+          type: string
+        total_net:
+          type: number
+        total_cost:
+          type: number
+        total_income:
+          type: number
+        total_leads:
+          type: integer
+        text:
+          type: string
+          description: The campaign's line in the brief.
+
+    WeeklyBrief:
+      type: object
+      properties:
+        week:
+          type: object
+          description: The first and last day (YYYY-MM-DD, `from` and `to`), and the week in words (`label`).
+          properties:
+            from:
+              type: string
+            to:
+              type: string
+            label:
+              type: string
+        previous_week:
+          type: string
+          nullable: true
+          description: The week before, in words.
+        recorded:
+          type: boolean
+          description: Whether the week recorded anything.
+        quiet:
+          type: boolean
+          description: Neither week recorded anything. Such a brief is not sent.
+        headline:
+          type: string
+        currency:
+          type: string
+        timezone:
+          type: string
+        sales_still_to_come:
+          type: boolean
+          description: Less than 95% of the week's sales are expected to be in, so the campaigns' profits are so far.
+        figures:
+          type: array
+          description: >-
+            cost, value (revenue), net (profit; left out when some revenue is
+            in another currency), conv and roas or cpa, each as
+            /reports/client answers its figures, with value_text and
+            previous_text as the brief says them
+          items:
+            type: object
+            additionalProperties: true
+        earned_most:
+          type: array
+          description: Up to 3 campaigns with the highest profit.
+          items:
+            $ref: "#/components/schemas/WeeklyBriefCampaign"
+        lost_most:
+          type: array
+          description: Up to 3 campaigns with the largest loss.
+          items:
+            $ref: "#/components/schemas/WeeklyBriefCampaign"
+        needs_a_look:
+          type: array
+          description: Up to 5 things worth knowing about the week or needing attention now.
+          items:
+            type: object
+            properties:
+              title:
+                type: string
+              text:
+                type: string
+              page:
+                type: string
+                nullable: true
+                description: The page that shows it, from the install's address.
+              page_label:
+                type: string
+                nullable: true
+        more_to_look_at:
+          type: integer
+        changes:
+          type: array
+          description: Up to 5 changes a person can approve on their pages.
+          items:
+            type: object
+            properties:
+              kind:
+                type: string
+                enum: [split_test, proposal]
+              text:
+                type: string
+              page:
+                type: string
+                description: The page with the button that makes the change.
+              change_id:
+                type: string
+                nullable: true
+                description: A proposal's id, for /staged-changes.
+              expires_at:
+                type: integer
+                description: When a proposal expires, in Unix seconds.
+        more_changes:
+          type: integer
+        next_steps:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              title:
+                type: string
+              why:
+                type: string
+        not_read:
+          type: array
+          description: The parts that could not be read in full.
+          items:
+            type: string
+            enum: [needs_a_look, split_tests, proposals]
 
     WatchedLink:
       type: object

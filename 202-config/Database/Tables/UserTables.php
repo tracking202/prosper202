@@ -38,6 +38,7 @@ final class UserTables
             self::apiKeyRevocations(),
             self::alertSettings(),
             self::proposalNotices(),
+            self::weeklyBriefs(),
             self::alertState(),
             self::alertLog(),
             self::linkChecks(),
@@ -576,6 +577,34 @@ final class UserTables
                 `retry_at` int(10) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`user_id`),
                 KEY `waiting_since` (`waiting_since`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Whether a user gets the weekly brief, when the next is due, how often
+     * that one was tried, when one last went out, and why the last did not
+     * (Prosper202\Brief\BriefSchedule). `proposed_id` is the last change an
+     * API key proposed for the user, and `proposed_until` when it expires: how
+     * the cron job knows that proposals wait in a store it cannot see. No row
+     * is off. From 1.9.84, added by
+     * its rung.
+     */
+    public static function weeklyBriefs(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::WEEKLY_BRIEFS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::WEEKLY_BRIEFS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `enabled` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `next_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `tries` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `sent_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `problem` varchar(255) NOT NULL DEFAULT '',
+                `proposed_id` varchar(64) NOT NULL DEFAULT '',
+                `proposed_until` int(10) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`user_id`),
+                KEY `enabled_next` (`enabled`,`next_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

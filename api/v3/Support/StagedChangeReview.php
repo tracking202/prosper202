@@ -99,6 +99,7 @@ final class StagedChangeReview
         'POST /users/{}/identity-key/rotate' => ['Replace the identity key of', 'user', '/users/{1}'],
         'PUT /users/{}/preferences' => ['Change the preferences of', 'user', '/users/{1}/preferences'],
         'PUT /users/{}/alert-settings' => ['Change the alert settings of', 'user', '/users/{1}/alert-settings'],
+        'PUT /users/{}/weekly-brief' => ['Change the weekly brief setting of', 'user', '/users/{1}/weekly-brief'],
         'PUT /users/{}/click-filter' => ['Change the click filter of', 'user', '/users/{1}/click-filter'],
         'POST /users/{}/click-filter/entries' => ['Add a click filter entry for', 'user', '/users/{1}', null, self::ADDED],
         'PUT /users/{}/click-filter/entries/{}' => ['Change', 'click filter entry', '/users/{1}/click-filter', ['entry_id', 2]],
@@ -523,6 +524,11 @@ final class StagedChangeReview
             case 'POST /users/{}/roles':
                 if (self::known($after['role_id'] ?? null) === (string) PublisherCredit::PUBLISHER_ROLE_ID) {
                     $said[] = 'Clicks on the approver\'s own links that carry this user\'s publisher ID can then be credited to the user.';
+                }
+                break;
+            case 'PUT /users/{}/weekly-brief':
+                if ($moves('enabled') && self::known($after['enabled']) === '1') {
+                    $said[] = 'The brief is then sent every week, the first one on the next Monday morning in the user\'s time zone, to the channels their alert settings turn on.';
                 }
                 break;
             case 'PUT /users/{}/preferences':

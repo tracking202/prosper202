@@ -368,6 +368,7 @@ const ACCOUNT_PAGES = [
   { name: 'Attribution', path: '/202-account/attribution.php' },
   { name: 'What Prosper202 learned', path: '/202-account/learning.php' },
   { name: 'Proposed changes', path: '/202-account/proposed-changes.php' },
+  { name: 'Weekly brief', path: '/202-account/weekly-brief.php' },
   { name: 'Referral tokens', path: '/202-account/referral.php' },
   { name: 'Key activity', path: '/202-account/key-activity.php' },
 ];

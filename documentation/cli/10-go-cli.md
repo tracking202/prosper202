@@ -247,6 +247,8 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 alert set` | `--enabled`, `--notify-slack`, `--notify-telegram`, `--notify-email`, `--notify-webhook`, `--check-links`, `--open-offer-links`, `--switch-off-dead-rules` (`1`/`0`), `--gap-multiple`, `--min-conversions`, `--daily-cost-cap`; only what is given changes |
 | `p202 alert list` | The alerts raised in the last `--days` (30; up to 90), at most `--limit` (20; up to 200), with how each was sent |
 | `p202 alert links` | The offers and landing pages checked every hour (`status`: `ok`, `failing`, `down` or `unknown`), and the redirector rules switched off because their links are down |
+| `p202 brief show` | Your last whole week against the one before, as Account › Weekly brief shows it: figures, the campaigns that made and lost the most, what needs a look, and what waits for your approval. `--json` answers the figures behind it |
+| `p202 brief status`, `set --enabled 1` | Whether the brief is sent on Monday mornings, when the next is due and where it goes; turn it on or off. `--user-id` names another account you may manage |
 | `p202 click-filter get` | The click filter (Personal Settings › Click filtering): its three checks, the repeat window and the address list. Every `click-filter` command acts on the key's own account, `--user-id` on another you may manage |
 | `p202 click-filter set` | `--sign-in-addresses`, `--crawler-ranges`, `--repeat-visits` (`1`/`0`) and `--repeat-window` (`1h`, `6h`, `24h`, `7d`); only what is given changes |
 | `p202 click-filter list [add <address> \| update <entry-id> \| remove <entry-id>]` | The address list: `add 203.0.113.0/24 --action filter\|count --note "..."`; `remove` takes `--dry-run`, `--force` and `--ids` |

@@ -9,9 +9,10 @@ use Prosper202\Alerts\MysqlAlertStore;
 use Prosper202\Database\Connection;
 
 /**
- * The 1.9.83 -> 1.9.84 rung makes the link check's tables and its switches as
- * the installer does, on for an account that kept its alert settings and with
- * nothing that opens an offer or switches a rule.
+ * The 1.9.83 -> 1.9.84 rung makes the link check's tables and its switches,
+ * the Telegram switch and the weekly brief's table, as the installer does: the
+ * check on for an account that kept its alert settings, and nothing that
+ * opens an offer or switches a rule.
  *
  * @group integration
  */
@@ -30,11 +31,12 @@ final class LinkChecksUpgradeIntegrationTest extends TestCase
     {
         self::requireScratch();
         $versions = self::rows('SELECT version FROM 202_version');
-        $tables = ['202_alert_settings', '202_link_checks', '202_link_rule_switches'];
+        $tables = ['202_alert_settings', '202_link_checks', '202_link_rule_switches', '202_weekly_briefs'];
         $installed = array_map(self::shape(...), $tables);
-        self::assertSame([12, 18, 4], array_map(count(...), $installed));
-        self::q('DROP TABLE 202_link_checks, 202_link_rule_switches');
-        self::q('ALTER TABLE 202_alert_settings DROP check_links, DROP open_offer_links, DROP switch_off_dead_rules');
+        self::assertSame([13, 18, 4, 8], array_map(count(...), $installed));
+        self::q('DROP TABLE 202_link_checks, 202_link_rule_switches, 202_weekly_briefs');
+        self::q('ALTER TABLE 202_alert_settings DROP check_links, DROP open_offer_links, DROP switch_off_dead_rules,'
+            . ' DROP notify_telegram');
         self::q('INSERT INTO 202_alert_settings SET user_id = ' . self::USER . ', gap_multiple = 7, updated_at = 1');
         $store = new MysqlAlertStore(new Connection(self::$db));
         $before = $store->settings(self::USER);

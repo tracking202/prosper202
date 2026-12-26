@@ -55,6 +55,7 @@ final class TableRegistry
     public const string API_KEY_REVOCATIONS = '202_api_key_revocations';
     public const string ALERT_SETTINGS = '202_alert_settings';
     public const string PROPOSAL_NOTICES = '202_proposal_notices';
+    public const string WEEKLY_BRIEFS = '202_weekly_briefs';
     public const string ALERT_STATE = '202_alert_state';
     public const string ALERT_LOG = '202_alert_log';
     // The hourly check of the links visitors are sent to (Prosper202\Links\LinkWatch)
