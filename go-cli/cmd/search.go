@@ -365,7 +365,8 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	request := requestWords(query)
 	said := statedActions(request)
 	keepActionInCharge(ranked, said)
-	ordered := putCommandNamedFirst(tree, &ranked, query) || putOrderedFirst(&ranked, query, commands)
+	ordered := putCommandNamedFirst(tree, &ranked, query) || putOrderedFirst(&ranked, query, commands) ||
+		putTotalFirst(&ranked, query, commands)
 	// "Campaign 7" is one campaign, not the Campaigns page.
 	if answer.named = ordered; !ordered && !containsString(asked, numberWord) {
 		answer.named = putNamedTaskFirst(tree, &ranked, terms, said) || putListFirst(tree, ranked, terms)
