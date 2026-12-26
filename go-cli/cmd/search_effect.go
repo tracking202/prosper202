@@ -228,6 +228,21 @@ func askOf(query string, inherit searchIntent) searchAsk {
 			break
 		}
 	}
+	// Keep real actions after a rename, but do not treat verbs inside
+	// the replacement name as a request to perform them.
+	if verb == "rename" {
+		if names := quotedNames(query); len(names) > 0 {
+			var actions strings.Builder
+			start := 0
+			for _, name := range names {
+				actions.WriteString(query[start:name[0]])
+				actions.WriteByte(' ')
+				start = name[1]
+			}
+			actions.WriteString(query[start:])
+			query = actions.String()
+		}
+	}
 	words := termSetOf(searchTokens(query))
 	acts := actsNamedIn(query)
 	if words["take"] && words["away"] {
@@ -494,13 +509,58 @@ func hasReportRange(query string) bool {
 	return taskDateRange.MatchString(calledName.ReplaceAllString(query, "id 0"))
 }
 
+// quotedNames returns only closed pairs. A separator or action verb in
+// the name is data, while words after the closing quote can start a task.
+func quotedNames(query string) [][]int {
+	var windows [][]int
+	var closeQuote rune
+	var open int
+	for i, r := range query {
+		if i > 0 && query[i-1] == '\\' {
+			continue
+		}
+		if closeQuote != 0 {
+			if r != closeQuote {
+				continue
+			}
+			// An apostrophe in a name such as O'Neill is not its end.
+			next := i + len(string(r))
+			if (r == '\'' || r == '’') && next < len(query) && !strings.ContainsRune(" \t\r\n,;:.?!)]}", rune(query[next])) {
+				continue
+			}
+			windows = append(windows, []int{open, next})
+			closeQuote = 0
+			continue
+		}
+		switch r {
+		case '"':
+			closeQuote = '"'
+		case '“':
+			closeQuote = '”'
+		case '‘':
+			closeQuote = '’'
+		case '\'':
+			if i > 0 && !strings.ContainsRune(" \t\r\n:([{", rune(query[i-1])) {
+				continue
+			}
+			closeQuote = '\''
+		default:
+			continue
+		}
+		open = i
+	}
+	return windows
+}
+
 // splitTaskClauses keeps commas and conjunctions inside date ranges.
 // Use the original text for step names, including capitalization.
 func splitTaskClauses(query string) []string {
 	windows := taskDateRange.FindAllStringIndex(query, -1)
+	windows = append(windows, quotedNames(query)...)
 	if len(windows) == 0 {
 		return stepSeparator.Split(query, -1)
 	}
+	slices.SortFunc(windows, func(a, b []int) int { return a[0] - b[0] })
 	var parts []string
 	start := 0
 	for _, sep := range stepSeparator.FindAllStringIndex(query, -1) {
@@ -828,9 +888,19 @@ func subjectWords(clause string) []string {
 	return words
 }
 
-// For a standalone request, distinguish a known plural resource from a
-// longer task description that needs ranking ("undo an upload", etc.).
+// Steps and MCP may use a known command only when the request supplies
+// a supported selection. An unresolved selection still blocks re-ranking.
 func namedRecordAction(tree commandTree, clause string, ask searchAsk, standalone bool) (string, bool) {
+	path, selected := recordActionCandidate(tree, clause, ask, standalone)
+	if !selected {
+		return "", path != ""
+	}
+	return path, true
+}
+
+// recordActionCandidate distinguishes identifying a command from selecting
+// records it can act on. Only standalone discovery can show the former alone.
+func recordActionCandidate(tree commandTree, clause string, ask searchAsk, standalone bool) (string, bool) {
 	if path := singleActionTarget("", clause, ask); path != "" {
 		return path, true
 	}
@@ -843,6 +913,30 @@ func namedRecordAction(tree commandTree, clause string, ask searchAsk, standalon
 	if !standalone && (slices.Contains(words, "that") || slices.Contains(words, "this")) {
 		return "", false
 	}
+	// Keep filters and parent IDs out of command discovery. In "delete
+	// clicks for campaign 7", campaign 7 narrows the clicks, and can
+	// never become the target of the deletion.
+	qualified := false
+filters:
+	for i, w := range words {
+		switch w {
+		case "by", "with":
+			if i+1 < len(words) && (words[i+1] == "id" || words[i+1] == "ids") {
+				continue
+			}
+		case "for", "from", "in", "under", "where", "whose", "before", "after", "since":
+			// "Erase all data for customer 12" names the customer here.
+			if i > 0 && words[i-1] == "data" && ask.verb == "erase" {
+				continue
+			}
+		default:
+			continue
+		}
+		if i > 1 {
+			words, qualified = words[:i], true
+			break filters
+		}
+	}
 	ids := 0
 	for len(words) > 0 {
 		tail := words[len(words)-1]
@@ -853,14 +947,14 @@ func namedRecordAction(tree commandTree, clause string, ask searchAsk, standalon
 		}
 		words = words[:len(words)-1]
 	}
-	if n := len(words); n > 0 && (ids > 0 || stemWord(words[n-1]) != words[n-1] || slices.Contains(words, "and")) {
+	if n := len(words); n > 0 && (qualified || ids > 0 || stemWord(words[n-1]) != words[n-1] || slices.Contains(words, "and")) {
 		words[n-1] = stemWord(words[n-1])
 		// Explicit resource names can select a bulk command only when
 		// the CLI itself advertises an ID list. Never infer a bulk target
 		// from a pronoun, an ordinal or a different resource's description.
 		// A bare plural can discover a command on its own. In a sequence,
 		// require IDs or an explicit selection before acting on a list.
-		if path := singleActionTarget("", strings.Join(words, " "), ask); path != "" && (standalone || ids > 0) {
+		if path := singleActionTarget("", strings.Join(words, " "), ask); path != "" && !qualified && (standalone || ids > 0) {
 			for _, doc := range tree.Commands {
 				if doc.Path != path {
 					continue
@@ -872,9 +966,11 @@ func namedRecordAction(tree commandTree, clause string, ask searchAsk, standalon
 				}
 			}
 		}
-		for i := n - 1; i >= 0 && i >= n-4; i-- {
-			if singleActionTarget("", strings.Join(words[i:], " "), ask) != "" {
-				return "", true
+		// A qualifier may prevent selecting a record without obscuring the
+		// command. Prefer the full noun, e.g. "user role" over "role".
+		for i := max(0, n-4); i < n; i++ {
+			if path := singleActionTarget("", strings.Join(words[i:], " "), ask); path != "" {
+				return path, false
 			}
 		}
 	}
@@ -886,7 +982,7 @@ func namedRecordAction(tree commandTree, clause string, ask searchAsk, standalon
 		words = words[1:]
 	}
 	if len(words) > 0 {
-		return "", singleActionTarget("", strings.Join(words, " "), ask) != ""
+		return singleActionTarget("", strings.Join(words, " "), ask), false
 	}
 	return "", false
 }
@@ -964,6 +1060,9 @@ func singleActionTarget(resource, clause string, ask searchAsk) string {
 		return ""
 	}
 	name = resourceName(name)
+	if name == "saved postback" {
+		name = "conversion saved postback"
+	}
 	match := ""
 	for path, effect := range commandEffects {
 		resource, leaf := path[:strings.LastIndexByte(path, ' ')], path[strings.LastIndexByte(path, ' ')+1:]
@@ -1629,7 +1728,7 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 					tentative = &r
 				}
 			}
-			part.GoodMatch, part.Results = false, nil
+			part.GoodMatch, part.Results = false, []searchResult{}
 			a.GoodMatch, a.named, a.share = false, false, 0
 		}
 		step := searchStep{Part: p, Intent: ask.intent, GoodMatch: part.GoodMatch, UnknownTerms: part.UnknownTerms, Results: part.Results}

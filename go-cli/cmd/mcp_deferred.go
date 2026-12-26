@@ -754,6 +754,9 @@ func mcpCLIOnly(tree commandTree, task string) []mcpCLICommand {
 		hasTool["p202 "+strings.Join(s.Command, " ")] = true
 	}
 	answer := runSearch(tree, []string{task}, mcpCLIOnlyMost)
+	if answer.needsSelection {
+		return nil
+	}
 	said := statedActions(requestWords(task))
 	qualified := qualifiedOrder(task)
 	var out []mcpCLICommand

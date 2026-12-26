@@ -223,6 +223,10 @@ type searchAnswer struct {
 	Results []searchResult `json:"results"`
 	Steps   []searchStep   `json:"steps,omitempty"`
 
+	// needsSelection marks a discovery result that a caller without a
+	// confidence indicator must withhold.
+	needsSelection bool
+
 	// notInCLI is the UI page (or task) no command does, when the query
 	// names it.
 	notInCLI *taskInfo
@@ -360,7 +364,12 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 
 // A relationship can carry both a child ID and a parent ID. Only
 // accept that interpretation for a complete, already parsed order.
-func multipleRecordIDs(query string) bool {
+func multipleRecordIDs(query, path string) bool {
+	// Count a structured ID once, using the same command-specific rules
+	// as the order parser. The components of an address are not click IDs.
+	if pattern := idsOf[strings.TrimPrefix(path, "p202 ")]; pattern != nil {
+		query = pattern.ReplaceAllString(query, "1")
+	}
 	ids := 0
 	for _, w := range subjectWords(query) {
 		if w == "from" || w == "of" || w == "for" {
@@ -610,12 +619,26 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 	// Resolve a literal target before returning alternatives. Still use
 	// the rankers' real scores and unknown words for the quiet-output gate.
 	staged := ask.words["change"] && (ask.verb == "discard" || ask.verb == "apply" || (ask.deletion() && ask.words["staged"]))
-	if !literal && !said.notToDo && strings.TrimSpace(said.not) == "" && (ask.recordAction() || staged) && (ask.single || len(requestParts(query)) == 1) {
-		if path, known := namedRecordAction(tree, query, ask, true); known || staged {
-			if ordered && len(answer.Results) > 0 && !multipleRecordIDs(query) && (!staged || !pluralWords(query)["change"]) {
+	if !literal && !said.notToDo && (ask.recordAction() || staged) && (ask.single || len(requestParts(query)) == 1) {
+		path, selected := recordActionCandidate(tree, query, ask, true)
+		// A negative filter ("trackers with no clicks") may still identify
+		// a command. It cannot confirm the order or the selected records.
+		negated := strings.TrimSpace(said.not) != ""
+		filter := negated && !selected && path != "" && strings.Contains(strings.Join(subjectWords(query), " "), " with no ")
+		refused := path != "" && said.rulesOut(path)
+		if (path != "" || staged) && !refused && (!negated || filter) {
+			if ordered && !filter && len(answer.Results) > 0 && !multipleRecordIDs(query, answer.Results[0].Command) && (!staged || !pluralWords(query)["change"]) {
 				// The order parser also understands requests beyond record
 				// selection, such as a cutoff date or a click filter.
 				answer.Results = answer.Results[:1]
+			} else if !selected && path != "" {
+				// The noun still identifies a command. Do not turn it into
+				// an order or let a later verb match restore confidence.
+				answer.GoodMatch, answer.named, answer.share = false, false, 0
+				answer.needsSelection = true
+				answer.Results = directStep(tree, path, terms).Results
+				answer.Hint = selectionHint(commands[path])
+				return answer
 			} else if len(answer.Results) > 0 && answer.Results[0].Command == path {
 				answer.Results = answer.Results[:1]
 			} else {
@@ -637,6 +660,11 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 			}
 		}
 	}
+	// A read can help identify records, but cannot perform a group update.
+	if ask.verb == "update" && (ask.words["all"] || ask.words["every"]) && len(answer.Results) > 0 &&
+		strings.HasSuffix(answer.Results[0].Command, " list") {
+		answer.GoodMatch = false
+	}
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint
 	}
@@ -649,6 +677,21 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 		}
 	}
 	return answer
+}
+
+// selectionHint describes only the ID forms the command advertises.
+func selectionHint(cmd *commandInfo) string {
+	if cmd == nil {
+		return weakMatchHint
+	}
+	how := "Check the required ID for each record"
+	for _, flag := range cmd.Flags {
+		if flag.Name == "ids" {
+			how = "Choose a record by ID or use --ids for a specific list"
+			break
+		}
+	}
+	return how + ". See `" + cmd.Path + " --help` for the accepted arguments."
 }
 
 // putNamedTaskFirst moves the command of the page or phrase the query is,
@@ -1008,7 +1051,9 @@ func writeSearchResults(w io.Writer, results []searchResult, indent string) {
 			effect += " (writes with " + strings.Join(r.WritesWith, ", ") + ")"
 		}
 		fmt.Fprintf(w, "%s    effect: %s\n", indent, effect)
-		fmt.Fprintf(w, "%s    matched: %s\n", indent, strings.Join(r.Matched, "; "))
+		if len(r.Matched) != 0 {
+			fmt.Fprintf(w, "%s    matched: %s\n", indent, strings.Join(r.Matched, "; "))
+		}
 		if r.Try != "" {
 			fmt.Fprintf(w, "%s    try: %s\n", indent, r.Try)
 		}

@@ -1018,11 +1018,14 @@ func TestSearchExplicitDeletionOrders(t *testing.T) {
 				}
 				results = a.Steps[i].Results
 			}
-			if i == 2 && (term == "customers" || term == "companies") {
-				if term == "customers" {
+			if i == 2 && want == "" {
+				if strings.Contains(term, "customers") {
 					want = "p202 ltv customer erase"
 				} else {
 					want = "p202 ltv company delete"
+				}
+				if term != "customers" && term != "companies" {
+					assertSelectionNeeded(t, q, a, want)
 				}
 			}
 			if want != "" && (len(results) == 0 || results[0].Command != want) {
@@ -1166,8 +1169,12 @@ func TestSearchSupportedBulkDeletion(t *testing.T) {
 		if want != "" && (len(a.Results) != 1 || a.Results[0].Command != want || (task == "delete campaigns" && !a.GoodMatch)) {
 			t.Errorf("%s: wanted %s, got %+v", task, want, a.Results)
 		}
-		if want == "" && (a.GoodMatch || len(a.Results) != 0) {
-			t.Errorf("%s: single-record command cannot take several IDs", task)
+		if want == "" {
+			path := "p202 user role remove"
+			if strings.Contains(task, "apikeys") {
+				path = "p202 user apikey delete"
+			}
+			assertSelectionNeeded(t, task, a, path)
 		}
 		for _, step := range a.Steps {
 			if step.GoodMatch || len(step.Results) > 0 {
@@ -1843,14 +1850,19 @@ func TestSearchUpdateQuantities(t *testing.T) {
 		for i, q := range []string{request, "list users and " + request, request + " then list campaigns"} {
 			a := runSearch(tree, []string{q}, 5)
 			if i == 0 {
-				if a.GoodMatch || len(a.Results) > 0 {
-					t.Errorf("%s: standalone suggested a command", q)
+				path := "p202 user update"
+				switch subject {
+				case "three campaigns":
+					path = "p202 campaign update"
+				case "both landing pages":
+					path = "p202 landing-page update"
 				}
+				assertSelectionNeeded(t, q, a, path)
 			} else if len(a.Steps) != 2 || a.Steps[2-i].GoodMatch || len(a.Steps[2-i].Results) > 0 {
 				t.Errorf("%s: wanted one unresolved update", q)
 			}
 			for _, r := range a.Results {
-				if strings.HasSuffix(r.Command, " update") || r.Command == "p202 system traffic-source-owners split" {
+				if (i != 0 && strings.HasSuffix(r.Command, " update")) || r.Command == "p202 system traffic-source-owners split" {
 					t.Errorf("%s: returned %s", q, r.Command)
 				}
 			}
@@ -1913,7 +1925,13 @@ func TestSearchStagedChangeDeletion(t *testing.T) {
 			if want != "" && !strings.Contains(q, "chg_") && !strings.Contains(q, "latest") && !a.GoodMatch {
 				t.Errorf("%s: expected a match", q)
 			}
-			if want == "" && (len(a.Results) > 0 || a.GoodMatch) || want != "" && (len(a.Results) != 1 || a.Results[0].Command != want) {
+			if want == "" {
+				path := "p202 change discard"
+				if strings.HasPrefix(q, "apply") {
+					path = "p202 change apply"
+				}
+				assertSelectionNeeded(t, q, a, path)
+			} else if len(a.Results) != 1 || a.Results[0].Command != want {
 				t.Errorf("%s: expected only %q (good=%v results=%+v)", q, want, a.GoodMatch, a.Results)
 			}
 			for _, r := range mcpCLIOnly(tree, q) {

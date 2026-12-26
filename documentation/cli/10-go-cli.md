@@ -186,6 +186,11 @@ and a test fails for a command that is not on it. Search orders by it:
   for word ("webhook secret leaked"). "merge these two customers" puts `p202 ltv
   customer merge` first; "server-confirmed leads", every word of which is in `p202
   conversion undo-upload`'s text, no longer does.
+- A command may exist even when the requested records are unclear. For
+  “delete inactive campaigns”, search shows the matching command with
+  `good_match: false`, no `try` line and a hint about selecting IDs. It mentions
+  `--ids` only if the command accepts that flag. Quiet mode prints no path.
+  Quoted names such as “Winter and Spring” stay together as one name.
 - A request of several tasks is also answered part by part under `steps`, each
   `{part, intent, good_match, results[]}` with up to three results (and
   `not_in_cli` for a part no command does): when no one command is a confident
