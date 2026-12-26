@@ -1430,6 +1430,7 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 	intent, group, resource := a.Intent, "", ""
 	collectionOnly, previousList := false, false
 	hasScopedAction := false
+	var tentative *searchResult
 	qualified := qualifiedOrder(a.Query)
 	// An unrecognized fragment may constrain an earlier or later order.
 	// "Once I approve" contains a verb but does not give an instruction.
@@ -1562,8 +1563,15 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 			}
 		}
 		if qualified && len(part.Results) > 0 && requiresExplicitOrder(part.Results[0]) {
-			// Keep the whole request's ranking available as a suggestion,
+			// Keep a command the whole request also named discoverable,
 			// without endorsing the action from an incomplete clause.
+			if len(a.Results) > 0 && a.Results[0].Command == part.Results[0].Command && p == clause {
+				said := statedActions(requestWords(a.Query))
+				if !said.rulesOut(part.Results[0].Command) && said.mentions(part.Results[0].Command) {
+					r := a.Results[0]
+					tentative = &r
+				}
+			}
 			part.GoodMatch, part.Results = false, nil
 			a.GoodMatch, a.named, a.share = false, false, 0
 		}
@@ -1612,6 +1620,9 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 	}
 	if hasScopedAction {
 		keepSelectedActions(a, resultLimit)
+		if len(a.Results) == 0 && tentative != nil {
+			a.Results = append(a.Results, *tentative)
+		}
 	} else if a.Intent == intentRead && len(a.Steps) > 1 && !askOf(a.Query, intentRead).requestsCheck {
 		prioritizeReadSteps(a, resultLimit)
 	}
