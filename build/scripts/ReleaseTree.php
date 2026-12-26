@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace P202Build;
 
+use Prosper202\Update\ReleaseFileList;
+
+require_once dirname(__DIR__, 2) . '/202-config/Update/ReleaseFileList.php';
+
 /**
  * Classifies, prunes and verifies a release tree against
  * build/release-manifest.php. The command-line entry point, and what each
@@ -208,6 +212,9 @@ final class ReleaseTree
 
         if ($tracked !== null) {
             $problems = array_merge($problems, $this->verifyTrackedPaths($stage, $tracked));
+        }
+        if (@file_get_contents("{$stage}/" . ReleaseFileList::PATH) !== ReleaseFileList::of($stage, self::files($stage))) {
+            $problems[] = "'" . ReleaseFileList::PATH . "' is missing or is not the tree's own list of files";
         }
         $problems = array_merge($problems, self::verifyVendor($stage), self::verifyPermissions($stage));
 
@@ -987,6 +994,18 @@ final class ReleaseTree
         }
     }
 
+    /** @return list<string> every file under $stage, without it */
+    private static function files(string $stage): array
+    {
+        $files = [];
+        $tree = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($stage, \FilesystemIterator::SKIP_DOTS));
+        foreach ($tree as $file) {
+            $files[] = substr((string) $file, strlen($stage) + 1);
+        }
+
+        return $files;
+    }
+
     /** @param list<string> $argv */
     public static function main(array $argv): int
     {
@@ -1027,6 +1046,7 @@ final class ReleaseTree
                     $problems = $tree->checkReferences($repoRoot, self::trackedFiles($repoRoot));
                     break;
                 case 'prune':
+                case 'list':
                 case 'verify':
                     $stage = rtrim($argv[2] ?? '', '/');
                     if ($stage === '' || !is_dir($stage)) {
@@ -1035,6 +1055,12 @@ final class ReleaseTree
                     }
                     if ($command === 'prune') {
                         $problems = $tree->prune($stage);
+                        break;
+                    }
+                    if ($command === 'list') {
+                        $made = ReleaseFileList::of($stage, self::files($stage));
+                        $problems = file_put_contents($stage . '/' . ReleaseFileList::PATH, $made) === strlen($made)
+                            ? [] : ['cannot write ' . ReleaseFileList::PATH];
                         break;
                     }
                     $tracked = null;
@@ -1055,7 +1081,7 @@ final class ReleaseTree
                 default:
                     fwrite(
                         STDERR,
-                        "usage: release-tree.php check-manifest | check-refs | prune <stage> | verify <stage>"
+                        "usage: release-tree.php check-manifest | check-refs | prune <stage> | list <stage> | verify <stage>"
                         . " | vendor <app directory> <lock file>\n"
                     );
                     return 2;

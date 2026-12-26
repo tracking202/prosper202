@@ -211,7 +211,11 @@ not followed.
 `evidence` is there for `provision`, `invite`, `upgrade` (`clickserver_version`) and
 `verify` (`clickserver_version`, `preflight: "passed"`, `synthetic_click_id`,
 `synthetic_conversion_id`, `conversion_persisted: true`, `workers_healthy: true`), and
-not for the others. `error` is one line of at most 500 characters.
+not for the others. `upgrade` and `verify` add what the install says, as counts and
+without names: `core_files_changed` (files of the application that are not the
+release's; for an upgrade, just before it), `extensions_enabled` and
+`extensions_failing`. An install before 1.9.84 says none of them, and none is
+sent. `error` is one line of at most 500 characters.
 
 A result that was not delivered is kept and sent again, and so is one refused
 with `409 state_changed`. One refused otherwise (`job_cancelled`, `lease_not_held`)

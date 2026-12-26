@@ -49,11 +49,11 @@ func verify(ctx context.Context, r *runner, job protocol.Job, made install) Outc
 	if err != nil {
 		return Failed(false, "%v", err)
 	}
-	return done(map[string]any{
+	return done(checked.report(map[string]any{
 		"clickserver_version": version, "preflight": "passed",
 		"synthetic_click_id": clip(checked.Click), "synthetic_conversion_id": clip(checked.Conversion),
 		"conversion_persisted": true, "workers_healthy": true,
-	}, "")
+	}), "")
 }
 
 // invite answers whether the install has its owner and, while it has none, a
@@ -107,7 +107,7 @@ func (h Helper) upgrade(ctx context.Context, r *runner, job protocol.Job, made i
 	if there != job.Version {
 		return Failed(false, "the installer said it was upgraded, but the files are of version %s", there)
 	}
-	return done(map[string]any{"clickserver_version": there}, "at %s", made.url())
+	return done(upgraded.report(map[string]any{"clickserver_version": there}), "at %s", made.url())
 }
 
 // suspend with keep_redirects closes the pages and the API and leaves the

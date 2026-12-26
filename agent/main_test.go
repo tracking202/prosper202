@@ -48,9 +48,11 @@ case "$2" in
 install) : > "$site/202-config.php"; more=",\"installed\":$owned"; [ $owned = true ] || more="$more$link";;
 invite) more="$link";;
 verify) more=",\"installed\":$owned,\"version\":\"1.9.84\",\"synthetic_click_id\":\"41\",\"synthetic_conversion_id\":\"7\""
+  [ -e ROOT/counts ] && more="$more,$(cat ROOT/counts)"
   steps="$steps,{\"step\":\"recording\",\"status\":\"done\"}"
   if [ -e ROOT/nocron ]; then status=3; steps="$steps,{\"step\":\"cron-run\",\"status\":\"unconfirmed\"}"; else steps="$steps,{\"step\":\"cron-run\",\"status\":\"done\"}"; fi;;
-upgrade) [ -e ROOT/unmoved ] || printf '%s\n' "\$version_string = '1.9.85';" > "$site/202-config/version.php";;
+upgrade) [ -e ROOT/unmoved ] || printf '%s\n' "\$version_string = '1.9.85';" > "$site/202-config/version.php"
+  [ -e ROOT/counts ] && more=",$(cat ROOT/counts)";;
 licence) cat > ROOT/licence; s=done; [ $owned = true ] || { s=unconfirmed; status=3; }; steps="{\"step\":\"licence\",\"status\":\"$s\"}";;
 esac
 [ -e ROOT/mute-$2 ] && { rm ROOT/mute-$2; exit 9; }
@@ -381,8 +383,13 @@ func TestAnInstallFromItsFirstJobToItsLast(t *testing.T) {
 	failedWith(t, b.do("upgrade", upgrade), "the files are of version 1.9.84")
 	b.remove("/unmoved")
 	b.since()
-	if upgraded := evidence(t, b.do("upgrade", upgrade)); upgraded["clickserver_version"] != "1.9.85" {
+	b.write("/counts", `"core_files_changed":3,"extensions_enabled":2000000,"extensions_failing":-1`, 0o644)
+	upgraded := evidence(t, b.do("upgrade", upgrade))
+	if upgraded["clickserver_version"] != "1.9.85" || upgraded["core_files_changed"] != 3.0 || upgraded["extensions_enabled"] != 1e6 {
 		t.Errorf("upgrade: %v", upgraded)
+	}
+	if _, given := upgraded["extensions_failing"]; given {
+		t.Errorf("a count that is none was sent: %v", upgraded)
 	}
 	if ran := b.since(); !strings.HasSuffix(strings.TrimSpace(ran), "release.zip --sha256="+b.sha()+" --backup-taken --json") {
 		t.Errorf("upgrade: %s", ran)

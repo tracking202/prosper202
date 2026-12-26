@@ -235,10 +235,13 @@ var (
 var evidence = map[string]map[string]bool{
 	"provision": {"clickserver_version": true, "url": false, "cpanel_username": false, "owned": false, "claim_url": false},
 	"invite":    {"owned": true, "claim_url": false},
-	"upgrade":   {"clickserver_version": true},
+	"upgrade": {
+		"clickserver_version": true, "core_files_changed": false, "extensions_enabled": false, "extensions_failing": false,
+	},
 	"verify": {
 		"clickserver_version": true, "preflight": true, "synthetic_click_id": true, "synthetic_conversion_id": true,
 		"conversion_persisted": true, "workers_healthy": true,
+		"core_files_changed": false, "extensions_enabled": false, "extensions_failing": false,
 	},
 }
 

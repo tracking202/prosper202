@@ -108,7 +108,8 @@ php bin/p202-install verify
 
 It reports whether `202-config.php` is private, whether the database user is
 limited to its database, whether the tables and the account are there, whether
-code and database are one version, and whether the cron job runs.
+code and database are one version, whether the application's files are as they
+were released, and whether the cron job runs.
 
 With `--recording` it also records a click and a sale as a visitor's would be,
 reads them back, and removes them: nothing of them is left in your reports.
@@ -137,6 +138,20 @@ Back up the database and the directory first; `--backup-taken` says that you
 did. The files are put in place as the in-app upgrade does, `202-config.php`
 stays, and the database step follows. If that step stops, `php
 bin/p202-install upgrade-database` carries on from there.
+
+An upgrade replaces files you changed, and names them. It also checks your
+extensions against the new version: one that does not fit is quarantined, with
+the reason under My Account › Extensions, and never holds up the upgrade.
+
+To see what was changed before you upgrade, run `verify`, or for every file:
+
+```bash
+sha256sum -c --quiet 202-config/release-files.sha256
+```
+
+Your web server's `.htaccess` files, `robots.txt`, the GeoIP database and what
+is there only to read (`documentation/`, `sdk/`) are yours to change and are
+not counted. A checkout of the repository has no such list and is not checked.
 
 ## Have your agent do it
 
@@ -181,6 +196,9 @@ With `--json`, stdout holds one line, whatever happens:
 
 - `status` is `done`, `already`, `skipped`, `unconfirmed` or `failed`.
 - `verify` also answers `first_click_at`, the earliest click kept: null until the install tracks one.
+- `verify` and `upgrade` answer `core_files_changed`, how many of the application's files were not as released (for
+  `upgrade`, just before it). `upgrade` also answers `extensions_enabled` and `extensions_failing`. A count that is not
+  known is not there.
 - `complete` is false when something failed or is `unconfirmed`.
 - A failure adds `error` with `step`, `message` and `hint`.
 - `claim_url` and `claim_code` let whoever holds them create the owner's

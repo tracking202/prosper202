@@ -135,6 +135,9 @@ type said struct {
 	Claim      string `json:"claim_url"`
 	Click      string `json:"synthetic_click_id"`
 	Conversion string `json:"synthetic_conversion_id"`
+	Changed    *int   `json:"core_files_changed"`
+	Extensions *int   `json:"extensions_enabled"`
+	Failing    *int   `json:"extensions_failing"`
 	Error      *struct {
 		Step    string `json:"step"`
 		Message string `json:"message"`
@@ -153,6 +156,19 @@ func (s said) status(step string) string {
 		}
 	}
 	return ""
+}
+
+// report adds the counts the control plane keeps, as far as the installer gave
+// them: one of before 1.9.84 gives none, and what is not known is not sent as 0.
+func (s said) report(evidence map[string]any) map[string]any {
+	for name, count := range map[string]*int{
+		"core_files_changed": s.Changed, "extensions_enabled": s.Extensions, "extensions_failing": s.Failing,
+	} {
+		if count != nil && *count >= 0 {
+			evidence[name] = min(*count, 1_000_000)
+		}
+	}
+	return evidence
 }
 
 // failed is for a command that may be run again when it gave no answer.

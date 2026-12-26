@@ -12,6 +12,8 @@ use Prosper202\Install\ExistingProvisioner;
 use Prosper202\Install\InstallProblem;
 use Prosper202\Install\InstallState;
 use Prosper202\Setup\TestAccount;
+use Prosper202\Update\ReleaseFileList;
+use Tests\Extension\ManifestFixture;
 use Tests\Support\OfflineRun;
 use Tests\Support\ScratchDir;
 
@@ -272,11 +274,91 @@ final class InstallEngineIntegrationTest extends TestCase
             $this->cli(['verify', '--cron-wait=0'], [])['json']['first_click_at']
         );
 
+        $this->upgradeFromAZip();
+
         self::assertTrue(unlink($this->directory . '/202-config.php'));
         $second = $this->cli(['install', ...$options], $given);
         self::assertSame(1, $second['exit']);
         self::assertStringContainsString('already holds a Prosper202 install', $second['json']['error']['message']);
         self::assertFileDoesNotExist($this->directory . '/202-config.php');
+    }
+
+    /** The install, set back to 1.9.83 with a file of the core changed and three extensions, takes this version's zip. */
+    private function upgradeFromAZip(): void
+    {
+        self::assertNotNull($this->admin);
+        $version = $this->directory . '/202-config/version.php';
+        $new = (string) file_get_contents($version);
+        self::assertSame(1, preg_match("/version_string = '([0-9.]+)'/", $new, $m));
+        self::assertNotFalse(file_put_contents($version, str_replace($m[0], "version_string = '1.9.83'", $new)));
+        self::assertTrue($this->admin->query("UPDATE `{$this->name}`.`202_version` SET version = '1.9.83'"));
+        $core = '202-config/Update/ReleaseCheckNote.php';
+        file_put_contents("{$this->directory}/{$core}", '<?php // as released');
+        file_put_contents(
+            $this->directory . '/' . ReleaseFileList::PATH,
+            ReleaseFileList::of($this->directory, ['202-config/version.php', $core])
+        );
+        $verified = $this->cli(['verify', '--cron-wait=0'], [])['json'];
+        self::assertSame(0, $verified['core_files_changed']);
+        file_put_contents("{$this->directory}/{$core}", '<?php // the host changed it');
+        self::assertSame(1, $this->cli(['verify', '--cron-wait=0'], [])['json']['core_files_changed']);
+
+        $manifest = ManifestFixture::json(['requires' => ['core_api' => 'v3']]);
+        foreach (
+            [
+                [1, 'active', "'ok'", $manifest], [2, 'active', "'failing'", $manifest], [3, 'active', "'ok'", '{"manifest_version": 9}'],
+                [4, 'installed', 'NULL', '{}'],
+            ] as [$id, $status, $health, $text]
+        ) {
+            foreach (
+                [
+                    "INSERT INTO `{$this->name}`.`202_extensions` SET installation_id = {$id}, user_id = 1, extension_key = 'com.example.e{$id}',
+                        version = '1.0.0', status = '{$status}', granted_scopes = '[]', requests_per_minute = 60, health_status = {$health},
+                        installed_by = 1, created_at = 1, updated_at = 1",
+                    "INSERT INTO `{$this->name}`.`202_extension_versions` SET installation_id = {$id}, version = '1.0.0', user_id = 1,
+                        manifest = '" . $this->admin->real_escape_string($text) . "', granted_scopes = '[]', installed_at = 1",
+                ] as $sql
+            ) {
+                self::assertTrue($this->admin->query($sql), $this->admin->error);
+            }
+        }
+
+        $zip = new \ZipArchive();
+        $file = $this->directory . '/new.zip';
+        self::assertTrue($zip->open($file, \ZipArchive::CREATE));
+        $zip->addFromString('prosper202/202-config/version.php', $new);
+        $zip->addFromString("prosper202/{$core}", '<?php // as released next');
+        self::assertTrue($zip->close());
+        $upgraded = $this->cli(['upgrade', "--zip={$file}", '--sha256=' . hash_file('sha256', $file), '--backup-taken'], []);
+        self::assertSame(3, $upgraded['exit'], $upgraded['raw']);
+        $json = $upgraded['json'];
+        self::assertSame(
+            ['release' => 'done', 'release-files' => 'done', 'upgrade' => 'done', 'extensions' => 'unconfirmed'],
+            array_column($json['steps'], 'status', 'step')
+        );
+        self::assertSame([1, 3, 2], [$json['core_files_changed'], $json['extensions_enabled'], $json['extensions_failing']]);
+        self::assertStringContainsString($core, $upgraded['raw']);
+        self::assertSame('<?php // as released next', file_get_contents("{$this->directory}/{$core}"));
+        $stored = $this->admin->query("SELECT version FROM `{$this->name}`.`202_version`");
+        self::assertInstanceOf(\mysqli_result::class, $stored);
+        self::assertSame([$m[1]], $stored->fetch_row());
+        $third = $this->admin->query("SELECT status FROM `{$this->name}`.`202_extensions` WHERE installation_id = 3");
+        self::assertInstanceOf(\mysqli_result::class, $third);
+        self::assertSame(['quarantined'], $third->fetch_row());
+
+        // A step that ends with no answer is said, with what it wrote.
+        self::assertNotFalse(file_put_contents($version, str_replace($m[0], "version_string = '1.9.83'", $new)));
+        self::assertTrue($this->admin->query("UPDATE `{$this->name}`.`202_version` SET version = '1.9.83'"));
+        self::assertTrue($zip->open($file, \ZipArchive::OVERWRITE));
+        $zip->addFromString('prosper202/202-config/version.php', $new);
+        $zip->addFromString('prosper202/bin/p202-install', '<?php fwrite(STDERR, "out of memory"); exit(255);');
+        self::assertTrue($zip->close());
+        $installer = (string) file_get_contents($this->directory . '/bin/p202-install');
+        $stopped = $this->cli(['upgrade', "--zip={$file}", '--sha256=' . hash_file('sha256', $file), '--backup-taken'], []);
+        self::assertSame(1, $stopped['exit'], $stopped['raw']);
+        self::assertStringContainsString('ended with status 255 and no answer. out of memory', $stopped['json']['error']['message']);
+        self::assertNotFalse(file_put_contents($this->directory . '/bin/p202-install', $installer));
+        self::assertSame(3, $this->cli(['upgrade-database'], [])['exit'], 'it carries on, and still names the extensions');
     }
 
     /**
