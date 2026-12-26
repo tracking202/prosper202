@@ -50,6 +50,8 @@ DEFINE('CONFIG_PATH', __DIR__);
 @ini_set('error_reporting', 6135);
 
 mysqli_report(MYSQLI_REPORT_STRICT);
+require_once __DIR__ . '/Database/ConnectionFactory.php';
+$p202ConnectionsBefore = \Prosper202\Database\ConnectionFactory::opened();
 include_once(ROOT_PATH . '/202-config.php');
 
 // A refused connection throws under MYSQLI_REPORT_STRICT. Caught, $db is null
@@ -75,7 +77,6 @@ if (($db ?? null) === false) {
         // retained config opened it anyway, and under load the second
         // connection per click is what MySQL's max_connections refuses first.
         if ($db instanceof \mysqli) {
-            require_once __DIR__ . '/Database/ConnectionFactory.php';
             \Prosper202\Database\ConnectionFactory::releaseReadConnection($database, $db);
         }
     } catch (\mysqli_sql_exception $connectError) {
@@ -83,22 +84,26 @@ if (($db ?? null) === false) {
     }
 }
 if ($p202ConnectError !== null) {
-    $db = p202ClickPathPrimaryOnly($p202ConnectError);
+    $db = p202ClickPathPrimaryOnly(
+        $p202ConnectError,
+        \Prosper202\Database\ConnectionFactory::opened() > $p202ConnectionsBefore
+    );
 }
 
 /**
  * The primary connection alone, from 202-config.php's settings, made what
  * DB::getInstance() answers for the rest of the request; null, logged, when
  * it is refused too or the config's class cannot take it, and the click
- * script then takes its outage path.
+ * script then takes its outage path. $closedOne: the config was given its
+ * primary connection and lost it when the read connection was refused.
  */
-function p202ClickPathPrimaryOnly(string $why): ?\mysqli
+function p202ClickPathPrimaryOnly(string $why, bool $closedOne): ?\mysqli
 {
     global $dbhost, $dbuser, $dbpass, $dbname;
-    require_once __DIR__ . '/Database/ConnectionFactory.php';
     try {
         $primary = \Prosper202\Database\ConnectionFactory::openOnceReleased(
-            static fn(): \mysqli => new \mysqli((string) $dbhost, (string) $dbuser, (string) $dbpass, (string) $dbname)
+            static fn(): \mysqli => new \mysqli((string) $dbhost, (string) $dbuser, (string) $dbpass, (string) $dbname),
+            $closedOne
         );
     } catch (\Throwable $e) {
         error_log('The click path could not connect to the database: ' . $why

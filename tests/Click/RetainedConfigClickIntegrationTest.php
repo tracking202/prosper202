@@ -36,6 +36,24 @@ final class RetainedConfigClickIntegrationTest extends TestCase
     private const PUBLIC_OFFSET = 100000;
     private const CLICKS = 30;
 
+    /**
+     * The retained config, and then the place of the connection it closed is
+     * taken by one that MySQL ends 20 ms later: a close that is slow to be seen.
+     */
+    private const TAKEN = <<<'PHP'
+        <?php
+        include __DIR__ . '/retained.php';
+        for ($try = 0; $try < 200; $try++) {
+            try {
+                $taken = new mysqli($dbhost, $dbuser, $dbpass);
+                $taken->multi_query('SELECT 1; DO SLEEP(0.02); KILL CONNECTION_ID()');
+                break;
+            } catch (mysqli_sql_exception) {
+                usleep(1000);
+            }
+        }
+        PHP;
+
     /** @var resource|null */
     private static $server = null;
     private static string $base = '';
@@ -91,17 +109,29 @@ final class RetainedConfigClickIntegrationTest extends TestCase
         self::copyTree($root . '/tracking202', self::$tree . '/tracking202', []);
         symlink($root . '/vendor', self::$tree . '/vendor');
         $host = (string) getenv('P202_TEST_DB_HOST') . ':' . (string) (getenv('P202_TEST_DB_PORT') ?: 3306);
-        file_put_contents(self::$tree . '/202-config.php', strtr(
-            (string) file_get_contents($root . '/tests/Config/fixtures/202-config-sample-1.9.79.php.txt'),
-            [
-                "'putyourdbnamehere'" => var_export($dbname, true),
-                "'usernamehere'" => var_export(self::$limitedUser, true),
-                "'yourpasswordhere'" => var_export($password, true),
-                "'localhosthere'" => var_export($host, true),
-                "'localhostreplica'" => var_export($host, true),
-                "'localhostmemcache'" => var_export('127.0.0.1', true),
-            ]
-        ));
+        $settings = [
+            "'putyourdbnamehere'" => var_export($dbname, true),
+            "'usernamehere'" => var_export(self::$limitedUser, true),
+            "'yourpasswordhere'" => var_export($password, true),
+            "'localhosthere'" => var_export($host, true),
+            "'localhostreplica'" => var_export($host, true),
+            "'localhostmemcache'" => var_export('127.0.0.1', true),
+        ];
+        foreach (
+            ['retained' => '/tests/Config/fixtures/202-config-sample-1.9.79.php.txt',
+            'current' => '/202-config-sample.php'] as $name => $sample
+        ) {
+            file_put_contents(
+                self::$tree . "/$name.php",
+                strtr((string) file_get_contents($root . $sample), $settings)
+            );
+        }
+        file_put_contents(self::$tree . '/taken.php', self::TAKEN);
+        // A request names the config it runs under.
+        file_put_contents(
+            self::$tree . '/202-config.php',
+            "<?php\ninclude __DIR__ . '/' . (\$_SERVER['HTTP_X_TEST_CONFIG'] ?? 'retained') . '.php';\n"
+        );
 
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         $name = (string) stream_socket_get_name($probe, false);
@@ -198,12 +228,7 @@ final class RetainedConfigClickIntegrationTest extends TestCase
     /** Connection attempts the server has had, refused ones included. */
     private static function connections(): int
     {
-        return self::status('Connections');
-    }
-
-    private static function status(string $name): int
-    {
-        $result = self::requireScratch()->query("SHOW GLOBAL STATUS LIKE '$name'");
+        $result = self::requireScratch()->query("SHOW GLOBAL STATUS LIKE 'Connections'");
         self::assertInstanceOf(\mysqli_result::class, $result);
 
         return (int) $result->fetch_row()[1];
@@ -268,48 +293,65 @@ final class RetainedConfigClickIntegrationTest extends TestCase
     }
 
     /**
-     * MySQL gives a closed connection's place back a moment after the close.
-     * Here another connection holds the only place until the request was
-     * refused twice, by the config and by the first try at the primary alone,
-     * and lets go then: the click is saved by a later try. The request goes on
-     * asking for a tenth of a second, which a busy machine can miss, so it is
-     * done until one click makes it; without a later try none does.
+     * MySQL gives a closed connection's place back a moment after the close,
+     * and refuses the next one until then: the click is saved by a later try.
+     * The request asks for a tenth of a second, which a busy machine can miss,
+     * so it is done until one click makes it; without a later try none does.
      */
-    public function testAClickIsSavedWhenAConnectionComesFreeAMomentLater(): void
+    public function testAClickIsSavedWhenTheClosedConnectionsPlaceIsFreeAMomentLater(): void
+    {
+        self::requireServed();
+        $saved = 0;
+        for ($try = 0; $try < 10 && $saved === 0; $try++) {
+            $clicks = self::clicks();
+            self::click('taken', 100 + $try);
+            $saved = self::clicks() - $clicks;
+        }
+
+        self::assertSame(1, $saved, "clicks saved in $try tries\n" . (string) file_get_contents(self::$log));
+    }
+
+    /**
+     * A request that was given no connection has closed none, so there is no
+     * place to wait for: at a full MySQL it is sent on after the config's try
+     * and one of its own, under a retained config and a current one alike.
+     */
+    public function testARequestThatClosedNoConnectionDoesNotWaitForOne(): void
+    {
+        self::requireServed();
+        $holder = $this->onlyPlace();
+        $clicks = self::clicks();
+        $asked = [];
+        foreach (['retained', 'current'] as $config) {
+            $asked[$config] = PHP_INT_MAX;
+            for ($try = 0; $try < 5; $try++) {
+                $before = self::connections();
+                self::click($config, 150 + $try);
+                $asked[$config] = min($asked[$config], self::connections() - $before);
+            }
+        }
+        $holder->close();
+
+        self::assertSame(['retained' => 2, 'current' => 2], $asked, 'connections one click asked for, the least of 5');
+        self::assertSame($clicks, self::clicks(), 'no click could be saved while the place was held');
+    }
+
+    private static function requireServed(): void
     {
         self::requireScratch();
         if (self::$notServed !== null || self::$base === '') {
             self::fail('the click script could not be served: ' . (self::$notServed ?? 'php -S did not answer'));
         }
-        $saved = 0;
-        for ($try = 0; $try < 40 && $saved === 0; $try++) {
-            $holder = $this->onlyPlace();
-            $clicks = self::clicks();
-            // Counted once refused; Connections counts one still being looked at.
-            $before = self::status('Aborted_connects');
-            $ch = curl_init(
-                self::$base . '/tracking202/redirect/dl.php?t202id=' . (self::TRACKER + self::PUBLIC_OFFSET)
-            );
-            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20,
-                CURLOPT_HTTPHEADER => ['X-Forwarded-For: 198.51.100.' . (100 + $try)],
-                CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36']);
-            $multi = curl_multi_init();
-            curl_multi_add_handle($multi, $ch);
-            do {
-                curl_multi_exec($multi, $running);
-                if ($holder !== null && self::status('Aborted_connects') - $before >= 2) {
-                    $holder->close();
-                    $holder = null;
-                }
-            } while ($running > 0);
-            $holder?->close();
-            curl_multi_remove_handle($multi, $ch);
-            curl_multi_close($multi);
-            curl_close($ch);
-            $saved = self::clicks() - $clicks;
-        }
+    }
 
-        self::assertSame(1, $saved, "clicks saved in $try tries\n" . (string) file_get_contents(self::$log));
+    private static function click(string $config, int $visitor): void
+    {
+        $ch = curl_init(self::$base . '/tracking202/redirect/dl.php?t202id=' . (self::TRACKER + self::PUBLIC_OFFSET));
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20,
+            CURLOPT_HTTPHEADER => ["X-Forwarded-For: 198.51.100.$visitor", "X-Test-Config: $config"],
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36']);
+        self::assertNotFalse(curl_exec($ch), curl_error($ch));
+        curl_close($ch);
     }
 
     /** The limited user's one connection, once the last request's is gone. */

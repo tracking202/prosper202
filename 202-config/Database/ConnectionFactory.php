@@ -100,19 +100,29 @@ final class ConnectionFactory
     }
 
     /**
-     * Opens a connection right after this request closed one. MySQL gives a
-     * closed connection's place back a moment later (about a millisecond), and
-     * until then refuses the next one at its limit: such a refusal is asked
-     * again, for a tenth of a second in all. Any other is thrown at once.
+     * How many connections this process has been given so far; one that was
+     * refused is not counted. Always 0 where mysqlnd.collect_statistics is off.
+     */
+    public static function opened(): int
+    {
+        return (int) (mysqli_get_client_stats()['connect_success'] ?? 0);
+    }
+
+    /**
+     * Opens a connection. MySQL gives a closed connection's place back a
+     * moment after the close (about a millisecond), and until then refuses the
+     * next one at its limit: when this request has $closedOne, such a refusal
+     * is asked again, for a tenth of a second in all. Any other, and any to a
+     * request that has no place coming back, is thrown at once.
      *
      * @param callable(): \mysqli $open
      * @param (callable(int): void)|null $wait takes microseconds
      * @throws \mysqli_sql_exception
      */
-    public static function openOnceReleased(callable $open, ?callable $wait = null): \mysqli
+    public static function openOnceReleased(callable $open, bool $closedOne, ?callable $wait = null): \mysqli
     {
         $wait ??= usleep(...);
-        $waits = self::RELEASE_WAITS_US;
+        $waits = $closedOne ? self::RELEASE_WAITS_US : [];
         while (true) {
             try {
                 $connection = $open();

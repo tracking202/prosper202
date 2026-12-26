@@ -103,8 +103,8 @@ final class RedirectPathTest extends TestCase
         'waits api/v3/Support/ServerStateStore.php::unlinkUnheldLock' => [1, self::LOCAL],
         'waits api/v3/Support/ServerStateStore.php::writeJsonFileAtomic' => [1, self::LOCAL],
         'waits 202-config/Database/ConnectionFactory.php::openOnceReleased' => [1, 'For MySQL to give back the place of'
-            . ' the connection this request just closed: a tenth of a second at most, and only when the request would'
-            . ' otherwise take its outage path and the click be lost.'],
+            . ' the connection this request just closed: a tenth of a second at most, and only when it was given one'
+            . ' and would otherwise take its outage path and the click be lost.'],
         'waits tracking202/redirect/rtr.php::rtr_record_visit' => [1, 'A re-click whose write deadlocked is tried'
             . ' again, at most three times, after 5 to 90 ms.'],
 

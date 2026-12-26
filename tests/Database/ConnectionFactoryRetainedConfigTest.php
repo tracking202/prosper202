@@ -25,7 +25,7 @@ final class ConnectionFactoryRetainedConfigTest extends TestCase
      * @param list<int> $errnos what each try is refused with, 0 for accepted; the last one repeats
      * @return array{0: \mysqli|\Throwable, 1: list<int>, 2: int} the outcome, the waits and the tries
      */
-    private static function opened(array $errnos): array
+    private static function opened(array $errnos, bool $closedOne = true): array
     {
         $tries = 0;
         $waits = [];
@@ -36,6 +36,7 @@ final class ConnectionFactoryRetainedConfigTest extends TestCase
 
                     return $errno === 0 ? self::unconnected() : throw new \mysqli_sql_exception("refused $errno", $errno);
                 },
+                $closedOne,
                 static function (int $microseconds) use (&$waits): void {
                     $waits[] = $microseconds;
                 }
@@ -64,6 +65,16 @@ final class ConnectionFactoryRetainedConfigTest extends TestCase
         self::assertSame('refused 1040', $outcome->getMessage());
         self::assertSame(100_000, array_sum($waits));
         self::assertSame(count($waits) + 1, $tries);
+    }
+
+    public function testARequestThatClosedNoneIsRefusedAtOnce(): void
+    {
+        foreach ([1040, 1203, 1226] as $errno) {
+            [$outcome, $waits, $tries] = self::opened([$errno, 0], false);
+            self::assertInstanceOf(\mysqli_sql_exception::class, $outcome, "errno $errno");
+            self::assertSame([[], 1], [$waits, $tries]);
+        }
+        self::assertInstanceOf(\mysqli::class, self::opened([0], false)[0]);
     }
 
     public function testAnyOtherRefusalIsThrownAtOnce(): void
