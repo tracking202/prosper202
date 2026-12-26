@@ -46,6 +46,7 @@ final class IntegrationsAreListedOnlyByTheirManifestsTest extends TestCase
             'the ladder\'s frozen steps'],
         '202-config/upgrade.php' => [['clickbank', 'shopify'], 'what OpenSSL is for, and one step\'s report'],
         '202-cronjobs/index.php' => [['ipqs', 'slack'], 'the scoring job and the notice queue'],
+        'go-cli/cmd/search_tasks.go' => [['shopify', 'telegram'], 'commands of theirs, by the words people look for them with'],
     ];
 
     /** Where notices go: a file that names these two alone sends, logs or switches notices. */

@@ -265,7 +265,7 @@ var operatorFields = strings.Fields(`click_id aff_campaign_id ppc_account_id lan
 	text_ad_id keyword_id ip_id country_id region_id city_id platform_id browser_id device_id isp_id aff_campaign_name ppc_account_name
 	ppc_network_name landing_page_nickname text_ad_name country_name country_code device_type filter_reason filter_entry_id
 	conv_id campaign_id user_id conv_time deleted source source_ref match_method payable reverses_conv_id superseded_by superseded_reason
-	currency currency_recorded stated_amount stated_currency amount counted not_counted_reason explanation source_label linked_to match_method_label
+	currency currency_basis currency_recorded stated_amount stated_currency amount counted not_counted_reason explanation source_label linked_to match_method_label
 	click_reviewed c1_id c2_id c3_id c4_id agent_id agent_proof consent_state moved_to_click_id replaced_in_real_by`)
 
 // A receiver answers a delivery, and can repeat in it what the visitor typed.

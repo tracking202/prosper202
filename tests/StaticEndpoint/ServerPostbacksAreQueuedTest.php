@@ -218,8 +218,8 @@ final class ServerPostbacksAreQueuedTest extends TestCase
                 '202-config/Notifications/NotificationOutbox.php',
                 '202-config/Destinations/DestinationQueue.php',
                 '202-config/static-endpoint-helpers.php',
-                // Slack notices: sent by the cron job, or at the request's end once its answer has gone (below).
-                '202-config/Notifications/SlackNoticeQueue.php',
+                // Slack's and Telegram's notices: sent by the cron job, or at the request's end once its answer has gone (below).
+                '202-config/Notifications/NoticeQueue.php',
                 // Attribution exports' files: sent by the export runner, which nothing here makes (below).
                 '202-config/Attribution/ExportDeliveries.php',
                 '202-config/Attribution/ExportRunner.php',
@@ -256,12 +256,12 @@ final class ServerPostbacksAreQueuedTest extends TestCase
         }
         self::assertStringContainsString("\n        \$released = p202ReleaseSender();\n", $body);
 
-        // The Slack notice queue sends a request's notices in one place, after
+        // The notice queues send a request's notices in one place, after
         // the answer: FPM's finish (false there is a request already finished),
         // or LiteSpeed's when it says it finished; anywhere else, not at all.
-        $slack = (string) file_get_contents(self::ROOT . '202-config/Notifications/SlackNoticeQueue.php');
-        self::assertSame(2, substr_count($slack, 'sendDue('), 'its definition and one call');
-        $body = substr($slack, (int) strpos($slack, 'private static function sendQueuedHere('));
+        $notices = (string) file_get_contents(self::ROOT . '202-config/Notifications/NoticeQueue.php');
+        self::assertSame(2, substr_count($notices, 'sendDue('), 'its definition and one call');
+        $body = substr($notices, (int) strpos($notices, 'private static function sendQueuedHere('));
         $body = substr($body, 0, (int) strpos($body, '->sendDue('));
         self::assertMatchesRegularExpression(
             "/if \\(PHP_SAPI === 'fpm-fcgi' && function_exists\\('fastcgi_finish_request'\\)\\) \\{"

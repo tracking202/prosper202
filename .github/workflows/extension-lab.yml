@@ -57,7 +57,7 @@ jobs:
         run: |
           composer config -g github-oauth.github.com "${GITHUB_TOKEN}"
           bash build/scripts/package-release.sh
-          zip="$(ls dist/prosper202-*.zip | grep -v -- '-upgrade\.zip$')"
+          zip="$(find dist -maxdepth 1 -name 'prosper202-*.zip' ! -name '*-upgrade.zip')"
           test -f "$zip"
           echo "P202_RELEASE=$PWD/$zip" >> "$GITHUB_ENV"
 

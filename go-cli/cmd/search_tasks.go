@@ -621,7 +621,7 @@ var searchTasks = []searchTask{
 		Phrases: []string{"how long audit entries are kept"}},
 	{Run: "p202 user prefs update", Pages: []string{"Personal Settings"},
 		Phrases: []string{"my preferences", "report defaults", "privacy setting", "same ip fallback"}},
-	{Run: "p202 user prefs update --user-telegram-bot \"<token> <chat ID>\"",
+	{Run: "p202 user prefs update --user-telegram-bot <token-and-chat>",
 		Phrases: []string{"get notifications in telegram", "send alerts to a telegram chat", "set the telegram bot token"}},
 	{Run: "p202 user prefs update --user-retention-conversions-days 365",
 		Phrases: []string{"data retention", "how long data is kept", "delete old conversions automatically",
