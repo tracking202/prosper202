@@ -39,9 +39,9 @@ func TestAsksForATotal(t *testing.T) {
 		"how much can I spend today", "how much may I spend", "how much will we spend this month", "total spend next week", "how much are we spending a day",
 		"how much did customers spend last month", "how much did I spend yesterday vs today", "how much did I spend today and yesterday",
 		"how many sales did we lose last week", "how much revenue did we lose yesterday", "how much ad spend was lost yesterday", "how many spend yesterday",
-		"how much does it cost", "how much is the cost", "what did I spend it on", "what is our spend", "how much money did we make and",
+		"how much does it cost", "how much is the cost", "what did I spend it on", "what is our spend", "total spend yesterday and", "total spend and yesterday", "total spend yesterday last week", "total spend < yesterday",
 		// not a question about it
-		"i spent money yesterday", "we spent 2000", "we spent 2000 yesterday", "did we spend today", "we made money yesterday", "stop spending today",
+		"i spent money yesterday", "we spent 2000", "we spent 2000 yesterday", "did we spend today", "earned yesterday", "paid for ads yesterday", "stop spending today",
 		"don't show total spend today", "upload yesterday's ad spend", "set yesterday's cost to 40", "delete all clicks yesterday", "total spend yesterday (not today)",
 	} {
 		if asksForATotal(q) {

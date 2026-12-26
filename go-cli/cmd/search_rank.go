@@ -22,6 +22,8 @@ import (
 //   - a query that is a UI page or a task phrase word for word is that task;
 //   - keepActionInCharge (search_action.go): a request that only adds a
 //     thing, or says not to delete one, is never answered with a delete first;
+//   - a question for one total for the whole account is report summary's
+//     (search_totals.go);
 //   - the reasons, the coverage and the command line offered with a result
 //     are read from the command's own text, below.
 

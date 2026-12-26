@@ -141,6 +141,15 @@ my clicks older than 90 days"). A command that changes something in another way 
 confident answer to a request to stop something, nor to a question about it ("who
 rotated the key").
 
+A question for one figure for the whole account ("how much did I spend yesterday",
+"total revenue last week", "how many clicks this month") finds `p202 report summary`
+when search understands every word of it: who asks, what is counted (spend, cost,
+profit, revenue, clicks, conversions, sales, leads) and when. Any other word ("per
+ad", "by campaign", "on ChatGPT", "can I") leaves the request to the table. The
+command line it offers has the period filled in when `--period` takes that word
+(`yesterday`); after "last week" or "last 7 days" give `--period` or `--time-from`
+yourself.
+
 A command's own name finds that command, and the name of a thing alone ("campaign")
 finds its list; a name several things share ("postback") is ranked as any other
 request is. All this reads words, not meaning, and can misread a request, so check a
