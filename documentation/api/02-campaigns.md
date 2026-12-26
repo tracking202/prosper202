@@ -26,9 +26,9 @@ Manage campaigns.
 | `aff_campaign_url_3` | string | No | Alternate URL 3 (max 2048; `null` clears it) |
 | `aff_campaign_url_4` | string | No | Alternate URL 4 (max 2048; `null` clears it) |
 | `aff_campaign_url_5` | string | No | Alternate URL 5 (max 2048; `null` clears it) |
-| `aff_campaign_payout` | decimal | Yes | Default payout amount |
-| `aff_campaign_currency` | string | No | Currency code (max 3) |
-| `aff_campaign_foreign_payout` | decimal | No | Foreign currency payout (default 0) |
+| `aff_campaign_payout` | decimal | Yes | Default payout amount, in your account's currency |
+| `aff_campaign_currency` | string | No | The currency the campaign is paid in, one your account could use (default: your account's) |
+| `aff_campaign_foreign_payout` | decimal | No | The payout in `aff_campaign_currency`, when that is not your account's (default 0) |
 | `aff_network_id` | integer | Yes | Associated network ID |
 | `aff_campaign_cloaking` | integer | No | Cloaking enabled (0/1) |
 | `aff_campaign_rotate` | integer | No | Rotation enabled (0/1) |
@@ -43,6 +43,16 @@ write failed, or a row from before the column was filled) is given one the
 next time the API reads the account's campaigns (`GET /campaigns`,
 `GET /campaigns/{id}`), as the landing-page code endpoint gives one to a
 campaign it names; a campaign that has an id keeps it.
+
+**A campaign paid in another currency** takes both payouts: on an account in
+euros, `"aff_campaign_payout": 9.20, "aff_campaign_currency": "USD",
+"aff_campaign_foreign_payout": 10`. The API converts neither (Setup ›
+Campaigns does). Naming another currency with a payout and no
+`aff_campaign_foreign_payout` is a `422` from 1.9.84: the payout would be read
+as your account's currency, whatever the body named. A payout of `0` needs
+none; the campaign is paid what its postbacks send, in its currency. To copy
+campaigns from an account that counts in another currency (`p202 import`,
+sync), give each its payout in this account's currency first.
 
 **Changing `aff_campaign_url`.** Links redirect to the new URL within three
 minutes (with memcached running, the redirect caches a link's row that long).

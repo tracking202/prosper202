@@ -87,7 +87,7 @@ var visitorTools = map[string]string{
 var accountFields = strings.Fields(`aff_campaign_name campaign_name ppc_account_name ppc_network_name landing_page_nickname text_ad_name
 	country_name country_code device_type agent agent_kind agent_proof filter_reason click_id_public source source_ref source_label linked_to match_method match_method_label
 	superseded_reason not_counted_reason ineligible_reason explanation label type kind mode status reason why note action
-	currency stated_currency value_currency other_currencies payout_mode ledger_state subject_type value_note value_source event_type
+	currency currency_recorded stated_currency value_currency other_currencies payout_mode ledger_state subject_type value_note value_source event_type
 	breakdown by dimension group_by level report timezone available_breakdowns scope bucket verdict fallback_curve target_basis
 	click_in click_out click_time time_from time_to`)
 

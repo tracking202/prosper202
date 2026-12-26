@@ -6,6 +6,7 @@ namespace Prosper202\Conversion;
 
 use Prosper202\Click\AdClickIdColumns;
 use Prosper202\Click\FirstVisit;
+use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationEventId;
 use Prosper202\Destinations\MinorUnits;
@@ -273,10 +274,7 @@ final class TrafficSourcePixels
                 if (!$mayTrack) {
                     continue;
                 }
-                // The currency the conversion's row recorded, when the caller
-                // has it; else the account's, which a row just written is in.
-                $rowCurrency = is_string($tokens['row_currency'] ?? null) ? $tokens['row_currency'] : '';
-                $currency ??= preg_match('/^[A-Z]{3}$/D', $rowCurrency) === 1 ? $rowCurrency : self::accountCurrency($conn, $ppcAccountId);
+                $currency ??= self::payoutCurrency($conn, $ppcAccountId, $tokens);
                 $markup = self::facebookPurchase($code, $tokens, $currency);
                 if ($markup === null) {
                     error_log('traffic source pixel ' . (int) ($pixel['pixel_id'] ?? 0) . ' of ppc account ' . $ppcAccountId
@@ -296,8 +294,7 @@ final class TrafficSourcePixels
                 if (!$mayTrack) {
                     continue;
                 }
-                $rowCurrency = is_string($tokens['row_currency'] ?? null) ? $tokens['row_currency'] : '';
-                $currency ??= preg_match('/^[A-Z]{3}$/D', $rowCurrency) === 1 ? $rowCurrency : self::accountCurrency($conn, $ppcAccountId);
+                $currency ??= self::payoutCurrency($conn, $ppcAccountId, $tokens);
                 try {
                     $markup = self::chatGptAdsEvent($conn, $ppcAccountId, $code, $tokens, $currency);
                 } catch (\Throwable $e) {
@@ -558,6 +555,21 @@ final class TrafficSourcePixels
         }
 
         return \Prosper202\Click\FacebookPixelAssistantScript::mayTrack(true, $get, $row['identity_signals'] ?? null);
+    }
+
+    /**
+     * The currency an event states its payout in: the one the conversion's
+     * row recorded (`row_currency`), or '' when that row recorded none, and
+     * the event then carries no value, as a destination sends none. The
+     * account's only for a caller that names no row.
+     *
+     * @param array<string, scalar|null> $tokens
+     */
+    private static function payoutCurrency(Connection $conn, int $ppcAccountId, array $tokens): string
+    {
+        return array_key_exists('row_currency', $tokens)
+            ? RowCurrency::read($tokens['row_currency'])
+            : self::accountCurrency($conn, $ppcAccountId);
     }
 
     /** The account's owner's currency (202_users_pref); '' when unknown or unreadable. */

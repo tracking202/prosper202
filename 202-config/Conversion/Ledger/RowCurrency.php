@@ -6,6 +6,7 @@ namespace Prosper202\Conversion\Ledger;
 
 use Api\V3\Controllers\UsersController;
 use Prosper202\Database\Connection;
+use Prosper202\Ltv\MysqlCustomerRepository;
 use Prosper202\Report\RollupDirty;
 
 /**
@@ -63,6 +64,26 @@ final class RowCurrency
         $code = self::read($stored);
 
         return $code === self::UNKNOWN ? null : $code;
+    }
+
+    /**
+     * How a row's currency is known, by the name an API answer gives it, or
+     * null for a row with none, or with a basis this version does not know:
+     * one row never fails the list it is in.
+     */
+    public static function basisForAnswer(mixed $stored, mixed $basis): ?string
+    {
+        if (self::read($stored) === self::UNKNOWN) {
+            return null;
+        }
+
+        return match ((int) $basis) {
+            self::BASIS_WRITTEN => 'written',
+            self::BASIS_UPGRADE => 'upgrade',
+            self::BASIS_OWNER => 'owner',
+            self::BASIS_BY_CLICK => 'by_click',
+            default => null,
+        };
     }
 
     /**
@@ -199,7 +220,14 @@ final class RowCurrency
         // of its own meanwhile is not written over.
         $stamped = 0;
         for ($batch = 0; $batch < $maxBatches; $batch++) {
-            $changed = $conn->transaction(static function () use ($conn, $userId, $currency, $where, $types, $values): int {
+            $changed = Connection::retryLockErrors(static fn (): int => $conn->transaction(static function () use (
+                $conn,
+                $userId,
+                $currency,
+                $where,
+                $types,
+                $values
+            ): int {
                 $rows = $conn->prepareWrite('SELECT conv_id, conv_time FROM 202_conversion_logs' . $where . ' LIMIT ' . self::BATCH . ' FOR UPDATE');
                 $conn->bind($rows, $types, $values);
                 $times = array_map(static fn (array $r): int => (int) $r['conv_time'], array_column($conn->fetchAll($rows), null, 'conv_id'));
@@ -214,23 +242,38 @@ final class RowCurrency
                 $stmt = $conn->prepareWrite('UPDATE 202_conversion_logs FORCE INDEX (PRIMARY) SET currency = ?, currency_basis = IF(currency_basis = 3, 3, 2)'
                     . ' WHERE user_id = ? AND conv_id IN (' . implode(',', array_keys($times)) . ')');
                 $conn->bind($stmt, 'si', [$currency, $userId]);
+                $changed = $conn->executeUpdate($stmt);
+                // The same sales' customer revenue is in the same currency.
+                (new MysqlCustomerRepository($conn))->relabelConversionEvents(
+                    $userId,
+                    array_keys($times),
+                    $currency,
+                    time()
+                );
 
-                return $conn->executeUpdate($stmt);
-            });
+                return $changed;
+            }));
             $stamped += $changed;
             if ($changed < self::BATCH) {
                 break;
             }
         }
 
-        $stamped += $conn->transaction(static function () use ($conn, $userId): int {
+        $stamped += Connection::retryLockErrors(static fn (): int => $conn->transaction(static function () use (
+            $conn,
+            $userId
+        ): int {
             $pairs = ' FROM 202_conversion_logs r JOIN 202_conversion_logs s'
                 . ' ON s.conv_id = r.reverses_conv_id AND s.user_id = r.user_id'
                 . ' WHERE r.user_id = ? AND s.currency_basis IN (' . self::BASIS_OWNER . ', ' . self::BASIS_BY_CLICK . ')'
                 . ' AND r.currency <> s.currency';
-            $rows = $conn->prepareWrite('SELECT r.conv_id, r.conv_time' . $pairs . ' FOR UPDATE');
+            $rows = $conn->prepareWrite('SELECT r.conv_id, r.conv_time, s.currency' . $pairs . ' FOR UPDATE');
             $conn->bind($rows, 'i', [$userId]);
-            $times = array_map(static fn (array $r): int => (int) $r['conv_time'], array_column($conn->fetchAll($rows), null, 'conv_id'));
+            $refunds = $conn->fetchAll($rows);
+            $times = array_map(
+                static fn (array $r): int => (int) $r['conv_time'],
+                array_column($refunds, null, 'conv_id')
+            );
             if ($times === []) {
                 return 0;
             }
@@ -242,9 +285,17 @@ final class RowCurrency
                 . ' WHERE r.user_id = ? AND r.conv_id IN (' . implode(',', array_keys($times)) . ')'
             );
             $conn->bind($follow, 'i', [$userId]);
+            $changed = $conn->executeUpdate($follow);
+            $in = [];
+            foreach ($refunds as $refund) {
+                $in[(string) $refund['currency']][] = (int) $refund['conv_id'];
+            }
+            foreach ($in as $code => $ids) {
+                (new MysqlCustomerRepository($conn))->relabelConversionEvents($userId, $ids, $code, time());
+            }
 
-            return $conn->executeUpdate($follow);
-        });
+            return $changed;
+        }));
 
         $left = $conn->prepareWrite('SELECT COUNT(*) AS n FROM 202_conversion_logs' . $where);
         $conn->bind($left, $types, $values);

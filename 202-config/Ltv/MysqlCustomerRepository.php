@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Ltv;
 
+use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\RetryTransactionException;
 use RuntimeException;
@@ -720,6 +721,95 @@ final class MysqlCustomerRepository
         return \Api\V3\Controllers\UsersController::normalizeCurrency(
             $row['user_account_currency'] ?? null
         );
+    }
+
+    /**
+     * The currency of an event whose conversion recorded none: what the
+     * account counted in at $at, as far as its currency history says
+     * (RowCurrency::inForceAt()), never simply what it counts in today.
+     */
+    public function currencyAt(int $userId, int $at): string
+    {
+        $known = RowCurrency::inForceAt($this->conn, $userId, $at, false)[0];
+
+        return $known !== RowCurrency::UNKNOWN ? $known : $this->accountCurrency($userId);
+    }
+
+    /**
+     * Put the events of the conversions named in $currency, the one their
+     * ledger rows were just given (RowCurrency::recordBefore()): the event
+     * each was posted as, or backfilled as, with its voids and
+     * reinstatements, which copied its currency. An imported payment a
+     * conversion was linked to keeps the currency its import stated. No
+     * customer's stored sums change (they add every currency up); what is
+     * read from them does, so each customer is stamped. Inside the caller's
+     * transaction, which holds the ledger rows.
+     *
+     * @param list<int> $convIds
+     */
+    public function relabelConversionEvents(int $userId, array $convIds, string $currency, int $now): void
+    {
+        $customers = [];
+        foreach (array_chunk($convIds, 1000) as $ids) {
+            // Read without a lock: the event was committed with its row,
+            // which the caller holds, and a lock on one that is not there
+            // would hold the gap other sales insert into.
+            $originals = $this->eventsWhere($userId, 'conv_id IN (' . implode(',', array_map('intval', $ids)) . ')'
+                . " AND (source = 'conversion' OR idempotency_key LIKE 'backfill:conv:%')", $currency);
+            if ($originals === []) {
+                continue;
+            }
+            $keys = array_map(static fn (array $e): string => "'void:conv:" . (int) $e['conv_id'] . "'", $originals);
+            $events = [
+                ...$originals,
+                ...$this->eventsWhere($userId, 'idempotency_key IN (' . implode(',', $keys) . ')', $currency),
+            ];
+            // A reinstated goal row's later postings, few on any account.
+            $of = array_flip(array_map(static fn (array $e): int => (int) $e['conv_id'], $originals));
+            $laterKeys = "(idempotency_key LIKE 'reinstate:conv:%' OR idempotency_key LIKE 'void:conv:%:%')";
+            foreach ($this->eventsWhere($userId, $laterKeys, $currency) as $later) {
+                if (isset($of[(int) (explode(':', (string) $later['idempotency_key'])[2] ?? 0)])) {
+                    $events[] = $later;
+                }
+            }
+            foreach (array_chunk($events, 1000) as $chunk) {
+                $ids = implode(',', array_map(static fn (array $e): int => (int) $e['event_id'], $chunk));
+                $stmt = $this->conn->prepareWrite(
+                    "UPDATE 202_revenue_events SET currency = ? WHERE user_id = ? AND event_id IN ($ids)"
+                );
+                $this->conn->bind($stmt, 'si', [$currency, $userId]);
+                $this->conn->executeUpdate($stmt);
+            }
+            foreach ($events as $event) {
+                $customers[(int) $event['customer_id']] = true;
+            }
+        }
+        ksort($customers);
+        foreach (array_chunk(array_keys($customers), 1000) as $ids) {
+            $stmt = $this->conn->prepareWrite(
+                'UPDATE 202_customers SET updated_at = ? WHERE user_id = ? AND customer_id IN ('
+                . implode(',', $ids)
+                . ')'
+            );
+            $this->conn->bind($stmt, 'ii', [$now, $userId]);
+            $this->conn->executeUpdate($stmt);
+        }
+    }
+
+    /**
+     * The account's events $where selects that are not in $currency.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function eventsWhere(int $userId, string $where, string $currency): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT event_id, customer_id, conv_id, idempotency_key FROM 202_revenue_events'
+            . ' WHERE user_id = ? AND currency <> ? AND ' . $where
+        );
+        $this->conn->bind($stmt, 'is', [$userId, $currency]);
+
+        return $this->conn->fetchAll($stmt);
     }
 
     /**

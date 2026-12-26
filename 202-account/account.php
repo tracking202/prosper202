@@ -910,18 +910,33 @@ if (!empty($_POST['record_earlier_currency']) && $_POST['record_earlier_currency
 			$recorded = \Prosper202\Conversion\Ledger\RowCurrency::recordBefore(
 				new \Prosper202\Database\Connection($db), (int) $_SESSION['user_id'], $earlierCurrency, $earlierBefore, $earlierSince
 			);
-			// What was held back from the ad platforms for want of a currency goes out at the worker's next run.
-			(new \Prosper202\Destinations\DestinationQueue(new \Prosper202\Database\Connection($db)))
-				->releaseHeldForCurrency((int) $_SESSION['user_id'], time());
-			p202_account_flash($recorded['left'] === 0 ? 'ok' : 'warn', ($recorded['stamped'] === 0
+		} catch (Throwable $failed) {
+			// It works in batches, so some may be done; said again, it goes on from there.
+			error_log('account.php: the earlier conversions were not all given a currency: ' . $failed->getMessage());
+			$recorded = null;
+			$pageFlashes[] = ['kind' => 'bad', 'text' => 'The earlier conversions could not all be updated. Record them again to finish.'];
+		}
+		if ($recorded !== null) {
+			$earlierSaid = $recorded['stamped'] === 0
 				? 'No conversion changed: every one in that range was already recorded in ' . $earlierCurrency . ', or was recorded with its own currency.'
 				: number_format($recorded['stamped']) . ' earlier conversion' . ($recorded['stamped'] === 1 ? ' is' : 's are')
-					. ' now recorded in ' . $earlierCurrency . '.')
-				. ($recorded['left'] > 0 ? ' ' . number_format($recorded['left']) . ' are still to do: save again to continue.' : ''));
-			p202_account_redirect('202-account/account.php#currency');
-		} catch (Throwable $failed) {
-			error_log('account.php: the earlier conversions were not given a currency: ' . $failed->getMessage());
-			$pageFlashes[] = ['kind' => 'bad', 'text' => 'The earlier conversions could not be updated; try again.'];
+					. ' now recorded in ' . $earlierCurrency . '.';
+			$earlierLeft = $recorded['left'] > 0
+				? ' ' . number_format($recorded['left']) . ' still to do: record them again to continue.' : '';
+			// What was held back from the ad platforms for want of a currency goes out at the worker's next run.
+			try {
+				(new \Prosper202\Destinations\DestinationQueue(new \Prosper202\Database\Connection($db)))
+					->releaseHeldForCurrency((int) $_SESSION['user_id'], time());
+			} catch (Throwable $failed) {
+				error_log('account.php: what was held back for a currency was not queued: ' . $failed->getMessage());
+				$earlierLeft .= ' What was held back from your ad platforms for them could not be queued: record them again to send it.';
+			}
+			// With something left to do the form stays as it was sent, to be sent again.
+			if ($earlierLeft === '') {
+				p202_account_flash('ok', $earlierSaid);
+				p202_account_redirect('202-account/account.php#currency');
+			}
+			$pageFlashes[] = ['kind' => 'warn', 'text' => $earlierSaid . $earlierLeft];
 		}
 	}
 }
@@ -1860,9 +1875,14 @@ echo p202_account_render_flashes($extraFlashes);
 							<span class="input-group-text">they were in</span>
 							<select class="form-select<?php echo p202_account_invalid($keyErrors, 'earlier_currency'); ?>" name="earlier_currency" id="earlier_currency" aria-label="Their currency" required>
 								<?php // None is offered as the answer: only the owner knows which it was. ?>
-								<option value="" selected disabled>Choose a currency</option>
-								<?php foreach (\Api\V3\Controllers\UsersController::SUPPORTED_CURRENCIES as $code) {
-									echo '<option value="' . $e($code) . '">' . $e($code) . '</option>';
+								<?php
+								$earlierCodes = \Api\V3\Controllers\UsersController::SUPPORTED_CURRENCIES;
+								$earlierChosen = $_POST['earlier_currency'] ?? '';
+								$earlierNone = in_array($earlierChosen, $earlierCodes, true) ? '' : ' selected';
+								?>
+								<option value=""<?php echo $earlierNone; ?> disabled>Choose a currency</option>
+								<?php foreach ($earlierCodes as $code) {
+									echo '<option value="' . $e($code) . '"' . ($code === $earlierChosen ? ' selected' : '') . '>' . $e($code) . '</option>';
 								} ?>
 							</select>
 							<button class="btn btn-secondary" type="submit">Record</button>
@@ -1870,7 +1890,7 @@ echo p202_account_render_flashes($extraFlashes);
 						<div class="form-text">Before 1.9.80 a conversion kept no currency of its own. The upgrade labelled each with your account's currency then<?php echo $unrecordedConversions > 0 ? ', and left these without one because it could not tell' : ''; ?>. If you changed your account currency before the upgrade, give the date of the change and the currency you counted in before it. Only those conversions change, with their refunds: one recorded with its own currency, as every conversion has been since the upgrade, keeps it.</div>
 						<?php echo p202_account_field_error($keyErrors, 'earlier_before'); ?>
 						<?php echo p202_account_field_error($keyErrors, 'earlier_currency'); ?>
-						<details class="p202-disclosure mt-2"<?php echo isset($keyErrors['earlier_since']) ? ' open' : ''; ?>>
+						<details class="p202-disclosure mt-2"<?php echo isset($keyErrors['earlier_since']) || trim((string) ($_POST['earlier_since'] ?? '')) !== '' ? ' open' : ''; ?>>
 							<summary>Advanced <span class="p202-disclosure__hint">changed more than once</span></summary>
 							<div class="p202-disclosure__body">
 								<label class="form-label" for="earlier_since">From</label>

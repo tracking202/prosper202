@@ -461,7 +461,14 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
         $link = self::make('/trackers', ['aff_campaign_id' => $campaign, 'ppc_account_id' => $account, 'click_cpc' => '0.50'], $all)['tracker_id'];
         $rotator = self::make('/rotators', ['name' => 'Geo split', 'default_url' => 'https://d.example/'], $all)['id'];
         $writes = [
-            ["/campaigns/$campaign", ['aff_campaign_payout' => '7.5', 'aff_campaign_currency' => 'EUR']],
+            [
+                "/campaigns/$campaign",
+                [
+                    'aff_campaign_payout' => '7.5',
+                    'aff_campaign_currency' => 'EUR',
+                    'aff_campaign_foreign_payout' => '6.9',
+                ],
+            ],
             ["/ppc-accounts/$account", ['ppc_account_name' => 'Other']],
             ["/landing-pages/$page", ['landing_page_type' => 1]],
             ["/trackers/$link", ['click_cpa' => '3']],

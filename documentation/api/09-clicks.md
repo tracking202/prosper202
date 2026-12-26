@@ -323,7 +323,7 @@ Each row (`data[]`) carries:
 | `event_name`, `transaction_id`, `reverses_conv_id` | the event that reached a goal, the network's id, and the sale a reversal reverses |
 | `moved_to_click_id` | on a repeat visit, the visitor's real click a `show=real` report counts the row on; `null` when it counts here |
 | `replaced_in_real_by` | the conversion that replaces this one in a `show=real` report, once a repeat visit's outcomes are combined with the real click's |
-| `currency`, `stated_amount`, `stated_currency` | the currency `amount` is in, as the row recorded it (`null` when none was recorded), and what a postback or pixel sent when `amount` is that converted into the account's currency; see [Currencies](../features/conversion-currency.md) |
+| `currency`, `currency_recorded`, `stated_amount`, `stated_currency` | the currency `amount` is in, as the row recorded it (`null` when none was recorded), how it is known (`written` with the row, `upgrade`, `owner` or `by_click`), and what a postback or pixel sent when `amount` is that converted into the account's currency; see [Currencies](../features/conversion-currency.md) |
 
 `click` holds the click's value as the reports show it (`click_payout`,
 `lead`) beside what its counted rows add up to (`ledger_value`), the

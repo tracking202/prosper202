@@ -293,7 +293,17 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
 
         $writes = [
             ['POST', '/campaigns', ['aff_campaign_name' => ' New ', 'aff_campaign_url' => 'n.example', 'aff_campaign_payout' => '1.239', 'aff_network_id' => $cat]],
-            ['PUT', "/campaigns/$c", ['aff_campaign_payout' => '7.999', 'aff_campaign_currency' => 'eur', 'aff_campaign_name' => ' X  ', 'aff_campaign_url' => 'plain.example']],
+            [
+                'PUT',
+                "/campaigns/$c",
+                [
+                    'aff_campaign_payout' => '7.999',
+                    'aff_campaign_currency' => 'eur',
+                    'aff_campaign_foreign_payout' => '7.4',
+                    'aff_campaign_name' => ' X  ',
+                    'aff_campaign_url' => 'plain.example',
+                ],
+            ],
             ['PUT', "/campaigns/$c", ['aff_network_id' => $cat2]],
             ['PUT', "/campaigns/$c", ['app_registration_id' => $and, 'attribution_model_id' => $m1]],
             ['PUT', "/campaigns/$c", ['app_registration_id' => 0, 'payout_mode' => 'accumulate', 'identity_signals' => '1', 'aff_campaign_rotate' => 1, 'aff_campaign_cloaking' => 1]],

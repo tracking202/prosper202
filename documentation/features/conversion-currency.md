@@ -121,8 +121,12 @@ refund is converted first and then taken off each goal's amount in turn.
   Average LTV, AOV, LTV:CAC and the projection show a dash where revenue is
   in two.
 - **The API** answers `currency`, `stated_amount` and `stated_currency` on
-  each conversion (`GET /conversions`, `GET /clicks/{id}/conversions`), and
-  every answer under `/reports/` lists `other_currencies` beside the
+  each conversion (`GET /conversions`, `GET /clicks/{id}/conversions`), with
+  `currency_recorded` (from 1.9.84) for how the currency is known: `written`
+  with the conversion, given by the `upgrade`, said by the `owner`
+  ([below](#conversions-from-before-1980)), or `by_click`, the currency your
+  account counted in at the click, from before its history begins. Every
+  answer under `/reports/` lists `other_currencies` beside the
   account's `currency`: empty when everything is in one currency. The
   attribution breakdown lists them on each row and in its `totals`, and
   leaves the list out where there is none. No total includes what it lists
@@ -130,6 +134,9 @@ refund is converted first and then taken off each goal's amount in turn.
 - **`p202`** prints a note under a report, or an attribution breakdown,
   that has revenue in another currency, shows a row's own beside it, and `p202 report summary --profiles` adds several accounts' money
   within each currency.
+- **A traffic source's Meta or ChatGPT Ads pixel** states a sale's value in
+  the currency the conversion recorded. With none recorded, the event goes
+  out without a value.
 - **Offline conversion files** and **destinations** (GA4, Google Ads) send
   each conversion with the currency it recorded. A conversion with no
   currency recorded is left out of a file (`no_currency`) and not sent to a
@@ -215,8 +222,9 @@ If you changed your account currency before the upgrade, say when under
 change in **Before** and the currency you counted in before it, and press
 **Record**. The conversions recorded before that date that the upgrade
 labelled, or left without a currency, take it, and so do their refunds;
-what was held back from a destination for want of a currency goes out. A
-conversion recorded with its own currency, as every conversion has been
+what was held back from a destination for want of a currency goes out, and
+the revenue those conversions gave your customers (Customer LTV) is counted
+in it. A conversion recorded with its own currency, as every conversion has been
 since the upgrade, is never changed, and you can say it again if you got
 it wrong. If you changed currency more than once, record each period: open
 **Advanced** and give the date it starts in **From**.
@@ -237,8 +245,9 @@ its click's payout (or the click's value, for a repeat conversion) is in the
 currency of the click's time, and one dated in the past (a replay from the
 Inbound Log, an import) is in the currency of its own time: a postback's own
 amount, on a campaign paid in another currency than your account counted in
-then, is read in the campaign's and converted. Where the
-history does not reach that far back, the currency is the account's at the
+then, is read in the campaign's and converted, at the rate kept now, since
+earlier days' rates are not kept (the conversion keeps what was sent beside
+it). Where the history does not reach that far back, the currency is the account's at the
 upgrade, and the conversion is among those you can correct by date.
 
 A refund of a sale that has no currency recorded is recorded beside it the

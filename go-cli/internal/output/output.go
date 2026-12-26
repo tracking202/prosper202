@@ -512,6 +512,9 @@ func tableCell(v interface{}, kind Kind) string {
 				return trimLongDecimal(formatKind(v, kind))
 			}
 			shown := trimLongDecimal(formatKind(amount, KindMoney))
+			if amount == nil {
+				shown = "(hidden)" // from a role that is not shown the money
+			}
 			if code == nil || code == "" {
 				parts = append(parts, shown+" not recorded")
 			} else {

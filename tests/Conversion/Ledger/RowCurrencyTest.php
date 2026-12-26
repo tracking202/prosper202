@@ -40,6 +40,28 @@ final class RowCurrencyTest extends TestCase
         yield 'a number' => [840, ''];
     }
 
+    public function testAnAnswerNamesHowACurrencyIsKnown(): void
+    {
+        $names = [
+            RowCurrency::BASIS_WRITTEN => 'written', RowCurrency::BASIS_UPGRADE => 'upgrade',
+            RowCurrency::BASIS_OWNER => 'owner', RowCurrency::BASIS_BY_CLICK => 'by_click',
+        ];
+        foreach ((new \ReflectionClass(RowCurrency::class))->getConstants() as $constant => $basis) {
+            if (str_starts_with($constant, 'BASIS_')) {
+                self::assertSame(
+                    $names[$basis] ?? 'a name',
+                    RowCurrency::basisForAnswer('USD', (string) $basis),
+                    $constant
+                );
+                self::assertNull(
+                    RowCurrency::basisForAnswer('', $basis),
+                    'a row with no currency has no basis: ' . $constant
+                );
+            }
+        }
+        self::assertNull(RowCurrency::basisForAnswer('USD', 9), 'one a later version wrote does not fail the list');
+    }
+
     public function testAnAmountIsConvertedInUnitsAndRoundedHalfAwayFromZero(): void
     {
         self::assertSame(2200000, ExchangeRateCache::convert(2000000, '1.1000000000'));

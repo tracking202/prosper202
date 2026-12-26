@@ -61,7 +61,8 @@ final class CustomerWritesStampUpdatedAtTest extends TestCase
             . ' stamps both customers'],
         '202-config/Ltv/MysqlCustomerFieldRepository.php' => [3, 'setValue() stamps a value that changed; delete()'
             . ' stamps every customer holding one before it deletes them'],
-        '202-config/Ltv/MysqlCustomerRepository.php' => [5, 'resolveOrCreateByAlias() claims an alias for the'
+        '202-config/Ltv/MysqlCustomerRepository.php' => [6, 'relabelConversionEvents() stamps each event\'s customer;'
+            . ' resolveOrCreateByAlias() claims an alias for the'
             . ' customer it just inserted; addAlias() stamps a new alias and deleteAlias() its delete; the callers of'
             . ' insertRevenueEvent() and insertLineItems() stamp through applyEventToRollups() or adjustRollups(),'
             . ' except run_ltv_backfill.php\'s soft-deleted conversion, a sale and its void that net to nothing'],

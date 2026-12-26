@@ -58,7 +58,7 @@ class ConversionsController
                 cl.click_payout, cl.user_id, cl.click_time, cl.conv_time, cl.deleted,
                 cl.source, cl.source_ref, cl.match_method, cl.event_name, cl.payable, cl.reverses_conv_id,
                 cl.superseded_by, cl.superseded_reason,
-                cl.currency, cl.stated_amount, cl.stated_currency, cl.consent_state,
+                cl.currency, cl.currency_basis, cl.stated_amount, cl.stated_currency, cl.consent_state,
                 ac.aff_campaign_name';
 
     public function list(array $params): array
@@ -369,6 +369,8 @@ class ConversionsController
         // none was recorded), and what a postback or pixel sent when
         // click_payout is that amount converted.
         if (array_key_exists('currency', $row)) {
+            $row['currency_recorded'] = RowCurrency::basisForAnswer($row['currency'], $row['currency_basis']);
+            unset($row['currency_basis']);
             $row['currency'] = RowCurrency::forAnswer($row['currency']);
             $row['stated_amount'] = isset($row['stated_amount']) && is_numeric($row['stated_amount']) ? (float) $row['stated_amount'] : null;
             $row['stated_currency'] = RowCurrency::forAnswer($row['stated_currency'] ?? null);

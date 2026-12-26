@@ -976,7 +976,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // cache the customer on the click. All inside this transaction.
         if ($customerId !== null) {
             // The revenue event is in the row's currency, as the row is.
-            $currency = $rowCurrency !== RowCurrency::UNKNOWN ? $rowCurrency : $this->customers->accountCurrency($userId);
+            $currency = $rowCurrency !== RowCurrency::UNKNOWN
+                ? $rowCurrency
+                : $this->customers->currencyAt($userId, $convTime);
             // A negative payout is a correction. Ledger it as an
             // adjustment: recording it as a "purchase" would bump
             // order_count while draining revenue, corrupting LTV/AOV.

@@ -32,7 +32,9 @@ List, inspect, manually create, and delete conversions.
 
 Each conversion is answered with `currency`, the currency its
 `click_payout` is in as the conversion recorded it (`null` when none was
-recorded; from 1.9.80), and with `stated_amount` and `stated_currency` when
+recorded; from 1.9.80), with `currency_recorded`, how that is known
+(`written` with the conversion, `upgrade`, `owner` or `by_click`; from
+1.9.84), and with `stated_amount` and `stated_currency` when
 `click_payout` is an amount a postback or pixel sent in another currency,
 converted into the account's ([Currencies](../features/conversion-currency.md)).
 A later change of the account's currency does not alter them.

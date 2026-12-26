@@ -725,6 +725,7 @@ class CampaignsController extends Controller
         $extras = [
             'aff_campaign_time'      => ['type' => 'i', 'value' => time()],
         ];
+        $this->assertPayoutIsInItsCurrency($payload, []);
         // A campaign is in the account's currency unless the request says
         // another: the column's default (USD) is no account's choice
         // (CampaignCurrency::paidIn()).
@@ -914,12 +915,65 @@ class CampaignsController extends Controller
     #[\Override]
     protected function beforeUpdate(int|string $id, array $payload): array
     {
+        if (array_intersect_key($payload, self::PAYOUT_FIELDS) !== []) {
+            $this->assertPayoutIsInItsCurrency($payload, (array) $this->get($id)['data']);
+        }
         $extras = [];
         foreach ($this->pendingLinks as $column => $value) {
             $extras[$column] = ['type' => 'i', 'value' => $value];
         }
 
         return $extras;
+    }
+
+    private const array PAYOUT_FIELDS = [
+        'aff_campaign_payout' => 0,
+        'aff_campaign_currency' => '',
+        'aff_campaign_foreign_payout' => 0,
+    ];
+
+    /**
+     * A body's payout is in the account's currency, and its foreign payout in
+     * the campaign's: nothing converts either. So a body that names another
+     * currency and gives no payout in it is refused: every reader would take
+     * that payout for the account's (CampaignCurrency::paidIn()), and the
+     * currency named would say nothing. A payout of 0 needs none: the
+     * campaign is paid what its postbacks send, in its currency, as the body
+     * says. A campaign already stored so can still be edited in its currency.
+     *
+     * @param array<string, mixed> $payload
+     * @param array<string, mixed> $current the stored campaign, [] for a new one
+     */
+    private function assertPayoutIsInItsCurrency(array $payload, array $current): void
+    {
+        $currencyOf = static fn (array $row): string
+            => strtoupper(trim((string) ($row['aff_campaign_currency'] ?? '')));
+        $named = $currencyOf($payload);
+        $kept = $named === '' || $named === $currencyOf($current);
+        if (!$kept && !in_array($named, UsersController::SUPPORTED_CURRENCIES, true)) {
+            throw new \Api\V3\Exception\ValidationException('Not a currency Prosper202 counts in', [
+                'aff_campaign_currency' => 'Must be one of ' . implode(', ', UsersController::SUPPORTED_CURRENCIES),
+            ]);
+        }
+        $account = \Prosper202\Conversion\Ledger\RowCurrency::ofAccount(
+            new \Prosper202\Database\Connection($this->db),
+            $this->userId
+        );
+        if ($account === \Prosper202\Conversion\Ledger\RowCurrency::UNKNOWN) {
+            return;
+        }
+        $unsaid = static fn (array $row): bool => !in_array($currencyOf($row), ['', $account], true)
+            && \Prosper202\Setup\CampaignCurrency::paidIn($row + self::PAYOUT_FIELDS, $account) === null;
+        $after = array_intersect_key($payload, self::PAYOUT_FIELDS) + $current;
+        if ($unsaid($after) && !($kept && $unsaid($current))) {
+            $in = $currencyOf($after);
+            throw new \Api\V3\Exception\ValidationException('The payout is not given in the campaign\'s currency', [
+                'aff_campaign_foreign_payout' => 'Required with aff_campaign_currency ' . $in . ': the payout in ' . $in
+                    . ', with aff_campaign_payout the same amount in ' . $account
+                    . ', your account\'s currency (nothing converts them).'
+                    . ' For a payout in ' . $account . ', leave aff_campaign_currency out or send ' . $account . '.',
+            ]);
+        }
     }
 
     /**

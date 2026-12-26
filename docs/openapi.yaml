@@ -14084,6 +14084,19 @@ paths:
                             - $ref: "#/components/schemas/ReportMetrics"
                       default:
                         $ref: "#/components/schemas/ReportMetrics"
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      What the rotator's clicks earned in another currency, which no figure in
+                      `currency` holds; empty when all of it is in `currency`.
+                    items:
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
         "403":
           description: The key lacks `rotators:read` or `reports:read`.
         "404":
@@ -32526,11 +32539,17 @@ components:
           maxLength: 2048
         aff_campaign_payout:
           type: number
+          description: The default payout, in the account's currency
         aff_campaign_currency:
           type: string
           maxLength: 3
+          description: The currency the campaign is paid in; the account's when left out of a create
         aff_campaign_foreign_payout:
           type: number
+          description: >-
+            The payout in aff_campaign_currency when that is not the account's.
+            Required with one (from 1.9.84), unless aff_campaign_payout is 0;
+            neither payout is converted.
         aff_network_id:
           type: integer
         aff_campaign_cloaking:
@@ -32627,11 +32646,17 @@ components:
           maxLength: 2048
         aff_campaign_payout:
           type: number
+          description: The default payout, in the account's currency
         aff_campaign_currency:
           type: string
           maxLength: 3
+          description: The currency the campaign is paid in; the account's when left out of a create
         aff_campaign_foreign_payout:
           type: number
+          description: >-
+            The payout in aff_campaign_currency when that is not the account's.
+            Required with one (from 1.9.84), unless aff_campaign_payout is 0;
+            neither payout is converted.
         aff_network_id:
           type: integer
         aff_campaign_cloaking:
@@ -32686,11 +32711,17 @@ components:
           maxLength: 2048
         aff_campaign_payout:
           type: number
+          description: The default payout, in the account's currency
         aff_campaign_currency:
           type: string
           maxLength: 3
+          description: The currency the campaign is paid in; the account's when left out of a create
         aff_campaign_foreign_payout:
           type: number
+          description: >-
+            The payout in aff_campaign_currency when that is not the account's.
+            Required with one (from 1.9.84), unless aff_campaign_payout is 0;
+            neither payout is converted.
         aff_network_id:
           type: integer
         aff_campaign_cloaking:
@@ -35033,6 +35064,15 @@ components:
             The currency click_payout is in, as the row recorded it when it was
             written (from 1.9.80). A later change of the account's currency does
             not alter it. Null when none was recorded.
+        currency_recorded:
+          type: string
+          nullable: true
+          enum: [written, upgrade, owner, by_click, null]
+          description: >-
+            How that currency is known. `written`: recorded with the row. `upgrade`:
+            the account's currency when the 1.9.80 upgrade ran. `owner`: said under
+            Account › Personal settings. `by_click`: the account's currency at the
+            click, from before its currency history begins. Null when no currency was recorded.
         stated_amount:
           type: number
           nullable: true
@@ -35297,6 +35337,15 @@ components:
           type: string
           nullable: true
           description: The currency the amount is in, as the row recorded it; null when none was recorded.
+        currency_recorded:
+          type: string
+          nullable: true
+          enum: [written, upgrade, owner, by_click, null]
+          description: >-
+            How that currency is known. `written`: recorded with the row. `upgrade`:
+            the account's currency when the 1.9.80 upgrade ran. `owner`: said under
+            Account › Personal settings. `by_click`: the account's currency at the
+            click, from before its currency history begins. Null when no currency was recorded.
         stated_amount:
           type: number
           nullable: true

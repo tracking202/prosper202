@@ -116,6 +116,7 @@ final class ClickBreakdown
                 // The currency the amount is in (null: not recorded), and
                 // what a postback sent when the amount is that, converted.
                 'currency' => RowCurrency::forAnswer($r['currency'] ?? null),
+                'currency_recorded' => RowCurrency::basisForAnswer($r['currency'] ?? null, $r['currency_basis'] ?? 0),
                 'stated_amount' => ($r['stated_amount'] ?? null) !== null
                     ? Amount::fromUnits(Amount::toUnits((string) $r['stated_amount'])) : null,
                 'stated_currency' => RowCurrency::forAnswer($r['stated_currency'] ?? null),

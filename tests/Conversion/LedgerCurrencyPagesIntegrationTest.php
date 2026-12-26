@@ -297,9 +297,29 @@ final class LedgerCurrencyPagesIntegrationTest extends TestCase
             'P202_SU_POST' => '{"record_earlier_currency":"1","earlier_before":"2026-02-30","earlier_currency":"GBP","token":"SESSION"}',
         ]);
         self::assertStringContainsString('Enter the date of the change, as YYYY-MM-DD.', self::text($refused['output']));
+        self::assertStringContainsString(
+            '<option value="GBP" selected>GBP</option>',
+            $refused['output'],
+            'the currency chosen is kept'
+        );
         $still = self::$db->query('SELECT currency FROM 202_conversion_logs WHERE user_id = ' . self::USER . " AND transaction_id = 'B'");
         self::assertInstanceOf(\mysqli_result::class, $still);
         self::assertSame([['']], $still->fetch_all());
+
+        // Recorded, but what was held back could not be queued: the page says both and keeps the form to send again.
+        self::q('RENAME TABLE 202_destination_deliveries TO 202_destination_deliveries_away');
+        try {
+            $unsent = self::request('202-account/account.php', [
+                'P202_SU_POST' => '{"record_earlier_currency":"1","earlier_before":"2100-01-01",'
+                    . '"earlier_since":"2001-01-01","earlier_currency":"GBP","token":"SESSION"}',
+            ]);
+        } finally {
+            self::q('RENAME TABLE 202_destination_deliveries_away TO 202_destination_deliveries');
+        }
+        self::assertStringContainsString('1 earlier conversion is now recorded in GBP. What was held back from your ad'
+            . ' platforms for them could not be queued: record them again to send it.', self::text($unsent['output']));
+        self::assertMatchesRegularExpression('/name="earlier_before"[^>]*value="2100-01-01"/', $unsent['output']);
+        self::assertMatchesRegularExpression('/name="earlier_since"[^>]*value="2001-01-01"/', $unsent['output']);
 
         // The account's changes of currency are listed, in its zone's dates.
         self::q('DELETE FROM 202_currency_changes WHERE user_id = ' . self::USER);
