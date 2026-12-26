@@ -306,7 +306,7 @@ final class P202PanelInstall
      * @param array<string, string> $arguments
      * @return array<int|string, mixed>
      */
-    private function call(string $module, string $function, array $arguments, string $what): array
+    public function call(string $module, string $function, array $arguments, string $what): array
     {
         $answer = $this->cpanel->uapi($module, $function, $arguments);
         $result = is_array($answer) && isset($answer['cpanelresult']['result']) ? $answer['cpanelresult']['result'] : null;

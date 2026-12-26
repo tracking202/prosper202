@@ -278,7 +278,12 @@ final class CpanelPluginTest extends TestCase
 
             return [$status, implode("\n", $said)];
         };
-        self::assertSame([1, "Error: '--force' is not an option. Use --zip=FILE --sha256=HEX."], $run('--force'));
+        self::assertSame(
+            [1, "Error: '--force' is not an option. Use --zip=FILE --sha256=HEX, or --agent, or --remove."],
+            $run('--force')
+        );
+        self::assertSame([1, 'Error: --agent goes alone.'], $run('--agent', '--zip=x'));
+        self::assertSame([1, 'Error: --remove goes alone.'], $run("--zip={$zip}", '--remove'));
         self::assertStringContainsString('--sha256 is not', $run("--zip={$zip}")[1]);
         self::assertStringContainsString('names no file', $run('--sha256=' . hash('sha256', 'x'), '--zip=/none')[1]);
     }

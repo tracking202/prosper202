@@ -68,6 +68,10 @@ final class TestScriptsAreNotServedTest extends TestCase
             . ' 500 until P202_SURVEY_LOG names its log file.',
         'build/cpanel/plugin/index.live.php' => 'a page of cPanel\'s own server, which install.sh copies into its theme.'
             . ' Its first statement answers 404 from any other directory.',
+        'build/cpanel/plugin/agent.live.php' => 'the same page where the host agent installs, with the same first'
+            . ' statement.',
+        'build/cpanel/whm/index.php' => 'a page of WHM, which install.sh copies there. Its first statement answers 404'
+            . ' from any other directory.',
         'build/whmcs/modules/servers/prosper202/prosper202.php' => 'a module that WHMCS loads into its own pages. Its'
             . ' first statement ends any request that WHMCS did not start.',
         'build/whmcs/modules/servers/prosper202/hooks.php' => 'loaded by WHMCS as the module beside it, with the same'

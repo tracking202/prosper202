@@ -204,4 +204,6 @@ sudo build/cpanel/install.sh --zip=prosper202-<version>.zip --sha256=<digest>
 An account then finds Prosper202 under Software, picks a domain and a folder,
 and gets the link that creates its own login. The plugin has been run against a
 stand-in for cPanel's API, and **not yet on a real cPanel server**: try it on a
-test server first. `build/cpanel/README.md` says what to check there.
+test server first. `build/cpanel/README.md` says what to check there, and how a
+host with a partner account at Prosper202 lets its own agent do the installing
+(`install.sh --agent`).
