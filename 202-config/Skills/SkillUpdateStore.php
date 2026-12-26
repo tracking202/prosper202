@@ -72,16 +72,17 @@ final class SkillUpdateStore
         ?array $update
     ): bool {
         return $this->conn->transaction(function () use ($id, $before, $now, $problem, $update): bool {
-            $table = '`' . TableRegistry::SKILL_UPDATES . '`';
             // A first check has no row yet. This also locks an existing row
             // against other checks and the admin's mode change until commit.
             $lock = $this->conn->prepareWrite(
-                "INSERT INTO $table (skill_id) VALUES (?) ON DUPLICATE KEY UPDATE skill_id = skill_id"
+                'INSERT INTO `' . TableRegistry::SKILL_UPDATES . '` (skill_id) VALUES (?)'
+                . ' ON DUPLICATE KEY UPDATE skill_id = skill_id'
             );
             $this->conn->bind($lock, 's', [$id]);
             $this->conn->executeUpdate($lock);
             $read = $this->conn->prepareWrite(
-                "SELECT mode, envelope, checked_at, last_problem FROM $table WHERE skill_id = ? FOR UPDATE"
+                'SELECT mode, envelope, checked_at, last_problem FROM `' . TableRegistry::SKILL_UPDATES . '`'
+                . ' WHERE skill_id = ? FOR UPDATE'
             );
             $this->conn->bind($read, 's', [$id]);
             $row = $this->conn->fetchOne($read);
@@ -95,13 +96,13 @@ final class SkillUpdateStore
             }
             if ($update !== null) {
                 $stmt = $this->conn->prepareWrite(
-                    "UPDATE $table SET version = ?, envelope = ?, installed_at = ?, checked_at = ?, last_problem = NULL"
-                    . ' WHERE skill_id = ?'
+                    'UPDATE `' . TableRegistry::SKILL_UPDATES . '`'
+                    . ' SET version = ?, envelope = ?, installed_at = ?, checked_at = ?, last_problem = NULL WHERE skill_id = ?'
                 );
                 $this->conn->bind($stmt, 'ssiis', [$update['version'], $update['envelope'], $now, $now, $id]);
             } else {
                 $stmt = $this->conn->prepareWrite(
-                    "UPDATE $table SET checked_at = ?, last_problem = ? WHERE skill_id = ?"
+                    'UPDATE `' . TableRegistry::SKILL_UPDATES . '` SET checked_at = ?, last_problem = ? WHERE skill_id = ?'
                 );
                 $this->conn->bind($stmt, 'iss', [$now, $problem === null ? null : mb_substr($problem, 0, 255), $id]);
             }
