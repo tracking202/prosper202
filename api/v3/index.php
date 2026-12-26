@@ -2532,6 +2532,7 @@ try {
             $cls = \Api\V3\Controllers\AdministrationController::class;
             $r->get('/info',                     fn() => $crud($cls)->info(isset($GLOBALS['mchost']) && is_string($GLOBALS['mchost']) ? $GLOBALS['mchost'] : null));
             $r->get('/release-notes',            fn() => $crud($cls)->releaseNotes($queryParams));
+            $r->get('/diagnostics',              fn() => $crud(\Api\V3\Controllers\DiagnosticsController::class)->bundle(isset($GLOBALS['mchost']) && is_string($GLOBALS['mchost']) ? $GLOBALS['mchost'] : null));
             $r->get('/login-log',                fn() => $crud($cls)->loginLog($queryParams));
             $r->get('/retention',                fn() => $crud($cls)->retention());
             $r->put('/retention',                fn() => $crud($cls)->setRetention($payload));
@@ -2630,7 +2631,7 @@ try {
                 'events'        => '/events',
                 'users'         => '/users[/{id}[/alert-settings|/alerts|/watched-links]]',
                 'dashboard'     => '/dashboard/attention[/{item}/dismiss|/{item}/restore]',
-                'system'        => '/system/{health|version|db-stats|partitions|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|licence|licence/renew|autocron|host-survey|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split|edge[/key|/refusals]}',
+                'system'        => '/system/{health|version|db-stats|partitions|cron|errors|dataengine|metrics|info|diagnostics|release-notes|login-log|retention|retention/delete-before|isp-lookup|licence|licence/renew|autocron|host-survey|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split|edge[/key|/refusals]}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
                 'audit'         => '/audit[/verify|/settings|/sync-jobs]',

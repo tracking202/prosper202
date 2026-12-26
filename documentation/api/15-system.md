@@ -15,6 +15,7 @@ System health checks, diagnostics, and administration.
 | `GET` | `/system/dataengine` | Admin | Data engine job status and pending work |
 | `GET` | `/system/metrics` | Admin | Comprehensive system metrics |
 | `GET` | `/system/info` | Admin + `access_to_settings` | What Account › Settings shows: versions, PHP limits, memcache, clicks, database size, cron, DataEngine, the GeoIP database and its refresh |
+| `GET` | `/system/diagnostics` | Admin + `access_to_settings` | [One file for a support ticket](#diagnostics-for-support): versions, PHP, cron, GeoIP and recent errors, with no keys and no visitor data |
 | `GET` | `/system/release-notes` | Admin + `access_to_settings` | The installed version's release notes, or those since a version |
 | `GET` | `/system/login-log` | Admin + `access_to_settings` | Sign-in attempts, newest first: passed, failed or not completed |
 | `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), how long clicks' request headers are kept, and any scheduled one-off deletion |
@@ -70,6 +71,27 @@ days of a new release).
 ## Database Stats
 
 `GET /system/db-stats` — returns estimated row counts and total database size per table.
+
+## Diagnostics for Support
+
+`GET /system/diagnostics` — what support asks about an install, for you to attach to a ticket. Account › Settings › System › **Download diagnostics** saves the same file, and `p202 system diagnostics > prosper202-diagnostics.json` prints it. Nothing is sent anywhere: read it, then send it yourself.
+
+| Part | What is in it |
+| ---- | ------------- |
+| `about` | What the file holds and leaves out, and when it was made. |
+| `could_not_read` | The parts below that could not be read. Each is `null`, the PHP error log says why, and the rest is still answered. |
+| `prosper202` | The version, how the licence stands (never the key), and which files of the release were changed (`null` when the install was not made from a release zip). |
+| `database_schema` | The version the database is at, whether an upgrade is needed, and tables that should be there and are not. |
+| `php`, `server`, `requirements` | PHP's version, extensions and limits; the web server, operating system and control panel; the installer's checks. |
+| `database`, `memcache` | The database's version, settings, size, largest tables and partitions, and how far its clock is from PHP's; whether Memcache runs. |
+| `cron`, `reports` | When the cron job last ran and each of its jobs with it, postbacks waiting to be sent, report hours waiting. |
+| `geoip` | The age of the GeoIP database and how its last refresh ended. |
+| `address`, `clicks` | The tracking domain, the address the page was opened at, whether a proxy is trusted; how many clicks are recorded, and how many visitors were sent on unsaved. |
+| `database_errors` | The last 20, newest first, with every value and number taken out of the statement. |
+
+It never holds a password, key, token or other secret, a click, a visitor, a sale, a campaign, a user, or anyone's IP or email address. It does name your tracking domain. The PHP error log is not read, since what is in it cannot be told apart from a secret: look there yourself, and copy only the lines that matter.
+
+When the database is down neither the page nor the command answers. `bin/p202-preflight` on the server checks PHP, the database connection and the files without it.
 
 ## Table Partitions
 

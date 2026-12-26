@@ -1,0 +1,2 @@
+-- New: One file with what support asks for. Account › Settings › System › Download diagnostics saves the versions of Prosper202, PHP and the database, PHP's extensions, the state of the cron job and the GeoIP database, your tracking domain, and the last database errors, ready to attach to a ticket. It leaves out every key and password, your clicks and visitors, and the values in the errors. Also p202 system diagnostics and GET /system/diagnostics.
+app: New: You can download one file about your install to attach to a support ticket, with no keys or visitor data in it.

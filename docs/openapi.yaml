@@ -476,6 +476,107 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /system/diagnostics:
+    get:
+      tags: [System]
+      summary: A file for a support ticket
+      description: >-
+        What support asks about an install: versions, PHP and its extensions, the installer's checks,
+        the database, the cron job, the GeoIP database, the tracking domain, and the last 20 database
+        errors with every value taken out. It holds no secret, no visitor data, and nobody's IP or
+        email address. A part that cannot be read is null and is named in `could_not_read`; the rest
+        is still answered. Admin with the role permission `access_to_settings`.
+      operationId: systemDiagnostics
+      responses:
+        "200":
+          description: The diagnostics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      about:
+                        type: object
+                        properties:
+                          format:
+                            type: integer
+                            description: Raised when a part changes its meaning
+                          made_at:
+                            type: string
+                            format: date-time
+                          holds:
+                            type: string
+                          leaves_out:
+                            type: string
+                      could_not_read:
+                        type: array
+                        items:
+                          type: string
+                      prosper202:
+                        type: object
+                        nullable: true
+                      database_schema:
+                        type: object
+                        nullable: true
+                      php:
+                        type: object
+                        nullable: true
+                      server:
+                        type: object
+                        nullable: true
+                      requirements:
+                        type: array
+                        nullable: true
+                        items:
+                          type: object
+                          properties:
+                            check:
+                              type: string
+                            status:
+                              type: string
+                              enum: [pass, warn, fail, not_run]
+                            observed:
+                              type: string
+                      database:
+                        type: object
+                        nullable: true
+                      memcache:
+                        type: object
+                        nullable: true
+                      cron:
+                        type: object
+                        nullable: true
+                      reports:
+                        type: object
+                        nullable: true
+                      geoip:
+                        type: object
+                        nullable: true
+                      address:
+                        type: object
+                        nullable: true
+                      clicks:
+                        type: object
+                        nullable: true
+                      database_errors:
+                        type: array
+                        nullable: true
+                        items:
+                          type: object
+                          properties:
+                            at:
+                              type: string
+                              format: date-time
+                            message:
+                              type: string
+                            statement:
+                              type: string
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /system/partitions:
     get:
       tags: [System]

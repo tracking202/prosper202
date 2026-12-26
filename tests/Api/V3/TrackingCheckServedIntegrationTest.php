@@ -38,6 +38,7 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         '/audit/verify' => 'counts the same log',
         '/connect' => 'the browser page of the AI connection, not JSON',
         '/system/db-stats' => 'counts every row of the install, whoever owns it',
+        '/system/diagnostics' => 'counts every row of the install, and says when it was made',
         '/system/info' => 'counts every row of the install, whoever owns it',
         '/system/partitions' => 'estimates the rows of the install\'s tables, whoever owns them',
         '/maxx/sites' => 'asks the Maxx service',

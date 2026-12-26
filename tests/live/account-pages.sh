@@ -263,11 +263,11 @@ API_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $NE
 eq "$API_CODE" "200" "the new key authenticates against the v3 API"
 
 get "202-account/account.php" "$OUT/account.html"
-submit "$OUT/account.html" "api_key_ref=$REF" "202-account/account.php" "$OUT/r-bad.html" token=forged
+submit "$OUT/account.html" "remove_rest_api_key && api_key_ref=$REF" "202-account/account.php" "$OUT/r-bad.html" token=forged
 has "$OUT/r-bad.html" "$REFUSED" "a revoke with a bad token is refused"
 eq "$(Q "SELECT COUNT(*) FROM 202_api_keys WHERE key_hash='$REF'")" "1" "the key survives it"
 get "202-account/account.php" "$OUT/account.html"
-submit "$OUT/account.html" "api_key_ref=$REF" "202-account/account.php" "$OUT/r-ok.html"
+submit "$OUT/account.html" "remove_rest_api_key && api_key_ref=$REF" "202-account/account.php" "$OUT/r-ok.html"
 msgs "$OUT/r-ok.html"
 has "$OUT/r-ok.html" 'API key revoked.' "revoking says so"
 eq "$(Q "SELECT COUNT(*) FROM 202_api_keys WHERE key_hash='$REF'")" "0" "the key is gone"
@@ -535,16 +535,37 @@ msgs "$OUT/ad-early.html"
 has "$OUT/ad-early.html" 'There are no clicks from before Jan 1, 2000, so nothing is deleted.' "a day before every click schedules nothing, and says so"
 eq "$(Q "SELECT CONCAT_WS('|', IFNULL(user_delete_data_clickid,'NULL'), IFNULL(user_delete_data_before,'NULL')) FROM 202_users_pref WHERE user_id=$OWNER")" "$(echo "$ORIG_PREFS" | cut -d'|' -f13-14)" "nothing written"
 
+say "settings: the diagnostics file downloads, and holds no key or visitor's address"
+mysql_q "$DB" -e "INSERT INTO 202_mysql_errors SET mysql_error_text='Duplicate entry \\'u6diag@example.com\\' for key \\'uk\\'', mysql_error_sql='UPDATE 202_users SET user_email = \\'u6diag@example.com\\' WHERE user_id = 987654', user_id=$OWNER, ip_id=0, site_id=0, mysql_error_time=UNIX_TIMESTAMP()"
+get "202-account/administration.php" "$OUT/ad.html"
+has "$OUT/ad.html" '?diagnostics=json">Download diagnostics</a>' "the page links it"
+CODE=$(curl -sS -b "$JAR" -c "$JAR" -D "$OUT/diag.head" -o "$OUT/diag.json" -w '%{http_code} %{content_type}' "$BASE/202-account/administration.php?diagnostics=json")
+eq "$CODE" "200 application/json; charset=utf-8" "it answers as JSON"
+if grep -qiE '^content-disposition: attachment; filename="prosper202-diagnostics-[0-9-]{10}\.json"' "$OUT/diag.head"; then ok "as a file to save"; else bad "as a file to save"; fi
+READ=$(python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+e = [x for x in d['database_errors'] if x['message'] == \"Duplicate entry ? for key 'uk'\"]
+print(d['could_not_read'], bool(d['php']['version']), e[0]['statement'] if e else 'no such error')" "$OUT/diag.json")
+eq "$READ" "[] True UPDATE 202_users SET user_email = ? WHERE user_id = ?" "every part is read, and the error has no values"
+hasnt "$OUT/diag.json" 'u6diag@example.com' "no address from the error"
+LEAKED=0
+while read -r KEY; do if [ -n "$KEY" ] && grep -qF -- "$KEY" "$OUT/diag.json"; then LEAKED=$((LEAKED+1)); fi; done < <(Q "SELECT api_key FROM 202_api_keys")
+eq "$LEAKED" "0" "no API key of this install"
+mysql_q "$DB" -e "DELETE FROM 202_mysql_errors WHERE mysql_error_sql LIKE '%u6diag@example.com%'"
+
 say "settings: the page asks for access_to_settings, as the menu does"
 ROLE=$(Q "SELECT role_id FROM 202_user_role WHERE user_id=$OWNER")
 PERM=$(Q "SELECT permission_id FROM 202_permissions WHERE permission_description='access_to_settings'")
 mysql_q "$DB" -e "DELETE FROM 202_role_permission WHERE role_id=$ROLE AND permission_id=$PERM"
 CODE=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/202-account/administration.php")
+DIAG=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/202-account/administration.php?diagnostics=json")
 mysql_q "$DB" -e "INSERT IGNORE INTO 202_role_permission (role_id, permission_id) VALUES ($ROLE, $PERM)"
 case "$CODE" in
   "302 "*202-account/) ok "without it the page redirects home ($CODE)" ;;
   *) bad "without access_to_settings: $CODE" ;;
 esac
+eq "$DIAG" "$CODE" "and so does the diagnostics file"
 CODE=$(curl -sS -b "$JAR" -c "$JAR" -o "$OUT/ad-back.html" -w '%{http_code}' "$BASE/202-account/administration.php")
 eq "$CODE" "200" "with it back, the page answers"
 

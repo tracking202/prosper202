@@ -1692,6 +1692,7 @@ p202 system dataengine [--json]     # Admin only
 p202 system metrics    [--json]     # Admin only; sync counters, queue, alerts
 
 # Account › Settings — Admin and a role with access_to_settings:
+p202 system diagnostics [--json]   # the file for a support ticket, printed without the data envelope (--json adds it): versions, php.extensions, cron.last_run_at, geoip.age_days, database_schema.missing_tables, database_errors with values taken out; a part under could_not_read is null
 p202 system partitions [--sql] [--json]   # state partitioned|unpartitioned|unsupported, and the tables in one piece; --sql prints the SQL for the operator to run (clicks wait while it runs), and runs nothing
 p202 system release-notes [--since 1.9.76] [--json]   # installed version's notes, or every version's after that one; installed_version_has_notes false = none shipped for it
 p202 system info       [--json]     # versions (database_upgrade_needed), PHP limits, memcache, clicks, DB size, cron, DataEngine, geoip_database (state current|stale|missing|unreadable, built_on, age_days), geoip_refresh (last_outcome, last_error; never the MaxMind credentials)

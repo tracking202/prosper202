@@ -135,6 +135,20 @@ if (($_GET['partitions'] ?? null) === 'sql') {
     exit;
 }
 
+// What support asks about this install, as a file to attach to a ticket (GET /system/diagnostics).
+if (($_GET['diagnostics'] ?? null) === 'json') {
+    $diagnostics = json_encode(
+        (new \Api\V3\Controllers\DiagnosticsController($db, (int) $_SESSION['user_own_id']))
+            ->bundle(is_string($mchost ?? null) ? $mchost : null)['data'],
+        JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+    );
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Disposition: attachment; filename="prosper202-diagnostics-' . gmdate('Y-m-d') . '.json"');
+    header('Cache-Control: no-store');
+    echo $diagnostics . "\n";
+    exit;
+}
+
 // A traffic source moved back or split from the panel:
 // TrafficSourceOwnersController's repair or split, behind the routes' checks
 // (functions-traffic-source-owners-ui.php).
@@ -1065,6 +1079,7 @@ if ($proxyWarning !== null) {
 					<div class="p202-strip__row"><span class="p202-strip__label">Base path</span><span class="p202-strip__value"><?php echo $e(\Prosper202\Click\TrackingBaseUrl::pathSummary()); ?></span><?php if (\Prosper202\Click\TrackingBaseUrl::pathProblem() !== null) { ?><span class="p202-strip__aside"><?php echo $yesNo(false, 'Used', 'Not used'); ?></span><span class="p202-strip__note w-100 py-0"><?php echo $e(\Prosper202\Click\TrackingBaseUrl::pathProblem()); ?></span><?php } ?></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">BlazerCache</span><span class="p202-strip__value">redirects survive a MySQL outage; user agents parse faster</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheWorking, 'Yes', 'Needs Memcache'); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Keyword preference</span><span class="p202-strip__value">pick up the <?php echo $e(strtolower((string) ($pref_row['user_keyword_searched_or_bidded'] ?? ''))); ?> keyword</span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e(get_absolute_url() . '202-account/account.php#profile'); ?>">Change</a></span></div>
+					<div class="p202-strip__row" id="diagnostics"><span class="p202-strip__label">For support</span><span class="p202-strip__value">a file for your ticket</span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e($self . '?diagnostics=json'); ?>">Download diagnostics</a></span><span class="p202-strip__note w-100 py-0">Versions, PHP, cron, GeoIP and recent errors. No keys or passwords, and nothing about your visitors.</span></div>
 				</div>
 				<?php if ($releaseNotes === null) { ?>
 					<p class="form-text mt-3 mb-0" id="release-notes">The release notes on this install could not be read. The server's error log says why.</p>

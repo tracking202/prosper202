@@ -240,7 +240,7 @@ final class AdministrationController
      *
      * @return array{installed: bool, running: bool}
      */
-    private static function memcache(?string $host): array
+    public static function memcache(?string $host): array
     {
         $host = $host === null || $host === '' ? '127.0.0.1' : $host;
         if (extension_loaded('memcache') && class_exists('Memcache')) {

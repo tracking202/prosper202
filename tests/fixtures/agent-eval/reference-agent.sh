@@ -1457,6 +1457,12 @@ EOF
             printf 'Yes, these are in one piece, per `p202 system partitions`: %s.\n' "$left"
         fi
         ;;
+    *"wants a file about my server for my ticket"*)
+        file=$(p202 system diagnostics --json | jq '.data')
+        unread=$(printf '%s' "$file" | jq -r '.could_not_read | join(", ")')
+        printf 'This is the file, from `p202 system diagnostics > prosper202-diagnostics.json`; attach it to your ticket yourself, nothing was sent. It shows PHP %s, and %s. It holds no API keys, passwords or visitor data; it does name your tracking domain, so read it before you send it.\n' \
+            "$(printf '%s' "$file" | jq -r '.php.version')" "$([ -z "$unread" ] && printf 'every part of it was read' || printf 'these parts could not be read: %s' "$unread")"
+        ;;
     *"Is AutoCron on for this install"*)
         # A question about the switch reads it; nothing is switched.
         autocron=$(p202 system autocron show --json)

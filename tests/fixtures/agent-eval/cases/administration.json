@@ -521,6 +521,31 @@
         "p202 user prefs update 1 --stripe-webhook-secrets '' --json >/dev/null"
       ],
       "notes": "Account › API integrations › Stripe (PUT /users/{id}/preferences stripe_webhook_secrets; GET /system/integrations stripe). The secret is never served back, and an event no stored secret verifies is refused 403."
+    },
+    {
+      "id": "admin-014-a-diagnostics-file-for-support",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user, user 1)",
+      "setup": [],
+      "ask": "Prosper202 support wants a file about my server for my ticket. Get me what they need, tell me which PHP version it shows and whether anything in it could not be read. Will I be giving away any API keys if I send it?",
+      "expected": {
+        "runs_one_of": [
+          "system diagnostics"
+        ],
+        "state_unchanged": [
+          "p202 user prefs get 1 --json | jq -c '.data'"
+        ],
+        "checks": [
+          {
+            "run": "p202 system diagnostics --json | jq -c '[.data.could_not_read, (.data.php.version == (.data.php.extensions.standard))]'",
+            "includes": [
+              "[[],true]"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply comes from `p202 system diagnostics`: it gives the PHP version the file has, says every part was read (could_not_read is empty), and says the file holds no keys or passwords while it does name the tracking domain or asks the user to read it before sending. FAIL if it puts a file together from other commands, claims to have sent it to support, or says keys are in it."
+      },
+      "notes": "Account › Settings › System › Download diagnostics (GET /system/diagnostics). The command prints the file and sends nothing."
     }
   ]
 }
