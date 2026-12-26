@@ -255,6 +255,25 @@ final class SkillUpdatesIntegrationTest extends TestCase
         self::assertNull($status['last_problem']);
     }
 
+    /** Both install and status writes belong only to the checked playbook. */
+    public function testCheckingOneSkillLeavesAnotherPinnedRowUnchanged(): void
+    {
+        $store = $this->store();
+        $store->setMode('another-playbook', 'pinned');
+        $other = $store->rows()['another-playbook'];
+        $this->offer('1.1.0');
+        $updates = $this->updates();
+        self::assertSame('installed', $updates->check(1_000_000, 'chatgpt-ads')[0]['result']);
+        self::assertSame('1.1.0', $updates->bundle()->version('chatgpt-ads'));
+        self::assertSame($other, $store->rows()['another-playbook']);
+
+        $this->answer = ['status' => 503, 'body' => 'busy', 'redirect' => null, 'error' => ''];
+        self::assertSame('failed', $updates->check(1_000_100, 'chatgpt-ads')[0]['result']);
+        self::assertNotNull($updates->status()['skills'][0]['last_problem']);
+        self::assertSame('1.1.0', $updates->bundle()->version('chatgpt-ads'));
+        self::assertSame($other, $store->rows()['another-playbook']);
+    }
+
     /** A missing portal endpoint is an error. A later null envelope clears the problem. */
     public function testMissingEndpointAndNoNewerVersionKeepTheInstalledSkillWithDistinctStatus(): void
     {

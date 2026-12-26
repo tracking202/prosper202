@@ -95,19 +95,33 @@ final class SkillUpdateStore
                 return false;
             }
             if ($update !== null) {
-                $stmt = $this->conn->prepareWrite(
-                    'UPDATE `' . TableRegistry::SKILL_UPDATES . '`'
-                    . ' SET version = ?, envelope = ?, installed_at = ?, checked_at = ?, last_problem = NULL WHERE skill_id = ?'
-                );
-                $this->conn->bind($stmt, 'ssiis', [$update['version'], $update['envelope'], $now, $now, $id]);
+                $this->accept($id, $update['version'], $update['envelope'], $now);
             } else {
-                $stmt = $this->conn->prepareWrite(
-                    'UPDATE `' . TableRegistry::SKILL_UPDATES . '` SET checked_at = ?, last_problem = ? WHERE skill_id = ?'
-                );
-                $this->conn->bind($stmt, 'iss', [$now, $problem === null ? null : mb_substr($problem, 0, 255), $id]);
+                $this->recordCheck($id, $problem, $now);
             }
-            $this->conn->executeUpdate($stmt);
             return true;
         });
+    }
+
+    /** A verified update, now the one in use; the check that found it is recorded with it. */
+    private function accept(string $skillId, string $version, string $envelope, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite('INSERT INTO `' . TableRegistry::SKILL_UPDATES . '`'
+            . ' (skill_id, version, envelope, installed_at, checked_at, last_problem) VALUES (?, ?, ?, ?, ?, NULL)'
+            . ' ON DUPLICATE KEY UPDATE version = VALUES(version), envelope = VALUES(envelope), installed_at = VALUES(installed_at),'
+            . ' checked_at = VALUES(checked_at), last_problem = NULL');
+        $this->conn->bind($stmt, 'sssii', [$skillId, $version, $envelope, $now, $now]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** A check that changed nothing: null when it found nothing newer, else why nothing was taken. */
+    private function recordCheck(string $skillId, ?string $problem, int $now): void
+    {
+        $problem = $problem === null ? null : mb_substr($problem, 0, 255);
+        $stmt = $this->conn->prepareWrite('INSERT INTO `' . TableRegistry::SKILL_UPDATES . '`'
+            . ' (skill_id, checked_at, last_problem) VALUES (?, ?, ?)'
+            . ' ON DUPLICATE KEY UPDATE checked_at = VALUES(checked_at), last_problem = VALUES(last_problem)');
+        $this->conn->bind($stmt, 'sis', [$skillId, $now, $problem]);
+        $this->conn->executeUpdate($stmt);
     }
 }
