@@ -805,7 +805,8 @@ now when each of those accounts came to name it (what the API made before
   and its name: nothing is taken from that user;
 - each other user gets a traffic source of their own, a copy with the
   source's name and custom variables, and their accounts use it;
-- new clicks on those accounts record their custom variable values again;
+- new clicks on those accounts record their custom variable values again,
+  within three minutes of the split (clicks read the source from memcache);
 - the values their earlier clicks recorded are kept and read under the copy
   in Analyze › Variables (below), and their reports list those clicks under
   the copy after the cron job's next run.

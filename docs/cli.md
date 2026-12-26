@@ -2452,8 +2452,8 @@ hour`, or `no:` and why: `may_be_theirs`, `same_name`, `no_such_user`,
 which source, who kept it, who got a copy for which accounts, when, and
 whether the cron job or a user made it (`auto_split`, `auto_split_blocked_by`
 and `splits` in `--json`). New clicks on the moved accounts record their
-custom variable values again, and the values recorded earlier read under the
-copy in Analyze › Variables.
+custom variable values again, within three minutes of the split, and the values
+recorded earlier read under the copy in Analyze › Variables.
 Account › Settings shows the same list to the same admins, as a notice whose
 Review link opens a panel that moves or splits each source through the same
 code and the same checks.

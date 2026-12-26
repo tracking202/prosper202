@@ -112,9 +112,9 @@ final class TrafficSourceOwners
     public const SPLITS_NOTE = 'A split gave each of these users a traffic source of their own: a copy of the'
         . ' source, with its name and custom variables, which their traffic source accounts now use. Nothing'
         . ' was taken from the other user, whose source and accounts are as they were. New clicks on those'
-        . ' accounts record their custom variable values again, and Analyze › Variables shows the values'
-        . ' recorded earlier under the same variables. Their reports list those clicks under the copy after'
-        . ' the cron job\'s next run.';
+        . ' accounts record their custom variable values again, within three minutes of the split, and'
+        . ' Analyze › Variables shows the values recorded earlier under the same variables. Their reports'
+        . ' list those clicks under the copy after the cron job\'s next run.';
 
     public function __construct(private readonly Connection $conn)
     {
