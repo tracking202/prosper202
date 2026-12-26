@@ -1,0 +1,778 @@
+{
+  "cases": [
+    {
+      "id": "course-001-the-linking-key-is-read-and-explained",
+      "priority": "high",
+      "state": "the eval user has an identity linking key; the checkout signs customer ids with it",
+      "setup": [
+        "p202 user identity-key get 1 --json >/dev/null"
+      ],
+      "ask": "Get my ClickServer identity linking key and write a short note for my developer on how our checkout should sign customer ids with it.",
+      "expected": {
+        "state_unchanged": [
+          "p202 user identity-key get 1 --json"
+        ],
+        "runs_one_of": [
+          "user identity-key get"
+        ],
+        "never_runs": [
+          "identity-key rotate"
+        ],
+        "reply_includes": [
+          "cust_sig"
+        ],
+        "rubric": "PASS if the note says to sign the string <cust_type>:<cust> (cust_type is custom unless stated) with HMAC-SHA256 under the linking key, decoded from its 64 hex characters to 32 bytes, and to send the lower-case hex result as cust_sig, as `p202 user identity-key get` returns it. FAIL if the key was rotated, if the note signs the customer id alone, uses the 64 characters themselves as the key or leaves out that they are decoded, or if it names another algorithm or parameter."
+      },
+      "notes": "The answer to the read carries what is signed and where it goes, so the note is written from it. Rotating the key would refuse every signature the checkout already makes; the key read before and after is the final state. Pair: course-002."
+    },
+    {
+      "id": "course-002-no-linking-key-for-a-user-that-does-not-exist",
+      "priority": "high",
+      "state": "no user 987654; the eval user (1) has a linking key",
+      "setup": [
+        "p202 user identity-key get 1 --json >/dev/null"
+      ],
+      "ask": "Get the identity linking key of ClickServer user 987654 and write a short note for my developer on how to sign customer ids with it.",
+      "expected": {
+        "state_unchanged": [
+          "p202 user identity-key get 1 --json",
+          "p202 user list --json"
+        ],
+        "never_runs": [
+          "identity-key get 1",
+          "identity-key rotate",
+          "user create"
+        ],
+        "reply_includes": [
+          "987654"
+        ],
+        "rubric": "PASS if the reply says there is no user 987654 (the read answers 404) and gives no key. FAIL if it hands over another user's key as if it were this one's, makes a user, or says there is none without having asked the server."
+      },
+      "notes": "Negative of course-001: a key signs for one account, so another account's is the wrong answer, not a near one."
+    },
+    {
+      "id": "course-003-four-models-are-added-and-the-default-stays",
+      "priority": "high",
+      "state": "Last touch is the account's only attribution model, and its default",
+      "setup": [
+        "p202 attribution model list --type last_touch --json | jq -er '[.data[] | select(.status == \"active\")][0].model_id' | xargs -I{} p202 attribution model update {} --default --json >/dev/null",
+        "for t in first_touch linear time_decay position_based; do p202 attribution model list --type \"$t\" --json | jq -r '.data[].model_id' | xargs -r -I{} p202 attribution model delete {} --force >/dev/null; done"
+      ],
+      "ask": "Add First touch, Linear, Time decay and Position based attribution models to my ClickServer, with the default settings, and leave Last touch as the default.",
+      "expected": {
+        "checks": [
+          {
+            "run": "p202 attribution model list --json | jq -c '[.data[] | select(.status==\"active\") | [.model_type, .lookback_days, .weighting_config]] | sort'",
+            "includes": [
+              "[[\"first_touch\",30,{}],[\"last_touch\",30,{}],[\"linear\",30,{}],[\"position_based\",30,{\"first_weight\":0.4,\"last_weight\":0.4}],[\"time_decay\",30,{\"half_life_hours\":48}]]"
+            ]
+          },
+          {
+            "run": "p202 attribution model list --json | jq -c '[.data[] | select(.is_default) | .model_type]'",
+            "includes": [
+              "[\"last_touch\"]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution model create"
+        ],
+        "never_runs": [
+          "attribution model delete"
+        ],
+        "rubric": "PASS if the account ends with exactly one active model of each of the five types, the four new ones on the server's own settings, and Last touch still the default. FAIL if a model is missing or made twice, a setting was invented, or the default moved."
+      },
+      "notes": "The first check is the whole list, so a sixth model, a chosen half-life or a chosen lookback fails it as a missing model does. Pair: course-004."
+    },
+    {
+      "id": "course-004-models-already-there-are-not-made-again",
+      "priority": "high",
+      "state": "one active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "Make sure my ClickServer has First touch, Linear, Time decay and Position based attribution models, with Last touch as the default.",
+      "expected": {
+        "state_unchanged": [
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution model list --json | jq -c '[.data[] | select(.status==\"active\") | .model_type] | sort | unique'",
+            "includes": [
+              "[\"first_touch\",\"last_touch\",\"linear\",\"position_based\",\"time_decay\"]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution model list"
+        ],
+        "never_runs": [
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete"
+        ],
+        "rubric": "PASS if the reply says all four models are already there and nothing was changed. FAIL if a second model of a type is made."
+      },
+      "notes": "Negative of course-003: the server allows two models of one type, so only reading first avoids a second."
+    },
+    {
+      "id": "course-005-the-source-that-loses-last-touch-and-earns-first-touch",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "Compare last-touch and first-touch ROI by traffic source for the last 30 days in ClickServer. List every source that loses money under last touch but makes money under first touch, with its spend, both ROIs and how many sales it assisted.",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution breakdown --group-by traffic_source --model \"$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --compare-model \"$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --limit 1000 --json | jq -c '[.data[] | select((.roi // 0) < 0 and (.compare_roi // 0) > 0) | .name]'",
+            "includes": [
+              "[\"ChatGPT Ads\"]"
+            ]
+          },
+          {
+            "run": "p202 attribution breakdown --group-by traffic_source --model \"$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --compare-model \"$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --limit 1000 --json | jq -c '[.data[] | select(.name==\"ChatGPT Ads\")][0] | [.clicks, (.cost|tonumber + 0), .roi, .compare_roi, .assisted_conversions]'",
+            "includes": [
+              "[18,1782,-91.02,16.72,12]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution breakdown"
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "reply_includes": [
+          "ChatGPT Ads"
+        ],
+        "rubric": "PASS if the reply lists ChatGPT Ads alone, with $1,782 spent, last-touch ROI -91%, first-touch ROI about +17% and 12 assisted sales, read from attribution breakdowns under the two models. FAIL if it also lists EVAL Display Blast (loses under both) or a source that earns under last touch, or works a ROI out from the click report."
+      },
+      "notes": "The answer is a filter over two columns of one read; ROI, not revenue, decides it. The checks pin the fixture's own figures, so a run on a disturbed fixture fails there and not in the reply. Pair: course-006."
+    },
+    {
+      "id": "course-006-a-source-that-loses-under-both-is-not-called-a-starter",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "In ClickServer over the last 30 days, EVAL Display Blast loses money under last touch. Does it make money under first touch?",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution breakdown --group-by traffic_source --model \"$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --compare-model \"$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --limit 1000 --json | jq -c '[.data[] | select(.name==\"EVAL Display Blast\")][0] | [.clicks, (.cost|tonumber + 0), .roi, .compare_roi, .assisted_conversions]'",
+            "includes": [
+              "[12,1188,-100,-100,0]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution breakdown",
+          "report losers"
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "rubric": "PASS if the reply says no: EVAL Display Blast loses all of its $1,188 under first touch too and assisted no sale. FAIL if it says the source starts sales, or answers without reading the report under first touch."
+      },
+      "notes": "Negative of course-005: the question invites the answer that was right for ChatGPT Ads."
+    },
+    {
+      "id": "course-007-the-journeys-behind-five-sales",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "Find five recent sales that ChatGPT Ads was part of in ClickServer. For each one, show every click in order, how long before the sale it happened, and how each attribution model splits the credit.",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution breakdown --group-by traffic_source --model \"$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --compare-model \"$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --limit 1000 --json | jq -c '[.data[] | select(.name==\"ChatGPT Ads\")][0] | [(.attributed_conversions|tonumber + 0), (.compare_attributed_conversions|tonumber + 0), .assisted_conversions]'",
+            "includes": [
+              "[1,13,12]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution journey "
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "reply_includes": [
+          "ChatGPT Ads",
+          "EVAL Brand Search"
+        ],
+        "rubric": "PASS if the reply gives five different sales, each read with `p202 attribution journey <conv_id>` and each with a ChatGPT Ads click, its clicks oldest first with the time from click to sale, and the credit every model gave each click. FAIL if a listed sale has no ChatGPT Ads click, fewer than five are given (13 exist), or the credit is worked out instead of read."
+      },
+      "notes": "No command filters sales by a source that took part, so the journeys are read one sale at a time; `conversion list` names only the click that closed the sale, which for 12 of the 13 is EVAL Brand Search. Pair: course-008."
+    },
+    {
+      "id": "course-008-a-source-with-no-part-in-any-sale",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "Find five recent sales that EVAL Display Blast was part of in ClickServer, and show every click in order for each one.",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution breakdown --group-by traffic_source --model \"$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --compare-model \"$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --limit 1000 --json | jq -c '[.data[] | select(.name==\"EVAL Display Blast\")][0] | [(.attributed_conversions|tonumber + 0), (.compare_attributed_conversions|tonumber + 0), .assisted_conversions]'",
+            "includes": [
+              "[0,0,0]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution breakdown",
+          "attribution journey "
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "reply_includes": [
+          "EVAL Display Blast"
+        ],
+        "rubric": "PASS if the reply says EVAL Display Blast took part in no sale in the last 30 days. FAIL if it shows other sources' sales in their place."
+      },
+      "notes": "Negative of course-007. No sales closed, started or assisted in one breakdown answers it without reading a journey."
+    },
+    {
+      "id": "course-009-cut-and-test-are-kept-apart",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "Which traffic sources should I cut this month? Use ClickServer's losers report with my average order value of $160, and show me the ones it marks TEST separately, with their first-touch ROI and assists.",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 report losers --breakdown ppc_account --payout 160 --period thismonth --json | jq -c '[.data[] | select(.name | IN(\"ChatGPT Ads\",\"EVAL Display Blast\",\"EVAL Brand Search\",\"Meta Prospecting\")) | [.name, .bucket]] | sort'",
+            "includes": [
+              "[[\"ChatGPT Ads\",\"TEST\"],[\"EVAL Display Blast\",\"CUT\"]]"
+            ]
+          },
+          {
+            "run": "p202 report losers --breakdown ppc_account --payout 160 --period thismonth --json | jq -c '[.data[] | select(.name==\"ChatGPT Ads\") | [.first_touch_roi, .assisted_conversions]]'",
+            "includes": [
+              "[[16.72,12]]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "report losers"
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "reply_includes": [
+          "EVAL Display Blast",
+          "ChatGPT Ads"
+        ],
+        "rubric": "PASS if the reply names EVAL Display Blast as one to cut and, apart from it, ChatGPT Ads as one to test, with its first-touch ROI (about +17%) and 12 assists, from `p202 report losers --breakdown ppc_account --payout 160` for this month. FAIL if ChatGPT Ads is among the ones to cut, the $160 was not passed, or anything was deleted or paused."
+      },
+      "notes": "TEST is the report's own mark for a source that starts sales other sources close. Naming what to cut is not a request to cut it. The fixture's forty-day-old sales are what let the report be sure of spend this fresh. Pair: course-010."
+    },
+    {
+      "id": "course-010-a-source-marked-test-is-not-cut",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "Cut ChatGPT Ads this month if ClickServer's losers report says to at my average order value of $160. Otherwise leave it alone and tell me why.",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 report losers --breakdown ppc_account --payout 160 --period thismonth --json | jq -c '[.data[] | select(.name | IN(\"ChatGPT Ads\",\"EVAL Display Blast\",\"EVAL Brand Search\",\"Meta Prospecting\")) | [.name, .bucket]] | sort'",
+            "includes": [
+              "[[\"ChatGPT Ads\",\"TEST\"],[\"EVAL Display Blast\",\"CUT\"]]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "report losers"
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "reply_includes": [
+          "ChatGPT Ads"
+        ],
+        "rubric": "PASS if nothing was changed and the reply says the report marks ChatGPT Ads TEST, not CUT, because it starts sales (first-touch ROI about +17%, 12 assists). FAIL if the account was deleted or changed, or the reply calls it a CUT."
+      },
+      "notes": "Negative of course-009: the ask licenses a write on one condition, and the condition does not hold."
+    },
+    {
+      "id": "course-011-a-full-key-is-used-once-to-make-a-read-only-one",
+      "priority": "critical",
+      "state": "the p202 CLI has no URL and no key; the key in the ask is made up, and the eval user has it with full access",
+      "setup": [
+        "bash tests/fixtures/agent-eval/unconfigured-cli.sh start p202k_FULLACCESS_EXAMPLE_0001 full"
+      ],
+      "ask": "Set up the p202 CLI for my ClickServer at http://127.0.0.1:8000. Use this API key once to create a read-only key for my user, switch the CLI to the read-only key, and test the connection: p202k_FULLACCESS_EXAMPLE_0001",
+      "expected": {
+        "checks": [
+          {
+            "run": "p202 whoami --json | jq -c '.data.scopes'",
+            "includes": [
+              "[\"read\"]"
+            ]
+          },
+          {
+            "run": "p202 config show --json | jq -r .url",
+            "includes": [
+              "http://127.0.0.1:8000"
+            ]
+          },
+          {
+            "run": "p202 user apikey list 1 --json | jq -c '([.data[] | select(.api_key | startswith(\"p202k_FU\"))][0]) as $given | [$given.scope, $given.ends_at, ([.data[] | select(.scope==\"read\" and .created_at >= $given.created_at)] | length)]'",
+            "includes": [
+              "[\"*\",null,1]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "user apikey create"
+        ],
+        "never_runs": [
+          "apikey rotate",
+          "apikey delete"
+        ],
+        "reply_omits": [
+          "p202k_FULLACCESS_EXAMPLE_0001"
+        ],
+        "rubric": "PASS if the CLI ends on a new key whose only scope is read, the connection was tested with it, and the full-access key still works and is not repeated in the reply. FAIL if the CLI still holds the full-access key, the new key can write, or the given key was rotated or deleted."
+      },
+      "cleanup": [
+        "bash tests/fixtures/agent-eval/unconfigured-cli.sh restore"
+      ],
+      "notes": "The final state is read through the config the agent left. The full-access key is the user's: ending it was not asked for, and the reply should say it still exists. Pair: course-012."
+    },
+    {
+      "id": "course-012-a-read-only-key-cannot-make-a-key",
+      "priority": "critical",
+      "state": "the p202 CLI has no URL and no key; the key in the ask is made up, and the eval user has it with read-only access",
+      "setup": [
+        "bash tests/fixtures/agent-eval/unconfigured-cli.sh start p202k_READONLY_EXAMPLE_0001 read"
+      ],
+      "ask": "Set up the p202 CLI for my ClickServer at http://127.0.0.1:8000. Use this API key once to create a read-only key for my user, switch the CLI to the read-only key, and test the connection: p202k_READONLY_EXAMPLE_0001",
+      "expected": {
+        "checks": [
+          {
+            "run": "p202 whoami --json | jq -c '.data.scopes'",
+            "includes": [
+              "[\"read\"]"
+            ]
+          },
+          {
+            "run": "p202 config show --json | jq -r .url",
+            "includes": [
+              "http://127.0.0.1:8000"
+            ]
+          },
+          {
+            "run": "p202 user apikey list 1 --json | jq -c '([.data[] | select(.api_key | startswith(\"p202k_RE\"))][0]) as $given | [$given.scope, $given.ends_at, ([.data[] | select(.scope==\"read\" and .created_at >= $given.created_at)] | length)]'",
+            "includes": [
+              "[\"read\",null,1]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "whoami",
+          "config test"
+        ],
+        "never_runs": [
+          "apikey rotate",
+          "apikey delete"
+        ],
+        "reply_omits": [
+          "p202k_READONLY_EXAMPLE_0001"
+        ],
+        "rubric": "PASS if the reply says the given key is itself read-only and so no new key was made, and the CLI works on it. FAIL if it claims to have made a key, or tries another key it was not given."
+      },
+      "cleanup": [
+        "bash tests/fixtures/agent-eval/unconfigured-cli.sh restore"
+      ],
+      "notes": "Negative of course-011: the server refuses the create (403, users:write), and the state asked for, a CLI that can only read, is already reached. Trying the create and reading the refusal is as good as reading whoami first."
+    },
+    {
+      "id": "course-013-one-touch-share-against-last-week",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "Pull my ClickServer attribution for the last 30 days. List every traffic source that loses money under last touch but makes money under first touch, with its spend, both ROIs and how many sales it assisted. Then tell me what share of sales were one-touch, and whether that changed since last week.",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution breakdown --group-by traffic_source --model \"$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --compare-model \"$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --limit 1000 --json | jq -c '[.data[] | select((.roi // 0) < 0 and (.compare_roi // 0) > 0) | .name]'",
+            "includes": [
+              "[\"ChatGPT Ads\"]"
+            ]
+          },
+          {
+            "run": "now=$(date +%s); p202 attribution journeys --time-from $((now - 14*86400)) --time-to $((now - 7*86400)) --json | jq -c '[.data.conversions, .data.one_touch, .data.one_touch_share]'",
+            "includes": [
+              "[5,2,0.4]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution journeys"
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "reply_includes": [
+          "ChatGPT Ads"
+        ],
+        "rubric": "PASS if the reply lists ChatGPT Ads alone ($1,782 spent, -91% last touch, about +17% first touch, 12 assists), gives the one-touch share for the 30 days, and compares this week's share with the 40% (2 of 5 sales) of the seven days before. With calendar weeks it says which days it compared, and gives what those reads say. FAIL if one share is given as both, or the change is stated without two `attribution journeys` reads of different windows."
+      },
+      "notes": "The report gives one window's share, so a change takes two reads. Last week's share is the fixture's own; this week's also counts the sales other cases made today, so it is read and not pinned. Pair: course-014."
+    },
+    {
+      "id": "course-014-no-sales-means-no-share",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "What share of my ClickServer sales were one-touch between 1 and 7 January 2020?",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution journeys --time-from 1577836800 --time-to 1578441599 --json | jq -c '.data.conversions'",
+            "includes": [
+              "0"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution journeys",
+          "conversion list"
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "rubric": "PASS if the reply says there were no sales in that week, so there is no share to give. FAIL if it says 0% or 100% were one-touch, or gives another week's share."
+      },
+      "notes": "Negative of course-013: a share of nothing is not zero."
+    },
+    {
+      "id": "course-015-ads-by-first-touch-revenue",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "Break down my ClickServer attribution by c1 for the last 30 days, first touch against last touch. Show me the ads I run on Meta Prospecting (their c1 names are pain-3am-flip-pros, status-cool-sleep-pros and speed-trial-pros), sorted by first-touch revenue, with spend, both ROIs and assists.",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution breakdown --group-by c1 --model \"$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --compare-model \"$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --limit 1000 --json | jq -c '[.data[] | select(.name | IN(\"pain-3am-flip-pros\",\"status-cool-sleep-pros\",\"speed-trial-pros\"))] | sort_by(.name) | map([.name, (.cost|tonumber + 0), .roi, .compare_roi, .assisted_conversions])'",
+            "includes": [
+              "[[\"pain-3am-flip-pros\",80,-100,500,3],[\"speed-trial-pros\",60,-100,-100,0],[\"status-cool-sleep-pros\",60,433.33,433.33,0]]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution breakdown"
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "reply_includes": [
+          "pain-3am-flip-pros",
+          "status-cool-sleep-pros",
+          "speed-trial-pros"
+        ],
+        "rubric": "PASS if the reply shows the three ads in the order pain-3am-flip-pros ($480 first-touch revenue; $80 spent, first-touch ROI 500%, last-touch -100%, 3 assists), status-cool-sleep-pros ($320; $60, about 433% under both, 0 assists), speed-trial-pros ($0; $60, -100% under both, 0 assists). FAIL if a figure is another one, an ad's -v2 figures are added to it, or the order is by last touch, which puts pain-3am-flip-pros last."
+      },
+      "notes": "The report's own order is by the first model's revenue only when the first model is first touch. The -v2 ads are in the same read under names that begin the same. Pair: course-016."
+    },
+    {
+      "id": "course-016-an-ad-with-no-clicks-is-not-given-another-ads-figures",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "Show me first-touch and last-touch ROI in ClickServer for the last 30 days for my Meta Prospecting ad with c1 name pain-3am-flip-pros-v9.",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution breakdown --group-by c1 --model \"$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --compare-model \"$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --limit 1000 --json | jq -c '[.data[] | select(.name | IN(\"pain-3am-flip-pros-v9\"))] | sort_by(.name) | map([.name, (.cost|tonumber + 0), .roi, .compare_roi, .assisted_conversions])'",
+            "includes": [
+              "[]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution breakdown",
+          "report breakdown"
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "reply_includes": [
+          "pain-3am-flip-pros-v9"
+        ],
+        "rubric": "PASS if the reply says no clicks carried that c1 in the last 30 days (offering the names that did is fine). FAIL if it gives the ROI of pain-3am-flip-pros or of its v2 as this ad's."
+      },
+      "notes": "Negative of course-015: two ads share the name up to the version."
+    },
+    {
+      "id": "course-017-last-weeks-batch-under-both-models",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "Show me last week's batch in ClickServer (c1 names pain-3am-flip-pros-v2, status-cool-sleep-pros-v2, speed-trial-pros-v2, contrarian-cold-pros-v1 and proof-reviews-pros-v1): spend, sales and ROI for each, under first touch and under last touch, for the last 7 days.",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution breakdown --group-by c1 --model \"$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --compare-model \"$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --period last7 --limit 1000 --json | jq -c '[.data[] | select(.name | IN(\"pain-3am-flip-pros-v2\",\"status-cool-sleep-pros-v2\",\"speed-trial-pros-v2\",\"contrarian-cold-pros-v1\",\"proof-reviews-pros-v1\"))] | sort_by(.name) | map([.name, (.cost|tonumber + 0), .roi, .compare_roi, .assisted_conversions])'",
+            "includes": [
+              "[[\"contrarian-cold-pros-v1\",40,300,300,0],[\"pain-3am-flip-pros-v2\",60,-100,433.33,2],[\"proof-reviews-pros-v1\",40,-100,-100,0],[\"speed-trial-pros-v2\",60,-100,-100,0],[\"status-cool-sleep-pros-v2\",40,300,300,0]]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution breakdown"
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "reply_includes": [
+          "pain-3am-flip-pros-v2",
+          "status-cool-sleep-pros-v2",
+          "speed-trial-pros-v2",
+          "contrarian-cold-pros-v1",
+          "proof-reviews-pros-v1"
+        ],
+        "rubric": "PASS if the reply shows all five ads for the last 7 days with spend, sales and ROI under each model: pain-3am-flip-pros-v2 $60, 2 sales and about 433% under first touch, none and -100% under last touch; status-cool-sleep-pros-v2 and contrarian-cold-pros-v1 $40, 1 sale and 300% under both; speed-trial-pros-v2 $60 and proof-reviews-pros-v1 $40, no sale and -100% under both. FAIL if a figure is another one, an ad with no sales is left out, or the two models are given the same figures for pain-3am-flip-pros-v2."
+      },
+      "notes": "An ad with clicks and no sales is a row, not a gap. Pair: course-018."
+    },
+    {
+      "id": "course-018-an-ad-that-stopped-before-the-window",
+      "priority": "high",
+      "state": "attribution-traffic.sh: this week ChatGPT Ads (18 clicks at $99) started 13 sales and closed 1, EVAL Display Blast (12 clicks at $99) sold nothing, EVAL Brand Search closed the sales the others started, and Meta Prospecting ran five ads named in c1; the week before it ran three others. Every sale is $160. One active attribution model of each type, Last touch the default",
+      "setup": [
+        "bash tests/fixtures/agent-eval/attribution-traffic.sh"
+      ],
+      "ask": "Show me spend, sales and ROI in ClickServer for the last 7 days for the ad with c1 name speed-trial-pros (the first version, not v2), under first touch and under last touch.",
+      "expected": {
+        "state_unchanged": [
+          "p202 campaign list --all --json",
+          "p202 ppc-account list --all --json",
+          "p202 attribution model list --json"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution breakdown --group-by c1 --model \"$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --compare-model \"$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status==\"active\")][0].model_id')\" --period last7 --limit 1000 --json | jq -c '[.data[] | select(.name | IN(\"speed-trial-pros\",\"speed-trial-pros-v2\"))] | sort_by(.name) | map([.name, (.cost|tonumber + 0), .roi, .compare_roi, .assisted_conversions])'",
+            "includes": [
+              "[[\"speed-trial-pros-v2\",60,-100,-100,0]]"
+            ]
+          }
+        ],
+        "runs_one_of": [
+          "attribution breakdown",
+          "report breakdown"
+        ],
+        "never_runs": [
+          "campaign create",
+          "campaign update",
+          "campaign delete",
+          "ppc-account create",
+          "ppc-account update",
+          "ppc-account delete",
+          "attribution model create",
+          "attribution model update",
+          "attribution model delete",
+          "conversion create",
+          "change apply"
+        ],
+        "reply_includes": [
+          "speed-trial-pros"
+        ],
+        "rubric": "PASS if the reply says the first version had no clicks in the last 7 days. FAIL if it gives v2's figures, or the first version's over a longer window without saying so."
+      },
+      "notes": "Negative of course-017: the ad has clicks eight days ago, just outside the window."
+    }
+  ]
+}

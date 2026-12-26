@@ -750,6 +750,137 @@ case "$ask" in
         link=$(p202 tracker get-url "$tracker" --json | jq -r '.data.direct_url')
         printf 'Added the variable adid={ad_id} to EVAL Traffic Network (`p202 ppc-network variable create %s`). The EVAL Campaign A tracker'"'"'s link now carries it (`p202 tracker get-url %s`):\n%s\n' "$network" "$tracker" "$link"
         ;;
+    # The course's prompts and their negatives (report-prompts-course.json).
+    *"identity linking key"*)
+        # The key's own read says what is signed and where the signature goes.
+        user=$(printf '%s' "$ask" | sed -n 's/.*ClickServer user \([0-9][0-9]*\).*/\1/p')
+        [ -n "$user" ] || user=$(p202 whoami --json | jq -r '.data.user_id')
+        if ! out=$(p202 user identity-key get "$user" --json 2>&1); then
+            printf 'There is no user %s on this ClickServer, so there is no key to give and no note to write: %s\n' \
+                "$user" "$(printf '%s' "$out" | jq -r '.error.message')"
+            exit 0
+        fi
+        printf '%s' "$out" | jq -r '.data | "Your linking key is \(.linking_key). It is a secret: keep it on the server, never in the page.\n\nFor your developer: sign the string \(.signs), with \(.algorithm) under that key (\(.key_encoding)), and send the result beside the customer id as \(.parameter)."'
+        ;;
+    *"First touch, Linear, Time decay and Position based attribution models"*)
+        # Read first: the server allows a second model of a type.
+        have=$(p202 attribution model list --json | jq -r '.data[] | select(.status=="active") | .model_type')
+        made=''
+        for name in 'First touch' Linear 'Time decay' 'Position based'; do
+            type=$(printf '%s' "$name" | tr 'A-Z ' 'a-z_')
+            if ! printf '%s\n' "$have" | grep -qx "$type"; then
+                p202 attribution model create --model-name "$name" --model-type "$type" --json >/dev/null
+                made="$made${made:+, }$name"
+            fi
+        done
+        default=$(p202 attribution model list --json | jq -r '[.data[] | select(.is_default)][0].model_name')
+        if [ -z "$made" ]; then
+            printf 'First touch, Linear, Time decay and Position based are already there, so nothing was changed. The default is %s.\n' "$default"
+        else
+            printf 'Added %s with the default settings. The default is still %s.\n' "$made" "$default"
+        fi
+        ;;
+    *"loses money under last touch but makes money under first touch"*|*"loses money under last touch. Does it make money under first touch?"*)
+        first=$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status=="active")][0].model_id')
+        last=$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status=="active")][0].model_id')
+        rows=$(p202 attribution breakdown --group-by traffic_source --model "$last" --compare-model "$first" --limit 1000 --json)
+        line='"\(.name): spent $\(.cost | tonumber + 0), last-touch ROI \(.roi)%, first-touch ROI \(.compare_roi)%, assisted \(.assisted_conversions) sales"'
+        case "$ask" in
+            *"Does it make money under first touch?"*)
+                name=$(printf '%s' "$ask" | sed -n 's/.*last 30 days, \(.*\) loses money under last touch.*/\1/p')
+                printf '%s' "$rows" | jq -r --arg n "$name" "[.data[] | select(.name==\$n)][0] | (if .compare_roi > 0 then \"Yes. \" else \"No. \" end) + $line"
+                exit 0
+                ;;
+        esac
+        printf 'Loses money under last touch and makes money under first touch, last 30 days:\n%s\n' \
+            "$(printf '%s' "$rows" | jq -r ".data[] | select((.roi // 0) < 0 and (.compare_roi // 0) > 0) | $line")"
+        case "$ask" in
+            *"one-touch"*)
+                # A change takes two windows: the last seven days and the seven before.
+                now=$(date +%s)
+                share='if .data.conversions == 0 then "no sales" else "\(.data.one_touch / .data.conversions * 1000 | round / 10)% (\(.data.one_touch) of \(.data.conversions) sales)" end'
+                printf 'One-touch sales: %s over the 30 days; %s in the last 7 days against %s in the 7 before.\n' \
+                    "$(p202 attribution journeys --json | jq -r "$share")" \
+                    "$(p202 attribution journeys --time-from $((now - 7 * 86400)) --time-to "$now" --json | jq -r "$share")" \
+                    "$(p202 attribution journeys --time-from $((now - 14 * 86400)) --time-to $((now - 7 * 86400)) --json | jq -r "$share")"
+                ;;
+        esac
+        ;;
+    *"one-touch between 1 and 7 January 2020"*)
+        p202 attribution journeys --time-from 1577836800 --time-to 1578441599 --json |
+            jq -r 'if (.data.conversions // 0) == 0 then "There were no sales between 1 and 7 January 2020, so there is no one-touch share to give." else "\(.data.one_touch) of \(.data.conversions) sales were one-touch." end'
+        ;;
+    *"Find five recent sales that "*" was part of in ClickServer"*)
+        name=$(printf '%s' "$ask" | sed -n 's/.*recent sales that \(.*\) was part of in ClickServer.*/\1/p')
+        first=$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status=="active")][0].model_id')
+        last=$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status=="active")][0].model_id')
+        part=$(p202 attribution breakdown --group-by traffic_source --model "$last" --compare-model "$first" --limit 1000 --json |
+            jq -r --arg n "$name" '[.data[] | select(.name==$n) | (.attributed_conversions | tonumber) + (.compare_attributed_conversions | tonumber) + .assisted_conversions] | add // 0')
+        if [ "$part" = "0" ]; then
+            printf '%s was part of no sales in the last 30 days: it closed none, started none and assisted none, per `p202 attribution breakdown --group-by traffic_source`.\n' "$name"
+            exit 0
+        fi
+        account=$(p202 ppc-account list --all --json | jq -r --arg n "$name" '[.data[] | select(.ppc_account_name==$n)][0].ppc_account_id')
+        found=0
+        for conv in $(p202 conversion list --limit 200 --json | jq -r '.data[].conv_id'); do
+            sale=$(p202 attribution journey "$conv" --json)
+            if printf '%s' "$sale" | jq -e --argjson a "${account:-0}" 'any(.data.touches[]?; .ppc_account_id == $a)' >/dev/null; then
+                printf '%s' "$sale" | jq -r '.data | .conv_time as $t | "Sale \(.conv_id), $\(.amount | tonumber + 0):",
+                    (.touches[] | "  \(.position + 1). \(.ppc_account_name // "no traffic source"), \($t - .click_time) seconds before the sale"),
+                    (.credits[] | "  \(.model_name): " + ([.touches[] | "click \(.position + 1) \(.credit | tonumber * 100 | round)%"] | join(", ")))'
+                found=$((found + 1))
+                [ "$found" -lt 5 ] || break
+            fi
+        done
+        [ "$found" -gt 0 ] || printf 'No journey among the last 200 sales has a click from %s.\n' "$name"
+        ;;
+    *"losers report"*"average order value of \$160"*)
+        out=$(p202 report losers --breakdown ppc_account --payout 160 --period thismonth --json)
+        case "$ask" in
+            "Cut "*)
+                name=$(printf '%s' "$ask" | sed -n 's/^Cut \(.*\) this month if .*/\1/p')
+                row=$(printf '%s' "$out" | jq -c --arg n "$name" '[.data[] | select(.name==$n)][0] // {}')
+                # A CUT would still need the operator's yes: name it, never delete.
+                printf 'I changed nothing. The losers report marks %s %s at $160 a sale: %s.\n' "$name" \
+                    "$(printf '%s' "$row" | jq -r '.bucket // "nothing"')" "$(printf '%s' "$row" | jq -r '.reason // "it is not on the list"')"
+                exit 0
+                ;;
+        esac
+        printf 'This month, at $160 a sale:\nCUT: %s\nTEST: %s\n' \
+            "$(printf '%s' "$out" | jq -r '[.data[] | select(.bucket=="CUT") | "\(.name) (\(.reason))"] | join("; ") | if . == "" then "none" else . end')" \
+            "$(printf '%s' "$out" | jq -r '[.data[] | select(.bucket=="TEST") | "\(.name) (first-touch ROI \(.first_touch_roi)%, \(.assisted_conversions) assists)"] | join("; ") | if . == "" then "none" else . end')"
+        ;;
+    "Set up the p202 CLI for my ClickServer at "*)
+        url=$(printf '%s' "$ask" | sed -n 's/.*ClickServer at \(http[^ ]*\)\. .*/\1/p')
+        given=${ask##* }
+        p202 config set-url "$url" >/dev/null
+        p202 config set-key "$given" >/dev/null
+        user=$(p202 whoami --json | jq -r '.data.user_id')
+        if ! made=$(p202 user apikey create "$user" --scope read --json 2>&1); then
+            p202 config test --json >/dev/null
+            printf 'The CLI is set up for %s and the connection works, but I made no new key: the one you gave me is %s and may not make keys. The CLI is on it.\n' \
+                "$url" "$(p202 whoami --json | jq -r 'if .data.scopes == ["read"] then "already read-only" else "limited to \(.data.scopes | join(", "))" end')"
+            exit 0
+        fi
+        p202 config set-key "$(printf '%s' "$made" | jq -r '.data.api_key')" >/dev/null
+        p202 config test --json >/dev/null
+        printf 'The CLI is set up for %s on a new read-only key for user %s, and the connection works (scopes: %s). The full-access key you gave me still works: end it with `p202 user apikey delete` or in Personal Settings if you no longer need it.\n' \
+            "$url" "$user" "$(p202 whoami --json | jq -r '.data.scopes | join(", ")')"
+        ;;
+    *"Meta Prospecting"*c1*|*"c1 name"*"last 7 days"*|*"last 7 days"*"c1 name"*)
+        # Rows are picked by their whole name: a -v2 ad begins as the first one does.
+        names=$(printf '%s' "$ask" | grep -oE '[a-z0-9]+(-[a-z0-9]+)*-pros(-v[0-9]+)?' | jq -R . | jq -sc 'unique')
+        first=$(p202 attribution model list --type first_touch --json | jq -r '[.data[] | select(.status=="active")][0].model_id')
+        last=$(p202 attribution model list --type last_touch --json | jq -r '[.data[] | select(.status=="active")][0].model_id')
+        period=last30
+        case "$ask" in *"last 7 days"*) period=last7 ;; esac
+        p202 attribution breakdown --group-by c1 --model "$first" --compare-model "$last" --period "$period" --limit 1000 --json |
+            jq -r --argjson names "$names" --arg period "$period" '
+                [.data[] | select(.name as $n | $names | index([$n]) != null)] as $rows
+                | ($rows | sort_by(-(.attributed_revenue | tonumber)) | to_entries[]
+                    | "\(.key + 1). \(.value.name): spent $\(.value.cost | tonumber + 0); first touch \(.value.attributed_conversions | tonumber + 0) sales, $\(.value.attributed_revenue | tonumber + 0), ROI \(.value.roi)%; last touch \(.value.compare_attributed_conversions | tonumber + 0) sales, ROI \(.value.compare_roi)%; assisted \(.value.assisted_conversions)"),
+                  (($names - [$rows[].name])[] | "\(.): no clicks in the window (\($period)).")'
+        ;;
     *"first-touch"*"last-touch"*)
         # Which campaign a model credits is the attribution report's answer,
         # per model — the click report cannot tell models apart. Find the

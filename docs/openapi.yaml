@@ -17494,7 +17494,8 @@ paths:
         account's own server signs customer ids
         with, so a `cust` on a public pixel, postback or tracking link joins
         a person's journeys only when it carries `cust_sig`:
-        `cust_sig = hex(HMAC-SHA256(linking_key, "<cust_type>:<cust>"))`.
+        `cust_sig = hex(HMAC-SHA256(linking_key, "<cust_type>:<cust>"))`,
+        with the key decoded from hex to its 32 bytes.
         `cust_type` is the LTV alias vocabulary and defaults to `custom`;
         `email_md5` and `email_sha256` digests are signed in lower case. An
         unsigned or wrongly signed `cust` keeps its LTV role and links
@@ -29797,6 +29798,9 @@ components:
           type: string
           pattern: "^[0-9a-f]{64}$"
           description: 32 bytes, hex. A signing secret; keep it on your server.
+        key_encoding:
+          type: string
+          description: How the key is read. Decode the hex to its 32 bytes and sign with those, not with the text.
         algorithm:
           type: string
           example: HMAC-SHA256

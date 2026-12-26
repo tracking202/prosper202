@@ -11,7 +11,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * The key a user's own server signs customer ids with:
- * cust_sig = hex(HMAC-SHA256(linking_key, "<cust_type>:<cust>")).
+ * cust_sig = hex(HMAC-SHA256(linking_key, "<cust_type>:<cust>")), with the key
+ * decoded from hex to its 32 bytes.
  */
 class UserIdentityKeyGetCommand extends BaseCommand
 {

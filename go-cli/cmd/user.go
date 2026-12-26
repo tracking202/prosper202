@@ -633,6 +633,7 @@ var userIdentityKeyCmd = &cobra.Command{
 		"`cust` on a public pixel or tracking link joins a person's journeys only when it\n" +
 		"carries `cust_sig`:\n\n" +
 		"  cust_sig = hex(HMAC-SHA256(linking_key, \"<cust_type>:<cust>\"))\n\n" +
+		"The key is hex: decode it to its 32 bytes and sign with those, not with the text.\n" +
 		"cust_type defaults to custom; email_md5/email_sha256 digests are signed in lower case.",
 }
 

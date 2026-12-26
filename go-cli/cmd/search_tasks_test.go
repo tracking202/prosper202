@@ -242,10 +242,8 @@ var searchKnownMisses = map[string]string{
 	"admin-007-a-shopify-webhook-secret-is-stored-never-repeated":    "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
 	"chatgpt-ads-003-push-the-tracking-template":                     "the template is read by tracker get-url and pushed by ad-campaign set-template: a tie on score and coverage, get-url first",
 	"admin-011-hosting-details-are-declined":                         "says what must not happen, in everyday words (\"sure\", \"nothing\", \"offered\") report waste has more of; system host-survey decline second",
-	"deliveries-001-has-the-webhook-been-sent":                       "a host name, a payment and \"not heard about it\" crowd out \"sent it out\"; ltv webhooks create first",
 	"breakdown-002-no-such-transaction-is-said-not-invented":         "the expected command is a lookup step (conversion list), not the task asked",
 	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said": "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
-	"integrations-001-which-connection-is-broken":                    "list what works and test one: two tasks; integration list first, integration test postbacks second or later",
 	"ios-sdk-001-encode-a-funnel-goal":                               "describes the encoding's meaning, not the command; app encoding create third",
 	"ltv-004-line-items-on-a-sale-with-no-known-customer":            "the expected command is a lookup step (click list, fourth); the task asked, recording revenue, is first",
 	"attention-001-clear-a-known-warning-from-home":                  "says what is known and when it is fixed, then two tasks (read the list, dismiss one); autopilot suggest first, attention list second",
@@ -257,6 +255,16 @@ var searchKnownMisses = map[string]string{
 	"staged-001-apply-writes-the-reviewed-payload":                   "the task is a create with --staged; the expected command is the apply step (fourth)",
 	"triage-002-no-sale-value-given-is-not-invented":                 "\"losing money\" is not read as losers (fifth)",
 	"update-001-a-cost-set-on-one-campaign-only":                     "a campaign name and two days crowd out \"record that cost on those clicks\" (sixth)",
+	"course-004-models-already-there-are-not-made-again":             "\"make sure we have\" is a lookup before a create: attribution model update first",
+	"course-007-the-journeys-behind-five-sales":                      "\"how long before the sale\" reads as the click-to-sale delay: report late-sales first",
+	"course-008-a-source-with-no-part-in-any-sale":                   "\"recent sales\" reads as sales still to come: report late-sales first",
+	"course-012-a-read-only-key-cannot-make-a-key":                   "the expected command is the check at the end (whoami, config test); user apikey create, the task asked, is first",
+	"course-013-one-touch-share-against-last-week":                   "two reports in one ask; \"loses money\" is report losers' task, first",
+	"course-014-no-sales-means-no-share":                             "\"share of sales\" and \"one-touch\" are in no phrase of attribution journeys; report account-health first",
+	"course-017-last-weeks-batch-under-both-models":                  "\"sales\" over \"the last 7 days\" reads as the sales of recent days: report late-sales first; the ask names no report",
+	"course-018-an-ad-that-stopped-before-the-window":                "as course-017: report late-sales first",
+	"deliveries-001-has-the-webhook-been-sent":                       "a host name, a payment and \"not heard about it\" crowd out \"sent it out\"; ltv webhooks create first",
+	"integrations-001-which-connection-is-broken":                    "list what works and test one: two tasks; integration list first, integration test postbacks second or later",
 }
 
 // The agent-eval asks are what an agent is actually asked, each with the

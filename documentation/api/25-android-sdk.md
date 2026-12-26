@@ -136,8 +136,8 @@ cust_sig = hex(HMAC-SHA256(linking_key, "<type>:<id>"))
 ```
 
 Get the key with `p202 user identity-key get <user_id>`; keep it on your
-server. The SDK trims the id and lower-cases an email digest exactly as the
-server does (the shared vectors `tests/fixtures/app-sdk-contract/customer-id.json`
+server. It is hex: decode it to its 32 bytes and sign with those. The SDK
+trims the id and lower-cases an email digest exactly as the server does (the shared vectors `tests/fixtures/app-sdk-contract/customer-id.json`
 pin it), checks the signature's shape and that the id is valid Unicode
 text (no unpaired UTF-16 surrogate), and throws
 `InvalidCustomerIdException` otherwise. The id is kept across launches and
