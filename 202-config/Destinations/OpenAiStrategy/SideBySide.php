@@ -9,6 +9,7 @@ use Prosper202\Attribution\ModelRepository;
 use Prosper202\Attribution\ModelType;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
+use Prosper202\Report\AccountZone;
 use Prosper202\Setup\ChatGptAdsSource;
 
 /**
@@ -66,7 +67,12 @@ final class SideBySide
 
             return $out;
         }
-        $all = (new AttributionReports($this->conn))->breakdownAll($userId, $last->id, $multi->id, $default->id, 'traffic_source', $from, $to);
+        $reports = new AttributionReports($this->conn);
+        $all = $reports->breakdownAll($userId, $last->id, $multi->id, $default->id, 'traffic_source', $from, $to);
+        $ledger = $reports->spendLedger(AccountZone::read($this->conn, $userId));
+        if ($ledger !== null) {
+            $out['spend_ledger'] = $ledger;
+        }
         $money = $this->creditedMoney($userId, $last->id, $multi->id, $from, $to);
         $withheld = false;
         foreach ($all['rows'] as $row) {
