@@ -641,7 +641,7 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 		answer.Hint = weakMatchHint
 	}
 	readFirst(&answer, ask, candidates)
-	if ask.intent != intentChange && taskDateRange.MatchString(query) {
+	if ask.intent != intentChange && hasReportRange(query) {
 		answer.GoodMatch = false
 		answer.Hint = "Choose a report that accepts --time-from and --time-to, then set both dates (YYYY-MM-DD)."
 		for i := range answer.Results {

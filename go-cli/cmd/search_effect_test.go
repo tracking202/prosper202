@@ -2159,6 +2159,7 @@ func TestSearchPreservesDateRangesInCompoundRequests(t *testing.T) {
 		"total spend between 2026-12-01 and 2026-12-07",
 		"ad spend between Dec 1 and Dec 7",
 		"clicks between January 1, 2025 and March 31, 2025",
+		`clicks for campaign named "Winter" between December 1 and yesterday`,
 	} {
 		a := searchJSON(t, query)
 		if len(a.Steps) != 0 || a.GoodMatch || len(a.Results) == 0 || a.Results[0].Try != "" || !strings.Contains(a.Hint, "--time-from") {
@@ -2179,6 +2180,17 @@ func TestSearchPreservesDateRangesInCompoundRequests(t *testing.T) {
 	named := searchJSON(t, `create a campaign named "between Monday and Friday"`)
 	if strings.Contains(named.Hint, "--time-from") || len(named.Steps) != 0 {
 		t.Errorf("a campaign name became a report window: %q", named.Hint)
+	}
+	for _, q := range []string{
+		`show the review plan named "From Monday to Friday"`,
+		`show the review plan called 'between Monday and Friday'`,
+		`show the review plan “From Monday to Friday”`,
+	} {
+		plan := searchJSON(t, q)
+		if len(plan.Steps) != 0 || strings.Contains(plan.Hint, "--time-from") || len(plan.Results) == 0 ||
+			!strings.HasPrefix(plan.Results[0].Command, "p202 review-plan ") {
+			t.Errorf("%q: expected a plan lookup, got %d steps with hint %q", q, len(plan.Steps), plan.Hint)
+		}
 	}
 	oneDay := searchJSON(t, "clicks by country yesterday")
 	if !oneDay.GoodMatch || len(oneDay.Results) == 0 || !strings.Contains(oneDay.Results[0].Try, "--period yesterday") {

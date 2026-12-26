@@ -485,6 +485,15 @@ const (
 
 var taskDateRange = regexp.MustCompile(`(?i)\b(?:between|from)\s+` + rangeDate + `\s+(?:and|to|through)\s+` + rangeDate + `\b`)
 
+// A range inside a quoted name stays together, but is not a filter.
+// Look for a real range outside the name as well.
+func hasReportRange(query string) bool {
+	if !taskDateRange.MatchString(query) {
+		return false
+	}
+	return taskDateRange.MatchString(calledName.ReplaceAllString(query, "id 0"))
+}
+
 // splitTaskClauses keeps commas and conjunctions inside date ranges.
 // Use the original text for step names, including capitalization.
 func splitTaskClauses(query string) []string {
