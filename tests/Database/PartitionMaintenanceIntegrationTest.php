@@ -207,6 +207,54 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         self::assertSame([], self::keep($later)['changed']);
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function oldWeeks(): iterable
+    {
+        yield 'one week' => ['p0'];
+        yield 'several weeks' => ['p0, p1, p2'];
+    }
+
+    /** @dataProvider oldWeeks */
+    public function testWeeksContinueAfterTheOldestAreDropped(string $dropped): void
+    {
+        self::q(PartitionStrategy::byTime('202_clicks', 'click_time', self::NOW));
+        self::q("ALTER TABLE 202_clicks DROP PARTITION $dropped");
+        $before = self::layout('202_clicks');
+        $end = (int) $before['p8'];
+        $now = $end - 2 * self::WEEK;
+        self::clicks(2, $now);
+
+        self::assertSame(['202_clicks' => [count($before), count($before) + 6]], self::keep($now)['changed']);
+        $after = self::layout('202_clicks');
+        self::assertSame($before, array_intersect_key($after, $before));
+        self::assertSame((string) ($now + 8 * self::WEEK), array_values($after)[count($after) - 2]);
+        self::assertSame([], self::keep($now)['changed']);
+
+        self::row('202_clicks', [
+            'click_id' => 3, 'user_id' => 1, 'aff_campaign_id' => 0, 'ppc_account_id' => 0, 'landing_page_id' => 0,
+            'click_cpc' => 0, 'click_payout' => 0, 'click_time' => $end,
+        ]);
+        $week = 'w' . gmdate('Ymd', $end + self::WEEK);
+        self::assertSame(1, self::rowsIn('202_clicks', " PARTITION ($week)"));
+        self::assertSame(0, self::rowsIn('202_clicks', ' PARTITION (p9)'));
+        self::assertSame(['202_clicks'], array_keys(self::keep($now + 5 * self::WEEK)['changed']));
+        self::assertSame(3, self::rowsIn('202_clicks'));
+    }
+
+    /** The old three-year install ends at p157. Eventually only weeks made by cron remain. */
+    public function testTheLastInstallerWeeksCanGiveWayToCronWeeks(): void
+    {
+        self::partition(self::BY_WEEK, 'click_time', [
+            'p156' => self::NOW - self::WEEK,
+            'p157' => self::NOW,
+            'p158' => 'MAXVALUE',
+        ]);
+        self::assertSame([self::BY_WEEK => [3, 11]], self::keep()['changed']);
+        self::q('ALTER TABLE 202_dataengine DROP PARTITION p156, p157');
+        self::assertSame([self::BY_WEEK => [9, 14]], self::keep(self::NOW + 5 * self::WEEK)['changed']);
+        self::assertSame('MAXVALUE', self::layout(self::BY_WEEK)['p158']);
+    }
+
     /** The cron did not run for months: the clicks since are in the last partition. */
     public function testASmallLastPartitionIsSplitAndItsRowsKept(): void
     {
@@ -328,12 +376,12 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
     public function testATableTheServerRefusesDoesNotStopTheOthers(): void
     {
         self::byId();
-        // 202_clicks comes first, and already has a partition of the name its next week would take.
+        // The last partition keeps its name, which here collides with the first new week's.
         $taken = 'w' . gmdate('Ymd', self::NOW + self::WEEK);
         self::partition('202_clicks', 'click_time', [
-            $taken => self::NOW - self::WEEK,
+            'p0' => self::NOW - self::WEEK,
             'p1' => self::NOW,
-            'last' => 'MAXVALUE',
+            $taken => 'MAXVALUE',
         ]);
 
         $report = self::keep();
@@ -388,6 +436,36 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         self::ids(1_200_000);
         self::assertSame(1, self::rowsIn(self::BY_ID, ' PARTITION (p2)'));
         self::assertSame(3, self::rowsIn('202_clicks', ' PARTITION (p1)'));
+    }
+
+    /** @return iterable<string, array{array<string, int>}> */
+    public static function otherRanges(): iterable
+    {
+        $week = self::NOW - self::WEEK;
+        yield 'missing installer number' => [['p3' => $week, 'p5' => self::NOW]];
+        yield 'nonstandard number' => [['p03' => $week, 'p4' => self::NOW]];
+        yield 'negative numbers' => [['p-2' => $week, 'p-1' => self::NOW]];
+        yield 'outside the three-year layout' => [['p200' => $week, 'p201' => self::NOW]];
+        yield 'monthly' => [['p3' => self::NOW - 30 * 86400, 'p4' => self::NOW]];
+        yield 'two weeks under an installer name' => [['p3' => $week - self::WEEK, 'p4' => self::NOW]];
+        yield 'wrong cron date' => [['p3' => $week, 'w20000101' => self::NOW]];
+        yield 'installer after cron' => [[
+            'p3' => $week - self::WEEK, 'w' . gmdate('Ymd', $week) => $week, 'p5' => self::NOW,
+        ]];
+    }
+
+    /**
+     * @dataProvider otherRanges
+     * @param array<string, int> $bounds
+     */
+    public function testOnlyDroppingAWeeklyPrefixIsRecognised(array $bounds): void
+    {
+        self::partition('202_clicks', 'click_time', $bounds + ['p9' => 'MAXVALUE']);
+        self::clicks(1, self::NOW);
+        $before = self::layout('202_clicks');
+        self::assertSame(['changed' => [], 'stopped' => null, 'failed' => []], self::keep());
+        self::assertSame($before, self::layout('202_clicks'));
+        self::assertSame(1, self::rowsIn('202_clicks', ' PARTITION (p9)'));
     }
 
     /** A single date boundary gives no evidence that the operator wanted weekly partitions. */
