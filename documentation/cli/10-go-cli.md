@@ -116,6 +116,25 @@ matches its base (`confirming` = `confirm`), and every number is one word
 the table nor any command has is listed in `unknown_terms` (and above a table as "No command
 mentions") and makes the match weaker.
 
+A request for a report is also read for its structure: a grouping after "by", "per",
+"for each", "which ... best" or "top", or a time bucket ("per day", "daily"), with a
+measure and a window. Its words are read from the report commands' flags and values.
+When every word of the request is one of these, the report command that groups that way
+comes first with them set (`p202 search profit by country this month` offers
+`p202 report breakdown --breakdown country --sort profit --period thismonth`), and it is
+a confident answer. Grouped reports and time series use the requested `--period` when
+the command accepts it. A named dashboard, overview or report summary also carries
+that period. For example, "overview this month" offers `p202 dashboard --period
+thismonth`. A window never sets an interval ("this month" cannot set `--interval month`). "Last seven days" and "last 7 days" both set `--period last7`. When a window
+has no matching period ("last week", "last 7 hours", "since yesterday" or "not today"),
+`good_match` is false. The hint lists the values and
+`--time-from`/`--time-to`, and `--quiet` refuses. A ranked request sets the order in its
+line: "highest" and "lowest" as they say, "best" and "worst" by the measure (`worst 5
+campaigns by profit` is `--sort profit --sort-dir ASC --limit 5`, `best campaigns by cpa`
+is `--sort cpa --sort-dir ASC`). An order, row count or second time bucket that no report
+line can carry ("worst campaigns", "top 5 campaigns per day", "hourly clicks per week")
+is not read as a report.
+
 The action asked for is checked after the ranking. For a request that adds or turns
 on a thing ("add", "connect", "turn on"), whatever it is for ("to remove bots"), the
 commands that take something away move down; so does a command the request says not to
