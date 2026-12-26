@@ -13,8 +13,10 @@ use Prosper202\Report\AccountZone;
  * Runs the registered settings over accounts, one subject at a time, under
  * each account's lock (LearningLock) and a deadline. A subject is due when
  * nothing is stored for it, its row is of another learner version, or its
- * next_check_at has come; a held row is never run. The cron calls due(),
- * the API and the page call account().
+ * next_check_at has come; a held row is never run. A setting whose
+ * subjects could not be listed is backed off the same way, in a row of its
+ * own (LearningRun::listingKey()). The cron calls due(), the API and the
+ * page call account().
  */
 final class LearningRefresh
 {
@@ -33,7 +35,7 @@ final class LearningRefresh
 
     private readonly LearningRun $run;
 
-    /** True in due() until its first subject starts: only that one had the whole budget, so only its running out of time counts. */
+    /** True in due() until its first subject starts: only that one, or a listing before it, had the whole budget, so only its running out of time counts. */
     private bool $firstOfRun = false;
 
     public function __construct(
@@ -124,13 +126,12 @@ final class LearningRefresh
             if ($onlyKey !== null && $key !== $onlyKey) {
                 continue;
             }
-            try {
-                $subjects = self::listedSubjects($setting, $ctx);
-            } catch (\Throwable $e) {
-                error_log("p202 learning: the subjects of {$key} for account {$userId} could not be listed: " . $e->getMessage());
-                $results[] = ['key' => $key, 'subject' => null, 'outcome' => self::ERROR, 'reason' => $e->getMessage()];
+            $listing = $this->listing($ctx, $setting, $force);
+            if (!isset($listing['subjects'])) {
+                $results[] = ['key' => $key, 'subject' => null] + $listing;
                 continue;
             }
+            $subjects = $listing['subjects'];
             foreach ($subjects as $subject) {
                 if ($onlySubject !== null && !$subject->equals($onlySubject)) {
                     continue;
@@ -168,6 +169,62 @@ final class LearningRefresh
         }
 
         return $results;
+    }
+
+    /**
+     * The setting's subjects, or why there are none to run. A listing that
+     * failed is not tried again before its backoff ends. One that ran out of
+     * time, or left none to start a subject in, is recorded only when it had
+     * the whole budget; unrecorded, its account would be first in every run
+     * and take the budget of all the others.
+     *
+     * @return array{subjects: list<Subject>}|array{outcome: string, reason?: string}
+     */
+    private function listing(LearningContext $ctx, LearnedSetting $setting, bool $force): array
+    {
+        $what = "p202 learning: the subjects of {$setting->key()} for account {$ctx->userId}";
+        if (microtime(true) + self::MIN_SECONDS_LEFT > $ctx->deadline) {
+            return ['outcome' => self::LEFT];
+        }
+        try {
+            $before = $this->store->find($ctx->userId, LearningRun::listingKey($setting->key()), Subject::account());
+        } catch (\UnexpectedValueException) {
+            $before = null; // unreadable: listed again, and what comes of it replaces it
+        }
+        $failedBefore = $before !== null && $before->failures > 0;
+        if (!$force && $failedBefore && $before->learnerVersion === $setting->version()
+            && $before->nextCheckAt > $ctx->now->getTimestamp()) {
+            return ['outcome' => self::NOT_DUE];
+        }
+        $started = microtime(true);
+        $reason = null;
+        $subjects = [];
+        try {
+            $subjects = self::listedSubjects($setting, $ctx);
+            $outOfTime = microtime(true) + self::MIN_SECONDS_LEFT > $ctx->deadline;
+        } catch (LearningOutOfTime) {
+            $outOfTime = true;
+        } catch (\Throwable $e) {
+            $outOfTime = false;
+            $reason = $e->getMessage();
+            error_log("{$what} could not be listed: {$reason}");
+        }
+        $answer = $reason !== null ? ['outcome' => self::ERROR, 'reason' => $reason] : ['outcome' => self::LEFT];
+        if ($outOfTime && $this->firstOfRun) {
+            $reason = 'Listing what to learn ran out of time after ' . (int) round(microtime(true) - $started) . ' seconds';
+            error_log("{$what} were not listed in time: {$reason}");
+        }
+        try {
+            if ($reason !== null) {
+                $this->run->listingFailed($ctx, $setting, $reason);
+            } elseif (!$outOfTime && $failedBefore) {
+                $this->run->listingFinished($ctx, $setting);
+            }
+        } catch (\Throwable $e) {
+            error_log("{$what}: what came of listing them could not be recorded: " . $e->getMessage());
+        }
+
+        return $reason !== null || $outOfTime ? $answer : ['subjects' => $subjects];
     }
 
     /** @return list<Subject> */

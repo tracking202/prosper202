@@ -29,6 +29,9 @@ final class LearningRun
     public const string HELD = 'held';
     public const string OUT_OF_TIME = 'out_of_time';
 
+    /** What a setting's key takes to name its listing's own row (listingKey()). */
+    public const string LISTING_SUFFIX = '.listing';
+
     public function __construct(private readonly LearnedRowWriter $store)
     {
     }
@@ -148,6 +151,53 @@ final class LearningRun
             });
 
         return $written ? $status : self::HELD;
+    }
+
+    /**
+     * The key a setting's listing is recorded under, for the account: a row
+     * of its own, since the setting may have none for the account itself.
+     */
+    public static function listingKey(string $key): string
+    {
+        return $key . self::LISTING_SUFFIX;
+    }
+
+    /**
+     * Record that the setting's subjects could not be listed: tried again
+     * after the backoff, and checked now, so the account goes after the rest.
+     */
+    public function listingFailed(LearningContext $ctx, LearnedSetting $setting, string $reason): void
+    {
+        $this->listing($ctx, $setting, $reason);
+    }
+
+    /** Clear that record once they were. */
+    public function listingFinished(LearningContext $ctx, LearnedSetting $setting): void
+    {
+        $this->listing($ctx, $setting, null);
+    }
+
+    private function listing(LearningContext $ctx, LearnedSetting $setting, ?string $reason): void
+    {
+        $now = $ctx->now->getTimestamp();
+        $key = self::listingKey($setting->key());
+        $version = $setting->version();
+        $this->store->recordOutcome($ctx->userId, $key, Subject::account(), $now,
+            static function (?LearnedRow $prev) use ($ctx, $key, $version, $now, $reason): LearnedRow {
+                $before = $prev !== null && $prev->learnerVersion === $version ? $prev->failures : 0;
+                $failures = $reason === null ? 0 : $before + 1;
+
+                return new LearnedRow(
+                    $ctx->userId, $key, Subject::account(), $version,
+                    $reason === null ? LearnedStatus::DEFAULT : LearnedStatus::FAILED,
+                    null, [], null, null,
+                    $reason,
+                    $now,
+                    null,
+                    $failures,
+                    $reason === null ? null : $now + self::backoffSeconds($failures),
+                );
+            });
     }
 
     /**

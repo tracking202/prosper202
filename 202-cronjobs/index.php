@@ -519,7 +519,7 @@ function PruneAuditLog(): void
 /**
  * The learned settings that are due (Prosper202\Learning\LearningRefresh::due()),
  * one subject at a time under each account's lock, for at most
- * CRON_BUDGET_SECONDS. A subject that fails records itself with a backoff;
+ * CRON_BUDGET_SECONDS. A subject or a listing that fails is recorded with a backoff;
  * an account another session is learning is skipped; only a database error
  * listing the accounts lands in the catch.
  */

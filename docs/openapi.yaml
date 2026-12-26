@@ -30865,7 +30865,7 @@ components:
         stale_until:
           type: integer
           nullable: true
-          description: While checks fail or run out of time, the Unix time until which the last learned value is still used
+          description: While checks fail or run out of time, or the one due is over two hours late, the Unix time until which the last learned value is still used
         error: {type: string, description: Why the stored row or the setting's subjects could not be read}
 
     # ── Review plans ───────────────────────────────────────────────────

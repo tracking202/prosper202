@@ -28,6 +28,10 @@ final class Registry
             if (preg_match('/^[a-z0-9_.]{1,64}$/D', $key) !== 1) {
                 throw new \LogicException(get_class($setting) . "'s key '{$key}' is not [a-z0-9_.], 1 to 64 characters");
             }
+            if (str_ends_with($key, LearningRun::LISTING_SUFFIX) || strlen(LearningRun::listingKey($key)) > 64) {
+                throw new \LogicException(get_class($setting) . "'s key '{$key}' leaves no room for '" . LearningRun::LISTING_SUFFIX
+                    . "', or ends in it: that is where a listing that did not finish is recorded");
+            }
             if (isset($byKey[$key])) {
                 throw new \LogicException("Two learned settings have the key '{$key}': " . get_class($byKey[$key]) . ' and ' . get_class($setting));
             }

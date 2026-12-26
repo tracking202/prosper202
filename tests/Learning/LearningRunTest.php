@@ -8,11 +8,14 @@ use DateTimeImmutable;
 use DateTimeZone;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
+use Prosper202\Learning\Backtest;
 use Prosper202\Learning\LearnedRow;
 use Prosper202\Learning\LearnedStatus;
 use Prosper202\Learning\LearningContext;
 use Prosper202\Learning\LearningRun;
 use Prosper202\Learning\LearningView;
+use Prosper202\Learning\PairedGate;
+use Prosper202\Learning\Registry;
 use Prosper202\Learning\Resolution;
 use Prosper202\Learning\Subject;
 
@@ -61,6 +64,30 @@ final class LearningRunTest extends TestCase
         self::assertFalse($row->verdict['accepted']);
         self::assertSame('better on past data, but within the noise', $row->verdict['reason']);
         self::assertFalse(Resolution::of($row, $s, Subject::account(), self::T0)->isLearned());
+    }
+
+    public function testAGainThatIsOnlyRoundingIsATie(): void
+    {
+        $rounded = PairedGate::judge(new Backtest(array_fill(0, 8, 0.1 + 0.2), array_fill(0, 8, 0.3), 'week', 'absolute error'));
+        self::assertSame([false, 'not better than the expert default on past data'], [$rounded->accepted, $rounded->reason]);
+        self::assertGreaterThan(0.0, $rounded->meanGain);
+        // The same gain on every unit has no spread, and is a gain.
+        self::assertTrue(PairedGate::judge(new Backtest(array_fill(0, 8, 0.3), array_fill(0, 8, 0.25), 'week', 'absolute error'))->accepted);
+        self::assertFalse(PairedGate::judge(new Backtest(array_fill(0, 8, 0.0), array_fill(0, 8, 0.0), 'week', 'absolute error'))->accepted);
+    }
+
+    public function testASettingsKeyLeavesRoomForItsListing(): void
+    {
+        $longest = str_repeat('a', 64 - strlen(LearningRun::LISTING_SUFFIX));
+        self::assertSame([$longest], (new Registry([new FakeLearnedSetting($longest)]))->keys());
+        foreach ([$longest . 'a', 'test.threshold' . LearningRun::LISTING_SUFFIX] as $key) {
+            try {
+                new Registry([new FakeLearnedSetting($key)]);
+                self::fail("$key was registered");
+            } catch (\LogicException $e) {
+                self::assertStringContainsString('leaves no room for', $e->getMessage());
+            }
+        }
     }
 
     public function testThinDataKeepsTheDefault(): void
