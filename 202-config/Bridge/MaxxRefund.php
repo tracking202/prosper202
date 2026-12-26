@@ -181,19 +181,13 @@ final class MaxxRefund
     /** The paired webhook, if it takes conversion.recorded. A stopped one's refunds are held for its revival, as its sales are. */
     private static function pairedWebhook(Connection $conn, int $user): ?int
     {
-        $paired = (new MysqlWebhookRepository($conn))->pairingWebhookOf($user, true);
+        $webhooks = new MysqlWebhookRepository($conn);
+        $paired = $webhooks->pairingWebhookOf($user, true);
         if ($paired === false) {
             throw new \RuntimeException('The Maxx pairing could not be decoded');
         }
-        if ($paired === null) {
-            return null;
-        }
-        $stmt = $conn->prepareWrite("SELECT webhook_id FROM 202_ltv_webhooks
-            WHERE user_id = ? AND webhook_id = ?
-              AND (subscribed_events = '' OR FIND_IN_SET(?, subscribed_events) > 0)");
-        $conn->bind($stmt, 'iis', [$user, $paired, self::EVENT]);
 
-        return $conn->fetchOne($stmt) === null ? null : $paired;
+        return $paired === null || $webhooks->subscriber($user, $paired, self::EVENT) === null ? null : $paired;
     }
 
     /**
