@@ -612,7 +612,7 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 	staged := ask.words["change"] && (ask.verb == "discard" || ask.verb == "apply" || (ask.deletion() && ask.words["staged"]))
 	if !literal && !said.notToDo && strings.TrimSpace(said.not) == "" && (ask.recordAction() || staged) && (ask.single || len(requestParts(query)) == 1) {
 		if path, known := namedRecordAction(tree, query, ask, true); known || staged {
-			if ordered && len(answer.Results) > 0 && !multipleRecordIDs(query) && !(staged && pluralWords(query)["change"]) {
+			if ordered && len(answer.Results) > 0 && !multipleRecordIDs(query) && (!staged || !pluralWords(query)["change"]) {
 				// The order parser also understands requests beyond record
 				// selection, such as a cutoff date or a click filter.
 				answer.Results = answer.Results[:1]
