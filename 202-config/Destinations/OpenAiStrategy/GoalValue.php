@@ -112,16 +112,20 @@ final class GoalValue
             . ' ORDER BY cl.conv_time DESC, cl.conv_id DESC LIMIT ' . self::CAP);
         $this->conn->bind($stmt, 'iii' . str_repeat('i', count($campaigns)), [$userId, $from, $to, ...$campaigns]);
         $out = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
-            $look = $this->queue->strategyLook($destination, (int) $row['conv_id'], $strategy);
-            if ($look['kind'] !== 'decided' || !$look['decision']->goal) {
-                continue;
-            }
+        $rows = $this->conn->fetchAll($stmt);
+        $looks = $this->queue->strategyLooks($destination, array_map(static fn (array $r): int => (int) $r['conv_id'], $rows), $strategy);
+        $goals = array_values(array_filter($rows, static function (array $row) use ($looks): bool {
+            $look = $looks[(int) $row['conv_id']];
+            return $look['kind'] === 'decided' && $look['decision']->goal;
+        }));
+        // The hold decides which goals were sent. Later reversals change
+        // what those goals earned, including zero for a full refund.
+        $counted = CountedAmount::ofMany($this->conn, $goals);
+        foreach ($goals as $row) {
+            $look = $looks[(int) $row['conv_id']];
             $type = OpenAiAdsDestination::eventType($settings, (int) $row['campaign_id']);
-            // The hold decides which goals were sent. Later reversals change
-            // what those goals earned, including zero for a full refund.
             $margin = $look['decision']->marginPct;
-            $retained = CountedAmount::of($this->conn, $row) ?? 0;
+            $retained = $counted[(int) $row['conv_id']] ?? 0;
             $out[$type][] = [
                 'conv_id' => (int) $row['conv_id'],
                 'time' => (int) $row['conv_time'],

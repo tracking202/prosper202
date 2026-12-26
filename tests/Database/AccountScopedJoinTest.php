@@ -290,6 +290,10 @@ final class AccountScopedJoinTest extends TestCase
         ],
         '202-config/Click/FirstVisit.php' => [
             'no user_id tie | 202_clicks | fv.click_id = {{$clickId}}' => self::FIRST_VISIT,
+            'no user_id tie | 202_clicks | click_id IN ( {$in} )' => 'FirstVisit::ofMany(): the grouped subquery'
+                . ' reads only click_id and MIN(click_time) of the named clicks, whatever their account, as of() does;'
+                . ' the row returned is fv, kept only by `WHERE fv.user_id = ?` (the account), so another account\'s'
+                . ' first visit reads as naming nothing (OpenAiStrategyIntegrationTest::testBatchLooksAnswerAsOneLookAtATimeDid)',
             'no user_id tie | 202_clicks | c.click_id = cl.click_id' => 'FirstVisit::sourceForConversion() returns'
                 . ' only pa.ppc_account_id. The LEFT JOIN requires pa.user_id to match both c.user_id and cl.user_id.'
                 . ' A first visit outside that account returns NULL. Filtering visits first would substitute a re-click.',

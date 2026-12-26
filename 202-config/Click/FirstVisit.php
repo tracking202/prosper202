@@ -47,4 +47,23 @@ final class FirstVisit
         return '(SELECT fv.* FROM 202_clicks AS fv'
             . " WHERE fv.click_id = {$clickId} ORDER BY fv.click_time ASC LIMIT 1)";
     }
+
+    /**
+     * of() for $count clicks of one account, as one derived table: each click's
+     * first visit, its earliest row whatever its account, kept only when that
+     * row is the account's (as of() and its caller's account filter do). Its
+     * placeholders are the $count click ids, then the account. A click with two
+     * rows in its first second has both, as of() would take either.
+     */
+    public static function ofMany(int $count): string
+    {
+        if ($count < 1 || $count > 1000) {
+            throw new InvalidArgumentException('ofMany() reads 1 to 1000 clicks at a time');
+        }
+        $in = implode(',', array_fill(0, $count, '?'));
+
+        return '(SELECT fv.* FROM 202_clicks AS fv JOIN (SELECT click_id, MIN(click_time) AS first_time FROM 202_clicks'
+            . " WHERE click_id IN ($in) GROUP BY click_id) AS fm"
+            . ' ON fm.click_id = fv.click_id AND fv.click_time = fm.first_time WHERE fv.user_id = ?)';
+    }
 }

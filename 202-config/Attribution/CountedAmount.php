@@ -72,6 +72,61 @@ final class CountedAmount
     }
 
     /**
+     * of() for many rows in one read of their reversals: conv_id => amount or
+     * null, each counting only the reversals recorded at or before its own
+     * time in $asOf (conv_id => time; absent for all).
+     *
+     * @param list<array<string, mixed>> $rows as for of()
+     * @param array<int, int> $asOf
+     * @return array<int, ?int>
+     */
+    public static function ofMany(Connection $conn, array $rows, bool $primary = false, array $asOf = []): array
+    {
+        $out = [];
+        $live = [];
+        foreach ($rows as $row) {
+            foreach (self::COLUMNS as $column) {
+                if (!array_key_exists($column, $row)) {
+                    throw new \InvalidArgumentException(
+                        'the conversion row has no ' . $column . ' column, which the counted amount reads'
+                    );
+                }
+            }
+            $id = (int) $row['conv_id'];
+            $superseded = $row['superseded_reason'] !== null && $row['superseded_reason'] !== '';
+            if ($row['reverses_conv_id'] !== null || $superseded || (int) $row['payable'] !== 1 || (int) $row['deleted'] !== 0) {
+                $out[$id] = null;
+                continue;
+            }
+            $live[$id] = Amount::toUnits((string) $row['click_payout']);
+        }
+        $reversals = [];
+        foreach (array_chunk(array_keys($live), 500) as $ids) {
+            $sql = 'SELECT reverses_conv_id, click_payout, conv_time FROM 202_conversion_logs WHERE reverses_conv_id IN ('
+                . implode(',', array_fill(0, count($ids), '?')) . ') AND deleted = 0 AND payable = 1';
+            $stmt = $primary ? $conn->prepareWrite($sql) : $conn->prepareRead($sql);
+            $conn->bind($stmt, str_repeat('i', count($ids)), $ids);
+            foreach ($conn->fetchAll($stmt) as $r) {
+                $reversals[(int) $r['reverses_conv_id']][] = $r;
+            }
+        }
+        foreach ($live as $id => $amount) {
+            $counted = [];
+            foreach ($reversals[$id] ?? [] as $r) {
+                if (!isset($asOf[$id]) || (int) $r['conv_time'] <= $asOf[$id]) {
+                    $counted[] = $r;
+                }
+            }
+            foreach ($counted as $r) {
+                $amount += Amount::toUnits((string) $r['click_payout']);
+            }
+            $out[$id] = $counted !== [] && $amount <= 0 ? null : $amount;
+        }
+
+        return $out;
+    }
+
+    /**
      * of() in SQL, for a read that sums many conversions at once: the
      * counted amount of the 202_conversion_logs row aliased `$row`, 0 where
      * of() answers null — including a row that is not there (a LEFT JOIN

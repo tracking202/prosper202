@@ -926,6 +926,65 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame('lead_created', $this->bodies[0]['events'][0]['type']);
     }
 
+    /** Only the first qualifying purchase matters, even with years of earlier orders. */
+    public function testPreviewKeepsLongPurchaseHistoriesWithinTheRequestBudget(): void
+    {
+        $store = $this->store();
+        $rules = ['enabled' => true, 'hold_days' => 0, 'new_customers_only' => true];
+        $dest = $this->destination($store, $rules);
+        $this->sale(100, 'first', '12.50', 9);
+        for ($id = 101; $id <= 132; $id++) {
+            self::fixture("INSERT INTO 202_customers SET customer_id=$id, user_id=1, primary_ref='c-$id',
+                first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+            $this->sale($id, "today-$id", '12.50', $id);
+        }
+        // Give the other 32 customers 512 daily purchases each outside the preview window.
+        $days = implode(' UNION ALL ', array_map(static fn (int $day): string => "SELECT $day AS age", range(32, 543)));
+        self::fixture("INSERT INTO 202_conversion_logs
+            (click_id, campaign_id, user_id, click_payout, customer_id, conv_time, transaction_id, dedupe_key, currency)
+            SELECT click_id, campaign_id, user_id, click_payout, customer_id, conv_time - age * 86400,
+                CONCAT('prior-', click_id, '-', age), CONCAT('prior-', age), currency
+            FROM 202_conversion_logs CROSS JOIN ($days) AS history WHERE customer_id BETWEEN 101 AND 132");
+        $reader = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $now = time() + 60;
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $preview = $reader->read(1, $dest, ['preview'], null, null, 30, $now)['preview'];
+        $used = memory_get_peak_usage() - $before;
+        self::assertSame(33, $preview['checked']);
+        self::assertSame(['n' => 1, 'amount' => ['USD' => '12.50000']], $preview['goal']);
+        self::assertSame('returning_customer', $preview['excluded']['reasons'][0]['code']);
+        self::assertSame(32, $preview['excluded']['reasons'][0]['n']);
+        self::assertLessThan(4 * 1024 * 1024, $used, 'Only 33 current sales and one history group per customer');
+
+        $rules['new_customers_only'] = false;
+        $store->setStrategy(1, $dest, $rules, time());
+        $all = $reader->read(1, $dest, ['preview'], null, null, 30, $now)['preview'];
+        self::assertSame(['n' => 33, 'amount' => ['USD' => '412.50000']], $all['goal']);
+        self::assertSame(0, $all['excluded']['n']);
+
+        // These same clicks have years of sent orders. The most recent one for
+        // click 101 shares today's event id, so only that sale should be withheld.
+        self::fixture("UPDATE 202_conversion_logs SET transaction_id='today-101' WHERE transaction_id='prior-101-32'");
+        self::fixture("INSERT INTO 202_destination_deliveries
+            (user_id, destination_id, conv_id, kind, status, next_attempt_at, summary, created_at, sent_at)
+            SELECT user_id, $dest, conv_id, 'conversion', 'sent', conv_time,
+                JSON_OBJECT('event', 'order_created', 'id', transaction_id), conv_time, conv_time
+            FROM 202_conversion_logs WHERE dedupe_key LIKE 'prior-%'");
+        // A sale's own send comes first by conv_id. It cannot hide the other
+        // send under the same id, and by itself does not rule out click 102.
+        self::fixture("UPDATE 202_destination_deliveries SET status='sent', sent_at=$now
+            WHERE destination_id=$dest AND status='pending'");
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $sent = $reader->read(1, $dest, ['preview'], null, null, 30, $now)['preview'];
+        $used = memory_get_peak_usage() - $before;
+        self::assertSame(['n' => 32, 'amount' => ['USD' => '400.00000']], $sent['goal']);
+        self::assertSame(1, $sent['not_sent']['n']);
+        self::assertStringContainsString('under event id today-101', $sent['not_sent']['reasons'][0]['reason']);
+        self::assertLessThan(4 * 1024 * 1024, $used, 'Only the earlier orders sharing an event id should be kept');
+    }
+
     public function testPreviewSeparatesFirstRefundTimingFromActualGoalExclusions(): void
     {
         $store = $this->store();
@@ -2256,6 +2315,159 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             self::assertFalse($store->get(1, $dest)['settings']['optimize']['enabled'], 'nothing was written');
         }
     }
+    /**
+     * The batch the strategy reads judge sales with answers exactly as one
+     * look at a time did (prepare() with no batch, its body and scope checks):
+     * customers merged one step, two sales in one second, free and paid
+     * orders, event types that differ by campaign, refunds inside and after
+     * the wait, another currency, a click whose first visit is another
+     * account's, another account's source, an oppref on one row of two, and
+     * deleted and replaced sales.
+     */
+    public function testBatchLooksAnswerAsOneLookAtATimeDid(): void
+    {
+        self::fixture('DELETE FROM 202_google WHERE click_id BETWEEN 900 AND 999');
+        self::fixture('DELETE FROM 202_ppc_accounts WHERE ppc_account_id = 71');
+        self::fixture("INSERT INTO 202_ppc_accounts SET ppc_account_id=71, user_id=2, ppc_network_id=1, ppc_account_name='Other', ppc_account_deleted=0");
+        foreach ([32, 33] as $c) {
+            $this->campaign($c, null);
+        }
+        foreach ([12 => 9, 13 => 10] as $id => $into) {
+            self::fixture("INSERT INTO 202_customers SET customer_id=$id, user_id=1, primary_ref='c-$id', merged_into_customer_id=$into, first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+        }
+        foreach ([14, 15, 16] as $id) {
+            self::fixture("INSERT INTO 202_customers SET customer_id=$id, user_id=1, primary_ref='c-$id', first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+        }
+        $t = time() - 20 * 86400;
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $at = static function (int $conv, int $time): void {
+            self::fixture("UPDATE 202_conversion_logs SET conv_time=$time WHERE conv_id=$conv");
+        };
+        $ids = [];
+        $add = function (int $click, string $payout, ?int $customer, int $time, int $campaign = 31) use (&$ids, $at): int {
+            $id = $this->sale($click, 'B-' . $click, $payout, $customer, $campaign);
+            $at($id, $time);
+            $ids[] = $id;
+            return $id;
+        };
+        $add(900, '40.00', 12, $t);            // a merged record's sale
+        $add(901, '40.00', 9, $t + 10);        // its terminal customer returns through the merge
+        $add(902, '40.00', 13, $t + 20);       // merged into 10, whose sales come later
+        $add(903, '40.00', 10, $t + 30);
+        $add(904, '40.00', 10, $t + 30);       // the same second: the later id is the returning one
+        $add(905, '0.00', 14, $t + 40);        // a free order
+        $add(906, '40.00', 14, $t + 50);       // the first paid order disregards it
+        $add(907, '0.00', 14, $t + 60);        // another free order is a repeat
+        $add(908, '40.00', 15, $t + 70, 32);   // a lead
+        $add(909, '40.00', 15, $t + 80, 31);   // an order after a lead is new
+        $add(910, '40.00', 15, $t + 90, 33);   // an order on another order campaign is not
+        $inWait = $add(911, '40.00', null, $t + 100);
+        $late = $add(912, '40.00', null, $t + 110);
+        foreach ([[911, '-30.00', $inWait, $t + 100 + 86400], [912, '-30.00', $late, $t + 110 + 5 * 86400]] as [$click, $amount, , $time]) {
+            $rev = (int) $repo->record(1, ['click_id' => $click, 'payout' => $amount, 'transaction_id' => 'B-' . $click, 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
+            $at($rev, $time);
+        }
+        $eur = $add(913, '40.00', 16, $t + 120);
+        self::fixture("UPDATE 202_conversion_logs SET currency='EUR' WHERE conv_id=$eur");
+        $add(914, '5.00', null, $t + 130);     // below the minimum
+        $foreign = $add(915, '40.00', null, $t + 140);
+        self::fixture('UPDATE 202_clicks SET user_id=2 WHERE click_id=915');
+        $add(916, '40.00', null, $t + 150);
+        self::fixture('UPDATE 202_clicks SET ppc_account_id=71 WHERE click_id=916');
+        $add(917, '40.00', null, $t + 160);
+        foreach (['A-LOW' => '', 'Z-HIGH' => 'opp-917'] as $gclid => $oppref) {
+            self::fixture("INSERT INTO 202_google SET click_id=917, gclid='$gclid', gbraid='', wbraid='', ttclid='', msclkid='', fbclid='', oppref='$oppref', utm_source_id=0, utm_medium_id=0, utm_campaign_id=0, utm_term_id=0, utm_content_id=0");
+        }
+        $deleted = $add(918, '40.00', null, $t + 170);
+        self::fixture("UPDATE 202_conversion_logs SET deleted=1 WHERE conv_id=$deleted");
+        $sent = $add(919, '40.00', null, $t + 180);
+        // A second sale of the click under the transaction id the first was sent as.
+        $again = (int) $repo->record(1, ['click_id' => 919, 'payout' => '40.00', 'transaction_id' => 'B-919-2', 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
+        self::fixture("UPDATE 202_conversion_logs SET transaction_id='B-919' WHERE conv_id=$again");
+        $at($again, $t + 190);
+        $ids[] = $again;
+        $second = function (int $click, string $tx, int $time) use (&$ids, $at, $repo): int {
+            $id = (int) $repo->record(1, ['click_id' => $click, 'payout' => '40.00', 'transaction_id' => $tx . '-x', 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
+            self::fixture("UPDATE 202_conversion_logs SET transaction_id='$tx' WHERE conv_id=$id");
+            $at($id, $time);
+            $ids[] = $id;
+            return $id;
+        };
+        // A replacement of a sale that was sent.
+        $replacedSent = $add(920, '40.00', null, $t + 200);
+        $replacing = $second(920, 'B-920-2', $t + 210);
+        self::fixture("UPDATE 202_conversion_logs SET superseded_by=$replacing, superseded_reason='replace' WHERE conv_id=$replacedSent");
+        // A replacement goes by the first sale it replaced, which another sent sale of the click shares.
+        $replacedUnsent = $add(921, '40.00', null, $t + 220);
+        $sharing = $second(921, 'B-921', $t + 230);
+        $laterReplaced = $second(921, 'B-921-later', $t + 235);
+        $inherits = $second(921, 'B-921-new', $t + 240);
+        self::fixture("UPDATE 202_conversion_logs SET superseded_by=$inherits, superseded_reason='replace' WHERE conv_id IN ($replacedUnsent, $laterReplaced)");
+        // A click whose first visit is another account's names nothing, as the send reads it;
+        // another account's later visit does not hide ours.
+        $add(922, '40.00', null, $t + 250);
+        $this->click(922, 31, 2, self::CLICK_TIME - 1);
+        $add(923, '40.00', null, $t + 260);
+        $this->click(923, 31, 2, self::CLICK_TIME + 1);
+        $ids[] = 999999;                        // no such conversion
+        self::assertNotSame(0, $foreign);
+        $strategy = ['enabled' => true, 'hold_days' => 3, 'max_refund_pct' => 50, 'new_customers_only' => true, 'min_value' => '10.00', 'min_profit' => null,
+            'others' => 'custom', 'value' => 'revenue', 'margin_pct' => 40];
+        $store = $this->store();
+        $queue = $this->queue($store);
+        $prepare = new \ReflectionMethod(DestinationQueue::class, 'prepare');
+        $kinds = [];
+        foreach (['all' => [], 'source' => ['ppc_account_id' => 70], 'oppref' => []] as $scope => $extra) {
+            $dest = $this->destination($store, null, ['scope' => $scope, 'campaign_ids' => [31, 32, 33], 'event_types' => [32 => 'lead_created']] + $extra);
+            $destination = $queue->forStrategy(1, $dest);
+            self::assertIsArray($destination);
+            $hour = time();
+            foreach ([$sent, $replacedSent, $sharing] as $sentId) {
+                self::fixture("INSERT INTO 202_destination_deliveries SET user_id=1, destination_id=$dest, conv_id=$sentId,
+                    kind='conversion', status='sent', summary=JSON_OBJECT('event', 'order_created'), next_attempt_at=$hour, sent_at=$hour, created_at=$hour");
+            }
+            $batch = $queue->strategyLooks($destination, $ids, $strategy);
+            foreach ($ids as $id) {
+                // The look as it was: one sale through the send's preparation.
+                $one = ['others' => 'custom'] + $strategy;
+                $one['others'] = 'custom';
+                try {
+                    $facts = $prepare->invoke($queue, $destination, $id, null, $one);
+                    if ($facts instanceof \Prosper202\Destinations\ConversionFacts) {
+                        try {
+                            OpenAiAdsDestination::body($destination['settings'], $facts);
+                            $held = OpenAiAdsDestination::outOfScope($destination['settings'], $facts);
+                            $old = $held !== null ? ['kind' => 'not_sent', 'reason' => $held] : ['kind' => 'decided', 'decision' => $facts->strategy];
+                        } catch (DestinationInputException $e) {
+                            $old = ['kind' => 'not_sent', 'reason' => $e->getMessage()];
+                        }
+                    } else {
+                        [$status, $result] = $facts;
+                        $old = match (true) {
+                            $status === 'cancelled' => ['kind' => 'skip'],
+                            str_starts_with($result->reason, DestinationQueue::STRATEGY_HELD) => ['kind' => 'refunded'],
+                            default => ['kind' => 'not_sent', 'reason' => $result->reason],
+                        };
+                    }
+                } catch (\JsonException | DestinationInputException $e) {
+                    $old = ['kind' => 'not_sent', 'reason' => 'not sent: ' . $e->getMessage()];
+                }
+                self::assertEquals($old, $batch[$id], "scope $scope, conversion $id");
+                self::assertEquals($old, $queue->strategyLook($destination, $id, $strategy), "scope $scope, conversion $id alone");
+                $kinds[$scope][] = $batch[$id]['kind'] . ($batch[$id]['kind'] === 'decided' ? ':' . implode(',', $batch[$id]['decision']->reasons) : '');
+            }
+        }
+        // The fixtures reach the rules they are for.
+        self::assertSame(['decided:', 'decided:returning_customer', 'decided:', 'decided:returning_customer', 'decided:returning_customer',
+            'decided:below_min_value', 'decided:', 'decided:returning_customer,below_min_value', 'decided:', 'decided:', 'decided:returning_customer',
+            'decided:refunded', 'decided:', 'decided:other_currency', 'decided:below_min_value', 'not_sent', 'decided:', 'decided:', 'skip', 'decided:', 'not_sent',
+            'skip', 'not_sent', 'skip', 'decided:', 'skip', 'not_sent', 'not_sent', 'decided:', 'skip'], $kinds['all']);
+        self::assertStringContainsString('under event id B-919', $queue->strategyLook($destination, $again, $strategy)['reason'] ?? '', 'a sale the destination already has under its event id is not sent again');
+        self::assertStringContainsString('replaces conversion ' . $replacedSent, $queue->strategyLook($destination, $replacing, $strategy)['reason'] ?? '');
+        self::assertStringContainsString('conversion ' . $sharing . ' of the same click', $queue->strategyLook($destination, $inherits, $strategy)['reason'] ?? '');
+        self::assertSame('not_sent', explode(':', $kinds['source'][16])[0], 'another account\'s source is outside a source scope');
+        self::assertSame(['not_sent', 'decided'], [explode(':', $kinds['oppref'][0])[0], explode(':', $kinds['oppref'][17])[0]], 'only the click with an oppref is in an oppref scope');
+    }
 
     public static function priorSaleScope(): iterable
     {
@@ -2289,6 +2501,36 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $queue->sendDue(10, 5, time() + 60);
         $sent = array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies);
         self::assertSame($repeat ? ['prior'] : ['first'], $sent);
+    }
+
+    public static function earlierSaleInScope(): iterable
+    {
+        yield 'source' => [['scope' => 'source', 'ppc_account_id' => 70]];
+        yield 'oppref' => [['scope' => 'oppref']];
+    }
+
+    /** @dataProvider earlierSaleInScope */
+    public function testASaleInScopeCountsAfterAnEarlierOneOutsideIt(array $settings): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'new_customers_only' => true,
+            'others' => 'withhold'], $settings);
+        $this->sale(812, 'outside', '10.00', 9);
+        $this->sale(813, 'inside', '10.00', 9);
+        $current = $this->sale(814, 'current', '50.00', 9);
+        self::fixture('DELETE FROM 202_google WHERE click_id IN (812,813,814)');
+        self::fixture('UPDATE 202_clicks SET ppc_account_id=71 WHERE click_id=812');
+        foreach ([813, 814] as $click) {
+            self::fixture("INSERT INTO 202_google SET click_id=$click, gclid='', oppref='opp_$click'");
+        }
+        $queue = $this->queue($store);
+        $destination = $queue->forStrategy(1, $dest);
+        $optimize = $destination['settings']['optimize'];
+        $looks = $queue->strategyLooks($destination, [$current], $optimize);
+        self::assertContains('returning_customer', $looks[$current]['decision']->reasons, 'the first sale is outside the scope, the second is not');
+        $queue->sendDue(10, 5, time() + 60);
+        $sent = array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies);
+        self::assertSame(['inside'], $sent, 'a send reads the same: the sale in scope goes, the later one is a repeat');
     }
 
     public function testReturningCustomerUsesTheSameFirstVisitAsDelivery(): void
