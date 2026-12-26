@@ -415,6 +415,9 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		}
 	}
 	unread, periods, lineTerms := queryWindows(tree, words, terms)
+	if intent != nil && intent.unreadWindow != "" {
+		unread, periods, lineTerms = intent.unreadWindow, nil, nil
+	}
 	// "No command does this" is a refusal, so it answers only a query that
 	// names the page or phrase in full, and has no confident answer or says
 	// nothing else.
@@ -457,7 +460,7 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint
 	}
-	if intent == nil && len(answer.Results) > 0 {
+	if (intent == nil || intent.unreadWindow != "") && len(answer.Results) > 0 {
 		refuseWindowOrBuckets(tree, &answer, words, unread)
 	}
 	return answer

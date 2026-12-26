@@ -24,7 +24,8 @@ import (
 //     thing, or says not to delete one, is never answered with a delete first;
 //   - a request for a report ("profit by country this month"), every word of
 //     which is a grouping, a measure or a window the report commands take, is
-//     that report (search_intent.go);
+//     that report, including a total for the account (search_intent.go,
+//     search_totals.go);
 //   - the reasons, the coverage and the command line offered with a result
 //     are read from the command's own text, below.
 

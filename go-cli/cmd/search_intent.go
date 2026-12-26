@@ -85,9 +85,6 @@ var (
 	reportEarnWords = stemmedSet("make", "made", "earn", "earned")
 	// reportAmountWords ask for a total ("how much did I spend today").
 	reportAmountWords = stemmedSet("much", "many", "total", "totals")
-	// reportWishWords ask what will or may happen ("how much can I spend
-	// today"), which no report of what has happened answers.
-	reportWishWords = stemmedSet("will", "would", "can", "could", "should", "need", "want")
 )
 
 // The ways a request ranks rows. rankTop is "top", which any other word
@@ -481,8 +478,8 @@ func (p *reportParse) namedWindowReport() string {
 }
 
 // parseReport reads the query's report structure, or nil when it has none.
-func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
-	toks, written := searchTokensAsWritten(strings.Join(words, " "))
+func parseReport(query string, v reportVocab, now time.Time, total bool) *reportParse {
+	toks, written := searchTokensAsWritten(query)
 	periods := map[string]bool{}
 	for _, pf := range v.periods {
 		periods[pf.value] = true
@@ -582,6 +579,22 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 		}
 	}
 
+	if total {
+		// Only the window remains after accountTotal. A recognized part of
+		// a range cannot stand for the whole of it ("since yesterday").
+		for i, word := range toks {
+			if p.used[i] {
+				continue
+			}
+			switch word {
+			case "the", "for", "in", "on", "over", "during", "within":
+				continue
+			}
+			return nil
+		}
+		p.reportPath = reportTotalsCommand
+		return p
+	}
 	if path := p.namedWindowReport(); path != "" {
 		p.reportPath = path
 		return p
@@ -827,25 +840,10 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 		}
 	}
 	if len(p.dims) == 0 && p.interval == "" {
-		if !p.asksForTotals() {
-			return nil
-		}
-		p.reportPath = reportTotalsCommand
-		return p
+		return nil
 	}
 	p.cue = p.cue || shape || p.period != "" || p.from != ""
 	return p
-}
-
-// asksForTotals reports whether p, which names no grouping and no bucket,
-// asks how much or how many of a measure over a window, and nothing else.
-func (p *reportParse) asksForTotals() bool {
-	for _, t := range p.tokens {
-		if reportWishWords[t] {
-			return false
-		}
-	}
-	return p.asksAmount() && p.measureText != "" && len(p.ranks) == 0 && (p.period != "" || p.from != "") && len(p.residual()) == 0
 }
 
 func (p *reportParse) asksAmount() bool {
@@ -882,9 +880,10 @@ func (p *reportParse) residual() []int {
 
 // reportChoice is the command a recognised report request goes to.
 type reportChoice struct {
-	rc      *reportCommand
-	try     string
-	reasons []string
+	unreadWindow string
+	rc           *reportCommand
+	try          string
+	reasons      []string
 }
 
 // accepts reports whether rc answers p: its flags take all p asks for
@@ -1047,8 +1046,21 @@ func reportIntent(tree commandTree, words []string, rankedOrder map[string]int, 
 		return nil
 	}
 	v := buildReportVocab(tree, rcs, known)
-	p := parseReport(words, v, searchClock())
+	query := strings.Join(words, " ")
+	window, total := accountTotal(query)
+	if total {
+		query = window
+	}
+	p := parseReport(query, v, searchClock(), total)
 	if p == nil {
+		if total {
+			// Name the report but give no runnable line for another period.
+			ch := ungroupedReport(tree, &reportParse{reportPath: reportTotalsCommand})
+			if ch != nil {
+				ch.try, ch.unreadWindow = "", window
+			}
+			return ch
+		}
 		return nil
 	}
 	if p.reportPath != "" {

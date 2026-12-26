@@ -19,6 +19,17 @@ func reportIntentOf(query string) *reportChoice {
 // reportShapes are requests of the shape "<measure> by <grouping> <window>"
 // and its kin, each with the command line search must offer first.
 var reportShapes = map[string]string{
+	// Account totals keep their window and per-ad or campaign requests still group.
+	"ad spend yesterday":                                      "p202 report summary --period yesterday",
+	"what did we spend today":                                 "p202 report summary --period today",
+	"what was my profit yesterday":                            "p202 report summary --period yesterday",
+	"what did we spend last seven days":                       "p202 report summary --period last7",
+	"can you tell me how much we've spent so far this month?": "p202 report summary --period thismonth",
+	"how much did it cost us last month":                      "p202 report summary --period lastmonth",
+	"spend per ad yesterday":                                  "p202 report breakdown --breakdown text_ad --sort cost --period yesterday",
+	"spend by campaign yesterday":                             "p202 report breakdown --breakdown campaign --sort cost --period yesterday",
+	"what did we spend in February 2024":                      "p202 report summary --time-from 2024-02-01 --time-to 2024-02-29",
+
 	"overview this month":                         "p202 dashboard --period thismonth",
 	"show my dashboard for the last seven days":   "p202 dashboard --period last7",
 	"report summary last 30 days":                 "p202 report summary --period last30",

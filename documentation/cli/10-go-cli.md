@@ -133,11 +133,20 @@ line: "highest" and "lowest" as they say, "best" and "worst" by the measure (`wo
 campaigns by profit` is `--sort profit --sort-dir ASC --limit 5`, `best campaigns by cpa`
 is `--sort cpa --sort-dir ASC`). An order, row count or second time bucket that no report
 line can carry ("worst campaigns", "top 5 campaigns per day", "hourly clicks per week")
-is not read as a report. "How much", "how many" or "total" with a measure and a window
-and nothing to group by is one figure (`p202 search how much did I spend yesterday` offers
-`p202 report summary --period yesterday`), unless it asks what can, should or will be.
-"Operating system", "lander", "state", "carrier", "search term", "ad" and "creative" name
-the grouping they mean.
+is not read as a report. "Operating system", "lander", "state", "carrier", "search
+term", "ad" and "creative" name the grouping they mean.
+
+Questions about totals for the whole account use `p202 report summary`. For example,
+"what did we spend today" and "ad spend yesterday" set `--period today` and
+`--period yesterday`. "How much did I spend last seven days" sets `--period last7`.
+A named month such as "February 2024" sets both dates, including February 29.
+For a span search cannot express, such as "last week", "since yesterday" or a
+range between two days, search names the report but leaves out the suggested line.
+It sets `good_match` to false and `--quiet` refuses. Set `--time-from` and
+`--time-to` yourself for those dates.
+
+"Spend per ad yesterday" asks for a breakdown by ad. A question about a platform's
+bill, customer spending or what you can spend keeps its own search results.
 
 The action asked for is checked after the ranking. For a request that adds or turns
 on a thing ("add", "connect", "turn on"), whatever it is for ("to remove bots"), the

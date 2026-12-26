@@ -1,0 +1,2 @@
+-- Fixed: `p202 search` now answers "what did we spend today" and "ad spend yesterday" with an account summary for the requested period. Per-ad questions keep their breakdown. When search cannot express the whole date range, it asks for dates and withholds the suggested command line.
+app: Fixed: p202 search shows the account total for "what did we spend today" and a per-ad breakdown for "spend per ad yesterday".
