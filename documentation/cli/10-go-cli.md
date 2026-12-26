@@ -122,9 +122,10 @@ measure and a window. Its words are read from the report commands' flags and val
 When every word of the request is one of these, the report command that groups that way
 comes first with them set (`p202 search profit by country this month` offers
 `p202 report breakdown --breakdown country --sort profit --period thismonth`), and it is
-a confident answer. A window a `--period` value names is set on every line whose command
-takes it, and its words are never another flag's value ("this month" is not `--interval
-month`). "Last seven days" and "last 7 days" both set `--period last7`. When a window
+a confident answer. Grouped reports and time series use the requested `--period` when
+the command accepts it. A named dashboard, overview or report summary also carries
+that period. For example, "overview this month" offers `p202 dashboard --period
+thismonth`. A window never sets an interval ("this month" cannot set `--interval month`). "Last seven days" and "last 7 days" both set `--period last7`. When a window
 has no matching period ("last week", "last 7 hours", "since yesterday" or "not today"),
 `good_match` is false. The hint lists the values and
 `--time-from`/`--time-to`, and `--quiet` refuses. A ranked request sets the order in its
