@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/netip"
 	"os"
 	"sort"
 	"strings"
@@ -502,6 +503,15 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 		answer.named = putNamedTaskFirst(tree, &ranked, terms, said) || putListFirst(tree, ranked, terms)
 	}
 	if (!ordered || ask.intent == intentRead) && invalidRecordSelection(query) && len(requestParts(query)) <= 1 {
+		// The dotted address identifies a filter to look up, not a
+		// fractional record ID. Removing a filter needs the entry ID.
+		fields := strings.Fields(query)
+		if len(fields) == 5 && strings.EqualFold(strings.Join(fields[:4], " "), "remove click filter for") {
+			if ip, err := netip.ParseAddr(fields[4]); err == nil && ip.Is4() {
+				answer.showSelection(tree, "p202 click-filter list remove", limit)
+				answer.Hint = "Use `p202 click-filter list` to find the entry ID, then check `p202 click-filter list remove --help`."
+			}
+		}
 		return answer
 	}
 	if answer.named {
@@ -616,28 +626,59 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 			answer.GoodMatch, answer.named = true, true
 		}
 	}
+	// Discovery for groups needs the action on the requested resource,
+	// even when another command lists records in that group.
+	if (ask.verb == "change" || ask.verb == "revoke") && !literal && !said.notToDo &&
+		strings.TrimSpace(said.not) == "" && len(requestParts(query)) == 1 {
+		if ask.verb == "revoke" && ask.words["key"] && ask.words["user"] && (ask.words["for"] || ask.words["of"]) {
+			answer.showSelection(tree, "p202 user apikey delete", limit)
+			return answer
+		}
+		if ask.verb == "change" {
+			words := subjectWords(query)
+			if len(words) > 2 && (words[1] == "all" || words[1] == "every" || selectionCount(words[1])) {
+				words[0], ask.verb = "update", "update"
+				path, _ := recordActionCandidate(tree, strings.Join(words, " "), ask, true)
+				if path == "" {
+					// This resource has no generic update. A lookup helps
+					// identify the records without proposing another write.
+					list := collectionPath(searchTokens(strings.Join(words[2:], " ")))
+					if list != "" && effectOf(list) == effectRead {
+						answer.showSelection(tree, list, limit)
+						answer.Hint = "Use `" + list + "` to inspect the records, then specify what to change."
+						return answer
+					}
+				}
+				answer.showSelection(tree, path, limit)
+				return answer
+			}
+		}
+	}
 	// Resolve a literal target before returning alternatives. Still use
 	// the rankers' real scores and unknown words for the quiet-output gate.
 	staged := ask.words["change"] && (ask.verb == "discard" || ask.verb == "apply" || (ask.deletion() && ask.words["staged"]))
 	if !literal && !said.notToDo && (ask.recordAction() || staged) && (ask.single || len(requestParts(query)) == 1) {
 		path, selected := recordActionCandidate(tree, query, ask, true)
+		if staged && path == "" {
+			path = "p202 change discard"
+			if ask.verb == "apply" {
+				path = "p202 change apply"
+			}
+		}
 		// A negative filter ("trackers with no clicks") may still identify
 		// a command. It cannot confirm the order or the selected records.
 		negated := strings.TrimSpace(said.not) != ""
 		filter := negated && !selected && path != "" && strings.Contains(strings.Join(subjectWords(query), " "), " with no ")
 		refused := path != "" && said.rulesOut(path)
-		if (path != "" || staged) && !refused && (!negated || filter) {
+		if path != "" && !refused && (!negated || filter) {
 			if ordered && !filter && len(answer.Results) > 0 && !multipleRecordIDs(query, answer.Results[0].Command) && (!staged || !pluralWords(query)["change"]) {
 				// The order parser also understands requests beyond record
 				// selection, such as a cutoff date or a click filter.
 				answer.Results = answer.Results[:1]
-			} else if !selected && path != "" {
+			} else if !selected {
 				// The noun still identifies a command. Do not turn it into
 				// an order or let a later verb match restore confidence.
-				answer.GoodMatch, answer.named, answer.share = false, false, 0
-				answer.needsSelection = true
-				answer.Results = directStep(tree, path, terms).Results
-				answer.Hint = selectionHint(commands[path])
+				answer.showSelection(tree, path, limit)
 				return answer
 			} else if len(answer.Results) > 0 && answer.Results[0].Command == path {
 				answer.Results = answer.Results[:1]
@@ -679,10 +720,49 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 	return answer
 }
 
+// showSelection keeps discovery separate from execution. Preserve the
+// ranker's evidence and useful read alternatives, without suggesting an
+// unrelated write or offering a runnable line for an unresolved selection.
+func (a *searchAnswer) showSelection(tree commandTree, path string, limit int) {
+	a.GoodMatch, a.named, a.share, a.needsSelection = false, false, 0, true
+	a.Hint = weakMatchHint
+	ranked := a.Results
+	a.Results = []searchResult{}
+	for i := range tree.Commands {
+		cmd := &tree.Commands[i]
+		if cmd.Path != path {
+			continue
+		}
+		candidate := searchResult{Command: path, Short: cmd.Short, Effect: effectOf(path), Matched: []string{}}
+		for _, r := range ranked {
+			if r.Command == path {
+				candidate = r
+				candidate.Try = ""
+				candidate.Effect = effectOf(path)
+				break
+			}
+		}
+		a.Results = append(a.Results, candidate)
+		a.Hint = selectionHint(cmd)
+		break
+	}
+	for _, r := range ranked {
+		if len(a.Results) >= limit {
+			break
+		}
+		if r.Command == path || (path != "" && effectOf(r.Command) != effectRead) {
+			continue
+		}
+		r.Try = ""
+		r.Effect = effectOf(r.Command)
+		a.Results = append(a.Results, r)
+	}
+}
+
 // selectionHint describes only the ID forms the command advertises.
 func selectionHint(cmd *commandInfo) string {
-	if cmd == nil {
-		return weakMatchHint
+	if cmd.Path == "p202 tracker bulk-urls" {
+		return "This command lists tracking URLs. Check `p202 tracker bulk-urls --help` for filters before choosing which links to edit."
 	}
 	how := "Check the required ID for each record"
 	for _, flag := range cmd.Flags {

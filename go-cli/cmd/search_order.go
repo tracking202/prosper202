@@ -408,8 +408,25 @@ func isOrderText(text, path string) bool {
 	if yearOfMany.MatchString(said) {
 		return false // "delete conversions 2025"
 	}
-	if path == "rotator rule-delete" && o.plural["rule"] {
-		return false // all of them are set-rules' to change
+	// A parent alone cannot identify which of its children to change.
+	// An account goal also accepts an explicit "all" campaign target.
+	switch path {
+	case "rotator rule-delete":
+		if o.plural["rule"] {
+			return false
+		}
+	case "ppc-account pixel delete":
+		if o.plural["pixel"] {
+			return false
+		}
+	case "user role remove":
+		if o.plural["role"] {
+			return false
+		}
+	case "goal campaign remove":
+		if o.plural["campaign"] && !slices.Contains(o.words, "all") {
+			return false
+		}
 	}
 	if strings.HasPrefix(path, "change ") {
 		o.closings = closingsOfAll // one "i made" is no proposal

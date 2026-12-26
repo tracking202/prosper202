@@ -916,7 +916,7 @@ func recordActionCandidate(tree commandTree, clause string, ask searchAsk, stand
 	// Keep filters and parent IDs out of command discovery. In "delete
 	// clicks for campaign 7", campaign 7 narrows the clicks, and can
 	// never become the target of the deletion.
-	qualified := false
+	var parent []string
 filters:
 	for i, w := range words {
 		switch w {
@@ -924,7 +924,17 @@ filters:
 			if i+1 < len(words) && (words[i+1] == "id" || words[i+1] == "ids") {
 				continue
 			}
-		case "for", "from", "in", "under", "where", "whose", "before", "after", "since":
+		case "of":
+			// In "both of the customers", the noun after "of" is the
+			// subject. In "webhooks of customer 3" it is a parent.
+			if i < 2 || quantityWords[words[i-1]] || selectionPosition(words[i-1]) ||
+				(quantityDigits.MatchString(words[i-1]) && (i == 2 || selectionPosition(words[i-2]))) ||
+				words[i-1] == "all" || words[i-1] == "any" || words[i-1] == "one" ||
+				words[i-1] == "each" || words[i-1] == "some" {
+				continue
+			}
+			fallthrough
+		case "for", "from", "in", "on", "under", "where", "whose", "before", "after", "since", "within", "not":
 			// "Erase all data for customer 12" names the customer here.
 			if i > 0 && words[i-1] == "data" && ask.verb == "erase" {
 				continue
@@ -933,10 +943,11 @@ filters:
 			continue
 		}
 		if i > 1 {
-			words, qualified = words[:i], true
+			words, parent = words[:i], words[i+1:]
 			break filters
 		}
 	}
+	qualified := parent != nil
 	ids := 0
 	for len(words) > 0 {
 		tail := words[len(words)-1]
@@ -948,7 +959,13 @@ filters:
 		words = words[:len(words)-1]
 	}
 	if n := len(words); n > 0 && (qualified || ids > 0 || stemWord(words[n-1]) != words[n-1] || slices.Contains(words, "and")) {
-		words[n-1] = stemWord(words[n-1])
+		child := stemWord(words[n-1])
+		words[n-1] = child
+		if qualified {
+			if path := childAction(child, parent, ask); path != "" {
+				return path, false
+			}
+		}
 		// Explicit resource names can select a bulk command only when
 		// the CLI itself advertises an ID list. Never infer a bulk target
 		// from a pronoun, an ordinal or a different resource's description.
@@ -985,6 +1002,37 @@ filters:
 		return singleActionTarget("", strings.Join(words, " "), ask), false
 	}
 	return "", false
+}
+
+// A nested command can name the relationship more precisely than the
+// child alone. Try "user role" before "role" and never the parent alone.
+func childAction(child string, parent []string, ask searchAsk) string {
+	for len(parent) > 0 && (parent[0] == "the" || parent[0] == "my" || parent[0] == "our") {
+		parent = parent[1:]
+	}
+	if len(parent) == 0 {
+		return ""
+	}
+	first := stemWord(parent[0])
+	switch {
+	case child == "conversion" && first == "subid" && ask.deletion():
+		return "p202 conversion delete-subids"
+	case child == "rule" && (first == "rotator" || first == "redirector") && ask.deletion():
+		return "p202 rotator rule-delete"
+	case child == "link" && first == "landing" && ask.verb == "update":
+		return "p202 tracker bulk-urls"
+	case child == "aliase": // stemWord removes the final s in aliases.
+		child = "alias"
+	case child == "key" && first == "user":
+		child = "apikey"
+	}
+	for n := min(2, len(parent)); n > 0; n-- {
+		name := strings.Join(parent[:n], " ") + " " + child
+		if path := singleActionTarget("", name, ask); path != "" {
+			return path
+		}
+	}
+	return ""
 }
 
 // Updates, deletions and staged decisions take one ID. Keep noun number until the
@@ -1585,7 +1633,7 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 	}
 	intent, group, resource := a.Intent, "", ""
 	collectionOnly, previousList := false, false
-	hasScopedAction := false
+	hasScopedAction, invalidSelection := false, false
 	var tentative *searchResult
 	qualified := qualifiedOrder(a.Query)
 	// An unrecognized fragment may constrain an earlier or later order.
@@ -1690,6 +1738,7 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 		hasScopedAction = hasScopedAction || staged || (scoped && (ask.verb == "update" || resolvedReference))
 		scoped = scoped && (len(a.Steps) > 0 || ask.recordAction() || staged || (ask.intent == intentRead && target != ""))
 		if invalidRecordSelection(clause) {
+			invalidSelection = true
 			target, scoped, hasScopedAction = "", true, true
 			related = false
 		}
@@ -1775,9 +1824,25 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 		a.Steps = append(a.Steps, step)
 	}
 	if hasScopedAction {
+		ranked := a.Results
 		keepSelectedActions(a, resultLimit)
-		if len(a.Results) == 0 && tentative != nil {
-			a.Results = append(a.Results, *tentative)
+		if len(a.Results) == 0 && !invalidSelection {
+			if tentative != nil {
+				a.Results = append(a.Results, *tentative)
+			} else {
+				// A qualification can rule out execution without ruling out
+				// discovery. Use the positive clause, never an excluded noun.
+				ask := askOf(clauses[0], intentUnstated)
+				said := statedActions(requestWords(clauses[0]))
+				if !said.notToDo && (ask.recordAction() || ask.verb == "discard" || ask.verb == "apply") {
+					path, _ := recordActionCandidate(tree, clauses[0], ask, true)
+					if path != "" && !said.rulesOut(path) {
+						a.Results = ranked
+						a.showSelection(tree, path, resultLimit)
+						return
+					}
+				}
+			}
 		}
 	} else if a.Intent == intentRead && len(a.Steps) > 1 && !askOf(a.Query, intentRead).requestsCheck {
 		prioritizeReadSteps(a, resultLimit)
@@ -1821,7 +1886,7 @@ func prioritizeReadSteps(a *searchAnswer, limit int) {
 // Apply the result limit after resolving each task independently.
 func keepSelectedActions(a *searchAnswer, limit int) {
 	seen := map[string]bool{}
-	a.Results = a.Results[:0]
+	a.Results = []searchResult{}
 	a.GoodMatch, a.named, a.share = false, false, 0
 	for _, step := range a.Steps {
 		if len(step.Results) == 0 || (!step.GoodMatch && step.Results[0].Effect != effectRead) {
