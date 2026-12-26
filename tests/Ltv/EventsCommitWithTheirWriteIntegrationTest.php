@@ -11,6 +11,7 @@ use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Ltv\MysqlEngagementRepository;
 use Prosper202\Ltv\MysqlWebhookRepository;
+use Tests\Extension\ExtensionApiRecord;
 use Tests\Report\ScratchReportDatabase;
 
 /**
@@ -245,7 +246,12 @@ final class EventsCommitWithTheirWriteIntegrationTest extends TestCase
     /** @return list<string> */
     private static function queued(): array
     {
-        return array_column(self::requireScratch()->query('SELECT event_name FROM 202_outbox WHERE user_id = ' . self::USER
-            . ' ORDER BY delivery_id')->fetch_all(MYSQLI_ASSOC), 'event_name');
+        $rows = self::requireScratch()->query('SELECT event_name, payload FROM 202_outbox WHERE user_id = ' . self::USER
+            . ' ORDER BY delivery_id')->fetch_all(MYSQLI_ASSOC);
+        foreach ($rows as $row) {
+            ExtensionApiRecord::assertEvent((string) $row['event_name'], (string) $row['payload']);
+        }
+
+        return array_column($rows, 'event_name');
     }
 }

@@ -141,6 +141,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Prosper202 Partner Program](partnering-with-us/00-prosper202-partner-program.md)
 - [Web Hosting Services](partnering-with-us/01-web-hosting-services.md)
 - [DNI Networks](partnering-with-us/02-dni-networks.md)
+- [What a host must pass](partnering-with-us/03-hosting-checks.md)
 
 ### Tools & Resources
 

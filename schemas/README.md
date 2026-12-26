@@ -28,6 +28,10 @@ newline, so a Python reader uses `\Z`.
 | [webhook-event](current/webhook-event.schema.json) | every webhook an account subscribes to |
 | [platform-claims-query](current/platform-claims-query.schema.json) | `GET /reports/claims` |
 
+Extensions are promised more than a schema's shape: every field of every
+message, by name and type, in
+[extension-api.v1.json](../go-cli/internal/extensioncheck/extension-api.v1.json).
+
 What a schema cannot say (the account's currency, an hour that has not
 started, a row sent twice) is in its description. The spend ledger is kept per
 ad and UTC **hour**, not per day; a day is a range of hours in a named zone.

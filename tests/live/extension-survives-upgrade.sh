@@ -6,6 +6,8 @@
 # as the extension's service over TLS, and drives both over HTTP, the cron
 # job and the Go CLI:
 #
+#   0. a copy of the service with a secret of its own passes every check of
+#      `p202 extension test`, and one started with another secret does not;
 #   1. a signed manifest is installed and turned on; a click and a conversion
 #      reach the service as a signed event; its page answers a slot token;
 #   2. Prosper202 is upgraded to a later version, with a schema step of its
@@ -33,14 +35,16 @@
 # unprivileged user: the licence service is a stub inside them, nothing
 # leaves the machine, and no address, hosts file or port outside is touched.
 # So it needs root to start, and unshare, setpriv, socat, openssl, python3,
-# mysql, curl, and go or P202_BIN. Takes about eight minutes, most of it
-# waiting for the cron job's next minute.
+# mysql, curl, and go, P202_BIN or P202_RELEASE (which needs unzip). Takes
+# about eight minutes, most of it waiting for the cron job's next minute.
 #
 #   P202_DB=p202_ext_live_test P202_DB_USER=p202 P202_DB_PASS=... \
 #   P202_RUN_AS=nobody bash tests/live/extension-survives-upgrade.sh
 #
 # P202_DB is DROPPED and recreated. P202_DB_SOCKET is the server's socket
 # (/var/run/mysqld/mysqld.sock). P202_KEEP=1 keeps the directory and database.
+# P202_RELEASE is a release zip (build/scripts/package-release.sh) to install
+# instead of this checkout, with the CLI inside it; the tests stay the checkout's.
 
 set -uo pipefail
 
@@ -65,7 +69,11 @@ if [ "${P202_INSIDE:-}" != 1 ]; then
     [ "$(id -u "$RUN_AS")" != 0 ] || { echo "P202_RUN_AS must not be root" >&2; exit 2; }
     WORK=$(mktemp -d /tmp/p202-ext-live.XXXXXX) || exit 2
     BIN=${P202_BIN:-}
-    if [ -n "$BIN" ]; then
+    if [ -n "${P202_RELEASE:-}" ]; then
+        case "$(uname -m)" in x86_64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) echo "the release has no CLI for $(uname -m)" >&2; exit 2 ;; esac
+        cp "$P202_RELEASE" "$WORK/release.zip" && unzip -p "$WORK/release.zip" "prosper202/go-cli/dist/linux-$ARCH/p202" > "$WORK/p202" \
+            && chmod +x "$WORK/p202" || { echo "$P202_RELEASE is not a release zip" >&2; exit 2; }
+    elif [ -n "$BIN" ]; then
         cp "$BIN" "$WORK/p202" || exit 2
     else
         (cd "$ROOT/go-cli" && go build -o "$WORK/p202" .) || { echo "the Go CLI did not build; set P202_BIN" >&2; exit 2; }
@@ -116,9 +124,15 @@ cleanup() {
 trap cleanup EXIT
 stop() { echo "stopped: $1" >&2; exit 2; }
 
-say "an install of this checkout, a licence stub and the extension's TLS address"
-mkdir site site-run && (cd "$ROOT" && tar --exclude=./.git --exclude=./go-cli --exclude=./202-config.php --exclude=./build/logs \
-    --exclude=node_modules -cf - .) | tar -xf - -C site || stop "the checkout could not be copied"
+say "an install of ${P202_RELEASE:-this checkout}, a licence stub and the extension's TLS address"
+mkdir site-run || stop "no directory for the install"
+if [ -n "${P202_RELEASE:-}" ]; then
+    unzip -q release.zip -d unpacked && mv unpacked/prosper202 site || stop "$P202_RELEASE could not be unpacked"
+    mkdir -p site/tests && cp -R "$ROOT/tests/fixtures" "$ROOT/tests/Support" site/tests/ || stop "the installer's script could not be copied"
+else
+    mkdir site && (cd "$ROOT" && tar --exclude=./.git --exclude=./go-cli --exclude=./202-config.php --exclude=./build/logs \
+        --exclude=node_modules -cf - .) | tar -xf - -C site || stop "the checkout could not be copied"
+fi
 openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 1 -subj '/CN=p202 extension pass CA' 2>/dev/null || stop "no CA"
 openssl req -newkey rsa:2048 -nodes -keyout tls.key -out tls.csr -subj '/CN=p202 extension pass' 2>/dev/null || stop "no key"
 printf 'subjectAltName=IP:%s,DNS:my.prosper202.com\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' "$ADDR" > tls.cnf
@@ -142,6 +156,7 @@ class Stub(http.server.BaseHTTPRequestHandler):
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain('tls.pem', 'tls.key')
 server = http.server.ThreadingHTTPServer(('127.0.0.1', 443), Stub)
+server.handle_error = lambda *_: None  # a browser that hangs up is no failure
 server.socket = context.wrap_socket(server.socket, server_side=True)
 server.serve_forever()
 PY
@@ -176,13 +191,14 @@ cron() {
     done
     bad "the minutely tier did not run in three minutes: $(head -c 300 cron.out)"
 }
-start_service() { # $1 api key, $2 signing secret
+start_service() { # $1 api key, $2 signing secret, $3 the copy's name
+    local name=${3:-counter}
     [ -n "$SERVICE_PID" ] && { kill "$SERVICE_PID"; wait "$SERVICE_PID" 2>/dev/null; }
     P202_URL="$BASE" P202_API_KEY="$1" P202_SIGNING_SECRET="$2" \
-        python3 "$ROOT/documentation/examples/conversion-counter/service.py" 8808 counter.sqlite3 2>> service.log &
+        python3 "$ROOT/documentation/examples/conversion-counter/service.py" 8808 "$name.sqlite3" 2>> "$name.log" &
     SERVICE_PID=$!
     for _ in $(seq 20); do curl -s --cacert ca.pem "$SERVICE/health" >/dev/null && return 0; sleep 0.3; done
-    bad "the extension's service did not start: $(tail -3 service.log)"
+    bad "the extension's service did not start: $(tail -3 "$name.log")"
 }
 manifest() { # $1 file, $2 version, $3 PHP that changes $m
     php -r '$m = json_decode(file_get_contents($argv[1]), true); $m["version"] = $argv[3]; $m["runtime"]["base_url"] = $argv[4]; eval($argv[5]);
@@ -237,6 +253,18 @@ next_core() { # $1 from, $2 to, $3 the step's column
     php -l site/202-config/functions-upgrade.php >/dev/null || stop "the next version does not parse"
     sleep 4   # the server reads a changed file within two seconds
 }
+
+say "0. the extension's service passes the publisher's own test"
+php -r '$m = json_decode(file_get_contents($argv[1]), true); $m["runtime"]["base_url"] = $argv[2]; file_put_contents("tested.json", json_encode($m));' \
+    "$ROOT/documentation/examples/conversion-counter/manifest.json" "$SERVICE"
+printf 'whsec_%s' "$(openssl rand -base64 32)" > tested.secret
+check() { SSL_CERT_FILE="$WORK/ca.pem" cli extension test tested.json --signing-secret-file tested.secret --install-url "$BASE" --with-hooks; }
+start_service ext_none "$(cat tested.secret)" tested
+CHECKED=$(check)
+eq "$(printf '%s' "$CHECKED" | json data.result)/$(printf '%s' "$CHECKED" | json data.failed)/$(printf '%s' "$CHECKED" | json data.skipped)" passed/0/0 "every check was asked, and passed"
+start_service ext_none "whsec_$(openssl rand -base64 32)" tested
+eq "$(check | json data.result)" failed "a service that checks with another secret fails"
+like "$(cat cli.err)" partial_failure "and the command says so in its exit"
 
 say "1. a signed extension, installed and turned on with the CLI"
 NETWORK=$(api -X POST "$BASE/api/v3/aff-networks" -d '{"aff_network_name":"Live"}' | json data.aff_network_id)
@@ -316,7 +344,7 @@ convert
 cron
 eq "$(counted)" 3 "it goes on counting"
 eq "$(cli extension rollback $ID --force | json data.version)" 1.0.0 "taken back to 1.0.0"
-eq "$(grep -c 'POST "POST /migrate HTTP/1.1" 200' service.log)" 2 "its service migrated both ways"
+eq "$(grep -c 'POST "POST /migrate HTTP/1.1" 200' counter.log)" 2 "its service migrated both ways"
 eq "$(as_extension /extensions/self)/$(counted)" 200/3 "the key and its records are as they were"
 manifest three.json 1.2.0 '$m["migrations"]["reversible"] = false;'
 eq "$(cli extension upgrade three.json | json data.version)" 1.2.0 "upgraded to 1.2.0, which cannot take its records back"

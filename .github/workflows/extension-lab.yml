@@ -1,0 +1,97 @@
+name: Extension Lab
+
+# What an extension's publisher counts on, on the zip customers install:
+# build it from this commit, install it, run the example extension through
+# `p202 extension test`, two upgrades of Prosper202, its own upgrade and
+# rollback, a quarantine and its removal
+# (tests/live/extension-survives-upgrade.sh). The zip is kept, so a publisher
+# can try a version before it is released.
+
+on:
+  pull_request:
+    paths:
+      - '202-config/Extension/**'
+      - '202-config/Webhooks/**'
+      - '202-config/Bridge/**'
+      - '202-account/extension*'
+      - 'api/v3/Controllers/ExtensionsController.php'
+      - 'go-cli/cmd/extension*.go'
+      - 'go-cli/internal/extensioncheck/**'
+      - 'documentation/examples/**'
+      - 'build/scripts/package-release.sh'
+      - 'tests/live/extension-*'
+      - 'tests/fixtures/agent-eval/ci/**'
+      - '.github/workflows/extension-lab.yml'
+  push:
+    branches:
+      - master
+      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+# One run per branch at a time: a newer landing replaces a run still queued
+# (it tests a superset), and a newer PR push cancels the PR's older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  extension-lab:
+    # The runner image's PHP, Composer and MySQL, as release.yml's.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'   # matches go-cli/go.mod
+          cache-dependency-path: go-cli/go.sum
+
+      - name: Build the release zip of this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          composer config -g github-oauth.github.com "${GITHUB_TOKEN}"
+          bash build/scripts/package-release.sh
+          zip="$(ls dist/prosper202-*.zip | grep -v -- '-upgrade\.zip$')"
+          test -f "$zip"
+          echo "P202_RELEASE=$PWD/$zip" >> "$GITHUB_ENV"
+
+      # Not a release: it is unsigned, so the 1-click upgrade refuses it.
+      - name: Keep it, for publishers to try their extension on
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prosper202-preview
+          path: ${{ env.P202_RELEASE }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Start MySQL and install socat
+        run: |
+          sudo systemctl start mysql
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq socat
+          mysql -uroot -proot -e "CREATE USER 'p202'@'localhost' IDENTIFIED BY 'p202'; GRANT ALL ON \`p202\_%\`.* TO 'p202'@'localhost'"
+
+      # The pass makes namespaces, so it starts as root and goes on as the
+      # runner's own user, who can read the checkout.
+      - name: An extension through the zip's whole life
+        run: |
+          sudo env "PATH=$PATH" "P202_RELEASE=$P202_RELEASE" P202_DB=p202_ext_live_test P202_DB_USER=p202 P202_DB_PASS=p202 \
+            "P202_RUN_AS=$(id -un)" P202_KEEP=1 bash tests/live/extension-survives-upgrade.sh
+
+      - name: Upload the servers' logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-lab-logs
+          path: |
+            /tmp/p202-ext-live.*/*.log
+            /tmp/p202-ext-live.*/cron.out
+            /tmp/p202-ext-live.*/site/install.log
+            /tmp/p202-ext-live.*/site-run/*.log
+          if-no-files-found: ignore

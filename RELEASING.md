@@ -247,7 +247,7 @@ This is the normal path. CI builds and publishes; you only tag.
    install, what an install keeps, or a consent default or switch, and hold
    the page to them:
    - **What the install sends.** Every outbound call in the shipped tree, not
-     only the new ones: `grep -rlE "curl_init|getData\(|tracking202\.com"`
+     only the new ones: `grep -rlE "curl_init|getData\(|(tracking|prosper)202\.com"`
      over the served PHP, plus the `<script>`, `<img>` and `<iframe>` tags
      that load another host (`ShellIsolationTest` lists the ones allowed). For
      each, the page names the purpose, the fields sent, when, and to whom. The

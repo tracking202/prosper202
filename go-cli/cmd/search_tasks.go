@@ -660,6 +660,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"installed extensions", "third party add-ons", "plugins on my account", "partner integrations installed"}},
 	{Run: "p202 extension validate",
 		Phrases: []string{"what does this extension ask for", "check an extension manifest", "extension permissions before installing"}},
+	{Run: "p202 extension test",
+		Phrases: []string{"certify my extension", "does my extension's service work", "test a plugin i built", "check an extension before publishing it"}},
 	{Run: "p202 extension install",
 		Phrases: []string{"add an extension", "install a plugin", "install a partner's extension from its manifest"}},
 	{Run: "p202 extension deactivate",

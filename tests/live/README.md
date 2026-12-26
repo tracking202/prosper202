@@ -9,7 +9,8 @@ push — and `upgrade-equals-install.sh`, which needs no instance, runs in its
 own workflow, as `hot-path.sh` does when the click path changes, and as
 does `image-load.sh <image>`, which starts a container image
 of its own beside MySQL and memcached and clicks on it (the Docker Image
-workflow).
+workflow), and `extension-survives-upgrade.sh`, which installs the release zip
+built from the commit (the Extension Lab workflow).
 
 They sit between the PHP suites and the browser passes:
 

@@ -171,6 +171,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
 
         $self = $this->controller(self::OWNER, $auth)->self()['data'];
         self::assertSame('s3cret-token', ((array) $self['secrets'])['token']);
+        ExtensionApiRecord::assertSelf($self);
         self::assertStringNotContainsString('s3cret-token', json_encode($this->api()->get(ManifestFixture::ID), JSON_THROW_ON_ERROR));
         $this->refused(AuthException::class, null, fn () => $this->api()->self());
 
@@ -324,6 +325,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         $data = json_decode($request['body'], true, 16, JSON_THROW_ON_ERROR);
         self::assertStringContainsString('"direction":"upgrade"', $request['body']);
         self::assertStringContainsString('extension.migrate', json_encode($data, JSON_THROW_ON_ERROR));
+        ExtensionApiRecord::assertHook('extension.migrate', $request['body']);
 
         $this->refused(ConflictException::class, null, fn () => $this->api()->upgrade(ManifestFixture::ID, $this->unsigned(['version' => '1.0.5'])));
         $this->refused(ValidationException::class, 'manifest.id', fn () => $this->api()->upgrade(
@@ -490,6 +492,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         $done = $this->api()->uninstall(ManifestFixture::ID, ['force' => true])['data'];
         self::assertFalse($done['service_records']['confirmed']);
         self::assertStringContainsString('"on_uninstall":"delete"', $this->sent[0]['body']);
+        ExtensionApiRecord::assertHook('extension.uninstall', $this->sent[0]['body']);
         foreach (['202_extensions', '202_extension_versions', '202_api_keys', '202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries', '202_delivery_receivers', '202_integration_secrets'] as $table) {
             self::assertSame(0, $this->rowsIn($table), $table);
         }

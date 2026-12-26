@@ -15,6 +15,8 @@ on:
       - '.github/workflows/php-integration.yml'
       # SummaryTotalVectorsIntegrationTest holds these answers to the server.
       - 'tests/fixtures/summary-totals/**'
+      # What the extension API promised (tests/Extension/ExtensionApiRecord.php).
+      - 'go-cli/internal/extensioncheck/extension-api.v1.json'
   pull_request:
     paths:
       - '**.php'
@@ -23,6 +25,8 @@ on:
       - '.github/workflows/php-integration.yml'
       # SummaryTotalVectorsIntegrationTest holds these answers to the server.
       - 'tests/fixtures/summary-totals/**'
+      # What the extension API promised (tests/Extension/ExtensionApiRecord.php).
+      - 'go-cli/internal/extensioncheck/extension-api.v1.json'
 
 # A new push to a pull request cancels that PR's older run, which no longer
 # describes its head and would hold runners the newer run is queued for.

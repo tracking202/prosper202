@@ -1100,6 +1100,9 @@ goes on when the extension's service does not confirm.
 `install`, `upgrade`, `deactivate`, `rollback` and `uninstall` take
 `--staged`. For publishers, `p202 extension keygen --key-file <file>` makes a
 signing key and `p202 extension sign <manifest> --key-file <file>` signs.
+`p202 extension test <manifest>` sends a copy of the extension's service what
+Prosper202 would and says what it did wrong; a failed check exits 5
+([Test it before you publish it](../features/extensions.md#test-it-before-you-publish-it)).
 Extensions are not among the `p202 mcp` tools.
 
 ## Maxx (Landing Page Optimizer)
