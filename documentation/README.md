@@ -139,6 +139,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Outbound deliveries](features/outbound-deliveries.md) — what was sent to webhooks, Slack, Telegram, traffic sources and destinations, how it is retried, and sending a failed one again
 - [ChatGPT Ads: from your first ad to conversions and real cost](features/chatgpt-ads.md) — the ChatGPT Ads traffic source and tracking template, connecting the ad account, sending conversions to OpenAI, pulling what OpenAI billed into your reports, and pausing campaigns
 - [Referral tokens, claims and receipts: specification v1](features/referral-spec-v1.md) — the formats, the signing input and the test vectors, for anyone who checks a token or signs a receipt
+- [Google Ads and Prosper202 in one AI app](features/google-ads-mcp.md) — connect Google's own Google Ads connector beside Prosper202's: ask with both sides' numbers, then block the searches that waste money, with your yes to each change
 - [Shared benchmarks](features/shared-benchmarks.md) — opting in per tool, exactly what is sent and when, the privacy settings, the sent log, and deleting what was shared
 - [Measurement rewrite plan](features/measurement-rewrite-plan.md) — app measurement (iOS and Android), goals, the conversion ledger and multi-touch attribution: the design, what was built, and the release gate
 
