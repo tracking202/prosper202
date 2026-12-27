@@ -615,7 +615,6 @@ try {
         static fn () => p202WithHeldCacheWrites(static fn () => $reClick !== null
             ? $clickRepo->recordReClick($rtrClick, $rtrResolveRedirect)
             : $clickRepo->recordClick($rtrClick, $rtrResolveRedirect)),
-        $reClick !== null,
         static function () use (&$redirect_site_url, $rtrRedirectAsBuilt): void {
             $redirect_site_url = $rtrRedirectAsBuilt;
         }
@@ -764,9 +763,11 @@ try {
 }
 
 /**
- * The visit's write, and a re-click's again when it loses a deadlock, up to
- * four tries in all, as two re-clicks of different clicks can on a
- * partitioned 202_clicks: each locks its click
+ * The visit's write, and again when the server ends its transaction
+ * (Connection::isRunAgainError()), up to four tries in all. A new click can
+ * meet it while the cron changes a table's partitions (PartitionMaintenance):
+ * it looks its redirect URL up and then stores it. Two re-clicks of different
+ * clicks can deadlock on a partitioned 202_clicks: each locks its click
  * (MysqlConversionLedger::clickTransaction()), which holds a gap in the current
  * week's partition, and then inserts its row into the other's gap. The
  * server rolls the loser back whole and $write's held cache writes are
@@ -780,7 +781,7 @@ try {
  *
  * @param (callable(int): void)|null $pause given the try that failed; null sleeps 5 to 30 ms times it
  */
-function rtr_record_visit(callable $write, bool $reClick, callable $reset, ?callable $pause = null): void
+function rtr_record_visit(callable $write, callable $reset, ?callable $pause = null): void
 {
     for ($try = 1;; $try++) {
         try {
@@ -789,9 +790,8 @@ function rtr_record_visit(callable $write, bool $reClick, callable $reset, ?call
             return;
         } catch (\Throwable $e) {
             if (
-                !$reClick
-                || $try >= 4
-                || !\Prosper202\Database\Connection::isMysqlError($e, 1213, 'Deadlock found')
+                $try >= 4
+                || !\Prosper202\Database\Connection::isRunAgainError($e)
             ) {
                 throw $e;
             }

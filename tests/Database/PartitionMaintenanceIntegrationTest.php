@@ -383,6 +383,37 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         $reader->close();
     }
 
+    /**
+     * After the change a transaction with an older snapshot is answered in
+     * full, or refused with an error the writers run a transaction again for:
+     * MySQL 8.0 answers, and MariaDB refuses until its cache drops the table.
+     */
+    public function testATransactionTheChangeInterruptsIsAnsweredOrRunAgain(): void
+    {
+        self::ids(7);
+        self::byId();
+        self::q('ANALYZE TABLE `' . self::BY_ID . '`');
+        $conn = new Connection(self::another());
+        $runs = 0;
+        $work = static function () use ($conn, &$runs): ?array {
+            $conn->fetchAll($conn->prepareWrite('SELECT click_id FROM 202_clicks LIMIT 1'));
+            if (++$runs === 1) {
+                self::assertArrayHasKey(self::BY_ID, self::keep()['changed']);
+            }
+
+            return $conn->fetchOne($conn->prepareWrite('SELECT c1 FROM `' . self::BY_ID . "` WHERE c1 = 'v7'"));
+        };
+
+        try {
+            self::assertSame(['c1' => 'v7'], $conn->transaction($work));
+        } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+            self::assertStringEndsWith(' [errno 1412]', $e->getMessage());
+            self::assertTrue(Connection::isRunAgainError($e));
+            self::assertTrue(Connection::isRetryableLockError($e));
+        }
+        self::assertSame(['c1' => 'v7'], $conn->transaction($work));
+    }
+
     public function testATableThatIsAlwaysBusyDoesNotKeepTheRestWaiting(): void
     {
         self::byWeek('202_clicks', -2, 150);
