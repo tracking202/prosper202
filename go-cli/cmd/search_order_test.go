@@ -567,6 +567,42 @@ func TestSearchStepsAreNotSureWhenAnotherPartIsNotUnderstood(t *testing.T) {
 	}
 }
 
+// A part that names nothing asks to see, change or tell of what comes next, and
+// so does a look "first" that stands after the order.
+func TestSearchStepsAreNotSureWhenAPartNamesNoThing(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	orders := []string{"delete tracker 9", "erase customer 88", "apply change 7", "delete user 3", "rotate my api key", "stop the agent", "publish experiment 12", "merge customer 5 into customer 6"}
+	asks := []string{
+		"show me first", "show it to me first", "show me 1st", "print it",
+		"update me first", "update the customer first", "update them", "show the user", "copy it first", "view first", "archive it", "find me the last one", "show me the name first",
+	}
+	var queries []string
+	for i, ask := range asks {
+		for _, order := range []string{orders[i%len(orders)], orders[(i+3)%len(orders)]} {
+			queries = append(queries, order+", "+ask, ask+", then "+order)
+		}
+	}
+	for _, q := range append(queries,
+		// a person is whom to tell
+		"show the user change 7, then apply change 7", "show the customer the landing page, then delete landing page 4", "show user 3 change 7, then apply change 7",
+		"update me on tracker 9, then delete tracker 9", "update user 3 on change 7, then apply change 7", "update the users, then delete user 3", "show a customer first, then erase customer 88",
+		"show the users first, then apply change 7", "add the users first, then apply change 7", "show user 3 first, then rotate api key 4", "show the agent first, then apply change 7", "show tracker 9 to all, then delete tracker 9",
+		// a look asked for before the order it stands after
+		"delete tracker 9, export its clicks first", "apply change 7, show change 7 first", "delete campaign 42, list the campaigns first", "stop the agent, show me the log first",
+		// what is deleted can't be shown after that
+		"delete user 3, show me user 3", "delete tracker 9, show the tracker", "delete tracker 9, show me the link", "delete campaign 42, list its trackers", "merge customer 5 into customer 6, show customer 5",
+		// it is not known what these point at, or are of
+		"show the last one first, then delete tracker 9", "list the trackers, show it to me first, then delete tracker 9", "show me the change first, then delete campaign 42", "show me an update, then delete tracker 9", "show me the summary first, then delete tracker 9",
+		"show me the plan first, then delete tracker 9", "show prosper202 first, then delete campaign 42", "check user 3 first, then delete user 3", "change that first, then apply change 7",
+		"print it for tracker 9, then delete tracker 9", "list claude first, then apply change 7", "delete tracker 9, stop that", "delete tracker 9, export user 3 on it", "erase customer 88, download it", "set the status to pending, then apply change 7",
+		"delete rotator 3, show me the rules",
+	) {
+		if sure := sureOrders(tree, q); len(sure) > 0 {
+			t.Errorf("%q is sure of %v", q, sure)
+		}
+	}
+}
+
 // Every word of these is understood, so each part stays sure.
 func TestSearchStepsStaySureOfPlainOrders(t *testing.T) {
 	tree := buildCommandTree(rootCmd)
@@ -595,6 +631,20 @@ func TestSearchStepsStaySureOfPlainOrders(t *testing.T) {
 		"list users, then delete user 12":                            "user list, user delete",
 		"create an api key and delete api key 7":                     "user apikey create, user apikey delete",
 		"export the clicks then delete tracker 9":                    "click list, tracker delete",
+		"list the trackers first, then delete tracker 9":             "tracker list, tracker delete",
+		"list the users first, then apply change 7":                  "user list, change apply",
+		"show user 3 first, then delete user 3":                      "user get, user delete",
+		"show the users first, then delete user 3":                   "user list, user delete",
+		"show user with id 7 then delete it":                         "user get, user delete",
+		"show a user then delete it":                                 "user get, user delete",
+		"add a user and delete user 3":                               "user create, user delete",
+		"show the user roles and delete user 3":                      "user role list, user delete",
+		"list the staged changes and discard the second one":         "change list, change discard",
+		"list the trackers, show the last one, then delete it":       "tracker list, tracker get, tracker delete",
+		"apply change 7 and show change 7":                           "change apply, change show",
+		"delete tracker 9 and show campaign 9":                       "tracker delete, campaign get",
+		"merge customer 5 into customer 6, then show customer 6":     "ltv customer merge, ltv customers",
+		"delete tracker 9, then show the trackers":                   "tracker delete, tracker list",
 	} {
 		var got []string
 		for _, step := range runSearch(tree, []string{q}, defaultSearchLimit).Steps {
@@ -606,6 +656,14 @@ func TestSearchStepsStaySureOfPlainOrders(t *testing.T) {
 		}
 		if strings.Join(got, ", ") != want {
 			t.Errorf("%q: %v, want %s", q, got, want)
+		}
+	}
+	// A delete stays sure beside a plain task that search has no sure command for.
+	for _, q := range []string{
+		"show the report and delete tracker 9", "show the status of tracker 9, then delete tracker 9", "export its clicks first, then delete tracker 9", "pause campaign 42 and delete tracker 9",
+	} {
+		if sure := sureOrders(tree, q); !slices.Contains(sure, "step: p202 tracker delete") {
+			t.Errorf("%q is sure of %v, want the delete", q, sure)
 		}
 	}
 	// The table says which step is not sure.

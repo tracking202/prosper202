@@ -2101,9 +2101,11 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 // (ordersAmong), and reports whether it took the confidence from one. The
 // command stays listed.
 func doubtOrders(commands map[string]*commandInfo, a *searchAnswer, clauses []string) bool {
-	paths, known, needed := make([]string, len(a.Steps)), make([]bool, len(a.Steps)), false
+	paths, found, needed := make([]string, len(a.Steps)), make([]string, len(a.Steps)), false
 	for i, step := range a.Steps {
-		known[i] = step.GoodMatch
+		if step.GoodMatch && len(step.Results) > 0 {
+			found[i] = step.Results[0].Command
+		}
 		if len(step.Results) > 0 && requiresExplicitOrder(step.Results[0]) {
 			paths[i] = step.Results[0].Command
 			needed = needed || step.GoodMatch
@@ -2113,7 +2115,7 @@ func doubtOrders(commands map[string]*commandInfo, a *searchAnswer, clauses []st
 		return false
 	}
 	doubted := false
-	for i, ordered := range ordersAmong(a.Query, clauses, paths, known, commands) {
+	for i, ordered := range ordersAmong(a.Query, clauses, paths, found, commands) {
 		if paths[i] != "" && a.Steps[i].GoodMatch && !ordered {
 			a.Steps[i].GoodMatch, doubted = false, true
 		}

@@ -200,10 +200,11 @@ and a test fails for a command that is not on it. Search orders by it:
   intent of the part before it, and one that points back ("then apply it") prefers
   the command group the part before it found. A part that deletes, stops,
   replaces, applies or spends has `good_match` true only when every word of the
-  whole request is understood, so not in "check with Ana first, then delete
-  tracker 9"; `get_more_tools` leaves such a command out of `cli`. A table
-  prints the parts below the list and marks such a part "not a confident
-  match". Date ranges such as "between December 1 and yesterday" stay together.
+  whole request is understood, and each other part names a thing and does not
+  ask for a look before the order. So not in "check with Ana first, then delete
+  tracker 9", nor in "delete tracker 9, show me first"; `get_more_tools` leaves
+  such a command out of `cli`. A table prints the parts below the list and marks
+  such a part "not a confident match". Date ranges such as "between December 1 and yesterday" stay together.
   If search cannot express the entire range, it withholds the suggested
   command. Choose a report that accepts both `--time-from` and `--time-to` and
   set both dates as `YYYY-MM-DD`. In "list campaigns then show revenue last

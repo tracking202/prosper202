@@ -1149,7 +1149,8 @@ var searchCmd = &cobra.Command{
 		"or is its task's phrase word for word. intent in JSON says how the request was\n" +
 		"read. A request of several tasks (\"list the staged changes, then apply the\n" +
 		"first one\") is also answered part by part, under steps. A part that deletes,\n" +
-		"stops, replaces or spends is sure only when every other part is understood too.\n\n" +
+		"stops, replaces or spends is sure only when every other part is understood and\n" +
+		"names a thing.\n\n" +
 		"The first result is not always right: check it with --help. An agent that can\n" +
 		"afford the catalog still does well to read `p202 commands --brief`.",
 	Example: "  p202 search breakdown by browser\n  p202 search realtime traffic\n  p202 search dead links --json\n  p202 search undo url change",

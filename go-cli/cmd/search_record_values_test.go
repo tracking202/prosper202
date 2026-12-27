@@ -60,6 +60,10 @@ func TestSearchValuesOutsideTheRecordID(t *testing.T) {
 			}
 		})
 	}
+	// The right command, but no confident answer: 1.9.81 isn't sure of "set cpc" either.
+	if a := searchJSON(t, "set cpc of tracker 4 0.25"); rankOf(a, "p202 tracker update") != 1 {
+		t.Errorf("set cpc of tracker 4 0.25: tracker update is not first in %v", a.Results)
+	}
 	// A lookup may outrank the update, but 1.9.81 still lists the write.
 	for _, q := range []string{"set campaign 4: 12.50 payout", "set\u2003campaign 4:\u00a012.50 payout"} {
 		if a := searchJSON(t, q); rankOf(a, "p202 campaign update") == 0 {
