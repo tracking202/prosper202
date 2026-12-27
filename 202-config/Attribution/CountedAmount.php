@@ -35,8 +35,10 @@ final class CountedAmount
      *        click_payout, payable, deleted, superseded_reason and reverses_conv_id
      * @param bool $primary read the reversals from the primary (the worker,
      *        inside its transaction) rather than a read connection
+     * @param int|null $asOf count only the reversals recorded at or before
+     *        this time (a look back at what was known then); null for all
      */
-    public static function of(Connection $conn, array $row, bool $primary = false): ?int
+    public static function of(Connection $conn, array $row, bool $primary = false, ?int $asOf = null): ?int
     {
         foreach (self::COLUMNS as $column) {
             if (!array_key_exists($column, $row)) {
@@ -54,9 +56,10 @@ final class CountedAmount
 
         // The rows ClickValueCalculator nets: a reversal counts only when it
         // is payable and not deleted, like every other ledger row.
-        $sql = 'SELECT click_payout FROM 202_conversion_logs WHERE reverses_conv_id = ? AND deleted = 0 AND payable = 1';
+        $sql = 'SELECT click_payout FROM 202_conversion_logs WHERE reverses_conv_id = ? AND deleted = 0 AND payable = 1'
+            . ($asOf === null ? '' : ' AND conv_time <= ?');
         $stmt = $primary ? $conn->prepareWrite($sql) : $conn->prepareRead($sql);
-        $conn->bind($stmt, 'i', [(int) $row['conv_id']]);
+        $conn->bind($stmt, $asOf === null ? 'i' : 'ii', $asOf === null ? [(int) $row['conv_id']] : [(int) $row['conv_id'], $asOf]);
         $reversals = $conn->fetchAll($stmt);
         foreach ($reversals as $r) {
             $amount += Amount::toUnits((string) $r['click_payout']);

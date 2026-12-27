@@ -54,7 +54,7 @@ var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"conversion postback-auth", "readiness", "get set", "rotate"},
 	{"conversion saved-postback", "get list readiness", "apply-mode create update", "delete rotate"},
 	{"conversion shopify-refunds", "list", "record", "close"},
-	{"destination", "accounts campaigns check-payload conversion-actions deliveries get hash-match list", "backfill connect create geo-bids pick resend test update", "delete"},
+	{"destination", "accounts campaigns check-payload conversion-actions deliveries get hash-match list strategy", "backfill connect create geo-bids pick resend set-strategy test update", "delete"},
 	{"eval", "", "run", ""},
 	{"event", "", "send", ""},
 	{"forecast-event", "get list", "create update", "delete"},

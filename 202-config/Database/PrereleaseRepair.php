@@ -63,6 +63,7 @@ final class PrereleaseRepair
         'IngestionTime::repair' => 1,
         'ProviderReceiptSchema::repair' => 1,
         'SavedPostbackSchema::repair' => 1,
+        'OpenAiDeliverySchema::repair' => 1,
     ];
 
     private const string PREFIX = 'schema-';

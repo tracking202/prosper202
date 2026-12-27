@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Tests\Spend;
 
 use Api\V3\Controllers\AttributionController;
+use Api\V3\Controllers\DestinationsController;
 use Api\V3\Controllers\LtvController;
 use Api\V3\Controllers\ReportsController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\AttributionReports;
+use Prosper202\Attribution\ModelType;
 use Prosper202\DataEngine\ClickRollupSql;
 use Tests\Attribution\Support\AttributionDatabase;
 use Tracking202\Report\RotatorBreakdown;
@@ -35,7 +37,7 @@ final class CostOutsideTheReportsIntegrationTest extends TestCase
     private const EXTRA_RESET = [
         '202_dataengine', '202_spend_ledger', '202_ppc_networks', '202_ppc_network_variables', '202_custom_variables',
         '202_variable_sets2', '202_clicks_variable', '202_clicks_rotator', '202_rotators', '202_rotator_rules',
-        '202_customers', '202_users_pref', '202_landing_pages', '202_clicks_tracking',
+        '202_customers', '202_users_pref', '202_landing_pages', '202_clicks_tracking', '202_destinations',
     ];
     /** Each campaign's cost: four fifths of 10.00 and a later 0.30; the last fifth and 0.25. */
     private const BILLED = ['1' => 8.30, '2' => 2.25];
@@ -194,6 +196,38 @@ final class CostOutsideTheReportsIntegrationTest extends TestCase
                 self::assertEqualsWithDelta(array_sum($cost), array_sum(array_column($full['rows'], 'cost')), 1e-5, $dimension);
             }
         }
+    }
+
+    public function testDestinationAttributionExplainsBilledAndProvisionalClickCosts(): void
+    {
+        self::fixture("UPDATE 202_users SET user_timezone = 'America/New_York' WHERE user_id = 1");
+        self::fixture("INSERT INTO 202_destinations SET destination_id = 9, user_id = 1, type = 'openai_ads',
+            name = 'Store', settings = JSON_OBJECT('event_type', 'order_created'),
+            credentials = '', created_at = 1, updated_at = 1");
+        $this->addModel('Linear', ModelType::LINEAR);
+        $this->work();
+        $api = new DestinationsController(self::$db, 1);
+        $read = static fn (): array => $api->strategy(9, ['parts' => 'attribution'])['data']['attribution'];
+
+        $typed = $read();
+        self::assertSame('0.95000', $typed['sources'][0]['cost']);
+        self::assertArrayNotHasKey('spend_ledger', $typed);
+        $this->bill();
+        self::fixture("INSERT INTO 202_spend_ledger SET user_id = 1, platform = 'openai_ads',
+            account_ref = 'adacct_demo', ad_ref = 'ad_foreign', hour_start = {$this->hour},
+            spend = 90, currency = 'EUR', created_at = 0, updated_at = 0");
+        $billed = $read();
+        self::assertSame('10.55000', $billed['sources'][0]['cost']);
+        self::assertSame(7, $billed['sources'][0]['clicks']);
+        self::assertArrayHasKey('spend_ledger', $billed);
+        $ledger = $billed['spend_ledger'];
+        self::assertSame('USD', $ledger['currency']);
+        self::assertSame(1, $ledger['other_currency_rows']);
+        self::assertStringContainsString('America/New_York', $ledger['note']);
+        $comparison = (new AttributionController(self::$db, 1))->breakdown(
+            $this->window() + ['group_by' => 'traffic_source']
+        );
+        self::assertSame($comparison['spend_ledger'], $ledger);
     }
 
     public function testLtvSpendIsTheCampaignReportsCost(): void
