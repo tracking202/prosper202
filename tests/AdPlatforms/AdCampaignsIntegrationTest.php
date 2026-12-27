@@ -795,6 +795,8 @@ final class AdCampaignsIntegrationTest extends TestCase
         yield 'unsupported target bid' => [['target_strategy' => 'another_target', 'target_micros' => 25_000_000]];
         yield 'unknown strategy' => [['strategy' => 'unknown_bid']];
         yield 'strategy field could not be decoded' => [['strategy' => false]];
+        yield 'a cap in a field not known here' => [['strategy' => 'maximize_conversions', 'bid_cap_micros' => 700_000]];
+        yield 'a field not known here beside a target' => [['target_strategy' => 'target_cpa', 'target_micros' => 25_000_000, 'pacing' => 'even']];
     }
 
     /** @dataProvider incompleteBidCases */
@@ -859,7 +861,7 @@ final class AdCampaignsIntegrationTest extends TestCase
     {
         $id = $this->connect();
         $spec = ['name' => 'Budget trips', 'hints' => ['budget trips'], 'theme' => 'budget', 'like' => 'adgrp_2'];
-        foreach ([[], ['strategy' => 'automated_bid']] as $source) {
+        foreach ([[], ['strategy' => 'automated_bid', 'bid_cap_micros' => null]] as $source) {
             $this->adGroups['adgrp_2']['bidding_config'] = ['billing_event_type' => 'click'] + $source;
             $preview = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, true);
             self::assertSame(['billing_event_type' => 'click'], $preview['create']['bidding_config']);
@@ -868,6 +870,24 @@ final class AdCampaignsIntegrationTest extends TestCase
         $done = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, false);
         self::assertTrue($done['verified']);
         self::assertSame(['billing_event_type' => 'click'], $this->writes()[0]['body']['bidding_config']);
+    }
+
+    public function testACopyKeepsEveryFieldOfAnAudienceMultiplierOrIsRefused(): void
+    {
+        $id = $this->connect();
+        $spec = ['name' => 'Budget trips', 'hints' => ['budget trips'], 'theme' => 'budget', 'like' => 'adgrp_1'];
+        $this->adGroups['adgrp_1']['bidding_config']['custom_audience_bid_multipliers'][0]['max_bid_micros'] = null;
+        $copied = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, true)['create']['bidding_config'];
+        self::assertSame([['custom_audience_id' => 'aud_9', 'bid_multiplier_micros' => 1_500_000]], $copied['custom_audience_bid_multipliers']);
+
+        $this->adGroups['adgrp_1']['bidding_config']['custom_audience_bid_multipliers'][0]['max_bid_micros'] = 700_000;
+        try {
+            $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, false);
+            self::fail('a cap on an audience was left out of the copy');
+        } catch (AdPlatformUnavailable $e) {
+            self::assertSame(AdPlatformUnavailable::UNREADABLE, $e->reason);
+        }
+        self::assertSame([], $this->writes());
     }
 
     public function testAStagedCreateKeepsItsPreviewAndKeyOnRetry(): void

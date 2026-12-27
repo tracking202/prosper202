@@ -182,6 +182,9 @@ type mcpToolSpec struct {
 	// destructiveHint. Its kind stays mcpUpdate: it writes, and --read-only
 	// leaves it out.
 	Refreshes bool
+	// Spends: a create that can start spending at an ad platform, so it is
+	// annotated destructiveHint as turning something on there is.
+	Spends bool
 	// NotHosted: the tool reads an area the keys made for the hosted MCP
 	// server do not cover (AiConnect::READ_AREAS in api/v3), so that server
 	// does not offer it (mcpCatalog.HostedExcludes).
@@ -823,6 +826,7 @@ func (s mcpToolSpec) tool(root *cobra.Command) (mcpTool, error) {
 		t.Annotations.ReadOnlyHint = true
 		t.Annotations.IdempotentHint = true
 	case mcpCreate:
+		t.Annotations.DestructiveHint = s.Spends
 	case mcpUpdate:
 		t.Annotations.DestructiveHint = !s.Refreshes
 	case mcpDelete:

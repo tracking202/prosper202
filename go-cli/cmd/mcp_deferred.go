@@ -183,7 +183,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args: []mcpArg{idArg("connection_id", "Ad connection id.", true), adGroupArg()}, Required: []string{"target"},
 		Note:  "destination_strategy's target part suggests one, with how sure it is. " + adWriteNote,
 		Words: []string{"target cpa", "target cost per conversion", "set chatgpt ads bid", "chatgpt ads"}},
-	{Name: "ad_campaign_create_ad_group", Command: []string{"ad-campaign", "create-ad-group"}, Title: "Create an ad group for one theme", Kind: mcpCreate, OpenWorld: true,
+	{Name: "ad_campaign_create_ad_group", Command: []string{"ad-campaign", "create-ad-group"}, Title: "Create an ad group for one theme", Kind: mcpCreate, OpenWorld: true, Spends: true,
 		Args: []mcpArg{idArg("connection_id", "Ad connection id.", true), adObjectArg()}, Omit: []string{"hints-file"},
 		Required: []string{"name", "theme", "like", "hint"},
 		Note:     "Bidding copied from like; p202_theme added to its template; starts paused. " + adWriteNote,

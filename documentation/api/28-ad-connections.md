@@ -220,7 +220,8 @@ the list back; when OpenAI's answer has no readable list nothing is sent
 (`502`), since writing only the new ids would remove the campaign's own. An
 id that is not shaped like OpenAI's is refused before it reaches a request.
 
-When `like_ad_group` has an incomplete or unsupported bid, the create
+When `like_ad_group` has an incomplete or unsupported bid, or a bid
+setting Prosper202 does not know and would leave out of the copy, the create
 returns `502` with `details.reason` `unreadable_answer` before sending
 anything. Choose another source group or set an explicit `target`.
 Both creates and Target CPA updates require a readable billing event
@@ -248,7 +249,9 @@ For API keys held to AI agent limits, Target CPA updates use the bid
 checks against the current comparable Target CPA. A strategy switch with
 no comparable current bid calls for human approval. Creating an active ad
 group uses the checks for turning on an ad group within its parent campaign.
-Creating a paused group is a setup change. Previews remain read-only.
+Creating a paused group is a setup change. A `target` given to either is also
+checked as a bid change from the group it copies
+([AI agent limits](32-agent-guard.md)). Previews remain read-only.
 
 For other writes, OpenAI's answer or a read of the object after the write
 must name the object asked for with the change on it.

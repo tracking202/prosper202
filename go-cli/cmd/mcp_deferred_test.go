@@ -126,7 +126,7 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// With the next-offer explanations tools the catalogue measures 126,869.
 	// Raised to 130,100 when 1.9.81 merged into ChatGPT Ads strategy, bringing it to 130,084.
 	// Raised to 133,150 for the three ad group writes, bringing it to 133,066.
-	// Raised to 134,550 when 1.9.81 merged into the ad group writes, bringing it to 134,493.
+	// Raised to 134,550 when 1.9.81 merged into the ad group writes, bringing it to 134,534.
 	const budget = 134550
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
@@ -629,8 +629,10 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 		// A goal edit replaces its definition for the events still to come.
 		destructive["offer_pools_apply"] = true
 		destructive["goal_update"] = true
-		// New hints or a new target change what OpenAI serves and bids at once; a strategy change changes what it is told about sales.
-		destructive["ad_campaign_set_hints"], destructive["ad_campaign_set_target"], destructive["destination_set_strategy"] = true, true, true
+		// New hints or a new target change what OpenAI serves and bids at once, and a new ad group can start active and spend;
+		// a strategy change changes what it is told about sales.
+		destructive["ad_campaign_set_hints"], destructive["ad_campaign_set_target"], destructive["ad_campaign_create_ad_group"] = true, true, true
+		destructive["destination_set_strategy"] = true
 		if want := destructive[tool.Name]; tool.Annotations.DestructiveHint != want {
 			t.Errorf("%s destructiveHint %v, want %v", tool.Name, tool.Annotations.DestructiveHint, want)
 		}

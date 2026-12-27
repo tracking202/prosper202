@@ -6,6 +6,7 @@ namespace Tests\Api\V3;
 
 use Api\V3\Support\AiConnect;
 use PHPUnit\Framework\TestCase;
+use Prosper202\AgentGuard\Policy;
 use Prosper202\Database\DataSeeder;
 use Prosper202\Setup\ChatGptAdsSource;
 use Tests\Support\ScratchDir;
@@ -15,7 +16,7 @@ use Tests\Support\ScratchDir;
  * `php -S` over the scratch database, the install pointed at the stand-in Advertiser API
  * (tests/fixtures/openai-ads/fake_openai_ads.py). What a hosted assistant reads of a connection (never its key),
  * the key routes refused to it (AdConnectionKeyAccess), a check that needs write, a proposal that carries what it
- * would change, and a template preview that sends nothing.
+ * would change, a template preview that sends nothing, and an agent's bid changes held to the AI agent limits.
  *
  * @group integration
  */
@@ -35,7 +36,7 @@ final class AdCampaignsServedIntegrationTest extends TestCase
     private static string $tls = '';
     private static string $state = '';
     private static string $log = '';
-    /** @var array<string, string> api key by access ('full', and AiConnect's read, propose, write) */
+    /** @var array<string, string> api key by access ('full', AiConnect's read, propose, write, and 'agent': an AI connection's) */
     private static array $keys = [];
     private static ?string $stored = null;
     private static int $connection = 0;
@@ -149,7 +150,9 @@ final class AdCampaignsServedIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        self::q('DELETE FROM 202_ad_connections WHERE user_id = ' . self::USER);
+        foreach (['202_agent_guard', '202_agent_guard_log', '202_ad_connections'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id = " . self::USER);
+        }
         self::q('DELETE FROM 202_api_keys WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_user_role WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::USER);
@@ -166,10 +169,10 @@ final class AdCampaignsServedIntegrationTest extends TestCase
         $seeder->seedPermissions();
         $seeder->seedRolePermissions();
         self::q('INSERT INTO 202_user_role (user_id, role_id) VALUES (' . self::USER . ', 1)');
-        foreach (['full' => '*'] + array_combine(AiConnect::ACCESSES, array_map(static fn (string $a): string => (string) AiConnect::scopeFor($a), AiConnect::ACCESSES)) as $access => $scope) {
+        foreach (['full' => '*', 'agent' => '*'] + array_combine(AiConnect::ACCESSES, array_map(static fn (string $a): string => (string) AiConnect::scopeFor($a), AiConnect::ACCESSES)) as $access => $scope) {
             self::$keys[$access] = bin2hex(random_bytes(32));
-            self::q('INSERT INTO 202_api_keys (user_id, api_key, created_at, scope) VALUES (' . self::USER . ', '
-                . self::str(self::$keys[$access]) . ', ' . time() . ', ' . self::str($scope) . ')');
+            self::q('INSERT INTO 202_api_keys (user_id, api_key, created_at, scope, label) VALUES (' . self::USER . ', '
+                . self::str(self::$keys[$access]) . ', ' . time() . ', ' . self::str($scope) . ', ' . ($access === 'agent' ? "'AI: Claude'" : 'NULL') . ')');
         }
     }
 
@@ -256,6 +259,73 @@ final class AdCampaignsServedIntegrationTest extends TestCase
         self::assertIsArray($preview, 'the proposal carries a preview: ' . $raw);
         self::assertSame(['Spring sale', ['from' => 'active', 'to' => 'paused']], [$preview['record']['name'] ?? null, $preview['change']['status'] ?? null], $raw);
         self::assertSame([], array_values(array_filter(self::sentToOpenAi(), static fn (array $r): bool => $r['method'] === 'POST')), 'nothing sent to OpenAI');
+    }
+
+    /** @return list<string> the paths written at OpenAI so far */
+    private static function writtenAtOpenAi(): array
+    {
+        return array_column(array_filter(self::sentToOpenAi(), static fn (array $r): bool => $r['method'] === 'POST'), 'path');
+    }
+
+    /**
+     * An agent's bid change, and its ad group that starts active, reach OpenAI only as far as the limits allow: one
+     * they do not list gets default_action, one within the step runs, one over it asks, sent directly or applied.
+     */
+    public function testAnAgentsBidsAreHeldToTheLimitsBeforeOpenAiIsAsked(): void
+    {
+        $connection = '/ad-connections/' . self::$connection;
+        $target = $connection . '/ad-groups/adgrp_201/target';
+        $create = $connection . '/campaigns/cmpn_101/ad-groups';
+        $spec = ['name' => 'Trail shoes', 'hints' => ['trail shoes'], 'theme' => 'trail', 'like_ad_group' => 'adgrp_201', 'status' => 'active'];
+        [$status, , $raw] = self::call('full', 'POST', $target, ['target' => '30', 'switch_strategy' => true]);
+        self::assertSame(200, $status, 'a key the limits do not hold sets the bid: ' . $raw);
+        $before = self::writtenAtOpenAi();
+        self::assertSame(['/v1/ad_groups/adgrp_201'], $before);
+
+        $save = static function (string $default): void {
+            $policy = array_replace(Policy::starting('USD'), ['mode' => 'enforce', 'default_action' => $default, 'approval' => ['new_spend' => false],
+                'steps' => ['max_bid_change_pct' => 15, 'cooldown_hours' => 0], 'anomaly' => ['spend_multiple' => 0],
+                'tools' => ['ad_group_pause' => ['kind' => 'pause', 'action' => 'check', 'campaign_arg' => 'object_id']]]);
+            [$status, , $raw] = self::call('full', 'PUT', '/agent-guard', ['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
+            self::assertSame(200, $status, $raw);
+        };
+        $check = ['tool' => Policy::AD_GROUP_TARGET_TOOL, 'args' => ['object_id' => 'adgrp_201', 'target_micros' => 33_000_000], 'bids' => ['adgrp_201' => 30]];
+        foreach (['deny' => 'guard_denied', 'ask' => 'guard_ask'] as $default => $code) {
+            $save($default);
+            foreach ([[$target, ['target' => '33']], [$create, $spec], [$create, $spec + ['target' => '33']]] as [$path, $body]) {
+                [$status, $answer, $raw] = self::call('agent', 'POST', $path, $body);
+                self::assertSame([403, $code, 'unknown_tool'], [$status, $answer['code'] ?? null, $answer['details']['reasons'][0]['code'] ?? null], "$default $path: $raw");
+                [$status, , $raw] = self::call('agent', 'POST', $path . '?staged=1', $body);
+                self::assertSame($default === 'deny' ? 403 : 202, $status, "$default $path staged: $raw");
+            }
+            [, $answer, $raw] = self::call('agent', 'POST', '/agent-guard/check', $check);
+            self::assertSame([$default, false], [$answer['data']['decision'] ?? null, $answer['data']['may_run'] ?? null], $raw);
+        }
+        self::assertSame($before, self::writtenAtOpenAi(), 'nothing an agent sent reached OpenAI');
+
+        $save('allow');
+        [, $answer, $raw] = self::call('agent', 'POST', '/agent-guard/check', $check);
+        self::assertSame(['allow', true], [$answer['data']['decision'] ?? null, $answer['data']['may_run'] ?? null], $raw);
+        [$status, $answer, $raw] = self::call('agent', 'POST', $target, ['target' => '33']);
+        self::assertSame([200, 33_000_000], [$status, $answer['data']['record']['bidding_config']['target_micros'] ?? null], $raw);
+        [$status, $answer, $raw] = self::call('agent', 'POST', $create, $spec + ['target' => '35']);
+        self::assertSame([200, true, 'active', 35_000_000], [$status, $answer['data']['verified'] ?? null, $answer['data']['record']['status'] ?? null,
+            $answer['data']['record']['bidding_config']['target_micros'] ?? null], $raw);
+        $ran = self::writtenAtOpenAi();
+        self::assertSame([...$before, '/v1/ad_groups/adgrp_201', '/v1/ad_groups'], $ran);
+
+        [$status, $answer, $raw] = self::call('agent', 'POST', $create . '?staged=1', $spec + ['target' => '66']);
+        self::assertSame(202, $status, $raw);
+        $apply = '/staged-changes/' . rawurlencode((string) $answer['data']['change_id']) . '/apply';
+        foreach ([[$target, ['target' => '66']], [$create, $spec + ['target' => '66']], [$create, ['status' => 'paused', 'target' => '66'] + $spec], [$apply, []]] as [$path, $body]) {
+            [$status, $answer, $raw] = self::call('agent', 'POST', $path, $body);
+            self::assertSame([403, 'guard_ask', ['step_too_big']], [$status, $answer['code'] ?? null, array_column($answer['details']['reasons'] ?? [], 'code')], "$path: $raw");
+        }
+        self::assertSame($ran, self::writtenAtOpenAi(), 'no bid over the step reached OpenAI');
+        [, $answer, $raw] = self::call('full', 'GET', '/agent-guard/log?limit=5');
+        self::assertEquals(array_fill(0, 4, [33, 66, 100]), array_map(static fn (array $e): array => [$e['from'], $e['to'], $e['change_pct']], array_slice($answer['data'], 0, 4)), $raw);
+        [$status, $answer, $raw] = self::call('full', 'POST', $apply, []);
+        self::assertSame([200, 66_000_000], [$status, $answer['data']['result']['record']['bidding_config']['target_micros'] ?? null], 'a person applies it: ' . $raw);
     }
 
     /** A template preview reads and sends nothing; the push says what it replaced. */

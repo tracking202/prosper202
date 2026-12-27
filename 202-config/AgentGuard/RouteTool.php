@@ -58,7 +58,7 @@ final class RouteTool
      * @param array<string, mixed> $policy
      * @param array<string, mixed> $body the request body
      * @param array<string, mixed>|null $preview the server's saved preview, when applying a staged write
-     * @return array{tool: string, args: array<string, string|int>}
+     * @return array{tool: string, args: array<string, string|int|null>}
      */
     public static function of(string $method, string $path, string $area, array $policy, array $body = [], ?array $preview = null): array
     {
@@ -74,14 +74,16 @@ final class RouteTool
 
             return ['tool' => Policy::AD_GROUP_TARGET_TOOL, 'args' => $args];
         }
+        $newGroup = [];
         if ($method === 'POST' && preg_match(self::AD_GROUP_CREATE, $path, $m) === 1) {
+            $newGroup = self::newGroupArgs((int) $m[1], $body, $preview);
             // Anything but paused is held as active (#11): the handler refuses
             // an unknown status, and a saved preview without one is not paused.
             $status = $preview === null ? ($body['status'] ?? 'paused') : ($preview['create']['status'] ?? null);
             if ($status !== 'paused') {
                 return [
                     'tool' => 'ad_group_activate',
-                    'args' => ['connection_id' => (int) $m[1], 'level' => 'campaigns', 'object_id' => rawurldecode($m[2])],
+                    'args' => ['connection_id' => (int) $m[1], 'level' => 'campaigns', 'object_id' => rawurldecode($m[2])] + $newGroup,
                 ];
             }
         }
@@ -104,11 +106,61 @@ final class RouteTool
             : [$area . '.write', Policy::SETUP_TOOL];
         foreach ($candidates as $name) {
             if (array_key_exists($name, $tools)) {
-                return ['tool' => $name, 'args' => ['method' => $method, 'path' => $path]];
+                return ['tool' => $name, 'args' => ['method' => $method, 'path' => $path] + $newGroup];
             }
         }
 
-        return ['tool' => $candidates[0], 'args' => ['method' => $method, 'path' => $path]];
+        return ['tool' => $candidates[0], 'args' => ['method' => $method, 'path' => $path] + $newGroup];
+    }
+
+    /**
+     * The target a new ad group is given and the ad group it copies; nothing when the request names no target, since
+     * the bid is then the copied one. Applying a proposal sends the preview's amount, so that is the one read.
+     *
+     * @param array<string, mixed> $body
+     * @param array<string, mixed>|null $preview
+     * @return array<string, string|int|null>
+     */
+    private static function newGroupArgs(int $connectionId, array $body, ?array $preview): array
+    {
+        if (($body['target'] ?? null) === null) {
+            return [];
+        }
+        $micros = $preview['create']['bidding_config']['target_micros'] ?? null;
+        if ($preview === null) {
+            try {
+                $micros = OpenAiAdsCampaigns::micros($body['target'], 'target');
+            } catch (AdConnectionInputException) {
+                // Kept as null: the guard's bid check refuses a target with no usable amount.
+            }
+        }
+
+        return [
+            'connection_id' => $connectionId,
+            'like_ad_group' => is_string($body['like_ad_group'] ?? null) ? $body['like_ad_group'] : '',
+            'target_micros' => is_int($micros) ? $micros : null,
+        ];
+    }
+
+    /**
+     * The bid change in making a new ad group with its own target: from the bid of the ad group it copies to that
+     * target. Null for any other call, and for a new ad group that names no target.
+     *
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @return array{tool: string, args: array<string, mixed>}|null
+     */
+    public static function newGroupTarget(array $call): ?array
+    {
+        $args = $call['args'];
+        if (!array_key_exists('like_ad_group', $args) || !array_key_exists('target_micros', $args)
+            || !(self::isActiveAdGroupCreate($call) || in_array($call['tool'], [Policy::SETUP_TOOL, 'ad-connections.write'], true))
+        ) {
+            return null;
+        }
+
+        return ['tool' => Policy::AD_GROUP_TARGET_TOOL, 'args' => [
+            'connection_id' => $args['connection_id'] ?? 0, 'level' => 'ad-groups', 'object_id' => $args['like_ad_group'], 'target_micros' => $args['target_micros'],
+        ]];
     }
 
     /**

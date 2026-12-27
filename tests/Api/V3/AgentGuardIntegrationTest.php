@@ -627,6 +627,134 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertNull($gate->check(self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::STAGED, true, $body));
     }
 
+    public static function unlistedAdGroupWrites(): iterable
+    {
+        $target = '/ad-connections/4/ad-groups/adgrp_7/target';
+        $create = '/ad-connections/4/campaigns/cmpn_7/ad-groups';
+        foreach (['deny' => 'deny', 'ask' => 'ask', 'allow' => 'allow'] as $default => $expected) {
+            yield "$default: a bid change" => [$default, $target, ['target' => '33'], $expected];
+            yield "$default: an active ad group" => [$default, $create, ['like_ad_group' => 'adgrp_7', 'status' => 'active'], $expected];
+            yield "$default: an active ad group at its own target" => [$default, $create, ['like_ad_group' => 'adgrp_7', 'status' => 'active', 'target' => '33'], $expected];
+        }
+        yield 'allow: a bid change over the step' => ['allow', $target, ['target' => '60'], 'ask', 'step_too_big'];
+        yield 'allow: an active ad group over the step' => ['allow', $create, ['like_ad_group' => 'adgrp_7', 'status' => 'active', 'target' => '60'], 'ask', 'step_too_big'];
+    }
+
+    /**
+     * A write the policy does not list gets default_action, or a stricter answer, sent directly, proposed or applied,
+     * and the check answers what the write gets.
+     *
+     * @dataProvider unlistedAdGroupWrites
+     * @param array<string, string> $body
+     */
+    public function testAnUnlistedAdGroupWriteIsNeverLooserThanTheDefault(string $default, string $path, array $body, string $expected, string $code = 'unknown_tool'): void
+    {
+        self::api()->put(self::settings([
+            'mode' => 'enforce', 'default_action' => $default, 'approval' => ['new_spend' => false],
+            'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'tools' => ['ad_group_pause' => ['kind' => 'pause', 'action' => 'check', 'campaign_arg' => 'object_id']],
+        ]));
+        $gate = self::gate(self::AI_KEY, targetBid: static fn (): int => 30_000_000);
+        $preview = isset($body['status'])
+            ? ['create' => ['status' => 'active', 'bidding_config' => ['target_micros' => isset($body['target']) ? (int) $body['target'] * 1_000_000 : 30_000_000]]]
+            : null;
+        $call = \Prosper202\AgentGuard\RouteTool::of('POST', $path, 'ad-connections', ['tools' => []], $body);
+        $check = self::api()->check(['tool' => $call['tool'], 'args' => $call['args'], 'bids' => ['adgrp_7' => 30]])['data'];
+        self::assertSame([$expected, $expected === 'allow'], [$check['decision'], $check['may_run']]);
+
+        foreach ([AgentGuardGate::DIRECT => null, AgentGuardGate::APPLY => $preview] as $source => $saved) {
+            $write = static fn (): ?int => $gate->check(self::USER, 'POST', $path, 'ad-connections', $source, true, $body, $saved);
+            if ($expected === 'allow') {
+                try {
+                    self::assertIsInt($write(), $source);
+                } finally {
+                    $gate->release(self::USER);
+                }
+                self::q('DELETE FROM 202_agent_guard_log WHERE user_id = ' . self::USER);
+                continue;
+            }
+            $refusal = self::guardRefusal($write);
+            self::assertSame($expected === 'deny' ? ErrorCode::GUARD_DENIED : ErrorCode::GUARD_ASK, $refusal->errorCode(), $source);
+            self::assertSame([$expected, $code], [$refusal->getDetails()['decision'], $refusal->getDetails()['reasons'][0]['code']], $source);
+            self::assertSame($check['reasons'], $refusal->getDetails()['reasons'], $source);
+        }
+
+        $propose = static fn (): ?int => $gate->check(self::USER, 'POST', $path, 'ad-connections', AgentGuardGate::STAGED, true, $body, $preview);
+        if ($expected === 'deny') {
+            self::assertSame(['deny', 'unknown_tool'], [self::guardRefusal($propose)->getDetails()['decision'], self::log()[0]['reasons'][0]['code']]);
+        } else {
+            self::assertNull($propose(), 'proposed for a person to apply');
+        }
+    }
+
+    public function testANewAdGroupsTargetIsJudgedAndLoggedAsRaisingTheBidItCopies(): void
+    {
+        $settings = ['mode' => 'enforce', 'approval' => ['new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24]];
+        self::api()->put(self::settings($settings));
+        $raise = '/ad-connections/4/ad-groups/adgrp_7/target';
+        $create = '/ad-connections/4/campaigns/cmpn_7/ad-groups';
+        $gate = self::gate(self::AI_KEY, targetBid: static function (int $account, string $currency, array $args): int {
+            self::assertSame([self::USER, 'USD', 4, 'adgrp_7'], [$account, $currency, $args['connection_id'], $args['object_id']]);
+            return 30_000_000;
+        });
+        $send = static fn (string $path, array $body, string $source = AgentGuardGate::DIRECT, ?array $preview = null): ?int
+            => $gate->check(self::USER, 'POST', $path, 'ad-connections', $source, true, $body, $preview);
+        $raised = self::guardRefusal(fn () => $send($raise, ['target' => '60']))->getDetails();
+        self::assertSame(['ask', ['step_too_big']], [$raised['decision'], array_column($raised['reasons'], 'code')]);
+
+        foreach (['active', 'paused'] as $status) {
+            $body = ['like_ad_group' => 'adgrp_7', 'status' => $status, 'target' => '60'];
+            $preview = ['create' => ['status' => $status, 'bidding_config' => ['target_micros' => 60_000_000]]];
+            foreach ([[AgentGuardGate::DIRECT, null], [AgentGuardGate::APPLY, $preview]] as [$source, $saved]) {
+                $refusal = self::guardRefusal(fn () => $send($create, $body, $source, $saved))->getDetails();
+                self::assertSame(['ask', $raised['reasons']], [$refusal['decision'], $refusal['reasons']], "$status $source");
+                $entry = self::log()[0];
+                self::assertEquals([30, 60, 100], [$entry['from'], $entry['to'], $entry['change_pct']], "$status $source");
+                self::assertSame(['adgrp_7', 60_000_000, false], [$entry['args']['like_ad_group'], $entry['args']['target_micros'], $entry['executed']]);
+            }
+            $below = $send($create, ['target' => '33'] + $body);
+            $gate->release(self::USER);
+            self::assertIsInt($below, $status);
+            $entry = self::log()[0];
+            self::assertEquals([$below, 'allow', true, 30, 33, 10], [$entry['id'], $entry['decision'], $entry['executed'], $entry['from'], $entry['to'], $entry['change_pct']], $status);
+            self::q('DELETE FROM 202_agent_guard_log WHERE user_id = ' . self::USER);
+        }
+        self::assertSame('bad_value', self::guardRefusal(fn () => $send($create, ['like_ad_group' => 'adgrp_7', 'status' => 'active', 'target' => 60]))->getDetails()['reasons'][0]['code']);
+
+        // The check answers the same from the bid it is given.
+        foreach (['ad_group_activate' => ['level' => 'campaigns', 'object_id' => 'cmpn_7'], Policy::SETUP_TOOL => []] as $tool => $args) {
+            $given = ['tool' => $tool, 'args' => $args + ['like_ad_group' => 'adgrp_7', 'target_micros' => 60_000_000]];
+            $check = self::api()->check($given + ['bids' => ['adgrp_7' => 30]])['data'];
+            self::assertSame(['ask', $raised['reasons']], [$check['decision'], $check['reasons']], $tool);
+            self::assertEquals([30, 60, 100], [$check['from'], $check['to'], $check['change_pct']], $tool);
+            self::assertSame('unknown_current', self::api()->check($given)['data']['reasons'][0]['code'], $tool);
+        }
+
+        // A rule for bid changes holds a new ad group's own target, and not a copied bid.
+        $tools = Policy::starting('USD')['tools'];
+        $tools[Policy::AD_GROUP_TARGET_TOOL] = ['action' => 'deny'] + $tools[Policy::AD_GROUP_TARGET_TOOL];
+        self::api()->put(self::settings($settings + ['tools' => $tools]));
+        $denied = self::guardRefusal(fn () => $send($create, ['like_ad_group' => 'adgrp_7', 'status' => 'active', 'target' => '30']))->getDetails();
+        self::assertSame(['deny', 'tool_denied'], [$denied['decision'], $denied['reasons'][0]['code']]);
+        $unread = self::gate(self::AI_KEY, targetBid: static fn () => self::fail('a copied bid needs no read'));
+        self::assertIsInt($unread->check(self::USER, 'POST', $create, 'ad-connections', AgentGuardGate::DIRECT, true, ['like_ad_group' => 'adgrp_7', 'status' => 'active']));
+        $unread->release(self::USER);
+    }
+
+    public function testANewAdGroupsBidIsNotCountedAsADailyBudget(): void
+    {
+        self::syncSpend();
+        $tools = Policy::starting('USD')['tools'];
+        $tools['ad_group_activate'] = ['kind' => 'create', 'action' => 'check', 'campaign_arg' => 'object_id'];
+        self::api()->put(self::settings(['mode' => 'enforce', 'approval' => ['new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24], 'tools' => $tools]));
+        $gate = self::gate(self::AI_KEY, targetBid: static fn (): int => 30_000_000);
+        $id = $gate->check(self::USER, 'POST', '/ad-connections/4/campaigns/cmpn_7/ad-groups', 'ad-connections', AgentGuardGate::DIRECT, true,
+            ['like_ad_group' => 'adgrp_7', 'status' => 'active', 'target' => '33']);
+        $gate->release(self::USER);
+        $entry = self::log()[0];
+        self::assertSame([$id, 'create', true, null, 33_000_000], [$entry['id'], $entry['kind'], $entry['executed'], $entry['to'], $entry['args']['target_micros']]);
+    }
+
     public function testActiveAdGroupCreationNeedsApprovalAndHonorsTheKillSwitch(): void
     {
         $oldTools = Policy::starting('USD')['tools'];

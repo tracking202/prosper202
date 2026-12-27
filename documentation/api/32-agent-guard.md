@@ -34,10 +34,21 @@ changes them, signed in or with a key they do not hold. `POST
 
 Every write a held key sends through the v3 API is one of the policy's tools:
 `ad_campaign_pause`, `ad_group_pause`, `ad_pause`, `ad_campaign_activate`,
-`ad_group_activate`, `ad_activate`, `ad_tracking_template`,
-`ad_event_settings`, `delete`, or `setup_change` for any other change. A tool
-for one area (`campaigns.write`, `rotators.delete`) takes the general one's
-place when the policy lists it.
+`ad_group_activate`, `ad_activate`, `ad_group_set_target`,
+`ad_tracking_template`, `ad_event_settings`, `delete`, or `setup_change` for
+any other change. A tool for one area (`campaigns.write`, `rotators.delete`)
+takes the general one's place when the policy lists it.
+
+`ad_group_set_target` is a change to a ChatGPT Ads ad group's Target CPA, a
+`bid` checked against the target the ad group has now at OpenAI.
+
+Creating a ChatGPT Ads ad group that starts active is judged as
+`ad_group_activate`, with the campaign as its `object_id`. Creating a paused
+one is a `setup_change`. A new ad group with its own `target`, active or
+paused, is also judged as `ad_group_set_target`: from the target of the ad
+group it copies to the new one. The stricter of the two answers holds, and
+the log keeps the bid `from` and `to`. A new ad group that copies its bid is
+not a bid change.
 
 A write that removes something without being sent as `DELETE` is checked as a
 `delete`: deleting or resetting subids, undoing an upload, merging LTV
@@ -154,7 +165,10 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
   a person first.
 - `tools`: `action` is `allow`, `check` (held to the caps and steps), `ask` or
   `deny`; deny wins over ask. A tool the policy does not list gets
-  `default_action`.
+  `default_action`. Under `allow`, two of them are still checked by the rule
+  an account starts with: `ad_group_set_target`, and `ad_group_activate` for
+  an ad group created active. So limits saved before these writes existed
+  hold them too.
 
 `PUT` saves the three fields whole; unknown keys are refused, never dropped.
 A limit the policy leaves out is saved at its starting value (the values a
@@ -191,6 +205,19 @@ toward the change limit and the cooldown, and its new budget is laid over the
 budgets the next check is given. Every check to one account is made one at a
 time, so two cannot both be let through on the same count or the same cap (409
 `conflict` after 15 seconds' wait).
+
+The check also answers for Prosper202's own writes, by the tool's name and the
+arguments the log shows for it. It does not read OpenAI, so give the current
+targets in `bids` by ad group id; without them a bid change asks. For a bid
+change, send `object_id` (the ad group) and `target_micros`. For an ad group
+created active, send `ad_group_activate` with `level` `campaigns` and
+`object_id` (the campaign), and for one with its own target also
+`like_ad_group` and `target_micros`.
+
+```http
+POST /api/v3/agent-guard/check
+{"tool": "ad_group_set_target", "args": {"object_id": "adgrp_12", "target_micros": 33000000}, "bids": {"adgrp_12": 30}}
+```
 
 ## The log
 

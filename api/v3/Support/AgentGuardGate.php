@@ -148,16 +148,7 @@ final class AgentGuardGate
             }
             $guard = $this->guard($accountId);
             $call = RouteTool::of($method, $path, $area, $guard['policy'], $body, $preview);
-            $tool = $call['tool'];
-            if (($tool === Policy::AD_GROUP_TARGET_TOOL || RouteTool::isActiveAdGroupCreate($call))
-                && !isset($guard['policy']['tools'][$tool])
-            ) {
-                // Saved policies from before these routes must still check
-                // their bid or activation. Keep any policy's explicit rule.
-                $guard['policy']['tools'][$tool] = Policy::starting((string) $guard['policy']['currency'])['tools'][$tool];
-            }
-
-            $bids = $source === self::STAGED ? null : $this->checkedBidsForCall($accountId, $guard['policy'], $call);
+            $bids = $source === self::STAGED ? null : $this->checkedBidsForCall($accountId, $guard['policy'], RouteTool::newGroupTarget($call) ?? $call);
 
             return $this->decideAndRecord($accountId, $guard, $call, $method, $path, $source, $stageable, $bids);
         } catch (\Throwable $e) {
@@ -308,10 +299,31 @@ final class AgentGuardGate
     }
 
     /**
-     * The engine's decision with the account's live state, an allow that
-     * rested on something unknown turned into an ask, every write but a pause
-     * refused while the kill switch is on, and a kill switch the figures
-     * tripped kept on until a person resets it (enforce only).
+     * The policy a call is judged by. A policy saved before the bid and
+     * active ad group writes existed does not list them: where it allows what
+     * it does not list, they are still held to the starting rule. Where it
+     * asks or denies, that answer stands, since the starting rule can allow.
+     *
+     * @param array<string, mixed> $policy
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @return array<string, mixed>
+     */
+    private static function policyFor(array $policy, array $call): array
+    {
+        $tool = $call['tool'];
+        if (($policy['default_action'] ?? null) === 'allow' && !isset($policy['tools'][$tool])
+            && ($tool === Policy::AD_GROUP_TARGET_TOOL || RouteTool::isActiveAdGroupCreate($call))
+        ) {
+            $policy['tools'][$tool] = Policy::starting((string) $policy['currency'])['tools'][$tool];
+        }
+
+        return $policy;
+    }
+
+    /**
+     * The decision for one call. A new ad group with its own target is also
+     * a bid change, from the bid of the ad group it copies: the stricter of
+     * the two answers holds, and the answer carries the bid from and to.
      *
      * @param array<string, mixed> $guard
      * @param array{tool: string, args: array<string, mixed>} $call
@@ -320,7 +332,47 @@ final class AgentGuardGate
      */
     public function decide(int $accountId, array $guard, array $call, int $nowMs, ?array $budgets = null, ?string $budgetsUnknown = null, ?array $bids = null): array
     {
-        $policy = $guard['policy'];
+        $res = $this->decideOne($accountId, $guard, $call, $nowMs, $budgets, $budgetsUnknown, $bids);
+        $target = RouteTool::newGroupTarget($call);
+        if ($target === null) {
+            return $res;
+        }
+        $bid = $this->decideOne($accountId, $guard, $target, $nowMs, $budgets, $budgetsUnknown, $bids);
+        $rank = ['allow' => 0, 'ask' => 1, 'deny' => 2];
+        $both = $rank[$bid['decision']] > $rank[$res['decision']] ? [$bid, $res] : [$res, $bid];
+        $res['decision'] = $both[0]['decision'];
+        $res['reasons'] = [];
+        foreach ($both as $one) {
+            foreach ($one['decision'] === 'allow' && $res['decision'] !== 'allow' ? [] : $one['reasons'] as $reason) {
+                if (!in_array($reason, $res['reasons'], true)) {
+                    $res['reasons'][] = $reason;
+                }
+            }
+        }
+        // The log's `to` of a budget or a create is a daily budget the caps add up: a bid never goes there.
+        if (!in_array($res['kind'], ['budget', 'create'], true)) {
+            foreach (['from', 'to', 'change_pct'] as $field) {
+                $res[$field] = $bid[$field] ?? null;
+            }
+        }
+
+        return $res;
+    }
+
+    /**
+     * The engine's decision with the account's live state, an allow that
+     * rested on something unknown turned into an ask, every write but a pause
+     * refused while the kill switch is on, and a kill switch the figures
+     * tripped kept on until a person resets it (enforce only).
+     *
+     * @param array<string, mixed> $guard
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @param array<string, float>|null $bids
+     * @return array<string, mixed>
+     */
+    private function decideOne(int $accountId, array $guard, array $call, int $nowMs, ?array $budgets, ?string $budgetsUnknown, ?array $bids): array
+    {
+        $policy = self::policyFor($guard['policy'], $call);
         $conn = new Connection($this->db);
         $rule = $policy['tools'][$call['tool']] ?? null;
         $kind = is_array($rule) && is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other';
@@ -412,6 +464,7 @@ final class AgentGuardGate
      */
     private function checkedBidsForCall(int $accountId, array $policy, array $call): ?array
     {
+        $policy = self::policyFor($policy, $call);
         $rule = $policy['tools'][$call['tool']] ?? null;
         $args = $call['args'];
         if ($call['tool'] !== Policy::AD_GROUP_TARGET_TOOL || ($rule['kind'] ?? null) !== 'bid'

@@ -481,7 +481,8 @@ final class OpenAiAdsCampaigns
 
     /**
      * Bid fields to send for a readable source, or null when a copy would
-     * change its strategy. An empty array is OpenAI's intentional AutoBid.
+     * change its strategy or leave out a setting, such as a cap in a field
+     * not known here. An empty array is OpenAI's intentional AutoBid.
      *
      * @param array<string, mixed> $raw source fields before read normalization
      * @param array<string, mixed> $bid normalized bidding fields
@@ -489,9 +490,16 @@ final class OpenAiAdsCampaigns
      */
     private static function copyBid(array $raw, array $bid): ?array
     {
-        foreach (['strategy', 'target_strategy', 'target_micros', 'max_bid_micros'] as $field) {
-            if (isset($raw[$field]) && $bid[$field] === null) {
+        foreach ($raw as $field => $value) {
+            if ($value !== null && ($bid[$field] ?? null) === null) {
                 return null;
+            }
+        }
+        foreach ($raw['custom_audience_bid_multipliers'] ?? [] as $i => $multiplier) {
+            foreach ($multiplier as $field => $value) {
+                if ($value !== null && !isset($bid['custom_audience_bid_multipliers'][$i][$field])) {
+                    return null;
+                }
             }
         }
         $strategy = $bid['strategy'];

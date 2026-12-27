@@ -78,7 +78,7 @@ SEED = {
     ],
     'ad_groups': [
         {'id': 'adgrp_201', 'campaign_id': 'cmpn_101', 'created_at': 1735689600, 'updated_at': 1735862400, 'name': 'Running shoes',
-         'description': None, 'context_hints': [], 'status': 'active', 'bidding_config': {}, 'landing_page_configuration': None,
+         'description': None, 'context_hints': [], 'status': 'active', 'bidding_config': {'billing_event_type': 'click'}, 'landing_page_configuration': None,
          'serving_issues': []},
     ],
     'ads': [
@@ -93,6 +93,14 @@ SEED = {
     'insights': {'cmpn_101': (1200, 36, 18.42), 'cmpn_102': (980, 29, 14.86)},
 }
 LEVELS = {'campaigns', 'ad_groups', 'ads'}
+
+
+def target_bid(config):
+    """A bid as an ad group answers it: a target strategy is read back as target_strategy."""
+    config = dict(config)
+    if config.get('strategy') in ('target_cpa', 'target_cpc'):
+        config['target_strategy'] = config.pop('strategy')
+    return config
 
 
 class State:
@@ -314,6 +322,12 @@ class Handler(BaseHTTPRequestHandler):
         level, oid, action = match.groups()
         rows = d[level]
         if oid is None:
+            if method == 'POST' and level == 'ad_groups':
+                STATE.counter += 1
+                row = {'id': 'adgrp_%d' % STATE.counter, 'description': None, 'serving_issues': []}
+                row.update(body, bidding_config=target_bid(body.get('bidding_config') or {}))
+                rows.append(row)
+                return 200, row
             if method != 'GET':
                 return 405, {'error': {'message': 'Creating is not part of this stand-in'}}
             parent = {'ad_groups': 'campaign_id', 'ads': 'ad_group_id'}.get(level)
@@ -341,6 +355,10 @@ class Handler(BaseHTTPRequestHandler):
                         return 400, {'error': {'message': 'Invalid landing_page_configuration.query_string_template: landing page'
                                                ' query string template contains reserved query parameter(s): ' + repr(reserved)}}
                 row[field] = body[field]
+        if level == 'ad_groups' and 'context_hints' in body:
+            row['context_hints'] = body['context_hints']
+        if level == 'ad_groups' and 'bidding_config' in body:
+            row['bidding_config'] = target_bid(body['bidding_config'])
         return 200, row
 
     def events(self, query, body, auth):
