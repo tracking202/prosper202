@@ -6,7 +6,8 @@ Campaign and landing-page list and detail calls normally assign missing
 public IDs. Starting with 1.9.81, send `X-P202-Skip-Initialization: 1`
 to leave those IDs unchanged. The same preference prevents tracking code
 lookups from creating missing IDs or initializing postback settings.
-A snippet that needs a missing public ID returns a validation error.
+A snippet that needs a missing public ID returns a validation error;
+list the campaigns or landing pages once without the header to fill it in.
 The postback-code response explains a missing token in
 `postback_token_withheld`. This preference does not change permissions
 or disable explicit writes. Older servers can ignore it.

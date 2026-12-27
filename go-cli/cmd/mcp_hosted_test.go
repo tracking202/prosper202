@@ -752,7 +752,12 @@ func TestMCPSetupLookupsFollowServerMode(t *testing.T) {
 			found := 0
 			for _, tool := range cat.Tools {
 				switch tool.Name {
-				case "campaign_list", "campaign_get", "landing_page_list", "landing_page_get", "landing_page_check", "landing_page_code", "conversion_postback_url":
+				case "campaign_list", "campaign_get", "landing_page_list", "landing_page_get":
+					found++
+					if !tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint || tool.Annotations.DestructiveHint {
+						t.Errorf("%s is not marked a read: %+v", tool.Name, tool.Annotations)
+					}
+				case "landing_page_check", "landing_page_code", "conversion_postback_url":
 					found++
 					if tool.Annotations.ReadOnlyHint != suppress {
 						t.Errorf("%s readOnlyHint = %v", tool.Name, tool.Annotations.ReadOnlyHint)
@@ -762,38 +767,49 @@ func TestMCPSetupLookupsFollowServerMode(t *testing.T) {
 			if found != 7 {
 				t.Fatalf("listed %d lookups", found)
 			}
-			got := make(chan string, 4)
+			got := make(chan string, 1)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/versions" {
 					_, _ = w.Write([]byte(`{"data":{"preferred":"v3","supported":["v3"]}}`))
 					return
 				}
-				if r.URL.Path == "/api/v3/campaigns" {
-					got <- r.Header.Get("X-P202-Skip-Initialization")
-				}
+				got <- r.Method + " " + r.URL.Path + " " + r.Header.Get("X-P202-Skip-Initialization")
 				_, _ = w.Write([]byte(`{"data":[]}`))
 			}))
 			t.Cleanup(srv.Close)
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
 			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
-			args := []string{"mcp", "call", "campaign_list", "--input", "{}"}
-			if tc.readOnly {
-				args = append(args, "--read-only")
+			skip := ""
+			if suppress {
+				skip = "1"
 			}
-			if tc.staged {
-				args = append([]string{"--staged"}, args...)
-			}
-			if _, stderr, err := mcpExecute(t, args...); err != nil {
-				t.Fatalf("%v: %s", err, stderr)
-			}
-			select {
-			case header := <-got:
-				if (header == "1") != suppress {
-					t.Errorf("initialization preference = %q", header)
+			for _, call := range []struct{ tool, input, want string }{
+				{"campaign_list", "{}", "GET /api/v3/campaigns 1"},
+				{"campaign_get", `{"id":"7"}`, "GET /api/v3/campaigns/7 1"},
+				{"landing_page_list", "{}", "GET /api/v3/landing-pages 1"},
+				{"landing_page_get", `{"id":"7"}`, "GET /api/v3/landing-pages/7 1"},
+				// Its code needs the public ID, so an ordinary session may make one.
+				{"landing_page_code", `{"id":"7"}`, "GET /api/v3/landing-pages/7/code " + skip},
+			} {
+				args := []string{"mcp", "call", call.tool, "--input", call.input}
+				if tc.readOnly {
+					args = append(args, "--read-only")
 				}
-			default:
-				t.Fatal("campaign request did not arrive")
+				if tc.staged {
+					args = append([]string{"--staged"}, args...)
+				}
+				if _, stderr, err := mcpExecute(t, args...); err != nil {
+					t.Fatalf("%s: %v: %s", call.tool, err, stderr)
+				}
+				select {
+				case request := <-got:
+					if request != call.want {
+						t.Errorf("%s sent %q, want %q", call.tool, request, call.want)
+					}
+				default:
+					t.Fatalf("%s sent no request", call.tool)
+				}
 			}
 		})
 	}

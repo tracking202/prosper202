@@ -52,6 +52,15 @@ func ReadOnlyMode() bool {
 	return readOnlyMode
 }
 
+// lookupOnlyMode, when set (an MCP lookup), has every read ask the server to
+// leave missing public IDs and settings alone, as the two modes above do.
+var lookupOnlyMode = false
+
+// SetLookupOnlyMode turns it on or off for every subsequent request.
+func SetLookupOnlyMode(on bool) {
+	lookupOnlyMode = on
+}
+
 // SetStagedMode turns proposal mode on or off for every subsequent request.
 func SetStagedMode(on bool) {
 	stagedMode = on
@@ -978,7 +987,7 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 		req.Header.Set(name, value)
 	}
 	// A lookup can otherwise initialize settings even though it is a GET.
-	if (readOnlyMode || stagedMode) && (method == http.MethodGet || readsAsPost) {
+	if (readOnlyMode || stagedMode || lookupOnlyMode) && (method == http.MethodGet || readsAsPost) {
 		req.Header.Set("X-P202-Skip-Initialization", "1")
 	}
 

@@ -105,11 +105,13 @@ final class SetupCodeIntegrationTest extends TestCase
      * @param array<string, mixed> $query
      * @return array<string, string>
      */
-    private function refusal(callable $call): array
+    private function refusal(callable $call, string $says = ''): array
     {
         try {
             $call();
         } catch (ValidationException $e) {
+            self::assertStringContainsString($says, $e->getMessage());
+
             return $e->getFieldErrors();
         }
         self::fail('the request was answered, not refused');
@@ -248,7 +250,7 @@ final class SetupCodeIntegrationTest extends TestCase
         $page = $this->ids['simple_mine'];
         self::exec("UPDATE 202_landing_pages SET landing_page_id_public = NULL WHERE landing_page_id = $page");
         $readOnly = ['HTTP_X_P202_SKIP_INITIALIZATION' => '1'] + self::server();
-        $this->refusal(fn () => $this->controller()->landingPageCode($page, [], $readOnly));
+        $this->refusal(fn () => $this->controller()->landingPageCode($page, [], $readOnly), 'Run `p202 landing-page list` once without --staged');
         self::assertSame('', $this->publicId('202_landing_pages', 'landing_page_id_public', 'landing_page_id', $page));
         $data = $this->controller()->landingPageCode($page, [], self::server())['data'];
         $public = $this->publicId('202_landing_pages', 'landing_page_id_public', 'landing_page_id', $page);
@@ -261,7 +263,7 @@ final class SetupCodeIntegrationTest extends TestCase
             $this->ids['advanced_mine'],
             ['offers' => "campaign:$campaign"],
             $readOnly
-        ));
+        ), 'Run `p202 campaign list` once without --staged');
         self::assertSame('', $this->publicId('202_aff_campaigns', 'aff_campaign_id_public', 'aff_campaign_id', $campaign));
         $offer = $this->controller()->landingPageCode($this->ids['advanced_mine'], ['offers' => "campaign:$campaign"], self::server())['data']['offers'][0];
         $public = $this->publicId('202_aff_campaigns', 'aff_campaign_id_public', 'aff_campaign_id', $campaign);

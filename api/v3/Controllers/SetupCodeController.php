@@ -426,7 +426,7 @@ final class SetupCodeController
             // acip=: give it one, the repair every API read of campaigns
             // runs (CampaignsController::repairMissingPublicIds()).
             if ($skip) {
-                throw new ValidationException('Open the campaign in Setup to initialize its public ID before generating code.');
+                throw new ValidationException("Campaign $campaignId has no public ID, and this lookup may not give it one. Run `p202 campaign list` once without --staged or --read-only, then ask again.");
             }
             (new CampaignsController($this->db, $this->userId))->repairMissingPublicIds();
             $campaign = $this->liveCampaign($campaignId);
@@ -488,7 +488,7 @@ final class SetupCodeController
         }
         if (in_array($page['landing_page_id_public'], [null, 0], true)) {
             if ($skip) {
-                throw new ValidationException('Open the landing page in Setup to initialize its public ID before generating code.');
+                throw new ValidationException("Landing page $id has no public ID, and this lookup may not give it one. Run `p202 landing-page list` once without --staged or --read-only, then ask again.");
             }
             // repairMissingPublicIds() ran first, so this is not a page it
             // missed: a snippet with an empty lpip= tracks nothing.

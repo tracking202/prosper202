@@ -159,6 +159,8 @@ final class PublicIdsAndListFiltersIntegrationTest extends TestCase
             $unrepaired = array_column($campaigns->list([])['data'], null, 'aff_campaign_id');
             self::assertNull($unrepaired[$null]['aff_campaign_id_public']);
             self::assertSame(0, (int) $campaigns->get($zero)['data']['aff_campaign_id_public']);
+            $stored = self::$db->query("SELECT aff_campaign_id_public FROM 202_aff_campaigns WHERE aff_campaign_id IN ($null, $zero) ORDER BY aff_campaign_id");
+            self::assertSame([null, 0], array_map(static fn (array $row): ?int => $row[0] === null ? null : (int) $row[0], $stored->fetch_all()), 'nothing was written');
         } finally {
             unset($_SERVER['HTTP_X_P202_SKIP_INITIALIZATION']);
         }
@@ -190,6 +192,7 @@ final class PublicIdsAndListFiltersIntegrationTest extends TestCase
         try {
             $pages->list([]);
             self::assertSame(0, (int) $pages->get($id)['data']['landing_page_id_public']);
+            self::assertSame(0, (int) self::$db->query("SELECT landing_page_id_public FROM 202_landing_pages WHERE landing_page_id = $id")->fetch_row()[0], 'nothing was written');
         } finally {
             unset($_SERVER['HTTP_X_P202_SKIP_INITIALIZATION']);
         }
