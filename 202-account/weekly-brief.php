@@ -144,7 +144,12 @@ template_top('Weekly brief');
         <h3 class="h6 mt-4"><?php echo $e($part['title']); ?></h3>
         <ul class="mb-0">
             <?php foreach ($part['lines'] as $line) { ?>
-            <li><?php echo $e($line['text']); ?><?php if ($line['url'] !== null) { ?> <a href="<?php echo $e($line['url']); ?>"><?php echo $e($line['label']); ?></a><?php } ?></li>
+            <li>
+                <?php echo $e($line['text']); ?>
+                <?php if ($line['url'] !== null) { ?>
+                <a href="<?php echo $e($line['url']); ?>"><?php echo $e($line['label']); ?></a>
+                <?php } ?>
+            </li>
             <?php } ?>
         </ul>
         <?php } ?>

@@ -542,14 +542,18 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         array $tainted
     ): bool {
         $t = $tokens[$i];
-        if (is_array($t) && $t[0] === T_STRING && in_array($t[1], self::STORE_OPENS, true) && ($tokens[$i + 1] ?? null) === '('
-            && is_array($tokens[$i - 1] ?? null) && in_array($tokens[$i - 1][0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)) {
+        if (
+            is_array($t) && $t[0] === T_STRING && in_array($t[1], self::STORE_OPENS, true) && ($tokens[$i + 1] ?? null) === '('
+            && is_array($tokens[$i - 1] ?? null) && in_array($tokens[$i - 1][0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)
+        ) {
             return true;
         }
-        if (is_array($t) && in_array($t[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)
+        if (
+            is_array($t) && in_array($t[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)
             && is_array($tokens[$i + 1] ?? null)
                 && $tokens[$i + 1][0] === T_DOUBLE_COLON
-                && is_array($tokens[$i + 2] ?? null)) {
+                && is_array($tokens[$i + 2] ?? null)
+        ) {
             $class = substr($t[1], (int) strrpos('\\' . $t[1], '\\'));
 
             return (self::STATIC_OPENS[$class] ?? null) === $tokens[$i + 2][1];

@@ -184,8 +184,10 @@ final class PlaybookTasksTest extends TestCase
     {
         $agent = (string) file_get_contents(self::DIR . '/playbook-agent.py');
         $skill = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/Skills/skill-text/pause-hold-or-raise.md');
-        foreach (['SURE = 90' => '`sure_over_target` 90 or more', 'DEEP_CUT = -35' => '`bid_adjust` of -35 or lower',
-            'MIN_DAYS = 7' => 'Fewer than 7 days of spend', 'MIN_SALES = 10' => 'at least 10 sales on each side'] as $line => $rule) {
+        foreach (
+            ['SURE = 90' => '`sure_over_target` 90 or more', 'DEEP_CUT = -35' => '`bid_adjust` of -35 or lower',
+            'MIN_DAYS = 7' => 'Fewer than 7 days of spend', 'MIN_SALES = 10' => 'at least 10 sales on each side'] as $line => $rule
+        ) {
             self::assertStringContainsString("\n" . $line, $agent);
             self::assertStringContainsString($rule, $skill);
         }

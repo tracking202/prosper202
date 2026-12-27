@@ -121,14 +121,16 @@ final class ConversionAdsIntegrationTest extends TestCase
         // Another parameter of ours, and one that only looks like ad_id.
         self::q('INSERT INTO 202_ppc_network_variables SET ppc_variable_id = 6313, ppc_network_id = ' . self::USER
             . ", name = 'AD', parameter = 'AD_ID', placeholder = '{x}'");
-        foreach ([
+        foreach (
+            [
             631101 => [self::USER, 'ad_501'],
             631102 => [self::OTHER, 'ad_theirs'],
             631103 => [6313, 'ad_other_parameter'],
             631104 => [self::USER, "ad\u{202E}501"],
             631106 => [self::USER, 'ad_502'],
             631107 => [self::USER, str_repeat('a', 129)],
-        ] as $id => [$variable, $value]) {
+            ] as $id => [$variable, $value]
+        ) {
             self::q("INSERT INTO 202_custom_variables SET custom_variable_id = $id, ppc_variable_id = $variable, variable = '$value'");
             self::q("INSERT INTO 202_variable_sets2 SET variable_set_id = $id, variables = '$id'");
         }

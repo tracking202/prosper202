@@ -93,9 +93,11 @@ final class ChatGptVisitIntegrationTest extends TestCase
             self::q("DELETE FROM $table WHERE user_id IN ($users)");
         }
         $range = 'BETWEEN ' . self::FIRST_CLICK . ' AND ' . (self::FIRST_CLICK + 40);
-        foreach (['202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking', '202_clicks_record',
+        foreach (
+            ['202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking', '202_clicks_record',
             '202_clicks_site', '202_click_latest_visits', '202_attribution_rollup_dirty_clicks', '202_google',
-            '202_clicks_variable', '202_clicks_ad_ids'] as $table) {
+            '202_clicks_variable', '202_clicks_ad_ids'] as $table
+        ) {
             self::q("DELETE FROM $table WHERE click_id $range");
         }
     }
