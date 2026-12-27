@@ -291,7 +291,7 @@ if (!function_exists('p202PageUncaught')) {
         if (!headers_sent()) {
             http_response_code(500);
         }
-        if ($e instanceof \Prosper202\Database\Exceptions\QueryException) {
+        if ($e instanceof \Prosper202\Database\Exceptions\QueryException || $e instanceof \mysqli_sql_exception) {
             record_mysql_error($GLOBALS['db'] ?? null, 'uncaught at ' . p202UncaughtAt($e), $e->getMessage());
         }
         error_log(p202UncaughtLogLine('Uncaught on a page', $e));

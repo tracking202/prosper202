@@ -46,22 +46,24 @@ header('Content-Type: text/plain; charset=utf-8');
 
 $ppcNetworkId = \Prosper202\Http\PostedId::read($_POST['ppc_network_id'] ?? null) ?? 0;
 $userId = (int) ($_SESSION['user_id'] ?? 0);
-$owner = $db->query("SELECT ppc_network_id FROM 202_ppc_networks WHERE ppc_network_id = '" . $ppcNetworkId . "' AND user_id = '" . $userId . "' AND ppc_network_deleted = 0");
-if (!$owner instanceof mysqli_result) {
-    record_mysql_error($db, 'SELECT ppc_network_id FROM 202_ppc_networks (custom variables owner check)');
-}
-if ($owner->num_rows === 0) {
+$queries = new \Prosper202\Database\PageQueries($db);
+$owner = $queries->row(
+    'SELECT ppc_network_id FROM 202_ppc_networks WHERE ppc_network_id = ? AND user_id = ? AND ppc_network_deleted = 0',
+    'ii',
+    [$ppcNetworkId, $userId]
+);
+if ($owner === null) {
     http_response_code(404);
     die('That traffic source is not yours, or it was removed.');
 }
 
 if (isset($_POST['post_vars']) && $_POST['post_vars'] == true && isset($_POST['vars']) && is_array($_POST['vars'])) {
-    $sql = "SELECT ppc_variable_id, name FROM 202_ppc_network_variables WHERE ppc_network_id = '" . $ppcNetworkId . "' AND deleted = '0' ORDER BY ppc_variable_id ASC";
-    $found = $db->query($sql);
-    if (!$found instanceof mysqli_result) {
-        record_mysql_error($db, $sql);
-    }
-    $left = array_column($found->fetch_all(MYSQLI_ASSOC), 'name', 'ppc_variable_id');
+    $found = $queries->rows(
+        "SELECT ppc_variable_id, name FROM 202_ppc_network_variables WHERE ppc_network_id = ? AND deleted = '0' ORDER BY ppc_variable_id ASC",
+        'i',
+        [$ppcNetworkId]
+    );
+    $left = array_column($found, 'name', 'ppc_variable_id');
 
     // The whole list is read before anything is written.
     $rows = [];
@@ -93,25 +95,34 @@ if (isset($_POST['post_vars']) && $_POST['post_vars'] == true && isset($_POST['v
 
     $kept = [];
     foreach ($rows as $row) {
-        $mysql['name'] = $db->real_escape_string($row['name']);
-        $mysql['parameter'] = $db->real_escape_string($row['parameter']);
-        $mysql['placeholder'] = $db->real_escape_string($row['placeholder']);
         $variableId = $row['id'];
+        $values = [$ppcNetworkId, $row['name'], $row['parameter'], $row['placeholder']];
+        if ($variableId === null) {
+            $variableId = $queries->insert(
+                'INSERT INTO 202_ppc_network_variables SET ppc_network_id = ?, name = ?, parameter = ?, placeholder = ?',
+                'isss',
+                $values
+            );
+        } else {
+            $queries->write(
+                'UPDATE 202_ppc_network_variables SET ppc_network_id = ?, name = ?, parameter = ?, placeholder = ? WHERE ppc_variable_id = ? AND ppc_network_id = ?',
+                'isssii',
+                [...$values, $variableId, $ppcNetworkId]
+            );
+        }
 
-        $set = "SET ppc_network_id = '" . $ppcNetworkId . "', name = '" . $mysql['name'] . "', parameter = '" . $mysql['parameter'] . "', placeholder = '" . $mysql['placeholder'] . "'";
-        $sql = $variableId === null
-            ? "INSERT INTO 202_ppc_network_variables " . $set
-            : "UPDATE 202_ppc_network_variables " . $set . " WHERE ppc_variable_id = '" . $variableId . "' AND ppc_network_id = '" . $ppcNetworkId . "'";
-        $db->query($sql) or record_mysql_error($db, $sql);
-
-        $kept[] = $variableId ?? \Prosper202\Audit\AuditedMysqli::insertIdOf($db);
+        $kept[] = $variableId;
     }
 
     // Everything this source had that the dialog no longer lists is retired.
     if ($mayRemove) {
-        $keptList = $kept === [] ? '0' : implode(', ', $kept);
-        $sql = "UPDATE 202_ppc_network_variables SET deleted = '1' WHERE ppc_variable_id NOT IN (" . $keptList . ") AND ppc_network_id = '" . $ppcNetworkId . "'";
-        $db->query($sql) or record_mysql_error($db, $sql);
+        $kept = $kept === [] ? [0] : $kept;
+        $marks = implode(', ', array_fill(0, count($kept), '?'));
+        $queries->write(
+            "UPDATE 202_ppc_network_variables SET deleted = '1' WHERE ppc_variable_id NOT IN (" . $marks . ") AND ppc_network_id = ?",
+            str_repeat('i', count($kept)) . 'i',
+            [...$kept, $ppcNetworkId]
+        );
     }
 
     echo 'DONE!';
@@ -120,8 +131,7 @@ if (isset($_POST['post_vars']) && $_POST['post_vars'] == true && isset($_POST['v
 
 if (isset($_POST['delete_vars']) && $_POST['delete_vars'] == true) {
     AUTH::require_permissions('remove_traffic_source');
-    $sql = "DELETE FROM 202_ppc_network_variables WHERE ppc_network_id = '" . $ppcNetworkId . "' AND deleted = '0'";
-    $db->query($sql) or record_mysql_error($db, $sql);
+    $queries->write("DELETE FROM 202_ppc_network_variables WHERE ppc_network_id = ? AND deleted = '0'", 'i', [$ppcNetworkId]);
     echo 'DONE!';
     exit;
 }

@@ -61,7 +61,6 @@ class MobileAppsController extends SetupController
     /** How many campaigns the link builder offers, newest first. */
     private const LINK_BUILDER_CAMPAIGNS = 200;
 
-    private \mysqli $db;
     private AppRegistrationsController $apps;
     private AppSkanEncodingsController $rules;
     private AppPostbacksController $postbacks;
@@ -82,11 +81,9 @@ class MobileAppsController extends SetupController
     /** @var array<string, mixed>|null the app being edited, when ?edit=ID */
     private ?array $editingApp = null;
 
-    public function __construct()
+    public function __construct(\mysqli $db)
     {
-        parent::__construct();
-        global $db;
-        $this->db = $db;
+        parent::__construct($db);
         $userId = $this->getUserId();
         $this->apps = new AppRegistrationsController($db, $userId);
         $this->rules = new AppSkanEncodingsController($db, $userId);

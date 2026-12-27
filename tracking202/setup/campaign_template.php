@@ -150,14 +150,14 @@ if ($result === null) {
 	$accountOptions = [];
 	foreach (p202_setup_rows($db, "SELECT a.ppc_account_id, a.ppc_account_name, n.ppc_network_id, n.ppc_network_name
 		FROM 202_ppc_accounts AS a INNER JOIN 202_ppc_networks AS n ON (n.ppc_network_id = a.ppc_network_id AND n.user_id = a.user_id)
-		WHERE a.user_id = '" . $userId . "' AND a.ppc_account_deleted = 0 AND n.ppc_network_deleted = 0
-		ORDER BY n.ppc_network_name, n.ppc_network_id, a.ppc_account_name") as $row) {
+		WHERE a.user_id = ? AND a.ppc_account_deleted = 0 AND n.ppc_network_deleted = 0
+		ORDER BY n.ppc_network_name, n.ppc_network_id, a.ppc_account_name", 'i', [$userId]) as $row) {
 		$group = 'n' . $row['ppc_network_id'];
 		$accountOptions[$group]['label'] = (string) $row['ppc_network_name'];
 		$accountOptions[$group]['options'][(string) $row['ppc_account_id']] = (string) $row['ppc_account_name'];
 	}
 	$categoryOptions = array_column(p202_setup_rows($db, "SELECT aff_network_id, aff_network_name FROM 202_aff_networks
-		WHERE user_id = '" . $userId . "' AND aff_network_deleted = 0 ORDER BY aff_network_name"), 'aff_network_name', 'aff_network_id');
+		WHERE user_id = ? AND aff_network_deleted = 0 ORDER BY aff_network_name", 'i', [$userId]), 'aff_network_name', 'aff_network_id');
 }
 $advanced = ['ppc_account_id', 'aff_network_id', 'page_name', 'page_url', 'cpc'];
 $advancedOpen = array_filter($advanced, static fn (string $field): bool => isset($errors[$field]) || $form[$field] !== '') !== [];

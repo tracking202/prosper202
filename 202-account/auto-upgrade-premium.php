@@ -24,13 +24,11 @@ ini_set('memory_limit', '-1');
 
 // Asked before the button is shown, and again before anything is downloaded.
 $blockers = \Prosper202\Update\OneClickReadiness::blockers(dirname(__DIR__));
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT p202_customer_api_key FROM 202_users WHERE user_id = '" . $mysql['user_own_id'] . "'";
-$user_results = _mysqli_query($db, $user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
+$user_row = (new \Prosper202\Database\PageQueries($db))->row(
+	'SELECT p202_customer_api_key FROM 202_users WHERE user_id = ?',
+	'i',
+	[(int) $_SESSION['user_own_id']]
+);
 
 $missing_api_key = true;
 if (!empty($user_row['p202_customer_api_key'])) {

@@ -18,7 +18,7 @@ AUTH::require_permissions('access_to_setup_section');
  * bare GETs, an <img> on any page the user visited could fire them.
  */
 
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
+$queries = new \Prosper202\Database\PageQueries($db);
 // Read exactly: a quoted-string compare took an id that is not one as a network (CLAUDE.md #4).
 $dniId = isset($_GET['dni']) ? \Prosper202\Http\PostedId::read($_GET['dni']) : null;
 if (isset($_GET['dni']) && $dniId === null) {
@@ -26,7 +26,6 @@ if (isset($_GET['dni']) && $dniId === null) {
 	die('That network id could not be read.');
 }
 $dni_id = (string) $dniId;
-$mysql['dni_id'] = $db->real_escape_string($dni_id);
 
 /** Refuse an acting branch that is not a POST carrying the session token. */
 function p202_dni_require_token(): void
@@ -44,14 +43,13 @@ function p202_dni_require_token(): void
  *
  * @return array<string, mixed>|null
  */
-function p202_dni_row(mysqli $db, string $dniId): ?array
+function p202_dni_row(\Prosper202\Database\PageQueries $queries, string $dniId): ?array
 {
-	$sql = "SELECT dni.networkId, dni.apiKey, dni.affiliateId, dni.name, 2u.install_hash FROM 202_dni_networks AS dni LEFT JOIN 202_users AS 2u USING(user_id) WHERE dni.user_id = '".$db->real_escape_string((string)$_SESSION['user_id'])."' AND dni.id = '".$db->real_escape_string($dniId)."'";
-	$results = $db->query($sql);
-	if (!$results instanceof mysqli_result) {
-		record_mysql_error($db, $sql);
-	}
-	return $results->fetch_assoc();
+	return $queries->row(
+		'SELECT dni.networkId, dni.apiKey, dni.affiliateId, dni.name, 2u.install_hash FROM 202_dni_networks AS dni LEFT JOIN 202_users AS 2u USING(user_id) WHERE dni.user_id = ? AND dni.id = ?',
+		'is',
+		[(int) $_SESSION['user_id'], $dniId]
+	);
 }
 
 /** An offer id or access type as the network names them, or a 400. */
@@ -70,7 +68,7 @@ if (isset($_GET['dni']) && isset($_GET['all_offers'])) {
 	$sort = $_GET['column'] ?? null;
 	$filter = $_GET['filter'] ?? null;
 
-	$dni = p202_dni_row($db, $dni_id);
+	$dni = p202_dni_row($queries, $dni_id);
 	if ($dni !== null) {
 
 		$sort_by = ['column' => '', 'by' => ''];
@@ -133,7 +131,7 @@ if (isset($_GET['dni']) && isset($_GET['all_offers'])) {
 
 if (isset($_GET['dni']) && isset($_GET['get_offer']) && isset($_GET['offer_id'])) {
 	$offerId = p202_dni_token_param('offer_id');
-	$dni = p202_dni_row($db, $dni_id);
+	$dni = p202_dni_row($queries, $dni_id);
 	if ($dni !== null) {
 		echo getDniOfferById($dni['install_hash'], $dni['networkId'], $dni['apiKey'], $dni['affiliateId'], $offerId);
 	}
@@ -143,7 +141,7 @@ if (isset($_GET['dni']) && isset($_GET['request_offer_access']) && isset($_GET['
 	p202_dni_require_token();
 	$offerId = p202_dni_token_param('offer_id');
 	$type = p202_dni_token_param('type');
-	$dni = p202_dni_row($db, $dni_id);
+	$dni = p202_dni_row($queries, $dni_id);
 	if ($dni !== null) {
 		echo requestDniOfferAccess($dni['install_hash'], $dni['networkId'], $dni['apiKey'], $dni['affiliateId'], $offerId, $type);
 	}
@@ -157,7 +155,7 @@ if (isset($_GET['dni']) && isset($_GET['offer_id']) && isset($_GET['submit_offer
 	$offerId = p202_dni_token_param('offer_id');
 	$answers = $_POST;
 	unset($answers['token']);
-	$dni = p202_dni_row($db, $dni_id);
+	$dni = p202_dni_row($queries, $dni_id);
 	if ($dni !== null) {
 		echo submitDniOfferAnswers($dni['install_hash'], $dni['networkId'], $dni['apiKey'], $dni['affiliateId'], $offerId, $answers);
 	}
@@ -166,15 +164,14 @@ if (isset($_GET['dni']) && isset($_GET['offer_id']) && isset($_GET['submit_offer
 if (isset($_GET['dni']) && isset($_GET['offer_id']) && isset($_GET['setup_offer'])) {
 	p202_dni_require_token();
 	$offerId = p202_dni_token_param('offer_id');
-	$dni = p202_dni_row($db, $dni_id);
+	$dni = p202_dni_row($queries, $dni_id);
 	if ($dni !== null) {
 		header('Content-Type: application/json');
-		$aff_network_sql = "SELECT aff_network_id FROM 202_aff_networks WHERE dni_network_id = '".$mysql['dni_id']."' AND user_id = '".$mysql['user_id']."' AND aff_network_deleted = 0";
-		$aff_network_results = $db->query($aff_network_sql);
-		if (!$aff_network_results instanceof mysqli_result) {
-			record_mysql_error($db, $aff_network_sql);
-		}
-		$aff_network_row = $aff_network_results->fetch_assoc();
+		$aff_network_row = $queries->row(
+			'SELECT aff_network_id FROM 202_aff_networks WHERE dni_network_id = ? AND user_id = ? AND aff_network_deleted = 0',
+			'si',
+			[$dni_id, (int) $_SESSION['user_id']]
+		);
 		if ($aff_network_row === null) {
 			// The integration's campaign category is what the offer is set
 			// up under; without it the form would be filled with no category.

@@ -50,7 +50,7 @@ use Prosper202\Attribution\ModelType;
 
 AUTH::require_user();
 
-global $userObj, $db;
+global $userObj;
 
 if (!isset($userObj) || !$userObj->hasPermission('view_attribution_reports')) {
 	header('location: ' . get_absolute_url() . '202-account/');

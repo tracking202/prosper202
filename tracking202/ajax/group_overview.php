@@ -30,8 +30,6 @@ AUTH::set_timezone($_SESSION['user_timezone']);
 
 //grab the users date range preferences
 $time = grab_timeframe();
-$mysql['to'] = $db->real_escape_string((string) $time['to']);
-$mysql['from'] = $db->real_escape_string((string) $time['from']);
 
 $user_row = p202_report_prefs_load(new \Prosper202\Database\Connection($db), (int) $_SESSION['user_id']);
 
@@ -39,11 +37,10 @@ $summary_form = new ReportSummaryForm();
 $summary_form->setDetails([$user_row['user_pref_group_1'] ?? null, $user_row['user_pref_group_2'] ?? null, $user_row['user_pref_group_3'] ?? null, $user_row['user_pref_group_4'] ?? null]);
 $summary_form->setDetailsSort([ReportBasicForm::SORT_NAME]);
 $summary_form->setDisplayType([ReportBasicForm::DISPLAY_TYPE_TABLE]);
-$summary_form->setStartTime($mysql['from']);
-$summary_form->setEndTime($mysql['to']);
+$summary_form->setStartTime((string) (int) $time['from']);
+$summary_form->setEndTime((string) (int) $time['to']);
 
-$mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-$info_result = $summary_form->runQuery($mysql['user_id'], $user_row);
+$info_result = $summary_form->runQuery((string) (int) $_SESSION['user_id'], $user_row);
 while ($row = $info_result->fetch_assoc()) {
 	$summary_form->addReportData($row);
 }

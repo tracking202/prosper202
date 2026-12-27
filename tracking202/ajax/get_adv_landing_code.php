@@ -26,14 +26,9 @@ if (!AUTH::check_csrf_token()) {
 }
 
 $slack = false;
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username FROM 202_users AS 2u WHERE 2u.user_id = '".$mysql['user_own_id']."'";
-$user_results = $db->query($user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
+$queries = new \Prosper202\Database\PageQueries($db);
+$accountId = (int) $_SESSION['user_id'];
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]);
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
@@ -59,10 +54,11 @@ $offer = static fn (string $name, int $n): string => (string) ($_POST[$name . $n
 	}
 
 //show tracking code
-	$mysql['landing_page_id'] = $db->real_escape_string((string)$_POST['landing_page_id']);
-	$landing_page_sql = "SELECT * FROM `202_landing_pages` WHERE `landing_page_id`='".$mysql['landing_page_id']."' AND `user_id`='".$mysql['user_id']."'";
-	$landing_page_result = $db->query($landing_page_sql) or record_mysql_error($landing_page_sql);
-	$landing_page_row = $landing_page_result->fetch_assoc();
+	$landing_page_row = $queries->row(
+		'SELECT * FROM 202_landing_pages WHERE landing_page_id = ? AND user_id = ?',
+		'si',
+		[(string) $_POST['landing_page_id'], $accountId]
+	);
 	if (!is_array($landing_page_row)) {
 		die(p202_flash('bad', 'That landing page is not yours, or it was removed.'));
 	}
@@ -100,10 +96,11 @@ $offer = static fn (string $name, int $n): string => (string) ($_POST[$name . $n
 
 			if ($aff_campaign_id != 0) {
 
-				$mysql['aff_campaign_id'] = $db->real_escape_string($aff_campaign_id);
-				$aff_campaign_sql = "SELECT aff_campaign_id_public, aff_campaign_name, aff_campaign_url FROM 202_aff_campaigns WHERE aff_campaign_id='".$mysql['aff_campaign_id']."' AND user_id='".$mysql['user_id']."'";
-				$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
-				$aff_campaign_row = $aff_campaign_result->fetch_assoc();
+				$aff_campaign_row = $queries->row(
+					'SELECT aff_campaign_id_public, aff_campaign_name, aff_campaign_url FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ?',
+					'si',
+					[$aff_campaign_id, $accountId]
+				);
 				if (!is_array($aff_campaign_row)) {
 					echo p202_flash('bad', 'Offer ' . $count . ': that campaign is not yours, or it was removed.');
 					continue;
@@ -132,10 +129,7 @@ $offer = static fn (string $name, int $n): string => (string) ($_POST[$name . $n
 			$rotator_id = $offer('rotator_id_', $count);
 
 			if ($rotator_id != 0) {
-				$mysql['rotator_id'] = $db->real_escape_string($rotator_id);
-				$rotator_sql = "SELECT public_id, name FROM 202_rotators WHERE id='".$mysql['rotator_id']."' AND user_id='".$mysql['user_id']."'";
-				$rotator_result = $db->query($rotator_sql) or record_mysql_error($rotator_sql);
-				$rotator_row = $rotator_result->fetch_assoc();
+				$rotator_row = $queries->row('SELECT public_id, name FROM 202_rotators WHERE id = ? AND user_id = ?', 'si', [$rotator_id, $accountId]);
 				if (!is_array($rotator_row)) {
 					echo p202_flash('bad', 'Offer ' . $count . ': that redirector is not yours, or it was removed.');
 					continue;

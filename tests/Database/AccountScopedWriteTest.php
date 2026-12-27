@@ -115,12 +115,9 @@ final class AccountScopedWriteTest extends TestCase
      */
     private const THROUGH_PARENT = [
         'tracking202/ajax/custom_variables.php' => [
-            "202_ppc_network_variables | ppc_variable_id = '{\$variableId}'"
-                . " AND ppc_network_id = '{\$ppcNetworkId}'" => self::SOURCE_VARIABLES,
-            "202_ppc_network_variables | ppc_variable_id NOT IN ( {\$keptList} )"
-                . " AND ppc_network_id = '{\$ppcNetworkId}'" => self::SOURCE_VARIABLES,
-            "202_ppc_network_variables | ppc_network_id = '{\$ppcNetworkId}' AND deleted = '0'"
-                => self::SOURCE_VARIABLES,
+            '202_ppc_network_variables | ppc_variable_id = ? AND ppc_network_id = ?' => self::SOURCE_VARIABLES,
+            '202_ppc_network_variables | ppc_variable_id NOT IN ( {$marks} ) AND ppc_network_id = ?' => self::SOURCE_VARIABLES,
+            "202_ppc_network_variables | ppc_network_id = ? AND deleted = '0'" => self::SOURCE_VARIABLES,
         ],
         'tracking202/setup/rotator.php' => [
             '202_rotator_rules_criteria | rotator_id = ?' => self::ROTATOR_REMOVAL,

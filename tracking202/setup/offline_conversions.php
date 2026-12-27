@@ -75,7 +75,7 @@ if (isset($_GET['download']) && $canExport && $downloadOptions !== null) {
 
 // The account's campaigns: the only ones a name is taken for.
 $campaigns = [];
-foreach (p202_setup_rows($db, "SELECT aff_campaign_id, aff_campaign_name FROM 202_aff_campaigns WHERE user_id = '" . $userId . "' AND aff_campaign_deleted = 0 ORDER BY aff_campaign_name ASC, aff_campaign_id ASC") as $row) {
+foreach (p202_setup_rows($db, "SELECT aff_campaign_id, aff_campaign_name FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_deleted = 0 ORDER BY aff_campaign_name ASC, aff_campaign_id ASC", 'i', [$userId]) as $row) {
     $campaigns[(int) $row['aff_campaign_id']] = (string) $row['aff_campaign_name'];
 }
 

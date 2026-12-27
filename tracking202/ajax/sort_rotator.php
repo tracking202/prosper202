@@ -50,17 +50,7 @@ $cpv = ($prefs['user_cpc_or_cpv'] ?? '') === 'cpv';
 $canSee = !CampaignDataMask::hidden();
 $currency = \Prosper202\Conversion\Ledger\RowCurrency::ofAccount(new \Prosper202\Database\Connection($db), $userId);
 
-/**
- * Run one of the page's queries; a failure is the classic page's database
- * error, not an empty report.
- */
-$fetchAll = static function (string $sql) use ($db): array {
-	$result = $db->query($sql);
-	if (!$result instanceof mysqli_result) {
-		record_mysql_error($sql);
-	}
-	return $result->fetch_all(MYSQLI_ASSOC);
-};
+$queries = new \Prosper202\Database\PageQueries($db);
 
 /**
  * One row of figures (RotatorBreakdown's clicks, leads, income, cost),
@@ -100,13 +90,13 @@ $cells = static function (array $s, int $roiPrecision, bool $isTotal = false) us
  * a campaign or landing page it sends to is named only when it is this
  * account's too (CLAUDE.md #27), and otherwise shown by its id.
  */
-$ruleDetails = static function (int $ruleId) use ($fetchAll, $e, $userId): string {
-	$criteria = $fetchAll('SELECT DISTINCT type, statement, value FROM 202_rotator_rules_criteria WHERE rule_id = ' . $ruleId);
-	$redirects = $fetchAll('SELECT rr.redirect_url, rr.redirect_campaign, rr.redirect_lp, rr.weight, ac.aff_campaign_name, lp.landing_page_nickname
+$ruleDetails = static function (int $ruleId) use ($queries, $e, $userId): string {
+	$criteria = $queries->rows('SELECT DISTINCT type, statement, value FROM 202_rotator_rules_criteria WHERE rule_id = ?', 'i', [$ruleId]);
+	$redirects = $queries->rows('SELECT rr.redirect_url, rr.redirect_campaign, rr.redirect_lp, rr.weight, ac.aff_campaign_name, lp.landing_page_nickname
 		FROM 202_rotator_rules_redirects AS rr
-		LEFT JOIN 202_aff_campaigns AS ac ON (ac.aff_campaign_id = rr.redirect_campaign AND ac.user_id = ' . $userId . ')
-		LEFT JOIN 202_landing_pages AS lp ON (lp.landing_page_id = rr.redirect_lp AND lp.landing_page_deleted = 0 AND lp.user_id = ' . $userId . ')
-		WHERE rr.rule_id = ' . $ruleId);
+		LEFT JOIN 202_aff_campaigns AS ac ON (ac.aff_campaign_id = rr.redirect_campaign AND ac.user_id = ?)
+		LEFT JOIN 202_landing_pages AS lp ON (lp.landing_page_id = rr.redirect_lp AND lp.landing_page_deleted = 0 AND lp.user_id = ?)
+		WHERE rr.rule_id = ?', 'iii', [$userId, $userId, $ruleId]);
 
 	$items = [];
 	foreach ($criteria as $c) {
@@ -130,13 +120,8 @@ $ruleDetails = static function (int $ruleId) use ($fetchAll, $e, $userId): strin
 		. '</ul></details>';
 };
 
-try {
-	$breakdown = new \Tracking202\Report\RotatorBreakdown($db);
-	$rotators = $breakdown->rotators($userId, $from, $to, $show);
-} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
-	// The classic page's database error, not an empty report.
-	record_mysql_error($db, 'reading the rotator breakdown', $failed->getMessage());
-}
+$breakdown = new \Tracking202\Report\RotatorBreakdown($db);
+$rotators = $breakdown->rotators($userId, $from, $to, $show);
 
 $rows = [];
 $total = \Tracking202\Report\RotatorBreakdown::zero();
