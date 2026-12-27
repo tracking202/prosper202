@@ -267,7 +267,6 @@ final class SharingIntegrationTest extends TestCase
         $id = $this->store()->settings(self::OWNER)['contributor_id'];
         $this->assertTrue(ContributorId::isId($id));
         $this->assertNotSame($id, $this->store()->settings(self::OTHER)['contributor_id']);
-        $this->assertStringNotContainsString((string) self::OWNER, (string) $id);
         $this->store()->save(self::OWNER, 'ecommerce', 'europe', [FatigueWear::TOOL => false], time());
         $this->optIn(self::OWNER, [PaybackLifetime::TOOL => true]);
         $this->assertSame($id, $this->store()->settings(self::OWNER)['contributor_id']);

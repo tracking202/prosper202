@@ -74,12 +74,11 @@ final class ConnectionTest extends TestCase
     public function testExecuteSucceeds(): void
     {
         $stmt = $this->createMock(mysqli_stmt::class);
-        $stmt->method('execute')->willReturn(true);
+        $stmt->expects($this->once())->method('execute')->willReturn(true);
 
         $conn = new Connection($this->createFakeMysqli());
 
         $conn->execute($stmt);
-        $this->assertTrue(true);
     }
 
     // ── FetchOne ─────────────────────────────────────────────────────
@@ -213,33 +212,26 @@ final class ConnectionTest extends TestCase
 
     // ── ExecuteInsert ────────────────────────────────────────────────
 
-    public function testExecuteInsertReturnsInsertId(): void
+    public function testExecuteInsertClosesTheStatement(): void
     {
-        // In PHP 8.4, insert_id on both stmt and connection are readonly native
-        // properties. We test that executeInsert returns an int and closes.
-        // The actual insert_id will be 0 (default) without a real DB.
         $stmt = $this->createMock(mysqli_stmt::class);
         $stmt->method('execute')->willReturn(true);
         $stmt->expects($this->once())->method('close');
 
         $conn = new Connection($this->createFakeMysqli());
-        $id = $conn->executeInsert($stmt);
-        $this->assertIsInt($id);
+        $conn->executeInsert($stmt);
     }
 
     // ── ExecuteUpdate ────────────────────────────────────────────────
 
-    public function testExecuteUpdateReturnsAffectedRows(): void
+    public function testExecuteUpdateClosesTheStatement(): void
     {
         $stmt = $this->createMock(mysqli_stmt::class);
         $stmt->method('execute')->willReturn(true);
-        // affected_rows defaults to -1 on mock which is fine for the type test
         $stmt->expects($this->once())->method('close');
 
         $conn = new Connection($this->createFakeMysqli());
-        // We can't set affected_rows on the mock, so just verify it doesn't throw
-        $count = $conn->executeUpdate($stmt);
-        $this->assertIsInt($count);
+        $conn->executeUpdate($stmt);
     }
 
     // ── Transaction ──────────────────────────────────────────────────
@@ -765,7 +757,6 @@ final class ConnectionTest extends TestCase
 
         $conn = new Connection($this->createFakeMysqli());
         $conn->bind($stmt, '', []);
-        $this->assertTrue(true);
     }
 
     public function testBindRejectsTypesValuesMismatch(): void

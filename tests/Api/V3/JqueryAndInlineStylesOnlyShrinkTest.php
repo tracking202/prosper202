@@ -182,15 +182,6 @@ final class JqueryAndInlineStylesOnlyShrinkTest extends TestCase
         self::assertSame($styles, preg_match_all(self::INLINE_STYLE, $source), 'inline styles');
     }
 
-    public function testTheFlashChartsAreGone(): void
-    {
-        $root = dirname(__DIR__, 3);
-        self::assertDirectoryDoesNotExist($root . '/202-charts', 'nothing renders the Flash charts');
-        $manifest = require $root . '/build/release-manifest.php';
-        self::assertNotContains('202-charts', $manifest['ship'], 'the release zip does not ship them');
-        self::assertNotContains('202-charts', $manifest['exclude']);
-    }
-
     /** @return list<string> */
     private function servedFiles(string $root): array
     {

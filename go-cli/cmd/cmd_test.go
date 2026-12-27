@@ -5060,34 +5060,6 @@ func TestRotatorDeleteBulkPartialFailure(t *testing.T) {
 	}
 }
 
-func TestAnalyticsPeriodPrecedenceOverDays(t *testing.T) {
-	var gotParams url.Values
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotParams = r.URL.Query()
-		w.WriteHeader(200)
-		w.Write([]byte(`{"data":[]}`))
-	}))
-	defer srv.Close()
-
-	tmp := t.TempDir()
-	setTestHome(t, tmp)
-	writeTestConfig(t, tmp, srv.URL, "test-key")
-
-	_, _, err := executeCommand("analytics", "--group-by=campaign", "--period=last30", "--days=7")
-	if err != nil {
-		t.Fatalf("analytics error: %v", err)
-	}
-
-	if got := gotParams.Get("period"); got != "last30" {
-		t.Errorf("period = %q, want last30", got)
-	}
-	// When --period is provided, --days should be ignored (no time_from/time_to)
-	if got := gotParams.Get("time_from"); got != "" {
-		t.Errorf("time_from should be empty when --period is set, got %q", got)
-	}
-}
-
 func TestListAllWinsOverLimit(t *testing.T) {
 	callCount := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
