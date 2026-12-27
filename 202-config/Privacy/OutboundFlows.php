@@ -235,8 +235,9 @@ final class OutboundFlows
         'offers' => [
             'title' => 'Partner offers on the account home',
             'to' => 'Tracking202 (ads.prosper202.com)',
-            'sends' => 'Nothing about you: your browser loads the panel, so the server sees its address and this install\'s.',
-            'when' => 'When you open the account home.',
+            'sends' => 'Nothing: this server asks for the offers and Prosper202 draws them. Your browser goes there only if you click one.'
+                . ' Which offers you hide, and why, stays on this install.',
+            'when' => 'When someone whose ad settings show offers opens the account home, at most once a day.',
             'group' => self::UNTIL_OFF,
             'switch' => ['Personal Settings › Ad settings', '202-account/account.php#profile'],
         ],
@@ -401,13 +402,6 @@ final class OutboundFlows
             'to' => 'Tracking202 and Amazon S3',
             'sends' => 'Nothing from this install: the browser loads the picture, so the server sees its address.',
             'when' => 'When the sign-in, install or upgrade page opens.',
-            'group' => self::ALWAYS,
-        ],
-        'logo' => [
-            'title' => 'Logo at the top of each page',
-            'to' => 'Tracking202 (ads.prosper202.com)',
-            'sends' => 'Nothing about you: your browser loads it, so the server sees its address and this install\'s. Ad settings do not remove it.',
-            'when' => 'On every signed-in page.',
             'group' => self::ALWAYS,
         ],
         'way_back' => [

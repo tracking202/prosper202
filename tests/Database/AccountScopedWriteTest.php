@@ -96,7 +96,7 @@ final class AccountScopedWriteTest extends TestCase
      * their whole primary key (testEachOneRowTableIsKeyedByItsColumn()). A
      * write ties the row with `<column> = 1`; a `?` there is still a finding.
      */
-    private const ONE_ROW = ['202_licence_entitlement' => 'only_row', '202_ledger_state' => 'state_id'];
+    private const ONE_ROW = ['202_licence_entitlement' => 'only_row', '202_ledger_state' => 'state_id', '202_home_offers' => 'page_id'];
 
     private const ROTATOR_REMOVAL = 'the rules, criteria and redirects of the redirector removed in the same'
         . ' transaction, which first locks it `WHERE id = ? AND user_id = ?` and removes nothing when that finds'
@@ -1468,7 +1468,11 @@ final class AccountScopedWriteTest extends TestCase
     public function testEachOneRowTableIsKeyedByItsColumn(): void
     {
         $definitions = [];
-        $made = [...\Prosper202\Database\Tables\SecretTables::getDefinitions(), ...\Prosper202\Database\Tables\ReferralTables::getDefinitions()];
+        $made = [
+            ...\Prosper202\Database\Tables\SecretTables::getDefinitions(),
+            ...\Prosper202\Database\Tables\ReferralTables::getDefinitions(),
+            ...\Prosper202\Database\Tables\MiscTables::getDefinitions(),
+        ];
         foreach ($made as $definition) {
             $definitions[$definition->tableName] = $definition->createStatement;
         }

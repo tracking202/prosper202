@@ -11,6 +11,34 @@ $gs_progress = $gs_user_id > 0 && $userObj->hasPermission('access_to_setup_secti
     ? (new \Api\V3\Controllers\SetupProgressController($db, (int) $_SESSION['user_id']))->show()['data']
     : null;
 
+// Special offers: this server fetches them, so the browser never asks the ads host.
+$offers = new \Prosper202\Home\HomeOffers(new \Prosper202\Home\OfferStore(new \Prosper202\Database\Connection($db)));
+$offer_problem = null;
+if (isset($_POST['hide_offer'])) {
+    if (!AUTH::check_csrf_token()) {
+        http_response_code(403);
+        $offer_problem = 'The offer was not hidden: this page had been open too long. Try again.';
+    } else {
+        try {
+            $offers->hide($gs_user_id, $_POST['hide_offer'], $_POST['hide_offer_because'] ?? null, time());
+            header('Location: ' . get_absolute_url() . '202-account/', true, 303);
+            exit;
+        } catch (\Throwable $failed) {
+            error_log('Home offers: user ' . $gs_user_id . '\'s answer was not saved: ' . $failed->getMessage());
+            http_response_code(500);
+            $offer_problem = 'The offer was not hidden. Try again; if it keeps failing, the server error log says why.';
+        }
+    }
+}
+$offer_panel = '';
+$offers_due = false;
+try {
+    ['offer' => $offer, 'due' => $offers_due] = $offers->shown((int) ($_SESSION['user_id'] ?? 0), $gs_user_id, time());
+    $offer_panel = \Prosper202\Home\OfferPanel::html($offer, get_absolute_url(), (string) ($_SESSION['token'] ?? ''));
+} catch (\Throwable $failed) {
+    error_log('Home offers could not be read, so none is shown: ' . $failed->getMessage());
+}
+
 $base = get_absolute_url();
 $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 
@@ -39,6 +67,7 @@ template_top('Prosper202 ClickServer');  ?>
         <a class="btn btn-primary" href="<?php echo $e($base . 'tracking202/'); ?>">Open the ClickServer</a>
     </div>
 </div>
+<?php echo $offer_problem === null ? '' : p202_flash('bad', $offer_problem); ?>
 
 <?php
 // The account's money-loss alerts of the last week, whatever became of their messages.
@@ -126,16 +155,28 @@ echo p202_extension_panels('dashboard.widgets');
             </script>
         <?php } ?>
 
-        <?php if (isset($_SESSION['user_pref_ad_settings']) && $_SESSION['user_pref_ad_settings'] != 'hide_all') { ?>
-            <section class="p202-panel" id="special-offers">
-                <div class="p202-panel__head">
-                    <h2 class="p202-panel__title">Special offers</h2>
-                    <span class="p202-panel__sub"><a href="<?php echo $e($base . '202-account/account.php#profile'); ?>">hide these</a></span>
-                </div>
-                <div class="p202-panel__body">
-                    <iframe class="w-100 border-0 d-block" height="420" title="Special offers" src="<?php echo $e(TRACKING202_ADS_URL . '/prosper202-home/'); ?>" scrolling="no"></iframe>
-                </div>
-            </section>
+        <div id="p202-home-offer"><?php echo $offer_panel; ?></div>
+        <?php if ($offers_due) { ?>
+            <script>
+            (function () {
+                /* Kept offers are shown at once; due ones are asked for once the page is up. */
+                window.addEventListener('load', function () {
+                    fetch(<?php echo json_encode($base . '202-account/ajax/home-offer.php', JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP); ?>, {
+                        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: 'token=' + encodeURIComponent(<?php echo json_encode((string) ($_SESSION['token'] ?? ''), JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP); ?>)
+                    })
+                        .then(function (response) { return response.status === 200 && !response.redirected ? response.text() : null; })
+                        .then(function (html) {
+                            var slot = document.getElementById('p202-home-offer');
+                            /* An open form is not taken from under the pointer. */
+                            if (html === null || slot.querySelector('details[open]')) { return; }
+                            slot.innerHTML = html;
+                        })
+                        .catch(function () { /* asked again on another visit */ });
+                });
+            })();
+            </script>
         <?php } ?>
     </div>
 

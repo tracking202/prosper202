@@ -245,6 +245,7 @@ final class AuditTables
         '202_bot202_facebook_pixel_values' => self::DERIVED,
         '202_legacy_google_feed_fetches' => self::QUEUE,
         '202_assistant_ranges' => self::QUEUE,
+        '202_home_offers' => self::QUEUE,
         '202_exchange_rates' => self::QUEUE,
 
         '202_attribution_journeys' => self::DERIVED,
@@ -257,6 +258,7 @@ final class AuditTables
         '202_sort_breakdowns' => self::DERIVED,
         '202_charts' => 'which chart a page shows; no record changes',
         '202_offers' => 'which offers a person has seen',
+        '202_home_offer_answers' => 'which of Home\'s offers a person has hidden',
         '202_rotations' => self::DERIVED,
         '202_learned_settings' => self::DERIVED,
         '202_fatigue_learning' => self::DERIVED,

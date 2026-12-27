@@ -82,6 +82,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/FraudDetectionIPQS.class.php' => ['ipqs'],
         '202-config/GeoIp/GuardedCurlTransport.php' => ['geoip'],
         '202-config/GeoIp/MaxMindDownload.php' => ['geoip'],
+        '202-config/Home/HomeOffers.php' => ['offers'],
         '202-config/HostSurvey/HostSurveyClient.php' => ['host_survey'],
         '202-config/Http/DnsLookup.php' => ['name_lookups'],
         '202-config/Integrations/Providers/IPQualityScore.php' => ['ipqs'],
@@ -134,12 +135,11 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
 
     /** Files whose markup or script makes the browser load from another host => the flows. */
     private const BROWSER_LOADS = [
-        '202-account/index.php' => ['way_back', 'offers'],
+        '202-account/index.php' => ['way_back'],
         '202-config/Slack.class.php' => ['slack'],
         '202-config/assets.php' => ['charts'],
         '202-config/functions.php' => ['sign_in_picture'],
         '202-config/get_apikey.php' => ['way_back'],
-        '202-config/template.php' => ['logo'],
         'api-key-required.php' => ['way_back'],
         '202-js/p202-fb-pixel-assistant.js' => ['landing_page_pixels'],
         'tracking202/static/landing.php' => ['landing_page_pixels'],

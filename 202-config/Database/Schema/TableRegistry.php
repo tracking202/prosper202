@@ -336,6 +336,9 @@ final class TableRegistry
 
     // The address lists AI assistants' operators publish (Prosper202\Click\AssistantRangeStore)
     public const string ASSISTANT_RANGES = '202_assistant_ranges';
+    // Home's Special offers as last fetched, and the ones a user hid (Prosper202\Home\OfferStore)
+    public const string HOME_OFFERS = '202_home_offers';
+    public const string HOME_OFFER_ANSWERS = '202_home_offer_answers';
 
     // Bot202 Facebook Pixel tables
     public const string BOT202_FACEBOOK_PIXEL_ASSISTANT = '202_bot202_facebook_pixel_assistant';

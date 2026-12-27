@@ -6595,6 +6595,9 @@ class UPGRADE
                 \Prosper202\Database\Tables\UserTables::linkRuleSwitches(),
                 // Who gets the weekly brief, and when.
                 \Prosper202\Database\Tables\UserTables::weeklyBriefs(),
+                // Home's offers, fetched by this server, and the ones a user hid.
+                \Prosper202\Database\Tables\MiscTables::homeOffers(),
+                \Prosper202\Database\Tables\MiscTables::homeOfferAnswers(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.84' WHERE version='1.9.83'") !== false) {

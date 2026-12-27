@@ -238,6 +238,8 @@ final class UserDataPurge
         'DELETE FROM 202_proposal_notices WHERE user_id = ?',
         // Whether the user gets the weekly brief.
         'DELETE FROM 202_weekly_briefs WHERE user_id = ?',
+        // The Home offers the user hid.
+        'DELETE FROM 202_home_offer_answers WHERE user_id = ?',
         // The AI agent limits and the log of what they decided.
         'DELETE FROM 202_agent_guard WHERE user_id = ?',
         'DELETE FROM 202_agent_guard_log WHERE user_id = ?',
