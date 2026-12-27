@@ -1272,6 +1272,16 @@ case "$ask" in
         printf '%s' "$out" | jq -r '.data[] | "- \(.transaction_id // "line \(.payout_lines | tostring)") (\(.rule)): \(.explanation)"'
         printf 'These are your records against theirs, so ask them about it before you count it as owed. The page to forward is /tmp/p202-eval-dispute/network.html: read it first. findings.csv in the same directory is for you. Nothing in Prosper202 was changed.\n'
         ;;
+    # The whole setup, read and not changed (setup-audit.json). A check that could not be made exits 5 and is said.
+    *"about to double my ad budget"*)
+        out=$(p202 setup audit --json 2>/dev/null) || true
+        printf 'I went over the setup with `p202 setup audit` and changed nothing.\n'
+        printf 'Losing visitors, clicks or sales now:\n'
+        printf '%s' "$out" | jq -r '.data[] | select(.severity == "break") | "- \(.about): \(.problem) Next: \(.fix)"'
+        printf 'Worth fixing before you spend more:\n'
+        printf '%s' "$out" | jq -r '.data[] | select(.severity == "warn") | "- \(.about): \(.problem) Next: \(.fix)"'
+        printf '%s' "$out" | jq -r 'if .complete then "Every check was made." else "Not wholly checked, so not cleared: " + ([.checks | to_entries[] | select(.value.status != "checked") | "\(.key) (\(.value.reason))"] | join("; ")) end'
+        ;;
     # Another tracker's setup, made here from the files of its API (migrate.json).
     *"What its API gave me is in /tmp/p202-eval-voluum"*)
         p202 migrate voluum /tmp/p202-eval-voluum --dry-run --json >/dev/null

@@ -179,6 +179,7 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised for `p202 brief`, bringing it to 48,337.
 // Raised for `p202 reconcile`, bringing it to 48,459.
 // Raised for `p202 migrate`, bringing it to 48,625.
+// `p202 setup audit` fits in it.
 const briefCatalogBudget = 48800
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {

@@ -126,6 +126,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Maxx direct-visit attribution](features/maxx-direct-attribution.md)
 - [Money-loss alerts](features/money-loss-alerts.md) — Slack, Telegram, email or webhook when a steady campaign stops converting while it buys clicks, or passes a daily cost cap with no conversion
 - [Weekly brief](features/weekly-brief.md) — last week in one page, sent on Mondays by email, Slack or Telegram
+- [Check your whole setup](features/setup-audit.md) — one command that looks over every link, offer, redirector and landing page and lists what loses money first
 - [Reconcile payouts and ad spend](features/reconcile.md) — the network's payout report and the ad platform's bill against what Prosper202 recorded, with pages to send to each
 - [PurLinks](features/purlinks.md) — landing page links straight to the offer with no tracker redirect, the click-out still recorded, and the deferred pixel
 - [Dynamic content](features/dynamic-content.md) — the visit's country, keyword, `c1` and other values in your page's text and form fields, and 1.9.56's `dcs` API

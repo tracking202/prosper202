@@ -220,6 +220,8 @@ var searchTasks = []searchTask{
 	{Run: "p202 setup progress", Pages: []string{"Home"}},
 	{Run: "p202 setup health",
 		Phrases: []string{"is my tracking working", "are clicks being recorded", "tracking status"}},
+	{Run: "p202 setup audit",
+		Phrases: []string{"audit my tracking setup", "what is wrong with my setup", "links that pass no tokens", "check everything before I spend"}},
 	{Run: "p202 setup check",
 		Phrases: []string{"verify my tracking", "test click and test sale", "check tracking end to end", "test my postback url"}},
 	{Run: "p202 landing-page check",

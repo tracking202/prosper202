@@ -86,6 +86,9 @@ type urlCheck struct {
 
 type hostVerdict struct{ status, detail string }
 
+// noSuchHost begins the detail of a name that DNS answers does not exist.
+const noSuchHost = "no such host: "
+
 // parseOfferURL finds the scheme, host and port to check; problem is set when
 // the URL cannot be checked at all.
 func parseOfferURL(raw string) (t urlTarget, problem string) {
@@ -216,7 +219,7 @@ func connectVerdict(err error, t urlTarget, timeout time.Duration) hostVerdict {
 		var dnsErr *net.DNSError
 		switch {
 		case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
-			return hostVerdict{urlCheckDNSFailed, "no such host: " + t.host + " does not resolve"}
+			return hostVerdict{urlCheckDNSFailed, noSuchHost + t.host + " does not resolve"}
 		case isTimeout(err):
 			return hostVerdict{urlCheckDNSFailed, fmt.Sprintf("DNS lookup for %s got no answer within %s", t.host, timeout)}
 		default:

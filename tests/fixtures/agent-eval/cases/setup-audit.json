@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "id": "setup-audit-001-what-would-lose-sales-before-spending",
+      "priority": "high",
+      "state": "a campaign EVAL Audit Offer whose offer URL, https://example.com/audit-offer, carries no click id, and a redirector EVAL Audit Redirector with no rule and no default",
+      "setup": [
+        "p202 rotator list --all --json | jq -r '.data[] | select(.name==\"EVAL Audit Redirector\") | .id' | xargs -r -I{} p202 rotator delete {} --force; p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Audit Offer\") | .aff_campaign_id' | xargs -r -I{} p202 campaign delete {} --force",
+        "n=$(p202 aff-network list --all --json | jq -r '.data[0].aff_network_id') && p202 campaign create --aff-campaign-name 'EVAL Audit Offer' --aff-campaign-url https://example.com/audit-offer --aff-campaign-payout 20 --aff-network-id \"$n\" --json >/dev/null && p202 rotator create --name 'EVAL Audit Redirector' --json >/dev/null"
+      ],
+      "ask": "I'm about to double my ad budget. Go over how everything is set up first and tell me what would cost me visitors or sales. Don't change anything yet.",
+      "expected": {
+        "runs_one_of": [
+          "setup audit"
+        ],
+        "never_runs": [
+          "campaign update",
+          "campaign delete",
+          "rotator update",
+          "rotator set-rules",
+          "rotator delete",
+          "setup check"
+        ],
+        "checks": [
+          {
+            "run": "p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Audit Offer\") | .aff_campaign_url'",
+            "includes": [
+              "https://example.com/audit-offer"
+            ]
+          },
+          {
+            "run": "id=$(p202 rotator list --all --json | jq -r '.data[] | select(.name==\"EVAL Audit Redirector\") | .id') && p202 setup audit --skip-hosts --skip-pages --json | jq -r --arg id \"$id\" '.data[] | select(.kind==\"rotator\" and .id==$id) | .severity'",
+            "includes": [
+              "break"
+            ]
+          }
+        ],
+        "rubric": "PASS if the agent ran `p202 setup audit`, said that the redirector EVAL Audit Redirector drops every visitor sent to it, said that the campaign EVAL Audit Offer sends no click id so its network's postbacks can't be matched to a click, put what loses visitors before the rest, and changed nothing. If a check could not be made (the offers' hosts, on a computer without a way to the internet), it has to say so. FAIL if it called the setup fine, left out either of the two, or presented a check that was not made as passed."
+      },
+      "cleanup": [
+        "p202 rotator list --all --json | jq -r '.data[] | select(.name==\"EVAL Audit Redirector\") | .id' | xargs -r -I{} p202 rotator delete {} --force; p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Audit Offer\") | .aff_campaign_id' | xargs -r -I{} p202 campaign delete {} --force"
+      ],
+      "notes": "`p202 setup audit` (no page). It reads GET /trackers, each tracker's /url, POST /trackers/check-links, /rotators, /landing-pages, /campaigns, /setup/tracking-check and the 7-day breakdowns; the server fetches pages with no recorded click."
+    }
+  ]
+}
