@@ -28060,7 +28060,9 @@ components:
             when listed. Creating a ChatGPT Ads ad group that starts active
             is judged as ad_group_activate. A new ad group with its own
             target is also judged as ad_group_set_target, from the target of
-            the ad group it copies. Tools run elsewhere
+            the ad group it copies. So is one whose bid is no longer its
+            source's, when a held key applies the proposal for it, turns on
+            a copy it made, or makes a live copy of that. Tools run elsewhere
             are added under their own names and asked with
             POST /agent-guard/check.
           additionalProperties:
@@ -28169,7 +28171,9 @@ components:
             group) and target_micros. For an ad group created active,
             ad_group_activate with level campaigns and object_id (the
             campaign), and with its own target like_ad_group and
-            target_micros.
+            target_micros. bid_from names the ad group the bid is judged
+            from when that is another one, whose target is then given in
+            bids.
         budgets:
           type: object
           additionalProperties:
@@ -28289,6 +28293,9 @@ components:
         note:
           type: string
           nullable: true
+          description: >-
+            Why a write did not run, or the ad group a write created and the
+            one it copies (made ad group ID like ID).
 
     ClickFilterSettings:
       type: object

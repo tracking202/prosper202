@@ -176,11 +176,14 @@ final class AdCampaignsServedIntegrationTest extends TestCase
         }
     }
 
-    /** @return array<string, mixed> */
-    private static function control(string $what, string $method = 'POST'): array
+    /**
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    private static function control(string $what, string $method = 'POST', array $body = []): array
     {
         $context = stream_context_create([
-            'http' => ['method' => $method, 'header' => 'Content-Type: application/json', 'content' => $method === 'POST' ? '{}' : ''],
+            'http' => ['method' => $method, 'header' => 'Content-Type: application/json', 'content' => $method === 'POST' ? (string) json_encode((object) $body) : ''],
             'ssl' => ['cafile' => self::$tls . '/cert.pem', 'verify_peer' => true],
         ]);
         $answer = file_get_contents(self::$openAiOrigin . '/control/' . $what, false, $context);
@@ -326,6 +329,97 @@ final class AdCampaignsServedIntegrationTest extends TestCase
         self::assertEquals(array_fill(0, 4, [33, 66, 100]), array_map(static fn (array $e): array => [$e['from'], $e['to'], $e['change_pct']], array_slice($answer['data'], 0, 4)), $raw);
         [$status, $answer, $raw] = self::call('full', 'POST', $apply, []);
         self::assertSame([200, 66_000_000], [$status, $answer['data']['result']['record']['bidding_config']['target_micros'] ?? null], 'a person applies it: ' . $raw);
+    }
+
+    /**
+     * What an agent copies, puts aside, proposes or gets no answer for does not raise a bid past the limits either:
+     * its new ad groups count as changed, and a bid is judged from the one its source has when it goes live.
+     */
+    public function testAnAgentsCopiesAndProposalsRaiseNoBidPastTheLimits(): void
+    {
+        $connection = '/ad-connections/' . self::$connection;
+        $target = static fn (string $id): string => "$connection/ad-groups/$id/target";
+        $create = $connection . '/campaigns/cmpn_101/ad-groups';
+        $spec = ['name' => 'Trail shoes', 'hints' => ['trail shoes'], 'theme' => 'trail', 'like_ad_group' => 'adgrp_201'];
+        $person = static function (string $micros) use ($target): void {
+            [$status, , $raw] = self::call('full', 'POST', $target('adgrp_201'), ['target' => $micros, 'switch_strategy' => true]);
+            self::assertSame(200, $status, $raw);
+        };
+        $made = static function (array $body) use ($create): string {
+            [$status, $answer, $raw] = self::call('agent', 'POST', $create, $body);
+            self::assertSame(200, $status, $raw);
+
+            return (string) $answer['data']['id'];
+        };
+        $staged = static function (string $path, array $body): string {
+            [$status, $answer, $raw] = self::call('agent', 'POST', $path . '?staged=1', $body);
+            self::assertSame(202, $status, $raw);
+
+            return '/staged-changes/' . rawurlencode((string) $answer['data']['change_id']) . '/apply';
+        };
+        $asks = static function (string $code, string $path, array $body = []): void {
+            [$status, $answer, $raw] = self::call('agent', 'POST', $path, $body);
+            self::assertSame([403, 'guard_ask', [$code]], [$status, $answer['code'] ?? null, array_column($answer['details']['reasons'] ?? [], 'code')], "$path: $raw");
+        };
+        self::q('DELETE FROM 202_agent_guard_log WHERE user_id = ' . self::USER);
+        $person('30');
+        $policy = array_replace(Policy::starting('USD'), ['mode' => 'enforce', 'approval' => ['new_spend' => false], 'anomaly' => ['spend_multiple' => 0]]);
+        [$status, , $raw] = self::call('full', 'PUT', '/agent-guard', ['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
+        self::assertSame(200, $status, $raw);
+
+        // A chain of paused copies, each a step above the last.
+        $first = $made(['target' => '34.50'] + $spec);
+        $plain = $made(['name' => 'Trail shoes, a plain copy', 'like_ad_group' => $first] + $spec);
+        foreach ([$first, $plain] as $id) {
+            $higher = ['name' => 'Trail shoes, higher', 'like_ad_group' => $id, 'target' => '39.67'] + $spec;
+            $asks('cooldown', $create, $higher);
+            $asks('cooldown', $staged($create, $higher));
+            $asks('cooldown', $target($id), ['target' => '39.67']);
+            $asks('cooldown', "$connection/ad-groups/$id/activate");
+        }
+
+        // Another campaign's ad group is not copied, so the higher bid does not start again there. Nothing was made or counted.
+        [, $before] = self::call('full', 'GET', '/agent-guard');
+        [$status, $answer, $raw] = self::call('agent', 'POST', $connection . '/campaigns/cmpn_102/ad-groups', ['like_ad_group' => $first] + $spec);
+        self::assertSame([422, ['like_ad_group']], [$status, array_keys($answer['field_errors'] ?? [])], $raw);
+        [, $after] = self::call('full', 'GET', '/agent-guard');
+        self::assertSame([2, 2], [$before['data']['status']['changes_24h'] ?? null, $after['data']['status']['changes_24h'] ?? null]);
+
+        // Proposed at 30, applied after a person lowered the source to 5; the same sent directly.
+        $apply = $staged($create, ['status' => 'active'] + $spec);
+        $unchanged = $staged($create, ['name' => 'Trail shoes, proposed', 'status' => 'paused'] + $spec);
+        $before = self::writtenAtOpenAi();
+        [$status, $answer, $raw] = self::call('agent', 'POST', $unchanged, []);
+        self::assertSame([200, 30_000_000], [$status, $answer['data']['result']['record']['bidding_config']['target_micros'] ?? null], $raw);
+        $asks('cooldown', $target((string) $answer['data']['result']['id']), ['target' => '34.50']);
+        $person('5');
+        $asks('step_too_big', $apply);
+        $asks('step_too_big', $create, ['status' => 'active', 'target' => '30'] + $spec);
+        [, $answer, $raw] = self::call('full', 'GET', '/agent-guard/log?limit=2');
+        self::assertEquals([[5, 30, 500], [5, 30, 500]], array_map(static fn (array $e): array => [$e['from'], $e['to'], $e['change_pct']], $answer['data']), $raw);
+
+        // A copy put aside and turned on, or copied live, once the cooldown is over.
+        self::q('UPDATE 202_agent_guard_log SET created_ms = created_ms - 90000000 WHERE user_id = ' . self::USER);
+        foreach ([$first, $plain] as $id) {
+            $asks('step_too_big', "$connection/ad-groups/$id/activate");
+            $asks('step_too_big', $staged("$connection/ad-groups/$id/activate", []));
+            $asks('step_too_big', $create, ['status' => 'active', 'like_ad_group' => $id] + $spec);
+        }
+        self::assertSame([...$before, '/v1/ad_groups', '/v1/ad_groups/adgrp_201'], self::writtenAtOpenAi(), 'only the unchanged proposal and the person\'s bid reached OpenAI');
+        $person('30');
+        [$status, $answer, $raw] = self::call('agent', 'POST', "$connection/ad-groups/$first/activate", []);
+        self::assertSame([200, 'active'], [$status, $answer['data']['record']['status'] ?? null], 'the source allows it again: ' . $raw);
+
+        // A create that landed and whose answer was lost: its id is unknown, so any raise may be that one's.
+        self::q('DELETE FROM 202_agent_guard_log WHERE user_id = ' . self::USER);
+        self::control('answer', 'POST', ['status' => 503, 'body' => '{}', 'path' => '/v1/ad_groups', 'lost' => 'POST']);
+        $lost = ['name' => 'Trail shoes, lost', 'target' => '34.50'] + $spec;
+        [$status, $answer, $raw] = self::call('agent', 'POST', $create, $lost);
+        self::assertSame([502, 'unconfirmed'], [$status, $answer['details']['reason'] ?? null], $raw);
+        $asks('state_unknown', $target($plain), ['target' => '35']);
+        $made($lost);
+        [, $answer, $raw] = self::call('full', 'GET', '/agent-guard');
+        self::assertSame(2, $answer['data']['status']['changes_24h'] ?? null, $raw);
     }
 
     /** A template preview reads and sends nothing; the push says what it replaced. */

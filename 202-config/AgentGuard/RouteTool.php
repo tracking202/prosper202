@@ -114,8 +114,8 @@ final class RouteTool
     }
 
     /**
-     * The target a new ad group is given and the ad group it copies; nothing when the request names no target, since
-     * the bid is then the copied one. Applying a proposal sends the preview's amount, so that is the one read.
+     * The ad group a new one copies and the target it is given; no target when the request names none, since the bid
+     * is then the copied one. Applying a proposal sends the preview's amount, so that is the one read.
      *
      * @param array<string, mixed> $body
      * @param array<string, mixed>|null $preview
@@ -123,8 +123,9 @@ final class RouteTool
      */
     private static function newGroupArgs(int $connectionId, array $body, ?array $preview): array
     {
+        $like = is_string($body['like_ad_group'] ?? null) ? $body['like_ad_group'] : '';
         if (($body['target'] ?? null) === null) {
-            return [];
+            return $like === '' ? [] : ['connection_id' => $connectionId, 'like_ad_group' => $like];
         }
         $micros = $preview['create']['bidding_config']['target_micros'] ?? null;
         if ($preview === null) {
@@ -137,14 +138,16 @@ final class RouteTool
 
         return [
             'connection_id' => $connectionId,
-            'like_ad_group' => is_string($body['like_ad_group'] ?? null) ? $body['like_ad_group'] : '',
+            'like_ad_group' => $like,
             'target_micros' => is_int($micros) ? $micros : null,
         ];
     }
 
     /**
-     * The bid change in making a new ad group with its own target: from the bid of the ad group it copies to that
-     * target. Null for any other call, and for a new ad group that names no target.
+     * The bid change in making or turning on an ad group: from the bid of the ad group it copies to its own target, or
+     * from the bid of `bid_from` when the gate names one (AgentGuardGate::withBidChange()). Null for any other call,
+     * and for a new ad group that names neither. A bid with no Target CPA to compare is a target of 0, which the gate
+     * checks from a bid it does not know.
      *
      * @param array{tool: string, args: array<string, mixed>} $call
      * @return array{tool: string, args: array<string, mixed>}|null
@@ -152,15 +155,21 @@ final class RouteTool
     public static function newGroupTarget(array $call): ?array
     {
         $args = $call['args'];
-        if (!array_key_exists('like_ad_group', $args) || !array_key_exists('target_micros', $args)
-            || !(self::isActiveAdGroupCreate($call) || in_array($call['tool'], [Policy::SETUP_TOOL, 'ad-connections.write'], true))
-        ) {
+        $hasTarget = array_key_exists('target_micros', $args);
+        $from = $args['bid_from'] ?? ($hasTarget ? $args['like_ad_group'] ?? null : null);
+        if ($from === null || !in_array($call['tool'], ['ad_group_activate', Policy::SETUP_TOOL, 'ad-connections.write'], true)) {
             return null;
         }
 
         return ['tool' => Policy::AD_GROUP_TARGET_TOOL, 'args' => [
-            'connection_id' => $args['connection_id'] ?? 0, 'level' => 'ad-groups', 'object_id' => $args['like_ad_group'], 'target_micros' => $args['target_micros'],
+            'connection_id' => $args['connection_id'] ?? 0, 'level' => 'ad-groups', 'object_id' => $from, 'target_micros' => $hasTarget ? $args['target_micros'] : 0,
         ]];
+    }
+
+    /** The connection a write makes an ad group on; null for any other write. */
+    public static function adGroupCreateConnection(string $method, string $path): ?int
+    {
+        return strtoupper($method) === 'POST' && preg_match(self::AD_GROUP_CREATE, $path, $m) === 1 ? (int) $m[1] : null;
     }
 
     /**

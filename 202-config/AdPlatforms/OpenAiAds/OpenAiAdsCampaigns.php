@@ -413,25 +413,7 @@ final class OpenAiAdsCampaigns
         $like = self::objectId($spec['like'], 'like_ad_group');
         $source = $this->campaignGroup($key, $connectionId, $campaignId, $like);
         $model = self::shape('ad-groups', $source);
-        $rawBid = $source['bidding_config'] ?? null;
-        $bidding = self::bidForWrite($like, $rawBid, $model['bidding_config']);
-        $bid = ['billing_event_type' => $bidding['billing_event_type']];
-        if ($micros !== null) {
-            $bid += ['strategy' => 'target_cpa', 'target_micros' => $micros];
-        } else {
-            $copy = self::copyBid($rawBid, $bidding);
-            if ($copy === null) {
-                throw new AdPlatformUnavailable(
-                    AdPlatformUnavailable::UNREADABLE,
-                    "OpenAI returned incomplete or unsupported bidding settings for $like. "
-                    . 'Choose an ad group with readable bids or pass an explicit Target CPA. Nothing was sent.'
-                );
-            }
-            $bid += $copy;
-        }
-        if ($bidding['custom_audience_bid_multipliers'] !== null) {
-            $bid['custom_audience_bid_multipliers'] = $bidding['custom_audience_bid_multipliers'];
-        }
+        $bid = self::newGroupBid($like, $source['bidding_config'] ?? null, $model['bidding_config'], $micros);
         $template = self::themed($given ?? $model['query_string_template'] ?? TrackingTemplate::default(), $theme);
         sort($hints, SORT_STRING);
         $body = [
@@ -456,6 +438,57 @@ final class OpenAiAdsCampaigns
         $idempotency = hash('sha256', json_encode($intent, JSON_THROW_ON_ERROR));
 
         return $this->sendAdGroupCreate($key, $connectionId, $body, $idempotency);
+    }
+
+    /**
+     * The status of an ad group and the bid a copy of it would be sent with now, for the AI agent limits to compare a
+     * new or turned-on ad group with. Null when the account has no such connection.
+     *
+     * @return array{status: ?string, bid: array<string, mixed>}|null
+     */
+    public function groupBid(int $userId, int $connectionId, string $adGroupId): ?array
+    {
+        $key = $this->key($userId, $connectionId);
+        if ($key === null) {
+            return null;
+        }
+        $source = $this->read($key, 'ad-groups', $adGroupId);
+        $model = self::shape('ad-groups', $source);
+        if ($model['id'] !== $adGroupId) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, "OpenAI's answer for $adGroupId is not that ad group.");
+        }
+
+        return ['status' => $model['status'], 'bid' => self::newGroupBid($adGroupId, $source['bidding_config'] ?? null, $model['bidding_config'], null)];
+    }
+
+    /**
+     * The bid a new ad group is sent with: the one of $like, or Target CPA at $micros with $like's other settings.
+     *
+     * @param array<string, mixed>|null $model $raw after read normalization
+     * @return array<string, mixed>
+     */
+    private static function newGroupBid(string $like, mixed $raw, ?array $model, ?int $micros): array
+    {
+        $bidding = self::bidForWrite($like, $raw, $model);
+        $bid = ['billing_event_type' => $bidding['billing_event_type']];
+        if ($micros !== null) {
+            $bid += ['strategy' => 'target_cpa', 'target_micros' => $micros];
+        } else {
+            $copy = self::copyBid($raw, $bidding);
+            if ($copy === null) {
+                throw new AdPlatformUnavailable(
+                    AdPlatformUnavailable::UNREADABLE,
+                    "OpenAI returned incomplete or unsupported bidding settings for $like. "
+                    . 'Choose an ad group with readable bids or pass an explicit Target CPA. Nothing was sent.'
+                );
+            }
+            $bid += $copy;
+        }
+        if ($bidding['custom_audience_bid_multipliers'] !== null) {
+            $bid['custom_audience_bid_multipliers'] = $bidding['custom_audience_bid_multipliers'];
+        }
+
+        return $bid;
     }
 
     /**

@@ -2516,7 +2516,12 @@ try {
                     $guardArea = scopeAreaForPath($p);
                     $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true, $body, $approval['preview']);
                     try {
-                        return ($target['handler'])($target['pathParams']);
+                        $applied = ($target['handler'])($target['pathParams']);
+                        if ($guardLog !== null) {
+                            $agentGuard->ran($proposerId, $guardLog, $applied);
+                        }
+
+                        return $applied;
                     } catch (\Throwable $e) {
                         if ($guardLog !== null) {
                             $agentGuard->notRun($proposerId, $guardLog, $e);
@@ -2798,6 +2803,9 @@ try {
             try {
                 // A previewing write's handler reads dry_run itself.
                 $response = ($match['handler'])($match['pathParams']);
+                if ($guardLog !== null) {
+                    $agentGuard->ran($userId, $guardLog, $response);
+                }
             } catch (\Throwable $e) {
                 if ($guardLog !== null) {
                     $agentGuard->notRun($userId, $guardLog, $e);

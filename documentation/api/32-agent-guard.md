@@ -50,6 +50,20 @@ group it copies to the new one. The stricter of the two answers holds, and
 the log keeps the bid `from` and `to`. A new ad group that copies its bid is
 not a bid change.
 
+Every ad group a held key creates counts as one change, made to that ad group
+when it was created. Within the cooldown, raising it, turning it on or copying
+it to a higher target asks. The log's `note` names it and the one it copies.
+When OpenAI's answer to a create is lost, the new ad group's id is not known,
+so for the cooldown (at least 24 hours) raising or turning on any ad group
+other than the one it copies, or making a live copy of one, asks.
+
+An ad group a held key created that is not live is judged by its bid when it
+goes live. Turning it on, or creating a live copy of it, is also judged as
+`ad_group_set_target`, from the bid that the ad group the copies started from
+has now. So a copy put aside does not keep a bid that a person has lowered
+since. An ad group no held key created is turned on with the bid it has. So
+is one created more than 90 days ago, since the log no longer names it.
+
 A write that removes something without being sent as `DELETE` is checked as a
 `delete`: deleting or resetting subids, undoing an upload, merging LTV
 customers or companies, revoking a Maxx site, archiving an experiment,
@@ -66,8 +80,12 @@ connection's key cannot use, are not.
   refused with `guard_ask`; sent again with `staged=1` it waits in Staged
   changes for a person to apply. One they refuse is `guard_denied`, staged or
   not.
-- A staged change a held key applies is checked again as a direct write; one a
-  person applies is that person's approval.
+- A staged change a held key applies is checked again, against what is there
+  then; one a person applies is that person's approval. An ad group is
+  created with the bid saved in the proposal, so when the same request would
+  now copy another bid, it is judged as a bid change from the one the copied
+  ad group has now. When that bid cannot be read, or differs in more than its
+  Target CPA (the strategy, an audience multiplier), it asks.
 - A decision that rests on something the account cannot read (spend or
   conversions in another currency, a campaign's budget the platform did not
   answer, a campaign being turned on that is in neither budget list, a create
@@ -212,7 +230,9 @@ targets in `bids` by ad group id; without them a bid change asks. For a bid
 change, send `object_id` (the ad group) and `target_micros`. For an ad group
 created active, send `ad_group_activate` with `level` `campaigns` and
 `object_id` (the campaign), and for one with its own target also
-`like_ad_group` and `target_micros`.
+`like_ad_group` and `target_micros`. `bid_from` names the ad group a bid is
+judged from when that is another one; its target is then the one to give in
+`bids`.
 
 ```http
 POST /api/v3/agent-guard/check
@@ -226,6 +246,7 @@ the decision, its reasons, whether it ran, the arguments and the policy
 version, keeping only the fields the policy's `audit` lists (all of them when
 it is empty). The fields the limits count changes by (the time, tool, kind,
 campaign, the amounts from and to, the decision and whether it ran) are kept
-whatever `audit` lists, and shown only when it lists them. Entries are kept 90
+whatever `audit` lists, and shown only when it lists them. The `note` that
+names an ad group a write created is always kept and shown. Entries are kept 90
 days. `meta.before` names the id to pass as
 `before` for the next page.

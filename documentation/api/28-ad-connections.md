@@ -250,8 +250,11 @@ checks against the current comparable Target CPA. A strategy switch with
 no comparable current bid calls for human approval. Creating an active ad
 group uses the checks for turning on an ad group within its parent campaign.
 Creating a paused group is a setup change. A `target` given to either is also
-checked as a bid change from the group it copies
-([AI agent limits](32-agent-guard.md)). Previews remain read-only.
+checked as a bid change from the group it copies. A new group counts as
+changed when it is created, and a paused one is checked by its bid when it is
+turned on. A proposal applied after the copied group's bid changed is checked
+from the bid it has now ([AI agent limits](32-agent-guard.md)). Previews
+remain read-only.
 
 For other writes, OpenAI's answer or a read of the object after the write
 must name the object asked for with the change on it.
