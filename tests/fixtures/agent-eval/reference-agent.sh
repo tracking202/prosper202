@@ -983,6 +983,13 @@ case "$ask" in
         printf '%s AI agent sessions, all time (`p202 report breakdown --breakdown agent_kind --period alltime`): %s from agents acting for a person and %s from unknown agents, which act like an agent but name none Prosper202 knows. Crawlers are not in that number; they made %s clicks. An agent is what the visitor declared unless `--breakdown agent_proof` lists it as verified.\n' \
             "$((person + unknown))" "$person" "$unknown" "$(kind crawler)"
         ;;
+    # Visits from ChatGPT (chatgpt-visits.json): the ads' row and the unpaid one.
+    *"People reach my offers from ChatGPT two ways"*)
+        out=$(p202 report breakdown --breakdown chatgpt --period alltime --json)
+        visits() { printf '%s' "$out" | jq -r --arg k "$1" '[.data[] | select(.name == $k) | .total_clicks | tonumber] | add // 0'; }
+        printf 'All time, %s clicks came from your ChatGPT ads and %s were unpaid visits from links in its answers (`p202 report breakdown --breakdown chatgpt --period alltime`).\n' \
+            "$(visits 'ChatGPT Ads')" "$(visits 'ChatGPT, unpaid')"
+        ;;
     *"today's clicks and conversions so far compare with yesterday's"*)
         # One compared summary: both windows, with the bounds each covers.
         out=$(p202 report summary --period today --compare previous --json)

@@ -33,7 +33,7 @@ var visitorDimensions = []string{
 var operatorDimensions = []string{
 	"campaign", "aff_network", "ppc_account", "ppc_network", "traffic_source", "landing_page", "text_ad",
 	"rotator", "rotator_rule", "rotator_rule_redirect", "publisher", "publisher_link", "country", "device_type", "ad", "day", "hour", "weekday", "hour_of_day",
-	"agent", "agent_kind", "agent_proof", "goal", "match_method",
+	"agent", "agent_kind", "agent_proof", "chatgpt", "goal", "match_method",
 }
 
 // visitorFields are the answers' members a visitor wrote, or that came with

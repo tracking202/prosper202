@@ -32,6 +32,7 @@ outcomes, such as test clicks (`POST /clicks/delete`).
 | `ip` | string | — | One address, IPv4 or IPv6, however it is written |
 | `agent_id` | integer or `none` | — | Clicks from this AI agent; `none` is the clicks from no agent |
 | `agent_kind` | string | — | Clicks from AI agents of this kind: `person`, `crawler` or `unknown`, several separated by commas ([below](#ai-agents)) |
+| `chatgpt` | string | — | Visits from ChatGPT: `paid` (your ChatGPT ads) or `unpaid` (links in its ordinary answers) ([how they are told apart](../features/chatgpt-ads.md#free-visits-from-chatgpt)) |
 | `click_lead` | `0` or `1` | — | 0 = clicks only, 1 = conversions only |
 | `click_bot` | `0` or `1` | — | 0 = human traffic, 1 = bot traffic |
 | `filter_reason` | string | — | Only filtered clicks, by why ([below](#why-a-click-is-filtered)): `sign_in_address`, `crawler_range`, `repeat_visit`, `filter_list`, `fraud_score`, `bot`, or `not_recorded` for a filtered click with no reason (one filtered before 1.9.79) |

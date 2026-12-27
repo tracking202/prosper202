@@ -124,6 +124,7 @@ class ClicksController
         'ip_id'                     => 'ca.ip_id',
         'click_referer_site_url_id' => 'cs.click_referer_site_url_id',
         'click_id'                  => 'c.click_id',
+        'user_id'                   => 'c.user_id',
     ];
 
     /** What the count needs for the filters' columns (DETAIL_JOINS has them too). */

@@ -4559,6 +4559,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - name: click_lead
           in: query
@@ -6851,6 +6852,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7074,6 +7076,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7373,6 +7376,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7659,6 +7663,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -8160,6 +8165,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -8404,6 +8410,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - name: model
           in: query
@@ -8702,6 +8709,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -9037,6 +9045,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -9248,6 +9257,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -11331,6 +11341,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -11576,6 +11587,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -12050,6 +12062,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -12606,6 +12619,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -13018,7 +13032,13 @@ paths:
         crawls (`crawler`, 2) or is `unknown` (3), and `agent_proof` whether
         only the request says so (`declared`, 1) or its address is one the
         operator publishes (`verified`, 2); a click from no agent, or recorded
-        before 1.9.82, is in no row of the three. Names of visitor-authored dimensions (keyword, city,
+        before 1.9.82, is in no row of the three. `chatgpt` is a visit from
+        ChatGPT by what brought it. An ad (id 1): the click carries OpenAI's
+        click id (`oppref`), or its `utm_source` names ChatGPT beside a paid
+        `utm_medium`, or it came on a link of the ChatGPT Ads traffic source.
+        Unpaid (id 2): its `utm_source` is `chatgpt.com`, which ChatGPT puts
+        on links in its answers, with none of the ad's first two signs, or
+        chatgpt.com referred it. A click from elsewhere is in no row. Names of visitor-authored dimensions (keyword, city,
         region, isp, browser, platform, device, ip, referer, referer_url,
         c1-c4, utm_*, var:*, transaction) are sanitized on the way out.
 
@@ -13091,6 +13111,7 @@ paths:
               - agent
               - agent_kind
               - agent_proof
+              - chatgpt
               - goal
               - match_method
               - transaction
@@ -13157,6 +13178,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -13329,6 +13351,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -13580,6 +13603,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -13793,6 +13817,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -14085,6 +14110,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -14419,6 +14445,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -14573,6 +14600,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/testPlanBaseline"
         - $ref: "#/components/parameters/testPlanMde"
@@ -14648,6 +14676,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -22775,6 +22804,7 @@ paths:
       - $ref: '#/components/parameters/filterPublisherId'
       - $ref: '#/components/parameters/filterAgentId'
       - $ref: '#/components/parameters/filterAgentKind'
+      - $ref: '#/components/parameters/filterChatgpt'
       - $ref: '#/components/parameters/filterClickId'
       responses:
         '200':
@@ -27607,6 +27637,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -27761,6 +27792,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/testPlanBaseline"
         - $ref: "#/components/parameters/testPlanMde"
@@ -27848,6 +27880,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -29811,6 +29844,16 @@ components:
       schema:
         type: string
         pattern: '^(person|crawler|unknown)(,(person|crawler|unknown))*$'
+    filterChatgpt:
+      name: chatgpt
+      in: query
+      description: >-
+        Visits from ChatGPT: `paid` for the clicks of the account's ChatGPT
+        ads, `unpaid` for visits from links in its ordinary answers, or both
+        (`paid,unpaid`). How they are told apart is in `breakdown=chatgpt`.
+      schema:
+        type: string
+        pattern: '^(paid|unpaid)(,(paid|unpaid))*$'
     filterClickId:
       name: click_id
       in: query

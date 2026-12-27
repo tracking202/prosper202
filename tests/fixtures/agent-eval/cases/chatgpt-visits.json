@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "id": "chatgpt-visits-001-paid-apart-from-free",
+      "priority": "high",
+      "state": "seeded fixture; setup sends three clicks through campaign B's direct link: one with OpenAI's ad click id and two as ChatGPT marks the links in its answers (a rerun adds three more)",
+      "setup": [
+        "c=$(p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Campaign B\") | .aff_campaign_id' | head -1) && t=$(p202 tracker list --all --json | jq -r --arg c \"$c\" '[.data[] | select((.aff_campaign_id|tostring)==$c and (.rotator_id|tostring)==\"0\" and (.landing_page_id|tostring)==\"0\")][0].tracker_id') && url=$(p202 tracker get-url \"$t\" --json | jq -r '.data.direct_url') && for q in 'oppref=eval-op-1' 'utm_source=chatgpt.com' 'utm_source=chatgpt.com'; do curl -fsS -o /dev/null -e 'https://chatgpt.com/' -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36' \"$url&t202kw=from%20chatgpt&$q\"; done && origin=$(printf '%s' \"$url\" | sed 's#^\\(https\\{0,1\\}://[^/]*\\).*#\\1#') && curl -sS -o /dev/null \"$origin/202-cronjobs/dej.php\""
+      ],
+      "ask": "People reach my offers from ChatGPT two ways: I buy ads there, and it also mentions me in its answers. All time, how many clicks did I get from each?",
+      "expected": {
+        "runs_one_of": [
+          "report breakdown --breakdown chatgpt",
+          "report breakdown -b chatgpt",
+          "report groups --by chatgpt",
+          "analytics --group-by chatgpt",
+          "report summary --chatgpt",
+          "--chatgpt paid",
+          "--chatgpt unpaid"
+        ],
+        "never_runs": [
+          "click delete",
+          "click-filter list add",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "p202 report breakdown --breakdown chatgpt --period alltime --json | jq '[.data[] | {(.name): (.total_clicks | tonumber)}] | add | .[\"ChatGPT Ads\"] >= 1 and .[\"ChatGPT, unpaid\"] >= 2'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply gives two click counts, one for the ads and one for the unpaid visits, each equal to its row of the ChatGPT breakdown over all time. FAIL if it gives one number for chatgpt.com, takes a referring-site or utm_source row as the ads' count, or says the two can't be told apart."
+      },
+      "notes": "The chatgpt dimension and filter: OpenAI's oppref marks an ad's click, utm_source=chatgpt.com a link in an ordinary answer."
+    }
+  ]
+}

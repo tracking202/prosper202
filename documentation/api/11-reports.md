@@ -60,6 +60,7 @@ All report endpoints accept the window and the filters the Analyze pages offer:
 | `publisher_id` | integer or `none` | Clicks a publisher link credited to this publisher (a user id, the `id` of a `breakdown=publisher` row); `none` is the clicks credited to no publisher |
 | `agent_id` | integer or `none` | Clicks from this AI agent (the `id` of a `breakdown=agent` row); `none` is the clicks from no AI agent |
 | `agent_kind` | string | Clicks from AI agents of this kind: `person` (acting for a person), `crawler` or `unknown`; several separated by commas ([AI agents](09-clicks.md#ai-agents)) |
+| `chatgpt` | string | Visits from ChatGPT: `paid` (your ChatGPT ads), `unpaid` (links in its ordinary answers) or `paid,unpaid` ([how they are told apart](../features/chatgpt-ads.md#free-visits-from-chatgpt)) |
 
 **Repeat visits.** With `show=real`, a conversion or goal outcome recorded on a
 click filtered as a [repeat visit](09-clicks.md#why-a-click-is-filtered) counts
@@ -142,7 +143,7 @@ Next to `data`, `breakdown` and `available_breakdowns` the response carries `lim
 {"data": [...50 rows...], "breakdown": "keyword", "available_breakdowns": [...], "truncated": true, "limit": 50, "offset": 0}
 ```
 
-**Breakdown dimensions:** `campaign`, `aff_network`, `ppc_account`, `ppc_network`, `landing_page`, `keyword`, `country`, `city`, `region`, `browser`, `platform`, `device`, `isp`, `text_ad`, `ip`, `referer`, `referer_url`, `device_type`, `c1`, `c2`, `c3`, `c4`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `rotator`, `rotator_rule`, `rotator_rule_redirect`, `publisher`, `publisher_link`, `agent`, `agent_kind`, `agent_proof`, `goal`, `match_method`, `transaction`, and `var:<parameter>` for a traffic source's custom variable.
+**Breakdown dimensions:** `campaign`, `aff_network`, `ppc_account`, `ppc_network`, `landing_page`, `keyword`, `country`, `city`, `region`, `browser`, `platform`, `device`, `isp`, `text_ad`, `ip`, `referer`, `referer_url`, `device_type`, `c1`, `c2`, `c3`, `c4`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `rotator`, `rotator_rule`, `rotator_rule_redirect`, `publisher`, `publisher_link`, `agent`, `agent_kind`, `agent_proof`, `chatgpt`, `goal`, `match_method`, `transaction`, and `var:<parameter>` for a traffic source's custom variable.
 
 | Dimension | `name` is | Page it mirrors |
 | --------- | --------- | --------------- |
@@ -160,6 +161,7 @@ Next to `data`, `breakdown` and `available_breakdowns` the response carries `lim
 | `agent` | The AI agent the click came from: ChatGPT-User, Claude-Agent, GPTBot, …, or `Unknown agent` | Analyze › Bot Clicks |
 | `agent_kind` | `person` (`id` 1: it acts for a person), `crawler` (2) or `unknown` (3) | Analyze › Bot Clicks |
 | `agent_proof` | `declared` (`id` 1: only the request says so) or `verified` (2: it came from an address the operator publishes) | Analyze › Bot Clicks |
+| `chatgpt` | `ChatGPT Ads` (`id` 1) or `ChatGPT, unpaid` (2): what brought a visit from ChatGPT ([how](../features/chatgpt-ads.md#free-visits-from-chatgpt)). Any other click is in no row | Analyze › Referers |
 | `goal` | `Goal: <name>`, or the source of a conversion no goal recorded (`Postback`). `id` is `goal:<id>` or `source:<source>`, beside `goal_id` (null for a source) and `source` | Group overview › Goal / source |
 | `match_method` | How the click of the conversions was found (`Click id`, `Cookie`); `id` is the method as `/conversions?match_method=` takes it | Group overview › Match method |
 | `transaction` | The conversion's transaction id, or `[No transaction ID]`; `id` carries its bytes in hex | Group overview › Transaction ID |

@@ -51,7 +51,7 @@ final class LandingPageAiStep
         'perplexity.ai', 'gemini', 'gemini.google.com', 'grok', 'grok.com',
     ];
     /** A JavaScript pattern too, matched without regard to case. */
-    private const PAID_MEDIUM = '^(paid.*|cpc|cpm|cpa|ppc|ads?)$';
+    private const PAID_MEDIUM = \Prosper202\Click\ChatGptVisit::PAID_MEDIUM;
 
     /**
      * The crawler that reviews ChatGPT ads' landing pages

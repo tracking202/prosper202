@@ -227,8 +227,8 @@ var mcpOmittedFlags = map[string]bool{
 // would repeat them in the tool list a model reads on each connection, so
 // only report_summary, report_breakdown and click_list take them (a
 // breakdown by device, browser, ... answers most of what they would).
-// agent-kind is click_list's alone: a breakdown by agent_kind has the totals.
-var rareFilters = []string{"agent-id", "agent-kind", "browser-id", "device-type", "ip", "isp-id", "method-of-promotion", "platform-id", "publisher-id", "referer", "region-id", "text-ad-id"}
+// agent-kind and chatgpt are click_list's alone: a breakdown by each has the totals.
+var rareFilters = []string{"agent-id", "agent-kind", "browser-id", "chatgpt", "device-type", "ip", "isp-id", "method-of-promotion", "platform-id", "publisher-id", "referer", "region-id", "text-ad-id"}
 
 // deleteNote is on every delete tool: the call deletes once approved, so the
 // model is told to show the user the preview first.
@@ -247,8 +247,8 @@ const reportFilterNote = "Filter with the *_id arguments (ids from the list tool
 
 var mcpToolSpecs = []mcpToolSpec{
 	// Reports
-	{Name: "report_summary", Command: []string{"report", "summary"}, Title: "Performance totals", Kind: mcpRead, Note: reportFilterNote, Omit: []string{"agent-id", "agent-kind"}},
-	{Name: "report_breakdown", Command: []string{"report", "breakdown"}, Title: "Performance by dimension", Kind: mcpRead, Omit: []string{"agent-kind"}, Note: "The Overview and Analyze pages: choose the dimension with breakdown. " + reportFilterNote +
+	{Name: "report_summary", Command: []string{"report", "summary"}, Title: "Performance totals", Kind: mcpRead, Note: reportFilterNote, Omit: []string{"agent-id", "agent-kind", "chatgpt"}},
+	{Name: "report_breakdown", Command: []string{"report", "breakdown"}, Title: "Performance by dimension", Kind: mcpRead, Omit: []string{"agent-kind", "chatgpt"}, Note: "The Overview and Analyze pages: choose the dimension with breakdown. " + reportFilterNote +
 		" Row filters see only the rows read; truncated: true means unfiltered rows remain."},
 	{Name: "report_timeseries", Command: []string{"report", "timeseries"}, Title: "Performance over time", Kind: mcpRead, Note: reportFilterNote, Omit: rareFilters},
 	{Name: "report_daypart", Command: []string{"report", "daypart"}, Title: "Performance by hour of day", Kind: mcpRead, Omit: rareFilters},

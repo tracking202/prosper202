@@ -255,6 +255,33 @@ p202 spend conversions --period last7 # OpenAI's conversions beside yours
 ([Spend ledger API](../api/29-spend-ledger.md),
 [Cost from the spend ledger](../api/11-reports.md#cost-from-the-spend-ledger))
 
+## Free visits from ChatGPT
+
+ChatGPT also links to sites in its ordinary answers, and those visits cost you
+nothing. Both kinds show as `chatgpt.com` under Analyze › Referers, so the
+table **From ChatGPT** below it counts them apart. A visit is read by the first
+of these that fits it:
+
+| The click | Counts as |
+| --- | --- |
+| carries `oppref`, the click id OpenAI adds to every ad's link | ChatGPT Ads |
+| has `utm_source` naming ChatGPT or OpenAI and a paid `utm_medium` (`paid…`, `cpc`, `cpm`, `cpa`, `ppc`, `ad`, `ads`), as the tracking template sets them | ChatGPT Ads |
+| has `utm_source=chatgpt.com`, which ChatGPT puts on links in its answers | Unpaid |
+| came on a link of your ChatGPT Ads traffic source | ChatGPT Ads |
+| was referred by chatgpt.com, or has a `utm_source` naming ChatGPT or OpenAI | Unpaid |
+
+It is worked out from what each click already holds, so past clicks are split
+too. Clicks recorded before 1.9.80 have no `oppref`: an ad's click from then
+counts as unpaid unless the tracking template or your ChatGPT Ads link shows
+what it was. A visit whose browser sent no referring site and whose link says
+nothing of ChatGPT is in neither row.
+
+```bash
+p202 report breakdown --breakdown chatgpt --period last30          # the two, side by side
+p202 report breakdown --breakdown campaign --chatgpt unpaid        # what the free visits earned, by campaign
+p202 click list --chatgpt paid                                     # the ads' clicks one by one
+```
+
 ## 6. Run the campaigns
 
 **Setup › Destinations › ChatGPT Ads › campaigns** lists the campaigns as

@@ -6,6 +6,7 @@ namespace Api\V3\Support;
 
 use Api\V3\Exception\ValidationException;
 use Prosper202\Click\AgentCatalog;
+use Prosper202\Click\ChatGptVisit;
 
 /**
  * The window and filters a report reads from its query string, checked
@@ -38,6 +39,8 @@ use Prosper202\Click\AgentCatalog;
  *    `breakdown=publisher` row): the clicks its publisher links were
  *    credited (202_clicks_publisher), or `none` for the clicks credited to
  *    no publisher;
+ *  - chatgpt is paid (the clicks of the account's ChatGPT ads) or unpaid
+ *    (visits from ChatGPT's ordinary answers), told apart by ChatGptVisit;
  *  - click_id is one click, or several: every row of each (a re-clicked
  *    click has a row per visit, and the report counts them as it always
  *    does).
@@ -85,7 +88,7 @@ final class ReportFilter
         'aff_campaign_id'           => ['aff_campaign_id'],
         'aff_network_id'            => ['aff_network_id'],
         'ppc_account_id'            => ['ppc_account_id'],
-        'ppc_network_id'            => ['ppc_network_id'],
+        'ppc_network_id'            => ['ppc_network_id', 'chatgpt'],
         'landing_page_id'           => ['landing_page_id', 'method_of_promotion'],
         'country_id'                => ['country_id'],
         'text_ad_id'                => ['text_ad_id'],
@@ -99,8 +102,9 @@ final class ReportFilter
         'click_lead'                => ['show'],
         'keyword_id'                => ['keyword'],
         'ip_id'                     => ['ip'],
-        'click_referer_site_url_id' => ['referer'],
-        'click_id'                  => ['publisher_id', 'agent_id', 'agent_kind', 'click_id'],
+        'click_referer_site_url_id' => ['referer', 'chatgpt'],
+        'click_id'                  => ['publisher_id', 'agent_id', 'agent_kind', 'chatgpt', 'click_id'],
+        'user_id'                   => ['chatgpt'],
     ];
 
     /** The window: TimeBound's forms, and its named periods. */
@@ -146,6 +150,12 @@ final class ReportFilter
         AgentCatalog::UNKNOWN => AgentCatalog::UNKNOWN,
     ];
 
+    /** chatgpt => the kind of ChatGPT visit (Prosper202\Click\ChatGptVisit). */
+    public const CHATGPT_VISITS = [
+        ChatGptVisit::PAID => ChatGptVisit::PAID,
+        ChatGptVisit::UNPAID => ChatGptVisit::UNPAID,
+    ];
+
     /** The pages' ppc_network_id for "no traffic source" (UserPrefFilters). */
     public const NO_TRAFFIC_SOURCE = '16777215';
 
@@ -172,7 +182,7 @@ final class ReportFilter
         return [
             ...array_keys(self::ID_FILTERS),
             'device_type', 'method_of_promotion', 'show', 'keyword', 'ip', 'referer', 'publisher_id',
-            'agent_id', 'agent_kind', 'click_id',
+            'agent_id', 'agent_kind', 'chatgpt', 'click_id',
         ];
     }
 
@@ -488,6 +498,17 @@ final class ReportFilter
             $where[] = $col('click_id') . ' IN (' . self::AGENT_CLICKS_SQL . ' WHERE cag.agent_id '
                 . self::oneOf(count($ids)) . ')';
             self::bindAll($binds, $types, $ids, 'i');
+        }
+
+        $visits = self::choices($params, 'chatgpt', self::CHATGPT_VISITS);
+        if ($visits !== []) {
+            $where[] = '(' . ChatGptVisit::sql(
+                $col('click_id'),
+                $col('click_referer_site_url_id'),
+                $col('ppc_network_id'),
+                $col('user_id')
+            ) . ') ' . self::oneOf(count($visits));
+            self::bindAll($binds, $types, array_map(ChatGptVisit::id(...), $visits), 'i');
         }
 
         $clicks = self::clickIds($params);

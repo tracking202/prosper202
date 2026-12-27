@@ -141,7 +141,7 @@ final class ReportFilterTest extends TestCase
             [["(de.click_id NOT IN ($agents) OR de.click_id IN ($agents WHERE cag.agent_id IN (?, ?)))"], [10, 15], 'ii'],
             self::applied(['agent_id' => 'none,10,15'])
         );
-        self::assertSame([[], [], ''], self::applied(['agent_id' => '0', 'agent_kind' => '']));
+        self::assertSame([[], [], ''], self::applied(['agent_id' => '0', 'agent_kind' => '', 'chatgpt' => '']));
         $person = \Prosper202\Click\AgentCatalog::idsOf('person');
         [$where, $binds] = self::applied(['agent_kind' => 'person,unknown']);
         self::assertCount(1, $where);
