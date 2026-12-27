@@ -2009,8 +2009,12 @@ connector: `report_late_sales`; in the app: Overview › Late Sales.
 /reports/skills/{id}` answers one, written for the settings sent. A skill is
 a `SKILL.md` in the Agent Skills format that Claude Code and claude.ai read:
 instructions for an AI assistant to do one job with this install's report
-tools. The four are `ad-account-audit`, `weekly-performance-review`,
-`search-terms-cleanup` and `creative-fatigue-check`.
+tools. They are `ad-account-audit`, `weekly-performance-review`,
+`search-terms-cleanup`, `creative-fatigue-check` and `pause-hold-or-raise`
+(1.9.84). Each answer's `since` is the first version whose tools the skill
+can rely on, and the skill's text has the assistant check it. How often the
+last one's decisions are right is measured in
+[Agent playbooks](../features/agent-playbooks.md).
 
 | Parameter | Meaning |
 | --------- | ------- |

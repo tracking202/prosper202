@@ -127,6 +127,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Money-loss alerts](features/money-loss-alerts.md) — Slack, Telegram, email or webhook when a steady campaign stops converting while it buys clicks, or passes a daily cost cap with no conversion
 - [Weekly brief](features/weekly-brief.md) — last week in one page, sent on Mondays by email, Slack or Telegram
 - [Check your whole setup](features/setup-audit.md) — one command that looks over every link, offer, redirector and landing page and lists what loses money first
+- [Agent playbooks](features/agent-playbooks.md) — the skill that decides what to pause, hold or raise, and how often its answers are right
 - [Reconcile payouts and ad spend](features/reconcile.md) — the network's payout report and the ad platform's bill against what Prosper202 recorded, with pages to send to each
 - [PurLinks](features/purlinks.md) — landing page links straight to the offer with no tracker redirect, the click-out still recorded, and the deferred pixel
 - [Dynamic content](features/dynamic-content.md) — the visit's country, keyword, `c1` and other values in your page's text and form fields, and 1.9.56's `dcs` API
@@ -138,8 +139,8 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Connections](features/connections.md) — how each integration, postback, webhook, destination, ad account and app is doing, and testing one without recording anything
 - [Outbound deliveries](features/outbound-deliveries.md) — what was sent to webhooks, Slack, Telegram, traffic sources and destinations, how it is retried, and sending a failed one again
 - [ChatGPT Ads: from your first ad to conversions and real cost](features/chatgpt-ads.md) — the ChatGPT Ads traffic source and tracking template, connecting the ad account, sending conversions to OpenAI, pulling what OpenAI billed into your reports, and pausing campaigns
-- [Referral tokens, claims and receipts: specification v1](features/referral-spec-v1.md) — the formats, the signing input and the test vectors, for anyone who checks a token or signs a receipt
 - [Google Ads and Prosper202 in one AI app](features/google-ads-mcp.md) — connect Google's own Google Ads connector beside Prosper202's: ask with both sides' numbers, then block the searches that waste money, with your yes to each change
+- [Referral tokens, claims and receipts: specification v1](features/referral-spec-v1.md) — the formats, the signing input and the test vectors, for anyone who checks a token or signs a receipt
 - [Shared benchmarks](features/shared-benchmarks.md) — opting in per tool, exactly what is sent and when, the privacy settings, the sent log, and deleting what was shared
 - [Measurement rewrite plan](features/measurement-rewrite-plan.md) — app measurement (iOS and Android), goals, the conversion ledger and multi-touch attribution: the design, what was built, and the release gate
 

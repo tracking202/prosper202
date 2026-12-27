@@ -2,6 +2,7 @@
   "skills": [
     {
       "id": "ad-account-audit",
+      "since": "1.9.81",
       "title": "Ad account audit",
       "summary": "Tracking first, then wasted spend, structure and room to grow, ranked by the money each fix moves a month.",
       "description": "Audits a paid ads account (Google Ads, Meta, Microsoft Advertising, TikTok, LinkedIn) from pasted exports or Prosper202 tracking data. Checks tracking first, then wasted spend, structure and room to scale, and returns a fix list ranked by the money each item moves a month. Use when asked for an ad account audit, account review, health check, or where the ad budget is being wasted.",
@@ -32,6 +33,7 @@
     },
     {
       "id": "weekly-performance-review",
+      "since": "1.9.81",
       "title": "Weekly performance review",
       "summary": "Observed weekly results, delayed-sales estimates and conditional monthly budget pacing, with three actions.",
       "description": "Writes a weekly paid ads review from platform exports or Prosper202 data. Compares last week with prior periods, explains changes and anomalies, distinguishes observed conversions from projected late sales, uses model-based monthly pacing when available and an arithmetic fallback otherwise, and recommends three actions. Use for weekly reports, weekly performance reviews, Monday check-ins and ad performance updates.",
@@ -63,6 +65,7 @@
     },
     {
       "id": "search-terms-cleanup",
+      "since": "1.9.81",
       "title": "Search terms cleanup",
       "summary": "Negative keywords that are safe to add, with match type and level, and the queries to add as keywords.",
       "description": "Cleans up a Google Ads or Microsoft Advertising search terms report, or Prosper202 keyword data. Finds queries and repeated words that spend without converting, proposes negative keywords with match type and level, checks that no negative would block a query that converted, and lists converting queries to add as keywords. Use for search terms, search query reports, negative keywords or wasted search spend.",
@@ -82,6 +85,7 @@
     },
     {
       "id": "creative-fatigue-check",
+      "since": "1.9.81",
       "title": "Creative fatigue check",
       "summary": "Which ads are wearing out, how soon each needs replacing, and a brief for the next ones.",
       "description": "Finds the ads that are wearing out, from a daily ad-level export (Meta, TikTok, Google, LinkedIn) or Prosper202 data by creative. Compares each ad's click-through and conversion rates with its own best week and with frequency, separates real decline from noise, estimates when each ad needs replacing, and writes a brief for new ads from what the winners share. Use for creative fatigue, ad fatigue, refreshing ads or rising frequency.",
@@ -94,6 +98,27 @@
          "then": {"breakdown": ["utm_content", "c1", "c2", "c3", "c4"]},
          "set": {"time_from": "the first day of each of the last 4 to 6 weeks", "time_to": "its last day"},
          "why": "Conversion rate and cost per sale by creative, a week at a time, from whichever dimension carries the ad."}
+      ]
+    },
+    {
+      "id": "pause-hold-or-raise",
+      "since": "1.9.84",
+      "title": "Pause, hold or raise",
+      "summary": "One answer per traffic source: pause it, lower its bid, hold it, raise it or wait, with the figure that decided it.",
+      "description": "Decides what to do with a traffic source's or campaign's budget from Prosper202's own sales. Answers pause, lower, hold, raise or wait for each, with the figure that decided it, the exact change to approve and when to look again, and never makes the change itself. Also finds which keyword or country to exclude, which landing page is better and which source should get the next dollar. Use when asked whether to pause, kill, cut, keep, scale or raise a campaign, ad account or traffic source, or where to put more budget.",
+      "asks": [
+        "Should I pause any of my traffic sources, or give one more budget?",
+        "A lead is worth 45 to us. What should I do with my Google Ads account's budget?"
+      ],
+      "calls": [
+        {"tool": "report_waste", "args": {"period": "last90", "breakdown": "ppc_account", "show": "real"}, "set": {"ppc_network_id": "the ad network's id"},
+         "why": "How sure it is that each source costs more than its sales are worth, with sales still to come allowed for. A source missing here has no recorded cost."},
+        {"tool": "report_budget_curves", "args": {"group_by": "ppc_account"}, "set": {"ppc_network_id": "the ad network's id"},
+         "why": "What the next dollar on each source brings back, and whether it can be judged yet."},
+        {"tool": "report_breakdown", "args": {"period": "last90", "breakdown": "ppc_account", "sort": "cost", "show": "real"}, "set": {"ppc_network_id": "the ad network's id"},
+         "why": "Spend, sales, income and profit by source, and the sales in other currencies."},
+        {"tool": "report_waste", "args": {"period": "last90", "breakdown": "keyword", "show": "real"}, "then": {"breakdown": ["country", "landing_page"]}, "set": {"ppc_account_id": "the source's id"},
+         "why": "Only when asked what to exclude, or before pausing a source that one bad keyword or country may be dragging down."}
       ]
     }
   ]

@@ -12440,8 +12440,8 @@ paths:
         The media buyer skills: each one a SKILL.md (the Agent Skills format
         Claude Code and claude.ai read) that tells an AI assistant how to do
         one job with this install's report tools: an ad account audit, a
-        weekly performance review, a search terms cleanup or a creative
-        fatigue check. A skill is written for the settings sent and the
+        weekly performance review, a search terms cleanup, a creative
+        fatigue check or a decision to pause, hold or raise a budget. A skill is written for the settings sent and the
         account's currency; it holds no figure from the account's data, which
         the assistant reads itself through its own connection, so the route
         asks for no permission beyond reports:read. Every setting is
@@ -31509,6 +31509,9 @@ components:
         id:
           type: string
           description: The skill's name, which is also its folder's
+        since:
+          type: string
+          description: The first Prosper202 version whose tools answer as the skill says (1.9.84 and later)
         folder:
           type: string
         file:

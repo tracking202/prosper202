@@ -182,6 +182,13 @@ bytes it took. It needs no instance. The case shape, the modes and how to
 isolate the agent are in that directory's `README.md`. Never copy a case's
 ask into help text or `search_tasks.go`: a set tuned to measures nothing.
 
+### Playbooks: is the decision right?
+
+`tests/fixtures/agent-eval/playbooks/` asks what to pause, hold or raise on a
+made-up account whose true figures are set in advance, so an answer is checked
+against the world and never against a report. Its `README.md` says how to seed
+it, run your agent on it and add a question.
+
 A starter file ships in `tests/fixtures/agent-eval/cases/smoke.json`.
 Reseeding is cheap because `seed.sh` replays on its idempotency keys;
 cases that mutate seeded entities should restore them in `cleanup` or run

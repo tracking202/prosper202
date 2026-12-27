@@ -1148,9 +1148,10 @@ exits 4 saying it may have been made: look before running it again.
 
 ## Media Buyer Skills
 
-`p202 skill` hands an AI assistant four media buying jobs as skills: an ad
-account audit, a weekly performance review, a search terms cleanup and a
-creative fatigue check. Each is a `SKILL.md` the server writes for your
+`p202 skill` hands an AI assistant five media buying jobs as skills: an ad
+account audit, a weekly performance review, a search terms cleanup, a
+creative fatigue check and a decision to pause, hold or raise a budget
+([how it is tested](../features/agent-playbooks.md)). Each is a `SKILL.md` the server writes for your
 settings ([Reports API](../api/11-reports.md#media-buyer-skills)); the
 assistant then reads your figures itself with the report tools.
 

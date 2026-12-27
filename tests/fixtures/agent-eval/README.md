@@ -121,6 +121,10 @@ lines need `--judge-cmd` to grade; without one those cases report
 that has never used `p202` finds the command. They need no instance; see
 [its README](discovery/README.md).
 
+`playbooks/` holds thirty budget questions on a made-up account whose right
+answers are known, for the `pause-hold-or-raise` skill or any agent given it;
+see [its README](playbooks/README.md). It seeds its own account.
+
 The triage pair needs historical clicks in a disposable local install with
 the default eval installer account. Set `P202_EVAL_TRIAGE_BASE_URL` to that
 install's loopback URL, `P202_EVAL_TRIAGE_DB_NAME` to its scratch database,

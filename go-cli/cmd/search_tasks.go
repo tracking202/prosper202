@@ -684,7 +684,7 @@ var searchTasks = []searchTask{
 	{Run: "p202 config set-url", Phrases: []string{"base url", "instance url", "api url", "api base url"}},
 	{Run: "p202 skill install", Pages: []string{"AI Skills"},
 		Phrases: []string{"media buyer skills", "install skills for claude", "claude code skills", "ad account audit skill",
-			"weekly performance review", "search terms cleanup", "creative fatigue check"}},
+			"weekly performance review", "search terms cleanup", "creative fatigue check", "pause, hold or raise skill"}},
 	{Run: "p202 skill check",
 		Phrases: []string{"check a skill file", "validate skill.md"}},
 	{Run: "p202 extension list", Pages: []string{"Extensions"},
