@@ -356,7 +356,7 @@ final class TransactionNestingIntegrationTest extends TestCase
     {
         $class = \Tracking202\Setup\MobileAppsController::class;
         $controller = (new \ReflectionClass($class))->newInstanceWithoutConstructor();
-        (new \ReflectionProperty($class, 'db'))->setValue($controller, self::db());
+        (new \ReflectionProperty(\Tracking202\Setup\SetupController::class, 'db'))->setValue($controller, self::db());
         $inTransaction = new \ReflectionMethod($class, 'inTransaction');
 
         $inTransaction->invoke($controller, static fn () => self::q('INSERT INTO p202_nesting_probe SET n = 1'));
