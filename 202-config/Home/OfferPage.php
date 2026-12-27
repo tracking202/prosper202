@@ -39,11 +39,9 @@ final class OfferPage
             throw new \UnexpectedValueException('the page is not HTML');
         }
         $running = self::running($html);
-        $xpath = new \DOMXPath($doc);
-        $cards = $xpath->query('//*[@data-variant]');
         $offers = [];
-        foreach ($cards === false ? [] : $cards as $card) {
-            if (!$card instanceof \DOMElement || !self::has($card, 'card') || count($offers) >= self::MAX_OFFERS) {
+        foreach ($doc->getElementsByTagName('*') as $card) {
+            if (!$card->hasAttribute('data-variant') || !self::has($card, 'card') || count($offers) >= self::MAX_OFFERS) {
                 continue;
             }
             $key = $card->getAttribute('data-variant');
