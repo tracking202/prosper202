@@ -831,8 +831,16 @@ var (
 	partWords = wordSet("the my our a an this that these those it its their them one single all both every each any id number and of for by from in on per between " +
 		"me us please pls thanks thank you now p202 prosper202 " +
 		"active paused live new recent top best worst losing winning draft archived failed staged pending old unused duplicate wrong broken bad dead expired stale " +
-		"next list update edit data plan " +
+		"next list data plan " +
 		"today yesterday last previous day week month year hour " + strings.Join(months, " "))
+	// What "to" may stand before: the state a thing is set to, the end of a
+	// period, whom it is shown to. Most partWords are verbs there: a delete after
+	// "create a plan to list the trackers" is in the plan.
+	stateWords = wordSet("active paused live draft archived failed staged pending expired")
+	untilWords = wordSet("me us p202 prosper202 now today yesterday day week month year " + strings.Join(months, " "))
+	afterNoun  = wordSet("for by in on per from of between to please pls thanks thank now first")
+	doesThat   = regexp.MustCompile(`(?i)\bthat\s+[a-z]*[^\Wsu]s\b`) // "a rule that changes campaign 42"
+
 	// detailWords are what a record has. "The name" is of nothing yet.
 	detailWords = wordSet("number result status name url detail profile note code rule token secret script")
 	// reportWords are what a report is of, or by, and whose ads it covers. "Show
@@ -851,7 +859,7 @@ var (
 				out[w] = true
 			}
 		}
-		for _, w := range strings.Fields("review plan next list update edit data prosper202 chatgpt openai google export") {
+		for _, w := range strings.Fields("staged pending review plan next list update edit data prosper202 chatgpt openai google export") {
 			delete(out, w)
 		}
 		return out
@@ -897,7 +905,7 @@ func isPlainTask(part string, place partPlace) bool {
 		}
 	}
 	part = strings.Join(fields, " ")
-	if !onlyPlainSigns(part) {
+	if !onlyPlainSigns(part) || doesThat.MatchString(part) {
 		return false
 	}
 	words, people := requestWords(part), peopleNamed.MatchString(part)
@@ -944,6 +952,7 @@ func namesThings(verb string, words []string, people bool, place partPlace) bool
 		return thingWords()[at(i)] || at(i) == "review" && at(i+1) == "plan" || at(i) == "plan" && at(i-1) == "review"
 	}
 	number := func(i int) bool { return at(i) != "" && isNumber(at(i)) }
+	ends := func(i int) bool { return at(i) == "" || at(i) == clauseBreak || afterNoun[at(i)] }
 	// person reports whether a word for a person names a record, not whom to
 	// tell, and whether it is any one of them: "show a user".
 	person := func(i int) (understood, any bool) {
@@ -976,11 +985,13 @@ func namesThings(verb string, words []string, people bool, place partPlace) bool
 	var named, somebody, anyone, points, report, first bool
 	for i, w := range words {
 		next := at(i + 1)
-		value := w == "to" && (number(i+1) || partWords[next] && !articles[next] && !backPointers[next] && !wordSet("all both each every")[next]) ||
+		value := w == "to" && (number(i+1) || next == "last" || next == "previous" || (tellVerbs[verb] && stateWords[next] || untilWords[next]) && ends(i+2) || untilWords[next] && number(i+2)) ||
 			w == "with" && idWords[next]
 		switch {
 		case w == "every" && wordSet("hour day week month year")[next]:
 			return false // a schedule
+		case w == "list" && (at(i-1) == "that" || !ends(i+1) && !reportWords[next] && !detailWords[next]), w == "that" && next == "change" && !ends(i+2):
+			return false // a task inside this one: "a script that lists trackers"
 		case peopleWords[w]:
 			understood, any := person(i)
 			if !understood {
@@ -992,7 +1003,7 @@ func namesThings(verb string, words []string, people bool, place partPlace) bool
 		case w == "change" && definite[at(i-1)] && !number(i+1) && verb != "list" && !slices.Contains(place.kinds, w):
 			// what the order does: "show me the change"
 		case thing(i):
-			named = named || at(i-1) != "to" // not "status to pending"
+			named = true
 		case reportWords[w]:
 			report = true
 		case (w == "me" || w == "us") && aboutWords[next]:

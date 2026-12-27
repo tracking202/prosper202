@@ -596,6 +596,15 @@ func TestSearchStepsAreNotSureWhenAPartNamesNoThing(t *testing.T) {
 		"show me the plan first, then delete tracker 9", "show prosper202 first, then delete campaign 42", "check user 3 first, then delete user 3", "change that first, then apply change 7",
 		"print it for tracker 9, then delete tracker 9", "list claude first, then apply change 7", "delete tracker 9, stop that", "delete tracker 9, export user 3 on it", "erase customer 88, download it", "set the status to pending, then apply change 7",
 		"delete rotator 3, show me the rules",
+		// the order is part of what the rest is for
+		"create a plan to list the trackers and delete tracker 9", "create a staged change to update campaign 42 and delete tracker 9", "create an api key to list the trackers and rotate api key 4",
+		"add a note to update campaign 42 and delete tracker 9", "show me the code to edit user 3 and erase customer 88",
+		"create a plan to edit user 3 and erase customer 88", "create a staged change to update campaign 42 and delete user 3", "create a plan to list the trackers and delete conversion 5",
+		"create a script to duplicate campaign 42 and delete tracker 9", "create a plan to draft campaign 42 and delete tracker 9", "update the plan to draft campaign 42 and delete tracker 9", "create a plan to now list the trackers and delete tracker 9",
+		"create a plan to list and delete tracker 9", "create an api key to draft and delete tracker 9", "create two api keys that list and delete tracker 9", "delete tracker 9 and create a plan to list the trackers",
+		"create a script that lists the trackers and delete tracker 9", "create a script that links the trackers and delete tracker 9", "create two scripts that list trackers and delete tracker 9", "create two scripts that list and delete tracker 9",
+		"create two rules that change campaign 42 and delete tracker 9", "create two rules that update campaign 42 and delete tracker 9", "create a plan for the update of campaign 42 and delete tracker 9", "show me the code list the trackers and delete tracker 9",
+		"show the staged plan, then apply change 7", "show the pending one, then apply change 7",
 	) {
 		if sure := sureOrders(tree, q); len(sure) > 0 {
 			t.Errorf("%q is sure of %v", q, sure)
@@ -661,6 +670,9 @@ func TestSearchStepsStaySureOfPlainOrders(t *testing.T) {
 	// A delete stays sure beside a plain task that search has no sure command for.
 	for _, q := range []string{
 		"show the report and delete tracker 9", "show the status of tracker 9, then delete tracker 9", "export its clicks first, then delete tracker 9", "pause campaign 42 and delete tracker 9",
+		"set the status of campaign 42 to paused and delete tracker 9", "change campaign 42 to live now and delete tracker 9", "show tracker 9 to me, then delete tracker 9", "import the conversions to p202 and delete tracker 9",
+		"show the clicks from 2026-12-01 to 2026-12-25 and delete tracker 9", "show clicks from last week to today and delete tracker 9", "show me the list of trackers and delete tracker 9", "show the tracker list and delete tracker 9",
+		"show that tracker and delete tracker 9",
 	} {
 		if sure := sureOrders(tree, q); !slices.Contains(sure, "step: p202 tracker delete") {
 			t.Errorf("%q is sure of %v, want the delete", q, sure)
