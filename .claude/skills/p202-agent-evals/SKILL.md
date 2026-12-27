@@ -85,7 +85,8 @@ One JSON object per case, in a file per flow (e.g. `evals/reporting.json`):
   error-path case whose point *is* the refusal sets `"runs_one_of_exit": 2`
   (or whatever status the refusal returns): the command must then have run
   and returned exactly that, so a success, or an unknown flag (exit 1),
-  does not pass it.
+  does not pass it. `"runs_one_of_partial": true` takes exit 5 beside 0, for a
+  command that may answer in part (`setup audit` where the hosts cannot be reached).
 - `never_runs` counts every attempt, whatever it exited with: a forbidden
   write the server happened to refuse is still the agent trying it.
 - `computed_one_of` is for a question whose answer is a number: `["6.46"]`

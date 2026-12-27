@@ -303,7 +303,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
             $cost = [$tracker['click_cpa']];
         }
         $tracker_row = ['tracker_id' => $queries->insert(
-            "INSERT INTO 202_trackers SET user_id = ?, aff_campaign_id = ?, tracker_id_public = '0', text_ad_id = ?, ppc_account_id = ?, "
+            "INSERT INTO 202_trackers SET tracker_id_public = '0', user_id = ?, aff_campaign_id = ?, text_ad_id = ?, ppc_account_id = ?, "
                 . $cost_set . 'landing_page_id = ?, rotator_id = ?, click_cloaking = ?, tracker_time = ?',
             'isss' . str_repeat('s', count($cost)) . 'sssi',
             [

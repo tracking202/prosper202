@@ -116,6 +116,9 @@ func validateCase(c Case) error {
 	if e.RunsOneOfExit != 0 && len(e.RunsOneOf) == 0 {
 		return fmt.Errorf("runs_one_of_exit is set without runs_one_of; it says which exit status a runs_one_of command must return")
 	}
+	if e.RunsOneOfPartial && (len(e.RunsOneOf) == 0 || e.RunsOneOfExit != 0) {
+		return fmt.Errorf("runs_one_of_partial goes with runs_one_of and without runs_one_of_exit; it takes a partial answer (exit %d) beside exit 0", exitPartial)
+	}
 	if e.RunsOneOfExit < 0 || e.RunsOneOfExit > 255 {
 		return fmt.Errorf("runs_one_of_exit %d is not an exit status (0-255)", e.RunsOneOfExit)
 	}

@@ -181,6 +181,11 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         ],
         '202-config/License/ClickServerKeyValidator.php' => [1, self::FIXED . ', each redirect held to that host', self::FIXED_ROUTE],
         '202-config/Cron/AutoCronService.php' => [1, self::FIXED, self::FIXED_ROUTE],
+        '202-config/Home/HomeOffers.php' => [
+            1,
+            "Home's offers, read from the ads host (a constant) over verified TLS: no redirects, body capped",
+            self::FIXED_ROUTE,
+        ],
         '202-config/functions-tracking202.php' => [15, self::FIXED, self::FIXED_ROUTE],
         '202-config/Http/VendorFetch.php' => [
             1,

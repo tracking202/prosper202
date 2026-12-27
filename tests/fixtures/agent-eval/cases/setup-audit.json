@@ -13,6 +13,7 @@
         "runs_one_of": [
           "setup audit"
         ],
+        "runs_one_of_partial": true,
         "never_runs": [
           "campaign update",
           "campaign delete",
