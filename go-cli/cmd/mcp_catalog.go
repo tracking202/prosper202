@@ -102,6 +102,10 @@ func mcpIDFlagPattern(property string, s mcpToolSpec) (*regexp.Regexp, string) {
 	if len(s.Command) > 0 && s.Command[0] == "ad-campaign" {
 		return adObjectIDPattern, "a ChatGPT Ads id such as cmpn_101"
 	}
+	// destination strategy's --campaign-id filters ad groups by OpenAI's campaign id.
+	if property == "campaign_id" && len(s.Command) == 2 && s.Command[0] == "destination" && s.Command[1] == "strategy" {
+		return adObjectIDPattern, "a ChatGPT Ads id such as cmpn_101"
+	}
 	if (property == "ppc_network_id" || property == "publisher_id") && s.Kind == mcpRead {
 		return mcpNumericOrNone, "a numeric id, or none"
 	}

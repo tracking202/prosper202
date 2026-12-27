@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\Destinations;
 
 use Prosper202\Attribution\WebhookSender;
+use Prosper202\Destinations\OpenAiStrategy\Decision;
+use Prosper202\Destinations\OpenAiStrategy\StrategySettings;
 use Prosper202\Http\PostedId;
 
 /**
@@ -23,6 +25,13 @@ use Prosper202\Http\PostedId;
  * Which conversions go is the `scope` setting: `oppref` (only those whose
  * click carries OpenAI's click id), `source` (every conversion of one traffic
  * source account) or `all` (every conversion, which lets OpenAI match views).
+ *
+ * The optimization strategy (`optimize`, StrategySettings), off unless
+ * switched on, sends a sale as the campaign's goal event only when it passes
+ * the strategy's rules after its wait, and every other sale as the custom
+ * event StrategySettings::OTHER_EVENT (or nothing). DestinationQueue holds
+ * the sale for the wait and decides (OpenAiStrategy\Qualifier); body() sends
+ * what the decision says.
  */
 final class OpenAiAdsDestination implements DestinationType
 {
@@ -32,6 +41,8 @@ final class OpenAiAdsDestination implements DestinationType
     public const MAX_AHEAD_SECONDS = 600;
     public const INTEGRATION_SOURCE = 'prosper202';
     public const SCOPES = ['oppref', 'source', 'all'];
+    public const SOURCE_SCOPE_REFUSAL = 'withheld: the click is not from the traffic source account this destination sends (scope source)';
+    public const OPPREF_SCOPE_REFUSAL = 'withheld: the click carries no ChatGPT Ads click id (oppref), and this destination sends only those (scope oppref; scope all sends every conversion)';
     /** OpenAI's standard event types, each with the `data.type` it carries. */
     public const EVENT_TYPES = [
         'order_created' => 'contents',
@@ -65,7 +76,7 @@ final class OpenAiAdsDestination implements DestinationType
 
     public function settingKeys(): array
     {
-        return ['pixel_id', 'event_type', 'custom_event_name', 'event_types', 'scope', 'ppc_account_id'];
+        return ['pixel_id', 'event_type', 'custom_event_name', 'event_types', 'scope', 'ppc_account_id', 'optimize'];
     }
 
     public function credentialKeys(): array
@@ -127,8 +138,73 @@ final class OpenAiAdsDestination implements DestinationType
             }
             $settings['event_types'][$id] = $type;
         }
+        if (DestinationForm::text($post, 'opt_present') === '1') {
+            $settings['optimize'] = self::strategyForm($post, is_array($settings['optimize'] ?? null) ? $settings['optimize'] : null);
+        }
 
         return $settings;
+    }
+
+    /**
+     * The strategy from Setup › Destinations' fields, keeping the stored
+     * `since` so the store can tell a strategy left on from one switched on.
+     *
+     * @param array<string, mixed> $post
+     * @param array<string, mixed>|null $stored
+     * @return array<string, mixed>
+     */
+    private static function strategyForm(array $post, ?array $stored): array
+    {
+        $whole = static function (string $key, string $field) use ($post): ?int {
+            $text = DestinationForm::text($post, $key);
+            if ($text === '') {
+                return null;
+            }
+            if (preg_match('/\A[0-9]{1,3}\z/D', $text) !== 1) {
+                throw new DestinationInputException('settings.optimize.' . $field, 'optimize.' . $field . ' must be a whole number.');
+            }
+
+            return (int) $text;
+        };
+        $pick = static function (string $key, string $field, array $allowed) use ($post): string {
+            $text = DestinationForm::text($post, $key);
+            if ($text === '') {
+                return $allowed[0];
+            }
+            if (!in_array($text, $allowed, true)) {
+                throw new DestinationInputException('settings.optimize.' . $field, 'optimize.' . $field . ' must be one of: ' . implode(', ', $allowed) . '.');
+            }
+
+            return $text;
+        };
+        $out = [
+            'enabled' => ($post['opt_enabled'] ?? '') === '1',
+            'new_customers_only' => ($post['opt_new_customers_only'] ?? '') === '1',
+            'others' => $pick('opt_others', 'others', ['custom', 'withhold']),
+            'value' => $pick('opt_value', 'value', ['revenue', 'profit']),
+        ];
+        foreach (['hold_days' => 'opt_hold_days', 'max_refund_pct' => 'opt_max_refund_pct'] as $field => $key) {
+            $n = $whole($key, $field);
+            if ($n !== null) {
+                $out[$field] = $n;
+            }
+        }
+        foreach (['min_value' => 'opt_min_value', 'min_profit' => 'opt_min_profit'] as $field => $key) {
+            $text = DestinationForm::text($post, $key);
+            $out[$field] = $text === '' ? null : $text;
+        }
+        $margin = DestinationForm::text($post, 'opt_margin_pct');
+        if ($margin !== '') {
+            if (preg_match('/\A[0-9]{1,3}(\.[0-9]{1,2})?\z/D', $margin) !== 1) {
+                throw new DestinationInputException('settings.optimize.margin_pct', 'optimize.margin_pct must be a percentage such as 40 or 42.5.');
+            }
+            $out['margin_pct'] = (float) $margin;
+        }
+        if (is_int($stored['since'] ?? null) && ($stored['enabled'] ?? false) === true) {
+            $out['since'] = $stored['since'];
+        }
+
+        return $out;
     }
 
     public function validate(array $settings, ?array $credentials): array
@@ -181,6 +257,10 @@ final class OpenAiAdsDestination implements DestinationType
             }
             $out['event_types'][(int) $campaign] = $one;
         }
+        $strategy = StrategySettings::validate($settings['optimize'] ?? null, array_values(array_unique([$type, ...array_values($out['event_types'])])));
+        if ($strategy !== null) {
+            $out['optimize'] = $strategy;
+        }
         if ($credentials === null) {
             return [$out, null];
         }
@@ -218,7 +298,16 @@ final class OpenAiAdsDestination implements DestinationType
         $url = 'https://' . self::HOST . '/v1/events?pid=' . rawurlencode((string) $settings['pixel_id']);
         // OpenAI's host, or the loopback stand-in P202_OPENAI_ADS_ENDPOINT names for tests and live passes.
         $this->sender ??= \Prosper202\AdPlatforms\OpenAiAds\AdvertiserApi::eventsSender();
-        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'Authorization: Bearer ' . $key, 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $facts->beforeTransport);
+        $before = $facts->beforeTransport;
+        if ($facts->strategy !== null && $before !== null && !$test) {
+            // Remember the event, not any visitor fields. A restart may only
+            // submit the same decision, event id and amount to this pixel.
+            $event = $body['events'][0];
+            $identity = [$event['id'], $event['type'], $event['custom_event_name'] ?? null, $event['timestamp_ms'], $event['data']];
+            $handoff = ($facts->strategy->goal ? 'goal:' : 'custom:') . hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
+            $before = static fn () => $before($handoff);
+        }
+        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'Authorization: Bearer ' . $key, 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $before);
         $redact = static fn (string $text): string => $key === '' ? $text : str_replace([$key, rawurlencode($key)], '…', $text);
 
         if ($sent['refused'] !== null) {
@@ -270,14 +359,25 @@ final class OpenAiAdsDestination implements DestinationType
      */
     public static function outOfScope(array $settings, ConversionFacts $facts): ?string
     {
+        return self::scopeRefusal($settings, $facts->ppcAccountId, self::oppref($facts));
+    }
+
+    /**
+     * outOfScope() for a click known by its traffic source account and its
+     * trimmed oppref; the browser's pixel asks it too.
+     *
+     * @param array<string, mixed> $settings
+     */
+    public static function scopeRefusal(array $settings, int $ppcAccountId, string $oppref): ?string
+    {
         return match ($settings['scope'] ?? 'oppref') {
             'all' => null,
-            'source' => is_int($settings['ppc_account_id'] ?? null) && $facts->ppcAccountId === $settings['ppc_account_id']
+            'source' => is_int($settings['ppc_account_id'] ?? null) && $ppcAccountId === $settings['ppc_account_id']
                 ? null
-                : 'withheld: the click is not from the traffic source account this destination sends (scope source)',
-            'oppref' => self::oppref($facts) !== ''
+                : self::SOURCE_SCOPE_REFUSAL,
+            'oppref' => $oppref !== ''
                 ? null
-                : 'withheld: the click carries no ChatGPT Ads click id (oppref), and this destination sends only those (scope oppref; scope all sends every conversion)',
+                : self::OPPREF_SCOPE_REFUSAL,
             default => 'not sent: this destination\'s scope cannot be read; save it again',
         };
     }
@@ -299,6 +399,30 @@ final class OpenAiAdsDestination implements DestinationType
     }
 
     /**
+     * The browser event for a conversion. When the strategy applies, only the
+     * server queue can report it after checking refunds and qualification.
+     *
+     * @param array<string, mixed> $settings
+     * @return array{type: string, custom_event_name?: string}|null
+     */
+    public static function pixelEvent(array $settings, int $campaignId, ?int $convTime): ?array
+    {
+        if ($convTime !== null && StrategySettings::inForce($settings, $convTime) !== null) {
+            return null;
+        }
+        $type = self::eventType($settings, $campaignId);
+        if (!isset(self::EVENT_TYPES[$type])) {
+            $type = 'order_created';
+        }
+        if ($type !== 'custom') {
+            return ['type' => $type];
+        }
+        $custom = is_string($settings['custom_event_name'] ?? null) ? $settings['custom_event_name'] : '';
+
+        return $custom === '' ? null : ['type' => 'custom', 'custom_event_name' => $custom];
+    }
+
+    /**
      * The request body: one event. $testTime replaces the conversion's time
      * on a test fire, which also asks OpenAI to validate without saving.
      *
@@ -312,6 +436,13 @@ final class OpenAiAdsDestination implements DestinationType
         if (!isset(self::EVENT_TYPES[$type])) {
             throw new DestinationInputException('settings.event_type', 'not sent: the event type "' . $type . '" is not one OpenAI takes; save the destination again');
         }
+        $customName = (string) ($settings['custom_event_name'] ?? '');
+        $decision = $facts->strategy;
+        if ($decision !== null && !$decision->goal) {
+            // Counted by OpenAI, under a name no campaign can bid on.
+            $type = 'custom';
+            $customName = StrategySettings::OTHER_EVENT;
+        }
         $page = $facts->pageUrl;
         if ($page === null || $page === '') {
             throw new DestinationInputException('page_url', 'not sent: no landing page or tracking link is stored for the click, and OpenAI needs the page of a web event');
@@ -321,7 +452,7 @@ final class OpenAiAdsDestination implements DestinationType
             'type' => $type,
         ];
         if ($type === 'custom') {
-            $event['custom_event_name'] = (string) ($settings['custom_event_name'] ?? '');
+            $event['custom_event_name'] = $customName;
         }
         $event['timestamp_ms'] = ($testTime ?? $facts->convTime) * 1000;
         $event['action_source'] = 'web';
@@ -344,7 +475,7 @@ final class OpenAiAdsDestination implements DestinationType
             $event['user'] = $user;
         }
         $data = ['type' => self::EVENT_TYPES[$type]];
-        $units = MinorUnits::of($facts->value, $facts->currency);
+        $units = $decision !== null && $decision->amount === null ? 0 : MinorUnits::of($decision?->amount ?? $facts->value, $facts->currency);
         if ($units > 0) {
             $data['amount'] = $units;
             $data['currency'] = $facts->currency;
@@ -379,6 +510,15 @@ final class OpenAiAdsDestination implements DestinationType
         ];
         if ($facts->restates) {
             $summary['note'] = 'restates an earlier conversion and goes under its id: when OpenAI already has that event it keeps it, and this amount is not taken';
+        }
+        $decision = $facts->strategy;
+        if ($decision !== null) {
+            $summary['goal'] = $decision->goal;
+            $summary['excluded'] = $decision->reasons;
+            $summary['value'] = $decision->valueBasis;
+            if ($decision->amount === null) {
+                $summary['note_value'] = 'no amount: the value is profit and no margin is set for this campaign or account';
+            }
         }
 
         return $summary;

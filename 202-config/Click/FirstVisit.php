@@ -21,6 +21,19 @@ use InvalidArgumentException;
 final class FirstVisit
 {
     /**
+     * The original traffic source of a conversion row (alias cl).
+     * Like of(), pick the earliest visit before deciding whether its
+     * account can supply the source. A later re-click cannot replace it.
+     */
+    public static function sourceForConversion(): string
+    {
+        return '(SELECT pa.ppc_account_id FROM 202_clicks c
+            LEFT JOIN 202_ppc_accounts pa ON pa.user_id = c.user_id AND pa.user_id = cl.user_id
+                AND pa.ppc_account_id = c.ppc_account_id
+            WHERE c.click_id = cl.click_id ORDER BY c.click_time ASC LIMIT 1)';
+    }
+
+    /**
      * A derived table holding one click's first 202_clicks row, to stand
      * where the statement read `202_clicks`: $clickId is `?` (bound) or the
      * click id as digits.

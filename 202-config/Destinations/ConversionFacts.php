@@ -34,6 +34,8 @@ final class ConversionFacts
      * @param string|null $obref the ChatGPT Ads pixel's browser reference the click's landing page posted
      *        (OpenAiBrowserRef): read only for a ChatGPT Ads destination that sends user data, under a campaign
      *        that captures identity; null otherwise or when the click has none
+     * @param OpenAiStrategy\Decision|null $strategy the ChatGPT Ads optimization strategy's decision, when the
+     *        destination's strategy is in force for the conversion: whether it goes as the goal, and its amount
      */
     public function __construct(
         public readonly ?int $convId,
@@ -57,6 +59,7 @@ final class ConversionFacts
         public readonly ?string $obref = null,
         public readonly bool $ipIsNetworkOnly = false,
         public readonly ?\Closure $beforeTransport = null,
+        public readonly ?OpenAiStrategy\Decision $strategy = null,
     ) {
     }
 

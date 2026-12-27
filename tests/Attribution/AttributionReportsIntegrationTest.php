@@ -145,6 +145,60 @@ final class AttributionReportsIntegrationTest extends TestCase
         }
     }
 
+    public function testStrategyRevenueUsesOnlyOneKnownCurrencyPerSourceAndModel(): void
+    {
+        $from = intdiv(time(), 3600) * 3600 - 7 * 86400;
+        $to = $from + 7199;
+        self::fixture("INSERT INTO 202_ppc_networks SET ppc_network_id=64493, user_id=1, ppc_network_name='Comparison',
+            ppc_network_platform='chatgpt_ads', ppc_network_time=0");
+        try {
+            $this->campaign(1);
+            $linear = $this->addModel('Linear', ModelType::LINEAR);
+            foreach ([70, 71] as $id) {
+                self::fixture("INSERT INTO 202_ppc_accounts SET ppc_account_id=$id, user_id=1, ppc_network_id=64493,
+                    ppc_account_name='Source $id', ppc_account_deleted=0");
+            }
+            foreach ([1 => ['12', 'USD', 70], 2 => ['1500', 'JPY', 70], 3 => ['30', 'EUR', 71]] as $id => [$amount, $currency, $source]) {
+                $this->click($id, 1, $from + $id, '0.10', $source);
+                $this->visit($id, $from + $id, self::cookie("buyer$id"));
+                $sale = $this->convert($id, $amount, "sale$id", $from + 100 + $id);
+                self::fixture("UPDATE 202_conversion_logs SET currency='$currency' WHERE conv_id=$sale");
+            }
+            $this->work();
+            $read = new \Prosper202\Destinations\OpenAiStrategy\SideBySide($this->conn);
+            $single = $read->read(1, $from, $from + 101);
+            self::assertSame('12.00000', $single['sources'][0]['last_touch']['revenue']);
+            foreach ([false, true] as $rolled) {
+                if ($rolled) {
+                    $rollup = new \Prosper202\Attribution\AttributionRollup($this->conn);
+                    $rollup->run(3600);
+                    $reports = new AttributionReports($this->conn);
+                    $last = $this->defaultModelId();
+                    $reports->breakdownAll(1, $last, $linear, $last, 'traffic_source', $from, $to);
+                    self::assertGreaterThan(0, $reports->lastServedHours());
+                }
+                $report = $read->read(1, $from, $to);
+                $rows = array_column($report['sources'], null, 'ppc_account_id');
+                foreach (['last_touch', 'multi_touch'] as $model) {
+                    self::assertSame('2.00000000', $rows[70][$model]['conversions']);
+                    self::assertNull($rows[70][$model]['revenue']);
+                    self::assertNull($rows[70][$model]['currency']);
+                    self::assertSame('30.00000', $rows[71][$model]['revenue']);
+                    self::assertSame('EUR', $rows[71][$model]['currency']);
+                }
+                self::assertStringContainsString('currenc', implode(' ', $report['notes']));
+            }
+            self::fixture("UPDATE 202_conversion_logs SET currency='USD' WHERE transaction_id='sale2'");
+            $same = array_column($read->read(1, $from, $to)['sources'], null, 'ppc_account_id');
+            self::assertSame('1512.00000', $same[70]['multi_touch']['revenue']);
+            self::fixture("UPDATE 202_conversion_logs SET currency='' WHERE transaction_id='sale2'");
+            $unknown = array_column($read->read(1, $from, $to)['sources'], null, 'ppc_account_id');
+            self::assertNull($unknown[70]['multi_touch']['revenue']);
+        } finally {
+            self::fixture('DELETE FROM 202_ppc_networks WHERE ppc_network_id=64493 AND user_id=1');
+        }
+    }
+
     public function testTheComparisonPutsTwoModelsSideBySide(): void
     {
         $this->scenario();
