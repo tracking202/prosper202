@@ -198,13 +198,17 @@ and a test fails for a command that is not on it. Search orders by it:
   changes, then apply the first one"). It is split at commas, semicolons,
   sentence ends and "and", "then", "plus", "also"; a part with no verb keeps the
   intent of the part before it, and one that points back ("then apply it") prefers
-  the command group the part before it found. A table prints the parts below the
-  list. Date ranges such as "between December 1 and yesterday" stay together.
-  If search cannot express the entire range, it withholds the suggested command.
-  Choose a report that accepts both `--time-from` and `--time-to` and set both
-  dates as `YYYY-MM-DD`. In "list campaigns then show revenue last week",
-  "last week" specifies the report period. "Show the last one" still selects
-  a campaign.
+  the command group the part before it found. A part that deletes, stops,
+  replaces, applies or spends has `good_match` true only when every word of the
+  whole request is understood, so not in "check with Ana first, then delete
+  tracker 9"; `get_more_tools` leaves such a command out of `cli`. A table
+  prints the parts below the list and marks such a part "not a confident
+  match". Date ranges such as "between December 1 and yesterday" stay together.
+  If search cannot express the entire range, it withholds the suggested
+  command. Choose a report that accepts both `--time-from` and `--time-to` and
+  set both dates as `YYYY-MM-DD`. In "list campaigns then show revenue last
+  week", "last week" specifies the report period. "Show the last one" still
+  selects a campaign.
 
 `good_match` is still about words, with one addition: it is false for a read request
 whose first result is not one of its reads. The verb lists are word lists, not understanding. On 52
@@ -1111,11 +1115,16 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   secret only as whether one is stored). The hosted server below does not
   offer these: its connections do not reach account settings. `click_get`
   says why a click was filtered (`filter_reason`) on both.
-- Campaign and landing-page lookups can assign missing public IDs. Setup
-  lookups can initialize postback settings. Search shows the possible
-  `write` effect. On a matching API, `--read-only` and `--staged` suppress
-  this automatic setup. Restricted clients refuse `conversion postback-auth get` because it can initialize settings immediately. Use `conversion postback-auth readiness` to check status. A restricted landing-page check only reads a result from the last 30 seconds. Run a fresh check in Setup to save a result. Campaign URL checks skip public ID initialization even in ordinary mode. The restricted MCP catalog marks these lookups
-  read-only. Older APIs can ignore the preference. Upgrade the server first.
+- `campaign_list`, `campaign_get`, `landing_page_list` and `landing_page_get`
+  are marked read-only: they ask the API to leave a missing public ID alone.
+  The commands (`p202 campaign list`) fill it in, so search shows them with a
+  `write` effect. Setup lookups can initialize postback settings; `--read-only`
+  and `--staged` suppress that and mark these lookups read-only too. Restricted
+  clients refuse `conversion postback-auth get` because it can initialize
+  settings immediately; `conversion postback-auth readiness` checks the status.
+  A restricted landing-page check only reads a result from the last 30 seconds.
+  Run a fresh check in Setup to save a result. Campaign URL checks never fill in
+  public IDs. Older APIs can ignore the preference. Upgrade the server first.
 - When a follow-up such as "delete the first three" lacks a supported
   target, check the empty step and name the resource and action explicitly.
 - Not every tool is listed when the server starts: past the list's size

@@ -486,6 +486,7 @@ const (
 	stepResults = 3
 	maxSteps    = 8
 	stepsHint   = "This reads as %d tasks: `steps` has the commands for each part."
+	doubtedHint = "A part that deletes, stops, replaces or spends is not sure (good_match false), since not every word of the request is understood: settle that before running it."
 )
 
 var stepSeparator = regexp.MustCompile(`(?i)\s*(?:[,;]|[.?!]\s|\b(?:and then|and also|and|then|plus|also|after that)\b)\s*`)
@@ -1859,11 +1860,15 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 	collectionOnly, previousList := false, false
 	hasScopedAction, invalidSelection := false, false
 	var tentative *searchResult
+	commands := commandsByName(tree)
 	qualified := qualifiedOrder(a.Query)
 	// An unrecognized fragment may constrain an earlier or later order.
 	// "Once I approve" contains a verb but does not give an instruction.
 	for _, clause := range clauses {
-		if _, verb := openingVerb(searchTokens(clause)); verb == "" && !opensWithGet(clause) {
+		// Export has no intent of its own, but it is an instruction.
+		tokens := searchTokens(clause)
+		_, verb := openingVerb(tokens)
+		if verb == "" && !opensWithGet(clause) && (len(tokens) == 0 || tokens[0] != "export") {
 			qualified = true
 			break
 		}
@@ -1918,7 +1923,14 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 			target, scoped = "", true
 		}
 		if ask.recordAction() {
-			if path, known := namedRecordAction(tree, clause, ask, false); known {
+			path, known := namedRecordAction(tree, clause, ask, false)
+			if !known && !pointsBack(clause) {
+				// A thing may go by another name than its command:
+				// "delete api key 7" is an order too.
+				path = orderedCommand(clause, commands)
+				known = path != ""
+			}
+			if known {
 				target, scoped = path, true
 				hasScopedAction = true
 			} else if clauses[i] != p {
@@ -2077,9 +2089,36 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 		prioritizeReadSteps(a, resultLimit)
 	}
 	a.Hint = fmt.Sprintf(stepsHint, len(a.Steps))
+	if doubtOrders(commands, a, clauses) {
+		a.Hint += " " + doubtedHint
+	}
 	if !a.GoodMatch {
 		a.Hint += " " + weakMatchHint
 	}
+}
+
+// doubtOrders holds the steps to the rule for a whole request
+// (ordersAmong), and reports whether it took the confidence from one. The
+// command stays listed.
+func doubtOrders(commands map[string]*commandInfo, a *searchAnswer, clauses []string) bool {
+	paths, known, needed := make([]string, len(a.Steps)), make([]bool, len(a.Steps)), false
+	for i, step := range a.Steps {
+		known[i] = step.GoodMatch
+		if len(step.Results) > 0 && requiresExplicitOrder(step.Results[0]) {
+			paths[i] = step.Results[0].Command
+			needed = needed || step.GoodMatch
+		}
+	}
+	if !needed {
+		return false
+	}
+	doubted := false
+	for i, ordered := range ordersAmong(a.Query, clauses, paths, known, commands) {
+		if paths[i] != "" && a.Steps[i].GoodMatch && !ordered {
+			a.Steps[i].GoodMatch, doubted = false, true
+		}
+	}
+	return doubted
 }
 
 // Prioritize the requested reads before truncating the answer. A step's

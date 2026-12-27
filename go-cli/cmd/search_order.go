@@ -288,9 +288,10 @@ var (
 	dottedID  = regexp.MustCompile(`\b\pL[\pL\pN_-]*(?:\.\pL[\pL\pN_-]*)+`)
 	snakeID   = regexp.MustCompile(`\b\pL[\pL\pN]*(?:_[\pL\pN]+)+`)
 	chatgptID = regexp.MustCompile(`\b(?:cmpn|adgrp|ad)_[\pL\pN]*\d[\pL\pN]*\b`)
+	stagedID  = regexp.MustCompile(`(?i)\bchg_[0-9a-f]{24}\b`)
 
 	idsOf = map[string]*regexp.Regexp{"ad-campaign activate": chatgptID, "ad-campaign pause": chatgptID, "app delete": dottedID, "app rotate-token": dottedID,
-		"app encoding delete": dottedID, "campaign replace-url": dottedID, "click delete": addressID, "click-filter list remove": addressID, "ltv customer alias remove": emailID,
+		"app encoding delete": dottedID, "campaign replace-url": dottedID, "change apply": stagedID, "change discard": stagedID, "click delete": addressID, "click-filter list remove": addressID, "ltv customer alias remove": emailID,
 		"ltv customer erase": emailID, "ltv fields delete": snakeID, "maxx site revoke": dottedID, "user delete": emailID, "user apikey delete": emailID, "user apikey rotate": emailID,
 		"user role remove": emailID}
 )
@@ -802,3 +803,178 @@ func (o order) readsRest(i int, thing []string, extras [][]string, particles []s
 var notInANameWords = wordSet("when whenever once after before until unless while whether because except besides beside other than only later soon next last " +
 	"tonight tomorrow today yesterday pending failed was maybe every each any all both either none nothing anything everything something whatever whichever " +
 	"anyone everyone another else rest some like same recently nevermind monday tuesday wednesday thursday friday saturday sunday above below earlier previously wrongly back twice off out here there again")
+
+// An order among other tasks is held to the same rule, over the whole request:
+// the part is an order for its command, and every other part is understood to
+// the last word too, as an order or as a plain task. "Check with Ana first,
+// then delete tracker 9" and "show who can edit campaigns and delete tracker 9"
+// each hold a word with no place in either.
+
+const (
+	// taskVerbs open a plain task. None asks a person for something, as
+	// "send", "ask" and "review" do. Get does so too ("get approval"), and what
+	// a check finds may decide the rest, so those want a known command.
+	taskVerbs = "show|list|view|see|display|print|read|find|inspect|count|rank|sort|compare|export|download|break down|" +
+		"create|add|new|update|edit|change|set|rename|clone|copy|duplicate|import|upload|record|connect"
+	knownVerbs = "get|check"
+)
+
+var (
+	partVerbs   = tokenLists(strings.Join([]string{taskVerbs, deleteOrder, pauseOrder, rotateOrder, mergeOrder, "apply|publish|archive|activate|resume"}, "|"))
+	lookupVerbs = tokenLists(knownVerbs)
+
+	// partWords are the words a plain task may say of its things, beside their
+	// names: which ones, by what, and over what time. None sets a condition.
+	partWords = wordSet("the my our a an this that these those it its their them one single all both every each any id number and of for by from in on per between " +
+		"me us please pls thanks thank you now p202 prosper202 " +
+		"active paused live new recent top best worst losing winning draft archived failed staged pending old unused duplicate wrong broken bad dead expired stale " +
+		"today yesterday last previous day week month year hour " + strings.Join(months, " "))
+	// reportWords are what a report is of, or by.
+	reportWords = wordSet("report stat statistic performance number total summary result history log error queue journey cohort breakdown " +
+		"roi roas epc cpc cpa cpm ctr mrr arr ltv payout profit income margin status name url detail profile note currency " +
+		"country region city browser device os platform isp carrier keyword referrer language winner loser rule token secret code script")
+
+	// thingWords are the words the commands' things go by. "Get a review" is
+	// no review plan.
+	thingWords = sync.OnceValue(func() map[string]bool {
+		out := map[string]bool{}
+		for path := range commandEffects {
+			group := strings.TrimPrefix(path[:strings.LastIndexByte(path, ' ')], "p202")
+			for _, w := range searchTokens(group + " " + thingNames[strings.TrimSpace(group)]) {
+				out[w] = true
+			}
+		}
+		delete(out, "review")
+		return out
+	})
+
+	partIDs   = []*regexp.Regexp{emailID, addressID, chatgptID, stagedID}
+	partValue = regexp.MustCompile(`^\$?\d+(?:\.\d+)?%?$`)
+)
+
+// isPlainTask reports whether every word of a part is understood. Known is
+// that search is sure of its command.
+func isPlainTask(part string, known bool) bool {
+	if text, named := namesAsIDs(part); named {
+		part = text
+	}
+	for _, id := range partIDs {
+		part = id.ReplaceAllString(part, "0")
+	}
+	fields := strings.Fields(datesInWords(part))
+	for i, f := range fields {
+		if f = strings.TrimRight(f, ".!"); partValue.MatchString(f) || selectionDate.MatchString(f) || shortDate.MatchString(f) {
+			fields[i] = "0"
+		}
+	}
+	part = strings.Join(fields, " ")
+	if !onlyPlainSigns(part) {
+		return false
+	}
+	words := requestWords(part)
+	for _, i := range afterAny(words, 0, openings) {
+		starts := []int{i}
+		for _, p := range append(append([][]string{}, askingOpenings...), askingTheTool...) {
+			if startsWith(words[i:], p) {
+				starts = append(starts, afterAny(words, i+len(p), openings)...)
+			}
+		}
+		for _, start := range starts {
+			for _, v := range partVerbs {
+				if startsWith(words[start:], v) && namesOnlyThings(words[start+len(v):]) {
+					return true
+				}
+			}
+			for _, v := range lookupVerbs {
+				if known && startsWith(words[start:], v) && namesOnlyThings(words[start+len(v):]) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func namesOnlyThings(words []string) bool {
+	named := false
+	for i, w := range words {
+		next := ""
+		if i+1 < len(words) {
+			next = words[i+1]
+		}
+		if w == "every" && wordSet("hour day week month year")[next] {
+			return false // a schedule
+		}
+		thing := thingWords()[w] || reportWords[w] || w == "review" && next == "plan"
+		value := w == "to" && (isNumber(next) || partWords[next] && !articles[next]) || w == "with" && idWords[next]
+		if !thing && !value && !partWords[w] && !isNumber(w) && !selectionPosition(w) && !quantityWords[w] {
+			return false
+		}
+		named = named || thing || backPointers[w] || selectionPosition(w)
+	}
+	return named
+}
+
+// partOrders reports whether a part of a request is an order for the command.
+// "It", "that one" and "the first of them" stand for the thing an earlier part
+// found, once the caller has found there is one.
+func partOrders(part, path string, commands map[string]*commandInfo) bool {
+	if orderedCommand(part, commands) == path {
+		return true
+	}
+	forms := orderForms[strings.TrimPrefix(path, "p202 ")]
+	if len(forms) == 0 || !onlyPlainSigns(part) {
+		return false
+	}
+	things := strings.Split(forms[0].things, "|")
+	thing := things[max(0, slices.IndexFunc(things, func(t string) bool { return !strings.ContainsAny(t, "#@+!") }))]
+	words := positionWords(rawWords(part))
+	// A resource goes by its own short name too: "field" for a custom field.
+	name := searchTokens(thing)
+	if i := slices.IndexFunc(words, func(w string) bool { return stemWord(w) == name[len(name)-1] }); i > 0 && stemWord(words[i-1]) != name[0] {
+		words = slices.Replace(words, i, i+1, strings.Fields(thing)...)
+		if orderedCommand(strings.Join(words, " "), commands) == path {
+			return true
+		}
+	}
+	for i := 0; i < len(words); i++ {
+		end, points := i, false
+		for ; end < len(words); end++ {
+			w := words[end]
+			points = points || backPointers[stemWord(w)] || selectionPosition(stemWord(w))
+			if !backPointers[stemWord(w)] && !selectionPosition(stemWord(w)) && !articles[stemWord(w)] && (w != "of" || end == i) {
+				break
+			}
+		}
+		if !points {
+			i = max(i, end-1)
+			continue
+		}
+		before, after := strings.Join(words[:i], " "), strings.Join(words[end:], " ")
+		return orderedCommand(before+" the "+after, commands) == path || orderedCommand(before+" the "+thing+" "+after, commands) == path
+	}
+	return false
+}
+
+// ordersAmong reports for each part whether it is an order for its command
+// (paths, "" for a part without one) in a request understood throughout.
+// Known are the parts search is sure of a command for.
+func ordersAmong(query string, parts, paths []string, known []bool, commands map[string]*commandInfo) []bool {
+	orders, unread := make([]bool, len(parts)), 0
+	for i, part := range parts {
+		orders[i] = paths[i] != "" && partOrders(part, paths[i], commands)
+		if !orders[i] && !isPlainTask(part, known[i]) {
+			unread++
+		}
+	}
+	// A part with nothing to search for is left out of the parts: "if you can".
+	for _, p := range splitTaskClauses(query) {
+		if words := requestWords(p); len(meaningfulTokens(p)) == 0 && !slices.Contains(afterAny(words, 0, append(append([][]string{}, openings...), closings...)), len(words)) {
+			unread++
+		}
+	}
+	for i := range orders {
+		orders[i] = orders[i] && unread == 0
+	}
+	return orders
+}

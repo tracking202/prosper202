@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/netip"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -232,7 +233,7 @@ type searchAnswer struct {
 	// names it.
 	notInCLI *taskInfo
 	// share is how likely the first result is among all commands, by its
-	// score; named, that the query is its page or phrase.
+	// score; named, that the query is its page or phrase, or names its record.
 	share float64
 	named bool
 }
@@ -462,7 +463,7 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 				if target, scoped := scopedFollowUp("", query, ask); scoped && target != "" {
 					exact := directStep(tree, target, terms)
 					if exact.GoodMatch {
-						answer.Results, answer.GoodMatch = exact.Results, true
+						answer.Results, answer.GoodMatch, answer.named = exact.Results, true, true
 						return answer
 					}
 				}
@@ -475,6 +476,7 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 			if exact.GoodMatch {
 				answer.Results = exact.Results
 				answer.GoodMatch = path != "p202 conversion postback-url"
+				answer.named = answer.GoodMatch
 				if !answer.GoodMatch {
 					answer.Hint = "This shows the postback URL. It does not test delivery."
 				}
@@ -566,6 +568,9 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 		topic = ""
 	}
 	candidates := orderByEffect(ranked, commands, shorts, terms, ask)
+	if !ordered {
+		listForSeveral(candidates, query)
+	}
 	if ordered && len(ranked) > 0 {
 		for i, f := range candidates {
 			if f.command == ranked[0].command {
@@ -774,6 +779,28 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 		}
 	}
 	return answer
+}
+
+// listForSeveral puts a list where the get of the same thing leads a request for
+// several of them: "show clicks for campaign 4" names no click. The two share
+// the words that rank them, so they trade scores.
+func listForSeveral(candidates []effectCandidate, query string) {
+	if len(candidates) == 0 {
+		return
+	}
+	group, isGet := strings.CutSuffix(candidates[0].command, " get")
+	name := searchTokens(group)
+	words := requestWords(query)
+	at := slices.Index(words, name[len(name)-1])
+	if !isGet || at < 0 || !pluralWords(query)[words[at]] || at+1 < len(words) && isNumber(words[at+1]) {
+		return
+	}
+	i := slices.IndexFunc(candidates, func(c effectCandidate) bool { return c.command == group+" list" })
+	if i < 0 || candidates[i].tier != candidates[0].tier {
+		return
+	}
+	candidates[0], candidates[i] = candidates[i], candidates[0]
+	candidates[0].score, candidates[i].score = candidates[i].score, candidates[0].score
 }
 
 // showSelection keeps discovery separate from execution. Preserve the
@@ -1121,7 +1148,8 @@ var searchCmd = &cobra.Command{
 		"destructive command comes last unless the request names its act (delete, merge)\n" +
 		"or is its task's phrase word for word. intent in JSON says how the request was\n" +
 		"read. A request of several tasks (\"list the staged changes, then apply the\n" +
-		"first one\") is also answered part by part, under steps.\n\n" +
+		"first one\") is also answered part by part, under steps. A part that deletes,\n" +
+		"stops, replaces or spends is sure only when every other part is understood too.\n\n" +
 		"The first result is not always right: check it with --help. An agent that can\n" +
 		"afford the catalog still does well to read `p202 commands --brief`.",
 	Example: "  p202 search breakdown by browser\n  p202 search realtime traffic\n  p202 search dead links --json\n  p202 search undo url change",
@@ -1176,7 +1204,11 @@ func writeSearchAnswer(w io.Writer, a searchAnswer) error {
 	}
 	writeSearchResults(w, a.Results, "")
 	for _, step := range a.Steps {
-		fmt.Fprintf(w, "\n%q:\n", step.Part)
+		sure := ""
+		if !step.GoodMatch && len(step.Results) > 0 && requiresExplicitOrder(step.Results[0]) {
+			sure = " (not a confident match)"
+		}
+		fmt.Fprintf(w, "\n%q%s:\n", step.Part, sure)
 		if step.NotInCLI != "" {
 			fmt.Fprintf(w, "    no command: %s\n", step.NotInCLI)
 		}

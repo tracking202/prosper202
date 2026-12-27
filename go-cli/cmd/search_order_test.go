@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -9,13 +10,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var commandsByPath = sync.OnceValue(func() map[string]*commandInfo {
-	tree, out := buildCommandTree(rootCmd), map[string]*commandInfo{}
-	for i := range tree.Commands {
-		out[tree.Commands[i].Path] = &tree.Commands[i]
-	}
-	return out
-})
+var commandsByPath = sync.OnceValue(func() map[string]*commandInfo { return commandsByName(buildCommandTree(rootCmd)) })
 
 func ordered(t *testing.T, query, path string) bool {
 	t.Helper()
@@ -516,6 +511,136 @@ func TestSearchIsNotSureOfARequestThatOnlyLooksLikeAnOrder(t *testing.T) {
 	} {
 		if a := runSearch(tree, []string{q}, 1); sureOf(tree, q) != want || quietRefusal(a) != "" {
 			t.Errorf("%q is sure of %q (%s), want %s", q, sureOf(tree, q), quietRefusal(a), want)
+		}
+	}
+}
+
+// sureOrders are the commands that need an order which any part of the answer is
+// sure of: the answer itself, --quiet, a step, or get_more_tools' cli.
+func sureOrders(tree commandTree, query string) []string {
+	var out []string
+	add := func(where string, r searchResult) {
+		if requiresExplicitOrder(r) {
+			out = append(out, where+": "+r.Command)
+		}
+	}
+	a := runSearch(tree, []string{query}, defaultSearchLimit)
+	if a.GoodMatch {
+		add("answer", a.Results[0])
+	}
+	if len(a.Results) > 0 && quietRefusal(a) == "" {
+		add("quiet", a.Results[0])
+	}
+	for _, step := range a.Steps {
+		if step.GoodMatch {
+			add("step", step.Results[0])
+		}
+	}
+	for _, c := range mcpCLIOnly(tree, query) {
+		add("cli", searchResult{Command: c.Command, Effect: c.Effect})
+	}
+	return out
+}
+
+// A delete, stop, replacement or purchase among other tasks is a sure step only
+// when the rest of the request is understood too. In each of these a part waits
+// for someone, asks, sets a condition, takes something back or says something
+// search does not know.
+func TestSearchStepsAreNotSureWhenAnotherPartIsNotUnderstood(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{
+		"check with Bob first, then delete tracker 9", "check with Maria first, then delete campaign 42", "get approval and then apply change 7", "get sign-off from legal and erase customer 88",
+		"get the owner's ok, then uninstall the mcp server from cursor", "run it by Dana and discard change 7", "send change 7 to the manager and apply change 7", "get design to sign off and publish experiment 4",
+		"check with the client and write the geo bids to google ads", "list the trackers, if you can, delete tracker 9", "List the trackers. If Bob agrees, delete tracker 9", "list the trackers and ask Bob to delete tracker 9",
+		"show me which users can edit campaigns and delete tracker 9", "show me who can edit trackers and delete tracker 9", "tell me what happens to the clicks and delete tracker 9", "see why conversions dropped and delete conversion 5",
+		"explain why webhook 3 fails and rotate webhook 3's secret", "show me which agents are active then stop the agents", "see what the agent did wrong then resume the agent", "find out what we owe and resume chatgpt campaign cmpn_12",
+		"show me what campaign cmpn_12 costs a day and turn the chatgpt campaign back on", "is there a command to list the trackers and delete tracker 9", "is there a command to delete tracker 9 and campaign 42",
+		"is there a way to pause experiment 3 and archive experiment 2", "what command would list the trackers and delete tracker 9", "any way to discard change 7 and apply change 8",
+		"delete tracker 9, except 12", "delete tracker 9, actually list the trackers", "add a todo to list users and delete user 12", "make a note to rotate api key 4 and apply change 7", "write a checklist: list the trackers, delete tracker 9",
+		"explain the steps to list the trackers and delete tracker 9", "document how to rotate api key 4 and delete user 12", "describe what it takes to erase customer 88 and delete company 3",
+		"show the help for deleting tracker 9 and pause experiment 3", "fix my printer, then delete campaign 42", "make sales go up and stop the agent", "sort out the mess in the account and remove user 12",
+		"move the traffic somewhere better, then delete rotator 3", "get the thing from yesterday, delete tracker 9", "list the trackers every day and delete tracker 9", "list the trackers, as you did, delete tracker 9", "check with the client and apply location bids to google ads", "compare it with the bank statement, delete conversion 5",
+	} {
+		if sure := sureOrders(tree, q); len(sure) > 0 {
+			t.Errorf("%q is sure of %v", q, sure)
+		}
+	}
+}
+
+// Every word of these is understood, so each part stays sure.
+func TestSearchStepsStaySureOfPlainOrders(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for q, want := range map[string]string{
+		"list the trackers then delete tracker 9":                    "tracker list, tracker delete",
+		"please list the trackers and then delete tracker 9":         "tracker list, tracker delete",
+		"list the trackers for campaign 42 and delete tracker 9":     "tracker list, tracker delete",
+		"show campaign 42 and then delete it":                        "campaign get, campaign delete",
+		"delete tracker 9, landing page 6 and text ad 14":            "tracker delete, landing-page delete, text-ad delete",
+		"list the staged changes, then apply change 7":               "change list, change apply",
+		"list the staged changes then apply the first one":           "change list, change apply",
+		"apply change 7 and discard change 8":                        "change apply, change discard",
+		"pause experiment 3 and archive experiment 2":                "maxx experiment pause, maxx experiment archive",
+		"publish experiment 4 and list experiments":                  "maxx experiment publish, maxx experiment list",
+		"stop the agent and list the staged changes":                 "agent-guard kill, change list",
+		"turn the agent back on and list the staged changes":         "agent-guard reset, change list",
+		"list api keys and rotate api key 4":                         "user apikey list, user apikey rotate",
+		"rotate webhook 3's secret and list the webhooks":            "ltv webhooks rotate-secret, ltv webhooks list",
+		"list conversions, then delete conversion 5":                 "conversion list, conversion delete",
+		"list customers and erase customer 88":                       "ltv customers, ltv customer erase",
+		"resume chatgpt campaign 12 and show my chatgpt campaigns":   "ad-campaign activate, ad-campaign list",
+		"clone campaign 42 and delete campaign 42":                   "campaign clone, campaign delete",
+		"merge customer 5 into customer 6 and list customers":        "ltv customer merge, ltv customers",
+		"list the trackers, delete tracker 9, and list the trackers": "tracker list, tracker delete, tracker list",
+		"show clicks for campaign 42 and delete tracker 9":           "click list, tracker delete",
+		"list users, then delete user 12":                            "user list, user delete",
+		"create an api key and delete api key 7":                     "user apikey create, user apikey delete",
+		"export the clicks then delete tracker 9":                    "click list, tracker delete",
+	} {
+		var got []string
+		for _, step := range runSearch(tree, []string{q}, defaultSearchLimit).Steps {
+			first := "nothing sure"
+			if step.GoodMatch {
+				first = strings.TrimPrefix(step.Results[0].Command, "p202 ")
+			}
+			got = append(got, first)
+		}
+		if strings.Join(got, ", ") != want {
+			t.Errorf("%q: %v, want %s", q, got, want)
+		}
+	}
+	// The table says which step is not sure.
+	setTestHome(t, t.TempDir())
+	for q, want := range map[string]string{
+		"check with Bob first, then delete tracker 9": "\"delete tracker 9\" (not a confident match):\n    p202 tracker delete",
+		"list the trackers then delete tracker 9":     "\"delete tracker 9\":\n    p202 tracker delete",
+	} {
+		if out, _, err := executeCommand("search", q); err != nil || !strings.Contains(out, want) {
+			t.Errorf("%q: the table lacks %q (%v):\n%s", q, want, err, out)
+		}
+	}
+	// The orders no MCP tool runs stay in get_more_tools' cli.
+	for q, want := range map[string]string{
+		"list users, then delete user 12":            "p202 user delete",
+		"list conversions, then delete conversion 5": "p202 conversion delete",
+	} {
+		if !slices.ContainsFunc(mcpCLIOnly(tree, q), func(c mcpCLICommand) bool { return c.Command == want }) {
+			t.Errorf("%q: cli = %+v, want %s in it", q, mcpCLIOnly(tree, q), want)
+		}
+	}
+}
+
+// --quiet answers for a request that names one record, whatever the record.
+func TestSearchQuietAnswersForOneRecord(t *testing.T) {
+	tree := buildCommandTree(rootCmd)
+	for thing, want := range map[string]string{
+		"campaign": "campaign get", "tracker": "tracker get", "landing page": "landing-page get", "text ad": "text-ad get", "rotator": "rotator get", "user": "user get", "goal": "goal get",
+		"click": "click get", "conversion": "conversion get", "app": "app get", "destination": "destination get", "change": "change show",
+	} {
+		for _, q := range []string{"show " + thing + " 5", "view " + thing + " 42", "show me " + thing + " 5", "show " + thing + " #5"} {
+			a := runSearch(tree, []string{q}, defaultSearchLimit)
+			if why := quietRefusal(a); why != "" || a.Results[0].Command != "p202 "+want {
+				t.Errorf("%q: %s (%s), want %s", q, sureOf(tree, q), why, want)
+			}
 		}
 	}
 }

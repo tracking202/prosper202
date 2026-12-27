@@ -757,9 +757,17 @@ func needsAnOrder(path string) bool {
 	return takesAway(path) || askedInOwnWords[path] != "" || path == "p202 agent-guard reset"
 }
 
-// putOrderedFirst moves first the command the request is a whole order for,
-// and reports whether there is one.
-func putOrderedFirst(ranked *[]tableScore, query string, commands map[string]*commandInfo) bool {
+func commandsByName(tree commandTree) map[string]*commandInfo {
+	out := map[string]*commandInfo{}
+	for i := range tree.Commands {
+		out[tree.Commands[i].Path] = &tree.Commands[i]
+	}
+	return out
+}
+
+// orderedCommand is the command the request is a whole order for, "" when there
+// is none. An order for either of two is a sure answer for neither.
+func orderedCommand(query string, commands map[string]*commandInfo) string {
 	path := ""
 	for short := range orderForms {
 		c := commands["p202 "+short]
@@ -767,10 +775,17 @@ func putOrderedFirst(ranked *[]tableScore, query string, commands map[string]*co
 			continue
 		}
 		if path != "" {
-			return false // an order for either is a sure answer for neither
+			return ""
 		}
 		path = c.Path
 	}
+	return path
+}
+
+// putOrderedFirst moves first the command the request is a whole order for,
+// and reports whether there is one.
+func putOrderedFirst(ranked *[]tableScore, query string, commands map[string]*commandInfo) bool {
+	path := orderedCommand(query, commands)
 	if path == "" {
 		return false
 	}

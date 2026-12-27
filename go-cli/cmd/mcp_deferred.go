@@ -788,7 +788,9 @@ func mcpCLIOnly(tree commandTree, task string) []mcpCLICommand {
 		}
 		first := step.Results[0]
 		setup, _ := askOf(step.Part, step.Intent).setupTopic()
-		if step.GoodMatch || first.Effect == effectRead || namesSetupTask(step, first) || (setup != "" && first.Command == setup) {
+		switch {
+		case requiresExplicitOrder(first) && !step.GoodMatch:
+		case step.GoodMatch || first.Effect == effectRead || namesSetupTask(step, first) || (setup != "" && first.Command == setup):
 			add(first)
 		}
 	}

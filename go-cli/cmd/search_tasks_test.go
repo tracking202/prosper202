@@ -238,10 +238,11 @@ func TestSearchFindsTheEvalAsksCommand(t *testing.T) {
 	var missed []string
 	for _, c := range cases {
 		// Only the patterns that name a command say what search should
-		// find; a flag alone (--staged) does not.
+		// find; a flag alone (--staged) does not, nor does "mcp", which is
+		// how the task is asked and not what answers it.
 		var commands []string
 		for _, p := range c.Expected.RunsOneOf {
-			if !strings.HasPrefix(strings.TrimSpace(p), "-") {
+			if p = strings.TrimSpace(p); !strings.HasPrefix(p, "-") && p != "mcp" {
 				commands = append(commands, p)
 			}
 		}
