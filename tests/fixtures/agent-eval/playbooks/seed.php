@@ -21,6 +21,11 @@ use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickRollupSql;
 
+if (\PHP_SAPI !== 'cli') {
+    \http_response_code(404);
+    exit;
+}
+
 require __DIR__ . '/../../../../vendor/autoload.php';
 require_once __DIR__ . '/World.php';
 

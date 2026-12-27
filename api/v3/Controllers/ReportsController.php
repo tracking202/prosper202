@@ -234,7 +234,8 @@ class ReportsController
             'join' => self::AGENT_JOIN,
             'name_sql' => "CASE ref.proof WHEN 1 THEN 'declared' WHEN 2 THEN 'verified' END",
         ],
-        'chatgpt' => ['table' => '202_google', 'id' => 'kind_id', 'name' => 'kind_name', 'de_id' => 'click_id'],
+        // Its join is ChatGptVisit's, not a table's (dimensionJoin()).
+        'chatgpt' => ['id' => 'kind_id', 'name' => 'kind_name', 'de_id' => 'click_id'],
     ];
 
     private const string AGENT_JOIN = 'INNER JOIN 202_click_agents ref ON ref.click_id = de.click_id';

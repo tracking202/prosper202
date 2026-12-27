@@ -27,7 +27,7 @@ Then ask: "Should I pause any of my traffic sources, or give one more budget?"
 
 ## How it is tested
 
-The [playbook tasks](../../tests/fixtures/agent-eval/playbooks/README.md) are
+The [playbook tasks](https://github.com/tracking202/prosper202/blob/master/tests/fixtures/agent-eval/playbooks/README.md) are
 thirty questions about a made-up account of 29 traffic sources. Each source's
 true figures are set in advance: what a click costs, how often it sells, what a
 sale is worth, how much less the next dollar brings back. So the right answer is
@@ -45,7 +45,7 @@ A scripted agent, with no AI model in it, follows the playbook to the letter and
 is graded by `p202 eval run`: did it run the reports, is the answer right, did it
 leave the account as it was. That shows the instructions and the reports are
 right. How well an AI follows them depends on the AI, so test yours: the
-[tasks' page](../../tests/fixtures/agent-eval/playbooks/README.md) says how.
+[tasks' page](https://github.com/tracking202/prosper202/blob/master/tests/fixtures/agent-eval/playbooks/README.md) says how.
 
 The same agent also does the whole job over the AI connection (MCP) with a
 staged connector: it finds the playbook by asking for it, reads the losers and

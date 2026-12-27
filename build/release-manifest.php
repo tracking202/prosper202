@@ -154,6 +154,7 @@ return [
         '202-config/PHPStan',                     // PHPStan rules; need phpstan/phpstan, a dev dependency
         '202-config/Messaging/CENTRAL-API.md',    // contract for the portal's analytics endpoint, not the install
         'tests/fixtures/agent-eval/ci',           // CI's headless installer and php -S router (agent-evals.yml)
+        'tests/fixtures/agent-eval/playbooks',    // the playbook tasks' made-up traffic, written straight into a database
     ],
 
     // Go CLI binaries the zip promises (README, RELEASING.md, and the
