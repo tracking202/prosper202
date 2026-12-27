@@ -53,6 +53,7 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
                 self::q("ALTER TABLE `$table` REMOVE PARTITIONING");
             }
         }
+        self::q("DELETE FROM 202_alert_state WHERE user_id = 0 AND alert_kind LIKE 'partitions%'");
     }
 
     /** @return array<string, string> the partitions in order: name => upper bound */
@@ -131,6 +132,21 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         self::assertNotNull($report);
 
         return $report;
+    }
+
+    /** What $run writes to the server's log. */
+    private static function logged(callable $run): string
+    {
+        $file = (string) tempnam(sys_get_temp_dir(), 'p202log');
+        $saved = ini_set('error_log', $file);
+        try {
+            $run();
+
+            return (string) file_get_contents($file);
+        } finally {
+            ini_set('error_log', (string) $saved);
+            unlink($file);
+        }
     }
 
     public function testATableByIdKeepsTheRowsPartitionsAndOneMore(): void
@@ -255,27 +271,98 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         self::assertSame('MAXVALUE', self::layout(self::BY_WEEK)['p158']);
     }
 
-    /** The cron did not run for months: the clicks since are in the last partition. */
-    public function testASmallLastPartitionIsSplitAndItsRowsKept(): void
+    /** The cron did not run for months: the clicks since are in the last partition, and one is enough to leave it. */
+    public function testALastPartitionHoldingClicksIsLeftAndTheOwnerIsToldOnce(): void
     {
         self::byWeek('202_clicks', 0, 8);
+        self::byId();
         $later = self::NOW + 20 * self::WEEK;
-        self::clicks(PartitionMaintenance::SPLIT_ROWS, $later - 60);
+        self::clicks(1, $later - 60);
+        $before = self::layout('202_clicks');
 
-        self::assertSame(['202_clicks' => [10, 18]], self::keep($later)['changed']);
-        self::assertSame(PartitionMaintenance::SPLIT_ROWS, self::rowsIn('202_clicks'));
+        $log = self::logged(static function () use ($later): void {
+            self::assertSame([self::BY_ID => [101, 1]], self::keep($later)['changed'], 'the other tables go on');
+        });
+        self::assertSame($before, self::layout('202_clicks'));
+        self::assertSame(1, self::rowsIn('202_clicks', ' PARTITION (last)'));
+        self::assertSame(1, substr_count($log, 'Prosper202: 202_clicks needs more weekly partitions'), $log);
+        self::assertStringContainsString('innodb_alter_copy_bulk = OFF', $log);
+
+        self::assertSame('', self::logged(static function () use ($later): void {
+            self::keep($later);
+            self::keep($later + 3600);
+        }), 'said once, not every hour');
+
+        // The statement it names, run as it is, and the cron goes on from there.
+        self::assertSame(1, preg_match('/ALTER TABLE `202_clicks` REORGANIZE [^;]+/', $log, $split));
+        self::q($split[0]);
+        self::assertSame(1, self::rowsIn('202_clicks'));
         self::assertSame(0, self::rowsIn('202_clicks', ' PARTITION (last)'));
         self::assertSame((string) (self::NOW + 21 * self::WEEK), array_values(self::layout('202_clicks'))[9]);
+        self::assertSame('', self::logged(static function () use ($later): void {
+            self::assertSame([], self::keep($later)['changed']);
+            self::assertSame(['202_clicks' => [18, 23]], self::keep($later + 5 * self::WEEK)['changed']);
+        }));
+        self::q('UPDATE 202_clicks SET click_time = ' . ($later + 30 * self::WEEK));
+        self::assertStringContainsString('202_clicks needs more', self::logged(static function () use ($later): void {
+            self::keep($later + 30 * self::WEEK);
+        }), 'run out again later, said again');
     }
 
-    public function testALargeLastPartitionIsLeft(): void
+    /** @return iterable<string, array{string}> */
+    public static function changesAboutToBeMade(): iterable
     {
-        self::byWeek('202_clicks', 0, 8);
-        $later = self::NOW + 20 * self::WEEK;
-        self::clicks(PartitionMaintenance::SPLIT_ROWS + 1, $later - 60);
+        yield 'weeks split off the last partition' => ['202_clicks'];
+        yield 'empty partitions folded' => [self::BY_ID];
+    }
 
-        self::assertSame([], self::keep($later)['changed']);
-        self::assertCount(10, self::layout('202_clicks'));
+    /**
+     * A row stored after the first look and before the change: its insert is
+     * still open when the run looks, and done when the run gets the table.
+     *
+     * @dataProvider changesAboutToBeMade
+     */
+    public function testARowThatArrivesBeforeTheChangeLeavesTheTableAsItIs(string $table): void
+    {
+        $later = self::NOW + 20 * self::WEEK;
+        if ($table === self::BY_ID) {
+            self::byId();
+            $row = "INSERT INTO `$table` (c1_id, c1) SELECT 60000000, 'late'";
+        } else {
+            self::byWeek($table, 0, 8);
+            $row = "INSERT INTO $table (click_id, user_id, aff_campaign_id, ppc_account_id, landing_page_id, click_cpc,"
+                . " click_payout, click_time) SELECT 7, 1, 0, 0, 0, 0, 0, $later";
+        }
+        $before = self::layout($table);
+        $writer = self::another();
+        self::assertNotFalse($writer->query($row . ' FROM (SELECT SLEEP(0.6)) AS wait', MYSQLI_ASYNC));
+        usleep(200000);
+
+        self::assertSame(['changed' => [], 'stopped' => null, 'failed' => []], self::keep($later));
+        self::assertNotFalse($writer->reap_async_query(), $writer->error);
+        self::assertSame($before, self::layout($table));
+        self::assertSame(1, self::rowsIn($table, ' PARTITION (`' . array_key_last($before) . '`)'));
+        // The table is free again.
+        self::assertTrue($writer->query('SET SESSION lock_wait_timeout = 1'));
+        self::assertInstanceOf(\mysqli_result::class, $writer->query("SELECT COUNT(*) FROM `$table`"), $writer->error);
+        $writer->close();
+    }
+
+    /** As on a server set to utf8_unicode_ci, whose collation MySQL 8 does not compare with its own words'. */
+    public function testAServerSetToAnotherCollationIsMaintainedToo(): void
+    {
+        self::byId();
+        self::byWeek('202_clicks', -2, 150);
+        $collation = (string) self::$db->query('SELECT @@collation_connection')->fetch_row()[0];
+        self::q("SET collation_connection = 'utf8_unicode_ci'");
+        try {
+            self::assertSame(
+                ['changed' => ['202_clicks' => [154, 12], self::BY_ID => [101, 1]], 'stopped' => null, 'failed' => []],
+                self::keep()
+            );
+        } finally {
+            self::q("SET collation_connection = '$collation'");
+        }
     }
 
     public function testABusyTableEndsTheRunAndTheNextOneChangesIt(): void
@@ -488,7 +575,7 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
             'p2' => 'MAXVALUE',
         ]);
         $later = self::NOW + 20 * self::WEEK;
-        self::clicks(3, $later);
+        self::clicks(3, self::NOW - 1);
         self::assertSame(['202_clicks' => [3, 11]], self::keep($later)['changed']);
         self::assertSame([], self::keep($later)['changed']);
         self::assertSame(['202_clicks' => [11, 16]], self::keep($later + 5 * self::WEEK)['changed']);

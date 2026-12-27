@@ -439,8 +439,9 @@ final class UserTables
      * incident has another key, so it is sent again. delivered 0 is an
      * incident every channel failed for, tried again until attempts reaches
      * AlertRun::MAX_ATTEMPTS. The run's own rows are user 0's: its cursor,
-     * and where the install is served (detail holds its path under the
-     * document root), which a command-line run cannot tell. An account's
+     * where the install is served (detail holds its path under the document
+     * root), which a command-line run cannot tell, and what the cron has
+     * said once about a table's partitions (PartitionMaintenance). An account's
      * rows under campaign 0 with no detector's kind time what it may do
      * once in a while (MysqlAlertStore::claimTurn()). From 1.9.80.
      */

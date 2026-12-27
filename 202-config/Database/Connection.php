@@ -596,6 +596,38 @@ final class Connection
         return $result;
     }
 
+    /**
+     * Run $fn while no other connection can read or write $table (LOCK TABLES
+     * … WRITE), so what $fn reads there still holds when it changes the table.
+     * $fn may use no other table. Waits for the lock for the session's
+     * lock_wait_timeout, then throws errno 1205. Refused inside a
+     * transaction, which LOCK TABLES would commit.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     * @throws LogicException inside a transaction on this connection
+     * @throws QueryException when the table cannot be locked or let go
+     */
+    public function withTableLocked(string $table, callable $fn): mixed
+    {
+        $this->refuseAfterFailedRollback();
+        if ($this->inTransaction()) {
+            throw new LogicException('A table lock was asked for inside a transaction, which it would commit.');
+        }
+        // Neither statement can be prepared on MySQL 8 (errno 1295).
+        if ($this->write->query('LOCK TABLES `' . str_replace('`', '``', $table) . '` WRITE') === false) {
+            throw $this->boundaryFailed('Unable to lock ' . $table);
+        }
+        try {
+            return $fn();
+        } finally {
+            if ($this->write->query('UNLOCK TABLES') === false) {
+                throw $this->boundaryFailed('Unable to let go of ' . $table);
+            }
+        }
+    }
+
     /** Whether the transaction open on this handle may only roll back (see withSavepoint()). */
     public function isRollbackOnly(): bool
     {

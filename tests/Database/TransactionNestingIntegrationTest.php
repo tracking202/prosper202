@@ -93,6 +93,41 @@ final class TransactionNestingIntegrationTest extends TestCase
         self::assertSame([1], self::probe(), 'the second begin committed the first transaction\'s write');
     }
 
+    /** LOCK TABLES commits an open transaction too, so a table is not locked inside one. */
+    public function testATableIsNotLockedInsideATransactionAndIsLetGoAfter(): void
+    {
+        $conn = new Connection(self::db());
+        $refused = null;
+        try {
+            $conn->transaction(static function () use ($conn, &$refused): void {
+                self::q('INSERT INTO p202_nesting_probe SET n = 1');
+                try {
+                    $conn->withTableLocked('p202_nesting_probe', static fn () => null);
+                } catch (LogicException $e) {
+                    $refused = $e;
+                }
+                throw new \DomainException('the transaction fails after it');
+            });
+        } catch (\DomainException) {
+        }
+        self::assertInstanceOf(LogicException::class, $refused);
+        self::assertSame([], self::probe(), 'the write rolled back');
+
+        $other = self::connect();
+        self::assertTrue($other->query('SET SESSION lock_wait_timeout = 1'));
+        try {
+            $conn->withTableLocked('p202_nesting_probe', static function () use ($other): never {
+                self::assertFalse($other->query('INSERT INTO p202_nesting_probe SET n = 2'), 'held here');
+                self::assertSame(1205, $other->errno);
+                throw new \DomainException('the work fails');
+            });
+        } catch (\DomainException) {
+        }
+        self::assertTrue($other->query('INSERT INTO p202_nesting_probe SET n = 3'), 'let go when the work fails');
+        self::assertSame([3], self::probe());
+        $other->close();
+    }
+
     public function testATransactionInsideAnotherIsRefusedAndTheOuterRollsBackWhole(): void
     {
         $conn = new Connection(self::db());

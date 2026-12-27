@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Database;
 
+use Prosper202\Alerts\MysqlAlertStore;
 use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Database\Schema\PartitionStrategy;
 
@@ -15,22 +16,31 @@ use Prosper202\Database\Schema\PartitionStrategy;
  *  - the empty ones are folded into the last: all of them on a table
  *    partitioned by id, those over WEEKS_AHEAD ahead on one by week;
  *  - a table by week with under EXTEND_BELOW_WEEKS left gets more, split off
- *    its last partition while that holds at most SPLIT_ROWS rows.
+ *    its last partition while that is empty.
  *
- * A row that arrives between the look and the change is moved with its
- * partition, never lost: REORGANIZE PARTITION copies what it finds. Clicks
- * wait while a table changes (0.1 s as a rule, 1 to 3 s while the server is
- * busy writing), so a run ends at the first change over SLOW_SECONDS, or the
- * first table not free within LOCK_SECONDS, and the next run goes on. Each
- * hour starts at another table, so one that is always busy does not keep the
- * rest waiting. Folding a few partitions at a time was no shorter a wait, and
- * more of them.
+ * Only partitions without a row are changed, on every server. REORGANIZE
+ * PARTITION copies the rows it finds, and MariaDB can lose them when the copy
+ * is interrupted (a KILL, a restart, a time limit) while the server's
+ * innodb_alter_copy_bulk is on, as it is by default; it cannot be turned off
+ * for one session. So the change runs with the table locked, after a second
+ * look: a row that arrived since the first leaves the table for the next run,
+ * and none can arrive before the change is done.
+ *
+ * A last partition that already holds rows therefore stays, and new clicks go
+ * on landing in it. The server's log says so once, with the statement that
+ * splits it (tellOnce()).
+ *
+ * Clicks wait while a table changes (0.1 s as a rule, 1 to 3 s while the
+ * server is busy writing), so a run ends at the first change over
+ * SLOW_SECONDS, or the first table not free within LOCK_SECONDS, and the next
+ * run goes on. Each hour starts at another table, so one that is always busy
+ * does not keep the rest waiting. Folding a few partitions at a time was no
+ * shorter a wait, and more of them.
  */
 final class PartitionMaintenance
 {
     public const RUN_SECONDS = 20;
     public const EXTEND_BELOW_WEEKS = 4;
-    public const SPLIT_ROWS = 20000;
     private const LOCK_SECONDS = 1;
     private const SLOW_SECONDS = 1.0;
     private const PAUSE_MICROSECONDS = 200000;
@@ -94,8 +104,8 @@ final class PartitionMaintenance
             $byWeek = self::columns()[$table]['week'];
             try {
                 $partitions = self::partitions($below);
-                $change = $this->statement($table, $partitions, $byWeek);
-                if ($change === null) {
+                $plan = $this->plan($table, $partitions, $byWeek);
+                if ($plan === null) {
                     continue;
                 }
                 if (microtime(true) >= $deadline) {
@@ -104,9 +114,12 @@ final class PartitionMaintenance
                     return $report;
                 }
                 $started = microtime(true);
-                $this->change($change[0]);
+                $changed = $this->changeWhileEmpty($table, $plan['names'], $plan['weeks']);
                 $took = microtime(true) - $started;
-                $report['changed'][$table] = [count($partitions), $change[1]];
+                if ($changed) {
+                    $before = count($partitions);
+                    $report['changed'][$table] = [$before, $before - count($plan['names']) + 1 + count($plan['weeks'])];
+                }
                 if ($took > $this->slowSeconds) {
                     $report['stopped'] = sprintf('%s took %.1f s', $table, $took);
 
@@ -127,12 +140,13 @@ final class PartitionMaintenance
     }
 
     /**
-     * What a table needs now and the partitions that leaves, or null.
+     * The empty partitions at the end of a table to make one, and the upper
+     * bounds of the weeks to put before it; null when there is nothing to do.
      *
      * @param list<array{name: string, below: ?int}> $partitions in order; below is null for MAXVALUE
-     * @return array{string, int}|null
+     * @return array{names: non-empty-list<string>, weeks: list<int>}|null
      */
-    private function statement(string $table, array $partitions, bool $byWeek): ?array
+    private function plan(string $table, array $partitions, bool $byWeek): ?array
     {
         $count = count($partitions);
         $last = $partitions[$count - 1];
@@ -144,11 +158,16 @@ final class PartitionMaintenance
         }
 
         if ($byWeek) {
-            $weeks = self::weeksToAdd((int) $partitions[$count - 2]['below'], $this->now);
+            $end = (int) $partitions[$count - 2]['below'];
+            $weeks = self::weeksToAdd($end, $this->now);
             if ($weeks !== []) {
-                return $this->holdsMoreThan($table, $last['name'], self::SPLIT_ROWS)
-                    ? null
-                    : [self::reorganize($table, [$last['name']], $weeks), $count + count($weeks)];
+                if ($this->holdRows($table, [$last['name']])) {
+                    $this->tellOnce($table, $last['name'], $end, $weeks);
+
+                    return null;
+                }
+
+                return ['names' => [$last['name']], 'weeks' => $weeks];
             }
         }
 
@@ -159,13 +178,57 @@ final class PartitionMaintenance
             if ($byWeek && ($from === null || $from < $this->now + PartitionStrategy::WEEKS_AHEAD * self::WEEK)) {
                 break;
             }
-            if ($this->holdsMoreThan($table, $partitions[$i]['name'], 0)) {
+            if ($this->holdRows($table, [$partitions[$i]['name']])) {
                 break;
             }
             array_unshift($empty, $partitions[$i]['name']);
         }
 
-        return count($empty) < 2 ? null : [self::reorganize($table, $empty, []), $count - count($empty) + 1];
+        return count($empty) < 2 ? null : ['names' => $empty, 'weeks' => []];
+    }
+
+    /**
+     * Change $names, unless one of them holds a row once nothing else can
+     * write to the table.
+     *
+     * @param non-empty-list<string> $names
+     * @param list<int> $weeks
+     * @return bool whether the table was changed
+     */
+    private function changeWhileEmpty(string $table, array $names, array $weeks): bool
+    {
+        return $this->conn->withTableLocked($table, function () use ($table, $names, $weeks): bool {
+            if ($this->holdRows($table, $names)) {
+                return false;
+            }
+            $this->change(self::reorganize($table, $names, $weeks));
+
+            return true;
+        });
+    }
+
+    /**
+     * Tell the owner what to do about a last partition that holds rows: once
+     * for each last week the table ran out at, not once an hour. Splitting it
+     * copies those rows, which only the owner can choose a safe moment for.
+     *
+     * @param non-empty-list<int> $weeks
+     */
+    private function tellOnce(string $table, string $last, int $end, array $weeks): void
+    {
+        // Due again only when the last one was $now seconds ago: never.
+        $turn = 'partitions_' . $table . '_' . $end;
+        if ((new MysqlAlertStore($this->conn))->claimTurn(0, $turn, $this->now, $this->now) !== 0) {
+            return;
+        }
+        error_log('Prosper202: ' . $table . ' needs more weekly partitions, but its last one, ' . $last . ', already'
+            . ' holds clicks, so the cron job leaves the table as it is. No click is lost and nothing stops working:'
+            . ' new clicks are recorded in that partition and reported as before, and it keeps growing. To give the'
+            . ' table weeks again: (1) back it up; (2) on MariaDB, run SET GLOBAL innodb_alter_copy_bulk = OFF if the'
+            . ' server has that setting, and set it back ON afterwards: while it is on, a split that is interrupted can'
+            . ' lose clicks; (3) at a quiet time run this and let it finish, clicks wait until it has: '
+            . self::reorganize($table, [$last], $weeks) . '; The cron job adds the later weeks itself.'
+            . ' This is logged once.');
     }
 
     /**
@@ -267,10 +330,11 @@ final class PartitionMaintenance
         return '`' . str_replace('`', '``', $name) . '`';
     }
 
-    private function holdsMoreThan(string $table, string $partition, int $rows): bool
+    /** @param non-empty-list<string> $partitions */
+    private function holdRows(string $table, array $partitions): bool
     {
-        return $this->one('SELECT 1 AS found FROM ' . self::name($table) . ' PARTITION (' . self::name($partition)
-            . ') LIMIT 1 OFFSET ' . $rows) !== null;
+        return $this->one('SELECT 1 AS found FROM ' . self::name($table) . ' PARTITION ('
+            . implode(', ', array_map(self::name(...), $partitions)) . ') LIMIT 1') !== null;
     }
 
     /**
@@ -282,20 +346,23 @@ final class PartitionMaintenance
     private function tables(): array
     {
         $columns = self::columns();
+        // How a table is partitioned is compared here: MySQL 8 refuses to compare PARTITION_METHOD with a
+        // string on a server set to utf8_unicode_ci (errno 1267).
         $rows = $this->conn->fetchAll($this->conn->prepareWrite(
-            'SELECT TABLE_NAME AS tbl, PARTITION_NAME AS name, PARTITION_DESCRIPTION AS below'
+            'SELECT TABLE_NAME AS tbl, PARTITION_NAME AS name, PARTITION_DESCRIPTION AS below,'
+            . ' PARTITION_METHOD AS method, PARTITION_EXPRESSION AS cut_by'
             . ' FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_SCHEMA = DATABASE()'
-            . " AND PARTITION_METHOD = 'RANGE' AND SUBPARTITION_NAME IS NULL"
-            . " AND CONCAT(TABLE_NAME, '.', REPLACE(PARTITION_EXPRESSION, '`', '')) IN ('"
-            . implode("', '", array_map(
-                static fn (string $table, array $by): string => $table . '.' . $by['column'],
-                array_keys($columns),
-                $columns
-            )) . "') ORDER BY TABLE_NAME, PARTITION_ORDINAL_POSITION"
+            . " AND TABLE_NAME IN ('" . implode("', '", array_keys($columns)) . "')"
+            . ' AND PARTITION_NAME IS NOT NULL AND SUBPARTITION_NAME IS NULL'
+            . ' ORDER BY TABLE_NAME, PARTITION_ORDINAL_POSITION'
         ));
         $tables = [];
         foreach ($rows as $row) {
-            $tables[(string) $row['tbl']][(string) $row['name']] = (string) $row['below'];
+            $table = (string) $row['tbl'];
+            $cutBy = str_replace('`', '', (string) $row['cut_by']);
+            if ($row['method'] === 'RANGE' && $cutBy === ($columns[$table]['column'] ?? null)) {
+                $tables[$table][(string) $row['name']] = (string) $row['below'];
+            }
         }
 
         return $tables;
