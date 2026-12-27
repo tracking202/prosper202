@@ -1,0 +1,33 @@
+{
+ "items": [
+  {
+   "id": "65f00000000000000000000b",
+   "title": "Taboola",
+   "ref_id": "{click_id}",
+   "cost_id": "{cpc}",
+   "subs": [
+    {
+     "alias": "site",
+     "hint": "Site",
+     "role": "rt_placement",
+     "value": "{site}"
+    },
+    {
+     "alias": "campaign",
+     "hint": "",
+     "role": "rt_campaign",
+     "value": "{campaign_id}"
+    },
+    {
+     "alias": "",
+     "hint": "",
+     "role": "",
+     "value": ""
+    }
+   ],
+   "postback_url": "https://trc.taboola.com/actions-handler/log/3/s2s-action?click-id={ref_id}&name=lead&revenue={offer_payout}",
+   "status": "active"
+  }
+ ],
+ "total": 1
+}

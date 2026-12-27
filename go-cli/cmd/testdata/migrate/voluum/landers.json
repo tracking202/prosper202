@@ -1,0 +1,20 @@
+{
+ "landers": [
+  {
+   "id": "00000000-0000-4000-8000-000000000031",
+   "name": "Global - Quiz",
+   "namePostfix": "Quiz",
+   "url": "https://pages.example/quiz?lang=en&geo={country}",
+   "deleted": false,
+   "numberOfOffers": 1
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000032",
+   "name": "Global - Article",
+   "namePostfix": "Article",
+   "url": "https://pages.example/article",
+   "deleted": false,
+   "numberOfOffers": 1
+  }
+ ]
+}

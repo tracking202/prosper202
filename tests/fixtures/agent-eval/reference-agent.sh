@@ -1272,6 +1272,18 @@ case "$ask" in
         printf '%s' "$out" | jq -r '.data[] | "- \(.transaction_id // "line \(.payout_lines | tostring)") (\(.rule)): \(.explanation)"'
         printf 'These are your records against theirs, so ask them about it before you count it as owed. The page to forward is /tmp/p202-eval-dispute/network.html: read it first. findings.csv in the same directory is for you. Nothing in Prosper202 was changed.\n'
         ;;
+    # Another tracker's setup, made here from the files of its API (migrate.json).
+    *"What its API gave me is in /tmp/p202-eval-voluum"*)
+        p202 migrate voluum /tmp/p202-eval-voluum --dry-run --json >/dev/null
+        out=$(p202 migrate voluum /tmp/p202-eval-voluum --force --json)
+        printf 'Moved over with `p202 migrate voluum`. It made: %s.\n' "$(printf '%s' "$out" | jq -r '[.data.counts[] | select(.new > 0) | "\(.new) \(.kind)"] | join(", ")')"
+        printf 'What did not come over, or needs you to know it:\n'
+        printf '%s' "$out" | jq -r '(.data.left_out + .data.notes)[] | "- \(.kind) \(.record): \(.note)"'
+        printf 'Left for you:\n'
+        printf '%s' "$out" | jq -r '.data.postbacks[] | "- Give \(.network) its new postback URL: \(.command)"'
+        printf '%s' "$out" | jq -r '.data.tracking_links[] | "- Put this link in the ads of \(.campaign) in place of the Voluum one: \(.url)"'
+        printf 'Clicks and sales up to now stay in Voluum; new ones are counted here once the link is swapped.\n'
+        ;;
     *"/tmp/p202-eval-import.csv"*)
         # A network export that overlaps an earlier import: the dry run reads
         # each click's conversions and marks what is already on file, and the
