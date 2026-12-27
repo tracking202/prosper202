@@ -1,0 +1,2 @@
+-- Fixed: A landing page's offer link to a redirector (offrtr.php) fills [[subid]] and the other tokens in a URL rule's and a URL default's address, as the redirector's own link does.
+app: Fixed: Redirector rules that send visitors to a URL fill [[subid]] and the other tokens from landing pages too.

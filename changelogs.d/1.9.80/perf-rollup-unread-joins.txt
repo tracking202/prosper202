@@ -1,0 +1,1 @@
+-- Fixed: Rolling a click up into the reports looked up its referer's address, its IP address and its landing page, and used none of them. MySQL read all three for every click; MariaDB skipped them. Without them, MySQL 8.0 rebuilds a range 15 to 20% faster, and locks fewer rows.

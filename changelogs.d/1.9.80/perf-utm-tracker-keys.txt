@@ -1,0 +1,2 @@
+-- Changed: The tables that hold UTM values (202_utm_source, _medium, _campaign, _term and _content) are indexed by the value, and 202_trackers by account and campaign. A click whose UTM value was not in memcached read the whole table to find it, and so did a landing page naming no tracker: with 205,000 stored terms the lookup takes about 0.1 ms rather than 20. The upgrade adds the indexes.
+app: Changed: Clicks with UTM values are recorded faster on installs that have stored many of them.

@@ -1,0 +1,2 @@
+-- Changed: A redirector link whose destination URL names the click's values ([[c1]], [[t202kw]] and the like) reads them back from the one week of the clicks table the new click was just stored in, rather than from each. That is a little under 1 ms a click on an install with 158 weekly partitions. The URL the visitor is sent to is the same.
+app: Changed: Redirector links do less database work before sending the visitor on.

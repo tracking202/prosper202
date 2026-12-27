@@ -103,8 +103,10 @@ final class ShellIsolationTest extends TestCase
         foreach ($this->contexts() as $context) {
             foreach (['css', 'js_head', 'js_page'] as $list) {
                 foreach (p202_shell_assets($context)[$list] as $item) {
-                    if (isset($item['asset'])) {
-                        $loaded[$item['asset']] = true;
+                    foreach (['asset', 'library'] as $key) {
+                        if (isset($item[$key])) {
+                            $loaded[$item[$key]] = true;
+                        }
                     }
                 }
             }
@@ -194,6 +196,23 @@ final class ShellIsolationTest extends TestCase
         self::assertContains($highcharts, $this->filesLoaded(['section' => 'tracking202', 'logged_in' => true]));
         self::assertNotContains($highcharts, $this->filesLoaded(['section' => '202-account', 'logged_in' => true]));
         self::assertNotContains($highcharts, $this->filesLoaded(['logged_in' => false]));
+    }
+
+    /**
+     * A script or stylesheet tag for another host holds up every script
+     * deferred after it, for as long as that host takes: a library from one
+     * is loaded by the script that needs it.
+     */
+    public function testNoPageWaitsForAnotherHost(): void
+    {
+        foreach ($this->contexts() as $label => $context) {
+            foreach (p202_shell_assets($context) as $list => $items) {
+                foreach ($items as $item) {
+                    $tag = p202_shell_asset_tag($item, '/', $list === 'js_page');
+                    self::assertMatchesRegularExpression('~ (?:src|href)="/[^/"]~', $tag, "$label: $tag");
+                }
+            }
+        }
     }
 
     public function testNothingLoadsAScriptOrStylesheetFromAnUnpinnedExternalHost(): void
@@ -355,6 +374,9 @@ final class ShellIsolationTest extends TestCase
         foreach (['css', 'js_head', 'js_page'] as $list) {
             foreach ($assets[$list] as $item) {
                 $loaded[] = isset($item['asset']) ? $this->toFile($item['asset']) : $item['path'];
+                if (isset($item['library'])) {
+                    $loaded[] = $this->toFile($item['library']);
+                }
             }
         }
         return $loaded;

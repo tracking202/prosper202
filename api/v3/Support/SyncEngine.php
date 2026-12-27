@@ -80,6 +80,17 @@ class SyncEngine
         ],
     ];
 
+    /** Each entity another names by id: its key in the lookups, the fields its id is read from and its natural key's. */
+    private const array LOOKUPS = [
+        'aff-networks' => ['aff_networks', ['aff_network_id', 'id'], 'aff_network_name'],
+        'ppc-networks' => ['ppc_networks', ['ppc_network_id', 'id'], 'ppc_network_name'],
+        'ppc-accounts' => ['ppc_accounts', ['ppc_account_id', 'id'], 'ppc_account_name'],
+        'campaigns' => ['campaigns', ['aff_campaign_id', 'id'], 'aff_campaign_name'],
+        'landing-pages' => ['landing_pages', ['landing_page_id', 'id'], 'landing_page_url'],
+        'text-ads' => ['text_ads', ['text_ad_id', 'id'], 'text_ad_name'],
+        'rotators' => ['rotators', ['id'], 'public_id'],
+    ];
+
     /**
      * The fields of a source record that a write to the target must not
      * carry: its ids and owner, what the server assigns (public ids, times),
@@ -430,9 +441,9 @@ class SyncEngine
 
                 $result['synced']++;
                 $result['created']++;
-                $targetData[$entity][] = $createdObj ?: $payload;
-                $targetLookups = $this->buildEntityLookups($targetData);
-                $targetIndex = $this->buildEntityIndex($entity, $targetData[$entity], $targetLookups);
+                $createdRow = $createdObj ?: $payload;
+                $targetData[$entity][] = $createdRow;
+                $this->addCreated($entity, $createdRow, $targetLookups, $targetIndex);
 
                 if ($entity === 'rotators' && $createdId !== '') {
                     $sourceId = $this->firstStringFromRow($sourceRow, ...self::ENTITY_ID_FIELDS[$entity]);
@@ -858,23 +869,39 @@ class SyncEngine
      */
     private function buildEntityLookups(array $data): array
     {
-        [$affById, $affByNatural] = $this->buildIdLookup($data['aff-networks'] ?? [], ['aff_network_id', 'id'], 'aff_network_name');
-        [$ppcNetById, $ppcNetByNatural] = $this->buildIdLookup($data['ppc-networks'] ?? [], ['ppc_network_id', 'id'], 'ppc_network_name');
-        [$ppcAccById, $ppcAccByNatural] = $this->buildIdLookup($data['ppc-accounts'] ?? [], ['ppc_account_id', 'id'], 'ppc_account_name');
-        [$campaignById, $campaignByNatural] = $this->buildIdLookup($data['campaigns'] ?? [], ['aff_campaign_id', 'id'], 'aff_campaign_name');
-        [$landingById, $landingByNatural] = $this->buildIdLookup($data['landing-pages'] ?? [], ['landing_page_id', 'id'], 'landing_page_url');
-        [$textAdById, $textAdByNatural] = $this->buildIdLookup($data['text-ads'] ?? [], ['text_ad_id', 'id'], 'text_ad_name');
-        [$rotatorById, $rotatorByNatural] = $this->buildIdLookup($data['rotators'] ?? [], ['id'], 'public_id');
+        $lookups = [];
+        foreach (self::LOOKUPS as $entity => [$name, $idFields, $naturalField]) {
+            [$byId, $byNatural] = $this->buildIdLookup($data[$entity] ?? [], $idFields, $naturalField);
+            $lookups[$name] = ['by_id' => $byId, 'by_natural' => $byNatural];
+        }
 
-        return [
-            'aff_networks' => ['by_id' => $affById, 'by_natural' => $affByNatural],
-            'ppc_networks' => ['by_id' => $ppcNetById, 'by_natural' => $ppcNetByNatural],
-            'ppc_accounts' => ['by_id' => $ppcAccById, 'by_natural' => $ppcAccByNatural],
-            'campaigns' => ['by_id' => $campaignById, 'by_natural' => $campaignByNatural],
-            'landing_pages' => ['by_id' => $landingById, 'by_natural' => $landingByNatural],
-            'text_ads' => ['by_id' => $textAdById, 'by_natural' => $textAdByNatural],
-            'rotators' => ['by_id' => $rotatorById, 'by_natural' => $rotatorByNatural],
-        ];
+        return $lookups;
+    }
+
+    /**
+     * The target's lookups and the entity's index with one created record
+     * added, as if both had been built again over every row.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, array<string, array<string, string>>> $lookups
+     * @param array<string, array<string, mixed>> $index
+     */
+    private function addCreated(string $entity, array $row, array &$lookups, array &$index): void
+    {
+        if (isset(self::LOOKUPS[$entity])) {
+            [$name, $idFields, $naturalField] = self::LOOKUPS[$entity];
+            [$byId, $byNatural] = $this->buildIdLookup([$row], $idFields, $naturalField);
+            // The last row of an id names it, the first of a name keeps it.
+            foreach ($byId as $id => $natural) {
+                $lookups[$name]['by_id'][$id] = $natural;
+            }
+            foreach ($byNatural as $natural => $id) {
+                $lookups[$name]['by_natural'][$natural] ??= $id;
+            }
+        }
+        foreach ($this->buildEntityIndex($entity, [$row], $lookups) as $key => $created) {
+            $index[$key] = $created;
+        }
     }
 
     /**

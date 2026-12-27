@@ -300,6 +300,12 @@ final class VariableReportIntegrationTest extends TestCase
         return $groups;
     }
 
+    /** A report that takes a while does not hold up the user's other pages. */
+    public function testAReportIsReadWithTheSessionReleased(): void
+    {
+        self::assertSame(['held' => [true, false], 'stored' => 'UTC'], self::read('session:variable'));
+    }
+
     public function testLargeVariableDictionaryDoesNotLimitTheReportedValues(): void
     {
         $before = self::read('engine:variable');

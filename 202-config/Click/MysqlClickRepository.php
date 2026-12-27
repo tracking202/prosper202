@@ -248,13 +248,11 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     #[\Override]
     public function recordExit(ClickExit $exit, ?\Closure $redirectSiteUrlId = null): bool
     {
-        $ledger = new MysqlConversionLedger($this->conn);
-
-        return $ledger->clickTransaction(
-            $exit->clickId,
-            $exit->userId,
-            fn (?array $locked): bool => $this->recordExitLocked($exit, $redirectSiteUrlId, $locked)
-        );
+        return $this->conn->transaction(fn (): bool => $this->recordExitLocked(
+            $exit,
+            $redirectSiteUrlId,
+            (new MysqlConversionLedger($this->conn))->lockClickUnread($exit->clickId, $exit->userId)
+        ));
     }
 
     /**
@@ -264,18 +262,15 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      */
     public function recordExitInTransaction(ClickExit $exit, ?\Closure $redirectSiteUrlId = null): bool
     {
-        return $this->conn->joinTransaction(function () use ($exit, $redirectSiteUrlId): bool {
-            $locked = (new MysqlConversionLedger($this->conn))->lockClick($exit->clickId, $exit->userId);
-
-            return $this->recordExitLocked($exit, $redirectSiteUrlId, $locked);
-        });
+        return $this->conn->joinTransaction(fn (): bool => $this->recordExitLocked(
+            $exit,
+            $redirectSiteUrlId,
+            (new MysqlConversionLedger($this->conn))->lockClickUnread($exit->clickId, $exit->userId)
+        ));
     }
 
-    /**
-     * @param (\Closure(): int)|null $redirectSiteUrlId
-     * @param array<string, mixed>|null $locked
-     */
-    private function recordExitLocked(ClickExit $exit, ?\Closure $redirectSiteUrlId, ?array $locked): bool
+    /** @param (\Closure(): int)|null $redirectSiteUrlId */
+    private function recordExitLocked(ClickExit $exit, ?\Closure $redirectSiteUrlId, bool $locked): bool
     {
         if (($redirectSiteUrlId === null) !== ($exit->outboundSiteUrlId === 0)) {
             throw new LogicException('A click exit records its outbound and redirect URLs together, or neither');
@@ -288,13 +283,15 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         // it: a re-click holds it while it upserts the route, so an exit
         // that took the route first and the click's rows after could
         // deadlock with it.
-        if ($locked === null) {
+        if (!$locked) {
             return false;
         }
-        $firstClickTime = $this->accountsClickFirstTime($exit->userId, $exit->clickId);
-        if ($firstClickTime === null || !$this->namesTheAccountsRecords($exit)) {
+        $times = $this->accountsClickTimes($exit->userId, $exit->clickId);
+        if ($times === null || !$this->namesTheAccountsRecords($exit)) {
             return false;
         }
+        // Every visit the click has: a re-click waits for its lock.
+        $span = [min($times), max($times)];
         $route = $exit->rotator;
         if ($route !== null) {
             $this->write(
@@ -306,25 +303,25 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             );
             // rule_id holds the rule's redirect, as rtr.php writes it. No sum reads either column.
             $this->write(
-                'UPDATE 202_clicks SET rotator_id = ?, rule_id = ? WHERE click_id = ?',
-                'iii',
-                [$route->rotatorId, $route->ruleRedirectId, $exit->clickId]
+                'UPDATE 202_clicks SET rotator_id = ?, rule_id = ? WHERE click_id = ? AND click_time BETWEEN ? AND ?',
+                'iiiii',
+                [$route->rotatorId, $route->ruleRedirectId, $exit->clickId, ...$span]
             );
         }
         $offer = $exit->offer;
         if ($offer !== null) {
             // A click old enough to be summed is marked in the rewrite's
             // transaction (AttributionRollup rule 2).
-            if (RollupDirty::hotPathRewriteNeedsMark($firstClickTime)) {
+            if (RollupDirty::hotPathRewriteNeedsMark($span[0])) {
                 RollupDirty::click($this->conn, $exit->userId, $exit->clickId);
             }
             $this->write(
                 'UPDATE 202_clicks AS c'
                     . ' LEFT JOIN 202_clicks_spy AS s ON (s.click_id = c.click_id AND s.user_id = c.user_id)'
                     . ' SET c.aff_campaign_id = ?, s.aff_campaign_id = ?, c.click_payout = ?, s.click_payout = ?'
-                    . ' WHERE c.click_id = ? AND c.click_lead = 0',
-                'iissi',
-                [$offer->campaignId, $offer->campaignId, $offer->payout, $offer->payout, $exit->clickId]
+                    . ' WHERE c.click_id = ? AND c.click_time BETWEEN ? AND ? AND c.click_lead = 0',
+                'iissiii',
+                [$offer->campaignId, $offer->campaignId, $offer->payout, $offer->payout, $exit->clickId, ...$span]
             );
         }
         if ($exit->clickedOut) {

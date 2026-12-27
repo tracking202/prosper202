@@ -521,12 +521,20 @@ function p202_report_view_from_request(array $request, int $userId, array $group
  * that does not read answers 400 with its sentence and ends the request, so
  * nothing is drawn under filters the page did not show.
  *
+ * It ends the request's hold on the session too: PHP answers one request of
+ * an open session at a time, so an export kept the browser's next page
+ * waiting until it was done. Call it after AUTH::require_user(), whose
+ * refresh of the session is the last thing a report writes there.
+ *
  * @param list<int|string> $groups
  */
 function p202_report_view_begin(array $groups = []): string
 {
     try {
-        return p202_report_view_from_request($_GET, (int) ($_SESSION['user_id'] ?? 0), $groups);
+        $view = p202_report_view_from_request($_GET, (int) ($_SESSION['user_id'] ?? 0), $groups);
+        session_write_close();
+
+        return $view;
     } catch (InvalidArgumentException $refused) {
         // A download has already said "attachment"; the refusal is a page.
         header_remove('Content-Disposition');

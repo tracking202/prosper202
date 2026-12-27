@@ -117,8 +117,9 @@ template_top('Analyze Your Keywords', ['meta_description' => '…', 'body_class'
 
 It loads Bootstrap 5.3, Bootstrap Icons, the theme and component files, jQuery
 3.7 (for first-party glue that has not been rewritten) and, under
-`tracking202/`, the pinned Highcharts. The standalone pages (`info_top()`) load
-the same list without the chrome.
+`tracking202/`, `chart.theme.js`, which loads the pinned Highcharts when a page
+draws a chart. The standalone pages (`info_top()`) load the same list without
+the chrome.
 
 Until U8 a second, classic shell existed (Bootstrap 3, Flat UI Pro, jQuery 1.11
 and their plugins), and a page chose with a `ui` option: `['ui' => 'v2']`. That
@@ -154,7 +155,7 @@ inside a PHP string, with escaped quotes — and the ways a script names a class
 ## Page scripts on v2: deferred, and DOM work waits for the document
 
 The shell prints its page scripts (`js_page` in `p202_shell_assets()`:
-Highcharts, `chart.theme.js`, `tablesort.js`, `p202-ui.js`, `p202-chrome.js`)
+`chart.theme.js`, `tablesort.js`, `p202-ui.js`, `p202-chrome.js`)
 in `<head>` with `defer`, so they run after the body is parsed, in the order
 listed, before `DOMContentLoaded`. jQuery and Bootstrap (`js_head`) still
 block, because inline scripts in a page call them as they are parsed.
@@ -163,13 +164,20 @@ rendering probe that `template_top()` emits them that way.
 
 **The porting rule.** A script moved to a v2 page does its DOM work under
 `DOMContentLoaded` (or later), never as it is parsed. An inline script in the
-page that needs a `js_page` library — `Highcharts`, `Tablesort`,
-`window.p202ui` — calls it from a `DOMContentLoaded` handler, because at parse
-time the deferred library has not run yet:
+page that needs a `js_page` library — `Tablesort`, `window.p202ui`,
+`window.p202charts` — calls it from a `DOMContentLoaded` handler, because at
+parse time the deferred library has not run yet.
+
+Highcharts is on its vendor's host, and a script deferred after it waits for
+that host, so no page loads it by a tag. `window.p202charts()` loads it the
+first time it is called and answers a promise of the themed library, which a
+page must also be ready to lose:
 
 ```js
 document.addEventListener('DOMContentLoaded', function () {
-    Highcharts.chart('chart', { /* ... */ });
+    window.p202charts().then(function (Highcharts) {
+        Highcharts.chart('chart', { /* ... */ });
+    }, function () { /* say that the chart could not be drawn */ });
 });
 ```
 
@@ -272,6 +280,14 @@ tokenfield, typeahead, the tablesorter plugins, jQuery 1.11 and jQuery UI) and
 List.js went with their files in U8; an asset nobody loads is deleted, and
 ShellIsolationTest fails on one. A file whose bytes are not an upstream release
 build says so in a `patched` note.
+
+The app's own scripts and stylesheets are named by their bytes:
+`p202_own_asset_url('202-js/<name>.js', $base)`, which the shell uses for its
+list, adds `?v=` and a hash of the file. A changed file is a new URL, so an
+upgraded page never runs the script a browser kept, and the Docker image and
+the README's server examples let the browser keep these URLs for 30 days
+(`tests/Api/V3/OwnAssetUrlsTest.php` holds the pages and the two configurations
+to one form).
 
 `tests/Api/V3/AssetManifestTest.php` checks each file against the list, so a
 re-minified or swapped file, or a version that drifted from its filename, fails
@@ -384,6 +400,8 @@ U7 are the v2 shell without chrome: the assets `p202_shell_assets()` gives a
 signed-out v2 page, one centred column (`.p202-standalone__column`, `--wide`
 for the installer's forms and tables) over the partner wallpaper, and
 Bootstrap cards in it opened with `p202_standalone_card($title, $line)`.
+Another host names that wallpaper, so the page asks for it
+(`202-account/ajax/wallpaper.php`) once it shows, and is whole without it.
 There is no navigation because there is nothing to navigate to yet, and the
 theme follows the saved or system choice with no switch. The Google
 Publisher Tag loads only on the sign-in page, which has its slot

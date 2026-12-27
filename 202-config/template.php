@@ -445,7 +445,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 				<div id="p202-consent-banner"
 					data-base="<?php echo htmlspecialchars(get_absolute_url(), ENT_QUOTES); ?>"
 					data-token="<?php echo htmlspecialchars((string) ($_SESSION['token'] ?? ''), ENT_QUOTES); ?>"></div>
-				<script type="text/javascript" src="<?php echo get_absolute_url(); ?>202-js/consent-prompt.js"></script>
+                <?php echo p202_shell_asset_tag(['path' => '202-js/consent-prompt.js'], get_absolute_url()) . "\n"; ?>
 			<?php } ?>
 			<!-- The chat box: 202-js/p202-chat.js, which the shell loads deferred, reads
 			     this, and replaces the command queue below with the real

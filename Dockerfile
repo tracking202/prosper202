@@ -30,7 +30,7 @@ RUN apt-get update \
 # (see the Apache notes in README.md). The dotfile deny matters here: the
 # compose bind mount puts the whole checkout — including .env and .git — in
 # the document root, and Apache only blocks .ht* by default.
-RUN a2enmod rewrite \
+RUN a2enmod rewrite headers deflate \
     && { \
         echo '<Directory /var/www/html>'; \
         echo '    Options -Indexes +FollowSymLinks'; \
@@ -60,6 +60,10 @@ RUN a2enmod rewrite \
         echo '# balancer), PHP only sees plain HTTP. Surface the forwarded'; \
         echo '# scheme as HTTPS=on so secure cookies and generated URLs work.'; \
         echo 'SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on'; \
+        echo '# Scripts and stylesheets are asked for once: the pages name each by'; \
+        echo '# its bytes (?v=, p202_own_asset_url()) or its version (vendor/).'; \
+        echo 'Header set Cache-Control "public, max-age=2592000, immutable" "expr=%{REQUEST_URI} =~ m#^/202-(css|js)/.+[.](css|js|woff2?)$# && (%{REQUEST_URI} =~ m#^/202-(css|js)/vendor/# || %{QUERY_STRING} =~ m#^v=[0-9a-f]{12}$#)"'; \
+        echo 'AddOutputFilterByType DEFLATE text/css text/javascript application/javascript application/json image/svg+xml'; \
         echo '# Click throughput. An idle keep-alive connection holds a prefork'; \
         echo '# worker for KeepAliveTimeout; at the default 5 s the load test'; \
         echo '# had every worker held idle at 30-40 clicks/s. A worker answering a'; \

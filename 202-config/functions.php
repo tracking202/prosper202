@@ -467,12 +467,11 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		return false;
 	}
 
-	function check_premium_update()
+	/** Whether the release feed's answer (ReleaseFeed) names a newer version than this one, noted for the banner. */
+	function check_premium_update(?array $array)
 	{
 		global $version;
-		$json = @getData('https://my.tracking202.com/api/v2/premium-p202/version', 5, 3);
-		$array = json_decode((string) $json, true);
-		if (!is_array($array) || !isset($array['version'])) {
+		if ($array === null) {
 			return 0;
 		}
 		if ((version_compare($version, $array['version']) == '-1')) {

@@ -524,6 +524,76 @@ final class BulkUpsertLockConflictIntegrationTest extends TestCase
     }
 
     /**
+     * The feed's file holds up to 5,000 records and is read and written whole,
+     * so a chunk's records go into it together: written one by one, 500 rows
+     * took 25 seconds on a full feed. Every such write moves the state epoch
+     * on by one, and so does the answer kept under the key.
+     */
+    public function testAChunksChangeRecordsAreOneWriteOfTheFeed(): void
+    {
+        $epoch = static fn (): int => (int) self::value(
+            "SELECT secret_value FROM 202_deployment_secrets WHERE secret_name = 'api_state_epoch'"
+        );
+        $names = array_map(static fn (int $i): string => 'one-write-' . $i, range(1, 150));
+        $before = $epoch();
+
+        $result = $this->bulk(new AffNetworksController(self::db(), self::USER), array_map(
+            static fn (string $name): array => ['aff_network_name' => $name],
+            $names
+        ));
+
+        self::assertSame(self::summary(created: 150), $result['summary']);
+        self::assertSame(3, $epoch() - $before, 'one write for each chunk of 100, and one for the answer');
+        self::assertSame(
+            array_map(
+                static fn (array $row): array => ['create', (int) $row['data']['aff_network_id']],
+                $result['data']
+            ),
+            $this->changes('aff-networks', 'aff_network_id'),
+            'every row is in the feed, in the order of the batch'
+        );
+    }
+
+    /** A record that cannot be encoded is its own row's error: its neighbours are in the feed. */
+    public function testARecordTheFeedCannotHoldIsItsOwnRowsErrorAlone(): void
+    {
+        $category = self::category('category');
+        $campaigns = new CampaignsController(self::db(), self::USER);
+        $ids = array_map(
+            static function (string $name) use ($campaigns, $category): int {
+                return (int) $campaigns->create(self::campaignRow($name, $category))['data']['aff_campaign_id'];
+            },
+            ['plain-1', 'café', 'plain-2']
+        );
+        $before = $this->changes('campaigns', 'aff_campaign_id');
+        $db = self::connect();
+        // A connection in latin1 reads the stored é as one byte, which JSON cannot hold.
+        $db->set_charset('latin1');
+        $payouts = array_map(
+            static fn (int $id): array => ['aff_campaign_id' => $id, 'aff_campaign_payout' => 7],
+            $ids
+        );
+        try {
+            [$result, $log] = self::logged(
+                fn (): array => $this->bulk(new CampaignsController($db, self::USER), $payouts)
+            );
+        } finally {
+            $db->close();
+        }
+
+        self::assertSame(['updated', 'error', 'updated'], array_column($result['data'], 'status'), $log);
+        self::assertStringContainsString('The record exists', $result['data'][1]['message']);
+        self::assertStringContainsString('bulk-upsert row 1 was stored, but its change record was not', $log);
+        self::assertStringNotContainsString('bulk-upsert row 0', $log);
+        self::assertSame('3', self::value('SELECT COUNT(*) FROM 202_aff_campaigns WHERE aff_campaign_payout = 7'
+            . ' AND aff_campaign_id IN (' . implode(',', $ids) . ')'), 'every row is stored');
+        self::assertSame(
+            [...$before, ['update', $ids[0]], ['update', $ids[2]]],
+            $this->changes('campaigns', 'aff_campaign_id')
+        );
+    }
+
+    /**
      * A rollback that fails leaves what the transaction wrote pending, so
      * its rows are answered unconfirmed, and nothing more is begun on the
      * handle: the deadlock is not run again.

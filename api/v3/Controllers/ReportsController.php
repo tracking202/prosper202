@@ -312,7 +312,6 @@ class ReportsController
         ReportFilter::rejectUnknown($params, self::reportParams('summary'));
         [$where, $binds, $types] = $this->filtered($params);
         $ledger = $this->ledger($params);
-        $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
@@ -321,10 +320,8 @@ class ReportsController
         $whereClause = 'WHERE ' . implode(' AND ', $where);
 
         $sql = "SELECT
-                " . self::metricsSelect($sum) . "
-            FROM 202_dataengine de
-            {$ledger?->join}
-            $whereClause";
+                " . self::metricsSelect(self::summedColumn(...)) . "
+            FROM " . self::summedClicks($ledger, $whereClause);
 
         $stmt = $this->prepare($sql);
         $this->bind($stmt, $types, ...$binds);
@@ -436,7 +433,6 @@ class ReportsController
             $funnelSelect = ",\n                " . $funnel->select();
         }
         $ledger = $this->ledger($params);
-        $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
@@ -452,19 +448,44 @@ class ReportsController
             $group .= ", $expr";
         }
 
-        // The id breaks sort ties (many rows share 0 clicks), so offset
-        // paging neither skips nor repeats a row between pages.
-        $sql = "SELECT
-                $idSql as id,
-                $nameSql as name,$extraSelect
-                " . self::metricsSelect($sum) . $funnelSelect . "
-            FROM 202_dataengine de
+        if ($bd['de_id'] === 'click_id') {
+            // Named by the click itself: there is no id to add the clicks up by.
+            $order = '';
+            $tie = $idSql;
+            $metrics = self::metricsSelect(self::summed($ledger)) . $funnelSelect;
+            $from = "202_dataengine de
             {$ledger?->join}
             $join
             $funnelJoin
             $whereClause
-            GROUP BY $group
-            ORDER BY $sortBy $sortDir, $idSql ASC
+            GROUP BY $group";
+        } else {
+            // Added up by the id the click holds, then named: named first,
+            // every click carried its name through the grouping. STRAIGHT_JOIN
+            // reads the sums first, ordered by columns of their own ($tie), so
+            // names are read only as far as the page goes. SQL_BIG_RESULT
+            // groups by sorting: visitors' values are too many for a table.
+            $order = 'STRAIGHT_JOIN';
+            $by = "de.user_id, de.{$bd['de_id']}";
+            $select = "SQL_BIG_RESULT $by," . ($funnel === null ? '' : $funnel->select() . ',');
+            $from = self::summedClicks($ledger, "$funnelJoin $whereClause GROUP BY $by", $select) . "
+            $join";
+            // One id is one row, unless the name is a step further off: a
+            // domain has many URLs, a device type many models.
+            $many = isset($bd['join']) && $breakdownType !== 'ip';
+            $tie = $many ? $idSql : "de.{$bd['de_id']}";
+            $metrics = self::metricsSelect($many ? null : self::summedColumn(...)) . $funnel?->selectSummed($many);
+            $from .= $many ? "\n            GROUP BY $group" : '';
+        }
+
+        // The id breaks sort ties (many rows share 0 clicks), so offset
+        // paging neither skips nor repeats a row between pages.
+        $sql = "SELECT $order
+                $idSql as id,
+                $nameSql as name,$extraSelect
+                $metrics
+            FROM $from
+            ORDER BY $sortBy $sortDir, $tie ASC
             LIMIT ? OFFSET ?";
 
         // One row past the page says whether rows remain (`truncated`).
@@ -599,7 +620,6 @@ class ReportsController
 
         [$where, $binds, $types] = $this->filtered($params);
         $ledger = $this->ledger($params);
-        $cost = $ledger?->costSql() ?? 'de.cost';
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
@@ -639,20 +659,32 @@ class ReportsController
         }
         $metrics[] = self::metricsSelect(static fn (string $column): string => "SUM(leaf.$column) OVER ()", 't_');
 
+        // The clicks added up by the ids they hold, then named and grouped as
+        // the levels name them: ids that name nothing are one `none`. A
+        // publisher is named by the click itself, so there each click is read.
+        $ids = array_unique(array_map(static fn (string $level): string => self::BREAKDOWNS[$level]['de_id'], $levels));
+        $whereClause = 'WHERE ' . implode(' AND ', $where);
+        if (in_array('click_id', $ids, true)) {
+            $clicks = '202_dataengine de ' . $ledger?->join;
+            $cost = $ledger?->costSql() ?? 'de.cost';
+        } else {
+            $by = 'de.user_id, de.' . implode(', de.', $ids);
+            $clicks = self::summedClicks($ledger, "$whereClause GROUP BY $by", "SQL_BIG_RESULT $by,");
+            $cost = 'de.cost';
+            $whereClause = '';
+        }
+
         // The innermost groups' five sums, then every level's metrics from
-        // them. Each SUM() in metricsSelect() over the rows themselves is an
-        // aggregate of its own, and written so the query took twice as long
-        // over 500,000 rows. The cut at one past the most that is served
-        // also bounds what the windows read.
+        // them. The cut at one past the most that is served also bounds what
+        // the windows read.
         $sql = 'SELECT leaf.*,
                 ' . implode(",\n                ", $metrics) . '
             FROM (SELECT ' . implode(', ', $select) . ',
                     SUM(de.clicks) AS clicks, SUM(de.click_out) AS click_out, SUM(de.leads) AS leads,
                     SUM(de.income) AS income, SUM(' . $cost . ') AS cost
-                FROM 202_dataengine de
+                FROM ' . $clicks . '
                 ' . implode("\n                ", $joins) . '
-                ' . ($ledger?->join ?? '') . '
-                WHERE ' . implode(' AND ', $where) . '
+                ' . $whereClause . '
                 GROUP BY ' . implode(', ', $group) . '
                 LIMIT ?) leaf'
             . ($windows === [] ? '' : "\n            WINDOW " . implode(', ', $windows));
@@ -737,8 +769,8 @@ class ReportsController
     }
 
     /**
-     * One group's metrics from a groups() row: the columns metricsSelect()
-     * named with $prefix, served as typedMetrics() serves a breakdown's. A
+     * One group's metrics from a row that holds several groups': the columns
+     * metricsSelect() named with $prefix, as typedMetrics() serves them. A
      * column the query did not select is an error, never a 0.
      *
      * @param array<string, mixed> $row
@@ -749,7 +781,7 @@ class ReportsController
         $metrics = [];
         foreach (self::METRIC_FIELDS as $field) {
             if (!array_key_exists($prefix . $field, $row)) {
-                throw new DatabaseException("Group report row has no {$prefix}{$field}");
+                throw new DatabaseException("Report row has no {$prefix}{$field}");
             }
             $metrics[$field] = $row[$prefix . $field];
         }
@@ -813,7 +845,6 @@ class ReportsController
         $timezone = $this->accountTimezone();
         [$where, $binds, $types] = $this->filtered($params, $timezone);
         $ledger = $this->ledger($params, $timezone);
-        $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
@@ -833,13 +864,10 @@ class ReportsController
         };
 
         $sql = "SELECT
-                $groupExpr as period,
-                " . self::metricsSelect($sum) . "
-            FROM 202_dataengine de
-            {$ledger?->join}
-            $whereClause
-            GROUP BY period
-            ORDER BY period ASC
+                de.period,
+                " . self::metricsSelect(self::summedColumn(...)) . "
+            FROM " . self::summedClicks($ledger, "$whereClause GROUP BY period", "$groupExpr as period,") . "
+            ORDER BY de.period ASC
             LIMIT " . (self::TIMESERIES_MAX_ROWS + 1);
 
         $stmt = $this->prepare($sql);
@@ -883,7 +911,6 @@ class ReportsController
 
         [$where, $binds, $types] = $this->filtered($params, $timezone);
         $ledger = $this->ledger($params, $timezone);
-        $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
@@ -893,13 +920,11 @@ class ReportsController
 
         // The account's hour (LocalTime). CONVERT_TZ() was NULL on a server
         // without MySQL's zone tables, and the fallback then counted UTC hours.
+        $hourSql = 'HOUR(' . LocalTime::datetimeSql('de.click_time', $timezone) . ')';
         $sql = "SELECT
-                HOUR(" . LocalTime::datetimeSql('de.click_time', $timezone) . ") as hour_of_day,
-                " . self::metricsSelect($sum) . "
-            FROM 202_dataengine de
-            {$ledger?->join}
-            $whereClause
-            GROUP BY hour_of_day";
+                de.hour_of_day,
+                " . self::metricsSelect(self::summedColumn(...)) . "
+            FROM " . self::summedClicks($ledger, "$whereClause GROUP BY hour_of_day", "$hourSql as hour_of_day,");
 
         $stmt = $this->prepare($sql);
         $this->bind($stmt, $types, ...$binds);
@@ -943,7 +968,6 @@ class ReportsController
 
         [$where, $binds, $types] = $this->filtered($params, $timezone);
         $ledger = $this->ledger($params, $timezone);
-        $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
@@ -952,13 +976,11 @@ class ReportsController
         $whereClause = 'WHERE ' . implode(' AND ', $where);
 
         // The account's weekday (LocalTime); WEEKDAY() returns 0=Monday .. 6=Sunday.
+        $daySql = 'WEEKDAY(' . LocalTime::datetimeSql('de.click_time', $timezone) . ')';
         $sql = "SELECT
-                WEEKDAY(" . LocalTime::datetimeSql('de.click_time', $timezone) . ") as day_of_week,
-                " . self::metricsSelect($sum) . "
-            FROM 202_dataengine de
-            {$ledger?->join}
-            $whereClause
-            GROUP BY day_of_week";
+                de.day_of_week,
+                " . self::metricsSelect(self::summedColumn(...)) . "
+            FROM " . self::summedClicks($ledger, "$whereClause GROUP BY day_of_week", "$daySql as day_of_week,");
 
         $stmt = $this->prepare($sql);
         $this->bind($stmt, $types, ...$binds);
@@ -1039,30 +1061,28 @@ class ReportsController
         $types .= 'i';
         $whereClause = 'WHERE ' . implode(' AND ', $where);
         $ledger = $this->ledger($params);
-        $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
             $types = $ledger->types . $types;
-            $whereClause = $ledger->join . ' ' . $whereClause;
         }
 
         // 202_dataengine.rule_id is nullable; a NULL and a 0 group would be
-        // two rows keyed 0 below, the second overwriting the first.
+        // two rows keyed 0 below, the second overwriting the first. The
+        // totals are the groups' sums added up, on every row.
+        $byRuleSql = "$whereClause GROUP BY COALESCE(de.rule_id, 0)";
         $stmt = $this->prepare(
-            'SELECT COALESCE(de.rule_id, 0) AS rule_id, ' . self::metricsSelect($sum)
-            . " FROM 202_dataengine de $whereClause GROUP BY COALESCE(de.rule_id, 0)"
+            'SELECT de.rule_id, ' . self::metricsSelect(self::summedColumn(...)) . ', '
+            . self::metricsSelect(static fn (string $column): string => "SUM(de.$column) OVER ()", 't_')
+            . ' FROM ' . self::summedClicks($ledger, $byRuleSql, 'COALESCE(de.rule_id, 0) AS rule_id,')
         );
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Rotator stats query failed');
         $byRule = [];
+        $totals = self::typedMetrics([]);
         foreach ($this->fetchAll($stmt, 'Rotator stats query failed') as $row) {
-            $byRule[(int) ($row['rule_id'] ?? 0)] = self::typedMetrics($row);
+            $byRule[(int) $row['rule_id']] = self::typedMetrics($row);
+            $totals = self::prefixedMetrics($row, 't_');
         }
-
-        $stmt = $this->prepare('SELECT ' . self::metricsSelect($sum) . " FROM 202_dataengine de $whereClause");
-        $this->bind($stmt, $types, ...$binds);
-        $this->execute($stmt, 'Rotator stats query failed');
-        $totals = self::typedMetrics($this->fetchAll($stmt, 'Rotator stats query failed')[0] ?? []);
 
         $ruleRows = [];
         foreach ($rules as $rule) {
@@ -1158,6 +1178,28 @@ class ReportsController
         $stmt->close();
 
         return $rows;
+    }
+
+    /**
+     * The clicks $rest selects (its joins, WHERE and GROUP BY) added up, to
+     * be read as `de`: $select, and the five sums every metric is made of.
+     * Over the clicks themselves metricsSelect() repeats each SUM() in every
+     * metric that uses it, and the server adds up every repeat.
+     */
+    private static function summedClicks(?LedgerCost $ledger, string $rest, string $select = ''): string
+    {
+        return "(SELECT $select
+                    SUM(de.clicks) AS clicks, SUM(de.click_out) AS click_out, SUM(de.leads) AS leads,
+                    SUM(de.income) AS income, SUM(" . ($ledger?->costSql() ?? 'de.cost') . ") AS cost
+                FROM 202_dataengine de
+                {$ledger?->join}
+                $rest) de";
+    }
+
+    /** metricsSelect()'s sums, read from a row of summedClicks(). */
+    private static function summedColumn(string $column): string
+    {
+        return "de.$column";
     }
 
     /**

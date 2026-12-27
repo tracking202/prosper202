@@ -1,0 +1,2 @@
+-- Fixed: Re-evaluating a goal (`p202 goal reevaluate`) read every click, or every install, of the account to find each page of 100. It reads them a slice at a time now and stops when it has the page: with 100,000 of them, a page of an app's goal or an account goal takes about 0.3 seconds instead of 1.7, and a campaign goal's about half of what it took.
+app: Fixed: Re-evaluating a goal over many clicks or installs is several times faster.

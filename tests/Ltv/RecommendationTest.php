@@ -369,7 +369,7 @@ final class RecommendationTest extends TestCase
 
         $queries = $read->statementsContaining('GROUP BY cu.company');
         self::assertCount(1, $queries);
-        self::assertStringContainsString("cu.company <> ''", $queries[0]->sql, 'empty companies must be excluded');
+        self::assertSame(3, substr_count($queries[0]->sql, ".company <> ''"), 'empty companies must be excluded');
         self::assertStringContainsString('merged_into_customer_id IS NULL', $queries[0]->sql);
     }
 

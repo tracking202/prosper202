@@ -1,0 +1,2 @@
+-- Fixed: The attribution worker wrote its hourly sums as thousands of separately bound values, and binding and sending them took a third to half of the time a day took to sum. It writes them into the statement now (each one checked to be a plain number), so a day of 4,400 clicks under five models is summed in about 2.5 seconds instead of 3.5, and the multi-touch reports are back to reading sums sooner after a model, a campaign's model or a cost changes.
+app: Fixed: Multi-touch attribution reports are fast again sooner after a model or a click cost changes.

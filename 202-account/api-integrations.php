@@ -1719,7 +1719,10 @@ template_top('API Integrations');
 			event.preventDefault();
 			var target = document.querySelector('[data-cb-status]');
 			button.disabled = true;
-			fetch(button.getAttribute('data-cb-check'), { credentials: 'same-origin' })
+            fetch(button.getAttribute('data-cb-check'), {
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            })
 				.then(function (response) { return response.text(); })
 				.then(function (html) { if (target) { target.innerHTML = html; } })
 				.catch(function () { if (target) { target.innerHTML = '<span class="p202-pill p202-pill--bad">Could not check</span>'; } })
@@ -1728,11 +1731,16 @@ template_top('API Integrations');
 
 		/* Networks still importing their offers: poll their progress. The
 		   server asks the service about this account's own networks; their
-		   keys never reach the page. */
+		   keys never reach the page.
+           X-Requested-With: the session is not held while the service answers. */
 		if (!document.querySelector('[data-dni-progress]')) { return; }
 		var base = <?php echo json_encode($base . '202-account/ajax/dni.php'); ?>;
 		var poll = function () {
-			fetch(base + '?getProgress=true', { method: 'POST', credentials: 'same-origin' })
+            fetch(base + '?getProgress=true', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            })
 				.then(function (response) { return response.json(); })
 				.then(function (json) {
 					(json && json.data ? json.data : []).forEach(function (item) {
@@ -1745,7 +1753,12 @@ template_top('API Integrations');
 						if (String(item.progress) === '100') {
 							var body = new URLSearchParams();
 							body.set('token', token);
-							fetch(base + '?updateStatus=true&dni=' + encodeURIComponent(item.id), { method: 'POST', credentials: 'same-origin', body: body })
+                            fetch(base + '?updateStatus=true&dni=' + encodeURIComponent(item.id), {
+                                method: 'POST',
+                                credentials: 'same-origin',
+                                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                                body: body
+                            })
 								.then(function (response) {
 									if (response.ok) {
 										var row = document.getElementById('network-' + item.id);
@@ -1755,10 +1768,10 @@ template_top('API Integrations');
 						}
 					});
 				})
-				.catch(function () {});
+				.catch(function () {})
+                .then(function () { window.setTimeout(poll, 3000); });
 		};
 		poll();
-		window.setInterval(poll, 3000);
 	});
 </script>
 <?php template_bottom();

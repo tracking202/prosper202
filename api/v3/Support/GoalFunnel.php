@@ -172,6 +172,22 @@ final class GoalFunnel
     }
 
     /**
+     * select()'s columns read back from `de`, a derived table that selected
+     * them; added up where one row of the answer is several of its rows.
+     */
+    public function selectSummed(bool $several): string
+    {
+        $out = '';
+        foreach (array_keys($this->steps) as $i) {
+            foreach (["goal_reached_$i", "goal_continued_$i"] as $column) {
+                $out .= ",\n                " . ($several ? "SUM(de.$column)" : "de.$column") . " AS $column";
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * The steps of one row from select()'s columns and the row's clicks,
      * and the row without those columns.
      *

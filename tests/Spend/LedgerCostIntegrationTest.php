@@ -102,6 +102,7 @@ final class LedgerCostIntegrationTest extends TestCase
             self::q("DELETE FROM 202_users_pref WHERE user_id = $u");
             self::q("DELETE FROM 202_users WHERE user_id = $u");
             self::q("DELETE FROM 202_ppc_networks WHERE user_id = $u");
+            self::q("DELETE FROM 202_rotators WHERE user_id = $u");
         }
         self::q('DELETE FROM 202_ppc_network_variables WHERE ppc_network_id IN (' . self::NETWORK . ', ' . (self::NETWORK + 1)
             . ', ' . (self::NETWORK + 2) . ', ' . (self::NETWORK + 3) . ')');
@@ -266,6 +267,36 @@ final class LedgerCostIntegrationTest extends TestCase
         }
         self::assertEqualsWithDelta(5.0, $all['groups']['totals']['total_cost'], 1e-9);
         self::assertEqualsWithDelta(5.0, array_sum(array_column($all['groups']['data'], 'total_cost')), 1e-9);
+    }
+
+    /**
+     * A share of an hour's spend has more decimals than a CPC, and how many
+     * of them a quotient keeps hangs on how the costs were added up: the
+     * summary answered 0.066666666 where the groups answered
+     * 0.06666666666666667.
+     */
+    public function testEveryReportDividesTheSameCostToTheSameDigit(): void
+    {
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00')]);
+        self::q('INSERT INTO 202_rotators SET public_id = 0, user_id = ' . self::USER . ", name = 'lc rotator'");
+        $rotator = (int) self::$db->insert_id;
+        self::q("UPDATE 202_dataengine SET clicks = 3, rotator_id = $rotator, rule_id = 0 WHERE click_id = 630004");
+        $window = self::window(self::$hour + 200, self::$hour + 200);
+        $reports = new ReportsController(self::$db, self::USER);
+
+        $answers = array_map(static fn (string $j): array => json_decode($j, true), self::reports($reports, $window));
+        $rows = ['summary' => $answers['summary']['data'], 'groups totals' => $answers['groups']['totals'],
+            'groups child' => $answers['groups']['data'][0]['children'][0]];
+        $counted = static fn (array $r): bool => $r['total_clicks'] > 0;
+        foreach (['breakdown', 'timeseries_day', 'timeseries_hour', 'daypart', 'weekpart', 'groups'] as $name) {
+            $rows[$name] = array_values(array_filter($answers[$name]['data'], $counted))[0];
+        }
+        $stats = $reports->rotatorStats($rotator, $window)['data'];
+        $rows += ['rotator totals' => $stats['totals'], 'rotator default' => $stats['default']];
+        self::assertSame(
+            array_fill_keys(array_keys($rows), 0.2 / 3),
+            array_map(static fn (array $r): float => $r['avg_cpc'], $rows)
+        );
     }
 
     /**

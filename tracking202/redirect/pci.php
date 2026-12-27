@@ -96,8 +96,7 @@ if ($click_row['click_cloaking'] == 1) {
 setClickIdCookie($mysql['click_id'],$mysql['aff_campaign_id']);
 
 //set dirty hour
-$de = new DataEngine();
-$data=($de->setDirtyHour($mysql['click_id']));
+p202RollUpAfterAnswer((string) $mysql['click_id']);
 	
 //now we've updated, lets redirect
 $target = ($cloaking_on == true) ? ($cloaking_site_url ?? '') : ($redirect_site_url ?? '');

@@ -52,27 +52,46 @@ final class MysqlConversionLedger
      */
     public function lockClick(int $clickId, ?int $userId = null): ?array
     {
-        $lock = 'click:' . $clickId;
-        if (!$this->conn->holdsLock($lock)) {
-            if ($this->conn->snapshotTaken()) {
-                throw new \LogicException(
-                    'Click ' . $clickId . '\'s lock was asked for after its transaction read, and nothing was locked:'
-                        . ' what the transaction reads of the click would be its snapshot from before the lock'
-                        . ' (CLAUDE.md #36). Lock the click first in the transaction'
-                        . ' (MysqlConversionLedger::clickTransaction()), or find what names it before the transaction'
-                        . ' begins.'
-                );
-            }
-            if (!$this->lockClickRow($clickId, $userId)) {
-                return null;
-            }
-            $this->conn->holdLock($lock);
+        if (!$this->lockClickUnread($clickId, $userId)) {
+            return null;
         }
 
         $read = $this->conn->prepareWrite(self::latestVisitSql());
         $this->conn->bind($read, 'i', [$clickId]);
 
         return $this->ownedVisit($clickId, $userId, $this->conn->fetchOne($read));
+    }
+
+    /**
+     * lockClick()'s lock without its read of the latest visit, for a caller
+     * that asks every row of the click whose it is: true says the click is
+     * locked, not that it is $userId's (one the transaction had already
+     * locked is not asked again). False when there is no such click, or no
+     * row of it is that account's.
+     *
+     * @throws \LogicException as lockClick()
+     */
+    public function lockClickUnread(int $clickId, ?int $userId = null): bool
+    {
+        $lock = 'click:' . $clickId;
+        if ($this->conn->holdsLock($lock)) {
+            return true;
+        }
+        if ($this->conn->snapshotTaken()) {
+            throw new \LogicException(
+                'Click ' . $clickId . '\'s lock was asked for after its transaction read, and nothing was locked:'
+                    . ' what the transaction reads of the click would be its snapshot from before the lock'
+                    . ' (CLAUDE.md #36). Lock the click first in the transaction'
+                    . ' (MysqlConversionLedger::clickTransaction()), or find what names it before the transaction'
+                    . ' begins.'
+            );
+        }
+        if (!$this->lockClickRow($clickId, $userId)) {
+            return false;
+        }
+        $this->conn->holdLock($lock);
+
+        return true;
     }
 
     /** lockClick()'s read of the click's (?) latest visit, after the lock. */

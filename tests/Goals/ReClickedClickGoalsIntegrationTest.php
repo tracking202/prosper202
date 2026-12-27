@@ -6,7 +6,9 @@ namespace Tests\Goals;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Goals\GoalDefinition;
 use Prosper202\Goals\GoalEvent;
+use Prosper202\Goals\GoalScope;
 use Prosper202\Goals\WebEvents;
 use Prosper202\Identity\IdentityGraph;
 use Prosper202\Identity\IdentityKeys;
@@ -237,5 +239,52 @@ final class ReClickedClickGoalsIntegrationTest extends TestCase
         $plan = $this->engine->reevaluate(1, $goal, null, false);
 
         self::assertSame([600], array_column($plan['subjects'], 'subject_id'), (string) json_encode($plan['subjects']));
+    }
+
+    /**
+     * A re-evaluation's pages, read a slice of the subjects at a time, name
+     * the subjects one read of them all does, each once and in id order.
+     * Few of the 80 clicks are the goal's campaign's, so slices hold none of
+     * them: 650 is re-clicked onto it, 651 off it, 660 has two visits in one
+     * second, 670 is another account's subject and 675 has no events.
+     */
+    public function testEveryPageNamesTheSubjectsInIdOrder(): void
+    {
+        $on12 = [603, 640, 641, 660, 670, 675, 679];
+        $rows = [];
+        foreach (range(601, 680) as $id) {
+            $this->visits($id, match (true) {
+                $id === 650 => [self::FIRST => 11, self::LATEST => 12],
+                $id === 651 => [self::FIRST => 12, self::LATEST => 11],
+                default => [self::FIRST => in_array($id, $on12, true) ? 12 : 11],
+            });
+            $rows[] = "('click', $id, " . ($id === 670 ? 2 : 1) . ', ' . ($id === 675 ? 0 : 1) . ', 1, 1)';
+        }
+        self::fixture('INSERT INTO 202_clicks SELECT * FROM 202_clicks WHERE click_id = 660');
+        self::fixture('INSERT INTO 202_goal_subjects (subject_type, subject_id, user_id, event_count, created_at,'
+            . ' updated_at) VALUES ' . implode(', ', $rows));
+        $lead = ['name' => 'Lead', 'trigger' => ['event' => 'lead']];
+        $campaigns = $this->goal(12, $lead);
+        $everywhere = $this->goals->create(1, GoalScope::ACCOUNT, 0, GoalDefinition::parse($lead), $this->clock);
+        self::fixture("UPDATE 202_goals SET every_campaign_since = 1 WHERE goal_id = $everywhere");
+
+        $expected = [
+            $campaigns => [603, 640, 641, 650, 660, 679],
+            $everywhere => array_values(array_diff(range(601, 680), [670, 675])),
+        ];
+        foreach ($expected as $goal => $ids) {
+            foreach ([1, 2, 3, 6, 100] as $limit) {
+                $after = 0;
+                foreach (array_chunk($ids, $limit) as $n => $page) {
+                    $plan = $this->engine->reevaluate(1, $goal, null, false, $limit, $after, 'click');
+                    $said = "goal $goal, page " . ($n + 1) . " of $limit";
+                    self::assertSame($page, array_column($plan['subjects'], 'subject_id'), $said);
+                    $after = $plan['next_after'];
+                    self::assertSame(end($page) === end($ids) ? null : end($page), $after, $said);
+                }
+            }
+        }
+        // A page asked for after the last subject has none.
+        self::assertSame([], $this->engine->reevaluate(1, $campaigns, null, false, 5, 679)['subjects']);
     }
 }

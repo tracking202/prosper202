@@ -748,7 +748,7 @@ final class GoalEngine
         };
         $anyCampaign = $everyCampaign || $campaigns !== [];
 
-        $subjectIds = [];
+        $page = null;
         if ($subjectType === GoalSubject::INSTALL) {
             // Installs join through their own registration, the account, or
             // the campaign of their click.
@@ -771,40 +771,64 @@ final class GoalEngine
                 // The click's campaign is its latest visit's (isLatest() holds
                 // for an install with no click); DISTINCT, as two visits in one
                 // second are both latest.
-                $stmt = $this->conn->prepareWrite(
-                    "SELECT DISTINCT s.subject_id FROM 202_goal_subjects s
-                     JOIN 202_app_installs i ON i.install_row_id = s.subject_id AND i.user_id = s.user_id
-                     LEFT JOIN 202_clicks c ON c.click_id = i.click_id
-                     WHERE s.subject_type = 'install' AND s.user_id = ? AND s.subject_id > ? AND " . LatestVisit::isLatest('c')
-                        . ' AND (' . implode(' OR ', $where) . ')
-                     ORDER BY s.subject_id LIMIT ?'
-                );
-                $this->conn->bind($stmt, 'ii' . $types . 'i', [$userId, $after, ...$binds, $limit + 1]);
-                $subjectIds = array_map(static fn (array $r): int => (int) $r['subject_id'], $this->conn->fetchAll($stmt));
+                $page = function (int $from, int $to) use ($userId, $where, $types, $binds, $limit): array {
+                    $stmt = $this->conn->prepareWrite(
+                        "SELECT DISTINCT s.subject_id FROM 202_goal_subjects s
+                         JOIN 202_app_installs i ON i.install_row_id = s.subject_id AND i.user_id = s.user_id
+                         LEFT JOIN 202_clicks c ON c.click_id = i.click_id
+                         WHERE s.subject_type = 'install' AND s.user_id = ? AND s.subject_id > ? AND s.subject_id <= ?
+                           AND " . LatestVisit::isLatest('c') . ' AND (' . implode(' OR ', $where) . ')
+                         ORDER BY s.subject_id LIMIT ?'
+                    );
+                    $this->conn->bind($stmt, 'iii' . $types . 'i', [$userId, $from, $to, ...$binds, $limit + 1]);
+
+                    return $this->conn->fetchAll($stmt);
+                };
             }
         } elseif ($subjectType === GoalSubject::PURLINK && $anyCampaign) {
             [$inCampaigns, $campaignTypes, $campaignBinds] = $campaignFilter('p.campaign_id');
-            $stmt = $this->conn->prepareWrite(
-                "SELECT s.subject_id FROM 202_goal_subjects s
-                 JOIN 202_purlink_goal_subjects p ON p.subject_id=s.subject_id AND p.user_id=s.user_id
-                 WHERE s.subject_type='purlink' AND s.user_id=? AND s.subject_id>? AND s.event_count>0
-                   AND $inCampaigns
-                   AND EXISTS (SELECT 1 FROM 202_clicks c WHERE c.click_id=p.click_id AND c.user_id=p.user_id)
-                 ORDER BY s.subject_id LIMIT ?"
-            );
-            $this->conn->bind($stmt, 'ii' . $campaignTypes . 'i', [$userId, $after, ...$campaignBinds, $limit + 1]);
-            $subjectIds = array_map(static fn (array $r): int => (int) $r['subject_id'], $this->conn->fetchAll($stmt));
+            $binds = [...$campaignBinds, $limit + 1];
+            $page = function (int $from, int $to) use ($userId, $inCampaigns, $campaignTypes, $binds): array {
+                $stmt = $this->conn->prepareWrite(
+                    "SELECT s.subject_id FROM 202_goal_subjects s
+                     JOIN 202_purlink_goal_subjects p ON p.subject_id=s.subject_id AND p.user_id=s.user_id
+                     WHERE s.subject_type='purlink' AND s.user_id=? AND s.subject_id>? AND s.subject_id<=?
+                       AND s.event_count>0 AND $inCampaigns
+                       AND EXISTS (SELECT 1 FROM 202_clicks c WHERE c.click_id=p.click_id AND c.user_id=p.user_id)
+                     ORDER BY s.subject_id LIMIT ?"
+                );
+                $this->conn->bind($stmt, 'iii' . $campaignTypes . 'i', [$userId, $from, $to, ...$binds]);
+
+                return $this->conn->fetchAll($stmt);
+            };
         } elseif ($subjectType === GoalSubject::CLICK && $anyCampaign) {
             [$inCampaigns, $campaignTypes, $campaignBinds] = $campaignFilter('c.aff_campaign_id');
-            $stmt = $this->conn->prepareWrite(
-                "SELECT DISTINCT s.subject_id FROM 202_goal_subjects s JOIN 202_clicks c ON c.click_id = s.subject_id
-                 WHERE s.subject_type = 'click' AND s.user_id = ? AND s.subject_id > ? AND s.event_count > 0
-                   AND $inCampaigns AND " . LatestVisit::isLatest('c') . '
-                 ORDER BY s.subject_id LIMIT ?'
-            );
-            $this->conn->bind($stmt, 'ii' . $campaignTypes . 'i', [$userId, $after, ...$campaignBinds, $limit + 1]);
-            $subjectIds = array_map(static fn (array $r): int => (int) $r['subject_id'], $this->conn->fetchAll($stmt));
+            $binds = [...$campaignBinds, $limit + 1];
+            $page = function (int $from, int $to) use ($userId, $inCampaigns, $campaignTypes, $binds): array {
+                $stmt = $this->conn->prepareWrite(
+                    "SELECT DISTINCT s.subject_id FROM 202_goal_subjects s
+                     JOIN 202_clicks c ON c.click_id = s.subject_id
+                     WHERE s.subject_type = 'click' AND s.user_id = ? AND s.subject_id > ? AND s.subject_id <= ?
+                       AND s.event_count > 0 AND $inCampaigns AND " . LatestVisit::isLatest('c') . '
+                     ORDER BY s.subject_id LIMIT ?'
+                );
+                $this->conn->bind($stmt, 'iii' . $campaignTypes . 'i', [$userId, $from, $to, ...$binds]);
+
+                return $this->conn->fetchAll($stmt);
+            };
         }
+        // A campaign's installs and offers are found by its index, in one read.
+        $byCampaign = match ($subjectType) {
+            GoalSubject::INSTALL => $scope === GoalScope::CAMPAIGN,
+            GoalSubject::PURLINK => !$everyCampaign,
+            default => false,
+        };
+        $rows = match (true) {
+            $page === null => [],
+            $byCampaign => $page($after, PHP_INT_MAX),
+            default => $this->firstSubjects($userId, $subjectType, $after, $limit + 1, $page),
+        };
+        $subjectIds = array_map(static fn (array $r): int => (int) $r['subject_id'], $rows);
         $more = count($subjectIds) > $limit;
         $subjectIds = array_slice($subjectIds, 0, $limit);
 
@@ -856,6 +880,35 @@ final class GoalEngine
             ],
             'next_after' => $more && $subjectIds !== [] ? $subjectIds[count($subjectIds) - 1] : null,
         ];
+    }
+
+    /**
+     * The first $want subjects after $after that $page finds, in id order. The
+     * subjects are read a slice at a time, each four times as many as the one
+     * before: in one statement over all of them, every page read the whole of
+     * 202_clicks, or every install.
+     *
+     * @param \Closure(int, int): list<array<string, mixed>> $page the first matches after one id and up to another
+     * @return list<array<string, mixed>>
+     */
+    private function firstSubjects(int $userId, string $subjectType, int $after, int $want, \Closure $page): array
+    {
+        $found = [];
+        $slice = $want;
+        do {
+            $stmt = $this->conn->prepareWrite(
+                'SELECT subject_id FROM 202_goal_subjects WHERE user_id = ? AND subject_type = ? AND subject_id > ?
+                 ORDER BY subject_id LIMIT 1 OFFSET ?'
+            );
+            $this->conn->bind($stmt, 'isii', [$userId, $subjectType, $after, $slice - 1]);
+            $end = $this->conn->fetchOne($stmt);
+            $to = $end === null ? PHP_INT_MAX : (int) $end['subject_id'];
+            array_push($found, ...$page($after, $to));
+            $after = $to;
+            $slice *= 4;
+        } while ($end !== null && count($found) < $want);
+
+        return array_slice($found, 0, $want);
     }
 
     /** @return array{summary: array<string, mixed>, post: array{ledger: list<array<string, mixed>>, clicks: array<int, true>, notices: list<array<string, mixed>>}} */

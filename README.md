@@ -169,6 +169,15 @@ This stack is a development configuration (PHP `display_errors` is on). For prod
        keepalive 16;
    }
 
+   # Scripts and stylesheets the browser may keep for good: the pages name
+   # each by its bytes (?v=<12 hex digits>), and the third-party ones carry
+   # their version in the path. Everything else gets no header from this.
+   map "$uri?$arg_v" $p202_asset_cache {
+       default "";
+       "~^/202-(css|js)/vendor/.+[.](css|js|woff2?)[?]" "public, max-age=2592000, immutable";
+       "~^/202-(css|js)/.+[.](css|js)[?][0-9a-f]{12}$"  "public, max-age=2592000, immutable";
+   }
+
    server {
        listen 80;
        server_name your-domain.com;
@@ -182,6 +191,13 @@ This stack is a development configuration (PHP `display_errors` is on). For prod
        # Cache the stat() results behind the try_files lookups
        open_file_cache max=10000 inactive=30s;
        open_file_cache_valid 60s;
+
+       # nginx compresses nothing but HTML unless told to
+       gzip on;
+       gzip_vary on;
+       gzip_min_length 1024;
+       gzip_types text/css text/javascript application/javascript application/json image/svg+xml;
+       add_header Cache-Control $p202_asset_cache;
 
        location / {
            try_files $uri $uri/ /index.php?$query_string;
@@ -344,6 +360,17 @@ sudo systemctl restart apache2
 ```
 
 As with Nginx, throughput is ultimately capped by PHP-FPM, so size `pm.max_children` in your FPM pool to your traffic; raise `MaxRequestWorkers` in `mpm_event.conf` alongside it.
+
+##### Compression and caching
+
+In either Apache virtual host, these two lines (the Docker image has them) send scripts, stylesheets and API answers compressed, and let the browser keep a script or stylesheet without asking again. The pages name each file by its bytes (`?v=<12 hex digits>`) or, for the third-party ones, by its version, so an upgrade is a new address:
+
+```apache
+    Header set Cache-Control "public, max-age=2592000, immutable" "expr=%{REQUEST_URI} =~ m#^/202-(css|js)/.+[.](css|js|woff2?)$# && (%{REQUEST_URI} =~ m#^/202-(css|js)/vendor/# || %{QUERY_STRING} =~ m#^v=[0-9a-f]{12}$#)"
+    AddOutputFilterByType DEFLATE text/css text/javascript application/javascript application/json image/svg+xml
+```
+
+They need `sudo a2enmod headers deflate` first.
 
 ### Upgrading
 

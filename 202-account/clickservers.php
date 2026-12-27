@@ -156,7 +156,12 @@ template_top('ClickServer Management');
 					body.set('method', method);
 					body.set('token', token);
 					input.disabled = true;
-					fetch(endpoint, { method: 'POST', credentials: 'same-origin', body: body })
+                    fetch(endpoint, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                        body: body
+                    })
 						.then(function (response) { return response.ok ? response.text() : ''; })
 						.catch(function () { return ''; })
 						.then(function (answer) {

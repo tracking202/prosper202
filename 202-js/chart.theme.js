@@ -27,6 +27,10 @@
  * what the rest of the interface uses, so the charts now match it.
  */
 (function () {
+   // This script's own tag names the library (p202_shell_asset_tag()).
+   var tag = document.currentScript;
+   var library = null;
+
    var PALETTE = {
       light: ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7', '#e34948'],
       dark: ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767']
@@ -94,28 +98,51 @@
       };
    }
 
-   Highcharts.setOptions(themeOptions());
+   function applyTheme() {
+      Highcharts.setOptions(themeOptions());
 
-   // Accessibility is off by default (accessibility.js is not bundled for performance).
-   // To enable, include the Highcharts accessibility module script before this file.
-   if (!(Highcharts.A11yModule || Highcharts.AccessibilityComponent)) {
-      Highcharts.setOptions({ accessibility: { enabled: false } });
+      // Accessibility is off by default (accessibility.js is not bundled for performance).
+      // To enable, load the Highcharts accessibility module before this runs.
+      if (!(Highcharts.A11yModule || Highcharts.AccessibilityComponent)) {
+         Highcharts.setOptions({ accessibility: { enabled: false } });
+      }
+
+      // On a theme change, set the new defaults and redraw every live chart from
+      // the options it was created with; a chart drawn into a container that
+      // already holds one replaces it.
+      var drawnIn = mode();
+      new MutationObserver(function () {
+         if (mode() === drawnIn) {
+            return;
+         }
+         drawnIn = mode();
+         Highcharts.setOptions(themeOptions());
+         Highcharts.charts.slice().forEach(function (chart) {
+            if (chart && chart.renderTo && chart.renderTo.isConnected) {
+               Highcharts.chart(chart.renderTo, chart.userOptions);
+            }
+         });
+      }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
+
+      return Highcharts;
    }
 
-   // On a theme change, set the new defaults and redraw every live chart from
-   // the options it was created with; a chart drawn into a container that
-   // already holds one replaces it.
-   var drawnIn = mode();
-   new MutationObserver(function () {
-      if (mode() === drawnIn) {
-         return;
+   /* A promise of Highcharts, themed. It comes from its vendor's host, so the
+      first chart drawn asks for it: a slow or blocked host then costs a page
+      its chart, not its menus and reports. */
+   window.p202charts = function () {
+      if (library === null) {
+         library = new Promise(function (resolve, reject) {
+            var script = document.createElement('script');
+            script.referrerPolicy = tag.getAttribute('data-library-referrerpolicy');
+            script.onload = resolve;
+            script.onerror = reject;
+            script.src = tag.getAttribute('data-library');
+            document.head.appendChild(script);
+         }).then(applyTheme);
+         // The next chart asks again.
+         library.catch(function () { library = null; });
       }
-      drawnIn = mode();
-      Highcharts.setOptions(themeOptions());
-      Highcharts.charts.slice().forEach(function (chart) {
-         if (chart && chart.renderTo && chart.renderTo.isConnected) {
-            Highcharts.chart(chart.renderTo, chart.userOptions);
-         }
-      });
-   }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
+      return library;
+   };
 }());

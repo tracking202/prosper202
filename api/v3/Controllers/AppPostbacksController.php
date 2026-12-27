@@ -101,9 +101,9 @@ class AppPostbacksController
         'protocol'        => [['alias' => 'grp_protocol', 'expr' => 'protocol', 'key' => 'protocol', 'kind' => 'string']],
         'conversion-type' => [['alias' => 'grp_conversion_type', 'expr' => 'conversion_type', 'key' => 'conversion_type', 'kind' => 'nullable-string']],
         // One group holding the whole window, decode included: the iOS side
-        // of the cross-platform report's per-platform rows and totals
-        // (AppReportController). A constant groups every row together, and
-        // restrictToRetainedGroups() binds it like any string key.
+        // of the cross-platform report's per-platform rows
+        // (AppReportController). It is the report's totals under a key, so
+        // report() takes it from them and never runs this expression.
         'platform'        => [['alias' => 'grp_platform', 'expr' => "'ios'", 'key' => 'platform', 'kind' => 'string']],
     ];
 
@@ -341,12 +341,11 @@ class AppPostbacksController
 
         $winCondition = '(did_win IS NULL OR did_win = 1)';
         $firstWindow = 'COALESCE(postback_sequence_index, 0) = 0';
-        $identity = self::IDENTITY;
         $development = SignatureState::DEVELOPMENT->value;
         // conversion_type is the protocol-neutral reading of SKAdNetwork's
         // redownload flag and AdAttributionKit's conversion-type: a
         // re-engagement is neither an install nor a redownload.
-        $metrics = self::metricColumns($trusted, $identity, $winCondition, $firstWindow, $development);
+        $metrics = self::metricConditions($trusted, $winCondition, $firstWindow, $development);
 
         // Day groups keep the NEWEST window (DESC + limit, re-sorted
         // ascending for output); other modes keep the busiest groups.
@@ -387,7 +386,8 @@ class AppPostbacksController
             return $groups;
         };
 
-        $groupsOut = $runGroups($where, $binds, $types);
+        // The platform is a constant: its one group is the totals, read below.
+        $groupsOut = $groupBy === 'platform' ? [] : $runGroups($where, $binds, $types);
         if ($boundedTimeFrom !== null && count($groupsOut) < $maxGroups + 1) {
             // Short of a full page: older populated days may exist outside
             // the bound, so the bounded attempt cannot stand. Re-run with
@@ -404,10 +404,10 @@ class AppPostbacksController
             $groupsOut = array_slice($groupsOut, 0, $maxGroups, preserve_keys: true);
         }
 
-        // The same metrics over the whole window, ungrouped. A caller cannot
-        // get these by summing the groups: COUNT(DISTINCT identity) is
-        // per-group, so one postback stored twice (a replay whose unsigned
-        // fields differ) counts once in each day it landed in, and a
+        // The same metrics and decode over the whole window, ungrouped. A
+        // caller cannot get these by summing the groups: COUNT(DISTINCT
+        // identity) is per-group, so one postback stored twice (a replay whose
+        // unsigned fields differ) counts once in each day it landed in, and a
         // truncated report is missing whole groups besides. Both make a sum
         // over groups wrong in ways nothing in the response would reveal.
         //
@@ -419,8 +419,17 @@ class AppPostbacksController
         // the busier the install, the more it hid: exactly the accounts whose
         // lifetime totals matter most. The bound exists to choose which
         // groups come back; it has no business in a total.
+        [$timeline, $goals] = $this->encodingTimeline();
         [$totalsWhere, $totalsBinds, $totalsTypes] = $this->buildFilters($params);
-        $totals = $this->reportTotals($totalsWhere, $totalsBinds, $totalsTypes, $metrics);
+        $totals = $this->reportTotals(
+            $totalsWhere,
+            $totalsBinds,
+            $totalsTypes,
+            $metrics,
+            "$trusted AND $winCondition",
+            $timeline,
+            $goals
+        );
 
         // Conversion-value decode: distribution of values per group, folded
         // through the user's rules in PHP (rule resolution — app-specific
@@ -452,11 +461,9 @@ class AppPostbacksController
         // a deleted registration leaves its postbacks unclaimed, and a new
         // registration of the same app claims them under another id, while
         // the meanings that applied to them are kept by app.
-        [$timeline, $goals] = $this->encodingTimeline();
         $breakpoints = $timeline->breakpoints();
-        $segmentExpr = $breakpoints === []
-            ? '0'
-            : 'INTERVAL(received_at, ' . implode(', ', array_fill(0, count($breakpoints), '?')) . ')';
+        $segmentExpr = self::segmentExpr($breakpoints, 'received_at');
+        $identity = self::IDENTITY;
         $cvSql = 'SELECT ' . implode(', ', $selectGroup) . ",
                 app_id AS cv_app_id, conversion_value, coarse_conversion_value,
                 $segmentExpr AS cv_segment, COUNT(*) AS cnt
@@ -487,50 +494,15 @@ class AppPostbacksController
             if (!isset($groupsOut[$key])) {
                 continue; // group beyond the retained window (source mode only)
             }
-            $count = (int)$row['cnt'];
-            $fine = $row['conversion_value'] === null ? null : (int)$row['conversion_value'];
-            $coarse = $row['coarse_conversion_value'] === null ? null : (string)$row['coarse_conversion_value'];
-            if ($fine === null && $coarse === null) {
-                $groupsOut[$key]['null_conversion_values'] += $count;
-                continue;
-            }
-            $groupsOut[$key]['measurable'] += $count;
-            $decode = $timeline->decode(
-                (int)$row['cv_app_id'],
-                $fine,
-                $coarse,
-                $timeline->representativeTime((int)$row['cv_segment'])
-            );
-            if ($decode['status'] === SkanEncodingTimeline::AMBIGUOUS) {
-                // Two meanings a device could have used: credited to neither.
-                $groupsOut[$key]['ambiguous_encoding'] += $count;
-                continue;
-            }
-            $rule = $decode['status'] === SkanEncodingTimeline::DECODED ? ($goals[(int)$decode['goal_id']] ?? null) : null;
-            if ($rule === null) {
-                // Undecoded, or its goal is gone (damage, logged when loaded).
-                $groupsOut[$key]['undecoded'] += $count;
-                continue;
-            }
-            if ($decode['revenue_override'] !== null) {
-                $rule['revenue'] = $decode['revenue_override'];
-            }
-            $groupsOut[$key]['decoded'] += $count;
-            $revenue = (float)$rule['revenue'] * $count;
-            $groupsOut[$key]['decoded_revenue'] = round($groupsOut[$key]['decoded_revenue'] + $revenue, 5);
-            // Keyed by the goal's name: decoded postbacks report "reached
-            // level 3" in the vocabulary every other surface uses (§5.5).
-            $eventName = (string)$rule['event_name'];
-            if (!isset($groupsOut[$key]['events'][$eventName])) {
-                $groupsOut[$key]['events'][$eventName] = ['count' => 0, 'revenue' => 0.0];
-            }
-            $groupsOut[$key]['events'][$eventName]['count'] += $count;
-            $groupsOut[$key]['events'][$eventName]['revenue'] = round($groupsOut[$key]['events'][$eventName]['revenue'] + $revenue, 5);
+            self::addDecoded($groupsOut[$key], $row, $timeline, $goals);
         }
         $stmt->close();
 
         if ($groupBy === 'registration') {
             $this->attachRegistrations($groupsOut);
+        }
+        if ($groupBy === 'platform' && $totals['postbacks'] > 0) {
+            $groupsOut['ios'] = ['platform' => 'ios'] + $totals;
         }
 
         $groups = array_values($groupsOut);
@@ -544,6 +516,7 @@ class AppPostbacksController
             $group['events'] = (object)$group['events'];
         }
         unset($group);
+        $totals['events'] = (object)$totals['events'];
 
         return [
             'data' => [
@@ -571,6 +544,17 @@ class AppPostbacksController
         ];
     }
 
+    /** A row's decode fields before anything is folded into it (addDecoded()). */
+    private const NOTHING_DECODED = [
+        'measurable' => 0,
+        'decoded' => 0,
+        'undecoded' => 0,
+        'ambiguous_encoding' => 0,
+        'null_conversion_values' => 0,
+        'decoded_revenue' => 0.0,
+        'events' => [],
+    ];
+
     /**
      * The conversion_type values the report counts as their own metric, and
      * the alias each one reports under. Keys are the stored vocabulary
@@ -584,7 +568,8 @@ class AppPostbacksController
     ];
 
     /**
-     * The report's metric columns: alias => the aggregate that fills it.
+     * The report's metrics: alias => the postbacks it counts, each once
+     * (IDENTITY); null for all of them.
      *
      * One list, because four places have to agree about it — the grouped
      * query, the ungrouped totals beside it, and the two readers that pull
@@ -597,95 +582,190 @@ class AppPostbacksController
      * Every argument is a SQL fragment built from constants in report()
      * (never from request input), so interpolating them is safe here.
      *
-     * @return array<string, string>
+     * @return array<string, string|null>
      */
-    private static function metricColumns(
+    private static function metricConditions(
         string $trusted,
-        string $identity,
         string $winCondition,
         string $firstWindow,
         string $development
     ): array {
         $won = "$trusted AND $winCondition AND $firstWindow";
-        $distinct = static fn(string $when): string
-            => "COUNT(DISTINCT CASE WHEN $when THEN $identity END)";
 
-        $columns = [
-            'postbacks' => "COUNT(DISTINCT $identity)",
-            'losses' => $distinct("$trusted AND did_win = 0"),
+        $conditions = [
+            'postbacks' => null,
+            'losses' => "$trusted AND did_win = 0",
         ];
         foreach (self::CONVERSION_METRICS as $conversionType => $alias) {
-            $columns[$alias] = $distinct("$won AND conversion_type = '$conversionType'");
+            $conditions[$alias] = "$won AND conversion_type = '$conversionType'";
         }
         // The trust classes every signal source shares (Verdict), and the
         // test signals beside them.
-        $columns['trusted_count'] = $distinct('trusted = 1');
-        $columns['refuted_count'] = $distinct('trusted = 0');
-        $columns['unvouched_count'] = $distinct('trusted IS NULL');
-        $columns['test_count'] = $distinct("signature_state = '$development'");
+        $conditions['trusted_count'] = 'trusted = 1';
+        $conditions['refuted_count'] = 'trusted = 0';
+        $conditions['unvouched_count'] = 'trusted IS NULL';
+        $conditions['test_count'] = "signature_state = '$development'";
 
-        return $columns;
+        return $conditions;
     }
 
     /**
      * Every metric alias the report exposes, in SELECT order. Derived from
-     * metricColumns() rather than restated, so the readers cannot drift from
-     * the query that fills them. The SQL fragments passed in are throwaway:
-     * only the expressions depend on them, and only the keys are kept.
+     * metricConditions() rather than restated, so the readers cannot drift
+     * from the query that fills them. The SQL fragments passed in are
+     * throwaway: only the conditions depend on them, and only the keys are
+     * kept.
      *
      * @return list<string>
      */
     public static function metricKeys(): array
     {
-        return array_keys(self::metricColumns('1 = 1', '1', '1 = 1', '1 = 1', ''));
+        return array_keys(self::metricConditions('1 = 1', '1 = 1', '1 = 1', ''));
     }
 
     /**
-     * @param array<string, string> $metrics alias => expression
+     * @param array<string, string|null> $metrics alias => condition
      */
     private static function metricSelectList(array $metrics): string
     {
         $parts = [];
-        foreach ($metrics as $alias => $expression) {
-            $parts[] = "$expression AS $alias";
+        foreach ($metrics as $alias => $condition) {
+            $counted = $condition === null ? self::IDENTITY : "CASE WHEN $condition THEN " . self::IDENTITY . ' END';
+            $parts[] = "COUNT(DISTINCT $counted) AS $alias";
         }
 
         return implode(', ', $parts);
     }
 
     /**
-     * The report's metrics over the whole window with no GROUP BY.
+     * The report's metrics and decode over the whole window, ungrouped.
      *
-     * One row, from the same expressions the grouped query uses, so the two
-     * can only disagree if their filters do. Every count is over the
-     * identity, so a postback stored as two rows counts once here however
-     * many groups it would have been spread across.
+     * Read as one row per postback (IDENTITY) holding which metrics its
+     * copies meet and its first counted copy, the one it decodes through:
+     * a metric is how many rows meet it, which is COUNT(DISTINCT) of the
+     * identity under its condition without building the identity again for
+     * each. A postback stored as two rows counts once here however many
+     * groups it would have been spread across.
      *
      * @param list<string> $where
      * @param list<mixed> $binds
-     * @param array<string, string> $metrics alias => expression, from metricColumns()
-     * @return array<string, int>
+     * @param array<string, string|null> $metrics alias => condition, from metricConditions()
+     * @param string $counted the copies a postback may decode through
+     * @param array<int, array{event_name: string, revenue: string}> $goals
+     * @return array<string, mixed>
      */
-    private function reportTotals(array $where, array $binds, string $types, array $metrics): array
-    {
-        $sql = 'SELECT ' . self::metricSelectList($metrics)
-            . ' FROM 202_app_postbacks WHERE ' . implode(' AND ', $where);
+    private function reportTotals(
+        array $where,
+        array $binds,
+        string $types,
+        array $metrics,
+        string $counted,
+        SkanEncodingTimeline $timeline,
+        array $goals
+    ): array {
+        $met = [];
+        $sums = [];
+        foreach ($metrics as $alias => $condition) {
+            if ($condition !== null) {
+                $met[] = "MAX(CASE WHEN $condition THEN 1 ELSE 0 END) AS $alias";
+                $sums[] = "SUM(u.$alias) AS $alias";
+            } else {
+                $sums[] = "COUNT(*) AS $alias";
+            }
+        }
+        $breakpoints = $timeline->breakpoints();
+        $whereSql = implode(' AND ', $where);
+        $sql = 'SELECT p.app_id AS cv_app_id, p.conversion_value, p.coarse_conversion_value, '
+            . self::segmentExpr($breakpoints, 'p.received_at') . ' AS cv_segment, COUNT(u.first_copy) AS cnt, '
+            . implode(', ', $sums)
+            . " FROM (SELECT MIN(CASE WHEN $counted THEN postback_id END) AS first_copy, " . implode(', ', $met)
+            . ' FROM 202_app_postbacks WHERE ' . $whereSql . ' GROUP BY ' . self::IDENTITY . ') AS u'
+            . ' LEFT JOIN 202_app_postbacks p ON p.postback_id = u.first_copy AND p.user_id = ?'
+            . ' GROUP BY p.app_id, p.conversion_value, p.coarse_conversion_value, cv_segment';
 
         $stmt = $this->prepare($sql);
-        if ($types !== '') {
-            $this->bind($stmt, $types, ...$binds);
-        }
+        $this->bind(
+            $stmt,
+            str_repeat('i', count($breakpoints)) . $types . 'i',
+            ...[...$breakpoints, ...$binds, $this->userId]
+        );
         $this->execute($stmt, 'Report totals query failed');
         $result = $this->result($stmt);
-        $row = $result->fetch_assoc() ?: [];
+
+        $totals = array_fill_keys(array_keys($metrics), 0) + self::NOTHING_DECODED;
+        while ($row = $result->fetch_assoc()) {
+            foreach (array_keys($metrics) as $key) {
+                $totals[$key] += (int)$row[$key];
+            }
+            self::addDecoded($totals, $row, $timeline, $goals);
+        }
         $stmt->close();
 
-        $totals = [];
-        foreach (array_keys($metrics) as $key) {
-            $totals[$key] = (int)($row[$key] ?? 0);
-        }
-
         return $totals;
+    }
+
+    /**
+     * The segment of time a postback arrived in, between two points where
+     * some decode can change; one bind per breakpoint.
+     *
+     * @param list<int> $breakpoints
+     */
+    private static function segmentExpr(array $breakpoints, string $receivedAt): string
+    {
+        return $breakpoints === []
+            ? '0'
+            : "INTERVAL($receivedAt, " . implode(', ', array_fill(0, count($breakpoints), '?')) . ')';
+    }
+
+    /**
+     * Fold `cnt` postbacks carrying one value, received in one segment of
+     * the timeline, into a group or the totals.
+     *
+     * @param array<string, mixed> $group
+     * @param array<string, mixed> $row
+     * @param array<int, array{event_name: string, revenue: string}> $goals
+     */
+    private static function addDecoded(array &$group, array $row, SkanEncodingTimeline $timeline, array $goals): void
+    {
+        $count = (int)$row['cnt'];
+        $fine = $row['conversion_value'] === null ? null : (int)$row['conversion_value'];
+        $coarse = $row['coarse_conversion_value'] === null ? null : (string)$row['coarse_conversion_value'];
+        if ($fine === null && $coarse === null) {
+            $group['null_conversion_values'] += $count;
+            return;
+        }
+        $group['measurable'] += $count;
+        $decode = $timeline->decode(
+            (int)$row['cv_app_id'],
+            $fine,
+            $coarse,
+            $timeline->representativeTime((int)$row['cv_segment'])
+        );
+        if ($decode['status'] === SkanEncodingTimeline::AMBIGUOUS) {
+            // Two meanings a device could have used: credited to neither.
+            $group['ambiguous_encoding'] += $count;
+            return;
+        }
+        $rule = $decode['status'] === SkanEncodingTimeline::DECODED ? ($goals[(int)$decode['goal_id']] ?? null) : null;
+        if ($rule === null) {
+            // Undecoded, or its goal is gone (damage, logged when loaded).
+            $group['undecoded'] += $count;
+            return;
+        }
+        if ($decode['revenue_override'] !== null) {
+            $rule['revenue'] = $decode['revenue_override'];
+        }
+        $group['decoded'] += $count;
+        $revenue = (float)$rule['revenue'] * $count;
+        $group['decoded_revenue'] = round($group['decoded_revenue'] + $revenue, 5);
+        // Keyed by the goal's name: decoded postbacks report "reached
+        // level 3" in the vocabulary every other surface uses (§5.5).
+        $eventName = (string)$rule['event_name'];
+        if (!isset($group['events'][$eventName])) {
+            $group['events'][$eventName] = ['count' => 0, 'revenue' => 0.0];
+        }
+        $group['events'][$eventName]['count'] += $count;
+        $group['events'][$eventName]['revenue'] = round($group['events'][$eventName]['revenue'] + $revenue, 5);
     }
 
     /**
@@ -1124,15 +1204,7 @@ class AppPostbacksController
             $metrics[$key] = (int)($row[$key] ?? 0);
         }
 
-        return $group + $metrics + [
-            'measurable' => 0,
-            'decoded' => 0,
-            'undecoded' => 0,
-            'ambiguous_encoding' => 0,
-            'null_conversion_values' => 0,
-            'decoded_revenue' => 0.0,
-            'events' => [],
-        ];
+        return $group + $metrics + self::NOTHING_DECODED;
     }
 
     /**

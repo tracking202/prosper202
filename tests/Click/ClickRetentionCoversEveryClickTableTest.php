@@ -62,7 +62,31 @@ final class ClickRetentionCoversEveryClickTableTest extends TestCase
         }
     }
 
-    /** ClickRetention deletes WHERE click_id IN (…) from each: the column has to be that one. */
+    /** deleteSql() names the index it finds a click's rows by, and a name the table lacks is an error. */
+    public function testEveryDeleteNamesAnIndexThatStartsWithTheClickId(): void
+    {
+        $statements = [];
+        foreach (glob(dirname(__DIR__, 2) . '/202-config/Database/Tables/*Tables.php') ?: [] as $file) {
+            $class = 'Prosper202\\Database\\Tables\\' . basename($file, '.php');
+            foreach ($class::getDefinitions() as $definition) {
+                $statements[$definition->tableName] = $definition->createStatement;
+            }
+        }
+        foreach (ClickRetention::TABLES as $table) {
+            $names = preg_match('/FORCE INDEX \((\w+)\)/', ClickRetention::deleteSql($table), $named);
+            self::assertSame(1, $names, "$table: the delete names an index");
+            $key = $named[1] === 'PRIMARY' ? 'PRIMARY KEY' : 'KEY\s+`' . $named[1] . '`';
+            self::assertMatchesRegularExpression(
+                '/^\s*' . $key . '\s*\(\s*`click_id`/mi',
+                $statements[$table] ?? '',
+                "$table has the index its delete names, led by click_id"
+            );
+        }
+        $unknown = array_values(array_diff(array_keys(ClickRetention::CLICK_INDEX), ClickRetention::TABLES));
+        self::assertSame([], $unknown, 'CLICK_INDEX names only tables that are deleted from');
+    }
+
+    /** ClickRetention deletes by click_id from each: the column has to be that one. */
     public function testEveryDeletedTableIsKeyedByAClickIdColumn(): void
     {
         $tables = self::clickTables();

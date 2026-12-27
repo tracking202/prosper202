@@ -99,14 +99,20 @@ final class AssetManifestTest extends TestCase
             '<script src="https://code.highcharts.com/11.4.8/highcharts.js" referrerpolicy="strict-origin-when-cross-origin"></script>',
             $external
         );
-        self::assertSame(
-            '<script src="https://code.highcharts.com/11.4.8/highcharts.js" referrerpolicy="strict-origin-when-cross-origin" defer></script>',
-            p202_shell_asset_tag(['asset' => 'highcharts.js'], $base, true),
-            'as the shell emits it on the tracking pages'
+        $path = p202_shell_asset_tag(['path' => '202-js/p202-ui.js'], $base, true);
+        self::assertMatchesRegularExpression(
+            '~^<script src="https://example\.test/p202/202-js/p202-ui\.js\?v=[0-9a-f]{12}" defer></script>$~',
+            $path
         );
 
-        $path = p202_shell_asset_tag(['path' => '202-js/chart.theme.js', 'query' => 'v=a%26b'], $base, true);
-        self::assertSame('<script src="https://example.test/p202/202-js/chart.theme.js?v=a%26b" defer></script>', $path);
+        // As the shell names Highcharts on the tracking pages: for the script that loads it with a chart.
+        $chart = p202_shell_asset_tag(['path' => '202-js/chart.theme.js', 'library' => 'highcharts.js'], $base, true);
+        self::assertMatchesRegularExpression(
+            '~^<script src="https://example\.test/p202/202-js/chart\.theme\.js\?v=[0-9a-f]{12}"'
+                . ' data-library="https://code\.highcharts\.com/11\.4\.8/highcharts\.js"'
+                . ' data-library-referrerpolicy="strict-origin-when-cross-origin" defer></script>$~',
+            $chart
+        );
     }
 
     public function testUnknownAndUntaggableAssetsAreErrors(): void

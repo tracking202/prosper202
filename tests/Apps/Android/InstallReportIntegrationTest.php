@@ -195,13 +195,16 @@ final class InstallReportIntegrationTest extends TestCase
      * A redirector re-click gives U1's click another 202_clicks row, an hour
      * on, on campaign 31, and records it as the latest visit: the install is
      * one install, under the click's latest visit, in every grouping, the
-     * totals and the goal rows.
+     * totals and the goal rows. So is one whose latest visit a fast clock
+     * stamped two days from now.
+     *
+     * @dataProvider latestVisits
      */
-    public function testAnInstallOnAReClickedClickCountsOnceUnderItsLatestVisit(): void
+    public function testAnInstallOnAReClickedClickCountsOnceUnderItsLatestVisit(int $at): void
     {
         $this->seed();
         $this->campaign(31, null);
-        $this->click(100, 31, 1, self::CLICK_TIME + 3600);
+        $this->click(100, 31, 1, $at);
         \Prosper202\Click\LatestVisit::refresh($this->conn, 100);
 
         $byCampaign = self::jsonRound($this->report(['platform' => 'android', 'group_by' => 'campaign']))['data'];
@@ -224,6 +227,158 @@ final class InstallReportIntegrationTest extends TestCase
         $goals = $this->report(['platform' => 'android', 'group_by' => 'goal', 'registration_id' => '5']);
         $installs = array_column(self::jsonRound($goals)['data']['groups'], 'installs', 'goal_name');
         self::assertSame(['Level 3' => 1, 'Tutorial' => 1, 'install' => 2], array_sort_keys($installs));
+    }
+
+    /** @return iterable<string, array{int}> */
+    public static function latestVisits(): iterable
+    {
+        yield 'an hour on' => [self::CLICK_TIME + 3600];
+        yield 'ahead of the clock' => [time() + 2 * 86400];
+    }
+
+    /**
+     * The totals are every group's, whatever the limit left out, their
+     * states and goals in one order whichever group each came from; and
+     * groups of one size stay in their key's order.
+     */
+    public function testALimitCutsTheGroupsAndNotTheTotals(): void
+    {
+        $this->seed();
+        foreach ([self::U1 => 'missing', self::U2 => 'valid', self::U4 => 'invalid'] as $uuid => $state) {
+            self::$db->query("UPDATE 202_app_installs SET integrity_state = '$state' WHERE install_uuid = '$uuid'");
+        }
+        $by = ['platform' => 'android', 'group_by' => 'match-state'];
+        $all = self::jsonRound($this->report($by));
+        self::assertSame(['attributed', 'bad_token', 'organic'], array_column($all['data']['groups'], 'match_state'));
+        self::assertSame(
+            ['attributed' => 2, 'bad_token' => 1, 'organic' => 1],
+            $all['data']['totals']['match_states']
+        );
+        self::assertSame(
+            ['invalid' => 1, 'missing' => 1, 'not_requested' => 1, 'valid' => 1],
+            $all['data']['totals']['integrity_states']
+        );
+        self::assertSame(['Level 3', 'install', 'Tutorial'], array_keys($all['data']['totals']['events']));
+
+        $cut = self::jsonRound($this->report($by + ['limit' => '1']));
+        self::assertTrue($cut['meta']['groups_truncated']);
+        self::assertSame([$all['data']['groups'][0]], $cut['data']['groups']);
+        self::assertSame($all['data']['totals'], $cut['data']['totals']);
+
+        // Two days: the newest is kept, and a goal both reached is one event.
+        self::$db->query('UPDATE 202_app_installs SET received_at = received_at + 86400'
+            . " WHERE install_uuid IN ('" . self::U1 . "', '" . self::U4 . "')");
+        $byDay = ['platform' => 'android', 'group_by' => 'day'];
+        $days = self::jsonRound($this->report($byDay));
+        self::assertSame([1, 3], array_column($days['data']['groups'], 'goals_reached'), 'oldest first');
+        self::assertSame($all['data']['totals'], $days['data']['totals']);
+        $newest = self::jsonRound($this->report($byDay + ['limit' => '1']))['data'];
+        self::assertSame([$days['data']['groups'][1]], $newest['groups']);
+        self::assertSame($all['data']['totals'], $newest['totals']);
+    }
+
+    public function testCampaignPageBoundsMemoryAndCountsAllInstalls(): void
+    {
+        $this->seed();
+        $by = ['platform' => 'android', 'group_by' => 'campaign'];
+        $before = self::jsonRound($this->report($by));
+        // Even the two installs without a campaign can head the page. Their
+        // NULL group must stay distinct from the other campaigns left out.
+        $first = self::jsonRound($this->report($by + ['limit' => 1]));
+        self::assertNull($first['data']['groups'][0]['aff_campaign_id']);
+        self::assertSame($before['data']['totals'], $first['data']['totals']);
+        self::assertTrue($first['meta']['groups_truncated']);
+
+        // A different campaign per click. Insert in sets, keeping the test
+        // itself small even when every campaign has to be counted.
+        for ($i = 1000; $i < 6000; $i += 500) {
+            $clicks = [];
+            for ($id = $i; $id < $i + 500; $id++) {
+                $clicks[] = "($id, 1, $id, 70, 0, " . self::CLICK_TIME . ')';
+            }
+            self::fixture('INSERT INTO 202_clicks'
+                . ' (click_id, user_id, aff_campaign_id, ppc_account_id, click_cpc, click_time)'
+                . ' VALUES ' . implode(',', $clicks));
+        }
+        self::fixture("INSERT INTO 202_app_installs
+            (user_id, registration_id, install_uuid, click_id, match_state, trusted, received_at)
+            SELECT 1, 5, UUID(), click_id, 'attributed', 1, click_time + 1 FROM 202_clicks WHERE click_id >= 1000");
+
+        memory_reset_peak_usage();
+        $start = memory_get_usage();
+        $page = self::jsonRound($this->report($by + ['limit' => 2]));
+        self::assertLessThan(8 * 1024 * 1024, memory_get_peak_usage() - $start);
+        self::assertTrue($page['meta']['groups_truncated']);
+        self::assertSame($before['data']['groups'], $page['data']['groups']);
+        self::assertSame(5004, $page['data']['totals']['received']);
+        self::assertSame(5002, $page['data']['totals']['installs']);
+        self::assertSame($before['data']['totals']['events'], $page['data']['totals']['events']);
+
+        $trusted = self::jsonRound($this->report($by + ['limit' => 1, 'trusted' => '1']));
+        self::assertSame([30], array_column($trusted['data']['groups'], 'aff_campaign_id'));
+        self::assertSame(5002, $trusted['data']['totals']['received']);
+    }
+
+    public function testRegistrationLimitKeepsTiesInIdOrderAndOmittedGoalsInTotals(): void
+    {
+        $this->seed();
+        self::fixture("INSERT INTO 202_app_registrations SET registration_id=7, user_id=1, platform='android',
+            app_key='com.example.second', app_name='Second', app_token=REPEAT('c',64), created_at=1, updated_at=1");
+        self::fixture("UPDATE 202_app_installs SET registration_id = 7
+            WHERE install_uuid IN ('" . self::U1 . "', '" . self::U3 . "')");
+        $by = ['platform' => 'android', 'group_by' => 'registration'];
+        $all = self::jsonRound($this->report($by + ['limit' => 2]));
+        self::assertFalse($all['meta']['groups_truncated']);
+        self::assertSame(['Summit', 'Second'], array_column($all['data']['groups'], 'app_name'));
+        $page = self::jsonRound($this->report($by + ['limit' => 1]));
+        self::assertTrue($page['meta']['groups_truncated']);
+        self::assertSame([$all['data']['groups'][0]], $page['data']['groups']);
+        self::assertSame(1, $page['data']['groups'][0]['goals_reached']);
+        self::assertSame(4, $page['data']['totals']['goals_reached']);
+        self::assertSame($all['data']['totals'], $page['data']['totals']);
+    }
+
+    /**
+     * Only an install's campaign is its click's: every other grouping
+     * answers while another session holds the click table, whose join asks
+     * each of its partitions for each install.
+     */
+    public function testOnlyTheCampaignReadsTheClicks(): void
+    {
+        $this->seed();
+        $android = ['platform' => 'android'];
+        $free = [];
+        foreach (['day', 'registration', 'platform', 'match-state', 'integrity-state', 'ctit-flag', 'goal'] as $by) {
+            $free[$by] = self::jsonRound($this->report($android + ['group_by' => $by]));
+        }
+
+        $locker = new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        self::assertTrue($locker->query('LOCK TABLES 202_clicks WRITE'));
+        self::assertTrue(self::$db->query('SET SESSION lock_wait_timeout = 1'));
+        mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+        try {
+            foreach ($free as $by => $answer) {
+                self::assertSame($answer, self::jsonRound($this->report($android + ['group_by' => $by])), $by);
+            }
+            foreach ([['group_by' => 'campaign'], ['group_by' => 'day', 'aff_campaign_id' => '30']] as $reads) {
+                try {
+                    $this->report($android + $reads);
+                    self::fail('the lock holds the click table');
+                } catch (\mysqli_sql_exception $e) {
+                    self::assertSame(1205, $e->getCode(), $e->getMessage());
+                }
+            }
+        } finally {
+            mysqli_report(MYSQLI_REPORT_STRICT);
+            self::$db->query('SET SESSION lock_wait_timeout = DEFAULT');
+            $locker->close();
+        }
     }
 
     public function testTheGoalRowsAreTheFunnel(): void

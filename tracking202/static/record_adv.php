@@ -443,8 +443,7 @@ $clickIdentity->sendCookie($_SERVER);
 setPCIdCookie($mysql['click_id_public']);
 
 //set dirty hour
-$de = new DataEngine();
-$data = ($de->setDirtyHour($mysql['click_id']));
+p202RollUpAfterAnswer((string) $mysql['click_id'], $raParallelClick === null ? $raClick->clickTime : null);
 
 header('Content-Type: application/javascript; charset=UTF-8');
 ?>

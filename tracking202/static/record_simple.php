@@ -494,8 +494,7 @@ $clickIdentity->sendCookie($_SERVER);
 setOutboundCookie($outbound_site_url);
 
 //set dirty hour
-$de = new DataEngine();
-$data = ($de->setDirtyHour($mysql['click_id']));
+p202RollUpAfterAnswer((string) $mysql['click_id'], $rsParallelClick === null ? $rsClick->clickTime : null);
 
 header('Content-Type: application/javascript; charset=UTF-8');
 // Bot202 Facebook Pixel Assistant: the page's Meta Pixel events, for a visitor that may be tracked in full.

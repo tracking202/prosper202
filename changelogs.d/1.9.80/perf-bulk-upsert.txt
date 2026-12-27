@@ -1,0 +1,2 @@
+-- Fixed: a `POST /api/v3/.../bulk-upsert` (campaigns, trackers and the other setup records) stored the change record of each row on its own, and each time read and wrote the whole change feed, which keeps the latest 5,000 changes: 500 campaigns took about 25 seconds once the feed was full. The records of each 100 rows are now stored together, and the same 500 take about one second. The feed and the answer are the same.
+app: Fixed: Creating or changing many campaigns, trackers or other setup records in one API request is much faster.

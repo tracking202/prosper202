@@ -40,8 +40,9 @@ use Prosper202\Report\LocalTime;
  * in range earned (whenever they converted) against those clicks' cost. That
  * is the population the classic reports count, so last-touch credit in the
  * click cohort is the classic row's revenue; `p202 report losers/winners`
- * compare against it. The rollup is bucketed by conversion hour, so a click
- * cohort breakdown is always computed in full.
+ * compare against it. The rollup's credits and assists are bucketed by
+ * conversion hour, so a click cohort breakdown computes those in full; its
+ * clicks and cost are the conversion cohort's, and read the rollup with it.
  *
  * Every read is bounded by the account (a model id belongs to one account,
  * and each query names the account besides), and every money value is the
@@ -146,15 +147,31 @@ final class AttributionReports
     /** More separate runs of servable hours than this and the report is computed in full. */
     private const MAX_RUNS = 2000;
 
+    /**
+     * The dimensions whose values are the advertiser's own, a click id in c4
+     * for one: an account can have a group for every click, more than a
+     * request can hold, so a page of them is chosen in SQL (pageKeys()).
+     */
+    private const MANY_VALUED = ['keyword', 'c1', 'c2', 'c3', 'c4'];
+    /** From this many values on: a dimension with fewer is read whole in less time. */
+    private const PAGED_FROM_VALUES = 2000;
+    /** And while at most one part in this many of the range is read row by row: those rows are read twice. */
+    private const PAGED_EXACT_PART = 20;
+
     /** How many hours the last breakdown or journey metrics read from the rollup (0: computed in full). */
     private int $servedHours = 0;
 
     /**
      * @param bool $useRollup false computes every breakdown in full: the
      *                        reference the rollup is tested against
+     * @param int $pagedFrom the values a dimension has when its page is
+     *                       chosen in SQL; the tests' accounts have few
      */
-    public function __construct(private Connection $conn, private bool $useRollup = true)
-    {
+    public function __construct(
+        private Connection $conn,
+        private bool $useRollup = true,
+        private int $pagedFrom = self::PAGED_FROM_VALUES
+    ) {
     }
 
     /** How many whole hours the last breakdown or journey metrics read from the rollup; 0 when it was computed in full. */
@@ -197,7 +214,14 @@ final class AttributionReports
      */
     public function breakdown(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, int $limit, int $offset = 0, string $cohort = self::COHORT_CONVERSION, ?array $keys = null, ?string $timezone = null): array
     {
-        $all = $this->breakdownAll($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $cohort, $timezone);
+        $page = $limit >= 1 && $limit <= self::MAX_LIMIT
+            ? ['keys' => $keys, 'limit' => $limit, 'offset' => max(0, $offset)]
+            : null;
+        $models = [$modelId, $compareModelId, $defaultModelId];
+        $all = $this->groupsOf($userId, $models, $groupBy, $from, $to, $cohort, $timezone, $page);
+        if ($all['groups'] !== null) {
+            return $all;
+        }
         $rows = $all['rows'];
         if ($keys !== null) {
             $wanted = array_flip($keys);
@@ -223,6 +247,33 @@ final class AttributionReports
      */
     public function breakdownAll(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, string $cohort = self::COHORT_CONVERSION, ?string $timezone = null): array
     {
+        $models = [$modelId, $compareModelId, $defaultModelId];
+        $all = $this->groupsOf($userId, $models, $groupBy, $from, $to, $cohort, $timezone, null);
+
+        return ['rows' => $all['rows'], 'totals' => $all['totals']];
+    }
+
+    /**
+     * The rows of a breakdown, in the report's order. When `groups` is a
+     * number, `rows` is the page asked for and `groups` how many the report
+     * has; when it is null, `rows` holds at least every row the page needs,
+     * for the caller to filter and slice.
+     *
+     * @param array{0: int|null, 1: int|null, 2: int} $models the model, the one compared with, the default
+     * @param array{keys: list<string>|null, limit: int, offset: int}|null $page
+     * @return array{rows: list<array<string, mixed>>, totals: array<string, mixed>, groups: int|null}
+     */
+    private function groupsOf(
+        int $userId,
+        array $models,
+        string $groupBy,
+        int $from,
+        int $to,
+        string $cohort,
+        ?string $timezone,
+        ?array $page
+    ): array {
+        [$modelId, $compareModelId, $defaultModelId] = $models;
         if (!isset(self::DIMENSIONS[$groupBy])) {
             throw new \InvalidArgumentException('unknown dimension ' . $groupBy);
         }
@@ -234,20 +285,27 @@ final class AttributionReports
         $zone = $groupBy === 'day' ? ($timezone ?? AccountZone::read($this->conn, $userId)) : null;
 
         $this->servedHours = 0;
-        $parts = $this->useRollup && !$byClick ? $this->rolledParts($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $zone) : null;
+        $parts = $this->useRollup && !$byClick
+            ? $this->rolledParts($userId, $modelId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $zone, $page)
+            : null;
         if ($parts !== null) {
             ['primary' => $primary, 'compare' => $compare, 'cost' => $cost, 'assists' => $assists,
                 'totals' => $totals, 'compareTotals' => $compareTotals] = $parts;
         } else {
             $primary = $this->creditsBy($userId, $modelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone);
             $compare = $compareModelId !== null ? $this->creditsBy($userId, $compareModelId, $defaultModelId, $groupBy, $from, $to, $byClick, $zone) : null;
-            $cost = $this->costBy($userId, $groupBy, $from, $to, $zone);
+            $cost = ($this->useRollup && $byClick ? $this->rolledCostAlone($userId, $groupBy, $from, $to, $zone) : null)
+                ?? $this->costBy($userId, $groupBy, $from, $to, $zone);
             $assists = $this->assistsBy($userId, $groupBy, $from, $to, $byClick, $zone);
             $totals = $this->totals($userId, $modelId, $defaultModelId, $from, $to, $byClick);
             $compareTotals = $compareModelId !== null ? $this->totals($userId, $compareModelId, $defaultModelId, $from, $to, $byClick) : null;
         }
 
         $keys = array_unique(array_merge(array_keys($primary), array_keys($cost), array_keys($assists), array_keys($compare ?? [])));
+        if (isset($parts['only'])) {
+            // A page is its keys, whatever more a part was read for.
+            $keys = array_intersect($keys, $parts['only']);
+        }
         $rows = [];
         foreach ($keys as $k) {
             $k = (string) $k;
@@ -284,7 +342,7 @@ final class AttributionReports
             $totals['compare_attributed_revenue'] = $compareTotals['attributed_revenue'];
         }
 
-        return ['rows' => $rows, 'totals' => $totals];
+        return ['rows' => $rows, 'totals' => $totals, 'groups' => $parts['groups'] ?? null];
     }
 
     /**
@@ -589,7 +647,7 @@ final class AttributionReports
             if ($counts === null || $browsers === null) {
                 continue;
             }
-            $this->servedHours = array_sum(array_map(static fn (array $r): int => $r[1] - $r[0] + 1, $plan['runs']));
+            $this->servedHours = self::plannedHours($plan);
 
             $byTouches = $counts[AttributionRollup::JOURNEY_LENGTH] ?? [];
             ksort($byTouches);
@@ -981,14 +1039,19 @@ final class AttributionReports
      * plan's guard; a guard that fails means the rollup moved between the
      * plan and the read, and the whole breakdown is planned again.
      *
+     * With a page, the parts hold only the rows it needs: those of the keys
+     * in `only`, and `groups` is how many the report has (pageKeys()).
+     *
+     * @param array{keys: list<string>|null, limit: int, offset: int}|null $page
      * @return array{primary: array<string, array{name: string|null, conversions: string, revenue: string}>,
      *               compare: array<string, array{name: string|null, conversions: string, revenue: string}>|null,
      *               cost: array<string, array{name: string|null, clicks: int, cost: string}>,
      *               assists: array<string, array{name: string|null, assists: int}>,
      *               totals: array{conversions: int, attributed_conversions: string, attributed_revenue: string},
-     *               compareTotals: array{conversions: int, attributed_conversions: string, attributed_revenue: string}|null}|null
+     *               compareTotals: array{conversions: int, attributed_conversions: string, attributed_revenue: string}|null,
+     *               only: list<int>|null, groups: int|null}|null
      */
-    private function rolledParts(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, ?string $timezone): ?array
+    private function rolledParts(int $userId, ?int $modelId, ?int $compareModelId, int $defaultModelId, string $groupBy, int $from, int $to, ?string $timezone, ?array $page): ?array
     {
         for ($attempt = 0; $attempt < self::ROLLUP_ATTEMPTS; $attempt++) {
             $models = [AttributionRollup::EFFECTIVE];
@@ -1001,6 +1064,11 @@ final class AttributionReports
             if ($plan === null) {
                 return null;
             }
+            $chosen = $this->pageKeys($plan, $modelId, $compareModelId, $page);
+            if ($chosen === null) {
+                continue;
+            }
+            $plan['only'] = $chosen['keys'];
             $primary = $this->rolledCredits($plan, $modelId);
             $compare = $compareModelId !== null ? $this->rolledCredits($plan, $compareModelId) : null;
             $cost = $this->rolledCost($plan);
@@ -1011,7 +1079,7 @@ final class AttributionReports
                 || ($compareModelId !== null && ($compare === null || $compareTotals === null))) {
                 continue;
             }
-            $this->servedHours = array_sum(array_map(static fn (array $r): int => $r[1] - $r[0] + 1, $plan['runs']));
+            $this->servedHours = self::plannedHours($plan);
 
             return [
                 'primary' => $primary,
@@ -1020,10 +1088,124 @@ final class AttributionReports
                 'assists' => $assists,
                 'totals' => $totals,
                 'compareTotals' => $compareTotals,
+                'only' => $chosen['keys'],
+                'groups' => $chosen['groups'],
             ];
         }
 
         return null;
+    }
+
+    /**
+     * Which keys' rows a page needs (null: every group's), and how many
+     * groups the report has when this chose the page among them. Null when
+     * the guard fails.
+     *
+     * @param array<string, mixed> $plan
+     * @param array{keys: list<string>|null, limit: int, offset: int}|null $page
+     * @return array{keys: list<int>|null, groups: int|null}|null
+     */
+    private function pageKeys(array $plan, ?int $modelId, ?int $compareModelId, ?array $page): ?array
+    {
+        if ($page === null || $plan['groupBy'] === 'day') {
+            return ['keys' => null, 'groups' => null];
+        }
+        if ($page['keys'] !== null) {
+            // A key not spelled as the report spells an id is no row's.
+            $isId = static fn (string $k): bool => preg_match('/^(0|[1-9]\d{0,17})$/D', $k) === 1;
+            $ids = array_map('intval', array_filter($page['keys'], $isId));
+
+            return ['keys' => array_values(array_unique($ids)), 'groups' => null];
+        }
+        $exact = array_sum(array_map(static fn (array $r): int => $r[1] - $r[0] + 1, $plan['exact']));
+        if (
+            !in_array($plan['groupBy'], self::MANY_VALUED, true)
+            || $exact * self::PAGED_EXACT_PART > self::plannedHours($plan) * 3600
+            || !$this->hasManyValues($plan)
+        ) {
+            return ['keys' => null, 'groups' => null];
+        }
+
+        return $this->pageByRevenue($plan, $modelId, $compareModelId, $page['limit'], $page['offset']);
+    }
+
+    /**
+     * Whether the dimension has many values, by the first of the range's
+     * clicks: enough of them to tell, and few enough to cost nothing.
+     *
+     * @param array<string, mixed> $plan
+     */
+    private function hasManyValues(array $plan): bool
+    {
+        $dim = AttributionRollup::DIMENSION_CODES[(string) $plan['groupBy']];
+        $branches = self::rollupBranches($plan, AttributionRollup::PART_COST, $dim, AttributionRollup::EFFECTIVE, ['r.dim_key']);
+        $stmt = $this->conn->prepareRead("SELECT COUNT(DISTINCT x.dim_key) AS n FROM ({$branches[0]} LIMIT 20000) x");
+        $row = $this->conn->fetchOne($stmt);
+
+        return $row !== null && (int) $row['n'] >= $this->pagedFrom;
+    }
+
+    /**
+     * The keys of one page of every group any part has, in groupsOf()'s
+     * order (attributed revenue, highest first, then the key as text), and
+     * how many groups there are. Null when the guard fails.
+     *
+     * @param array<string, mixed> $plan
+     * @return array{keys: list<int>, groups: int}|null
+     */
+    private function pageByRevenue(array $plan, ?int $modelId, ?int $compareModelId, int $limit, int $offset): ?array
+    {
+        $select = static fn (array $branches, string $revenue): array => array_map(
+            static fn (string $branch): string => "SELECT b.k AS k, $revenue AS revenue FROM ($branch) b",
+            $branches
+        );
+        $branches = [
+            ...$select($this->creditBranches($plan, $modelId), 'b.revenue'),
+            ...($compareModelId !== null ? $select($this->creditBranches($plan, $compareModelId), 'NULL') : []),
+            ...$select($this->costBranches($plan), 'NULL'),
+            ...$select($this->assistBranches($plan), 'NULL'),
+        ];
+        $guard = self::guardSql($plan, $modelId === null);
+        $union = implode("\n UNION ALL ", $branches);
+        $stmt = $this->conn->prepareRead(
+            "SELECT g.guard, p.k, p.report_groups FROM (SELECT $guard AS guard) g
+             LEFT JOIN (
+                SELECT t.k AS k, COUNT(*) OVER () AS report_groups
+                FROM (SELECT u.k AS k, SUM(u.revenue) AS revenue FROM ($union) u GROUP BY u.k) t
+                ORDER BY COALESCE(t.revenue, 0) DESC, CAST(t.k AS CHAR) LIMIT ? OFFSET ?
+             ) p ON 1 = 1"
+        );
+        $this->conn->bind($stmt, 'ii', [$limit, $offset]);
+        $rows = $this->conn->fetchAll($stmt);
+        if ((int) $rows[0]['guard'] !== 1) {
+            return null;
+        }
+        if ($rows[0]['k'] !== null) {
+            $chosen = array_map(static fn (array $r): int => (int) $r['k'], $rows);
+
+            return ['keys' => $chosen, 'groups' => (int) $rows[0]['report_groups']];
+        }
+        if ($offset === 0) {
+            return ['keys' => [], 'groups' => 0];
+        }
+        // Past the last group: the count is still the report's.
+        $first = $this->pageByRevenue($plan, $modelId, $compareModelId, 1, 0);
+
+        return $first === null ? null : ['keys' => [], 'groups' => $first['groups']];
+    }
+
+    /**
+     * The condition that keeps a part to the page's keys, if it is one.
+     *
+     * @param array<string, mixed> $plan
+     */
+    private static function onlySql(array $plan, string $key): string
+    {
+        return match ($plan['only']) {
+            null => '',
+            [] => ' AND 1 = 0',
+            default => " AND $key IN (" . AttributionRollup::intList($plan['only']) . ')',
+        };
     }
 
     /**
@@ -1135,7 +1317,14 @@ final class AttributionReports
             'hourRuns' => $hourRuns,
             'exact' => self::subtract([[$from, $to]], $served),
             'maxHour' => $runs[count($runs) - 1][1],
+            'only' => null,
         ];
+    }
+
+    /** @param array<string, mixed> $plan */
+    private static function plannedHours(array $plan): int
+    {
+        return array_sum(array_map(static fn (array $r): int => $r[1] - $r[0] + 1, $plan['runs']));
     }
 
     /**
@@ -1180,7 +1369,8 @@ final class AttributionReports
     private static function rollupBranches(array $plan, int $part, int $dim, int $model, array $columns): array
     {
         $u = (int) $plan['user'];
-        $base = "FROM 202_attribution_rollup r WHERE r.user_id = $u AND r.part = $part AND r.dim = $dim AND r.model_id = $model";
+        $base = "FROM 202_attribution_rollup r WHERE r.user_id = $u AND r.part = $part"
+            . " AND r.dim = $dim AND r.model_id = $model" . self::onlySql($plan, 'r.dim_key');
         $select = 'SELECT ' . implode(', ', $columns);
         $branches = [];
         if ($plan['days'] !== []) {
@@ -1265,10 +1455,14 @@ final class AttributionReports
     }
 
     /**
+     * The credits' rows: the rollup's for the planned hours, the exact ones
+     * for the rest. Each branch names its columns, since pageKeys() reads
+     * from each.
+     *
      * @param array<string, mixed> $plan
-     * @return array<string, array{name: string|null, conversions: string, revenue: string}>|null null: guard failed
+     * @return list<string>
      */
-    private function rolledCredits(array $plan, ?int $modelId): ?array
+    private function creditBranches(array $plan, ?int $modelId): array
     {
         $groupBy = (string) $plan['groupBy'];
         [$rk, $rnamed] = self::rolledKey($plan);
@@ -1276,9 +1470,23 @@ final class AttributionReports
         [$source, $where] = $this->exactCreditSource($plan, $modelId, self::rangesSql('cr.conv_time', $plan['exact']));
         $branches = self::rollupBranches($plan, AttributionRollup::PART_CREDITS, AttributionRollup::DIMENSION_CODES[$groupBy],
             $modelId ?? AttributionRollup::EFFECTIVE, ["$rk AS k", "$rnamed AS named", 'r.credit AS credit', 'r.revenue AS revenue', 'NULL AS guard']);
-        $branches[] = "SELECT COALESCE($key, 0), " . self::exactNamed($plan, $key) . ", cr.credit, cr.revenue, NULL
+        $whereOnly = self::onlySql($plan, "COALESCE($key, 0)");
+        $named = self::exactNamed($plan, $key);
+        $branches[] = "SELECT COALESCE($key, 0) AS k, $named AS named, cr.credit AS credit, cr.revenue AS revenue, NULL AS guard
                        FROM $source JOIN 202_clicks c ON c.click_id = cr.click_id $joins
-                       WHERE $where AND " . LatestVisit::isLatest('c');
+                       WHERE $where$whereOnly AND " . LatestVisit::isLatest('c');
+
+        return $branches;
+    }
+
+    /**
+     * @param array<string, mixed> $plan
+     * @return array<string, array{name: string|null, conversions: string, revenue: string}>|null null: guard failed
+     */
+    private function rolledCredits(array $plan, ?int $modelId): ?array
+    {
+        $groupBy = (string) $plan['groupBy'];
+        $branches = $this->creditBranches($plan, $modelId);
         $branches[] = 'SELECT NULL, 0, NULL, NULL, ' . self::guardSql($plan, $modelId === null);
 
         $stmt = $this->conn->prepareRead(
@@ -1300,10 +1508,38 @@ final class AttributionReports
     }
 
     /**
-     * @param array<string, mixed> $plan
+     * The click cohort's clicks and cost, which are the conversion cohort's:
+     * both are the clicks made in the range. Null when the rollup can serve
+     * none of it.
+     *
      * @return array<string, array{name: string|null, clicks: int, cost: string}>|null
      */
-    private function rolledCost(array $plan): ?array
+    private function rolledCostAlone(int $userId, string $groupBy, int $from, int $to, ?string $timezone): ?array
+    {
+        for ($attempt = 0; $attempt < self::ROLLUP_ATTEMPTS; $attempt++) {
+            $models = [AttributionRollup::EFFECTIVE];
+            $plan = $this->rollupPlan($userId, false, $models, 0, $groupBy, $from, $to, $timezone);
+            if ($plan === null) {
+                return null;
+            }
+            $cost = $this->rolledCost($plan);
+            if ($cost !== null) {
+                $this->servedHours = self::plannedHours($plan);
+
+                return $cost;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The clicks' rows, as creditBranches().
+     *
+     * @param array<string, mixed> $plan
+     * @return list<string>
+     */
+    private function costBranches(array $plan): array
     {
         $groupBy = (string) $plan['groupBy'];
         $u = (int) $plan['user'];
@@ -1312,10 +1548,24 @@ final class AttributionReports
         $latest = LatestVisit::isLatest('c');
         $branches = self::rollupBranches($plan, AttributionRollup::PART_COST, AttributionRollup::DIMENSION_CODES[$groupBy],
             AttributionRollup::EFFECTIVE, ["$rk AS k", "$rnamed AS named", 'r.n AS n', 'r.cost AS cost', 'NULL AS guard']);
-        $branches[] = "SELECT COALESCE($key, 0), " . self::exactNamed($plan, $key) . ", 1, c.click_cpc, NULL
+        $whereOnly = self::onlySql($plan, "COALESCE($key, 0)");
+        $named = self::exactNamed($plan, $key);
+        $branches[] = "SELECT COALESCE($key, 0) AS k, $named AS named, 1 AS n, c.click_cpc AS cost, NULL AS guard
                        FROM 202_clicks c $joins
                        WHERE c.user_id = $u AND " . self::rangesSql('c.click_time', $plan['exact'])
-            . ' AND c.click_bot = 0 AND ' . $latest;
+            . " AND c.click_bot = 0$whereOnly AND $latest";
+
+        return $branches;
+    }
+
+    /**
+     * @param array<string, mixed> $plan
+     * @return array<string, array{name: string|null, clicks: int, cost: string}>|null
+     */
+    private function rolledCost(array $plan): ?array
+    {
+        $groupBy = (string) $plan['groupBy'];
+        $branches = $this->costBranches($plan);
         $branches[] = 'SELECT NULL, 0, NULL, NULL, ' . self::guardSql($plan, false);
 
         $stmt = $this->conn->prepareRead(
@@ -1337,10 +1587,12 @@ final class AttributionReports
     }
 
     /**
+     * The assists' rows, as creditBranches().
+     *
      * @param array<string, mixed> $plan
-     * @return array<string, array{name: string|null, assists: int}>|null
+     * @return list<string>
      */
-    private function rolledAssists(array $plan): ?array
+    private function assistBranches(array $plan): array
     {
         $groupBy = (string) $plan['groupBy'];
         $u = (int) $plan['user'];
@@ -1348,13 +1600,27 @@ final class AttributionReports
         [$key, , $joins] = AttributionRollup::keySqlWithTime($groupBy, 'jm.conv_time', $plan['zone']);
         $branches = self::rollupBranches($plan, AttributionRollup::PART_ASSISTS, AttributionRollup::DIMENSION_CODES[$groupBy],
             AttributionRollup::EFFECTIVE, ["$rk AS k", "$rnamed AS named", 'r.n AS n', 'NULL AS conv_id', 'NULL AS guard']);
-        $branches[] = "SELECT COALESCE($key, 0), " . self::exactNamed($plan, $key) . ", NULL, j.conv_id, NULL
+        $whereOnly = self::onlySql($plan, "COALESCE($key, 0)");
+        $named = self::exactNamed($plan, $key);
+        $branches[] = "SELECT COALESCE($key, 0) AS k, $named AS named, NULL AS n, j.conv_id AS conv_id, NULL AS guard
                        FROM 202_attribution_journey_meta jm
                        JOIN 202_attribution_journeys j ON j.conv_id = jm.conv_id AND j.position + 1 < jm.touches
                        JOIN 202_clicks c ON c.click_id = j.click_id
                        $joins
                        WHERE jm.user_id = $u AND " . self::rangesSql('jm.conv_time', $plan['exact'])
-            . ' AND ' . LatestVisit::isLatest('c');
+            . "$whereOnly AND " . LatestVisit::isLatest('c');
+
+        return $branches;
+    }
+
+    /**
+     * @param array<string, mixed> $plan
+     * @return array<string, array{name: string|null, assists: int}>|null
+     */
+    private function rolledAssists(array $plan): ?array
+    {
+        $groupBy = (string) $plan['groupBy'];
+        $branches = $this->assistBranches($plan);
         $branches[] = 'SELECT NULL, 0, NULL, NULL, ' . self::guardSql($plan, false);
 
         $stmt = $this->conn->prepareRead(
@@ -1381,6 +1647,7 @@ final class AttributionReports
      */
     private function rolledTotals(array $plan, ?int $modelId): ?array
     {
+        $plan['only'] = null; // the whole report's, whatever page is shown
         [$source, $where] = $this->exactCreditSource($plan, $modelId, self::rangesSql('cr.conv_time', $plan['exact']));
         $branches = self::rollupBranches($plan, AttributionRollup::PART_TOTALS, 0, $modelId ?? AttributionRollup::EFFECTIVE,
             ['r.n AS n', 'NULL AS conv_id', 'r.credit AS credit', 'r.revenue AS revenue', 'NULL AS guard']);

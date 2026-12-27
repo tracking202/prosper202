@@ -34,6 +34,12 @@ CASE WHEN SUM(clicks) > 0 THEN SUM(2st.cost)/SUM(clicks) ELSE 0 END AS cpc,
 (SUM(2st.income)-SUM(2st.cost)) AS net,
 CASE WHEN SUM(2st.cost) > 0 THEN ((SUM(2st.income)-SUM(2st.cost))/SUM(2st.cost)*100) ELSE 0 END as roi';
 
+    /** GROUPED_SELECT over rows that hold their group's sums already (ReportAggregation::byLabel()). */
+    public static function ofSums(): string
+    {
+        return (string) preg_replace('/\bSUM\(((?:2st\.)?\w+)\)/i', '$1', self::GROUPED_SELECT);
+    }
+
     private function __construct()
     {
     }

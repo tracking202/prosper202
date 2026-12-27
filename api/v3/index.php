@@ -2095,7 +2095,7 @@ try {
         $db,
         $userId,
         static fn (): string => ApiUsage::clientKind(
-            ScopeRefusal::keySource($db, Auth::bearerKey($headers), $userId) === ScopeRefusal::AI_CONNECTION,
+            $auth->isAiConnection(),
             (string) ($_SERVER['HTTP_USER_AGENT'] ?? '')
         ),
         $method,

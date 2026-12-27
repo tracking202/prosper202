@@ -83,12 +83,18 @@ final class AccountScopedJoinTest extends TestCase
     private const MODEL_OVERRIDE = 'read only for attribution_model_id, which picks a model only through `om.user_id = cl.user_id` (or `om.user_id = %d`): a campaign names only its own account\'s models (CampaignsController::attributionModelLink(), aff_campaigns.php), so another account\'s campaign selects none; kept the same in AttributionReports::creditSource(), AttributionRollup::effectiveSource() and CURRENT_OVERRIDES_SQL, which RollupMatchesFullComputationTest holds equal';
     private const ROLLUP_GUARD = 'a rollup guard subquery over the rollup\'s own tables, scoped `x.user_id = $u` (the plan\'s account); the runtime parts are integers and integer lists';
     private const RETENTION_SKIP = 'keeps a click id that has any row at or after the retention cutoff, whoever\'s row it is, on purpose: the delete that follows removes the id from every click table without a user_id (ClickRetention::deleteClicks()), so a tie here would let one account\'s expired row take another\'s recent one with it';
+    private const RETENTION_DELETE = 'the delete RETENTION_SKIP describes: `ids` is not a table but the bound list'
+        . ' of expired click ids, and each goes from every click table whole';
     private const DIRTY_MARKS = 'marks the hours a changed click or conversion sits in, for whichever account owns them: the account read is the row\'s own (its journey meta row by conv_id, the credit\'s model by model_id), and it is the one marked';
     private const RUNTIME_CHECKED = 'built per dimension at runtime; testRuntimeBuiltSqlIsTied() runs the builder for every dimension and scans what it returns';
     private const JOIN_REWRITE = 'str_replace() arguments that turn dimensionJoin()\'s INNER JOIN into a LEFT JOIN for the group report; the join itself is testRuntimeBuiltSqlIsTied()\'s';
-    private const GROUP_LEAVES = 'the group report\'s innermost groups, a derived table: its WHERE is'
-        . ' filtered()\'s, which begins `de.user_id = ?` with the account, and its joins are dimensionJoin()\'s,'
-        . ' which testRuntimeBuiltSqlIsTied() runs';
+    private const GROUP_LEAVES = 'the group report\'s innermost groups, a derived table over summedClicks()\'s (over'
+        . ' the clicks themselves for a publisher level), either with filtered()\'s WHERE, which begins'
+        . ' `de.user_id = ?` with the account; its joins are dimensionJoin()\'s, which'
+        . ' testRuntimeBuiltSqlIsTied() runs';
+    private const SUMMED_CLICKS = 'summedClicks(): the runtime text is the spend ledger\'s join, and the WHERE after it'
+        . ' is filtered()\'s, which begins `de.user_id = ?` with the account; testRuntimeBuiltSqlIsTied() runs it';
+    private const JOIN_ORDER = 'the SELECT\'s join-order modifier, not a join';
     private const PUBLISHER_CREDIT = 'the publisher a click was credited to, named in the click\'s own account\'s'
         . ' report: 202_clicks_publisher is written only by MysqlClickRepository (ClickRowsWrittenOnlyByTheWriterTest),'
         . ' with the user PublisherCredit::forClick() answered for the click\'s account, a Publisher of its install'
@@ -104,6 +110,7 @@ final class AccountScopedJoinTest extends TestCase
     private const OUTCOME_BY_ID = 'the outcome the derived table `ac` selected, by its primary key; `ac` reads only the account\'s outcomes (`WHERE user_id = ?`)';
     private const OUTCOME_GOAL = 'an outcome\'s goal: the goals engine writes outcomes only for the goals it read for the subject\'s own account (MysqlGoalRepository specs: `g.user_id = ?`)';
     private const POSTBACK_FIRST_COPY = 'the first-copy subquery repeats the outer query\'s WHERE ($cvWhereClause, from buildFilters(), which begins `user_id = ?`)';
+    private const POSTBACK_TOTALS = 'the totals\' rows are read by buildFilters()\'s WHERE, which begins `user_id = ?`';
     private const FIELD_OF_VALUE = 'the definition of the account\'s own field value (`v.user_id = ?`): values are written only for a field read for the same account (MysqlCustomerFieldRepository::setValue() takes a row from list()/findByKey())';
     private const FIELD_VALUES_OF_OWN_FIELD = 'values of the account\'s own field (`f.user_id = ?`), written only under the same account (MysqlCustomerFieldRepository::setValue())';
     private const CUSTOMER_FIELD_FILTER = 'a custom-field filter join (`cfv0`…) on the values of the account\'s own customers (`c.user_id = ?` in buildCustomerScope()), with the field id bound';
@@ -225,12 +232,15 @@ final class AccountScopedJoinTest extends TestCase
         ],
         '202-config/Click/ClickRetention.php' => [
             'no user_id tie | 202_clicks | n.click_id = c.click_id AND n.click_time >= ?' => self::RETENTION_SKIP,
+            'table built at runtime | {$table} | AS ids STRAIGHT_JOIN {{$table}} FORCE INDEX ('
+                . ' {(self::CLICK_INDEX[$table] ?? \'PRIMARY\')} ) ON ( {{$table}}.click_id' => self::RETENTION_DELETE,
         ],
         '202-config/Click/FirstVisit.php' => [
             'no user_id tie | 202_clicks | fv.click_id = {{$clickId}}' => self::FIRST_VISIT,
         ],
         '202-config/Click/LatestVisit.php' => [
             'condition built at runtime | 202_clicks | lv.click_id = {{$clickId}}'
+                . ' {($onlyVisit === null ? \'\' : "AND lv.click_time = {$onlyVisit} ")}'
                 . ' {self::orderBy(\'lv\', \'lvr\')}' => self::LATEST_VISIT,
             'no user_id tie | 202_clicks | lead_visit.click_id = {$clicks}.click_id AND lead_visit.user_id ='
                 . ' {$clicks}.user_id AND lead_visit.click_lead = 1' => 'anyVisitIsLead(): tied, to the caller\'s'
@@ -269,14 +279,15 @@ final class AccountScopedJoinTest extends TestCase
             'condition built at runtime | 202_clicks | {{$spendWhere}}' => self::LTV_SPEND,
             'no user_id tie | 202_revenue_line_items | li_s.event_id = re_s.event_id AND li_s.product_id IS NOT NULL' => self::EVENT_LINES,
             'subquery without a WHERE | 202_revenue_line_items | 202_revenue_line_items' => self::LTV_PRODUCT_SCOPE,
-            'no user_id tie | 202_revenue_events | re.event_id = li.event_id {{$customerJoin}} {{$pcWhereClause}}' => self::EVENT_LINES,
-            'condition built at runtime | 202_products | p.product_id = pc.product_id {{$mrrSubquery}}' => self::LTV_PRODUCTS,
+            'condition built at runtime | 202_products | p.product_id = t.product_id {{$mrrSubquery}}' => self::LTV_PRODUCTS,
             'alias built at runtime | 202_customer_field_values | {$alias}' => self::CUSTOMER_FIELD_FILTER,
         ],
         '202-config/Ltv/MysqlEngagementRepository.php' => [
             'condition built at runtime | 202_customers | cu2.user_id = ? AND cu2.company IS NOT NULL AND'
                 . ' cu2.company <> \'\' AND cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}'
                 => self::ENGAGEMENT_LATEST,
+            'condition built at runtime | 202_customers | cu2.user_id = ? AND cu2.company = ? AND'
+                . ' cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}' => self::ENGAGEMENT_LATEST,
         ],
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,
@@ -362,11 +373,15 @@ final class AccountScopedJoinTest extends TestCase
         ],
         'api/v3/Controllers/AppPostbacksController.php' => [
             'subquery with runtime text before its WHERE | 202_app_postbacks | $trusted' => self::POSTBACK_FIRST_COPY,
+            'condition built at runtime | 202_app_postbacks | {$whereSql}' => self::POSTBACK_TOTALS,
         ],
         'api/v3/Controllers/ReportsController.php' => [
             'no table after JOIN | ? | INNER JOIN' => self::JOIN_REWRITE,
-            'subquery with runtime text before its WHERE | 202_dataengine'
-                . ' | implode("\n ", $joins)' => self::GROUP_LEAVES,
+            'subquery table built at runtime | $clicks | AS cost FROM {$clicks} {implode("\n ", $joins)} {$whereClause}'
+                . ' GROUP BY {implode(\', \', $group)} LIMIT ? ) leaf {($windows === [] ? \'\' : "\n WINDOW "'
+                . '.implode(\', \', $windows))}' => self::GROUP_LEAVES,
+            'subquery with runtime text before its WHERE | 202_dataengine | {$ledger?->join}' => self::SUMMED_CLICKS,
+            'no table after JOIN | ? | STRAIGHT_JOIN' => self::JOIN_ORDER,
             'no table after JOIN | ? | LEFT JOIN' => self::JOIN_REWRITE,
             'table built at runtime | {$bd[\'table\']} | INNER JOIN {{$bd[\'table\']}} ref ON {$on}' => self::RUNTIME_CHECKED,
             'no user_id tie | 202_users | ref.user_id = cp.publisher_user_id' => self::PUBLISHER_CREDIT,
@@ -571,6 +586,13 @@ final class AccountScopedJoinTest extends TestCase
                 continue;
             }
             $checked += $this->assertTied($sql, "ReportsController::dimensionJoin('$dimension')");
+            $by = 'de.user_id, de.' . $reports->getConstant('BREAKDOWNS')[$dimension]['de_id'];
+            $summed = $reports->getMethod('summedClicks')
+                ->invoke(null, null, "WHERE de.user_id = ? GROUP BY $by", "$by,");
+            $checked += $this->assertTied(
+                "SELECT 1 FROM $summed " . $join->invoke(null, $dimension),
+                "ReportsController::summedClicks() by '$dimension'"
+            );
         }
         foreach (\Prosper202\Report\MysqlReportRepository::dimensions() as $dimension) {
             $sql = 'SELECT 1 FROM 202_dataengine de ' . \Prosper202\Report\MysqlReportRepository::dimensionJoin($dimension) . ' WHERE de.user_id = ?';

@@ -674,14 +674,26 @@ class AUTH
             return true;
         }
 
-        $licence = static::askLicenceService((string) $user_api_key);
         // The caches are keyed by the key as the API reads it from 202_users,
         // trimmed; a caller handing in a padded key must land on the same entry.
         $cacheKey = trim((string) $user_api_key);
         $answers = static::licenceAnswers();
 
+        // An unanswered check holds off the next for a minute, as at the Go
+        // CLI's gate: without it an outage costs every request the connect
+        // timeout. Only a key the grace period admits is held off; any other
+        // is asked about, so the app unlocks as soon as the service answers.
+        if (
+            \Prosper202\License\ShellAccessCache::recentlyUnknown($cacheKey)
+            && \Prosper202\License\ShellAccessCache::validWithinGrace($answers, $cacheKey)
+        ) {
+            return true;
+        }
+        $licence = static::askLicenceService((string) $user_api_key);
+
         // No answer: licensed only on a valid answer within the grace period.
         if ($licence === null) {
+            \Prosper202\License\ShellAccessCache::markUnknown($cacheKey);
             if (\Prosper202\License\ShellAccessCache::validWithinGrace($answers, $cacheKey)) {
                 return true;
             }

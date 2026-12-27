@@ -196,6 +196,41 @@ final class LtvProductPredictionIntegrationTest extends TestCase
         self::assertEqualsWithDelta(50.0, $mrr1 + $mrr2, 1e-6);
     }
 
+    /** The sums, the name and the MRR of a product are its own, whoever shares its name, order or subscription. */
+    public function testEachProductIsOneRowWithItsOwnSums(): void
+    {
+        $this->product(1, 'Widget');
+        $this->product(2, 'Widget');
+        $this->product(3, 'Unsold');
+        self::$db->query('UPDATE 202_products SET name = NULL, sku = \'SKU-2\' WHERE product_id = 2');
+        // One order with two lines of product 1 and one of product 2, and a refund, which is no order.
+        $order = $this->order(1001, 1, 10.0);
+        foreach ([[1, 5.5, 1.5], [2, 4.5, 1.0]] as [$product, $amount, $quantity]) {
+            self::$db->query("INSERT INTO 202_revenue_line_items SET user_id=1, event_id={$order}, "
+                . "product_id={$product}, quantity={$quantity}, amount={$amount}, created_at=1");
+        }
+        $this->order(1002, 1, -6.0, -1.0, 'refund');
+        // Two subscriptions of both products, the first renewed again for one of them: its MRR is still halved.
+        $this->activeSubscription(1001, 50.0, [1, 2]);
+        $renewal = $this->order(1001, 1, 25.0, 1.0, 'renewal');
+        self::$db->query('UPDATE 202_revenue_events SET subscription_id = (SELECT MAX(subscription_id)'
+            . " FROM 202_subscriptions) WHERE event_id={$renewal}");
+        $this->activeSubscription(1003, 7.0, [1, 2]);
+
+        $rows = array_map(static fn (array $row): array => array_values($row), $this->repo()->breakdown(
+            new LtvQuery(1),
+            'product',
+            100,
+            0
+        ));
+
+        // id, name, SKU, customers, orders, units, revenue, revenue per customer, AOV, repeat rate, MRR
+        self::assertSame([
+            [1, 'Widget', null, 3, 4, 4.5, 63.0, 21.0, 15.75, 0.5, 28.5],
+            [2, 'SKU-2', 'SKU-2', 2, 3, 3.0, 33.0, 16.5, 11.0, 0.5, 28.5],
+        ], $rows);
+    }
+
     public function testCanceledSubscriptionContributesNoProductMrr(): void
     {
         $this->product(1, 'Widget');

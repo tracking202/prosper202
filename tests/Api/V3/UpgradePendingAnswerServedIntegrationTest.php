@@ -29,6 +29,7 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
     use \Tests\Report\ScratchReportDatabase;
 
     private const USER = 3962;
+    private const CLICK = 396201;
     private const BEHIND = '1.9.55';
     /** The tables the failures below take away, each for one request. */
     private const BROKEN = ['202_roles', '202_app_registrations', '202_offline_conversion_feeds'];
@@ -139,6 +140,8 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
         self::q('DELETE FROM 202_api_keys WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_user_role WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::USER);
+        self::q('DELETE FROM 202_customers WHERE user_id = ' . self::USER);
+        self::q('DELETE FROM 202_clicks WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_users WHERE user_id = ' . self::USER);
     }
 
@@ -147,6 +150,12 @@ final class UpgradePendingAnswerServedIntegrationTest extends TestCase
         self::cleanUp();
         self::user(self::USER);
         self::q('INSERT INTO 202_users_pref SET user_id = ' . self::USER);
+        // With a customer to place, the LTV breakdown reads the table deployedOver() drops.
+        self::q('INSERT INTO 202_clicks SET click_id = ' . self::CLICK . ', user_id = ' . self::USER
+            . ', aff_campaign_id = 0, landing_page_id = 0, ppc_account_id = 0, click_cpc = 0, click_payout = 0, click_time = ' . time());
+        self::q('INSERT INTO 202_customers SET user_id = ' . self::USER . ", primary_ref = 'buyer', first_click_id = " . self::CLICK
+            . ', first_seen_time = ' . time() . ', last_activity_time = ' . time()
+            . ', created_at = ' . time() . ', updated_at = ' . time());
         $seeder = new DataSeeder(self::requireScratch());
         $seeder->seedRoles();
         $seeder->seedPermissions();
