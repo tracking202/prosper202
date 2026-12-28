@@ -85,6 +85,7 @@ func TestSearchReportAndSpendFilters(t *testing.T) {
 		"record ad spend 12/1 for ppc account 3":       "spend import",
 		"import spend 12/1 to 12/25 for ppc account 3": "spend import",
 		"show me campaign 4 numbers 12/1":              "report summary",
+		"show campaign 4 numbers weekly":               "report summary",
 		"record ad spend for ppc account 3 12/1":       "spend import",
 		"import spend for ppc account 3 2026-12-01":    "spend import",
 		"upload spend for ppc account 3 12/1":          "spend import",
@@ -119,6 +120,24 @@ func TestSearchExportAndLookupStayReadOnly(t *testing.T) {
 				if step.Intent != intentRead || len(step.Results) == 0 || step.Results[0].Command != path || step.Results[0].Effect != effectRead {
 					t.Errorf("expected read-only %s, got %+v", path, step)
 				}
+			}
+		})
+	}
+}
+
+func TestCampaignNumbersKeepTheRequestedGrouping(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for query, want := range map[string]string{
+		"show campaign 4 numbers by country":      "p202 report breakdown --breakdown country",
+		"show campaign 4 numbers by device":       "p202 report breakdown --breakdown device",
+		"show campaign 4 numbers by country 12/1": "p202 report breakdown --breakdown country",
+		"show campaign 4 numbers per day":         "p202 report timeseries --group-by campaign",
+		"show campaign 4 numbers over time":       "p202 report timeseries --group-by campaign",
+	} {
+		t.Run(query, func(t *testing.T) {
+			a := searchJSON(t, query, "--limit", "1")
+			if !a.GoodMatch || len(a.Results) != 1 || a.Results[0].Try != want {
+				t.Fatalf("expected %s, got %+v", want, a)
 			}
 		})
 	}

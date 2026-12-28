@@ -542,17 +542,12 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 	if invalidRecordSelection(query) && (ordered || len(requestParts(query)) <= 1) {
 		return answer
 	}
-	if !said.notToDo && (ask.single || len(requestParts(query)) == 1) {
-		switch {
-		case ask.intent == intentRead && ask.words["campaign"] && campaignNumbers.MatchString(query):
-			answer.showSelection(tree, "p202 report summary", limit)
-			answer.Hint = "Filter the report with --aff-campaign-id and set the requested period."
-			return answer
-		case ask.words["spend"] && spendForAccount.MatchString(query):
-			answer.showSelection(tree, "p202 spend import", limit)
-			answer.Hint = "Provide a JSON file of hourly ad spend and preview it with --dry-run."
-			return answer
-		}
+	singleRequest := !said.notToDo && (ask.single || len(requestParts(query)) == 1)
+	campaignReport := singleRequest && ask.intent == intentRead && ask.words["campaign"] && campaignNumbers.MatchString(query)
+	if singleRequest && !campaignReport && ask.words["spend"] && spendForAccount.MatchString(query) {
+		answer.showSelection(tree, "p202 spend import", limit)
+		answer.Hint = "Provide a JSON file of hourly ad spend and preview it with --dry-run."
+		return answer
 	}
 	if answer.named {
 		answer.UnknownTerms = []string{}
@@ -599,6 +594,13 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 	ranked = ranked[:0]
 	for _, candidate := range candidates {
 		ranked = append(ranked, candidate.tableScore)
+	}
+	// A campaign ID filters the report. Fall back to the summary only
+	// when ranking found no report, preserving any requested grouping.
+	if campaignReport && (len(ranked) == 0 || !strings.HasPrefix(ranked[0].command, "p202 report ")) {
+		answer.showSelection(tree, "p202 report summary", limit)
+		answer.Hint = "Filter the report with --aff-campaign-id and set the requested period."
+		return answer
 	}
 	if len(ranked) > 0 {
 		answer.share = likelihoodShare(ranked)
