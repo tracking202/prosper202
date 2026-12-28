@@ -404,6 +404,10 @@ func TestSeveralChangesAreAppliedWithOneAnswer(t *testing.T) {
 	refuse := "chg_b"
 	f := &removalInstall{change: `{"data":{"change_id":"chg_a","method":"DELETE","path":"/campaigns/7","summary":"DELETE /campaigns/7","preview":{"record":{"aff_campaign_name":"Spring"}}}}`,
 		answer: func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/staged-changes/chg_c") {
+				_, _ = w.Write([]byte(`{"data":{"change_id":"chg_c","method":"DELETE","path":"/campaigns/8","summary":"DELETE /campaigns/8","preview":{"record":{"aff_campaign_name":"Summer"}}}}`))
+				return true
+			}
 			if r.Method != http.MethodPost {
 				return false
 			}
@@ -434,6 +438,25 @@ func TestSeveralChangesAreAppliedWithOneAnswer(t *testing.T) {
 	sent := len(f.writes)
 	if _, _, err := executeCommand("change", "apply", "chg_a", "chg_c"); err == nil || len(f.writes) != sent {
 		t.Fatalf("err %v, sent %+v", err, f.writes[sent:])
+	}
+	// The person sees both proposed removals before answering once. A
+	// decline leaves both staged and a later approval sends each once.
+	withStdinText(t, "n\ny\n")
+	for _, approve := range []bool{false, true} {
+		out, prompt, err := executeCommand("change", "apply", "chg_a", "chg_c", "chg_a", "--json")
+		if err != nil || strings.Count(prompt, "[y/N]") != 1 || strings.Count(prompt, `"Spring"`) != 1 || strings.Count(prompt, `"Summer"`) != 1 {
+			t.Fatalf("err %v, prompt %q", err, prompt)
+		}
+		if !approve {
+			if out != "" || len(f.writes) != sent {
+				t.Fatalf("declined: printed %q, sent %+v", out, f.writes[sent:])
+			}
+			continue
+		}
+		writes := f.writes[sent:]
+		if len(writes) != 2 || writes[0].Path != "/staged-changes/chg_a/apply" || writes[1].Path != "/staged-changes/chg_c/apply" || strings.Count(out, `"applied"`) != 2 {
+			t.Fatalf("approved: printed %q, sent %+v", out, writes)
+		}
 	}
 	if got := changeSummary(map[string]interface{}{"summary": "DELETE /campaigns/7", "preview": map[string]interface{}{"record": map[string]interface{}{"aff_campaign_name": "Spring"}}}); got != `DELETE /campaigns/7, "Spring"` {
 		t.Errorf("summary %q", got)

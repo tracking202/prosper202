@@ -202,6 +202,16 @@ func TestSearchRefusesAPageOnlyByItsName(t *testing.T) {
 			t.Errorf("%q names a page no command does: %+v", q, a.Results)
 		}
 	}
+	for i := range tree.NotInCLI {
+		for _, name := range append(append([]string{}, tree.NotInCLI[i].UIPages...), tree.NotInCLI[i].Phrases...) {
+			_, label := splitPage(name)
+			for _, q := range []string{label, "the " + label + " page"} {
+				if a := runSearch(tree, strings.Fields(q), 1); a.notInCLI != &tree.NotInCLI[i] {
+					t.Errorf("%q does not say that no command does it: %+v", q, a.Results)
+				}
+			}
+		}
+	}
 	for _, q := range []string{"help me find losing keywords", "home page stats", "how do i upgrade a customer's plan"} {
 		if a := runSearch(tree, strings.Fields(q), 1); a.notInCLI != nil || len(a.Results) == 0 {
 			t.Errorf("%q was refused as a page", q)

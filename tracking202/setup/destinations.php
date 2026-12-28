@@ -337,6 +337,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     header('location: ' . $self . '?done=tested#d' . $id);
                     die();
                 }
+            } elseif ($action === 'strategy_preview') {
+                // Its reads carry sales and revenue, as the delivery log does.
+                if (!$canSeeLog) {
+                    $errors['destination'] = 'The strategy preview shows sales and revenue, which your role may not see.';
+                } else {
+                    $read = (new \Prosper202\Destinations\OpenAiStrategy\StrategyRead($conn, $store))->read($userId, $id, ['preview', 'target'], null, null, \Prosper202\Destinations\OpenAiStrategy\StrategyRead::DEFAULT_DAYS, time());
+                    if ($read === null) {
+                        $errors['destination'] = 'That destination is not one of yours, or was deleted.';
+                    } else {
+                        $_SESSION['p202_destination_strategy'] = ['id' => $id] + $read;
+                        header('location: ' . $self . '?done=previewed#d' . $id);
+                        die();
+                    }
+                }
             } elseif ($action === 'update') {
                 $current = $store->get($userId, $id);
                 if ($current === null || $store->update($userId, $id, DestinationForm::patch($_POST, $current, $store->type((string) $current['type'])), time(), true) === null) {
@@ -406,6 +420,11 @@ if (isset($_SESSION['p202_destination_real_test']) && is_array($_SESSION['p202_d
 if (isset($_SESSION['p202_destination_test']) && is_array($_SESSION['p202_destination_test'])) {
     $test = $_SESSION['p202_destination_test'];
     unset($_SESSION['p202_destination_test']);
+}
+$strategyRead = null;
+if (isset($_SESSION['p202_destination_strategy']) && is_array($_SESSION['p202_destination_strategy'])) {
+    $strategyRead = $_SESSION['p202_destination_strategy'];
+    unset($_SESSION['p202_destination_strategy']);
 }
 $adSetup = null;
 if (isset($_SESSION['p202_ad_setup']) && is_array($_SESSION['p202_ad_setup'])) {
@@ -634,12 +653,16 @@ if ($logDestination !== null) {
                         $adapter = $store->types()[$d['type']] ?? null; ?>
                         <span class="p202-pill"><?php echo p202_setup_e($adapter !== null ? $adapter->label($settings) : strtoupper($d['type'])); ?></span>
                         <span class="p202-pill<?php echo $d['enabled'] ? ' p202-pill--accent' : ''; ?>"><?php echo $d['enabled'] ? 'on' : 'off'; ?></span>
+                        <?php if ($d['type'] === OpenAiAdsDestination::TYPE && (($settings['optimize']['enabled'] ?? false) === true)) { ?>
+                        <span class="p202-pill">optimization strategy</span>
+                        <?php } ?>
                         <?php if (($d['status'] ?? 'ready') !== 'ready') { ?>
                         <span class="p202-pill"><?php echo ['needs_authorisation' => 'not connected', 'needs_account' => 'pick its account'][$d['status']] ?? 'credentials unreadable'; ?></span>
                         <?php } ?>
                         <span class="p202-list__actions">
                             <?php $acts = ($isAds ? ['connect' => ($d['status'] ?? '') === 'ready' ? 'reconnect Google' : 'Connect Google Ads'] : []) + ['test' => 'send test']
                                 + (p202_ad_connection_reaches($adConnectionList, $d) ? ['test_real' => 'send a real test event'] : [])
+                                + ($d['type'] === OpenAiAdsDestination::TYPE && $canSeeLog ? ['strategy_preview' => 'preview strategy'] : [])
                                 + [$d['enabled'] ? 'disable' : 'enable' => $d['enabled'] ? 'turn off' : 'turn on', 'delete' => 'delete']; ?>
                             <?php foreach ($acts as $act => $label) {
                                 $confirm = ['delete' => 'Delete this destination? What it has not sent is cancelled.', 'test_real' => 'Send a real test event to ChatGPT Ads? OpenAI saves it and counts it as a conversion of the pixel, every time you send one; then its recent events are read back. If it is not listed yet, use Check again rather than sending another.'][$act] ?? ''; ?>
@@ -729,6 +752,9 @@ if ($logDestination !== null) {
                                 ? 'Google Ads checked the test upload (validate only, nothing recorded): the authorisation, developer token, account and conversion action are accepted. Only its made-up click id was refused, as expected.'
                                 : 'GA4\'s validation endpoint accepted the test event. Nothing was recorded in your property. It does not check the API secret: confirm the first real conversions in GA4\'s Realtime report.'))
                             : 'The test was refused: ' . ($test['messages'] !== [] ? implode(' ', $test['messages']) : (string) ($test['reason'] ?? 'no reason given')));
+                    } ?>
+                    <?php if ($strategyRead !== null && (int) $strategyRead['id'] === $id) {
+                        echo p202_destination_strategy_flash($strategyRead);
                     } ?>
                     <?php echo p202_destination_health($d, $health[$id], $self, (string) ($_SESSION['token'] ?? ''), $canSeeLog); ?>
                     <?php echo p202_destination_edit($d, $campaignLabels, $editedId === $id ? $posted : null, $editedId === $id ? $errors : [], $self, (string) ($_SESSION['token'] ?? ''), p202_destination_privacy_sentence($privacy), $base, $trafficSources); ?>

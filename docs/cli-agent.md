@@ -81,7 +81,7 @@ The whole catalog is about 40,000 characters (about 10,000 tokens); `commands --
    "try":"p202 analytics --group-by browser"}]}
 ```
 
-Search returns candidates, best first (5 by default; `--limit N` changes it): check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result scores high enough to be a confident answer. It is a signal, not a verdict: on 143 tasks two writers phrased without seeing how search works, the first result was right for 104 and the first three held the right command for 123; 76 first results were confident, 68 of them right, and of 77 tasks no command does 3 got a confident answer. Before a command that deletes, stops or replaces something is a confident answer, search looks for one plain order for the thing itself ("delete tracker 9", not "remove tracker cost"); it reads words, not meaning, and can misread one. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, for a script to run, so it prints the first one only and asks more of it than `good_match` does: no `unknown_terms`, and no other command as likely, unless the words are a page's or a task's own name (`p202 search traffic sources --quiet`). Otherwise it exits 1 with the reason in its message and the candidates in its hint.
+Search returns candidates, best first (5 by default; `--limit N` changes it): check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result scores high enough to be a confident answer. It is a signal, not a verdict: on 143 tasks two writers phrased without seeing how search works, the first result was right for 104 and the first three held the right command for 123; 76 first results were confident, 68 of them right, and of 77 tasks no command does 3 got a confident answer. A command that deletes, stops or replaces something, and `agent-guard reset`, is a confident answer only for one order that search understands to the last word: "delete tracker 9", "please get rid of the old landing page", "how do I revoke an API key?". A word it has no place for makes the match weak, so "delete all but tracker 9", "can I delete tracker 9", "remove tracker cost" and "delete tracker 9 on Monday" get candidates, and so does a plain order with a name search cannot tell from a condition ("delete the summer campaign"; say "delete the campaign called summer", with a name of several words in quotes, `delete the campaign called "summer sale"`, or use its id). It reads words, not meaning, and can still misread one. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, for a script to run, so it prints the first one only and asks more of it than `good_match` does: no `unknown_terms`, and no other command as likely, unless the words are a page's or a task's own name (`p202 search traffic sources --quiet`). Otherwise it exits 1 with the reason in its message and the candidates in its hint.
 
 Search fails (exit 1, nothing on stdout) in two cases only: nothing matches any word, or the query names a web UI page or task no command does (Watch TV202, Hot Deals, the 1-click upgrade) -- then the error says where it is done instead. That second answer needs the page or phrase named in full: a word that merely resembles one ("up" for "upgrade") gets candidates instead.
 
@@ -1090,9 +1090,22 @@ p202 destination deliveries <id> [--status pending|sent|failed|withheld|cancelle
 p202 destination resend <id> (--delivery-id N | --status failed|withheld) [--json]   # sent again with all their tries; `more` true: run again
 p202 destination backfill <id> --days N [--json]        # queue the last N days' conversions it has no delivery for (GA4 1-3, Google Ads 1-90)
 p202 destination delete <id> [--force] [--dry-run] [--json]                # unsent rows cancelled; the log stays
+p202 destination strategy <id> [--parts preview,target,ad_groups,goal_counts,attribution] [--days 30] [--breakeven N] [--campaign-id cmpn_…]
+                       # ChatGPT Ads preview, target cost (from 30 goal events) and ad group results. Read only.
+                       # For custom events, strategy_unavailable explains why the preview is null and targets are empty.
+                       # Excluding spend in another currency makes the OpenAI goal count unknown. Read the notes before comparing.
+                       # ad_groups and goal_counts use completed reporting days. Without a single reporting time zone, see notes for limits on comparisons.
+                       # A missing or pending conversion day leaves goal_events and openai_goal_conversions null.
+                       # Check notes and retry after sync. Only a reported zero counts as zero for an ad group.
+                       # Targets use retained profit after refunds. The first sale is counted once in with_repeats.
+p202 destination set-strategy <id> (--on|--off|--remove) [--hold-days 0-6] [--max-refund-pct 1-100] [--new-customers-only=false]
+                       [--min-value N|none] [--min-profit N|none] [--others custom|withhold] [--value revenue|profit] [--margin-pct N|none] [--dry-run]
+                       # settings left out keep what they are; --staged works here
 ```
 
-The API secret is read from a file or piped stdin (`-`), never a flag value. `--staged` is refused: the
+Strategy edits and removals include the original settings, even when no strategy existed. If the settings change before approval, read the destination again and submit a new proposal.
+
+The API secret is read from a file or piped stdin (`-`), never a flag value. `--staged` is refused (except on `set-strategy`): the
 routes are not stageable. A `withheld` delivery is never retried by itself: for example a guessed click, the privacy setting (`eu`, the default, holds
 back every visitor who may be in Europe whatever consent is stated), or, with the setting `disabled`, a visitor who may be in Europe without
 both consent signals stated `granted` (`last_error` says which); `destination resend` has it checked again.

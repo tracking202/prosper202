@@ -100,7 +100,7 @@ var changeApplyCmd = &cobra.Command{
 			}
 			said := make([]string, 0, len(ids))
 			for _, id := range ids {
-				obj, err := stagedChange(c, id)
+				obj, err := fetchStagedChange(c, id)
 				if err != nil {
 					return err
 				}
@@ -156,7 +156,7 @@ func uniqueIDs(ids []string) []string {
 	return out
 }
 
-func stagedChange(c *api.Client, id string) (map[string]interface{}, error) {
+func fetchStagedChange(c *api.Client, id string) (map[string]interface{}, error) {
 	data, err := c.Get("staged-changes/"+id, nil)
 	if err != nil {
 		return nil, err
@@ -235,7 +235,7 @@ func removedNames(preview map[string]interface{}, removes []interface{}) string 
 // refuseAgentApply refuses an AI agent applying a change that removes: that
 // approval is a person's.
 func refuseAgentApply(c *api.Client, id string) error {
-	change, err := stagedChange(c, id)
+	change, err := fetchStagedChange(c, id)
 	if err != nil {
 		return err
 	}
