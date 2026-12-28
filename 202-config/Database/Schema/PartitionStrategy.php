@@ -12,47 +12,11 @@ use Prosper202\Database\Exceptions\QueryException;
 final class PartitionStrategy
 {
     /**
-     * Default number of range partitions to create.
+     * Weeks of partitions made ahead of now, by the installer and then by
+     * PartitionMaintenance: every lookup by a column outside the partition
+     * key probes each one, the empty ones too.
      */
-    private const int DEFAULT_PARTITION_COUNT = 100;
-
-    /**
-     * Default increment for range partitions.
-     */
-    private const int DEFAULT_RANGE_INCREMENT = 500000;
-
-    /**
-     * Generate a RANGE partition SQL statement by ID column.
-     *
-     * @param string $tableName The table to partition
-     * @param string $column The column to partition by
-     * @param int $partitions Number of partitions to create
-     * @param int $increment Value increment per partition
-     * @return string The ALTER TABLE statement for partitioning
-     */
-    public static function byRange(
-        string $tableName,
-        string $column,
-        int $partitions = self::DEFAULT_PARTITION_COUNT,
-        int $increment = self::DEFAULT_RANGE_INCREMENT
-    ): string {
-        $sql = "/*!50100 ALTER TABLE `{$tableName}` PARTITION BY RANGE ({$column}) (";
-
-        $partitionDefs = [];
-        for ($i = 1; $i <= $partitions; $i++) {
-            $value = $increment * $i;
-            $partitionDefs[] = "PARTITION p{$i} VALUES LESS THAN ({$value}) ENGINE = InnoDB";
-        }
-
-        // Add MAXVALUE partition
-        $maxPartition = $partitions + 1;
-        $partitionDefs[] = "PARTITION p{$maxPartition} VALUES LESS THAN MAXVALUE ENGINE = InnoDB";
-
-        $sql .= implode(',', $partitionDefs);
-        $sql .= ") */";
-
-        return $sql;
-    }
+    public const int WEEKS_AHEAD = 8;
 
     /**
      * Generate a RANGE partition SQL statement by time column.
@@ -67,7 +31,7 @@ final class PartitionStrategy
         string $tableName,
         string $column,
         int $startTime,
-        int $weeksAhead = 156 // 3 years
+        int $weeksAhead = self::WEEKS_AHEAD
     ): string {
         $sql = "/*!50100 ALTER TABLE `{$tableName}` PARTITION BY RANGE ({$column}) (";
 
@@ -122,28 +86,30 @@ final class PartitionStrategy
     }
 
     /**
-     * Get a list of tables that should be partitioned by range (ID).
+     * The tables installs made before 1.9.80 partitioned by id, 100
+     * partitions of 500,000, and the column. New installs keep them whole:
+     * they are read by value or by one id, which 101 partitions only slow.
      *
-     * @return array<array{table: string, column: string, increment: int}>
+     * @return list<array{table: string, column: string}>
      */
-    public static function getRangePartitionTables(): array
+    public static function formerIdPartitionTables(): array
     {
         return [
-            ['table' => TableRegistry::CLICKS_TRACKING, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C1, 'column' => 'c1_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C2, 'column' => 'c2_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C3, 'column' => 'c3_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C4, 'column' => 'c4_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_ADVANCE, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_RECORD, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_SITE, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::IPS, 'column' => 'ip_id', 'increment' => 500000],
-            ['table' => TableRegistry::IPS_V6, 'column' => 'ip_id', 'increment' => 500000],
-            ['table' => TableRegistry::KEYWORDS, 'column' => 'keyword_id', 'increment' => 500000],
-            ['table' => TableRegistry::SITE_DOMAINS, 'column' => 'site_domain_id', 'increment' => 500000],
-            ['table' => TableRegistry::SITE_URLS, 'column' => 'site_url_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_VARIABLE, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_ROTATOR, 'column' => 'click_id', 'increment' => 500000],
+            ['table' => TableRegistry::CLICKS_TRACKING, 'column' => 'click_id'],
+            ['table' => TableRegistry::TRACKING_C1, 'column' => 'c1_id'],
+            ['table' => TableRegistry::TRACKING_C2, 'column' => 'c2_id'],
+            ['table' => TableRegistry::TRACKING_C3, 'column' => 'c3_id'],
+            ['table' => TableRegistry::TRACKING_C4, 'column' => 'c4_id'],
+            ['table' => TableRegistry::CLICKS_ADVANCE, 'column' => 'click_id'],
+            ['table' => TableRegistry::CLICKS_RECORD, 'column' => 'click_id'],
+            ['table' => TableRegistry::CLICKS_SITE, 'column' => 'click_id'],
+            ['table' => TableRegistry::IPS, 'column' => 'ip_id'],
+            ['table' => TableRegistry::IPS_V6, 'column' => 'ip_id'],
+            ['table' => TableRegistry::KEYWORDS, 'column' => 'keyword_id'],
+            ['table' => TableRegistry::SITE_DOMAINS, 'column' => 'site_domain_id'],
+            ['table' => TableRegistry::SITE_URLS, 'column' => 'site_url_id'],
+            ['table' => TableRegistry::CLICKS_VARIABLE, 'column' => 'click_id'],
+            ['table' => TableRegistry::CLICKS_ROTATOR, 'column' => 'click_id'],
         ];
     }
 

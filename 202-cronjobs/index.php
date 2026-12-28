@@ -293,6 +293,10 @@ function RunHourlyCronJob()
 
         cronQuery($db, $insert_sql, 'the hourly tier\'s record of this hour\'s run');
 
+        // Empty partitions folded away, and the weeks ahead kept made. After
+        // the hour is recorded: a table it finds busy waits for the next hour.
+        KeepPartitionsFew();
+
         // Each landing page's code check, kept current: a few of the pages
         // not checked in a day are fetched again, so a page that lost its
         // code says so on Setup › Landing Pages. After the hour is
@@ -492,6 +496,32 @@ function PruneInboundLog(): void
         }
     } catch (\Throwable $e) {
         error_log('Held payment notifications prune failed: ' . $e->getMessage());
+    }
+}
+
+/** The tables' partitions (Prosper202\Database\PartitionMaintenance). A failure is logged and the tier goes on. */
+function KeepPartitionsFew(): void
+{
+    try {
+        $report = (new \Prosper202\Database\PartitionMaintenance(
+            new \Prosper202\Database\Connection(getDatabaseConnection()),
+            time()
+        ))->runExclusive(microtime(true) + \Prosper202\Database\PartitionMaintenance::RUN_SECONDS);
+        foreach ($report['changed'] ?? [] as $table => [$before, $after]) {
+            echo 'Partitions of ' . $table . ': ' . $before . ' to ' . $after . '<br>';
+        }
+        if (($report['stopped'] ?? null) !== null) {
+            echo 'Partitions: ' . $report['stopped'] . '; the rest next hour<br>';
+        }
+        if (($report['failed'] ?? []) !== []) {
+            error_log('Partition maintenance failed: ' . implode('; ', array_map(
+                static fn (string $table, string $why): string => $table . ': ' . $why,
+                array_keys($report['failed']),
+                $report['failed']
+            )));
+        }
+    } catch (\Throwable $e) {
+        error_log('Partition maintenance failed: ' . $e->getMessage());
     }
 }
 

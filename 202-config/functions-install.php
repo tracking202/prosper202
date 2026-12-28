@@ -107,9 +107,8 @@ class INSTALL
     /**
      * Install database partitions for high-volume tables.
      *
-     * Partitions are created for tables that may grow very large:
-     * - Click tracking tables (partitioned by click_id)
-     * - Time-series tables (partitioned by click_time)
+     * The two time-series tables (202_clicks, 202_dataengine) are partitioned
+     * by week of click_time; the cron keeps them so (PartitionMaintenance).
      *
      * If MySQL partitioning is not supported, this method silently skips.
      */

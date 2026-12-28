@@ -7,6 +7,7 @@
 25 tests/User/RememberMeKeysRevokedIntegrationTest.php
 23 tests/Click/ReClickBackfillIntegrationTest.php
 22 tests/Auth/SessionGenerationIntegrationTest.php
+22 tests/Database/PartitionMaintenanceIntegrationTest.php
 22 tests/Ltv/WebhookDispatchIntegrationTest.php
 18 tests/DataEngine/ReClickRollupIntegrationTest.php
 20 tests/Setup/DestinationsPageIntegrationTest.php
