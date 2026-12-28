@@ -200,7 +200,8 @@ def guard(base):
     mb = mb.stdout.strip()
     # Every fragment deleted by any commit in mb..HEAD, read from just before its deletion: a version branch
     # adds and folds its fragments within its own history, so the net diff against master shows none.
-    log = subprocess.run(['git', 'log', '--no-renames', '--diff-filter=D', '--name-only', '--format=%x00%H',
+    # --full-history: CI checks out a merge, and a simplified log follows only the side whose fragments match it.
+    log = subprocess.run(['git', 'log', '--full-history', '--no-renames', '--diff-filter=D', '--name-only', '--format=%x00%H',
                           '%s..HEAD' % mb, '--', FRAGMENTS], capture_output=True, text=True, check=True).stdout
     removed = []
     for chunk in log.split('\0')[1:]:
