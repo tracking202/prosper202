@@ -270,6 +270,32 @@ final class LedgerCostIntegrationTest extends TestCase
     }
 
     /**
+     * The app sets no connection character set, so it is the server's own:
+     * latin1 on a MariaDB 10.11 whose configuration names none.
+     */
+    public function testALatin1ConnectionAnswersTheSame(): void
+    {
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00'), self::ledgerRow('ad_Z', self::$hour, '2.25')]);
+        $window = self::window(self::$hour, self::$hour + 7199);
+        $answers = static fn (): array => [
+            'sets' => LedgerCost::sets(new Connection(self::$db), self::USER, 'USD', self::$hour, self::$hour + 7199),
+            'read' => (new SpendLedger(new Connection(self::$db)))->read(self::USER, null, null, 'day', self::ZONE, 'openai_ads', 50),
+        ] + self::reports(new ReportsController(self::$db, self::USER), $window);
+
+        $was = self::$db->character_set_name();
+        try {
+            self::$db->set_charset('utf8mb4');
+            $expected = $answers();
+            self::$db->set_charset('latin1');
+            self::assertSame('latin1', self::$db->query('SELECT @@character_set_connection')->fetch_row()[0]);
+            self::assertNotSame([], $expected['sets']);
+            self::assertSame($expected, $answers());
+        } finally {
+            self::$db->set_charset($was);
+        }
+    }
+
+    /**
      * A share of an hour's spend has more decimals than a CPC, and how many
      * of them a quotient keeps hangs on how the costs were added up: the
      * summary answered 0.066666666 where the groups answered

@@ -659,7 +659,9 @@ final class LedgerCost
         $out = [];
         // Bound in chunks, as SpendLedger::ownerErrors() binds its ads.
         foreach (array_chunk(array_map('strval', array_keys($platformOf)), 500) as $chunk) {
-            $ads = implode(' UNION ALL ', array_fill(0, count($chunk), 'SELECT ? AS ad_ref'));
+            // CONVERT: a bound value has the connection's character set, and on
+            // one that is not utf8mb4 the COLLATE below is refused.
+            $ads = implode(' UNION ALL ', array_fill(0, count($chunk), 'SELECT CONVERT(? USING utf8mb4) AS ad_ref'));
             $candidates = 'SELECT DISTINCT vc.variable_set_id FROM (' . $ads . ') ads'
                 . ' JOIN 202_custom_variables cc ON cc.variable = ads.ad_ref COLLATE utf8mb4_general_ci'
                 // The column's own collation: CAST AS CHAR takes the connection's

@@ -94,6 +94,16 @@ final class UiPartialsTest extends TestCase
         p202_report_filters([], [], ['country_id']);
     }
 
+    /** The kit draws the default filters, and one without its list ends the page. */
+    public function testTheKitHasAListForEveryDefaultFilter(): void
+    {
+        $page = (string) file_get_contents(dirname(__DIR__, 3) . '/202-account/ui-kit.php');
+        self::assertSame(1, preg_match('/\$kitLists = (\[.*?\n\t\]);/s', $page, $m), 'ui-kit.php defines $kitLists');
+        $lists = eval('return ' . $m[1] . ';');
+
+        self::assertContains('publisher_id', array_column(p202_report_filters([], $lists), 'name'));
+    }
+
     public function testAnUnknownFilterNameIsAnError(): void
     {
         $this->expectException(\InvalidArgumentException::class);
