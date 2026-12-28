@@ -542,6 +542,18 @@ func searchRequest(tree commandTree, query string, limit int, ask searchAsk) sea
 	if invalidRecordSelection(query) && (ordered || len(requestParts(query)) <= 1) {
 		return answer
 	}
+	if !said.notToDo && (ask.single || len(requestParts(query)) == 1) {
+		switch {
+		case ask.intent == intentRead && ask.words["campaign"] && campaignNumbers.MatchString(query):
+			answer.showSelection(tree, "p202 report summary", limit)
+			answer.Hint = "Filter the report with --aff-campaign-id and set the requested period."
+			return answer
+		case ask.words["spend"] && spendForAccount.MatchString(query):
+			answer.showSelection(tree, "p202 spend import", limit)
+			answer.Hint = "Provide a JSON file of hourly ad spend and preview it with --dry-run."
+			return answer
+		}
+	}
 	if answer.named {
 		answer.UnknownTerms = []string{}
 	}
