@@ -104,6 +104,12 @@ jobs:
             echo "::error::${notes} does not say that an upgrade needs a database backup and has no downgrade (RELEASING.md, \"Upgrades are one-way\")." >&2
             exit 1
           fi
+          # GitHub refuses a longer body, and only once the zips are built and signed.
+          length="$(LC_ALL=C.UTF-8 wc -m < "${notes}")"
+          if [ "${length}" -gt 125000 ]; then
+            echo "::error::${notes} is ${length} characters; GitHub takes at most 125000 (RELEASING.md, step 2)." >&2
+            exit 1
+          fi
           echo "path=${notes}" >> "$GITHUB_OUTPUT"
 
       - name: Build release artifact
