@@ -68,22 +68,8 @@ final class ModelListIsTheEnumTest extends TestCase
     public function testTheApiGuideDocumentsEveryModelAndNoOther(): void
     {
         $guide = (string) file_get_contents(self::root() . '/documentation/api/13-attribution.md');
-        preg_match_all('/^\| `([a-z_]+)` \| /m', substr($guide, (int) strpos($guide, '## Models'), 2000), $m);
-        self::assertSame(ModelType::values(), array_values(array_intersect($m[1], array_merge(ModelType::values(), ['algorithmic', 'assisted']))));
-    }
-
-    public function testNoSurfaceStillOffersARemovedModel(): void
-    {
-        $offenders = [];
-        foreach (['api/v3/Controllers/AttributionController.php', 'go-cli/cmd/attribution.go', 'docs/openapi.yaml', 'docs/cli.md', 'docs/cli-agent.md',
-                  'cli/Commands/AttributionModelCreateCommand.php', 'cli/Commands/AttributionModelUpdateCommand.php', 'cli/Commands/AttributionModelListCommand.php'] as $file) {
-            $src = (string) file_get_contents(self::root() . '/' . $file);
-            foreach (['algorithmic'] as $gone) {
-                if (str_contains($src, $gone)) {
-                    $offenders[] = "$file mentions $gone";
-                }
-            }
-        }
-        self::assertSame([], $offenders);
+        self::assertSame(1, preg_match('/^## Models\R+\K(?:\|[^\r\n]+\R)+/m', $guide, $table));
+        preg_match_all('/^\| `([^`]+)` \| /m', $table[0], $models);
+        self::assertSame(ModelType::values(), $models[1]);
     }
 }

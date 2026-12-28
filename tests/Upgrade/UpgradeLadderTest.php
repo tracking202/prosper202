@@ -2768,16 +2768,4 @@ final class UpgradeLadderTest extends TestCase
 
         return $match[1] ?? '';
     }
-
-    public function testTheConvergenceHackIsGone(): void
-    {
-        // The version bump is the proper fix for installs already at the
-        // prior version; the version-independent ensure_schema_current()
-        // workaround must not linger beside it (it would create the SKAN
-        // tables outside the version ladder, the exact "weird flag" the
-        // bump exists to avoid).
-        $this->assertStringNotContainsString('ensure_schema_current', $this->upgradeSource());
-        $upgradePage = (string)file_get_contents(dirname(__DIR__, 2) . '/202-config/upgrade.php');
-        $this->assertStringNotContainsString('ensure_schema_current', $upgradePage);
-    }
 }

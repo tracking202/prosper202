@@ -171,6 +171,11 @@ final class GlobalPrivacyControlOnPixelsServedIntegrationTest extends TestCase
             CURLOPT_TIMEOUT => 30,
             CURLOPT_HTTPHEADER => $headers,
         ]);
+        // The pixel sends its GIF before recording the sale. Wait for the
+        // test server to close the response before reading the result.
+        if (str_contains($path, '/tracking202/static/')) {
+            curl_setopt($ch, CURLOPT_IGNORE_CONTENT_LENGTH, true);
+        }
         $body = (string) curl_exec($ch);
 
         return [(int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), $body];
