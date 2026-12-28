@@ -546,7 +546,8 @@ final class AppReportIntegrationTest extends TestCase
             $body = json_decode($this->skanPostback($transaction, $value), true) + ['nth' => $i];
             $at = self::receivedAt($i) - $daysAgo * $day;
             $this->assertSame(200, $skan->receive((string) json_encode($body), '203.0.113.9', $at)['status']);
-            self::$db->query("UPDATE 202_app_postbacks SET $says WHERE postback_id = " . (int) self::$db->insert_id);
+            // Not insert_id: the receiver prunes on about 1 postback in 100, which resets it.
+            self::$db->query("UPDATE 202_app_postbacks SET $says ORDER BY postback_id DESC LIMIT 1");
         }
         $stored = self::$db->query('SELECT COUNT(*) AS c FROM 202_app_postbacks')->fetch_assoc();
         $this->assertSame(count($copies), (int) $stored['c']);

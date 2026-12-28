@@ -887,7 +887,6 @@ ORDER BY lp.landing_page_id ASC";
     END as variable_name,
     variable as variable_value," . MetricsSql::GROUPED_SELECT . ",
     2st.ppc_network_id,
-    variables,
     IFNULL(202_ppc_network_variables.ppc_variable_id, 202_custom_variables.ppc_variable_id) AS ppc_variable_id
 " . $variableSource . "
         JOIN
