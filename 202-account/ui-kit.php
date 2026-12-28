@@ -314,6 +314,7 @@ $sections = [
 		'device_id' => ['1' => 'Desktop', '2' => 'Mobile', '3' => 'Tablet'],
 		'browser_id' => ['1' => 'Chrome', '2' => 'Safari'],
 		'platform_id' => ['1' => 'Windows', '2' => 'iOS', '3' => 'Android'],
+		'publisher_id' => ['51' => 'Publisher A', '52' => 'Publisher B'],
 	];
 	?>
 
