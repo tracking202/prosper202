@@ -508,6 +508,16 @@ final class OpenAiAdsCampaigns
                 "OpenAI returned an unreadable billing event or audience bid multipliers for $id. Nothing was sent."
             );
         }
+        foreach ($raw['custom_audience_bid_multipliers'] ?? [] as $i => $multiplier) {
+            foreach ($multiplier as $field => $value) {
+                if ($value !== null && !isset($bid['custom_audience_bid_multipliers'][$i][$field])) {
+                    throw new AdPlatformUnavailable(
+                        AdPlatformUnavailable::UNREADABLE,
+                        "OpenAI returned an unsupported audience bid setting for $id. Nothing was sent."
+                    );
+                }
+            }
+        }
 
         return $bid;
     }
@@ -526,13 +536,6 @@ final class OpenAiAdsCampaigns
         foreach ($raw as $field => $value) {
             if ($value !== null && ($bid[$field] ?? null) === null) {
                 return null;
-            }
-        }
-        foreach ($raw['custom_audience_bid_multipliers'] ?? [] as $i => $multiplier) {
-            foreach ($multiplier as $field => $value) {
-                if ($value !== null && !isset($bid['custom_audience_bid_multipliers'][$i][$field])) {
-                    return null;
-                }
             }
         }
         $strategy = $bid['strategy'];
@@ -822,8 +825,8 @@ final class OpenAiAdsCampaigns
      */
     private static function sameList(array $a, array $b): bool
     {
-        sort($a);
-        sort($b);
+        sort($a, SORT_STRING);
+        sort($b, SORT_STRING);
 
         return $a === $b;
     }

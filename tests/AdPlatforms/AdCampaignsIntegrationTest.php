@@ -646,6 +646,16 @@ final class AdCampaignsIntegrationTest extends TestCase
         }
     }
 
+    public function testReorderingNumericAndTextHintsDoesNotMakeTheSnapshotStale(): void
+    {
+        $id = $this->connect();
+        $this->adGroups['adgrp_1']['context_hints'] = ['1099', '401k', '529'];
+        $expected = ['529', '1099', '401k'];
+        $done = $this->campaigns()->setHints(1, $id, 'adgrp_1', ['savings'], $expected, false);
+        self::assertSame(['savings'], $done['record']['context_hints']);
+        self::assertCount(1, $this->writes());
+    }
+
     /** An empty list is allowed as the snapshot of a new group, never as a replacement. */
     public function testReplacingHintsNeedsOneHintEvenWhenTheOldListIsEmpty(): void
     {
@@ -667,12 +677,22 @@ final class AdCampaignsIntegrationTest extends TestCase
         self::assertCount(1, $this->writes());
     }
 
-    /** Changing a target still copies the existing audience multipliers. */
-    public function testAnUnreadableAudienceMultiplierCannotBeDroppedByAnExplicitTarget(): void
+    /** @return iterable<string, array{array<string, mixed>}> */
+    public static function unreadableMultipliers(): iterable
+    {
+        yield 'unreadable amount' => [['bid_multiplier_micros' => 'unknown']];
+        yield 'unsupported cap' => [['bid_multiplier_micros' => 1_500_000, 'max_bid_micros' => 700_000]];
+    }
+
+    /**
+     * @dataProvider unreadableMultipliers
+     * @param array<string, mixed> $settings
+     */
+    public function testAnUnreadableAudienceMultiplierCannotBeDroppedByAnExplicitTarget(array $settings): void
     {
         $id = $this->connect();
         $this->adGroups['adgrp_1']['bidding_config']['custom_audience_bid_multipliers'] = [
-            ['custom_audience_id' => 'aud_9', 'bid_multiplier_micros' => 'unknown'],
+            ['custom_audience_id' => 'aud_9'] + $settings,
         ];
         $spec = [
             'like' => 'adgrp_1', 'name' => 'Weekend trips', 'hints' => ['weekend trips'],

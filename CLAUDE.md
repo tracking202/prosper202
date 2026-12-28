@@ -112,6 +112,12 @@ dropped, defaulted or coerced.
   `listErrors()` or `valueListErrors()` inside `PayloadKeys::refuse()`
   (`LtvBody` for LTV shapes) (`NestedBodyValuesAreCheckedTest`). Free-form is
   a registered decision, and its values are still read strictly.
+- A valid prefix can still be an incomplete replacement. A bounded reader
+  can report EOF at the limit, and a display model can omit nested settings.
+  Before replacing a list or object, verify the input ended and every field
+  that must survive the edit is present. A staged edit needs the same
+  snapshot as a direct edit. Compare lists of text as strings even when
+  some entries look like numbers.
 - A check that needs a lookup belongs where the lookup is, before the write
   (`ltv_requires_customer`). A path with nobody to answer (a pixel) keeps
   what it can and logs what it dropped.

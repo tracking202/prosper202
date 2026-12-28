@@ -61,6 +61,37 @@ func TestSetHintsSendsTheListItWasMadeAgainst(t *testing.T) {
 	}
 }
 
+func TestAdGroupWritesNeverSendPartOfPipedHints(t *testing.T) {
+	const limit = 4 << 20
+	// feedStdin adds a final newline. Blank lines are allowed and still count toward the byte limit.
+	input := "first\n" + strings.Repeat("\n", limit-len("first\nlast\n")) + "last"
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"replace", []string{"set-hints", "1", "adgrp_2"}},
+		{"create", []string{"create-ad-group", "1", "cmpn_1", "--name", "City breaks", "--theme", "city", "--like", "adgrp_2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls, bodies := strategyServer(t, "")
+			args := append([]string{"ad-campaign"}, tc.args...)
+			args = append(args, "--hints-file", "-", "--json")
+			feedStdin(t, input+"\nextra")
+			_, _, err := executeCommand(args...)
+			if err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(hintFor(err), "--hints-file") || len(*calls) != 0 {
+				t.Fatalf("oversized input: err=%v, calls=%v", err, *calls)
+			}
+			feedStdin(t, input)
+			if _, _, err := executeCommand(args...); err != nil {
+				t.Fatal(err)
+			}
+			if len(*bodies) == 0 || !reflect.DeepEqual((*bodies)[len(*bodies)-1]["hints"], []interface{}{"first", "last"}) {
+				t.Fatalf("at the limit, wanted both hints, got %v", *bodies)
+			}
+		})
+	}
+}
+
 func TestAdGroupWritesRefuseBadInputBeforeTheServer(t *testing.T) {
 	calls, _ := strategyServer(t, "")
 	for name, args := range map[string][]string{

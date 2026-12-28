@@ -264,6 +264,24 @@ final class AdCampaignsServedIntegrationTest extends TestCase
         self::assertSame([], array_values(array_filter(self::sentToOpenAi(), static fn (array $r): bool => $r['method'] === 'POST')), 'nothing sent to OpenAI');
     }
 
+    public function testProposingHintsNeedsTheExpectedListButPreviewingDoesNot(): void
+    {
+        $path = '/ad-connections/' . self::$connection . '/ad-groups/adgrp_201/hints';
+        $spec = ['hints' => ['trail shoes']];
+        [$status, $body, $raw] = self::call('full', 'POST', $path . '?dry_run=1', $spec);
+        self::assertSame(200, $status, $raw);
+        $expected = $body['data']['expected'] ?? $body['expected'] ?? null;
+        self::assertSame([], $expected, $raw);
+        foreach ([$spec, $spec + ['expected' => null]] as $missing) {
+            [$status, , $raw] = self::call('propose', 'POST', $path . '?staged=1', $missing);
+            self::assertSame(422, $status, $raw);
+            self::assertStringContainsString('expected', $raw);
+        }
+        [$status, , $raw] = self::call('propose', 'POST', $path . '?staged=1', $spec + ['expected' => $expected]);
+        self::assertSame(202, $status, $raw);
+        self::assertSame([], self::writtenAtOpenAi());
+    }
+
     /** @return list<string> the paths written at OpenAI so far */
     private static function writtenAtOpenAi(): array
     {
