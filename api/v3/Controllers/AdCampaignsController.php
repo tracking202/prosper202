@@ -68,6 +68,12 @@ final class AdCampaignsController
         return ['data' => $this->answering(fn (): ?array => $this->campaigns->get($this->userId, $connectionId, $level, $objectId)) ?? throw self::notFound($connectionId)];
     }
 
+    /** @return array{status: ?string, bid: array<string, mixed>} OpenAiAdsCampaigns::groupBid() */
+    public function groupBid(int $connectionId, string $adGroupId): array
+    {
+        return $this->answering(fn (): ?array => $this->campaigns->groupBid($this->userId, $connectionId, $adGroupId)) ?? throw self::notFound($connectionId);
+    }
+
     /** @param array<string, mixed> $payload */
     public function setStatus(int $connectionId, string $level, string $objectId, string $action, array $payload, bool $dryRun): array
     {

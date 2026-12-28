@@ -2528,7 +2528,12 @@ try {
                     $guardArea = scopeAreaForPath($p);
                     $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true, $body, $approval['preview']);
                     try {
-                        return ($target['handler'])($target['pathParams']);
+                        $applied = ($target['handler'])($target['pathParams']);
+                        if ($guardLog !== null) {
+                            $agentGuard->ran($proposerId, $guardLog, $applied);
+                        }
+
+                        return $applied;
                     } catch (\Throwable $e) {
                         if ($guardLog !== null) {
                             $agentGuard->notRun($proposerId, $guardLog, $e);
@@ -2742,6 +2747,12 @@ try {
             }
         }
         if ($method === 'POST' && preg_match('#^/ad-connections/([1-9][0-9]*)/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings|hints|target|ad-groups)$#', $path, $m) === 1) {
+            if ($m[4] === 'hints' && !isset($payload['expected'])) {
+                throw new ValidationException(
+                    'Validation failed',
+                    ['expected' => 'Send the list returned by the dry run.']
+                );
+            }
             // A ChatGPT Ads proposal carries what the person approving it needs: the object as OpenAI has it now
             // and what would change, read as the dry run reads it. The preview is a read of the area; without
             // it, or when OpenAI cannot be asked, the proposal is recorded without one.
@@ -2810,6 +2821,9 @@ try {
             try {
                 // A previewing write's handler reads dry_run itself.
                 $response = ($match['handler'])($match['pathParams']);
+                if ($guardLog !== null) {
+                    $agentGuard->ran($userId, $guardLog, $response);
+                }
             } catch (\Throwable $e) {
                 if ($guardLog !== null) {
                     $agentGuard->notRun($userId, $guardLog, $e);

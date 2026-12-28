@@ -67,6 +67,45 @@ final class RouteToolTest extends TestCase
         }
     }
 
+    public function testANewAdGroupsTargetIsReadAsABidChangeFromTheOneItCopies(): void
+    {
+        $policy = Policy::starting('USD');
+        $path = '/ad-connections/4/campaigns/cmpn_7/ad-groups';
+        $body = ['like_ad_group' => 'adgrp_7', 'target' => '42.500001'];
+        $bid = static fn (?int $micros, string $like = 'adgrp_7'): array => ['tool' => Policy::AD_GROUP_TARGET_TOOL, 'args' => [
+            'connection_id' => 4, 'level' => 'ad-groups', 'object_id' => $like, 'target_micros' => $micros,
+        ]];
+        foreach (['active' => 'ad_group_activate', 'paused' => Policy::SETUP_TOOL] as $status => $tool) {
+            $call = RouteTool::of('POST', $path, 'ad-connections', $policy, $body + ['status' => $status]);
+            self::assertSame($tool, $call['tool']);
+            self::assertSame(['adgrp_7', 42500001], [$call['args']['like_ad_group'], $call['args']['target_micros']]);
+            self::assertSame($bid(42500001), RouteTool::newGroupTarget($call), $status);
+        }
+        $area = ['tools' => ['ad-connections.write' => ['kind' => 'other', 'action' => 'allow']]] + $policy;
+        self::assertSame($bid(42500001), RouteTool::newGroupTarget(RouteTool::of('POST', $path, 'ad-connections', $area, $body)));
+
+        $saved = ['create' => ['status' => 'active', 'bidding_config' => ['target_micros' => 30_000_000]]];
+        self::assertSame($bid(30_000_000), RouteTool::newGroupTarget(RouteTool::of('POST', $path, 'ad-connections', $policy, $body, $saved)), 'a proposal is applied at its saved amount');
+        foreach ([42, '0', 'abc', ''] as $unreadable) {
+            self::assertSame($bid(null), RouteTool::newGroupTarget(RouteTool::of('POST', $path, 'ad-connections', $policy, ['target' => $unreadable] + $body)));
+        }
+        self::assertSame($bid(42500001, ''), RouteTool::newGroupTarget(RouteTool::of('POST', $path, 'ad-connections', $policy, ['like_ad_group' => 7] + $body)));
+
+        $plain = RouteTool::of('POST', $path, 'ad-connections', $policy, ['like_ad_group' => 'adgrp_7', 'status' => 'active']);
+        self::assertSame('adgrp_7', $plain['args']['like_ad_group'], 'the log names what was copied');
+        self::assertNull(RouteTool::newGroupTarget($plain), 'a copied bid is no change');
+        // The gate names another ad group the bid is judged from, and a bid may have no Target CPA to compare.
+        foreach ([$plain, ['tool' => 'ad_group_activate', 'args' => ['connection_id' => 4, 'level' => 'ad-groups', 'object_id' => 'adgrp_7']]] as $call) {
+            $call['args']['bid_from'] = 'adgrp_5';
+            self::assertSame($bid(0, 'adgrp_5'), RouteTool::newGroupTarget($call));
+            $call['args']['target_micros'] = 30_000_000;
+            self::assertSame($bid(30_000_000, 'adgrp_5'), RouteTool::newGroupTarget($call));
+        }
+        self::assertSame([4, null, null], [RouteTool::adGroupCreateConnection('post', $path), RouteTool::adGroupCreateConnection('GET', $path),
+            RouteTool::adGroupCreateConnection('POST', '/ad-connections/4/ad-groups/adgrp_7/target')]);
+        self::assertNull(RouteTool::newGroupTarget(['tool' => 'google_ads.new_group', 'args' => ['like_ad_group' => 'adgrp_7', 'target_micros' => 1]]), 'a tool run elsewhere has its own rule');
+    }
+
     public function testAWriteThatRemovesIsCheckedAsADeleteHoweverItIsSent(): void
     {
         $policy = Policy::starting('USD');

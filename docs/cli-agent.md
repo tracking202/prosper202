@@ -1179,6 +1179,9 @@ naming `id` an archived object (or activating an ended campaign); a 409 OpenAI r
 unchanged). A 409 with `details.reason` `stale` means the settings changed. Read the group and preview again.
 For a 429 (exit 7), wait `retry_after_seconds`. Nothing was changed.
 
+For `set-hints` and `create-ad-group`, `--hints-file -` reads up to 4 MiB from stdin.
+For a larger input, pass a file path instead. Each list can contain up to 2,000 hints.
+
 If `--like` has an incomplete or unsupported bid, choose another group or set `--target` explicitly.
 The billing event and any audience bid multipliers must still be readable. A 502 with `details.reason`
 `unreadable_answer` during this check means nothing was sent.
