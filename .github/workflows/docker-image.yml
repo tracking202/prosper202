@@ -4,7 +4,7 @@ name: Docker Image
 # or to composer.json reached Coolify and docker compose hosts unbuilt. This
 # builds the default (app) stage from a fresh pull, as a first deploy would,
 # and holds the image to the PHP release the Dockerfile names. The base is
-# pinned to a patch release (php:8.3.36-apache, not php:8.3-apache) because a
+# pinned to a patch release (php:8.3.38-apache, not php:8.3-apache) because a
 # host with the moving tag cached keeps building on the PHP it pulled first;
 # the check refuses a FROM line that is not pinned that way. The image's
 # vendor/ is held to composer.lock, the set the release zip ships.

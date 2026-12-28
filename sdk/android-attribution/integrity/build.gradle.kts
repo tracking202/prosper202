@@ -35,6 +35,8 @@ android {
     lint {
         abortOnError = true
         warningsAsErrors = true
+        // Reported, not failed: another project's release must not break this build.
+        informational += "GradleDependency"
     }
 
     testOptions {
@@ -45,7 +47,7 @@ android {
 
 dependencies {
     api(project(":core"))
-    // The standard request (StandardIntegrityManager), 1.6.0, the latest release.
+    // The standard request (StandardIntegrityManager). 1.7.0 needs Android 7.0 (API 24), above this SDK's minSdk.
     implementation("com.google.android.play:integrity:1.6.0")
 
     testImplementation(kotlin("test"))

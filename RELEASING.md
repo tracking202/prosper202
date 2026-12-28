@@ -202,7 +202,10 @@ This is the normal path. CI builds and publishes; you only tag.
    what an upgrader must do first (security, backup, a setting to check),
    the download and requirements, a short "What's new and what changed",
    and the version's `changelogs.txt` block under "Full changelog (for
-   developers)". `.github/` is not in the zip, so the file can land after
+   developers)". GitHub takes at most 125,000 characters, and the workflow
+   refuses longer notes: where the block does not fit, link
+   `changelogs.txt` at the tag and list the short `changelogs.json` lines
+   (1.9.80 does). `.github/` is not in the zip, so the file can land after
    the release checks without changing the tested tree.
 
 3. **Tag and push the tag.** The tag must be `v` + the exact version you set:

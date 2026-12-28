@@ -29,6 +29,8 @@ android {
     lint {
         abortOnError = true
         warningsAsErrors = true
+        // Reported, not failed: another project's release must not break this build.
+        informational += "GradleDependency"
     }
 
     testOptions {

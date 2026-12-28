@@ -67,7 +67,7 @@ jobs:
           PHP
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.3'   # matches go-cli/go.mod
 
@@ -102,6 +102,12 @@ jobs:
           fi
           if ! grep -q 'there is no downgrade' "${notes}"; then
             echo "::error::${notes} does not say that an upgrade needs a database backup and has no downgrade (RELEASING.md, \"Upgrades are one-way\")." >&2
+            exit 1
+          fi
+          # GitHub refuses a longer body, and only once the zips are built and signed.
+          length="$(LC_ALL=C.UTF-8 wc -m < "${notes}")"
+          if [ "${length}" -gt 125000 ]; then
+            echo "::error::${notes} is ${length} characters; GitHub takes at most 125000 (RELEASING.md, step 2)." >&2
             exit 1
           fi
           echo "path=${notes}" >> "$GITHUB_OUTPUT"
@@ -183,7 +189,7 @@ jobs:
             "dist/prosper202-${version}-upgrade.zip"
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: |
             dist/prosper202-*.zip
@@ -227,7 +233,7 @@ jobs:
 
       - name: Log in to GHCR
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
