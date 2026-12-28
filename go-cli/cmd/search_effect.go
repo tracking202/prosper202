@@ -1861,6 +1861,7 @@ var spendForAccount = regexp.MustCompile(`(?i)^(?:record|import|upload) (?:ad )?
 
 // An explicit request for a campaign's numbers asks for a report.
 var campaignNumbers = regexp.MustCompile(`(?i)\bcampaign [1-9][0-9]* numbers\b`)
+var campaignGrouping = regexp.MustCompile(`(?i)\bcampaign [1-9][0-9]* (?:numbers )?(?:by |per |over time\b)`)
 
 // A simple data export is a collection read. Require the entire clause
 // to match so that a condition on a subsequent action cannot disappear.
@@ -2058,6 +2059,19 @@ func addSearchSteps(tree commandTree, a *searchAnswer, limit int) {
 		}
 		if scoped {
 			part = directStep(tree, target, []string{resource, ask.verb})
+			// In "show tracker 9 then show campaign 4 by country", 4 is
+			// a report filter, not a quantity from the previous lookup.
+			// Only a read-only report can replace an unresolved step.
+			if target == "" && ask.intent == intentRead && !invalidSelection &&
+				!pointsBack(clause) && campaignGrouping.MatchString(clause) {
+				report := searchRequest(tree, clause, limit, ask)
+				if len(report.Results) > 0 {
+					first := report.Results[0]
+					if first.Effect == effectRead && strings.HasPrefix(first.Command, "p202 report ") {
+						part, scoped = report, false
+					}
+				}
+			}
 		} else {
 			part = searchRequest(tree, clause, limit, ask)
 			if path := collectionPath(collection); path != "" {

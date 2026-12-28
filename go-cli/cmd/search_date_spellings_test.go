@@ -142,3 +142,41 @@ func TestCampaignNumbersKeepTheRequestedGrouping(t *testing.T) {
 		})
 	}
 }
+
+func TestCampaignReportAsALaterRead(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, previous := range []string{"show tracker 9", "list the trackers", "show campaign 7"} {
+		for _, report := range []string{
+			"show campaign 4 numbers per day",
+			"show campaign 4 by country",
+			"show campaign 4 numbers by device",
+			"show campaign 4 over time",
+		} {
+			q := previous + " then " + report
+			t.Run(q, func(t *testing.T) {
+				alone := searchJSON(t, report, "--limit", "1")
+				a := searchJSON(t, q, "--limit", "1")
+				if len(a.Steps) != 2 || len(a.Steps[1].Results) != 1 || len(alone.Results) != 1 {
+					t.Fatalf("missing report step: %+v", a.Steps)
+				}
+				last := a.Steps[1]
+				result := last.Results[0]
+				if result.Command != alone.Results[0].Command || result.Effect != effectRead ||
+					result.Try != alone.Results[0].Try || last.GoodMatch != alone.GoodMatch {
+					t.Errorf("later read %+v, standalone %+v", last, alone)
+				}
+			})
+		}
+	}
+	for _, next := range []string{
+		"show campaign 0 numbers by country", "show campaign 04 by country", "show it by country",
+		"show campaign 4 numbers by country then delete it",
+		"show campaign 4 numbers by country then remove it",
+		"show campaign 4 numbers per day then apply it",
+	} {
+		a := searchJSON(t, "show tracker 9 then "+next)
+		if len(a.Steps) < 2 || a.Steps[len(a.Steps)-1].GoodMatch || len(a.Steps[len(a.Steps)-1].Results) > 0 {
+			t.Errorf("%s must not select a record: %+v", next, a.Steps)
+		}
+	}
+}
