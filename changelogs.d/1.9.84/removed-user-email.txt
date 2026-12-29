@@ -1,0 +1,2 @@
+-- Fixed: The email address of a user you removed can be given to another user again, under Users, in Personal settings and through the API.
+-- Changed: When the database refuses a value, the error log names the column and the error number, and no longer repeats the value.
