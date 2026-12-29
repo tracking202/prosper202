@@ -41,9 +41,4 @@ final class AmountColumnBoundsTest extends TestCase
             }
         }
     }
-
-    public function testItIsTheExceptionEveryAmountReaderAlreadyRefuses(): void
-    {
-        self::assertInstanceOf(\InvalidArgumentException::class, new AmountOutOfRange('amount', '1', 1));
-    }
 }

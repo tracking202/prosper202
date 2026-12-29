@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Identity;
 
+use Api\V3\Controllers\UsersController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Identity\CustomerId;
 
@@ -18,6 +19,20 @@ use Prosper202\Identity\CustomerId;
  */
 final class CustomerIdVectorsTest extends TestCase
 {
+    /** The key's answer says how to read it, and that is how a signature verifies. */
+    public function testTheLinkingKeysAnswerSaysItIsDecodedBeforeSigning(): void
+    {
+        $key = str_repeat('0f', 32);
+        $view = (new \ReflectionMethod(UsersController::class, 'identityKeyView'))->invoke(null, $key);
+        self::assertStringStartsWith('hex: decode ', $view['key_encoding'] ?? '');
+
+        $id = 'custom:1';
+        $decoded = hash_hmac('sha256', $id, (string) hex2bin($view['linking_key']));
+        $asText = hash_hmac('sha256', $id, $view['linking_key']);
+        self::assertTrue(CustomerId::verify($key, $id, $decoded));
+        self::assertFalse(CustomerId::verify($key, $id, $asText));
+    }
+
     /** @return array<string, mixed> */
     private static function vectors(): array
     {

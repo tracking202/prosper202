@@ -26,7 +26,7 @@ final class PaidConfirmation
     private const QUEUED = 1;
     private const REFUNDED_SHOPIFY = 3;
 
-    // Bound both queueing and retries by the sale's age. Bandit retains its
+    // Bound queueing, holding and retries by the sale's age. Bandit retains its
     // shared order credit markers for 30 days and attributes purchases for
     // at most seven days.
     private const MAX_CONFIRMATION_AGE_SECONDS = 7 * 86400;
@@ -51,7 +51,10 @@ final class PaidConfirmation
         }
     }
 
-    /** Only the paired endpoint explicitly enabled by the signed config may receive this event. */
+    /**
+     * Only the paired endpoint explicitly enabled by the signed config may receive this event. A stopped one's
+     * is held for its revival, as its sales and refunds are, and canSend() rechecks it then.
+     */
     private static function destination(Connection $conn, int $user, string $event = self::EVENT): ?array
     {
         // A visit read can predate a disconnect. Use current reads for both
@@ -68,12 +71,9 @@ final class PaidConfirmation
             || (!in_array('*', $config['enabled_events'], true) && !in_array($event, $config['enabled_events'], true))) {
             return null;
         }
-        $stmt = $conn->prepareWrite("SELECT webhook_id, webhook_url FROM 202_ltv_webhooks
-            WHERE user_id = ? AND webhook_id = ? AND status = 'active' AND webhook_url = BINARY ?
-              AND (subscribed_events = '' OR FIND_IN_SET(?, subscribed_events)) LOCK IN SHARE MODE");
-        $conn->bind($stmt, 'iiss', [$user, $hook, $config['hook_url'], $event]);
+        $webhook = (new MysqlWebhookRepository($conn))->subscriber($user, $hook, $event, lock: true);
 
-        return $conn->fetchOne($stmt);
+        return $webhook !== null && $webhook['webhook_url'] === $config['hook_url'] ? $webhook : null;
     }
 
     /**
