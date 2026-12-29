@@ -356,16 +356,16 @@ final class Connection
     {
         try {
             $result = $stmt->get_result();
+            if (!$result instanceof mysqli_result) {
+                $error = self::text(static fn (): string => $stmt->error, '(unknown)');
+                // A lock wait that ends inside a locking read is told here, not by execute().
+                $errno = self::number(static fn (): int => $stmt->errno);
+                $stmt->close();
+                throw new QueryException('MySQL get_result failed: ' . ($error !== '' ? self::withoutValues($errno, $error) : '(no result set)')
+                    . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
+            }
         } catch (\mysqli_sql_exception $refused) {
             throw self::refusedWithoutValues($refused);
-        }
-        if (!$result instanceof mysqli_result) {
-            $error = self::text(static fn (): string => $stmt->error, '(unknown)');
-            // A lock wait that ends inside a locking read is told here, not by execute().
-            $errno = self::number(static fn (): int => $stmt->errno);
-            $stmt->close();
-            throw new QueryException('MySQL get_result failed: ' . ($error !== '' ? self::withoutValues($errno, $error) : '(no result set)')
-                . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
         }
         return $result;
     }
@@ -444,7 +444,8 @@ final class Connection
                 if ($fetched === false) {
                     $error = self::text(static fn (): string => $stmt->error, '');
                     $errno = self::number(static fn (): int => $stmt->errno);
-                    throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? self::withoutValues($errno, $error) : '(unknown)'));
+                    throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? self::withoutValues($errno, $error) : '(unknown)')
+                        . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
                 }
                 $row = [];
                 foreach ($names as $i => $name) {
@@ -1052,9 +1053,10 @@ final class Connection
     /**
      * The driver's own exception, as the API's error mode throws it, without
      * the values: the same class and code. The original is not kept as the
-     * previous one, since a log that walks the chain would write it.
+     * previous one, since a log that walks the chain would write it. The
+     * API's own statement helpers rethrow through it too.
      */
-    private static function refusedWithoutValues(\mysqli_sql_exception $refused): \mysqli_sql_exception
+    public static function refusedWithoutValues(\mysqli_sql_exception $refused): \mysqli_sql_exception
     {
         $errno = (int) $refused->getCode();
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\Exception\DatabaseException;
+use Prosper202\Database\Connection;
 use Prosper202\Edge\ConfigChanges;
 
 /**
@@ -40,8 +41,13 @@ trait StatementHelpers
     protected function execute(\mysqli_stmt $stmt, string $message): void
     {
         ConfigChanges::beforeExecute($stmt);
-        // @phpstan-ignore-next-line this IS the checked-execute wrapper (analog of Connection::execute); no $this->conn exists, cannot self-route
-        if (!$stmt->execute()) {
+        try {
+            // @phpstan-ignore-next-line this IS the checked-execute wrapper (analog of Connection::execute); no $this->conn exists, cannot self-route
+            $ran = $stmt->execute();
+        } catch (\mysqli_sql_exception $refused) {
+            throw Connection::refusedWithoutValues($refused);
+        }
+        if (!$ran) {
             $stmt->close();
             throw new DatabaseException($message);
         }
@@ -55,10 +61,14 @@ trait StatementHelpers
      */
     protected function resultOf(\mysqli_stmt $stmt, string $message): \mysqli_result
     {
-        $result = $stmt->get_result();
-        if ($result === false) {
-            $stmt->close();
-            throw new DatabaseException($message);
+        try {
+            $result = $stmt->get_result();
+            if ($result === false) {
+                $stmt->close();
+                throw new DatabaseException($message);
+            }
+        } catch (\mysqli_sql_exception $refused) {
+            throw Connection::refusedWithoutValues($refused);
         }
         return $result;
     }
@@ -78,6 +88,6 @@ trait StatementHelpers
      */
     protected function transaction(callable $fn): mixed
     {
-        return (new \Prosper202\Database\Connection($this->db))->transaction($fn);
+        return (new Connection($this->db))->transaction($fn);
     }
 }

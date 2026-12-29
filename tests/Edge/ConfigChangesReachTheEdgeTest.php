@@ -120,7 +120,7 @@ final class ConfigChangesReachTheEdgeTest extends TestCase
     public function testEachSeamAsks(): void
     {
         $asks = [
-            '202-config/Database/Connection.php' => ['ConfigChanges::prepared($connection, $stmt, $sql);', "ConfigChanges::beforeExecute(\$stmt);\n        if (!\$stmt->execute()) {"],
+            '202-config/Database/Connection.php' => ['ConfigChanges::prepared($connection, $stmt, $sql);', "ConfigChanges::beforeExecute(\$stmt);\n        try {\n            \$ran = \$stmt->execute();"],
             'api/v3/Support/MysqliStatements.php' => ['ConfigChanges::prepared($this->db, $stmt, $sql);', 'ConfigChanges::beforeExecute($stmt);'],
             'api/v3/Support/StatementHelpers.php' => ['ConfigChanges::prepared($this->db, $stmt, $sql);', 'ConfigChanges::beforeExecute($stmt);'],
             '202-config/functions-shared.php' => ["ConfigChanges::beforeQuery(\$connection, \$sql);\n    \$result = \$connection->query(\$sql);"],

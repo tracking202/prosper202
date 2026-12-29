@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Database;
 
+use Api\V3\Support\MysqliStatements;
+use Api\V3\Support\StatementHelpers;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 
 /**
- * A statement Connection ran and the server refused: callers put the message
+ * A statement Connection or the API's helpers ran and the server refused: callers put the message
  * in the error log, so it names the key, the column and the errno, and never
  * a value that was sent. Asked of a real server, whose words these are, in
  * both error modes: the pages' (a false, which Connection reports) and PHP's
@@ -80,6 +82,61 @@ final class FailedStatementNamesNoValueIntegrationTest extends TestCase
         $errno = trim((string) array_pop($says), '[]');
         self::assertSame($errno, 'errno ' . $refused->getCode(), 'callers decide by the code');
         self::assertSaysWithoutTheValue($refused, $value, $says);
+    }
+
+    /**
+     * The API's own helpers run a statement without Connection.
+     *
+     * @dataProvider refusals
+     * @param list<string> $says
+     */
+    public function testTheApisStatementHelpersKeepNoValueEither(string $sql, string $value, array $says): void
+    {
+        $db = self::requireScratch();
+        mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+        $errno = (int) filter_var((string) array_pop($says), FILTER_SANITIZE_NUMBER_INT);
+        $helpers = [
+            'StatementHelpers' => new class ($db) {
+                use StatementHelpers;
+
+                public function __construct(private readonly \mysqli $db)
+                {
+                }
+
+                public function run(string $sql, string $value): void
+                {
+                    $stmt = $this->prepare($sql);
+                    $this->bind($stmt, 's', $value);
+                    $this->execute($stmt, 'Insert failed');
+                    $stmt->close();
+                }
+            },
+            'MysqliStatements' => new class ($db) {
+                use MysqliStatements;
+
+                public function __construct(private readonly \mysqli $db)
+                {
+                }
+
+                public function run(string $sql, string $value): void
+                {
+                    $stmt = $this->prepare($sql);
+                    $this->bind($stmt, 's', $value);
+                    $this->execute($stmt, 'Insert failed');
+                    $stmt->close();
+                }
+            },
+        ];
+        foreach ($helpers as $name => $helper) {
+            try {
+                $helper->run($sql, $value);
+                self::fail("$name: the server took the value");
+            } catch (\mysqli_sql_exception $refused) {
+                self::assertSame($errno, $refused->getCode(), $name);
+                self::assertNull($refused->getPrevious(), $name);
+                self::assertSaysWithoutTheValue($refused, $value, $says);
+            }
+        }
     }
 
     /** @return array<string, array{int}> */
