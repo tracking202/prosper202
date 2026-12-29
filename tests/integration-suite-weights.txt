@@ -4,7 +4,6 @@
 80 tests/Api/V3/StagedChangeEffectsServedIntegrationTest.php
 60 tests/Auth/SessionEndsWithUserIntegrationTest.php
 60 tests/Database/TablePartitionsIntegrationTest.php
-40 tests/Upgrade/EdgePartitionsUpgradeIntegrationTest.php
 15 tests/Upgrade/OldReleasePartitionsUpgradeIntegrationTest.php
 35 tests/Backup/BackupAndRestoreIntegrationTest.php
 33 tests/Ltv/LtvPagesPostedIdsIntegrationTest.php
@@ -12,6 +11,7 @@
 25 tests/User/RememberMeKeysRevokedIntegrationTest.php
 23 tests/Click/ReClickBackfillIntegrationTest.php
 22 tests/Auth/SessionGenerationIntegrationTest.php
+22 tests/Database/PartitionMaintenanceIntegrationTest.php
 22 tests/Ltv/WebhookDispatchIntegrationTest.php
 18 tests/DataEngine/ReClickRollupIntegrationTest.php
 20 tests/Setup/DestinationsPageIntegrationTest.php

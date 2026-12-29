@@ -6,7 +6,7 @@ import (
 )
 
 const partitionsWhole = `{"data":{"state":"unpartitioned","unpartitioned":[{"table":"202_clicks","rows_estimate":3000000,"size_bytes":925892608}],` +
-	`"notice":"1 of the 17 tables a new install partitions is in one piece here.","sql":null}}`
+	`"notice":"202_clicks is in one piece here.","sql":null}}`
 
 func TestSystemPartitionsListsTheTablesInOnePiece(t *testing.T) {
 	seen := updateServer(t, func(updateRequest) (int, string) { return 200, partitionsWhole })
@@ -20,7 +20,7 @@ func TestSystemPartitionsListsTheTablesInOnePiece(t *testing.T) {
 	if !strings.Contains(out, "202_clicks") || !strings.Contains(out, "3000000") {
 		t.Errorf("stdout = %q", out)
 	}
-	if !strings.Contains(errOut, "1 of the 17 tables") || !strings.Contains(errOut, "`p202 system partitions --sql`") {
+	if !strings.Contains(errOut, "202_clicks is in one piece") || !strings.Contains(errOut, "`p202 system partitions --sql`") {
 		t.Errorf("stderr = %q", errOut)
 	}
 }

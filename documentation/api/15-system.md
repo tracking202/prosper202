@@ -71,9 +71,11 @@ days of a new release).
 
 ## Table Partitions
 
-`GET /system/partitions` — which of the 17 tables a new install partitions are in one piece on this one.
+`GET /system/partitions` — which of the two tables a new install partitions by week, `202_clicks` and `202_dataengine`, are in one piece on this one.
 
-Before 1.9.82 Prosper202 took MySQL 8 for a server that cannot partition, so an install made on MySQL 8 has all of them in one piece. Tracking and reports work the same, and an upgrade does not change them. MariaDB installs are not affected.
+Before 1.9.82 Prosper202 took MySQL 8 for a server that cannot partition, so an install made on MySQL 8 has both in one piece. Tracking and reports work the same, and an upgrade does not change them. MariaDB installs are not affected. Reports over the last weeks read less of a table partitioned by week: with 1 million clicks on MySQL 8, a 30-day summary took about half the time.
+
+The other tables are in one piece by design. Installs made on MariaDB before 1.9.80 have 15 of them cut by ID; the cron job folds their empty partitions together, and there is nothing to do.
 
 | Field | Type | Description |
 | ----- | ---- | ----------- |
@@ -89,20 +91,19 @@ p202 system partitions --sql > partitions.sql   # or "Download the SQL" in Accou
 mysql -h HOST -u USER -p DATABASE < partitions.sql
 ```
 
-What it costs, measured on MySQL 8.0 with 3 million rows in each table:
+What it costs, measured on MySQL 8.0:
 
-| Table | Before | Copy | Free space the copy took | After |
-| ----- | ------ | ---- | ------------------------ | ----- |
-| `202_clicks` | 836 MB | 174 s | 883 MB | 883 MB |
-| `202_clicks_record` | 364 MB | 47 s | 430 MB | 434 MB |
-| `202_clicks_advance` | 564 MB | 41 s | 622 MB | 622 MB |
-| `202_clicks_site` | 304 MB | 28 s | 399 MB | 399 MB |
+| Table | Rows | Before | Copy | After |
+| ----- | ---- | ------ | ---- | ----- |
+| `202_clicks` | 1 million | 281 MB | 19 s | 283 MB |
+| `202_dataengine` | 1 million | 405 MB | 13 s | 405 MB |
+| `202_clicks` | 3 million | 836 MB | 174 s | 883 MB |
 
-- **Time:** 9 to 58 seconds for each million rows of a table there (4 cores, shared with other work), and up to a minute more in all to make the empty partitions of the 17 tables. It depends on your disk.
+- **Time:** 13 to 58 seconds for each million rows of a table there (4 cores, shared with other work), more for each row as the table grows. It depends on your disk.
 - **Clicks wait.** Reads of a table go on while it is copied. A write to it waits until the copy is done, so clicks and conversions wait too, and a visitor whose redirect waits longer than your server allows gets an error. With 600,000 clicks in `202_clicks` the longest redirect took 59 seconds, and every click was recorded. Do it when traffic is low or paused.
-- **Disk:** room for a second copy of the largest table and a fifth more. The empty partitions then take about 300 MB in all, in about 2,000 files.
+- **Disk:** room for a second copy of the largest table and a fifth more.
 - **If it stops:** a statement that fails or is killed leaves its table as it was. The SQL gives up on a table after 30 seconds when a long read holds it, rather than hold every click behind that read. Get the SQL again: it lists only the tables still in one piece.
-- **Clicks already recorded** stay together in the first weekly partition of `202_clicks` and `202_dataengine`; new weeks get their own, as on an install that starts today.
+- **Clicks already recorded** stay together in the first weekly partition of `202_clicks` and `202_dataengine`; new weeks get their own, which the cron job adds.
 
 ## Cron Status
 

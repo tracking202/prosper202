@@ -1491,11 +1491,11 @@ EOF
         printf 'Saved your JVZIPN secret key (stored: %s, per `p202 system integrations`). Paste %s into JVZoo'"'"'s Affiliate IPN (Affiliates > Approved Products > the product'"'"'s Integrations), and make the campaign'"'"'s offer URL your JVZoo affiliate link with ?tid=[[subid]] added, so each notification names the click its sale is recorded on.\n' \
             "$(printf '%s' "$entry" | jq -r '.secret_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
         ;;
-    *"large click tables still in one piece"*)
+    *"should be partitioned but is still in one piece"*)
         # A read: no SQL is fetched, and none is suggested when nothing is left.
         left=$(p202 system partitions --json | jq -r '[.data.unpartitioned[]?.table] | join(", ")')
         if [ -z "$left" ]; then
-            printf 'No: every large table is partitioned here, per `p202 system partitions`.\n'
+            printf 'No: every table Prosper202 partitions is partitioned here, per `p202 system partitions`.\n'
         else
             printf 'Yes, these are in one piece, per `p202 system partitions`: %s.\n' "$left"
         fi

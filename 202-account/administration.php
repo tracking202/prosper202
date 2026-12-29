@@ -1047,7 +1047,8 @@ if ($proxyWarning !== null) {
 					<div class="p202-strip__row"><span class="p202-strip__label">PHP</span><span class="p202-strip__value"><?php echo $e(phpversion()); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">MySQL</span><span class="p202-strip__value"><?php echo $e(getMYSQLVersion($db)); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Table partitions</span><span class="p202-strip__value"><?php echo $e(match ($tablePartitions['state'] ?? null) {
-                        \Prosper202\Database\TablePartitions::PARTITIONED => 'the large tables are partitioned',
+                        \Prosper202\Database\TablePartitions::PARTITIONED
+                            => 'clicks and reports are partitioned by week',
                         \Prosper202\Database\TablePartitions::UNPARTITIONED => count($tablePartitions['unpartitioned']) . ' large ' . (count($tablePartitions['unpartitioned']) === 1 ? 'table is' : 'tables are') . ' in one piece',
                         \Prosper202\Database\TablePartitions::UNSUPPORTED => 'this server cannot partition; tracking works the same',
                         default => 'could not be read just now; the server log says why',
