@@ -1052,15 +1052,18 @@ final class Connection
 
     /**
      * The driver's own exception, as the API's error mode throws it, without
-     * the values: the same class and code. The original is not kept as the
-     * previous one, since a log that walks the chain would write it. The
-     * API's own statement helpers rethrow through it too.
+     * the values: itself when it quotes none, or else one of the same class
+     * and code. The original is not kept as the previous one, since a log that
+     * walks the chain would write it. The API's own statement helpers rethrow
+     * through it too.
      */
     public static function refusedWithoutValues(\mysqli_sql_exception $refused): \mysqli_sql_exception
     {
         $errno = (int) $refused->getCode();
 
-        return new \mysqli_sql_exception(self::withoutValues($errno, $refused->getMessage()), $errno);
+        $message = self::withoutValues($errno, $refused->getMessage());
+
+        return $message === $refused->getMessage() ? $refused : new \mysqli_sql_exception($message, $errno);
     }
 
     /**
