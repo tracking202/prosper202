@@ -126,7 +126,7 @@ final class PersonDataIntegrationTest extends PersonDataTestCase
                 []
             );
             self::assertNotNull($receipt);
-            self::assertNotNull($queue->accept('gpb', $receipt, time()));
+            self::assertNotNull($queue->accept('gpb', $receipt));
         }
         // One that gave up keeps what it was sent for 30 days.
         self::sql("UPDATE 202_postback_queue SET status = 'failed', finished_at = 1 WHERE click_id = {$this->clicks['laptop']}");

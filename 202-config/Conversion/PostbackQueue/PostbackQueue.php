@@ -46,9 +46,15 @@ final class PostbackQueue
     {
     }
 
-    /** The receipt's id once it is committed; null when this postback is to be recorded before it is answered. */
-    public function accept(string $endpoint, Receipt $receipt, int $now): ?int
+    /**
+     * The receipt's id once it is committed; null when this postback is to be
+     * recorded before it is answered. It is received when its sale is dated,
+     * which is when the request came: a second look at the clock can be a
+     * second later.
+     */
+    public function accept(string $endpoint, Receipt $receipt): ?int
     {
+        $came = (int) $receipt->log['conv_time'];
         $payload = $receipt->encode();
         if ($payload === null || $this->isOnFile($receipt) || $this->unfinishedOf($receipt->clickId()) >= self::MAX_PER_CLICK) {
             return null;
@@ -57,7 +63,7 @@ final class PostbackQueue
             'INSERT INTO 202_postback_queue (user_id, click_id, endpoint, status, next_attempt_at, received_at, payload)'
             . " VALUES (?, ?, ?, 'queued', ?, ?, ?)"
         );
-        $this->conn->bind($stmt, 'iisiis', [$receipt->userId(), $receipt->clickId(), $endpoint, $now, $now, $payload]);
+        $this->conn->bind($stmt, 'iisiis', [$receipt->userId(), $receipt->clickId(), $endpoint, $came, $came, $payload]);
 
         return $this->conn->executeInsert($stmt);
     }
