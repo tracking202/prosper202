@@ -112,9 +112,9 @@ final class DestinationQueue
             $id = (int) $row['destination_id'];
             if ($campaigns === null) {
                 // Keep a visible, retryable failure without scheduling an attempt.
-                $this->insert($userId, $id, $convId, $now, self::filterError($id));
+                $this->insert($userId, $id, $convId, self::KIND_CONVERSION, 'failed', $now, self::filterError($id));
             } elseif ($campaigns === [] || in_array($campaignId, $campaigns, true)) {
-                $queued += $this->insert($userId, $id, $convId, $now);
+                $queued += $this->insert($userId, $id, $convId, self::KIND_CONVERSION, 'pending', $now);
             }
         }
 
@@ -350,7 +350,7 @@ final class DestinationQueue
             $rows = $this->conn->fetchAll($stmt);
             foreach ($rows as $row) {
                 $after = (int) $row['conv_id'];
-                $queued += $this->insert($userId, $destinationId, $after, $now);
+                $queued += $this->insert($userId, $destinationId, $after, self::KIND_CONVERSION, 'pending', $now);
             }
             if (count($rows) < 500) {
                 return ['queued' => $queued, 'more' => false];
@@ -809,15 +809,21 @@ final class DestinationQueue
         return "not sent: destination $destinationId's campaign filter cannot be read; save its campaigns again";
     }
 
-    private function insert(int $userId, int $destinationId, int $convId, int $now, ?string $error = null): int
-    {
+    private function insert(
+        int $userId,
+        int $destinationId,
+        ?int $convId,
+        string $kind,
+        string $status,
+        int $now,
+        ?string $error = null
+    ): int {
         // ON DUPLICATE KEY, not IGNORE: a replayed conversion queues once, and nothing is truncated in silence.
         $stmt = $this->conn->prepareWrite('INSERT INTO `' . TableRegistry::DESTINATION_DELIVERIES
             . '` (user_id, destination_id, conv_id, kind, status, attempts, next_attempt_at, created_at, last_error)
              VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
              ON DUPLICATE KEY UPDATE delivery_id = delivery_id');
-        $this->conn->bind($stmt, 'iiissiis', [$userId, $destinationId, $convId, self::KIND_CONVERSION,
-            $error === null ? 'pending' : 'failed', $now, $now, $error]);
+        $this->conn->bind($stmt, 'iiissiis', [$userId, $destinationId, $convId, $kind, $status, $now, $now, $error]);
 
         return $this->conn->executeUpdate($stmt);
     }
