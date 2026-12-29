@@ -473,8 +473,25 @@ final class NestedBodyValuesAreCheckedTest extends TestCase
      */
     private static function scan(array $files, array $registry): array
     {
+        // Every rule is about a $payload, a function beside one, or a function
+        // the registry names; the rest of the tree's tokens are 330 MB.
+        $names = ['$payload'];
+        foreach ($registry as $id => $keys) {
+            $ids = [$id];
+            foreach ($keys as $entry) {
+                array_push($ids, ...($entry['checked_by'] ?? []), ...array_keys($entry['contains'] ?? []));
+            }
+            foreach ($ids as $named) {
+                $names[] = explode('::', $named)[0];
+            }
+        }
+        $names = '~' . implode('|', array_map(static fn (string $name): string => preg_quote($name, '~'), array_unique($names))) . '~';
+
         $functions = [];
         foreach ($files as $path => $source) {
+            if (SourceScan::countMatches($names, $source, $path) === 0) {
+                continue;
+            }
             foreach (self::functions($path, $source) as $id => $function) {
                 // Two classes of one short name would share an id; the later
                 // one is kept under its path so neither is lost.

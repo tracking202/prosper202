@@ -266,6 +266,12 @@ var searchKnownMisses = map[string]string{
 	"setup-code-006-a-tracking-test-that-leaves-the-reports-alone":      "\"try a click and a sale\" and \"fake\" name no check, and \"ads\", \"click\" and \"reports\" name other commands; \"test my tracking\" finds setup check first",
 	"deliveries-001-has-the-webhook-been-sent":                          "a host name, a payment and \"not heard about it\" crowd out \"sent it out\"; ltv webhooks create first",
 	"integrations-001-which-connection-is-broken":                       "list what works and test one: two tasks; integration list first, integration test postbacks second or later",
+	"course-003-four-models-are-added-and-the-default-stays":            "naming the models says first touch and last touch, which is how attribution breakdown compares them: that first, attribution model create second",
+	"course-004-models-already-there-are-not-made-again":                "\"make sure we have\" is a lookup before a create: attribution model update first",
+	"course-007-the-journeys-behind-five-sales":                         "\"how long before the sale\" reads as the click-to-sale delay: report late-sales first",
+	"course-008-a-source-with-no-part-in-any-sale":                      "\"recent sales\" reads as sales still to come: report late-sales first",
+	"course-012-a-read-only-key-cannot-make-a-key":                      "the expected command is the check at the end (whoami, config test); user apikey create, the task asked, is first",
+	"course-013-one-touch-share-against-last-week":                      "two reports in one ask; \"loses money\" is report losers' task, first",
 }
 
 // The agent-eval asks are what an agent is actually asked, each with the

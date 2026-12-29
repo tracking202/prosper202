@@ -32,7 +32,7 @@ on:
         type: boolean
         default: false
       tuning_cases:
-        description: Tuning cases (0 for all 70)
+        description: Tuning cases (0 for all 79)
         type: number
         default: 14
       held_out_cases:
