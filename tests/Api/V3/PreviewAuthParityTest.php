@@ -39,6 +39,12 @@ final class PreviewAuthParityTest extends TestCase
     /** @var list<array{0:int|string,1:string,2:int}> */
     private array $t = [];
 
+    /** @after PHPUnit keeps this object until the run ends, and the tokens are 8 MB of it. */
+    protected function forgetTheTokens(): void
+    {
+        $this->t = [];
+    }
+
     public function testEveryPreviewAsksForWhatItsDeleteAsksFor(): void
     {
         [$real, $preview] = $this->deletes((string) file_get_contents(dirname(__DIR__, 3) . '/api/v3/index.php'));

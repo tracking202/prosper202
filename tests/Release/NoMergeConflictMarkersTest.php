@@ -75,9 +75,15 @@ final class NoMergeConflictMarkersTest extends TestCase
         if (is_link($full) || !is_file($full)) {
             return null;
         }
+        // The start alone first: the location databases are 90 MB.
+        $start = file_get_contents($full, false, null, 0, 8000);
+        self::assertIsString($start, 'could not read ' . $path);
+        if (str_contains($start, "\0")) {
+            return null;
+        }
         $source = file_get_contents($full);
         self::assertIsString($source, 'could not read ' . $path);
 
-        return str_contains(substr($source, 0, 8000), "\0") ? null : $source;
+        return $source;
     }
 }

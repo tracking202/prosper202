@@ -102,6 +102,12 @@ final class OurAddressesTest extends TestCase
         self::assertGreaterThan(1000, count($files), 'git ls-files listed almost nothing');
         foreach ($files as $path) {
             if (is_file("$root/$path") && !is_link("$root/$path")) {
+                // The location databases are 90 MB: a binary file is known by its start.
+                $start = file_get_contents("$root/$path", false, null, 0, 8000);
+                self::assertIsString($start, $path);
+                if (str_contains($start, "\0")) {
+                    continue;
+                }
                 $source = file_get_contents("$root/$path");
                 self::assertIsString($source, $path);
                 yield $path => $source;

@@ -15,6 +15,7 @@
 
     <extensions>
         <extension class="Tests\Support\OfflineRun" file="tests/Support/OfflineRun.php" />
+        <extension class="Tests\Support\KeptMemory" file="tests/Support/KeptMemory.php" />
     </extensions>
 
     <testsuites>
