@@ -370,3 +370,11 @@ upx.php body -- a landing page answers a refusing browser with the proof its lat
 (at the end) 202_dirty_hours -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
 (at the end) 202_repeat_visit_superseded -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
 (at the end) 202_revenue_events -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
+(at the end) 202_schema_repairs -- the revision of the 1.9.84 upgrade step
+(at the end) 202_conversion_contact_hashes -- a new table of 1.9.84
+(at the end) 202_home_offer_answers -- a new table of 1.9.84
+(at the end) 202_home_offers -- a new table of 1.9.84
+(at the end) 202_link_checks -- a new table of 1.9.84
+(at the end) 202_link_rule_switches -- a new table of 1.9.84
+(at the end) 202_payment_references -- a new table of 1.9.84
+(at the end) 202_weekly_briefs -- a new table of 1.9.84
