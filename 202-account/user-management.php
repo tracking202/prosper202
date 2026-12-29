@@ -179,7 +179,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		// without changing the email was refused as a duplicate.
 		try {
 			$emailTaken = $queries->row(
-				'SELECT user_id FROM 202_users WHERE user_email = ? AND user_id != ? LIMIT 1',
+				'SELECT user_id FROM 202_users WHERE user_email = ? AND user_id != ? AND user_deleted != 1 LIMIT 1',
 				'si',
 				[$posted['user_email'], $editing ? $editUserId : 0]
 			) !== null;

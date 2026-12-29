@@ -642,7 +642,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			if (!isset($error['user_email'])) {
 				try {
 					$ownEmailInUse = $queries->row(
-						'SELECT user_id FROM 202_users WHERE user_email = ? AND user_id != ? LIMIT 1',
+						'SELECT user_id FROM 202_users WHERE user_email = ? AND user_id != ? AND user_deleted != 1 LIMIT 1',
 						'si',
 						[$submittedEmail, (int) $_SESSION['user_own_id']]
 					) !== null;

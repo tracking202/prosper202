@@ -185,17 +185,36 @@ final class MysqlCompanyRepository
             return $this->conn->executeInsert($stmt);
         } catch (RuntimeException $e) {
             // Locale-independent duplicate-key detection (one of the unique
-            // keys firing under a concurrent create). The key name in the
-            // error tells us which contract was violated.
+            // keys firing under a concurrent create).
             if (Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
                 throw new CompanyConflictException(
-                    str_contains($e->getMessage(), 'uniq_user_domain')
+                    $this->domainIsAnothers($userId, $normalizedDomain, 0)
                         ? 'Domain ' . (string) $normalizedDomain . ' already belongs to another company'
                         : 'Company "' . $name . '" already exists; use PATCH to modify it'
                 );
             }
             throw $e;
         }
+    }
+
+    /**
+     * Whether a write refused as a duplicate was refused for its domain, rather
+     * than its name. Asked of the rows: the server's message names the key in
+     * its own language. A locking read, since a caller's transaction may hold a
+     * snapshot from before the other company was written.
+     */
+    private function domainIsAnothers(int $userId, ?string $domain, int $companyId): bool
+    {
+        if ($domain === null) {
+            return false;
+        }
+        $stmt = $this->conn->prepareWrite(
+            'SELECT company_id FROM 202_companies
+             WHERE user_id = ? AND domain = ? AND company_id <> ? LIMIT 1 LOCK IN SHARE MODE'
+        );
+        $this->conn->bind($stmt, 'isi', [$userId, $domain, $companyId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
     }
 
     /**
@@ -527,7 +546,7 @@ final class MysqlCompanyRepository
                 // The unique key fired under a concurrent create/patch — a
                 // conflict (409), matching the create path's race handling.
                 throw new CompanyConflictException(
-                    str_contains($e->getMessage(), 'uniq_user_domain')
+                    $this->domainIsAnothers($userId, $normalizedDomain, $companyId)
                         ? 'Domain ' . (string) $normalizedDomain . ' already belongs to another company'
                         : 'Another company already uses that name; merge the two companies instead of renaming'
                 );

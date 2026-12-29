@@ -470,10 +470,16 @@ class UsersController
         return $out;
     }
 
-    /** Whether an account other than $selfId holds $value in $column (user_name or user_email). */
+    /**
+     * Whether an account other than $selfId holds $value in $column (user_name or
+     * user_email). A removed user's email is free again; their name is not
+     * (`user_name` is a UNIQUE key).
+     */
     private function takenByAnother(string $column, string $value, ?int $selfId): bool
     {
-        $stmt = $this->prepare("SELECT user_id FROM 202_users WHERE $column = ? AND user_id <> ? LIMIT 1");
+        $stmt = $this->prepare($column === 'user_email'
+            ? 'SELECT user_id FROM 202_users WHERE user_email = ? AND user_id <> ? AND user_deleted <> 1 LIMIT 1'
+            : 'SELECT user_id FROM 202_users WHERE user_name = ? AND user_id <> ? LIMIT 1');
         $self = $selfId ?? 0;
         $this->bind($stmt, 'si', $value, $self);
         $this->execute($stmt, 'Lookup failed');

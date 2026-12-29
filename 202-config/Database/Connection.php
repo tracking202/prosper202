@@ -197,19 +197,24 @@ final class Connection
             $taken[$handle] = true;
         }
         ConfigChanges::beforeExecute($stmt);
-        if (!$stmt->execute()) {
+        try {
+            $ran = $stmt->execute();
+        } catch (\mysqli_sql_exception $refused) {
+            throw self::refusedWithoutValues($refused);
+        } finally {
+            unset($this->boundValues[spl_object_id($stmt)]);
+        }
+        if (!$ran) {
             $error = self::text(static fn (): string => $stmt->error, '(unknown)');
             $errno = self::number(static fn (): int => $stmt->errno);
-            unset($this->boundValues[spl_object_id($stmt)]);
             $stmt->close();
             // The errno tag makes error-class detection (deadlock, duplicate
             // key, unknown column) locale-independent — the message text
             // follows the server's lc_messages setting.
             throw new QueryException(
-                'MySQL execute failed: ' . $error . ($errno > 0 ? ' [errno ' . $errno . ']' : '')
+                'MySQL execute failed: ' . self::withoutValues($errno, $error) . ($errno > 0 ? ' [errno ' . $errno . ']' : '')
             );
         }
-        unset($this->boundValues[spl_object_id($stmt)]);
     }
 
     /**
@@ -329,7 +334,7 @@ final class Connection
         $errno = self::number(static fn (): int => $stmt->errno);
         $result->free();
         $stmt->close();
-        throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? $error : '(unknown)')
+        throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? self::withoutValues($errno, $error) : '(unknown)')
             . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
     }
 
@@ -349,14 +354,18 @@ final class Connection
      */
     private function resultSet(object $stmt): mysqli_result
     {
-        $result = $stmt->get_result();
-        if (!$result instanceof mysqli_result) {
-            $error = self::text(static fn (): string => $stmt->error, '(unknown)');
-            // A lock wait that ends inside a locking read is told here, not by execute().
-            $errno = self::number(static fn (): int => $stmt->errno);
-            $stmt->close();
-            throw new QueryException('MySQL get_result failed: ' . ($error !== '' ? $error : '(no result set)')
-                . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
+        try {
+            $result = $stmt->get_result();
+            if (!$result instanceof mysqli_result) {
+                $error = self::text(static fn (): string => $stmt->error, '(unknown)');
+                // A lock wait that ends inside a locking read is told here, not by execute().
+                $errno = self::number(static fn (): int => $stmt->errno);
+                $stmt->close();
+                throw new QueryException('MySQL get_result failed: ' . ($error !== '' ? self::withoutValues($errno, $error) : '(no result set)')
+                    . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
+            }
+        } catch (\mysqli_sql_exception $refused) {
+            throw self::refusedWithoutValues($refused);
         }
         return $result;
     }
@@ -423,10 +432,20 @@ final class Connection
                 throw new QueryException('MySQL bind_result failed: ' . self::text(static fn (): string => $stmt->error, '(unknown)'));
             }
             $count = 0;
-            while (($fetched = $stmt->fetch()) !== null) {
+            while (true) {
+                try {
+                    $fetched = $stmt->fetch();
+                } catch (\mysqli_sql_exception $refused) {
+                    throw self::refusedWithoutValues($refused);
+                }
+                if ($fetched === null) {
+                    break;
+                }
                 if ($fetched === false) {
                     $error = self::text(static fn (): string => $stmt->error, '');
-                    throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? $error : '(unknown)'));
+                    $errno = self::number(static fn (): int => $stmt->errno);
+                    throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? self::withoutValues($errno, $error) : '(unknown)')
+                        . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
                 }
                 $row = [];
                 foreach ($names as $i => $name) {
@@ -1011,6 +1030,40 @@ final class Connection
         } catch (\Error) {
             return $otherwise;
         }
+    }
+
+    /**
+     * The server's message for a statement that ran, without the values it
+     * quotes: callers log it. Values are bound, so an unknown column (1054) is
+     * a name, and callers read which. prepare() sends no value and keeps its
+     * message whole.
+     */
+    private static function withoutValues(int $errno, string $error): string
+    {
+        if ($errno === 1054) {
+            return $error;
+        }
+        if (!function_exists('p202FailedQueryMessage')) {
+            require_once dirname(__DIR__) . '/mysql-error-args.php';
+        }
+
+        return p202FailedQueryMessage($errno, $error);
+    }
+
+    /**
+     * The driver's own exception, as the API's error mode throws it, without
+     * the values: itself when it quotes none, or else one of the same class
+     * and code. The original is not kept as the previous one, since a log that
+     * walks the chain would write it. The API's own statement helpers rethrow
+     * through it too.
+     */
+    public static function refusedWithoutValues(\mysqli_sql_exception $refused): \mysqli_sql_exception
+    {
+        $errno = (int) $refused->getCode();
+
+        $message = self::withoutValues($errno, $refused->getMessage());
+
+        return $message === $refused->getMessage() ? $refused : new \mysqli_sql_exception($message, $errno);
     }
 
     /**

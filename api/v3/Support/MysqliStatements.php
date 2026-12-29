@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\Exception\DatabaseException;
+use Prosper202\Database\Connection;
 use Prosper202\Edge\ConfigChanges;
 
 /**
@@ -41,8 +42,13 @@ trait MysqliStatements
     private function execute(\mysqli_stmt $stmt, string $message = 'Statement execution failed'): void
     {
         ConfigChanges::beforeExecute($stmt);
-        // @phpstan-ignore-next-line prosper202.directStmtCall — this IS the centralized checked-execute wrapper (no Connection instance; routing through $this->conn would self-recurse)
-        if (!$stmt->execute()) {
+        try {
+            // @phpstan-ignore-next-line prosper202.directStmtCall — this IS the centralized checked-execute wrapper (no Connection instance; routing through $this->conn would self-recurse)
+            $ran = $stmt->execute();
+        } catch (\mysqli_sql_exception $refused) {
+            throw Connection::refusedWithoutValues($refused);
+        }
+        if (!$ran) {
             $stmt->close();
             throw new DatabaseException($message);
         }
@@ -50,10 +56,14 @@ trait MysqliStatements
 
     private function result(\mysqli_stmt $stmt): \mysqli_result
     {
-        $result = $stmt->get_result();
-        if ($result === false) {
-            $stmt->close();
-            throw new DatabaseException('Result retrieval failed');
+        try {
+            $result = $stmt->get_result();
+            if ($result === false) {
+                $stmt->close();
+                throw new DatabaseException('Result retrieval failed');
+            }
+        } catch (\mysqli_sql_exception $refused) {
+            throw Connection::refusedWithoutValues($refused);
         }
         return $result;
     }

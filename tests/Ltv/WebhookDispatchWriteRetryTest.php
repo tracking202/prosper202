@@ -61,16 +61,17 @@ final class WebhookDispatchWriteRetryTest extends TestCase
     public function testALockWaitTimeoutOrAnotherErrorIsNotRunAgain(): void
     {
         foreach ([
-            new \mysqli_sql_exception('Lock wait timeout exceeded', 1205),
-            new \mysqli_sql_exception("Duplicate entry 'Deadlock found' for key 'PRIMARY'", 1062),
-        ] as $error) {
+            'Lock wait timeout exceeded' => new \mysqli_sql_exception('Lock wait timeout exceeded', 1205),
+            // Connection passes it on without the value it quotes.
+            "Duplicate entry ? for key 'PRIMARY'" => new \mysqli_sql_exception("Duplicate entry 'Deadlock found' for key 'PRIMARY'", 1062),
+        ] as $passedOn => $error) {
             [$write, $repo] = self::repo();
             $write->whenQueryContainsExecuteThrows(self::SQL, $error);
             try {
                 $repo->holdDelivery(7, 5, 1300, 1000);
                 self::fail('errno ' . $error->getCode() . ' is passed on');
             } catch (\mysqli_sql_exception $e) {
-                self::assertSame($error, $e);
+                self::assertSame([$error->getCode(), $passedOn], [$e->getCode(), $e->getMessage()]);
             }
             self::assertCount(1, $write->statementsContaining(self::SQL));
         }
