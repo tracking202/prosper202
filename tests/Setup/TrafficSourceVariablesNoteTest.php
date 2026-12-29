@@ -152,7 +152,7 @@ final class TrafficSourceVariablesNoteTest extends TestCase
         self::assertStringContainsString('<?php echo $tsSplitsColumn; ?>', $page);
         foreach (
             ['Nothing was taken from the other user', 'record their custom variable values again',
-            'values recorded earlier'] as $said
+            'within three minutes of the split', 'values recorded earlier'] as $said
         ) {
             self::assertStringContainsString($said, TrafficSourceOwners::SPLITS_NOTE);
         }

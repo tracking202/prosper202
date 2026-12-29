@@ -23,6 +23,8 @@ var setupCmd = &cobra.Command{
 	Short: "First-run steps, and whether tracking works",
 	Long: "  p202 setup health    the latest click, postback and conversion, the cron job, the postback\n" +
 		"                       queue and the tracking domain, in one answer; nothing is sent\n" +
+		"  p202 setup audit     every link, offer, redirector and landing page looked over, with the\n" +
+		"                       problems that lose money first; changes nothing\n" +
 		"  p202 setup progress  how far this account is from its first conversion, and the next step\n" +
 		"  p202 setup check     records a test click and conversion and reads both back; with --url,\n" +
 		"                       through the postback or pixel URL you gave a network",

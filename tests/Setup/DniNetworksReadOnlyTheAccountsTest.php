@@ -28,11 +28,14 @@ use Tests\Support\SourceScan;
  *    expression reads `$_SESSION['user_id']` (or `user_own_id`, the same id
  *    at sign-in) bare, cast, or through `$db->real_escape_string()`, or names
  *    a variable or `$name['key']` that every assignment in its file sets that
- *    way; a `?` only in DniNetworks, as its statement's first placeholder,
+ *    way; a `?` in DniNetworks, as its statement's first placeholder,
  *    where every public method binds $userId first or hands it on, and every
  *    caller passes the session's account as $userId, or, in a class of
  *    HANDS_ON, the readonly account every `new` of it was given (the
- *    session's, or the API key's own user); or another table's
+ *    session's, or the API key's own user); a `?` in a page, whose statement
+ *    is written in the call that runs it (PageQueries' methods,
+ *    p202_setup_rows()) with the session's account in that place of the list
+ *    of values written there; or another table's
  *    user_id the same statement ties so. A literal (`'1'`), any other hole,
  *    an OR anywhere in the statement, or no comparison at all is refused,
  *    unless WITHOUT_ACCOUNT lists it.
@@ -76,11 +79,11 @@ final class DniNetworksReadOnlyTheAccountsTest extends TestCase
     private const READS_THE_KEY = [
         'tracking202/ajax/dni_get_offers.php' => [
             'SELECT dni.networkId, dni.apiKey, dni.affiliateId, dni.name, 2u.install_hash FROM 202_dni_networks AS dni'
-                . " LEFT JOIN 202_users AS 2u USING(user_id) WHERE dni.user_id = '…' AND dni.id = '…'"
+                . ' LEFT JOIN 202_users AS 2u USING(user_id) WHERE dni.user_id = ? AND dni.id = ?'
                 => 'the offer browser\'s calls to the service (getDniOffers() and its siblings)',
         ],
         'tracking202/setup/aff_campaigns.php' => [
-            'SELECT networkId, apiKey, affiliateId FROM 202_dni_networks WHERE user_id = "…" AND id = "…"'
+            'SELECT networkId, apiKey, affiliateId FROM 202_dni_networks WHERE user_id = ? AND id = ?'
                 => 'setupDniOfferTrack(), when a campaign is set up from a network offer',
         ],
         self::CLASS_FILE => [
@@ -500,6 +503,28 @@ final class DniNetworksReadOnlyTheAccountsTest extends TestCase
             "\$s = 'SELECT id FROM 202_dni_networks WHERE user_id = ?';",
             'a `?`',
         ];
+        $by = 'SELECT id FROM 202_dni_networks WHERE id = ? AND user_id = ?';
+        yield 'bound to the session\'s' => [
+            "\$queries->row('$by', 'ii', [\$id, (int) \$_SESSION['user_id']]);",
+            null,
+        ];
+        yield 'bound to its name' => [$session . "\$queries->rows('$by', 'ii', [\$id, \$u,]);", null];
+        yield 'bound in a setup page' => [$session . "p202_setup_rows(\$db, '$by', 'ii', [\$id, \$u]);", null];
+        yield 'bound after a spread' => [$session . "\$queries->write('$by', 'ii', [...\$more, \$u]);", null];
+        yield 'bound to another place' => [$session . "\$queries->row('$by', 'ii', [\$u, \$id]);", 'not the session\'s account'];
+        yield 'bound to a posted id' => [
+            "\$queries->row('$by', 'ii', [\$id, (int) \$_POST['user_id']]);",
+            'not the session\'s account',
+        ];
+        yield 'bound between spreads' => [$session . "\$queries->row('$by', 'ii', [...\$a, \$u, ...\$b]);", 'a spread'];
+        yield 'bound inside a spread' => [$session . "\$queries->row('$by', 'ii', [...\$both]);", 'a spread'];
+        yield 'bound from a variable' => [$session . "\$queries->row('$by', 'ii', \$values);", 'a `?`'];
+        yield 'bound to a name written twice' => [
+            $session . "\$u = 1; \$queries->row('$by', 'ii', [\$id, \$u]);",
+            'not the session\'s account',
+        ];
+        yield 'bound with too few values' => [$session . "\$queries->row('$by', 'ii', [\$u]);", 'not the session\'s account'];
+        yield 'bound by another method' => [$session . "\$queries->fetch('$by', 'ii', [\$id, \$u]);", 'a `?`'];
         yield 'a name written twice' => [$session . '$u = $other; ' . $read, $other];
         yield 'a compound write' => [$session . '$u .= "1"; ' . $read, $other];
         yield 'an increment' => [$session . '$u++; ' . $read, $other];
@@ -564,14 +589,13 @@ final class DniNetworksReadOnlyTheAccountsTest extends TestCase
         string $file = 'planted.php'
     ): void {
         $code = '<?php ' . $code;
-        $names = self::sessionNames(self::tokens($code));
         $found = 0;
         foreach (AssembledStrings::of($code) as ['text' => $text, 'holes' => $holes]) {
             if (!self::namesTheTable($text)) {
                 continue;
             }
             $found++;
-            $why = self::accountProblem($file, $text, $holes, $names);
+            $why = self::accountProblem($file, $text, $holes, $code);
             if ($refusal === null) {
                 self::assertNull($why, $code);
             } else {
@@ -623,11 +647,12 @@ final class DniNetworksReadOnlyTheAccountsTest extends TestCase
      * Why a statement does not name the session's account, or null.
      *
      * @param list<string> $holes
-     * @param array<string, true>|null $names the file's session names (read from the file when null)
+     * @param string|null $code the file's PHP (read from the file when null)
      */
-    private static function accountProblem(string $file, string $text, array $holes, ?array $names = null): ?string
+    private static function accountProblem(string $file, string $text, array $holes, ?string $code = null): ?string
     {
-        $names ??= self::sessionNames(self::tokens(self::servedFiles()[$file]));
+        $code ??= self::servedFiles()[$file];
+        $names = self::sessionNames(self::tokens($code));
         $verb = strtoupper((string) preg_replace('/^\s*(\w+).*$/s', '$1', $text));
         if (!in_array($verb, ['SELECT', 'UPDATE', 'DELETE', 'INSERT'], true)) {
             return "a statement the scan cannot read ($verb)";
@@ -683,11 +708,11 @@ final class DniNetworksReadOnlyTheAccountsTest extends TestCase
         if ($fills === []) {
             return 'names no account';
         }
-        $verdict = static function (array $fill) use ($text, $holes, $names, $file): ?string {
+        $verdict = static function (array $fill) use ($text, $holes, $names, $file, $code): ?string {
             [$value, $offset] = $fill;
             if ($value === '?') {
                 if ($file !== self::CLASS_FILE) {
-                    return 'a `?` outside DniNetworks, whose callers the scan does not hold';
+                    return self::boundProblem($code, $text, $offset, $names);
                 }
 
                 return strpos($text, '?') === $offset
@@ -717,6 +742,66 @@ final class DniNetworksReadOnlyTheAccountsTest extends TestCase
             $why = $verdict($fill);
             if ($why !== null) {
                 return $why;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Why the `?` at $offset is not bound to the session's account by every
+     * call that runs the statement, or null.
+     *
+     * @param array<string, true> $names
+     */
+    private static function boundProblem(string $code, string $text, int $offset, array $names): ?string
+    {
+        $bare = static fn (string $sql): string => (string) preg_replace('/\s+/', '', $sql);
+        $written = count(array_filter(AssembledStrings::of($code), static fn (array $s): bool => $bare($s['text']) === $bare($text)));
+        $lists = [];
+        $tokens = self::tokens($code);
+        foreach ($tokens as $i => $t) {
+            if (!is_array($t) || $t[0] !== T_STRING || ($tokens[$i + 1] ?? null) !== '(') {
+                continue;
+            }
+            $before = $tokens[$i - 1] ?? null;
+            $member = is_array($before) && in_array($before[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true);
+            $sql = match (true) {
+                $member && in_array(strtolower($t[1]), ['row', 'rows', 'write', 'insert'], true) => 0,
+                !$member && strtolower($t[1]) === 'p202_setup_rows' => 1,
+                default => null,
+            };
+            $args = $sql === null ? [] : self::arguments($tokens, $i + 1);
+            if (!isset($args[$sql + 2])) {
+                continue;
+            }
+            foreach (AssembledStrings::of('<?php $s=' . $args[$sql] . ';') as $statement) {
+                if ($bare($statement['text']) === $bare($text)) {
+                    $lists[] = $args[$sql + 2];
+                }
+            }
+        }
+        if ($written === 0 || count($lists) !== $written) {
+            return 'a `?` whose values are not written in the call that runs the statement';
+        }
+        $after = substr_count($text, '?', $offset + 1);
+        $place = substr_count(substr($text, 0, $offset), '?');
+        foreach ($lists as $list) {
+            if (!str_starts_with($list, '[')) {
+                return 'a `?` bound from `' . $list . '`, not a list written there';
+            }
+            $values = array_values(array_filter(self::arguments(self::tokens('<?php ' . $list), 1), static fn (string $v): bool => $v !== ''));
+            $spread = static fn (array $some): bool => array_filter($some, static fn (string $v): bool => str_starts_with($v, '...')) !== [];
+            $value = match (true) {
+                !$spread(array_slice($values, 0, $place + 1)) => $values[$place] ?? 'nothing',
+                $after < count($values) && !$spread(array_slice($values, count($values) - $after - 1)) => $values[count($values) - $after - 1],
+                default => null,
+            };
+            if ($value === null) {
+                return 'a `?` whose place in the values a spread hides';
+            }
+            if (preg_match(self::SESSION_ACCOUNT, $value) !== 1 && !isset($names[$value])) {
+                return "a `?` bound to `$value`, not the session's account";
             }
         }
 

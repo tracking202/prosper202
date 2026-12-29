@@ -312,7 +312,7 @@ tags:
   - name: Destinations
     description: Ad platforms (GA4 first) the account's conversions are sent to from this server, a test fire, and each one's delivery log (scopes destinations:read / destinations:write; role permission access_to_setup_section)
   - name: Deliveries
-    description: What was sent to webhooks, Slack, traffic sources and destinations, in one log, and sending a failed one again (scopes deliveries:read / deliveries:write)
+    description: What was sent to webhooks, Slack, Telegram, traffic sources and destinations, in one log, and sending a failed one again (scopes deliveries:read / deliveries:write)
   - name: Integrations
     description: Everything the account is connected to and how each connection is doing, and a test that records nothing (scopes integrations:read / integrations:write)
   - name: Ad Connections
@@ -473,6 +473,107 @@ paths:
                         type: integer
                       database_size_mb:
                         type: number
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /system/diagnostics:
+    get:
+      tags: [System]
+      summary: A file for a support ticket
+      description: >-
+        What support asks about an install: versions, PHP and its extensions, the installer's checks,
+        the database, the cron job, the GeoIP database, the tracking domain, and the last 20 database
+        errors with every value taken out. It holds no secret, no visitor data, and nobody's IP or
+        email address. A part that cannot be read is null and is named in `could_not_read`; the rest
+        is still answered. Admin with the role permission `access_to_settings`.
+      operationId: systemDiagnostics
+      responses:
+        "200":
+          description: The diagnostics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      about:
+                        type: object
+                        properties:
+                          format:
+                            type: integer
+                            description: Raised when a part changes its meaning
+                          made_at:
+                            type: string
+                            format: date-time
+                          holds:
+                            type: string
+                          leaves_out:
+                            type: string
+                      could_not_read:
+                        type: array
+                        items:
+                          type: string
+                      prosper202:
+                        type: object
+                        nullable: true
+                      database_schema:
+                        type: object
+                        nullable: true
+                      php:
+                        type: object
+                        nullable: true
+                      server:
+                        type: object
+                        nullable: true
+                      requirements:
+                        type: array
+                        nullable: true
+                        items:
+                          type: object
+                          properties:
+                            check:
+                              type: string
+                            status:
+                              type: string
+                              enum: [pass, warn, fail, not_run]
+                            observed:
+                              type: string
+                      database:
+                        type: object
+                        nullable: true
+                      memcache:
+                        type: object
+                        nullable: true
+                      cron:
+                        type: object
+                        nullable: true
+                      reports:
+                        type: object
+                        nullable: true
+                      geoip:
+                        type: object
+                        nullable: true
+                      address:
+                        type: object
+                        nullable: true
+                      clicks:
+                        type: object
+                        nullable: true
+                      database_errors:
+                        type: array
+                        nullable: true
+                        items:
+                          type: object
+                          properties:
+                            at:
+                              type: string
+                              format: date-time
+                            message:
+                              type: string
+                            statement:
+                              type: string
         "403":
           $ref: "#/components/responses/Forbidden"
 
@@ -1556,8 +1657,10 @@ paths:
         page uses the signed-in user's, or the host this request arrived at
         when none is set, and the install's path — the base tracker links
         use), and whether the caller has stored the secret
-        each is checked with (`secret_stored`; for PayKickstart,
-        `keys_stored` counts its keys, one for each PayKickstart campaign).
+        each is checked with (`secret_stored`; for one that takes a list,
+        `keys_stored` counts them: PayKickstart's keys, one for each
+        PayKickstart campaign, and Stripe's signing secrets, one for each
+        webhook endpoint).
         The secrets are never served.
 
         Admin (or Super user) with the role permission
@@ -1583,7 +1686,7 @@ paths:
                           properties:
                             integration:
                               type: string
-                              enum: [clickbank, jvzoo, jvzoo_vendor, paykickstart, shopify, zaxaa]
+                              enum: [clickbank, digistore24, jvzoo, jvzoo_vendor, paykickstart, shopify, stripe, zaxaa]
                             name:
                               type: string
                             label:
@@ -1605,7 +1708,7 @@ paths:
                               type: integer
                               nullable: true
                               description: >-
-                                Only for a secret kept sealed (Shopify's). When it was set
+                                Only for a secret kept sealed (Shopify's, Stripe's, Digistore24's). When it was set
                                 (Unix seconds), or null when none is stored. The
                                 secret is kept sealed and never served.
                             previous_secret_expires_at:
@@ -1618,7 +1721,7 @@ paths:
                                 when none is.
                             keys_stored:
                               type: integer
-                              description: PayKickstart only, how many IPN secret keys are stored
+                              description: Only for a secret that is a list (PayKickstart's, Stripe's), how many are stored
                             held_notifications:
                               type: object
                               description: >-
@@ -1705,7 +1808,7 @@ paths:
               properties:
                 integration:
                   type: string
-                  enum: [paykickstart, shopify, zaxaa]
+                  enum: [digistore24, paykickstart, shopify, stripe, zaxaa]
       responses:
         "200":
           description: What was recorded
@@ -4456,6 +4559,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - name: click_lead
           in: query
@@ -4695,8 +4799,8 @@ paths:
         campaign records a row each time.
 
         A repeat is that sale only when it states what was recorded: a
-        `payout` (as the ledger stores it), `conv_time`, customer or `items`
-        it sends that differ from the recorded conversion's is a `422`
+        `payout` (as the ledger stores it), `currency`, `conv_time`, customer,
+        `items`, `hashed_email` or `hashed_phone` it sends that differ from the recorded conversion's is a `422`
         naming `transaction_id`, with what differs in the message; nothing
         is written and an `Idempotency-Key` sent with it is not spent.
 
@@ -4738,6 +4842,9 @@ paths:
                       idempotent_replay:
                         type: boolean
                         description: Present (`true`) when the response is an `Idempotency-Key` replay.
+                      contact_hashes_not_kept:
+                        type: string
+                        description: Present only when a hashed email or phone was sent and not kept, with why (the visitor refused consent).
         "409":
           description: |
             Either the conversion repeats one that was deleted (its ledger key
@@ -4767,6 +4874,92 @@ paths:
                             enum: [true]
         "422":
           $ref: "#/components/responses/ValidationError"
+        "503":
+          description: |
+            A refund named a currency there is no kept exchange rate from to
+            its sale's (`upstream_unavailable`). Nothing was written; send it
+            again after `Retry-After`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /conversions/signed:
+    post:
+      tags: [Conversions]
+      summary: Create a conversion with a signature instead of an API key
+      description: |
+        `POST /conversions` for a sender that holds no API key (from 1.9.84).
+        The body is the same; the request is signed with the postback signing
+        secret of the account that owns the click. `X-P202-Signature` is the
+        hex HMAC-SHA256, keyed with that secret, of
+        `P202-CONVERSION-V1`, the timestamp and the body exactly as sent,
+        joined by newlines. A click that does not exist and a signature that
+        does not match are the same `401`. `dry_run` and `staged` are refused.
+        Rate-limited per peer address (600 a minute).
+      operationId: createSignedConversion
+      security: []
+      parameters:
+        - name: X-P202-Timestamp
+          in: header
+          required: true
+          description: Unix seconds, within 300 seconds of the server's clock.
+          schema:
+            type: string
+            pattern: "^[0-9]{1,12}$"
+        - name: X-P202-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-fA-F]{64}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConversionCreate"
+      responses:
+        "201":
+          description: Conversion created, or the existing one it repeats (`duplicate`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      conv_id: {type: integer}
+                      click_id: {type: integer}
+                      transaction_id: {type: string, nullable: true}
+                      click_payout: {type: number}
+                      currency: {type: string, nullable: true}
+                      conv_time: {type: integer}
+                  duplicate: {type: boolean}
+                  contact_hashes_not_kept: {type: string}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: It repeats a conversion that was deleted; nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Too many requests from one address; see `Retry-After`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: A refund has no kept exchange rate to its sale's currency yet; send it again after `Retry-After`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /conversions/match-methods:
     get:
@@ -4903,7 +5096,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [pb, gpb, px, gpx, upx, clickbank, jvzoo, paykickstart, shopify, zaxaa]
+            enum: [pb, gpb, px, gpx, upx, clickbank, digistore24, jvzoo, paykickstart, shopify, stripe, zaxaa]
         - name: limit
           in: query
           schema:
@@ -5756,6 +5949,10 @@ paths:
                             why: {type: string}
                       clicks: {type: array, items: {type: object}}
                       conversions: {type: array, items: {type: object}}
+                      hashed_contacts:
+                        type: array
+                        description: The SHA-256 hashes of an email or phone sent with a sale.
+                        items: {type: object}
                       consent: {type: array, items: {type: object}}
                       identity: {type: array, items: {type: object}}
                       app_installs: {type: array, items: {type: object}}
@@ -6655,6 +6852,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -6878,6 +7076,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7032,6 +7231,41 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /reports/weekly-brief:
+    get:
+      tags: [Reports]
+      summary: Weekly brief
+      description: >-
+        The last whole week, Monday to Sunday in the account's time zone,
+        against the week before, as Account › Weekly brief shows it and as it
+        is sent on Mondays: cost, revenue, profit and conversions, the
+        campaigns that made and lost the most, what needs a look, the changes
+        a person can approve now, and what to do next. The sentences come from
+        fixed rules over the account's own reports. Reading it sends, proposes
+        and changes nothing. It takes no parameters. Asks
+        access_to_campaign_data. Servers that serve it say
+        `features.weekly_brief` in /capabilities (1.9.84 and later).
+      operationId: reportWeeklyBrief
+      responses:
+        "200":
+          description: The brief's parts (`data`) and the brief as text (`text`)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, text]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/WeeklyBrief"
+                  text:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /reports/client:
     get:
       tags: [Reports]
@@ -7142,6 +7376,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7428,6 +7663,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -7929,6 +8165,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -8173,6 +8410,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - name: model
           in: query
@@ -8471,6 +8709,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -8806,6 +9045,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -9017,6 +9257,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -11100,6 +11341,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -11345,6 +11587,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -11819,6 +12062,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -12196,8 +12440,8 @@ paths:
         The media buyer skills: each one a SKILL.md (the Agent Skills format
         Claude Code and claude.ai read) that tells an AI assistant how to do
         one job with this install's report tools: an ad account audit, a
-        weekly performance review, a search terms cleanup or a creative
-        fatigue check. A skill is written for the settings sent and the
+        weekly performance review, a search terms cleanup, a creative
+        fatigue check or a decision to pause, hold or raise a budget. A skill is written for the settings sent and the
         account's currency; it holds no figure from the account's data, which
         the assistant reads itself through its own connection, so the route
         asks for no permission beyond reports:read. Every setting is
@@ -12375,6 +12619,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -12787,7 +13032,13 @@ paths:
         crawls (`crawler`, 2) or is `unknown` (3), and `agent_proof` whether
         only the request says so (`declared`, 1) or its address is one the
         operator publishes (`verified`, 2); a click from no agent, or recorded
-        before 1.9.82, is in no row of the three. Names of visitor-authored dimensions (keyword, city,
+        before 1.9.82, is in no row of the three. `chatgpt` is a visit from
+        ChatGPT by what brought it. An ad (id 1): the click carries OpenAI's
+        click id (`oppref`), or its `utm_source` names ChatGPT beside a paid
+        `utm_medium`, or it came on a link of the ChatGPT Ads traffic source.
+        Unpaid (id 2): its `utm_source` is `chatgpt.com`, which ChatGPT puts
+        on links in its answers, with none of the ad's first two signs, or
+        chatgpt.com referred it. A click from elsewhere is in no row. Names of visitor-authored dimensions (keyword, city,
         region, isp, browser, platform, device, ip, referer, referer_url,
         c1-c4, utm_*, var:*, transaction) are sanitized on the way out.
 
@@ -12860,6 +13111,7 @@ paths:
               - agent
               - agent_kind
               - agent_proof
+              - chatgpt
               - goal
               - match_method
               - transaction
@@ -12926,6 +13178,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -13098,6 +13351,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -13349,6 +13603,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -13562,6 +13817,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -13854,6 +14110,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
       responses:
         "200":
@@ -13888,6 +14145,19 @@ paths:
                             - $ref: "#/components/schemas/ReportMetrics"
                       default:
                         $ref: "#/components/schemas/ReportMetrics"
+                  currency:
+                    type: string
+                    description: The account currency the money is in.
+                    example: USD
+                  other_currencies:
+                    type: array
+                    description: >-
+                      What the rotator's clicks earned in another currency, which no figure in
+                      `currency` holds; empty when all of it is in `currency`.
+                    items:
+                      $ref: "#/components/schemas/OtherCurrencyRevenue"
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
         "403":
           description: The key lacks `rotators:read` or `reports:read`.
         "404":
@@ -14175,6 +14445,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -14329,6 +14600,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/testPlanBaseline"
         - $ref: "#/components/parameters/testPlanMde"
@@ -14404,6 +14676,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -18055,19 +18328,19 @@ paths:
       description: |
         Newest first: LTV webhooks (`webhook`), postbacks to traffic sources
         (`postback`), conversions sent to ad platforms (`destination`), Slack
-        notices (`slack`, kept 30 days) and attribution exports' files
-        (`export`). A failed delivery is tried again up to 21 times over about three days,
+        and Telegram notices (`slack`, `telegram`, kept 30 days) and
+        attribution exports' files (`export`). A failed delivery is tried again up to 21 times over about three days,
         waiting from 1 minute to 6 hours between tries, or for as long as the
         receiver's `Retry-After` asks (6 hours at most); a 410 ends it at
         once. The answer holds the channels the key's role may see
-        (`channels`): webhooks and Slack notices need
+        (`channels`): webhooks and Slack and Telegram notices need
         `access_to_api_integrations`, exports `view_attribution_reports`, the
         others `access_to_setup_section` and `access_to_campaign_data`. A URL
-        is shown as its host only, and a payload, a Slack notice's text
+        is shown as its host only, and a payload, a notice's text
         included, never.
       operationId: listDeliveries
       parameters:
-        - {name: channel, in: query, schema: {type: string, enum: [webhook, postback, destination, slack, export]}}
+        - {name: channel, in: query, schema: {type: string, enum: [webhook, postback, destination, slack, telegram, export]}}
         - {name: status, in: query, schema: {type: string, enum: [pending, delivered, failed, withheld, cancelled]}}
         - {name: endpoint_id, in: query, schema: {type: integer, minimum: 1}, description: "One webhook's, destination's or export's deliveries alone; needs `channel` webhook, destination or export"}
         - {name: limit, in: query, schema: {type: integer, default: 50, minimum: 1, maximum: 500}}
@@ -18087,7 +18360,7 @@ paths:
                   next_before: {type: string, nullable: true, description: "Pass as `before` for the next page; null on the last"}
                   channels:
                     type: array
-                    items: {type: string, enum: [webhook, postback, destination, slack, export]}
+                    items: {type: string, enum: [webhook, postback, destination, slack, telegram, export]}
         "403":
           $ref: "#/components/responses/Forbidden"
         "422":
@@ -18104,11 +18377,11 @@ paths:
         delivery is queued: a second call answers 409. So does one whose
         webhook was stopped (revive it first), whose conversion was deleted
         or corrected since, whose export's file is gone, or that is a Slack
-        notice while no Slack webhook is saved. An export is sent as the file
+        or Telegram notice while no webhook or bot is saved. An export is sent as the file
         it wrote; it does not run again.
       operationId: replayDelivery
       parameters:
-        - {name: channel, in: path, required: true, schema: {type: string, enum: [webhook, postback, destination, slack, export]}}
+        - {name: channel, in: path, required: true, schema: {type: string, enum: [webhook, postback, destination, slack, telegram, export]}}
         - {name: id, in: path, required: true, schema: {type: integer}, description: "The delivery's `delivery_id`, which is its channel's own"}
       responses:
         "200":
@@ -19145,6 +19418,14 @@ paths:
                         api_key:
                           type: string
                           description: Masked key (first 8 chars + asterisks)
+                        ref:
+                          type: string
+                          nullable: true
+                          description: >-
+                            What names the key where the key itself is not
+                            known (its SHA-256, which signs in to nothing). It
+                            deletes the key at
+                            `/users/{id}/api-keys/by-ref/{ref}`. From 1.9.84.
                         scope:
                           type: string
                           description: The key's scope; `*` for full-access keys
@@ -19362,6 +19643,40 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /users/{id}/api-keys/by-ref/{ref}:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+      - name: ref
+        in: path
+        required: true
+        description: The key's `ref`, as the list of the user's keys answers it
+        schema:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+    delete:
+      parameters:
+        - $ref: "#/components/parameters/dryRun"
+      tags: [Users]
+      summary: Delete an API key you no longer have
+      description: >-
+        As `DELETE /users/{id}/api-keys/{keyId}`, naming the key by its `ref`.
+        Unlike that one it can be proposed (`staged=1`), since the path holds
+        no credential, by a key that may read that user's keys. From 1.9.84.
+      operationId: deleteApiKeyByRef
+      responses:
+        "200":
+          description: Dry-run preview (`dry_run=1`) — the delete was not performed.
+        "202":
+          description: The delete was proposed (`staged=1`)
+        "204":
+          description: API key deleted
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
 
   /users/{id}/identity-key:
     parameters:
@@ -19703,7 +20018,8 @@ paths:
         `access_to_personal_settings` permission, or a user you may manage.
         An account that never changed them answers the defaults, which are
         on. `delivers_to` says where the alerts can go: the email address,
-        and whether a Slack webhook is set (never its address).
+        and whether a Slack webhook (never its address) and a Telegram bot are
+        set.
       operationId: getAlertSettings
       responses:
         "200":
@@ -19723,7 +20039,7 @@ paths:
       tags: [Users]
       summary: Change the money-loss alert settings
       description: >-
-        Any of the seven settings; the rest keep their values. A body GET
+        Any of the settings; the rest keep their values. A body GET
         answered can be sent back whole: `delivers_to` and `limits` are
         accepted unchanged and refused changed. Applies from the next hourly
         run. Stageable.
@@ -19744,6 +20060,68 @@ paths:
                 properties:
                   data:
                     $ref: "#/components/schemas/AlertSettingsRead"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /users/{id}/weekly-brief:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Users]
+      summary: Get whether a user is sent the weekly brief
+      description: >-
+        Account › Weekly brief's switch: your own with the
+        `access_to_personal_settings` permission, or a user you may manage.
+        Off until turned on.
+      operationId: getWeeklyBriefSetting
+      responses:
+        "200":
+          description: The setting
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/WeeklyBriefSetting"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [Users]
+      summary: Turn a user's weekly brief on or off
+      description: >-
+        Turned on, the first one goes out the next Monday from 06:00 in the
+        account's time zone, to the channels the alert settings have on. A
+        user whose role lacks access_to_campaign_data is refused, since every
+        line is campaign figures. A body GET answered can be sent back whole;
+        the other fields are read-only. Stageable.
+      operationId: updateWeeklyBriefSetting
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: The setting as saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/WeeklyBriefSetting"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -19805,6 +20183,57 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
+
+  /users/{id}/watched-links:
+    parameters:
+      - $ref: "#/components/parameters/resourceId"
+    get:
+      tags: [Users]
+      summary: List the links the hourly check watches
+      description: >-
+        The offers and landing pages clicks went to in the last 7 days, and
+        the redirectors' destinations, as the last hourly check found them,
+        and the redirector rules it switched off. The same permission as the
+        alert settings.
+      operationId: listWatchedLinks
+      responses:
+        "200":
+          description: The links
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, checking, days, rules_switched_off]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WatchedLink"
+                  checking:
+                    type: boolean
+                    description: Whether the account's alerts and `check_links` are on.
+                  days:
+                    type: integer
+                    description: How recent a click makes a link one to watch.
+                  rules_switched_off:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        rule_id:
+                          type: integer
+                        rule_name:
+                          type: string
+                        rotator_id:
+                          type: integer
+                        rotator_name:
+                          type: string
+                        switched_off_at:
+                          type: integer
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   # ─── What needs attention ────────────────────────────────────────────
   /dashboard/attention:
@@ -22375,6 +22804,7 @@ paths:
       - $ref: '#/components/parameters/filterPublisherId'
       - $ref: '#/components/parameters/filterAgentId'
       - $ref: '#/components/parameters/filterAgentKind'
+      - $ref: '#/components/parameters/filterChatgpt'
       - $ref: '#/components/parameters/filterClickId'
       responses:
         '200':
@@ -25928,7 +26358,7 @@ paths:
                     type: string
                   description: The events to deliver, each one this install sends — `customer.updated`,
                     `revenue.recorded`, `subscription.changed`, `conversion.recorded`, `engagement.recorded`,
-                    `alert.conversions_stopped`, `alert.spend_without_conversions`, `alert.postback_refusals_spiked`, `alert.click_ids_missing`, `alert.test` — or `["*"]` alone, which also takes the events later versions add. Omitted, null or [] is every event
+                    `alert.conversions_stopped`, `alert.spend_without_conversions`, `alert.postback_refusals_spiked`, `alert.click_ids_missing`, `alert.link_down`, `alert.link_changed`, `alert.test` — or `["*"]` alone, which also takes the events later versions add. Omitted, null or [] is every event
                     this version sends. Any other name is a 422 naming it by position (`events.0`) with the list (a
                     name checked only for its form, `revenue.recoded`, made a hook that received nothing), and
                     anything but a list of strings is a 422 (a lone string was read as no list, and subscribed the
@@ -27207,6 +27637,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -27361,6 +27792,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/testPlanBaseline"
         - $ref: "#/components/parameters/testPlanMde"
@@ -27448,6 +27880,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterAgentId"
         - $ref: "#/components/parameters/filterAgentKind"
+        - $ref: "#/components/parameters/filterChatgpt"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
         - $ref: "#/components/parameters/splitTestMde"
@@ -29411,6 +29844,16 @@ components:
       schema:
         type: string
         pattern: '^(person|crawler|unknown)(,(person|crawler|unknown))*$'
+    filterChatgpt:
+      name: chatgpt
+      in: query
+      description: >-
+        Visits from ChatGPT: `paid` for the clicks of the account's ChatGPT
+        ads, `unpaid` for visits from links in its ordinary answers, or both
+        (`paid,unpaid`). How they are told apart is in `breakdown=chatgpt`.
+      schema:
+        type: string
+        pattern: '^(paid|unpaid)(,(paid|unpaid))*$'
     filterClickId:
       name: click_id
       in: query
@@ -29752,8 +30195,8 @@ components:
         accepted:
           type: boolean
           description: >-
-            True for queued, recorded, reversed, duplicate, test, ignored,
-            event_recorded and counted (the sale of a visitor who refused,
+            True for queued, recorded, reversed, restored, duplicate, test,
+            ignored, event_recorded and counted (the sale of a visitor who refused,
             credited to no click; GET /reports/refused-sales); every other
             outcome recorded nothing.
         outcome:
@@ -30730,7 +31173,7 @@ components:
         stale_until:
           type: integer
           nullable: true
-          description: While checks fail or run out of time, the Unix time until which the last learned value is still used
+          description: While checks fail or run out of time, or the one due is over two hours late, the Unix time until which the last learned value is still used
         error: {type: string, description: Why the stored row or the setting's subjects could not be read}
 
     # ── Review plans ───────────────────────────────────────────────────
@@ -31066,6 +31509,9 @@ components:
         id:
           type: string
           description: The skill's name, which is also its folder's
+        since:
+          type: string
+          description: The first Prosper202 version whose tools answer as the skill says (1.9.84 and later)
         folder:
           type: string
         file:
@@ -32237,11 +32683,17 @@ components:
           maxLength: 2048
         aff_campaign_payout:
           type: number
+          description: The default payout, in the account's currency
         aff_campaign_currency:
           type: string
           maxLength: 3
+          description: The currency the campaign is paid in; the account's when left out of a create
         aff_campaign_foreign_payout:
           type: number
+          description: >-
+            The payout in aff_campaign_currency when that is not the account's.
+            Required with one (from 1.9.84), unless aff_campaign_payout is 0;
+            neither payout is converted.
         aff_network_id:
           type: integer
         aff_campaign_cloaking:
@@ -32338,11 +32790,17 @@ components:
           maxLength: 2048
         aff_campaign_payout:
           type: number
+          description: The default payout, in the account's currency
         aff_campaign_currency:
           type: string
           maxLength: 3
+          description: The currency the campaign is paid in; the account's when left out of a create
         aff_campaign_foreign_payout:
           type: number
+          description: >-
+            The payout in aff_campaign_currency when that is not the account's.
+            Required with one (from 1.9.84), unless aff_campaign_payout is 0;
+            neither payout is converted.
         aff_network_id:
           type: integer
         aff_campaign_cloaking:
@@ -32397,11 +32855,17 @@ components:
           maxLength: 2048
         aff_campaign_payout:
           type: number
+          description: The default payout, in the account's currency
         aff_campaign_currency:
           type: string
           maxLength: 3
+          description: The currency the campaign is paid in; the account's when left out of a create
         aff_campaign_foreign_payout:
           type: number
+          description: >-
+            The payout in aff_campaign_currency when that is not the account's.
+            Required with one (from 1.9.84), unless aff_campaign_payout is 0;
+            neither payout is converted.
         aff_network_id:
           type: integer
         aff_campaign_cloaking:
@@ -34065,10 +34529,27 @@ components:
           description: Raise alerts at all (default on).
         notify_slack:
           type: boolean
+        notify_telegram:
+          type: boolean
         notify_email:
           type: boolean
         notify_webhook:
           type: boolean
+        check_links:
+          type: boolean
+          description: Check the offers and landing pages visitors are sent to every hour (default on).
+        open_offer_links:
+          type: boolean
+          description: >-
+            Also open each offer's link once a day, and hourly while it is
+            down, which its network may count as a click (default off). Off, only whether its host
+            answers is checked.
+        switch_off_dead_rules:
+          type: boolean
+          description: >-
+            Switch a redirector's rule off while every link it sends to is
+            down and the redirector's default answers, and on again when one
+            answers (default off).
         gap_multiple:
           type: integer
           minimum: 2
@@ -34100,9 +34581,230 @@ components:
                 slack:
                   type: boolean
                   description: Whether an incoming webhook is set.
+                telegram:
+                  type: boolean
+                  description: Whether a Telegram bot is set.
             limits:
               type: object
               description: Each number's min and max, and the defaults.
+
+    WeeklyBriefSetting:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        next_at:
+          type: integer
+          nullable: true
+          description: When the next one is due, in Unix seconds; null while it is off.
+        sent_at:
+          type: integer
+          nullable: true
+          description: When one last went out, in Unix seconds.
+        problem:
+          type: string
+          nullable: true
+          description: Why the last one due was not sent; null when it was.
+        sent_to:
+          type: object
+          description: The channels it goes to, as PUT /users/{id}/alert-settings turns them on.
+          properties:
+            email:
+              type: string
+              nullable: true
+            slack:
+              type: boolean
+            telegram:
+              type: boolean
+
+    WeeklyBriefCampaign:
+      type: object
+      properties:
+        aff_campaign_id:
+          type: integer
+        name:
+          type: string
+        total_net:
+          type: number
+        total_cost:
+          type: number
+        total_income:
+          type: number
+        total_leads:
+          type: integer
+        text:
+          type: string
+          description: The campaign's line in the brief.
+
+    WeeklyBrief:
+      type: object
+      properties:
+        week:
+          type: object
+          description: The first and last day (YYYY-MM-DD, `from` and `to`), and the week in words (`label`).
+          properties:
+            from:
+              type: string
+            to:
+              type: string
+            label:
+              type: string
+        previous_week:
+          type: string
+          nullable: true
+          description: The week before, in words.
+        recorded:
+          type: boolean
+          description: Whether the week recorded anything.
+        quiet:
+          type: boolean
+          description: Neither week recorded anything. Such a brief is not sent.
+        headline:
+          type: string
+        currency:
+          type: string
+        timezone:
+          type: string
+        sales_still_to_come:
+          type: boolean
+          description: Less than 95% of the week's sales are expected to be in, so the campaigns' profits are so far.
+        figures:
+          type: array
+          description: >-
+            cost, value (revenue), net (profit; left out when some revenue is
+            in another currency), conv and roas or cpa, each as
+            /reports/client answers its figures, with value_text and
+            previous_text as the brief says them
+          items:
+            type: object
+            additionalProperties: true
+        earned_most:
+          type: array
+          description: Up to 3 campaigns with the highest profit.
+          items:
+            $ref: "#/components/schemas/WeeklyBriefCampaign"
+        lost_most:
+          type: array
+          description: Up to 3 campaigns with the largest loss.
+          items:
+            $ref: "#/components/schemas/WeeklyBriefCampaign"
+        needs_a_look:
+          type: array
+          description: Up to 5 things worth knowing about the week or needing attention now.
+          items:
+            type: object
+            properties:
+              title:
+                type: string
+              text:
+                type: string
+              page:
+                type: string
+                nullable: true
+                description: The page that shows it, from the install's address.
+              page_label:
+                type: string
+                nullable: true
+        more_to_look_at:
+          type: integer
+        changes:
+          type: array
+          description: Up to 5 changes a person can approve on their pages.
+          items:
+            type: object
+            properties:
+              kind:
+                type: string
+                enum: [split_test, proposal]
+              text:
+                type: string
+              page:
+                type: string
+                description: The page with the button that makes the change.
+              change_id:
+                type: string
+                nullable: true
+                description: A proposal's id, for /staged-changes.
+              expires_at:
+                type: integer
+                description: When a proposal expires, in Unix seconds.
+        more_changes:
+          type: integer
+        next_steps:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              title:
+                type: string
+              why:
+                type: string
+        not_read:
+          type: array
+          description: The parts that could not be read in full.
+          items:
+            type: string
+            enum: [needs_a_look, split_tests, proposals]
+
+    WatchedLink:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [offer, landing_page, redirector_default, redirector_rule]
+        id:
+          type: integer
+          description: The campaign's, landing page's or redirector's id, or the rule destination's.
+        url_number:
+          type: integer
+          description: 1 to 5 for a campaign that rotates its offer URLs, else 1.
+        campaign_id:
+          type: integer
+          nullable: true
+        name:
+          type: string
+        host:
+          type: string
+          description: The URL's host. The rest of it is not said, since it can carry a network's key.
+        status:
+          type: string
+          enum: [ok, failing, down, unknown]
+          description: >-
+            failing is one failed check and down two in a row; unknown is an
+            answer that may be only for this check, or a link that could not
+            be asked.
+        detail:
+          type: string
+        http_status:
+          type: integer
+          nullable: true
+          description: null when the link was not opened or nothing answered.
+        down_since:
+          type: integer
+          nullable: true
+        route:
+          type: array
+          nullable: true
+          items:
+            type: string
+          description: The hosts it goes through; null for a link never opened.
+        carries_click_values:
+          type: boolean
+          nullable: true
+          description: Whether the address it ends on still has the click's values; null when it has none.
+        changed_at:
+          type: integer
+          nullable: true
+        change:
+          type: string
+          nullable: true
+        checked_at:
+          type: integer
+        opened_at:
+          type: integer
+          nullable: true
 
     RaisedAlert:
       type: object
@@ -34111,7 +34813,7 @@ components:
           type: integer
         kind:
           type: string
-          description: conversions_stopped, spend_without_conversions, postback_refusals_spiked, click_ids_missing, or one a later version adds.
+          description: conversions_stopped, spend_without_conversions, postback_refusals_spiked, click_ids_missing, link_down, link_changed, or one a later version adds.
         title:
           type: string
         message:
@@ -34616,6 +35318,17 @@ components:
           type: integer
         aff_campaign_name:
           type: string
+        aff_network_id:
+          type: integer
+          nullable: true
+          description: The campaign's category, the network that pays it. Null when the campaign is not one of the account's. From 1.9.84.
+        click_ad_id:
+          type: string
+          nullable: true
+          description: >-
+            The ad the conversion's click carried in its traffic source's
+            `ad_id` variable, the id the spend ledger lists as `ad_ref`. Null
+            when the click carried none, or two different ones. From 1.9.84.
         source:
           $ref: "#/components/schemas/ConversionSource"
         match_method:
@@ -34671,6 +35384,15 @@ components:
             The currency click_payout is in, as the row recorded it when it was
             written (from 1.9.80). A later change of the account's currency does
             not alter it. Null when none was recorded.
+        currency_recorded:
+          type: string
+          nullable: true
+          enum: [written, upgrade, owner, by_click, null]
+          description: >-
+            How that currency is known. `written`: recorded with the row. `upgrade`:
+            the account's currency when the 1.9.80 upgrade ran. `owner`: said under
+            Account › Personal settings. `by_click`: the account's currency at the
+            click, from before its currency history begins. Null when no currency was recorded.
         stated_amount:
           type: number
           nullable: true
@@ -34807,7 +35529,7 @@ components:
     ConversionSource:
       type: string
       description: What produced a ledger row.
-      enum: [pixel, postback, universal_pixel, api, subid_upload, revenue_upload, legacy_pixel, clickbank, paykickstart, jvzoo, shopify, zaxaa, app_install, goal, legacy_baseline]
+      enum: [pixel, postback, universal_pixel, api, subid_upload, revenue_upload, legacy_pixel, clickbank, paykickstart, jvzoo, shopify, zaxaa, stripe, digistore24, app_install, goal, legacy_baseline]
 
     MatchMethod:
       type: string
@@ -34935,6 +35657,15 @@ components:
           type: string
           nullable: true
           description: The currency the amount is in, as the row recorded it; null when none was recorded.
+        currency_recorded:
+          type: string
+          nullable: true
+          enum: [written, upgrade, owner, by_click, null]
+          description: >-
+            How that currency is known. `written`: recorded with the row. `upgrade`:
+            the account's currency when the 1.9.80 upgrade ran. `owner`: said under
+            Account › Personal settings. `by_click`: the account's currency at the
+            click, from before its currency history begins. Null when no currency was recorded.
         stated_amount:
           type: number
           nullable: true
@@ -35032,6 +35763,13 @@ components:
           properties:
             click_id:
               type: integer
+            click_time:
+              type: integer
+              description: When the click arrived, in unix seconds. From 1.9.84.
+            ad_id:
+              type: string
+              nullable: true
+              description: The ad its traffic source's `ad_id` variable named, as `click_ad_id` on GET /conversions. From 1.9.84.
             campaign_id:
               type: integer
             campaign_name:
@@ -37047,6 +37785,23 @@ components:
         type: string
         enum: [aff-networks, ppc-networks, ppc-accounts, campaigns, landing-pages, text-ads, rotators, trackers]
 
+    ContactHashes:
+      description: |
+        The buyer's email or phone as a SHA-256 in hex, or a list of up to two
+        (one per clean-up the ad platforms use), for the destinations that
+        send user data. A value that is not a SHA-256 is a 422 naming the
+        field. Kept 90 days; not kept for a visitor who refused consent.
+        Refused with `status: reversed`.
+      oneOf:
+        - type: string
+          pattern: "^[0-9a-fA-F]{64}$"
+        - type: array
+          minItems: 1
+          maxItems: 2
+          items:
+            type: string
+            pattern: "^[0-9a-fA-F]{64}$"
+
     ConversionCreate:
       type: object
       required: [click_id]
@@ -37067,6 +37822,20 @@ components:
             click's current value in a `replace` campaign, the campaign payout
             in an `accumulate` campaign. For a reversal, the amount reversed
             (default: all of the sale).
+        currency:
+          type: string
+          pattern: "^[A-Za-z]{3}$"
+          description: |
+            The currency `payout` is in (from 1.9.84): one an account can
+            count in, else a 422 listing them. Omitted: the account's. A sale
+            is recorded in the currency it names, never converted; a refund
+            named in another currency than its sale's is converted into it at
+            the kept rate, or answered 503 when there is none. Only with
+            `payout`.
+        hashed_email:
+          $ref: "#/components/schemas/ContactHashes"
+        hashed_phone:
+          $ref: "#/components/schemas/ContactHashes"
         transaction_id:
           type: string
           maxLength: 255
@@ -39304,11 +40073,14 @@ components:
           description: Whether ClickBank has confirmed the stored key; a new cb_key resets it.
         # generated: the integrations' secrets, served
         cb_key: {$ref: "#/components/schemas/StoredSecret"}
+        digistore24_passphrase: {$ref: "#/components/schemas/StoredSecret"}
         ipqs_api_key: {$ref: "#/components/schemas/StoredSecret"}
         jvzoo_ipn_secret_key: {$ref: "#/components/schemas/StoredSecret"}
         paykickstart_ipn_secret_keys: {$ref: "#/components/schemas/StoredSecret"}
         shopify_webhook_secret: {$ref: "#/components/schemas/StoredSecret"}
         user_slack_incoming_webhook: {$ref: "#/components/schemas/StoredSecret"}
+        stripe_webhook_secrets: {$ref: "#/components/schemas/StoredSecret"}
+        user_telegram_bot: {$ref: "#/components/schemas/StoredSecret"}
         zaxaa_api_signature: {$ref: "#/components/schemas/StoredSecret"}
         # end generated
         lpo_site_key: {$ref: "#/components/schemas/StoredSecret"}
@@ -39500,6 +40272,18 @@ components:
                 At most 250 characters (changing it resets `cb_verified`). ""
                 removes it.
             - $ref: "#/components/schemas/StoredSecret"
+        digistore24_passphrase:
+          oneOf:
+            - type: string
+              maxLength: 250
+              description: >-
+                The SHA passphrase of the Digistore24 IPN connection that sends
+                to `tracking202/static/digistore24.php`, which you make up and
+                enter in both places: 8 to 250 letters, digits and punctuation,
+                stored trimmed and sealed
+                (`documentation/features/integration-secrets.md`). "" removes
+                it.
+            - $ref: "#/components/schemas/StoredSecret"
         ipqs_api_key:
           oneOf:
             - type: string
@@ -39553,6 +40337,27 @@ components:
                 `202-config.php` admits the operator's own network). Each notice
                 is checked again when it is sent, and one that fails is tried
                 again for about three days. "" removes it.
+            - $ref: "#/components/schemas/StoredSecret"
+        stripe_webhook_secrets:
+          oneOf:
+            - type: string
+              description: >-
+                The signing secrets of the Stripe webhook endpoints that send to
+                `tracking202/static/stripe.php`, each starting `whsec_`,
+                separated by commas, spaces or new lines: at most 10, stored
+                sealed (`documentation/features/integration-secrets.md`). The
+                list **replaces** every stored secret (none can be read back),
+                so send them all. One that is not a signing secret is refused by
+                its place in the list, never by its text. "" removes it.
+            - $ref: "#/components/schemas/StoredSecret"
+        user_telegram_bot:
+          oneOf:
+            - type: string
+              description: >-
+                The bot's token as `@BotFather` gave it, a space, and the chat:
+                its ID (a whole number, negative for a group or channel) or a
+                public channel's `@name`. Each notice is tried again for about
+                three days. "" removes it.
             - $ref: "#/components/schemas/StoredSecret"
         zaxaa_api_signature:
           oneOf:
@@ -41548,23 +42353,23 @@ components:
     Delivery:
       type: object
       properties:
-        channel: {type: string, enum: [webhook, postback, destination, slack, export]}
+        channel: {type: string, enum: [webhook, postback, destination, slack, telegram, export]}
         delivery_id: {type: integer, description: "Unique within its channel"}
-        endpoint_id: {type: integer, description: "The webhook, traffic source pixel or destination it goes to; for `slack` the account, for `export` the export"}
-        endpoint: {type: string, nullable: true, description: "The host of a webhook, postback, Slack or export, or the destination's name; null when it was deleted"}
-        event: {type: string, description: "A webhook's event, `reached`, `correction` or `retraction` for a postback, `conversion`, `correction` or `test` for a destination, the notice's name for Slack, `attribution.export.completed` for an export"}
+        endpoint_id: {type: integer, description: "The webhook, traffic source pixel or destination it goes to; for `slack` and `telegram` the account, for `export` the export"}
+        endpoint: {type: string, nullable: true, description: "The host of a webhook, postback, Slack, Telegram or export, or the destination's name; null when it was deleted"}
+        event: {type: string, description: "A webhook's event, `reached`, `correction` or `retraction` for a postback, `conversion`, `correction` or `test` for a destination, the notice's name for Slack and Telegram, `attribution.export.completed` for an export"}
         conversion_id: {type: integer, nullable: true}
         status: {type: string, enum: [pending, delivered, failed, withheld, cancelled]}
         attempts: {type: integer}
         max_attempts: {type: integer}
         next_attempt_at: {type: integer, nullable: true, description: "Unix time, while it is pending"}
         last_status_code: {type: integer, nullable: true}
-        reason: {type: string, nullable: true, description: "The receiver's last answer or why nothing was sent, with credentials removed. For `slack` and `export` an answer is its status alone (and the word Slack refuses with), never the receiver's text"}
+        reason: {type: string, nullable: true, description: "The receiver's last answer or why nothing was sent, with credentials removed. For `slack`, `telegram` and `export` an answer is its status and what it means (or the word Slack refuses with), never the receiver's text"}
         created_at: {type: integer}
         first_failed_at: {type: integer, nullable: true, description: "Unix time of its first failed try, kept through retries and replays; null when none failed, or for a channel that does not keep it (`postback`, `destination`)"}
         settled_at: {type: integer, nullable: true}
         can_replay: {type: boolean, description: "Whether it failed and can be sent again now"}
-        replay_note: {type: string, nullable: true, description: "What to do first when it failed but cannot be sent again now: its webhook is stopped and has to be revived, its export's file is gone, or no Slack webhook is saved"}
+        replay_note: {type: string, nullable: true, description: "What to do first when it failed but cannot be sent again now: its webhook is stopped and has to be revived, its export's file is gone, or no Slack webhook or Telegram bot is saved"}
     Connection:
       type: object
       properties:

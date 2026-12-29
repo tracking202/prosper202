@@ -47,6 +47,7 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
         '/^\+202_attribution_exports#/' => '/the model that is the default.*period is counted/',
         '/^~202_goals#\d+\.every_campaign_since$/' => '/counts on every campaign from the moment|counts from now on only/',
         '/^\+202_charts#/' => '/chart_time_range/',
+        '/^~202_weekly_briefs#\d+\.next_at$/' => '/the first one on the next Monday morning/',
         '/^~202_rotator_rules#\d+\.split_set_at$/' => '/starts? (its split test )?over/',
         '/^[+~]202_destination_deliveries#/' => '/destinations that are on|destination that (has|holds) the sale/',
         '/^[+~](202_conversion|202_click|202_dataengine|202_customer|202_revenue|202_goal_|202_ltv|202_notification|202_postback|202_app_event|202_attribution_pending)/' => '/added to its click|Goals the events reach|sale named is taken back/',
@@ -293,7 +294,17 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
 
         $writes = [
             ['POST', '/campaigns', ['aff_campaign_name' => ' New ', 'aff_campaign_url' => 'n.example', 'aff_campaign_payout' => '1.239', 'aff_network_id' => $cat]],
-            ['PUT', "/campaigns/$c", ['aff_campaign_payout' => '7.999', 'aff_campaign_currency' => 'eur', 'aff_campaign_name' => ' X  ', 'aff_campaign_url' => 'plain.example']],
+            [
+                'PUT',
+                "/campaigns/$c",
+                [
+                    'aff_campaign_payout' => '7.999',
+                    'aff_campaign_currency' => 'eur',
+                    'aff_campaign_foreign_payout' => '7.4',
+                    'aff_campaign_name' => ' X  ',
+                    'aff_campaign_url' => 'plain.example',
+                ],
+            ],
             ['PUT', "/campaigns/$c", ['aff_network_id' => $cat2]],
             ['PUT', "/campaigns/$c", ['app_registration_id' => $and, 'attribution_model_id' => $m1]],
             ['PUT', "/campaigns/$c", ['app_registration_id' => 0, 'payout_mode' => 'accumulate', 'identity_signals' => '1', 'aff_campaign_rotate' => 1, 'aff_campaign_cloaking' => 1]],
@@ -372,6 +383,7 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
             ['PUT', "/users/$u/preferences", ['user_tracking_domain' => ' T.example.com ', 'user_ltv_score_weights' => 'recency:10', 'user_ltv_personalization_fields' => ' first_name , first_name']],
             ['PUT', "/users/$u/alert-settings", ['enabled' => false, 'gap_multiple' => '4.256', 'min_conversions' => '7', 'daily_cost_cap' => '12.345']],
             ['PUT', "/users/$u/alert-settings", ['notify_email' => 'maybe']],
+            ['PUT', "/users/$u/weekly-brief", ['enabled' => true]],
             ['PUT', "/users/$u/click-filter", ['repeat_window' => '7d', 'repeat_visits' => 'filter']],
             ['POST', "/users/$u/click-filter/entries", ['address' => '192.168.1.77/16', 'action' => 'filter']],
             ['PUT', "/users/$u/click-filter/entries/$ent", ['address' => '10.1.2.3/8', 'action' => 'allow']],

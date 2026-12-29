@@ -1,0 +1,4 @@
+-- New: A fifth AI skill, Pause, hold or raise, decides what to do with each traffic source's budget from your own sales: pause it, lower its bid, hold it, raise it or wait, with the figure that decided it. It proposes and never changes anything.
+app: New: An AI skill that answers what to pause, hold or raise, from your own sales.
+-- New: Each AI skill says which Prosper202 version it needs, and the assistant checks it before using the figures.
+-- New: Thirty budget questions with known right answers test the skill and the reports it reads on every release, and any agent you point at them.

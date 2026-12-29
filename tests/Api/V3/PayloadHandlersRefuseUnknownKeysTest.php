@@ -89,6 +89,11 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
             . 'route\'s handler, which refuses its unknown keys.',
             '$payload = \\Api\\V3\\Support\\CategoryAliases::body($path, $payload);',
         ],
+        '\\Api\\V3\\Support\\SignedConversion::record' => [
+            'Checks the signature over the body as sent and hands it to ConversionsController::create(), '
+            . 'which refuses its unknown keys (SignedConversionServedIntegrationTest).',
+            'if ($path === \\Api\\V3\\Support\\SignedConversion::PATH) {',
+        ],
     ];
 
     /** The base's own handlers and the subclass overrides held to "calls the parent". */

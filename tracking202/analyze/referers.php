@@ -9,5 +9,6 @@ $rootPath = dirname(__DIR__, 2);
 include_once $rootPath . '/202-config/connect.php';
 include_once $rootPath . '/202-config/class-dataengine.php';
 require_once __DIR__ . '/AnalyzeReportController.php';
+require_once __DIR__ . '/ChatGptVisits.php';
 
 (new \Tracking202\Analyze\AnalyzeReportController('referer'))->handleRequest();

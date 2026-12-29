@@ -849,6 +849,7 @@ final class ClientReport
             // A figure called steady may read the same as before; one called a change may not.
             [$valueText, $previousText] = !$ok ? [$this->value($k, $m['value']), null]
                 : ($m['direction'] !== 0 ? $this->valuePair($k, $m['value'], $m['previous']) : [$this->value($k, $m['value']), $this->value($k, $m['previous'])]);
+            $recordedText = $this->value($k, $seen[$k]);
             $figures[] = [
                 'metric' => $k,
                 'label' => $this->label($k),
@@ -861,7 +862,7 @@ final class ClientReport
                 'could_be_chance' => $ok && $m['direction'] !== 0 && !$m['real'] && !$held,
                 'better' => $ok && $m['real'] && $m['better'] !== 0 ? $m['better'] > 0 : null,
                 'value_text' => $held
-                    ? 'about ' . $valueText . ' expected, ' . $this->value($k, $seen[$k]) . ' so far'
+                    ? ($recordedText === $valueText ? '' : 'about ' . $valueText . ' expected, ') . $recordedText . ' so far'
                     : $valueText,
                 'previous_text' => $previousText,
             ];

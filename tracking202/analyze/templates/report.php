@@ -389,6 +389,29 @@ template_top((string) $info['title']);
     <?php } ?>
 <?php } ?>
 
+<?php if ($analyze['chatGpt'] === null) {
+    echo p202_flash('bad', 'The visits from ChatGPT could not be read. The report above is complete; the server log says why.');
+} elseif ($analyze['chatGpt'] !== []) {
+    $masked = \Prosper202\Report\CampaignDataMask::hidden();
+    $visits = array_map(static fn (array $row): array => ['kind' => $row['name']] + ($masked
+        ? ['clicks' => '?', 'leads' => '?', 'income' => '?', 'cost' => '?']
+        : [
+            'clicks' => number_format((int) $row['total_clicks']),
+            'leads' => number_format((int) $row['total_leads']),
+            'income' => ['html' => $e(dollar_format((float) $row['total_income'], $row['currency'])) . p202_other_income($row['other_currencies'] ?? [])],
+            'cost' => dollar_format((float) $row['total_cost'], $row['currency']),
+        ]), $analyze['chatGpt']); ?>
+    <h2 class="h5 mt-4">From ChatGPT</h2>
+    <p class="form-text">Visits from your ChatGPT ads, apart from visits ChatGPT sent for free from links in its answers. Both show as chatgpt.com above.</p>
+    <?php echo p202_data_table([
+        ['key' => 'kind', 'label' => 'Visit'],
+        ['key' => 'clicks', 'label' => 'Clicks', 'num' => true],
+        ['key' => 'leads', 'label' => 'Leads', 'num' => true],
+        ['key' => 'income', 'label' => 'Income', 'num' => true],
+        ['key' => 'cost', 'label' => 'Cost', 'num' => true],
+    ], $visits, ['id' => 'chatgpt-visits', 'caption' => 'Visits from ChatGPT, paid and unpaid']); ?>
+<?php } ?>
+
 <?php
 require_once dirname(__DIR__, 3) . '/202-config/functions-ui-overview.php';
 echo p202_overview_choices_script(get_absolute_url());

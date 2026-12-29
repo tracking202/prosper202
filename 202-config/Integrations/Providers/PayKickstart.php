@@ -27,7 +27,7 @@ final class PayKickstart implements Provider
             // read back, so a caller adding one sends every key it keeps.
             secret: new Secret(
                 name: PayKickstartKeys::COLUMN,
-                label: 'PayKickstart IPN secret keys',
+                label: 'PayKickstart IPN secret key',
                 help: 'PayKickstart IPN secret keys, one for each PayKickstart campaign, separated by commas; replaces'
                     . ' every stored key',
                 rule: 'the keys PayKickstart\'s product IPN is verified with, one for each PayKickstart campaign,'

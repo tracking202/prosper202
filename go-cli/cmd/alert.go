@@ -19,14 +19,14 @@ var alertCostCap = regexp.MustCompile(`^[0-9]{1,7}(\.[0-9]{1,2})?$`)
 
 var alertNotFound = statusHint{http.StatusNotFound, "", "Either --user-id names no user (`p202 user list`), or the server is older than Prosper202 1.9.82, which serves the alert routes."}
 
-var alertSwitches = []string{"enabled", "notify_slack", "notify_email", "notify_webhook"}
+var alertSwitches = []string{"enabled", "notify_slack", "notify_telegram", "notify_email", "notify_webhook", "check_links", "open_offer_links", "switch_off_dead_rules"}
 
 var alertCmd = &cobra.Command{
 	Use:   "alert",
 	Short: "Money-loss alerts: the settings, and the alerts raised",
 	Long: "Alerts say when a steady campaign stops converting, a campaign spends past a daily cap with no\n" +
-		"conversion, postback refusals jump, or ad clicks lose their click ids. They are on for every account\n" +
-		"and checked hourly by the cron job. `p202 attention list` shows what needs attention now, alerts\n" +
+		"conversion, postback refusals jump, ad clicks lose their click ids, or an offer or landing page stops\n" +
+		"working or goes somewhere new. They are on for every account and checked hourly by the cron job. `p202 attention list` shows what needs attention now, alerts\n" +
 		"included, and dismisses it. Every command acts on your own account; --user-id names another you may\n" +
 		"manage.",
 }
@@ -54,6 +54,7 @@ var alertSetCmd = &cobra.Command{
 	Long:  "Changes only the settings given; the rest keep their values. Applies from the next hourly check.",
 	Example: "  p202 alert set --daily-cost-cap 150\n" +
 		"  p202 alert set --notify-slack 0 --gap-multiple 8\n" +
+		"  p202 alert set --open-offer-links 1 --switch-off-dead-rules 1\n" +
 		"  p202 alert set --enabled 0                       # no alerts at all",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -78,7 +79,7 @@ var alertSetCmd = &cobra.Command{
 			body["daily_cost_cap"] = json.Number(v)
 		}
 		if len(body) == 0 {
-			return validationError("no settings given; pass at least one of --enabled, --notify-slack, --notify-email, --notify-webhook, --gap-multiple, --min-conversions, --daily-cost-cap").
+			return validationError("no settings given; pass at least one of --enabled, --notify-slack, --notify-telegram, --notify-email, --notify-webhook, --check-links, --open-offer-links, --switch-off-dead-rules, --gap-multiple, --min-conversions, --daily-cost-cap").
 				WithHint("%s", "`p202 alert get` shows the current values.")
 		}
 		path, c, err := accountPath(cmd, "alert-settings")
@@ -133,6 +134,52 @@ var alertListCmd = &cobra.Command{
 	},
 }
 
+var alertLinksCmd = &cobra.Command{
+	Use:   "links",
+	Short: "List the links checked hourly, and which are down",
+	Long: "The offers and landing pages visitors were sent to in the last 7 days, and the redirectors' own URLs, as\n" +
+		"the last hourly check found them. status is ok, failing (failed once), down (failed twice) or unknown\n" +
+		"(the site answered in a way it need not answer a visitor, or could not be asked). An offer's link is\n" +
+		"opened only with `p202 alert set --open-offer-links 1`; until then its host is checked.",
+	Example: "  p202 alert links --json | jq '.data[] | select(.status == \"down\")'",
+	Args:    cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		path, c, err := accountPath(cmd, "watched-links")
+		if err != nil {
+			return err
+		}
+		data, err := c.Get(path, nil)
+		if err != nil {
+			return withStatusHint(err, statusHint{http.StatusNotFound, "", "Either --user-id names no user (`p202 user list`), or the server is older than Prosper202 1.9.84, which checks links."})
+		}
+		if err := render(data); err != nil {
+			return err
+		}
+		var page struct {
+			Links    []json.RawMessage `json:"data"`
+			Checking bool              `json:"checking"`
+			Rules    []struct {
+				ID          json.Number `json:"rule_id"`
+				Name        string      `json:"rule_name"`
+				RotatorName string      `json:"rotator_name"`
+			} `json:"rules_switched_off"`
+		}
+		if err := json.Unmarshal(data, &page); err != nil {
+			return fmt.Errorf("reading the watched links: %w", err)
+		}
+		switch {
+		case !page.Checking:
+			noteForPeople(cmd, "Links are not being checked: turn it on with `p202 alert set --enabled 1 --check-links 1`.")
+		case len(page.Links) == 0:
+			noteForPeople(cmd, "No links yet: they are listed after the hourly cron job has checked the ones that got a click in the last 7 days.")
+		}
+		for _, r := range page.Rules {
+			noteForPeople(cmd, fmt.Sprintf("Rule %s (#%s) of rotator %s is switched off until one of its links answers.", r.Name, r.ID, r.RotatorName))
+		}
+		return nil
+	},
+}
+
 // renderAlertSettings shows the settings and where alerts go; --json,
 // --ndjson, --csv and --quiet get the answer as the API gave it.
 func renderAlertSettings(data []byte) error {
@@ -154,14 +201,18 @@ func renderAlertSettings(data []byte) error {
 }
 
 func init() {
-	for _, c := range []*cobra.Command{alertGetCmd, alertSetCmd, alertListCmd} {
+	for _, c := range []*cobra.Command{alertGetCmd, alertSetCmd, alertListCmd, alertLinksCmd} {
 		c.Flags().String("user_id", "", "Account whose alerts these are (from `p202 user list`; default: the API key's own user)")
 	}
 	for _, f := range []struct{ name, desc string }{
 		{"enabled", "1 raises alerts, 0 raises none"},
 		{"notify_slack", "1 sends alerts to the account's Slack webhook, 0 does not"},
+		{"notify_telegram", "1 sends alerts to the account's Telegram chat, 0 does not"},
 		{"notify_email", "1 emails alerts to the account's address, 0 does not"},
 		{"notify_webhook", "1 sends alerts to subscribed webhooks, 0 does not"},
+		{"check_links", "1 checks the offers and landing pages visitors are sent to every hour, 0 does not"},
+		{"open_offer_links", "1 also opens each offer's link once a day, and hourly while it is down, which its network may count as a click; 0 only checks that its site answers"},
+		{"switch_off_dead_rules", "1 switches a redirector's rule off while its links are down, so visitors go to the next rule or the default; 0 leaves rules alone"},
 	} {
 		alertSetCmd.Flags().String(f.name, "", f.desc)
 		enumFlag(alertSetCmd, f.name, newEnum(binaryValues))
@@ -172,6 +223,6 @@ func init() {
 	alertListCmd.Flags().Int("days", 0, "Days back, by when the problem was last seen (1-90; default 30)")
 	alertListCmd.Flags().Int("limit", 0, "Alerts to list (1-200; default 20)")
 
-	alertCmd.AddCommand(alertGetCmd, alertSetCmd, alertListCmd)
+	alertCmd.AddCommand(alertGetCmd, alertSetCmd, alertListCmd, alertLinksCmd)
 	rootCmd.AddCommand(alertCmd)
 }

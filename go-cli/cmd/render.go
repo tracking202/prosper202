@@ -192,14 +192,22 @@ func otherCurrenciesNote(data []byte) string {
 	}
 	parts := make([]string, 0, len(answer.Others))
 	for _, o := range answer.Others {
+		what := o.Amount.String() + " with no currency recorded"
 		if o.Currency != nil && *o.Currency != "" {
-			parts = append(parts, fmt.Sprintf("%s %s (%s conversions)", *o.Currency, o.Amount, o.Conversions))
-		} else {
-			parts = append(parts, fmt.Sprintf("%s with no currency recorded (%s conversions)", o.Amount, o.Conversions))
+			what = *o.Currency + " " + o.Amount.String()
 		}
+		parts = append(parts, what+" ("+conversionCount(o.Conversions.String())+")")
 	}
 	return fmt.Sprintf("not all revenue in this period is in %s. The account also recorded %s. Nothing converts them: a 1.9.82 server leaves them out of the figures, lists a row's own in its other_currencies and leaves its net, epc and roi empty (an older server adds them as recorded). `p202 conversion list` shows each conversion's own currency.",
 		account, strings.Join(parts, ", "))
+}
+
+// conversionCount is a number of conversions as a sentence says it.
+func conversionCount(n string) string {
+	if n == "1" {
+		return "1 conversion"
+	}
+	return n + " conversions"
 }
 
 // creditsInOthersNote is otherCurrenciesNote's for an attribution breakdown:
@@ -247,7 +255,7 @@ func creditsInOthersNote(data []byte) string {
 		if o.Currency != nil && *o.Currency != "" {
 			what = *o.Currency + " " + output.TrimDecimal(o.Revenue)
 		}
-		parts = append(parts, fmt.Sprintf("%s (%s conversions)", what, output.TrimDecimal(o.Conversions)))
+		parts = append(parts, what+" ("+conversionCount(output.TrimDecimal(o.Conversions))+")")
 	}
 	return fmt.Sprintf("not all credited revenue is in %s. The models also credited %s. Nothing converts them: attributed_revenue leaves them out, a row lists its own in its other_currencies, and its roi is empty. `p202 conversion list` shows each conversion's own currency.",
 		account, strings.Join(parts, ", "))

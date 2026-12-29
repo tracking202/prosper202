@@ -17,12 +17,14 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Notifications\SlackWebhook;
+use Prosper202\Notifications\TelegramBot;
+use Prosper202\Security\IntegrationSecretStore;
 use Tests\Schema\InterfaceSchemasMatchCodeTest;
 
 /**
  * The money-loss alerts against a real server: the account's conversions,
  * report rows and campaigns as the click path and the postbacks leave them,
- * the detectors, the account's own Slack webhook (through SlackWebhook and
+ * the detectors, the account's own Slack webhook and Telegram bot (through
  * WebhookSender, with only curl replaced), its email (mail() replaced), and
  * its webhooks' delivery queue.
  *
@@ -647,6 +649,82 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         self::assertCount($mailed, $this->mailed);
     }
 
+    /** ZG15: by the account's own bot, beside or without Slack. */
+    public function testAnAlertGoesToTheAccountsTelegramChatToo(): void
+    {
+        $conn = new Connection(self::$db);
+        $store = new IntegrationSecretStore($conn);
+        $store->put(
+            self::OWNER,
+            TelegramBot::NAME,
+            '123456789:AAsecretTokenPart_-secretTokenPart1 42',
+            0,
+            self::OWNER,
+            'page',
+            self::$now
+        );
+        $posted = [];
+        $status = 200;
+        $telegram = new TelegramBot(new WebhookSender(
+            new WebhookGuard(static fn (): array => ['149.154.167.220'], ''),
+            static function (array $options) use (&$posted, &$status): array {
+                $posted[] = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
+
+                return [
+                    'status' => $status,
+                    'error' => null,
+                    'primary_ip' => null,
+                    'location' => null,
+                    'body' => '{"ok":true}',
+                ];
+            }
+        ));
+        $notifier = new AlertNotifier(
+            $conn,
+            mailer: static fn (): bool => true,
+            settingsUrl: self::SETTINGS_URL,
+            telegram: $telegram
+        );
+        $root = dirname(__DIR__, 2);
+        $only = new AlertSettings(true, false, false, false, 5, 10, '0.00');
+        try {
+            $this->settings(self::OWNER, $only);
+            self::assertTrue($notifier->contact(self::OWNER)['telegram'] ?? null);
+            [$kind, $text] = p202_alerts_send_test(self::$db, self::OWNER, [], $root, self::$now, $notifier);
+            self::assertSame('ok', $kind, $text);
+            self::assertStringContainsString('Telegram took it', $text);
+            self::assertCount(1, $posted);
+            self::assertSame('42', $posted[0]['chat_id'] ?? null);
+            self::assertStringStartsWith('<b>Test alert</b>: This is a test', (string) ($posted[0]['text'] ?? ''));
+            self::assertStringContainsString(
+                '<a href="' . self::SETTINGS_URL . '">Open your alert settings</a>',
+                (string) ($posted[0]['text'] ?? '')
+            );
+
+            $status = 403;
+            [$kind, $text] = p202_alerts_send_test(self::$db, self::OWNER, [], $root, self::$now + 60, $notifier);
+            self::assertSame('bad', $kind);
+            self::assertStringContainsString('Telegram: failed, Telegram answered 403', $text);
+
+            self::q("UPDATE 202_integration_secrets SET sealed = 'x' WHERE user_id = " . self::OWNER);
+            [$kind, $text] = p202_alerts_send_test(self::$db, self::OWNER, [], $root, self::$now + 120, $notifier);
+            self::assertStringContainsString(
+                'cannot be read on this server, so save it again',
+                $text,
+                'not "none is set"'
+            );
+        } finally {
+            self::q('DELETE FROM 202_integration_secrets WHERE user_id = ' . self::OWNER);
+        }
+        [$kind, $text] = p202_alerts_send_test(self::$db, self::OWNER, [], $root, self::$now + 180, $notifier);
+        self::assertStringContainsString('Telegram: not tried, no Telegram bot is set', $text);
+
+        $settings = new MysqlAlertStore($conn);
+        self::assertTrue($settings->settings(self::OWNER)->notifyTelegram);
+        $this->settings(self::OWNER, new AlertSettings(true, true, true, true, 5, 10, '0.00', notifyTelegram: false));
+        self::assertFalse($settings->settings(self::OWNER)->notifyTelegram, 'the switch is kept');
+    }
+
     public function testAnAlertListThatCannotBeWrittenNeverStopsOrRepeatsAnAlert(): void
     {
         $this->settings(self::OWNER, new AlertSettings(true, true, false, false, 5, 10, '100.00'));
@@ -747,7 +825,10 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
 
     public function testAlertsOnWithEveryChannelOffAreRaisedAndShownInTheAppOnly(): void
     {
-        $this->settings(self::OWNER, new AlertSettings(true, false, false, false, 5, 10, '100.00'));
+        $this->settings(
+            self::OWNER,
+            new AlertSettings(true, false, false, false, 5, 10, '100.00', notifyTelegram: false)
+        );
 
         $report = $this->runAlerts(self::$now);
 

@@ -13,7 +13,7 @@ use Api\V3\Support\QueryInt;
 use Prosper202\Delivery\DeliveryLog;
 
 /**
- * GET /deliveries: what the account sent to webhooks, Slack, traffic sources
+ * GET /deliveries: what the account sent to webhooks, Slack, Telegram, traffic sources
  * and destinations, newest first; POST /deliveries/{channel}/{id}/replay sends a
  * failed one again (Prosper202\Delivery\DeliveryLog). The same list as
  * Setup › Outbound Log.
@@ -31,7 +31,7 @@ final class DeliveriesController
     }
 
     /**
-     * The channels a role sees: webhooks and Slack notices are Account › API
+     * The channels a role sees: webhooks and Slack and Telegram notices are Account › API
      * Integrations', exports Analyze › Attribution's, and the others Setup's,
      * which carry campaign data.
      *
@@ -47,6 +47,7 @@ final class DeliveriesController
             DeliveryLog::POSTBACK => $setup,
             DeliveryLog::DESTINATION => $setup,
             DeliveryLog::SLACK => $may('access_to_api_integrations'),
+            DeliveryLog::TELEGRAM => $may('access_to_api_integrations'),
             DeliveryLog::EXPORT => $may('view_attribution_reports'),
         ]));
     }
@@ -146,7 +147,7 @@ final class DeliveriesController
         if (!in_array($channel, $this->channels, true)) {
             throw new AuthException('Your role may not see ' . $channel . ' deliveries: that needs '
                 . match ($channel) {
-                    DeliveryLog::WEBHOOK, DeliveryLog::SLACK => 'access to Account › API Integrations',
+                    DeliveryLog::WEBHOOK, DeliveryLog::SLACK, DeliveryLog::TELEGRAM => 'access to Account › API Integrations',
                     DeliveryLog::EXPORT => 'permission to view attribution reports',
                     default => 'access to Setup and to campaign data',
                 } . '.', 403);

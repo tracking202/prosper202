@@ -62,6 +62,17 @@ final class ClientReportLateSalesTest extends TestCase
         return array_values(array_filter(array_column($report['next_steps'], 'id'), $isVerdict));
     }
 
+    public function testAFigureExpectedToStayWhereItIsIsSaidOnce(): void
+    {
+        $r = ClientReport::build(self::t(75, 6, 0), self::t(0, 0, 0), [], [], [
+            'currency' => 'USD',
+            'current' => self::NOVEMBER,
+            'previous' => ['from' => '2026-10-01', 'to' => '2026-10-31'],
+            'arrived' => ['current' => 0.94, 'previous' => 1.0],
+        ]);
+        self::assertSame('0 so far', array_column($r['figures'], 'value_text', 'metric')['conv']);
+    }
+
     public function testAWindowStillWaitingForItsSalesIsNotCalledWorse(): void
     {
         $before = self::november(null, false);

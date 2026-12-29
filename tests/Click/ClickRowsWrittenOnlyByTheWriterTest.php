@@ -122,12 +122,6 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
         '202-config/Attribution/AttributionStore.php' => [
             'DELETE FROM … WHERE conv_id = ?' => "a conversion's journey and credit tables",
         ],
-        '202-config/Crud/MysqlCrudRepository.php' => [
-            'UPDATE … SET … WHERE … = ? AND … = ?' => 'the setup tables TableConfig names, none a click table'
-                . ' (ClickValueWritersTest)',
-            'DELETE FROM … WHERE … = ? AND … = ?' => 'as above',
-            'UPDATE … SET … = 1 WHERE … = ? AND … = ?' => 'as above',
-        ],
         'api/v3/Controller.php' => [
             'UPDATE %s SET %s = ? WHERE %s = ?' => "the setup or app table a controller's tableName() names",
             'UPDATE %s SET %s WHERE %s' => 'as above',
@@ -140,7 +134,7 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
     ];
 
     /** How many rewrites OTHER_REWRITERS holds. Lower it when one goes. */
-    private const REWRITE_CEILING = 26;
+    private const REWRITE_CEILING = 23;
 
     /** An UPDATE's table references, to SET. */
     private const UPDATE = '/\A\s*UPDATE\b(?:\s+(?:LOW_PRIORITY|IGNORE))*\s+(.+?)\s+SET\b/is';

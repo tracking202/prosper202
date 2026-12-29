@@ -55,8 +55,12 @@ final class TableRegistry
     public const string API_KEY_REVOCATIONS = '202_api_key_revocations';
     public const string ALERT_SETTINGS = '202_alert_settings';
     public const string PROPOSAL_NOTICES = '202_proposal_notices';
+    public const string WEEKLY_BRIEFS = '202_weekly_briefs';
     public const string ALERT_STATE = '202_alert_state';
     public const string ALERT_LOG = '202_alert_log';
+    // The hourly check of the links visitors are sent to (Prosper202\Links\LinkWatch)
+    public const string LINK_CHECKS = '202_link_checks';
+    public const string LINK_RULE_SWITCHES = '202_link_rule_switches';
     public const string CURRENCY_CHANGES = '202_currency_changes';
     public const string USER_DATA_FEEDBACK = 'user_data_feedback';
 
@@ -158,6 +162,8 @@ final class TableRegistry
     public const string POSTBACK_AUTH = '202_postback_auth';
     public const string SAVED_POSTBACKS = '202_saved_postbacks';
     public const string REFUSED_SALES = '202_refused_sales';
+    // Hashed emails and phone numbers sent with a sale (Prosper202\Conversion\ContactHashes)
+    public const string CONVERSION_CONTACT_HASHES = '202_conversion_contact_hashes';
     public const string DESTINATIONS = '202_destinations';
     public const string GOOGLE_ADS_GEO_RECEIPTS = '202_google_ads_geo_receipts';
     public const string DESTINATION_DELIVERIES = '202_destination_deliveries';
@@ -167,6 +173,8 @@ final class TableRegistry
     // Server postbacks answered before they were recorded (Prosper202\Conversion\PostbackQueue)
     public const string POSTBACK_QUEUE = '202_postback_queue';
     public const string HELD_PAYMENT_NOTIFICATIONS = '202_held_payment_notifications';
+    // What a payment platform's own ids stand for (Prosper202\PaymentNotification\PaymentReferences)
+    public const string PAYMENT_REFERENCES = '202_payment_references';
     public const string SHOPIFY_PENDING_REFUNDS = '202_shopify_pending_refunds';
     public const string SHOPIFY_REFUND_TRANSACTIONS = '202_shopify_refund_transactions';
     public const string EXCHANGE_RATES = '202_exchange_rates';
@@ -328,6 +336,9 @@ final class TableRegistry
 
     // The address lists AI assistants' operators publish (Prosper202\Click\AssistantRangeStore)
     public const string ASSISTANT_RANGES = '202_assistant_ranges';
+    // Home's Special offers as last fetched, and the ones a user hid (Prosper202\Home\OfferStore)
+    public const string HOME_OFFERS = '202_home_offers';
+    public const string HOME_OFFER_ANSWERS = '202_home_offer_answers';
 
     // Bot202 Facebook Pixel tables
     public const string BOT202_FACEBOOK_PIXEL_ASSISTANT = '202_bot202_facebook_pixel_assistant';

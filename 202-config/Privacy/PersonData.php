@@ -8,6 +8,7 @@ use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickRetention;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Conversion\ContactHashes;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 use Prosper202\Database\Connection;
@@ -93,6 +94,8 @@ final class PersonData
                 );
                 // A signed id links clicks before any customer record exists.
                 $signals += $this->customerSignals($userId, 'email_sha256:' . $value);
+                // The account's own server stated the hash with the sale.
+                $seeds = [...$seeds, ...ContactHashes::clicksOf($this->conn, $userId, $value)];
                 break;
             default:
                 foreach ($kind === self::REQUEST_ID ? [$value] : $this->visitorHashes($userId, $value) as $hash) {

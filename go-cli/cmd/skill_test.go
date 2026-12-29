@@ -364,7 +364,7 @@ func TestSkillCallsAreCatalogueCalls(t *testing.T) {
 		}
 	}
 	if calls < 10 {
-		t.Fatalf("read %d calls from skills.json; the four skills make more", calls)
+		t.Fatalf("read %d calls from skills.json; the skills make more", calls)
 	}
 }
 

@@ -30,6 +30,15 @@ final class CurlOptionsAreCheckedTest extends TestCase
 {
     private const HELPER = '202-config/Http/CurlOptions.php';
 
+    /**
+     * The helper, and the one program that runs without this install's classes: each with the line that sets an option
+     * and reads the answer.
+     */
+    private const SETS = [
+        self::HELPER => 'if (curl_setopt($ch, $option, $value)) {',
+        'build/whmcs/modules/servers/prosper202/lib/Client.php' => 'if (!curl_setopt($curl, $option, $value)) {',
+    ];
+
     /** The functions that set an option and answer false when curl refuses it. */
     private const SETTERS = ['curl_setopt', 'curl_setopt_array', 'curl_multi_setopt', 'curl_share_setopt'];
 
@@ -41,7 +50,7 @@ final class CurlOptionsAreCheckedTest extends TestCase
 
         $found = [];
         foreach ($files as $path => $source) {
-            if ($path === self::HELPER) {
+            if (isset(self::SETS[$path])) {
                 continue;
             }
             foreach (self::setterNames($source) as [$line, $name]) {
@@ -52,11 +61,14 @@ final class CurlOptionsAreCheckedTest extends TestCase
             . ' \Prosper202\Http\FixedHostRoute::exec($ch, [...]) for a fixed host, or call'
             . ' \Prosper202\Http\CurlOptions::set($ch, [...]) and catch CurlOptionRefused where the request fails');
 
-        self::assertSame(
-            [[self::line($files[self::HELPER], 'if (curl_setopt($ch, $option, $value)) {'), 'curl_setopt']],
-            self::setterNames($files[self::HELPER]),
-            'the helper sets each option with one curl_setopt() whose answer it reads'
-        );
+        foreach (self::SETS as $path => $line) {
+            self::assertArrayHasKey($path, $files, "$path is gone; update this test");
+            self::assertSame(
+                [[self::line($files[$path], $line), 'curl_setopt']],
+                self::setterNames($files[$path]),
+                "$path sets each option with one curl_setopt() whose answer it reads"
+            );
+        }
     }
 
     public function testTheScanSeesEverySpelling(): void

@@ -124,12 +124,14 @@ final class StagedChangesController
      * change stores `path` verbatim and shows it — plus the `summary` built
      * from it — to every reviewer, so a credential in the path would sit in
      * the state file and in the queue while it is very likely still live.
-     * `202_api_keys` has no surrogate id, so a key delete can only be
-     * addressed by the key itself: this one is refused rather than rewritten.
+     * A key's ref names it without being one, so a delete by ref is not
+     * among them; stage() sees only a ref its preview found.
      */
     private const SECRET_PATH_PATTERNS = [
-        '#^/users/\d+/api-keys/.+$#'
-            => 'the API key to delete is itself the last path segment',
+        '#^/users/\d+/api-keys/(?!by-ref/[0-9a-f]{64}$).+$#D'
+            => 'the API key to delete is itself the last path segment. Name the key by its ref instead (DELETE'
+                . ' /users/{id}/api-keys/by-ref/{ref}, with the ref GET /users/{id}/api-keys answers), or perform'
+                . ' this write directly, without staged',
     ];
 
     /** @param ?\Closure(array<string, mixed>): void $onDecided told of each stored change applied or discarded */
@@ -182,8 +184,15 @@ final class StagedChangesController
         if ($pathSecret !== null) {
             throw new ValidationException('This write cannot be staged because it carries a secret', [
                 'staged' => 'A staged change records the request path and shows it to every reviewer, and '
-                    . $pathSecret . '. Perform this write directly (without staged); the credential would '
-                    . 'otherwise be readable from the change queue while it is still live.',
+                    . $pathSecret . '. The credential would otherwise be readable from the change queue while '
+                    . 'it is still live.',
+            ]);
+        }
+        if ($preview === null && preg_match('#^/users/\d+/api-keys/by-ref/#', $path) === 1) {
+            // Not looked up, so it may be a key sent where its ref belongs.
+            throw new ValidationException('This write cannot be staged: the key it names could not be checked', [
+                'staged' => 'The key is named by the ref GET /users/{id}/api-keys answers, so propose this with a'
+                    . ' key that may read that user\'s keys.',
             ]);
         }
 

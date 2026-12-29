@@ -60,6 +60,7 @@ final class UiSlotsTest extends TestCase
         self::assertSame(['alg' => 'HS256', 'typ' => SlotToken::TYPE], json_decode($read($head), true));
         $payload = json_decode($read($body), true);
         self::assertSame(['com.example.a', 1000, 1120, ['campaign_id' => 7]], [$payload['aud'], $payload['iat'], $payload['exp'], $payload['context']]);
+        ExtensionApiRecord::assertSlotToken($read($body));
         self::assertNotSame($token, SlotToken::mint($secret, $claims, 1000), 'each has its own id');
         self::assertStringContainsString('"context":{}', $read(explode('.', SlotToken::mint($secret, ['context' => []] + $claims, 1000))[1]));
     }

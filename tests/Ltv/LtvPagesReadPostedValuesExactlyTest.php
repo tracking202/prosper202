@@ -35,11 +35,9 @@ final class LtvPagesReadPostedValuesExactlyTest extends TestCase
     {
         $root = dirname(__DIR__, 2);
         $pages = array_merge(
-            glob($root . '/tracking202/ajax/ltv_*.php') ?: [],
-            [$root . '/tracking202/ajax/sort_ltv.php'],
-            glob($root . '/tracking202/analyze/ltv*.php') ?: []
+            self::pagesIn($root . '/tracking202/ajax', '/^(ltv_.*|sort_ltv)\.php$/', 12),
+            self::pagesIn($root . '/tracking202/analyze', '/^ltv.*\.php$/', 2)
         );
-        self::assertGreaterThanOrEqual(14, count($pages), 'the walk found the LTV pages');
 
         $found = [];
         $readers = 0;
@@ -55,6 +53,26 @@ final class LtvPagesReadPostedValuesExactlyTest extends TestCase
             . implode("\n  ", $found)
             . "\nRead it with p202_ltv_posted_text(), _id(), _choice() or _group() (tracking202/ajax/ltv_helpers.php)"
             . ' and show the refusal.');
+    }
+
+    /**
+     * glob() answers a directory it could not open as an empty one, and a
+     * count of both directories did not say which came up short (F3LK).
+     *
+     * @return list<string>
+     */
+    private static function pagesIn(string $directory, string $names, int $atLeast): array
+    {
+        $files = scandir($directory);
+        self::assertIsArray($files, "{$directory} could not be read");
+        $pages = array_values(preg_grep($names, $files) ?: []);
+        self::assertGreaterThanOrEqual(
+            $atLeast,
+            count($pages),
+            "of the " . count($files) . " names in {$directory}, the LTV pages found: " . implode(', ', $pages)
+        );
+
+        return array_map(static fn (string $name): string => "{$directory}/{$name}", $pages);
     }
 
     /** @dataProvider shapes */

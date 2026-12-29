@@ -34,6 +34,7 @@ final class AdministrationRoutesPermissionTest extends TestCase
     private const ROUTES = [
         'GET /system/info' => ['info', '$settingsPage'],
         'GET /system/release-notes' => ['releaseNotes', '$settingsPage'],
+        'GET /system/diagnostics' => ['bundle', '$settingsPage', 'DiagnosticsController'],
         'GET /system/login-log' => ['loginLog', '$settingsPage'],
         'GET /system/retention' => ['retention', '$settingsPage'],
         'PUT /system/retention' => ['setRetention', '$settingsPage'],
@@ -48,7 +49,7 @@ final class AdministrationRoutesPermissionTest extends TestCase
         'PUT /system/autocron' => ['set', '$settingsPage', 'AutoCronController'],
     ];
 
-    private const CONTROLLERS = ['AdministrationController', 'AutoCronController'];
+    private const CONTROLLERS = ['AdministrationController', 'AutoCronController', 'DiagnosticsController'];
 
     public function testEveryAdministrationRouteAnswersBehindAdminAndItsPagesPermission(): void
     {
@@ -84,7 +85,7 @@ final class AdministrationRoutesPermissionTest extends TestCase
         $dryRun = $registrations[($main->match('POST', '/system/retention/delete-before')['handler'])()];
         self::assertStringContainsString('->scheduleDeletion($payload,writeDryRunRequested($queryParams))', $dryRun['handler'], 'the preview is the strictly-read dry_run of the same handler');
 
-        // Both controllers are reached through these routes and nothing else.
+        // The controllers are reached through these routes and nothing else.
         foreach ($registrations as $route) {
             foreach (self::CONTROLLERS as $controller) {
                 $reaches = str_contains($route['handler'], $controller)

@@ -25,6 +25,7 @@ use Prosper202\Setup\SavedSecret;
 include_once(str_repeat("../", 1) . '202-config/connect.php');
 require_once __DIR__ . '/../202-config/functions-account-ui.php';
 require_once __DIR__ . '/../202-config/functions-integrations-ui.php';
+require_once __DIR__ . '/../202-config/functions-telegram-ui.php';
 require_once __DIR__ . '/../202-config/Messaging/Analytics.class.php';
 
 AUTH::require_user();
@@ -37,7 +38,6 @@ if (!$userObj->hasPermission("access_to_api_integrations")) {
 // Initialize variables to prevent undefined variable warnings
 $error = [];
 $html = [];
-$mysql = [];
 
 /**
  * Helper Functions for API Integration Management
@@ -143,18 +143,15 @@ function lpo_ctx_pref_cache_bust($userId)
 	}
 	$GLOBALS['memcache']->delete(\Prosper202\Lpo\ClickContext::prefCacheKey((int) $userId));
 }
-$mysql['add_dni'] = $db->real_escape_string((string)($_GET['add_dni_network'] ?? ''));
+$addDniNetwork = (string)($_GET['add_dni_network'] ?? '');
 $slack = false;
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username, 2u.install_hash, 2u.p202_customer_api_key FROM 202_users AS 2u WHERE 2u.user_id = '" . $mysql['user_own_id'] . "'";
-$user_results = _mysqli_query($db, $user_sql);
-// A failed query must stop here, not read as an account with no settings:
-// this row supplies the install hash the DNI network lookup below sends
-// (CLAUDE.md #1). record_mysql_error() logs and exits.
-if (!$user_results) {
-	record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql) ?? [];
+$queries = new \Prosper202\Database\PageQueries($db);
+// This row supplies the install hash the DNI network lookup below sends.
+$user_row = $queries->row(
+	'SELECT user_name AS username, install_hash, p202_customer_api_key FROM 202_users WHERE user_id = ?',
+	'i',
+	[(int) $_SESSION['user_own_id']]
+) ?? [];
 $username = $user_row['username'] ?? '';
 $editing_dni_network = false;
 $dniNetworks = dniNetworkList(getAllDniNetworks($user_row['install_hash']));
@@ -168,18 +165,13 @@ if (!$dniNetworksAvailable) {
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
 if (isset($_GET['cb_status']) && $_GET['cb_status'] == 1) {
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$user_sql = "SELECT cb_verified
-             FROM 202_users_pref
-             WHERE user_id='" . $mysql['user_id'] . "'";
-	$cbStatus = _mysqli_query($db, $user_sql);
-	if ($cbStatus === false) {
-		http_response_code(503);
-		echo '<span class="p202-pill p202-pill--bad">Could not check</span>';
-		die();
+	try {
+		$user_row = $queries->row('SELECT cb_verified FROM 202_users_pref WHERE user_id = ?', 'i', [(int) $_SESSION['user_id']]);
+	} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+		error_log('api-integrations.php: the ClickBank status was not read: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+		$user_row = null;
 	}
-	$user_row = $cbStatus->fetch_assoc();
-	if (!is_array($user_row)) {
+	if ($user_row === null) {
 		http_response_code(503);
 		echo '<span class="p202-pill p202-pill--bad">Could not check</span>';
 		die();
@@ -189,16 +181,12 @@ if (isset($_GET['cb_status']) && $_GET['cb_status'] == 1) {
 }
 
 //get all of the user data
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-$user_sql = "	SELECT 	*
-				 FROM   	`202_users`
-				 LEFT JOIN	`202_users_pref` USING (user_id)
-				 WHERE  	`202_users`.`user_id`='" . $mysql['user_id'] . "'";
-$user_result = _mysqli_query($db, $user_sql);
-if (!$user_result) {
-	record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_result, $user_sql) ?? [];
+$apiintAccountRow = static fn (): ?array => $queries->row(
+	'SELECT * FROM 202_users LEFT JOIN 202_users_pref USING (user_id) WHERE 202_users.user_id = ?',
+	'i',
+	[(int) $_SESSION['user_id']]
+);
+$user_row = $apiintAccountRow() ?? [];
 
 $cb_verified = $user_row['cb_verified'];
 
@@ -219,18 +207,7 @@ $apiintShown = static function (string $form, array $row) use ($apiintShownColum
     }
     return $values;
 };
-$apiintRowSql = $user_sql;
-$apiintReadRow = static function () use ($db, $apiintRowSql): array {
-    $result = _mysqli_query($db, $apiintRowSql);
-    if ($result === false) {
-        throw new RuntimeException('the account row could not be read: ' . $db->error);
-    }
-    $row = $result->fetch_assoc();
-    if (!is_array($row)) {
-        throw new RuntimeException('the account row was not found');
-    }
-    return $row;
-};
+$apiintReadRow = static fn (): array => $apiintAccountRow() ?? throw new RuntimeException('the account row was not found');
 $apiintRequireShown = static function (string $form, string $anchor) use ($db, $apiintReadRow, $apiintShown): array {
     $readShown = static fn (): array => $apiintShown($form, $apiintReadRow());
     $reloadTo = '202-account/api-integrations.php#' . $anchor;
@@ -269,6 +246,7 @@ if (!is_string($_SESSION['paykickstart_key_secret'] ?? null) || strlen($_SESSION
 }
 $pkSecret = $_SESSION['paykickstart_key_secret'];
 
+$telegramAnswer = ['errors' => [], 'chat' => null];
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 	// validate token
@@ -342,6 +320,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		}
 		p202_account_redirect('202-account/api-integrations.php#postback-auth');
 	}
+
+	$telegramAnswer = p202_telegram_post($db, (int) $_SESSION['user_id'], $_POST, static function () use ($db, $username): void {
+		Analytics::event('integration_configured', ['via' => 'ui', 'integration' => 'telegram'], 'analytics');
+		// Read again: a removed bot is told of nothing, a new one is.
+		Slack::forAccount($db, (int) $_SESSION['user_id'])
+			?->push(Registry::get('telegram')->secret->changedEvent(), ['user' => $username]);
+	});
 
 	// The key cards: one secret each; a field left empty keeps the saved one.
 	foreach ($keyIntegrations as $keyAnchor => $integration) {
@@ -744,19 +729,26 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 	if (isset($_POST['delete_dni_network'])) {
 		$deleteDniId = (int)$_POST['delete_dni_network'];
-		$mysql['deleteDniNetworkId'] = $db->real_escape_string((string)$deleteDniId);
-		$dniDeleted = _mysqli_query($db, "DELETE FROM 202_dni_networks WHERE id = '" . $mysql['deleteDniNetworkId'] . "' AND user_id = '" . $mysql['user_id'] . "'");
-		if ($dniDeleted === false) {
+		try {
+			$dniDeleted = $queries->write('DELETE FROM 202_dni_networks WHERE id = ? AND user_id = ?', 'ii', [$deleteDniId, (int) $_SESSION['user_id']]);
+		} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+			error_log('api-integrations.php: the DNI network was not removed: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 			p202_account_flash('bad', 'The network could not be removed; try again.');
-		} elseif (\Prosper202\Audit\AuditedMysqli::affectedRowsOf($db) > 0) {
+			p202_account_redirect('202-account/api-integrations.php#dni');
+		}
+		if ($dniDeleted > 0) {
 			// Only the network this user owned: the classic query retired
 			// the category of whatever id it was handed.
-			$sql = "UPDATE 202_aff_networks SET aff_network_deleted = '1', aff_network_time = '" . time() . "' WHERE dni_network_id = '" . $mysql['deleteDniNetworkId'] . "' AND user_id = '" . $mysql['user_id'] . "'";
-			if (_mysqli_query($db, $sql)) {
+			try {
+				$queries->write(
+					'UPDATE 202_aff_networks SET aff_network_deleted = 1, aff_network_time = ? WHERE dni_network_id = ? AND user_id = ?',
+					'iii',
+					[time(), $deleteDniId, (int) $_SESSION['user_id']]
+				);
 				p202_account_flash('ok', 'The network is removed. Its offers stay in your campaigns; they stop updating.');
-			} else {
+			} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
 				// The integration is gone; its category could not be retired.
-				error_log('api-integrations.php: the DNI category was not retired: ' . $db->error);
+				error_log('api-integrations.php: the DNI category was not retired: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 				p202_account_flash('bad', 'The network is removed, but its campaign category could not be retired. If it is still listed under Setup › Campaign Categories, remove it there.');
 			}
 		} else {
@@ -796,12 +788,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			}
 		}
 		if (!isset($error['dni_network'])) {
-			$mysql['dniNetworkId'] = $db->real_escape_string((string)$_POST['dni_network']);
-			$mysql['dniNetworkType'] = $db->real_escape_string((string)$_POST['dni_network_type']);
+			$dniNetworkId = (string)$_POST['dni_network'];
+			$dniNetworkType = (string)$_POST['dni_network_type'];
 			$dniNetworkName = explode(" (", (string) $_POST['dni_network_name'], 2);
-			$mysql['dniNetworkName'] = $db->real_escape_string($dniNetworkName[0]);
-			$mysql['dniAffiliateId'] = $db->real_escape_string((string)$_POST['dni_network_affiliate_id']);
-			$mysql['dniApikey'] = $db->real_escape_string($dniApiKey);
+			$dniAffiliateId = (string)$_POST['dni_network_affiliate_id'];
 			$dniAuth = authDniNetworks($user_row['install_hash'], $_POST['dni_network'], $dniApiKey, $_POST['dni_network_affiliate_id']);
 
 			if ($dniAuth['auth'] !== true) {
@@ -821,16 +811,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 						}
 					}
 
-					$mysql['dniShortDescription'] = $db->real_escape_string($dniShortDescription);
-					$mysql['dniFavIcon'] = $db->real_escape_string($dniFavIcon);
-
-					$dniProcessed = $db->real_escape_string((string)$dniAuth['processed']);
-
-					$sql = "INSERT INTO 202_dni_networks SET user_id = '" . $mysql['user_id'] . "', networkId = '" . $mysql['dniNetworkId'] . "', name = '" . $mysql['dniNetworkName'] . "', type = '" . $mysql['dniNetworkType'] . "', apiKey = '" . $mysql['dniApikey'] . "', time = '" . time() . "', processed = '" . $dniProcessed . "', shortDescription = '" . $mysql['dniShortDescription'] . "', favIcon = '" . $mysql['dniFavIcon'] . "'";
-
-					if ($_POST['dni_network_type'] == 'Cake') {
-						$sql .= ", affiliateId = '" . $mysql['dniAffiliateId'] . "'";
-					}
+					$dniValues = [
+						$dniNetworkId,
+						$dniNetworkName[0],
+						$dniNetworkType,
+						$dniApiKey,
+						time(),
+						(string)$dniAuth['processed'],
+						$dniShortDescription,
+						$dniFavIcon,
+					];
 
 					// The integration and its campaign category land together:
 					// the category's first query was checked and the second was
@@ -838,18 +828,27 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					// while the page said "configured" (#165, #1).
 					$dniSaved = false;
 					try {
-						(new \Prosper202\Database\Connection($db))->transaction(static function () use ($db, $sql, $mysql): void {
-							if (!_mysqli_query($db, $sql)) {
-								throw new RuntimeException('the network: ' . $db->error);
-							}
-							$categorySql = "INSERT INTO 202_aff_networks SET dni_network_id = '" . \Prosper202\Audit\AuditedMysqli::insertIdOf($db) . "', user_id = '" . $mysql['user_id'] . "', aff_network_name = '" . $mysql['dniNetworkName'] . " (DNI)" . "', aff_network_time = '" . time() . "'";
-							if (!_mysqli_query($db, $categorySql)) {
-								throw new RuntimeException('its category: ' . $db->error);
-							}
+						$queries->connection->transaction(static function () use ($queries, $dniValues, $dniNetworkType, $dniNetworkName, $dniAffiliateId): void {
+							$dniId = $dniNetworkType === 'Cake'
+								? $queries->insert(
+									'INSERT INTO 202_dni_networks SET user_id = ?, networkId = ?, name = ?, type = ?, apiKey = ?, time = ?, processed = ?, shortDescription = ?, favIcon = ?, affiliateId = ?',
+									'issssissss',
+									[(int) $_SESSION['user_id'], ...$dniValues, $dniAffiliateId]
+								)
+								: $queries->insert(
+									'INSERT INTO 202_dni_networks SET user_id = ?, networkId = ?, name = ?, type = ?, apiKey = ?, time = ?, processed = ?, shortDescription = ?, favIcon = ?',
+									'issssisss',
+									[(int) $_SESSION['user_id'], ...$dniValues]
+								);
+							$queries->insert(
+								'INSERT INTO 202_aff_networks SET dni_network_id = ?, user_id = ?, aff_network_name = ?, aff_network_time = ?',
+								'iisi',
+								[$dniId, (int) $_SESSION['user_id'], $dniNetworkName[0] . ' (DNI)', time()]
+							);
 						});
 						$dniSaved = true;
 					} catch (Throwable $failed) {
-						error_log('api-integrations.php: a DNI network was not saved: ' . $failed->getMessage());
+						error_log('api-integrations.php: a DNI network was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 					}
 					if ($dniSaved) {
 						p202_account_flash('ok', $dniNetworkName[0] . ' network configured. API processing can take up to 5 minutes.');
@@ -857,35 +856,40 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					}
 					$error['dni_network'] = 'The network could not be saved, and nothing was added; try again.';
 				} elseif ($dniEditId !== null) {
-					$mysql['editing_dni_network_id'] = (string)$dniEditId;
-					$dniAffiliateSet = $_POST['dni_network_type'] == 'Cake' ? ", affiliateId = '" . $mysql['dniAffiliateId'] . "'" : '';
-					// One statement, so its WHERE is read with the rest of it.
-					$sql = "UPDATE 202_dni_networks SET networkId = '" . $mysql['dniNetworkId'] . "', name = '" . $mysql['dniNetworkName'] . "', type = '" . $mysql['dniNetworkType'] . "', apiKey = '" . $mysql['dniApikey'] . "', time = '" . time() . "'" . $dniAffiliateSet
-						. " WHERE id = '" . $mysql['editing_dni_network_id'] . "' AND user_id = '" . $mysql['user_id'] . "'";
+					$dniValues = [$dniNetworkId, $dniNetworkName[0], $dniNetworkType, $dniApiKey, time()];
 
 					// The edit names a network of this account's or changes
 					// nothing: it flashed "updated" on a no-op for an id that is
-					// not there. `time` always changes, so a row that exists is
-					// always an affected row.
+					// not there. The row is asked for: the same values saved twice
+					// in one second affect no row of one that exists.
 					$dniFound = true;
 					$dniSaved = false;
 					try {
-						(new \Prosper202\Database\Connection($db))->transaction(static function () use ($db, $sql, $mysql, &$dniFound): void {
-							if (!_mysqli_query($db, $sql)) {
-								throw new RuntimeException('the network: ' . $db->error);
-							}
-							if (\Prosper202\Audit\AuditedMysqli::affectedRowsOf($db) < 1) {
+						$queries->connection->transaction(static function () use ($queries, $dniValues, $dniNetworkType, $dniNetworkName, $dniAffiliateId, $dniEditId, &$dniFound): void {
+							if ($queries->row('SELECT id FROM 202_dni_networks WHERE id = ? AND user_id = ? FOR UPDATE', 'ii', [$dniEditId, (int) $_SESSION['user_id']]) === null) {
 								$dniFound = false;
 								return;
 							}
-							$categorySql = "UPDATE 202_aff_networks SET aff_network_name = '" . $mysql['dniNetworkName'] . " (DNI)" . "', aff_network_time = '" . time() . "' WHERE dni_network_id = '" . $mysql['editing_dni_network_id'] . "' AND user_id = '" . $mysql['user_id'] . "'";
-							if (!_mysqli_query($db, $categorySql)) {
-								throw new RuntimeException('its category: ' . $db->error);
-							}
+							$dniNetworkType === 'Cake'
+								? $queries->write(
+									'UPDATE 202_dni_networks SET networkId = ?, name = ?, type = ?, apiKey = ?, time = ?, affiliateId = ? WHERE id = ? AND user_id = ?',
+									'ssssisii',
+									[...$dniValues, $dniAffiliateId, $dniEditId, (int) $_SESSION['user_id']]
+								)
+								: $queries->write(
+									'UPDATE 202_dni_networks SET networkId = ?, name = ?, type = ?, apiKey = ?, time = ? WHERE id = ? AND user_id = ?',
+									'ssssiii',
+									[...$dniValues, $dniEditId, (int) $_SESSION['user_id']]
+								);
+							$queries->write(
+								'UPDATE 202_aff_networks SET aff_network_name = ?, aff_network_time = ? WHERE dni_network_id = ? AND user_id = ?',
+								'siii',
+								[$dniNetworkName[0] . ' (DNI)', time(), $dniEditId, (int) $_SESSION['user_id']]
+							);
 						});
 						$dniSaved = $dniFound;
 					} catch (Throwable $failed) {
-						error_log('api-integrations.php: a DNI network was not updated: ' . $failed->getMessage());
+						error_log('api-integrations.php: a DNI network was not updated: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 					}
 					if ($dniSaved) {
 						p202_account_flash('ok', 'DNI network updated. API processing can take up to 5 minutes.');
@@ -904,18 +908,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 // keys: the list read user 1's, and put every key into the page.
 $edit_dni_row = null;
 $dniEditMissing = false;
-try {
-	if (isset($_GET['edit_dni_network']) && (string)$_GET['edit_dni_network'] !== '') {
-		$dniEditGetId = apiint_dni_id($_GET['edit_dni_network']);
-		$edit_dni_row = $dniEditGetId === null ? null : \Prosper202\Setup\DniNetworks::oneFor($db, (int)$_SESSION['user_id'], $dniEditGetId);
-		$editing_dni_network = $edit_dni_row !== null;
-		$dniEditMissing = $edit_dni_row === null;
-	}
-	$dniRows = \Prosper202\Setup\DniNetworks::listFor($db, (int)$_SESSION['user_id']);
-} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
-	// Not "no networks": the page would offer to add ones that exist.
-	record_mysql_error($db, 'api-integrations.php: the DNI networks', $failed->getMessage());
+if (isset($_GET['edit_dni_network']) && (string)$_GET['edit_dni_network'] !== '') {
+	$dniEditGetId = apiint_dni_id($_GET['edit_dni_network']);
+	$edit_dni_row = $dniEditGetId === null ? null : \Prosper202\Setup\DniNetworks::oneFor($db, (int)$_SESSION['user_id'], $dniEditGetId);
+	$editing_dni_network = $edit_dni_row !== null;
+	$dniEditMissing = $edit_dni_row === null;
 }
+$dniRows = \Prosper202\Setup\DniNetworks::listFor($db, (int)$_SESSION['user_id']);
 
 $e = static fn (mixed $v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 $self = get_absolute_url() . '202-account/api-integrations.php';
@@ -1239,7 +1238,7 @@ template_top('API Integrations');
 					<?php echo p202_flash('warn', 'The list of DNI networks could not be loaded from the Prosper202 service just now, so a network cannot be added. Reload the page to try again.'); ?>
 				<?php } else {
 					$dniType = (string)($_POST['dni_network_type'] ?? ($edit_dni_row['type'] ?? ''));
-					$dniSelected = (string)($_POST['dni_network'] ?? ($edit_dni_row['networkId'] ?? $mysql['add_dni']));
+					$dniSelected = (string)($_POST['dni_network'] ?? ($edit_dni_row['networkId'] ?? $addDniNetwork));
 					// A refused edit comes back to the edit, not to an empty add.
 					$dniFormAction = $editing_dni_network ? $self . '?edit_dni_network=' . (int)$edit_dni_row['id'] . '#dni' : $self . '#dni';
 					?>
@@ -1455,6 +1454,10 @@ template_top('API Integrations');
 		}
 		$saved = SavedSecret::isSaved($savedSecret);
 		$savedHint = $keyUnreadable ? 'Could not be read' : SavedSecret::hint($savedSecret);
+		$savedCount = $keyUnreadable ? null : $secret->count($savedSecret);
+		if ($savedCount !== null && $savedCount > 1) {
+			$savedHint = $savedCount . ' saved';
+		}
 		$keyShown = null;
 		try {
 			$keyShown = $keyStored->shown($user_row);
@@ -1510,6 +1513,9 @@ template_top('API Integrations');
 										<button class="btn btn-secondary" type="submit">Save</button>
 									</div>
 									<?php echo p202_account_field_error($fieldErrors, $secret->name); ?>
+									<?php if ($saved && $secret->isList()) { ?>
+										<p class="form-text mb-0">Saving replaces every saved one: paste them all.</p>
+									<?php } ?>
 								</form>
 								<?php if ($anchor === 'clickbank' && $saved) { ?>
 									<div class="p202-toolbar mt-2">
@@ -1524,6 +1530,12 @@ template_top('API Integrations');
 			</section>
 		</div>
 	<?php } ?>
+
+	<div class="col-12 col-lg-6">
+		<section class="p202-panel h-100" id="telegram">
+			<?php echo p202_telegram_card($db, (int) $_SESSION['user_id'], $telegramAnswer, $self . '#telegram'); ?>
+		</section>
+	</div>
 
 	<?php
 	$jvzooColumn = $user_row[JVZooKey::COLUMN] ?? null;

@@ -86,6 +86,8 @@ final class ConversionTables
             self::postbackAuth(),
             self::savedPostbacks(),
             self::refusedSales(),
+            self::contactHashes(),
+            self::paymentReferences(),
             self::destinations(),
             self::googleAdsGeoReceipts(),
             self::destinationDeliveries(),
@@ -614,6 +616,25 @@ final class ConversionTables
         );
     }
 
+    /** The SHA-256 digests of a buyer's email and phone, as the sender of the sale stated them (Conversion\ContactHashes). */
+    public static function contactHashes(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CONVERSION_CONTACT_HASHES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CONVERSION_CONTACT_HASHES . "` (
+                `conv_id` int(11) unsigned NOT NULL,
+                `kind` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `digest` binary(32) NOT NULL,
+                `position` tinyint(3) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `stored_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`conv_id`,`kind`,`digest`),
+                KEY `user_digest` (`user_id`,`digest`),
+                KEY `stored_at` (`stored_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
     /**
      * The ad platforms an account sends its conversions to (Prosper202\Destinations):
      * type, mapping settings (JSON) and credentials sealed by DestinationStore, never served.
@@ -924,6 +945,30 @@ final class ConversionTables
                 PRIMARY KEY (`held_id`),
                 UNIQUE KEY `user_dedupe` (`user_id`,`dedupe`),
                 KEY `user_source` (`user_id`,`source`,`held_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What a payment platform's own id stands for, for a later notification
+     * that names the id and not the click or the sale: a Stripe subscription
+     * its click, a payment the transaction id its sale is recorded under
+     * (Prosper202\PaymentNotification\PaymentReferences). From 1.9.84.
+     */
+    public static function paymentReferences(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PAYMENT_REFERENCES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PAYMENT_REFERENCES . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `provider` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `reference` varchar(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `click_id` bigint(20) unsigned DEFAULT NULL,
+                `purlink_subid` varchar(512) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `transaction_id` varchar(255) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `stored_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`,`provider`,`reference`),
+                KEY `stored_at` (`stored_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

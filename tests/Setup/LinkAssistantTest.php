@@ -62,6 +62,16 @@ final class LinkAssistantTest extends TestCase
                 'https://warriorplus.com/o2/v/abc123/45678/[[subid]]',
             ],
             'Zaxaa' => ['zaxaa', 'https://zaxaa.com/o/12345678/1', 'https://zaxaa.com/o/12345678/1/[[subid]]'],
+            'Digistore24' => [
+                'digistore24',
+                'https://www.digistore24.com/product/12345',
+                'https://www.digistore24.com/product/12345?custom=[[subid]]',
+            ],
+            'Stripe' => [
+                'stripe',
+                'https://buy.stripe.com/aEU5mA0abc?prefilled_promo_code=SAVE',
+                'https://buy.stripe.com/aEU5mA0abc?prefilled_promo_code=SAVE&client_reference_id=p202_[[subid]]',
+            ],
             'Rakuten' => [
                 'rakuten',
                 'https://click.linksynergy.com/fs-bin/click?id=AbCd123&offerid=1.2&type=3',
@@ -311,6 +321,12 @@ final class LinkAssistantTest extends TestCase
                 'add',
                 null,
             ],
+            'Stripe: [[subid]] without the prefix is the seller\'s own reference' => [
+                'https://buy.stripe.com/aEU5mA0abc?client_reference_id=[[SUBID]]',
+                'https://buy.stripe.com/aEU5mA0abc?client_reference_id=p202_[[subid]]',
+                'replace',
+                '[[SUBID]]',
+            ],
             'Partnerize: a character lowercasing lengthens comes before the destination' => [
                 "https://prf.hn/click/camref:1/\u{130}x/destination:https://shop.example",
                 "https://prf.hn/click/camref:1/\u{130}x/pubref:[[subid]]/destination:https://shop.example",
@@ -348,6 +364,8 @@ final class LinkAssistantTest extends TestCase
             'the user put [[subid]] somewhere else on purpose' => [
                 'https://network.go2cloud.org/aff_c?offer_id=1&aff_id=2&aff_sub2=[[subid]]',
             ],
+            'Stripe: the prefix is there' => ['https://buy.stripe.com/aEU5mA0abc?client_reference_id=p202_[[subid]]'],
+            'Stripe: [[subid]] is in another parameter' => ['https://buy.stripe.com/aEU5mA0abc?utm_content=[[subid]]'],
             'the token in another case is still the token' => ['https://paykstrt.com/1/2?tid=[[SUBID]]'],
             'a network name inside another URL\'s query is not its link' => [
                 'https://shop.example/?ref=warriorplus.com/o2/a/x/y',
@@ -397,6 +415,10 @@ final class LinkAssistantTest extends TestCase
             self::assertNotFalse(@preg_match(LinkAssistant::regex($network['match']), ''), "$id compiles");
         }
         self::assertSame($ids, array_values(array_unique($ids)));
+        self::assertSame(
+            ['stripe' => \Prosper202\PaymentNotification\Stripe\StripeAdapter::CLICK_PREFIX],
+            array_filter(array_column(LinkAssistant::networks(), 'prefix', 'id'))
+        );
     }
 
     public function testThePageScriptSuggestsWhatTheClassSuggests(): void

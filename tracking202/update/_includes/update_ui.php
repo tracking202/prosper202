@@ -151,7 +151,7 @@ function p202_update_owned_row(\Prosper202\Database\Connection $conn, string $ta
 function p202_update_campaign_lists(mysqli $db, int $userId): array
 {
     $networks = [];
-    foreach (p202_setup_rows($db, "SELECT aff_network_id, aff_network_name FROM 202_aff_networks WHERE user_id = '" . $userId . "' AND aff_network_deleted = 0 ORDER BY aff_network_name ASC") as $row) {
+    foreach (p202_setup_rows($db, "SELECT aff_network_id, aff_network_name FROM 202_aff_networks WHERE user_id = ? AND aff_network_deleted = 0 ORDER BY aff_network_name ASC", 'i', [$userId]) as $row) {
         $networks[(string) $row['aff_network_id']] = (string) $row['aff_network_name'];
     }
     return ['networks' => $networks, 'campaigns' => p202_setup_campaign_options($db, $userId)];
@@ -166,14 +166,14 @@ function p202_update_campaign_lists(mysqli $db, int $userId): array
 function p202_update_traffic_lists(mysqli $db, int $userId): array
 {
     $networks = [];
-    foreach (p202_setup_rows($db, "SELECT ppc_network_id, ppc_network_name FROM 202_ppc_networks WHERE user_id = '" . $userId . "' AND ppc_network_deleted = 0 ORDER BY ppc_network_name ASC") as $row) {
+    foreach (p202_setup_rows($db, "SELECT ppc_network_id, ppc_network_name FROM 202_ppc_networks WHERE user_id = ? AND ppc_network_deleted = 0 ORDER BY ppc_network_name ASC", 'i', [$userId]) as $row) {
         $networks[(string) $row['ppc_network_id']] = (string) $row['ppc_network_name'];
     }
     $accounts = [];
     foreach (p202_setup_rows($db, "SELECT pa.ppc_account_id, pa.ppc_account_name, pn.ppc_network_id, pn.ppc_network_name
         FROM 202_ppc_accounts AS pa INNER JOIN 202_ppc_networks AS pn ON (pn.ppc_network_id = pa.ppc_network_id AND pn.user_id = pa.user_id)
-        WHERE pa.user_id = '" . $userId . "' AND pa.ppc_account_deleted = 0 AND pn.ppc_network_deleted = 0
-        ORDER BY pn.ppc_network_name ASC, pa.ppc_account_name ASC") as $row) {
+        WHERE pa.user_id = ? AND pa.ppc_account_deleted = 0 AND pn.ppc_network_deleted = 0
+        ORDER BY pn.ppc_network_name ASC, pa.ppc_account_name ASC", 'i', [$userId]) as $row) {
         $group = 'n' . $row['ppc_network_id'];
         $accounts[$group]['label'] = (string) $row['ppc_network_name'];
         $accounts[$group]['options'][(string) $row['ppc_account_id']] = [

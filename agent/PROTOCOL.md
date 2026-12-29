@@ -116,6 +116,26 @@ An account that is suspended or gone, or another one of the same name, is never
 touched. Whoever may change the account's files can undo `keep_redirects: true`
 there; `false` they cannot.
 
+### What the pages in cPanel ask
+
+`p202-agent panel`, as root, is what `build/cpanel/install.sh --agent` puts
+behind a page in cPanel and one in WHM. It installs nothing: it asks the control
+plane, whose signed job then comes the usual way.
+
+| Command | Request |
+|---------|---------|
+| `panel` | `GET /agent/v1/panel`: every account's installs, without links |
+| `panel --account=NAME` | `GET /agent/v1/panel?cpanel_username=NAME`, with the owner's link |
+| `panel --account=NAME --action=install --domain=NAME [--folder=NAME]` | `POST /agent/v1/panel` with `cpanel_username`, `action`, `tracking_domain` and `folder` |
+| `panel --account=NAME --action=retry\|link --deployment=ID` | the same with `deployment_id`: the step that failed once more, or a new owner's link |
+
+It prints one line of JSON in ASCII, the control plane's answer, and ends with 0
+also when that is a refusal: `{"error": {"code", "message"}}`, with words an
+account may read. Three of the codes are the agent's own: `not_set_up` (not
+paired for cPanel accounts, revoked or disabled), `unavailable` (no answer; why
+is on stderr) and `too_often` (over 20 requests of one account in a minute).
+Whoever starts it says which account asks, so it has to know that from cPanel.
+
 ## Two processes
 
 - **The agent** runs as `p202-agent`, a user with no privilege. It holds the
@@ -191,7 +211,11 @@ not followed.
 `evidence` is there for `provision`, `invite`, `upgrade` (`clickserver_version`) and
 `verify` (`clickserver_version`, `preflight: "passed"`, `synthetic_click_id`,
 `synthetic_conversion_id`, `conversion_persisted: true`, `workers_healthy: true`), and
-not for the others. `error` is one line of at most 500 characters.
+not for the others. `upgrade` and `verify` add what the install says, as counts and
+without names: `core_files_changed` (files of the application that are not the
+release's; for an upgrade, just before it), `extensions_enabled` and
+`extensions_failing`. An install before 1.9.84 says none of them, and none is
+sent. `error` is one line of at most 500 characters.
 
 A result that was not delivered is kept and sent again, and so is one refused
 with `409 state_changed`. One refused otherwise (`job_cancelled`, `lease_not_held`)

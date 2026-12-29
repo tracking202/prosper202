@@ -6,6 +6,7 @@ namespace Tests\Api\V3;
 
 use Api\V3\Support\AiConnect;
 use PHPUnit\Framework\TestCase;
+use Prosper202\User\ApiKeyStore;
 use Tests\Extension\ManifestFixture;
 use Tests\Report\ScratchReportDatabase;
 use Tests\Support\ServedInstall;
@@ -178,6 +179,50 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
         ));
     }
 
+    public function testAKeyIsProposedForDeletionByItsRefAndNeverItself(): void
+    {
+        $admins = self::key(self::ADMIN, '*', 'Admin script');
+        $old = self::key(self::ADMIN, 'read', 'Old laptop');
+        $ref = ApiKeyStore::hash($old);
+        $keys = '/users/' . self::ADMIN . '/api-keys';
+        $id = self::stage('DELETE', "$keys/by-ref/$ref", null, $admins);
+        $review = self::review($id, $admins);
+        self::assertSame(
+            ['Revoke an API key of', 'user', 'served' . self::ADMIN],
+            [$review['review']['action'], $review['review']['noun'], $review['review']['record_name']]
+        );
+        self::assertContains(
+            'Old laptop',
+            array_column($review['review']['removed'], 'value'),
+            (string) json_encode($review)
+        );
+        self::assertStringNotContainsString($old, (string) json_encode($review));
+
+        // The key itself, in either place, is never stored.
+        $before = count(self::api('GET', '/staged-changes', $admins)[1]['data']);
+        foreach (
+            [
+            "$keys/$old" => 422,
+            "$keys/by-ref/$old" => 404,
+            "$keys/by-ref/" . substr($old, 1) => 422,
+            ] as $path => $status
+        ) {
+            [$answered, , $raw] = self::api('DELETE', "$path?staged=1", $admins);
+            self::assertSame($status, $answered, $raw);
+        }
+        // Nor what could not be looked up, which may be a key.
+        $blind = self::key(self::ADMIN, 'users:stage', 'Blind');
+        [$status, , $raw] = self::api('DELETE', "$keys/by-ref/$old?staged=1", $blind);
+        self::assertSame(422, $status, $raw);
+        self::assertStringContainsString('could not be checked', $raw);
+        self::assertCount($before, self::api('GET', '/staged-changes', $admins)[1]['data']);
+
+        self::assertSame(200, self::api('GET', '/me', $old)[0]);
+        [$status, , $raw] = self::api('POST', "/staged-changes/$id/apply", $admins, ['shown' => $review['shown']]);
+        self::assertSame(200, $status, $raw . self::serverLog());
+        self::assertSame(401, self::api('GET', '/me', $old)[0]);
+    }
+
     public function testACampaignSetupIsShownPartByPartAndApplied(): void
     {
         $setup = [
@@ -341,12 +386,14 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
 
         // A split test starts over where the write can move visitors, and is not said to where it cannot.
         $page = self::make('/landing-pages', ['landing_page_nickname' => 'Page', 'landing_page_url' => 'https://lp.example/', 'aff_campaign_id' => $campaign], $all)['landing_page_id'];
-        foreach ([
+        foreach (
+            [
             ["/rotators/$rotator/rules/$rule", ['rule_name' => 'USA'], false], ["/rotators/$rotator/rules/$rule", ['status' => 0], true],
             ["/rotators/$rotator/rules", ['rules' => [['id' => $rule] + $ruleBody]], true], ["/rotators/$rotator", ['name' => 'Geo'], false],
             ["/campaigns/$campaign", ['aff_campaign_name' => 'Summer'], false], ["/campaigns/$campaign", ['aff_campaign_url' => 'https://moved.example/'], true],
             ["/landing-pages/$page", ['landing_page_nickname' => 'P'], false], ["/landing-pages/$page", ['landing_page_url' => 'https://moved.example/'], true],
-        ] as [$path, $body, $over]) {
+            ] as [$path, $body, $over]
+        ) {
             $note = (string) self::review(self::stage('PUT', $path, $body, $all), $all)['review']['note'];
             self::assertSame($over ? 1 : 0, preg_match('/starts? (its split test )?over/', $note), $path . ' ' . json_encode($body) . ' ' . $note);
         }
@@ -414,7 +461,14 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
         $link = self::make('/trackers', ['aff_campaign_id' => $campaign, 'ppc_account_id' => $account, 'click_cpc' => '0.50'], $all)['tracker_id'];
         $rotator = self::make('/rotators', ['name' => 'Geo split', 'default_url' => 'https://d.example/'], $all)['id'];
         $writes = [
-            ["/campaigns/$campaign", ['aff_campaign_payout' => '7.5', 'aff_campaign_currency' => 'EUR']],
+            [
+                "/campaigns/$campaign",
+                [
+                    'aff_campaign_payout' => '7.5',
+                    'aff_campaign_currency' => 'EUR',
+                    'aff_campaign_foreign_payout' => '6.9',
+                ],
+            ],
             ["/ppc-accounts/$account", ['ppc_account_name' => 'Other']],
             ["/landing-pages/$page", ['landing_page_type' => 1]],
             ["/trackers/$link", ['click_cpa' => '3']],

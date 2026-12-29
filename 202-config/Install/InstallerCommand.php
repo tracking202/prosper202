@@ -257,6 +257,7 @@ final class InstallerCommand
             return;
         }
         $check->version((string) \PROSPER202::prosper202_version());
+        $check->releaseFiles();
         $check->firstClick($db);
         if (isset($this->options['recording'])) {
             (new RecordingCheck($db, $this->report))->run(time());
@@ -409,6 +410,7 @@ final class InstallerCommand
         }
         TerminalUpgrade::database();
         $this->report->add('upgrade', InstallReport::DONE, 'The database is ' . PROSPER202_VERSION);
+        TerminalUpgrade::extensions($db, $this->report);
     }
 
     /** @return array{DatabaseTarget, list<string>} the settings asked for, and which of them were given */

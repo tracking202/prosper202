@@ -17,6 +17,8 @@ enum NotificationKind: string
     /** Money given back: a reversal of the payment it names. */
     case REFUND = 'refund';
     case CHARGEBACK = 'chargeback';
+    /** Money given back returned to the seller (a refund that failed, a dispute won): the reversal it names goes. */
+    case RESTORED = 'restored';
     /** A test-mode notification: verified, and nothing recorded. */
     case TEST = 'test';
     /** An event the ledger has nothing to do with (a subscription created, a lead added). */

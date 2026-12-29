@@ -73,17 +73,18 @@ class ReportBreakdownCommandTest extends TestCase
         $this->assertSame('o', $offsetOpt->getShortcut());
     }
 
-    /** Every report command and the click list send the agent filters (FILTER_PARAMS names them once). */
+    /** Every report command and the click list send the agent and ChatGPT filters (FILTER_PARAMS names them once). */
     public function testEveryReportCommandTakesTheAgentFilters(): void
     {
         self::assertContains('agent_id', ReportSummaryCommand::FILTER_PARAMS);
         self::assertContains('agent_kind', ReportSummaryCommand::FILTER_PARAMS);
+        self::assertContains('chatgpt', ReportSummaryCommand::FILTER_PARAMS);
         $commands = [
             new ReportSummaryCommand(), $this->command, new ReportTimeseriesCommand(), new ReportDaypartCommand(),
             new ReportWeekpartCommand(), new ClickListCommand(),
         ];
         foreach ($commands as $command) {
-            foreach (['agent-id', 'agent-kind'] as $option) {
+            foreach (['agent-id', 'agent-kind', 'chatgpt'] as $option) {
                 self::assertTrue($command->getDefinition()->hasOption($option), $command->getName() . " --$option");
             }
         }

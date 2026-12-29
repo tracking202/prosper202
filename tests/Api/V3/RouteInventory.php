@@ -35,6 +35,7 @@ final class RouteInventory
     public const PRE_ROUTER = [
         "\$path === '/apps/installs'" => ['GET /apps/installs', 'POST /apps/installs'],
         "'#^/apps/installs/([^/]+)/events\$#D'" => ['POST /apps/installs/{}/events'],
+        '$path === \Api\V3\Support\SignedConversion::PATH' => ['POST /conversions/signed'],
         "\$path === '/versions' && \$method === 'GET'" => ['GET /versions'],
         "\$path === '/system/health' && \$method === 'GET'" => ['GET /system/health'],
         "\$path === '/apps/schema'" => ['GET /apps/schema'],

@@ -33,7 +33,7 @@ var visitorDimensions = []string{
 var operatorDimensions = []string{
 	"campaign", "aff_network", "ppc_account", "ppc_network", "traffic_source", "landing_page", "text_ad",
 	"rotator", "rotator_rule", "rotator_rule_redirect", "publisher", "publisher_link", "country", "device_type", "ad", "day", "hour", "weekday", "hour_of_day",
-	"agent", "agent_kind", "agent_proof", "goal", "match_method",
+	"agent", "agent_kind", "agent_proof", "chatgpt", "goal", "match_method",
 }
 
 // visitorFields are the answers' members a visitor wrote, or that came with
@@ -42,7 +42,7 @@ var operatorDimensions = []string{
 var visitorFields = []string{
 	"keyword", "c1", "c2", "c3", "c4", "referer", "landing", "outbound", "ip_address",
 	"region_name", "city_name", "isp_name", "platform_name", "browser_name", "device_name",
-	"gclid", "gbraid", "wbraid", "ttclid", "msclkid", "fbclid", "oppref",
+	"gclid", "gbraid", "wbraid", "ttclid", "msclkid", "fbclid", "oppref", "click_ad_id",
 	"transaction_id", "external_ref", "event_name", "event_id",
 }
 
@@ -87,7 +87,7 @@ var visitorTools = map[string]string{
 var accountFields = strings.Fields(`aff_campaign_name campaign_name ppc_account_name ppc_network_name landing_page_nickname text_ad_name
 	country_name country_code device_type agent agent_kind agent_proof filter_reason click_id_public source source_ref source_label linked_to match_method match_method_label
 	superseded_reason not_counted_reason ineligible_reason explanation label type kind mode status reason why note action
-	currency stated_currency value_currency other_currencies payout_mode ledger_state subject_type value_note value_source event_type
+	currency currency_recorded stated_currency value_currency other_currencies payout_mode ledger_state subject_type value_note value_source event_type
 	breakdown by dimension group_by level report timezone available_breakdowns scope bucket verdict fallback_curve target_basis
 	click_in click_out click_time time_from time_to`)
 

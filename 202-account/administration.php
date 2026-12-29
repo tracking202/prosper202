@@ -40,13 +40,13 @@ if (!isset($userObj) || !$userObj->hasPermission('access_to_settings')) {
 }
 
 $slack = false;
-$mysql['user_own_id'] = $db->real_escape_string((string) $_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username, maxmind_isp, user_time_register, 2up.user_auto_database_optimization_days, 2up.user_request_headers_days FROM 202_users AS 2u LEFT JOIN 202_users_pref AS 2up ON (2up.user_id = 1) WHERE 2u.user_id = '" . $mysql['user_own_id'] . "'";
-$user_results = _mysqli_query($db, $user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql) ?? [];
+$queries = new \Prosper202\Database\PageQueries($db);
+$user_row = $queries->row(
+    'SELECT 2u.user_name AS username, maxmind_isp, user_time_register, 2up.user_auto_database_optimization_days, 2up.user_request_headers_days'
+    . ' FROM 202_users AS 2u LEFT JOIN 202_users_pref AS 2up ON (2up.user_id = 1) WHERE 2u.user_id = ?',
+    'i',
+    [(int) $_SESSION['user_own_id']]
+) ?? [];
 $username = $user_row['username'];
 $user_time_register = $user_row['user_time_register'];
 
@@ -78,7 +78,7 @@ $adminShownRows = [
 $egressShownValues = static fn (?\Prosper202\Http\StoredEgressProxy $saved): array => $saved === null
     ? ['url' => null]
     : ['url' => $saved->url, 'credentials' => $saved->credentialsFingerprint()];
-$adminShown = static function (string $form) use ($db, $adminShownRows, $egressShownValues): array {
+$adminShown = static function (string $form) use ($db, $queries, $adminShownRows, $egressShownValues): array {
     if ($form === 'egress_proxy') {
         return $egressShownValues(
             (new \Prosper202\Http\EgressProxyStore(new \Prosper202\Database\Connection($db)))->read()
@@ -101,10 +101,7 @@ $adminShown = static function (string $form) use ($db, $adminShownRows, $egressS
         return p202_backups_shown(new \Prosper202\Backup\BackupStore(new \Prosper202\Database\Connection($db)));
     }
     [$column, $userId] = $adminShownRows[$form];
-    $conn = new \Prosper202\Database\Connection($db);
-    $stmt = $conn->prepareWrite('SELECT ' . $column . ' FROM 202_users_pref WHERE user_id = ?');
-    $conn->bind($stmt, 'i', [$userId]);
-    $row = $conn->fetchOne($stmt);
+    $row = $queries->row('SELECT ' . $column . ' FROM 202_users_pref WHERE user_id = ?', 'i', [$userId]);
     return [$column => $row[$column] ?? null];
 };
 $adminRequireShown = static function (string $form, string $anchor) use ($db, $adminShown, $adminShownRows): void {
@@ -132,6 +129,20 @@ if (($_GET['partitions'] ?? null) === 'sql') {
     header('Content-Disposition: attachment; filename="prosper202-partitions.sql"');
     header('Cache-Control: no-store');
     echo $partitionSql;
+    exit;
+}
+
+// What support asks about this install, as a file to attach to a ticket (GET /system/diagnostics).
+if (($_GET['diagnostics'] ?? null) === 'json') {
+    $diagnostics = json_encode(
+        (new \Api\V3\Controllers\DiagnosticsController($db, (int) $_SESSION['user_own_id']))
+            ->bundle(is_string($mchost ?? null) ? $mchost : null)['data'],
+        JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+    );
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Disposition: attachment; filename="prosper202-diagnostics-' . gmdate('Y-m-d') . '.json"');
+    header('Cache-Control: no-store');
+    echo $diagnostics . "\n";
     exit;
 }
 
@@ -164,21 +175,14 @@ if (isset($_POST['autocron'])) {
         // longer reads as "your own cron job ran".
         $unchecked = 'Whether your own cron job is running could not be checked just now,'
             . ' so AutoCron was not changed. Try again in a few minutes.';
-        $cron_sql = "SELECT last_execution_time FROM 202_cronjob_logs WHERE id = 1";
-        $cron_result = _mysqli_query($cron_sql);
-        if ($cron_result === false) {
+        try {
+            $cron_row = $queries->row('SELECT last_execution_time FROM 202_cronjob_logs WHERE id = 1');
+            $on_row = $queries->row('SELECT auto_cron FROM 202_users_pref WHERE user_id = ?', 'i', [(int) $_SESSION['user_id']]);
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('administration.php: the cron job\'s last run or the AutoCron setting was not read: ' . p202FailedQueryMessage(0, $failed->getMessage()));
             p202_account_flash('bad', $unchecked);
             p202_account_redirect('202-account/administration.php#autocron');
         }
-        $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-        $on_sql = "SELECT auto_cron FROM 202_users_pref WHERE user_id = '" . $mysql['user_id'] . "'";
-        $on_result = _mysqli_query($on_sql);
-        if ($on_result === false) {
-            p202_account_flash('bad', $unchecked);
-            p202_account_redirect('202-account/administration.php#autocron');
-        }
-        $cron_row = p202FetchRow($cron_result, $cron_sql);
-        $on_row = p202FetchRow($on_result, $on_sql);
         $lastRun = $cron_row === null ? null : (int) $cron_row['last_execution_time'];
         $alreadyOn = $on_row !== null && (string) $on_row['auto_cron'] === '1';
         // The record is advice: anyone can open the cron's address, so a run
@@ -214,12 +218,11 @@ if (isset($_POST['autocron'])) {
 
     $refusal = \Prosper202\Cron\AutoCronAnswer::refusal($autoCronCall->answer);
     if ($refusal === null) {
-        $mysql['auto_cron'] = $turnOn ? '1' : '0';
-        $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-        $sql = "UPDATE 202_users_pref SET auto_cron = '" . $mysql['auto_cron'] . "' WHERE user_id = '" . $mysql['user_id'] . "'";
-        if (_mysqli_query($sql)) {
+        try {
+            $queries->write('UPDATE 202_users_pref SET auto_cron = ? WHERE user_id = ?', 'ii', [$turnOn ? 1 : 0, (int) $_SESSION['user_id']]);
             p202_account_flash('ok', $turnOn ? 'AutoCron is on.' : 'AutoCron is off.');
-        } else {
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('administration.php: the AutoCron setting was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
             p202_account_flash('bad', 'AutoCron answered, but the setting could not be saved here; try again.');
         }
         if ($autoCronCall->warning !== null) {
@@ -246,29 +249,31 @@ if (isset($_POST['maxmind'])) {
         // volume on container deployments) or the in-docroot default.
         $geo_dir = getenv('P202_GEO_DIR') ?: substr(__DIR__, 0, -12) . '/202-config/geo';
         if (file_exists($geo_dir . '/GeoIP2-ISP.mmdb') || file_exists($geo_dir . '/GeoIPISP.dat')) {
-            $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-            $sql = "UPDATE 202_users_pref SET maxmind_isp='1' WHERE user_id='" . $mysql['user_id'] . "'";
-            if (_mysqli_query($sql)) {
-                if ($slack)
-                    $slack->push('maxmind_isp_changed', ['user' => $username, 'type' => 'Activated']);
-                p202_account_flash('ok', 'ISP and carrier lookup is on. Live traffic picks it up within five minutes.');
-            } else {
+            try {
+                $queries->write('UPDATE 202_users_pref SET maxmind_isp = 1 WHERE user_id = ?', 'i', [(int) $_SESSION['user_id']]);
+            } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+                error_log('administration.php: the ISP lookup setting was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
                 p202_account_flash('bad', 'ISP and carrier lookup could not be turned on; try again.');
+                p202_account_redirect('202-account/administration.php#maxmind');
             }
+            if ($slack)
+                $slack->push('maxmind_isp_changed', ['user' => $username, 'type' => 'Activated']);
+            p202_account_flash('ok', 'ISP and carrier lookup is on. Live traffic picks it up within five minutes.');
         } else {
             p202_account_flash('bad', "The ISP database file isn't there, so lookup stays off. Upload GeoIP2-ISP.mmdb (or legacy GeoIPISP.dat) to "
                 . (getenv('P202_GEO_DIR') ?: '/202-config/geo') . ', then turn it on.');
         }
     } else {
-        $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-        $sql = "UPDATE 202_users_pref SET maxmind_isp='0' WHERE user_id='" . $mysql['user_id'] . "'";
-        if (_mysqli_query($sql)) {
-            if ($slack)
-                $slack->push('maxmind_isp_changed', ['user' => $username, 'type' => 'Deactivated']);
-            p202_account_flash('ok', 'ISP and carrier lookup is off.');
-        } else {
+        try {
+            $queries->write('UPDATE 202_users_pref SET maxmind_isp = 0 WHERE user_id = ?', 'i', [(int) $_SESSION['user_id']]);
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('administration.php: the ISP lookup setting was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
             p202_account_flash('bad', 'ISP and carrier lookup could not be turned off; try again.');
+            p202_account_redirect('202-account/administration.php#maxmind');
         }
+        if ($slack)
+            $slack->push('maxmind_isp_changed', ['user' => $username, 'type' => 'Deactivated']);
+        p202_account_flash('ok', 'ISP and carrier lookup is off.');
     }
 
     p202_account_redirect('202-account/administration.php#maxmind');
@@ -580,21 +585,26 @@ if (isset($_POST['database_management'])) {
                 // (ClearOldClicks()); on another admin's row it deleted
                 // nothing. The id an earlier version stored is cleared in the
                 // same statement: this schedule replaces it.
-                $sql = "UPDATE 202_users_pref SET user_delete_data_before = '" . (int) $cutoff . "',"
-                    . " user_delete_data_clickid = NULL WHERE user_id = '1'";
-                if (_mysqli_query($db, $sql)) {
-                    if ($slack) {
-                        $slack->push('click_data_deleted', [
-                            'user' => $username,
-                            'date' => $eraseDate->format('Y-m-d'),
-                        ]);
-                    }
-                    p202_account_flash('ok', 'Click data from before ' . $day . ' is scheduled for deletion. '
-                        . 'The cron job removes it in batches.');
-                } else {
+                try {
+                    $queries->write(
+                        'UPDATE 202_users_pref SET user_delete_data_before = ?, user_delete_data_clickid = NULL WHERE user_id = 1',
+                        'i',
+                        [$cutoff]
+                    );
+                } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+                    error_log('administration.php: the click data deletion was not scheduled: ' . p202FailedQueryMessage(0, $failed->getMessage()));
                     p202_account_flash('bad', 'The deletion could not be scheduled; nothing will be removed. '
                         . 'Try again.');
+                    p202_account_redirect('202-account/administration.php#database');
                 }
+                if ($slack) {
+                    $slack->push('click_data_deleted', [
+                        'user' => $username,
+                        'date' => $eraseDate->format('Y-m-d'),
+                    ]);
+                }
+                p202_account_flash('ok', 'Click data from before ' . $day . ' is scheduled for deletion. '
+                    . 'The cron job removes it in batches.');
             } else {
                 p202_account_flash('info', 'There are no clicks from before ' . $day . ', so nothing is deleted.');
             }
@@ -612,11 +622,16 @@ if (isset($_POST['auto_database_management'])) {
 		$fieldErrors['auto_database_management'] = 'Enter a whole number of days, or 0 to keep all click data.';
 	} else {
         $adminRequireShown('auto_database_management', 'database');
-		$mysql['auto_database_management'] = $db->real_escape_string((string) (int) $postedDays);
 		// User 1's row, where AutoOptimizeDatabase() reads it (as
 		// PUT /api/v3/system/retention writes it).
-		$sql = "UPDATE 202_users_pref SET user_auto_database_optimization_days = '" . $mysql['auto_database_management'] . "' WHERE user_id = '1'";
-		if (!_mysqli_query($db, $sql)) {
+		try {
+			$queries->write('UPDATE 202_users_pref SET user_auto_database_optimization_days = ? WHERE user_id = 1', 'i', [(int) $postedDays]);
+			$daysSaved = true;
+		} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+			error_log('administration.php: the automatic deletion setting was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+			$daysSaved = false;
+		}
+		if (!$daysSaved) {
 			p202_account_flash('bad', 'The automatic deletion setting could not be saved; try again.');
 		} else {
 			p202_account_flash('ok', (int) $postedDays === 0
@@ -639,9 +654,14 @@ if (isset($_POST['request_headers_days'])) {
         $adminRequireShown('request_headers_days', 'database');
         // User 1's row, where PruneRequestFlags() reads it (as
         // PUT /api/v3/system/retention writes it).
-        $sql = "UPDATE 202_users_pref SET user_request_headers_days = '" . (int) $postedHeaderDays . "'"
-            . " WHERE user_id = '1'";
-        if (!_mysqli_query($db, $sql)) {
+        try {
+            $queries->write('UPDATE 202_users_pref SET user_request_headers_days = ? WHERE user_id = 1', 'i', [(int) $postedHeaderDays]);
+            $headerDaysSaved = true;
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('administration.php: the request header setting was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+            $headerDaysSaved = false;
+        }
+        if (!$headerDaysSaved) {
             p202_account_flash('bad', 'The request header setting could not be saved; try again.');
         } else {
             p202_account_flash('ok', 'Request headers are kept for ' . (int) $postedHeaderDays
@@ -653,25 +673,13 @@ if (isset($_POST['request_headers_days'])) {
 
 // The last run a scheduler recorded: a cron job's or AutoCron's, never a
 // signed-in page's ping (Prosper202\Cron\CronRun).
-$cron_log_query = "SELECT last_execution_time FROM 202_cronjob_logs WHERE id = 1";
-$cron_log_result = _mysqli_query($db, $cron_log_query);
-if ($cron_log_result === false) {
-	// Not "never": a cron that ran would read the same.
-	record_mysql_error($db, $cron_log_query);
-}
-$cron_log_row = p202FetchRow($cron_log_result, $cron_log_query);
+$cron_log_row = $queries->row('SELECT last_execution_time FROM 202_cronjob_logs WHERE id = 1');
 $last_cron_ran = $cron_log_row !== null;
 $last_cron_job_execution_time = $cron_log_row === null
     ? 'never'
     : CronJobLastExecution('@' . $cron_log_row['last_execution_time']);
 
-$de_query = "SELECT count(*) as total, sum(processed) as done FROM 202_dataengine_job";
-$de_result = _mysqli_query($db, $de_query);
-if ($de_result === false) {
-	// Not "0 of 0": the report rebuild's progress is unknown, not done.
-	record_mysql_error($db, $de_query);
-}
-$de_row = p202FetchRow($de_result, $de_query);
+$de_row = $queries->row('SELECT count(*) AS total, sum(processed) AS done FROM 202_dataengine_job');
 
 if ($de_row && $de_row['total'] != 0) {
 	$de_total = $de_row['total'];
@@ -691,14 +699,7 @@ $m = $de_minutes - ($d * 1440) - ($h * 60);
 
 $clicks = \Prosper202\Click\ClicksRecorded::total(new \Prosper202\Database\Connection($db));
 
-$mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-$pref_sql = "SELECT * FROM 202_users_pref WHERE user_id='" . $mysql['user_id'] . "'";
-$pref_result = _mysqli_query($pref_sql);
-if ($pref_result === false) {
-    // Read as no row, the page would say AutoCron and MaxMind are off.
-    record_mysql_error($pref_sql);
-}
-$pref_row = p202FetchRow($pref_result, $pref_sql) ?? [];
+$pref_row = $queries->row('SELECT * FROM 202_users_pref WHERE user_id = ?', 'i', [(int) $_SESSION['user_id']]) ?? [];
 
 /** What a deletion by date keeps, said under the form (ClickRetention's rule). */
 const P202_ADMIN_RECLICK_KEPT = 'A click visited again on or after the day is kept whole.';
@@ -714,19 +715,10 @@ const P202_ADMIN_RECLICK_KEPT = 'A click visited again on or after the day is ke
  *
  * @return array{day: string, text: string}|null
  */
-function p202_admin_scheduled_deletion(): ?array
+function p202_admin_scheduled_deletion(\Prosper202\Database\PageQueries $queries): ?array
 {
-    global $db;
-
-    $result = _mysqli_query(
-        $db,
-        "SELECT user_delete_data_before, user_delete_data_clickid FROM 202_users_pref WHERE user_id = '1'"
-    );
-    $row = $result instanceof mysqli_result ? $result->fetch_assoc() : false;
     try {
-        if ($row === false) {
-            throw new \RuntimeException('the row could not be read: ' . $db->error);
-        }
+        $row = $queries->row('SELECT user_delete_data_before, user_delete_data_clickid FROM 202_users_pref WHERE user_id = 1');
         ['before' => $cutoff, 'marker' => $marker] = \Prosper202\Click\ClickRetention::scheduled($row ?? []);
     } catch (\Throwable $e) {
         error_log('administration.php: the scheduled deletion could not be read: ' . $e->getMessage());
@@ -741,12 +733,17 @@ function p202_admin_scheduled_deletion(): ?array
         ];
     }
     if ($marker !== null) {
-        $result = _mysqli_query(
-            $db,
-            'SELECT click_time FROM `202_clicks` WHERE click_id <= ' . (int) $marker . ' ORDER BY click_id DESC LIMIT 1'
-        );
-        $click = $result instanceof mysqli_result ? $result->fetch_assoc() : null;
-        if (!is_array($click)) {
+        try {
+            $click = $queries->row(
+                'SELECT click_time FROM 202_clicks WHERE click_id <= ? ORDER BY click_id DESC LIMIT 1',
+                'i',
+                [(int) $marker]
+            );
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('administration.php: the click the scheduled deletion names was not read: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+            $click = null;
+        }
+        if ($click === null) {
             return ['day' => '', 'text' => 'Currently set: clicks below click ' . (int) $marker . ' are deleted.'];
         }
         return [
@@ -759,21 +756,22 @@ function p202_admin_scheduled_deletion(): ?array
     return null;
 }
 
-function database_size()
+function database_size(\Prosper202\Database\PageQueries $queries)
 {
-	global $db;
 	define('GIG', 1000000000);
 	$MB = 1024 * 1024;
 	$GB = 1024 * 1024 * 1024;
 	$decimals = 2;
 
-	$sql = _mysqli_query($db, "SHOW TABLE STATUS");
-	if (!$sql) {
+	try {
+		$tables = $queries->rows('SHOW TABLE STATUS');
+	} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+		error_log('administration.php: the database\'s size was not read: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 		return 'unknown';
 	}
 
 	$size = 0;
-	while ($row = $sql->fetch_array(MYSQLI_ASSOC)) {
+	foreach ($tables as $row) {
 		$size += $row["Data_length"] + $row["Index_length"];
 	}
 
@@ -817,7 +815,7 @@ function CronJobLastExecution($datetime, $full = false)
 
 $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 $self = get_absolute_url() . '202-account/administration.php';
-$scheduledDeletion = p202_admin_scheduled_deletion();
+$scheduledDeletion = p202_admin_scheduled_deletion($queries);
 $autoDays = (string) ($_POST['auto_database_management'] ?? ($user_row['user_auto_database_optimization_days'] ?? '0'));
 $headerDays = (string) ($_POST['request_headers_days']
     ?? $user_row['user_request_headers_days']
@@ -930,7 +928,13 @@ $yesNo = static fn (bool $on, string $yes = 'Yes', string $no = 'No'): string =>
 	? '<span class="p202-pill p202-pill--good">' . $yes . '</span>'
 	: '<span class="p202-pill p202-pill--warn">' . $no . '</span>';
 
-$user_log_result = _mysqli_query("SELECT * FROM 202_users_log ORDER BY login_id DESC LIMIT 50");
+// Null when it could not be read, which the panel says.
+$signInLog = null;
+try {
+	$signInLog = $queries->rows('SELECT * FROM 202_users_log ORDER BY login_id DESC LIMIT 50');
+} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+	error_log('administration.php: the sign-in log was not read: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+}
 
 // Traffic sources another user's accounts name: a notice to whoever GET
 // /system/traffic-source-owners answers, and the panel when they open it.
@@ -1031,7 +1035,7 @@ if ($proxyWarning !== null) {
 
 <div class="p202-tiles">
 	<div class="p202-tile"><div class="p202-tile__label">Clicks recorded</div><div class="p202-tile__value"><?php echo $clicks === null ? '–' : $e(number_format((float) $clicks)); ?></div><div class="p202-tile__sub">to date</div></div>
-	<div class="p202-tile"><div class="p202-tile__label">Database size</div><div class="p202-tile__value"><?php echo $e(database_size()); ?></div></div>
+	<div class="p202-tile"><div class="p202-tile__label">Database size</div><div class="p202-tile__value"><?php echo $e(database_size($queries)); ?></div></div>
 	<div class="p202-tile<?php echo $last_cron_ran ? '' : ' is-bad'; ?>"><div class="p202-tile__label">Cron job last ran</div><div class="p202-tile__value"><?php echo $e($last_cron_job_execution_time); ?></div><div class="p202-tile__sub">a cron job or AutoCron</div></div>
 	<div class="p202-tile"><div class="p202-tile__label">DataEngine conversion</div><div class="p202-tile__value"><?php echo $e($de_ratio); ?>%</div><div class="p202-tile__sub"><?php echo $e($de_done . ' of ' . $de_total . ' tasks · ' . "{$d}d {$h}h {$m}m" . ' left'); ?></div></div>
 </div>
@@ -1065,6 +1069,7 @@ if ($proxyWarning !== null) {
 					<div class="p202-strip__row"><span class="p202-strip__label">Base path</span><span class="p202-strip__value"><?php echo $e(\Prosper202\Click\TrackingBaseUrl::pathSummary()); ?></span><?php if (\Prosper202\Click\TrackingBaseUrl::pathProblem() !== null) { ?><span class="p202-strip__aside"><?php echo $yesNo(false, 'Used', 'Not used'); ?></span><span class="p202-strip__note w-100 py-0"><?php echo $e(\Prosper202\Click\TrackingBaseUrl::pathProblem()); ?></span><?php } ?></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">BlazerCache</span><span class="p202-strip__value">redirects survive a MySQL outage; user agents parse faster</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheWorking, 'Yes', 'Needs Memcache'); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Keyword preference</span><span class="p202-strip__value">pick up the <?php echo $e(strtolower((string) ($pref_row['user_keyword_searched_or_bidded'] ?? ''))); ?> keyword</span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e(get_absolute_url() . '202-account/account.php#profile'); ?>">Change</a></span></div>
+					<div class="p202-strip__row" id="diagnostics"><span class="p202-strip__label">For support</span><span class="p202-strip__value">a file for your ticket</span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e($self . '?diagnostics=json'); ?>">Download diagnostics</a></span><span class="p202-strip__note w-100 py-0">Versions, PHP, cron, GeoIP and recent errors. No keys or passwords, and nothing about your visitors.</span></div>
 				</div>
 				<?php if ($releaseNotes === null) { ?>
 					<p class="form-text mt-3 mb-0" id="release-notes">The release notes on this install could not be read. The server's error log says why.</p>
@@ -1283,7 +1288,7 @@ if ($proxyWarning !== null) {
             </div>
             <div class="p202-panel__body">
                 <p class="text-secondary">For a server that reaches the internet only through an HTTP proxy.
-                    Webhooks, postbacks, Slack notices, syncs, conversion destinations, the GeoIP download and the
+                    Webhooks, postbacks, Slack and Telegram notices, syncs, conversion destinations, the GeoIP download and the
                     calls to Tracking202 then go out through it. This server still looks up every host itself and
                     checks the address; the proxy is asked to open a tunnel to that address, never to look up a
                     name, so it must allow CONNECT to port 443 (and 80 for http postbacks).</p>
@@ -1510,9 +1515,9 @@ if ($proxyWarning !== null) {
 				<span class="p202-panel__sub">newest first</span>
 			</div>
 			<div class="p202-panel__body">
-				<?php if (!$user_log_result) { ?>
+				<?php if ($signInLog === null) { ?>
 					<?php echo p202_flash('bad', 'The sign-in log could not be read just now. Reload the page to see it.'); ?>
-				<?php } elseif ($user_log_result->num_rows === 0) { ?>
+				<?php } elseif ($signInLog === []) { ?>
 					<div class="p202-empty">
 						<i class="bi bi-shield-check p202-empty__icon"></i>
 						<strong class="p202-empty__title">No sign-in attempts yet</strong>
@@ -1523,7 +1528,7 @@ if ($proxyWarning !== null) {
 						<table class="table p202-table" id="sign-in-attempts">
 							<thead><tr><th>Time</th><th>Username</th><th>IP address</th><th>Attempt</th></tr></thead>
 							<tbody>
-								<?php while ($user_log_row = $user_log_result->fetch_assoc()) {
+								<?php foreach ($signInLog as $user_log_row) {
 									$ip = (string) $user_log_row['ip_address']; ?>
 									<tr>
 										<td class="text-nowrap"><?php echo $e(date('M d, y \a\t g:ia', (int) $user_log_row['login_time'])); ?></td>

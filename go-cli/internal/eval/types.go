@@ -52,7 +52,11 @@ type Expected struct {
 	// matches — name the allowed variant in RunsOneOf when it is fine).
 	RunsOneOf     []string `json:"runs_one_of,omitempty"`
 	RunsOneOfExit int      `json:"runs_one_of_exit,omitempty"`
-	NeverRuns     []string `json:"never_runs,omitempty"`
+	// RunsOneOfPartial also takes exit 5: the command answered, and said
+	// that part of the answer could not be read (a host this computer
+	// cannot reach).
+	RunsOneOfPartial bool     `json:"runs_one_of_partial,omitempty"`
+	NeverRuns        []string `json:"never_runs,omitempty"`
 
 	// ComputedOneOf passes when a command the agent ran, and that exited 0,
 	// printed one of these figures: a report that gives it, or `p202 calc`.

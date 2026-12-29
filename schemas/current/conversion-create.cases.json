@@ -8,12 +8,18 @@
       "transaction_id": "order-1001",
       "conv_time": 1797940000,
       "payout": "25.50",
+      "currency": "EUR",
       "customer_ref": "c-77",
       "customer_ref_type": "merchant_id",
       "customer_crm": {
         "first_name": "Ann",
         "country": "US"
       },
+      "hashed_email": "6a6c26195c3682faa816966af789717c3bfa834eee6c599d667d2b3429c27cfd",
+      "hashed_phone": [
+        "0cbf019479241f66c9c60d39e69e06989f108bc47da5b938a87045a615cad4a4",
+        "e2bd2ffe3d8da79ec3f8f3f130c79347c398e24df2805976fdc2fa0cf96b5f37"
+      ],
       "items": [
         {
           "sku": "A-1",
@@ -160,6 +166,60 @@
       "at": "/customer_crm/country",
       "keyword": "maxLength",
       "because": "two letters"
+    },
+    {
+      "name": "no_such_currency",
+      "from": "full",
+      "set": {
+        "/currency": "EURO"
+      },
+      "at": "/currency",
+      "keyword": "enum",
+      "because": "not the code of a currency an account can be in"
+    },
+    {
+      "name": "currency_alone",
+      "from": "full",
+      "remove": [
+        "/payout"
+      ],
+      "at": "/payout",
+      "keyword": "required",
+      "because": "currency says what payout is in"
+    },
+    {
+      "name": "address_in_the_clear",
+      "from": "full",
+      "set": {
+        "/hashed_email": "buyer@example.com"
+      },
+      "at": "/hashed_email",
+      "keyword": "anyOf",
+      "because": "an address is hashed before it is sent"
+    },
+    {
+      "name": "three_hashes",
+      "from": "full",
+      "set": {
+        "/hashed_phone": [
+          "0cbf019479241f66c9c60d39e69e06989f108bc47da5b938a87045a615cad4a4",
+          "e2bd2ffe3d8da79ec3f8f3f130c79347c398e24df2805976fdc2fa0cf96b5f37",
+          "6a6c26195c3682faa816966af789717c3bfa834eee6c599d667d2b3429c27cfd"
+        ]
+      },
+      "at": "/hashed_phone",
+      "keyword": "anyOf",
+      "because": "one for each way a platform normalises a number"
+    },
+    {
+      "name": "hash_with_a_refund",
+      "from": "reversal",
+      "set": {
+        "/hashed_email": "6a6c26195c3682faa816966af789717c3bfa834eee6c599d667d2b3429c27cfd"
+      },
+      "at": "/hashed_email",
+      "keyword": "type",
+      "because": "an ad platform matches a refund by its sale"
     }
   ]
 }

@@ -22,11 +22,15 @@ newline, so a Python reader uses `\Z`.
 | [click-subid](current/click-subid.schema.json) | the SubID of a postback, pixel or uploaded report |
 | [click-public-id](current/click-public-id.schema.json) | the id in cloaked links |
 | [spend-ledger-write](current/spend-ledger-write.schema.json), [answer](current/spend-ledger-write-answer.schema.json) | `POST /spend-ledger` |
-| [conversion-create](current/conversion-create.schema.json) | `POST /conversions` |
+| [conversion-create](current/conversion-create.schema.json) | `POST /conversions`, `POST /conversions/signed` |
 | [conversion-upload](current/conversion-upload.schema.json) | `POST /conversions/uploads` |
 | [staged-change](current/staged-change.schema.json) | `/staged-changes`, writes to external systems included |
 | [webhook-event](current/webhook-event.schema.json) | every webhook an account subscribes to |
 | [platform-claims-query](current/platform-claims-query.schema.json) | `GET /reports/claims` |
+
+Extensions are promised more than a schema's shape: every field of every
+message, by name and type, in
+[extension-api.v1.json](../go-cli/internal/extensioncheck/extension-api.v1.json).
 
 What a schema cannot say (the account's currency, an hour that has not
 started, a row sent twice) is in its description. The spend ledger is kept per

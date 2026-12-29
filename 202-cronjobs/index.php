@@ -300,6 +300,9 @@ function RunHourlyCronJob()
 
         // The inbound log keeps each account's newest requests (InboundLog::KEEP_PER_ACCOUNT).
         PruneInboundLog();
+        PruneContactHashes();
+        PruneLicenceAnswers();
+        PrunePaymentReferences();
         PruneWaitingPostbacks();
 
         // The audit log's lines past the days an administrator keeps them; none by default.
@@ -344,6 +347,10 @@ function RunHourlyCronJob()
         // report and records the rows past its action points.
         RunReviewPlans();
 
+        // The weekly brief, for the users who turned it on: Mondays from
+        // 06:00 in their own zone.
+        SendWeeklyBriefs();
+
         // The key registry, when this install serves one: entries a day old
         // are read again from their domains.
         RefreshReferralRegistry();
@@ -369,6 +376,10 @@ function RunHourlyCronJob()
         // code says so on Setup › Landing Pages. After the hour is
         // recorded, as the GeoIP refresh is: these are outbound fetches.
         RecheckLandingPageCode();
+
+        // The links each account sends visitors to: one that stopped working
+        // or goes somewhere new is told at once. Outbound fetches, as above.
+        WatchLinks();
 
         // ChatGPT Ads spend, for the connections whose sync is on: the
         // trailing 72 hours from OpenAI into the spend ledger. After the hour
@@ -517,7 +528,7 @@ function PruneAuditLog(): void
 /**
  * The learned settings that are due (Prosper202\Learning\LearningRefresh::due()),
  * one subject at a time under each account's lock, for at most
- * CRON_BUDGET_SECONDS. A subject that fails records itself with a backoff;
+ * CRON_BUDGET_SECONDS. A subject or a listing that fails is recorded with a backoff;
  * an account another session is learning is skipped; only a database error
  * listing the accounts lands in the catch.
  */
@@ -615,6 +626,25 @@ function RunReviewPlans(): void
         }
     } catch (\Throwable $e) {
         error_log('Review plans failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The weekly briefs that are due (Prosper202\Brief\BriefRun), for up to two
+ * minutes; the ones the time did not reach go out next hour. Slack's and
+ * Telegram's join the notice queue, email goes out here.
+ */
+function SendWeeklyBriefs(): void
+{
+    try {
+        $tally = \Prosper202\Brief\BriefRun::forInstall(getDatabaseConnection(), $_SERVER, dirname(__DIR__))
+            ->run(time(), time() + 120);
+        if ($tally['sent'] + $tally['failed'] > 0) {
+            echo 'Weekly briefs: ' . $tally['sent'] . ' sent, ' . $tally['failed'] . ' failed<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Weekly briefs failed: ' . $e->getMessage());
     }
 }
 
@@ -892,6 +922,51 @@ function PruneInboundLog(): void
     }
 }
 
+/** Hashed emails and phone numbers sent with a sale, once no ad platform would take it (ContactHashes::KEEP_DAYS). */
+function PruneContactHashes(): void
+{
+    try {
+        $deleted = \Prosper202\Conversion\ContactHashes::prune(
+            new \Prosper202\Database\Connection(getDatabaseConnection()),
+            time()
+        );
+        if ($deleted > 0) {
+            echo 'Sales: ' . $deleted . ' hashed contact detail(s) past their keeping time deleted<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Hashed contact details prune failed: ' . $e->getMessage());
+    }
+}
+
+/** Licence answers no grace period reads any more: every key ever typed left one before 1.9.84. */
+function PruneLicenceAnswers(): void
+{
+    try {
+        $deleted = (new \Prosper202\License\MysqlLicenceAnswerStore(getDatabaseConnection()))
+            ->prune(time() - \Prosper202\License\ShellAccessCache::GRACE_SECONDS);
+        if ($deleted > 0) {
+            echo 'Licence answers: ' . $deleted . ' older than 30 days deleted<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Licence answers prune failed: ' . $e->getMessage());
+    }
+}
+
+/** Which sale a platform's payment belongs to, once it is too old to be refunded or disputed (PaymentReferences). */
+function PrunePaymentReferences(): void
+{
+    try {
+        $deleted = (new \Prosper202\PaymentNotification\PaymentReferences(
+            new \Prosper202\Database\Connection(getDatabaseConnection())
+        ))->prune(time());
+        if ($deleted > 0) {
+            echo 'Payment platforms: ' . $deleted . ' old payment reference(s) deleted<br>';
+        }
+    } catch (\Throwable $e) {
+        error_log('Payment references prune failed: ' . $e->getMessage());
+    }
+}
+
 function GatherEdgeConfig(): void
 {
     try {
@@ -997,6 +1072,23 @@ function RecheckLandingPageCode(): void
         }
     } catch (\Throwable $error) {
         error_log('Landing page code checks failed: ' . $error->getMessage());
+    }
+}
+
+/**
+ * The hourly check of the links visitors are sent to (Prosper202\Links\LinkWatch),
+ * for up to a minute and a half, with the alerts of what it found. A failure is logged and the tier goes on.
+ */
+function WatchLinks(): void
+{
+    try {
+        $line = \Prosper202\Links\LinkWatch::hourly(getDatabaseConnection(), $_SERVER, dirname(__DIR__));
+        if ($line !== null) {
+            echo 'Links: ' . htmlspecialchars($line, ENT_QUOTES) . '<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $error) {
+        error_log('Link checks failed: ' . $error->getMessage());
     }
 }
 
@@ -1410,17 +1502,18 @@ function RunSecondsCronjob()
             error_log('Proposed-change notices failed: ' . $e->getMessage());
         }
 
-        // Slack notices the pages queued (Prosper202\Notifications\SlackNoticeQueue),
+        // Slack and Telegram notices the pages queued (Prosper202\Notifications\NoticeQueue),
         // through the delivery queue and by its retry rules.
-        try {
-            $slackQueue = new \Prosper202\Notifications\SlackNoticeQueue(new \Prosper202\Database\Connection($db));
-            $slackNotices = $slackQueue->sendDue(200);
-            if ($slackNotices['sent'] + $slackNotices['failed'] + $slackNotices['retrying'] > 0) {
-                echo 'Slack notices: ' . (int) $slackNotices['sent'] . ' sent, '
-                    . (int) $slackNotices['retrying'] . ' retrying, ' . (int) $slackNotices['failed'] . ' given up on<br>';
+        foreach (\Prosper202\Notifications\NoticeQueue::all(new \Prosper202\Database\Connection($db)) as $noticeQueue) {
+            try {
+                $notices = $noticeQueue->sendDue(200);
+                if ($notices['sent'] + $notices['failed'] + $notices['retrying'] > 0) {
+                    echo $noticeQueue::SERVICE . ' notices: ' . (int) $notices['sent'] . ' sent, '
+                        . (int) $notices['retrying'] . ' retrying, ' . (int) $notices['failed'] . ' given up on<br>';
+                }
+            } catch (\Throwable $e) {
+                error_log($noticeQueue::SERVICE . ' notice queue failed: ' . $e->getMessage());
             }
-        } catch (\Throwable $e) {
-            error_log('Slack notice queue failed: ' . $e->getMessage());
         }
 
         WorkOutPixelValues();
@@ -1558,14 +1651,9 @@ function ClearOldClicks()
     }
 
     try {
-        $slack_result = cronQuery(
-            $db,
-            "SELECT user_slack_incoming_webhook FROM 202_users_pref"
-                . " WHERE user_id = 1 AND user_slack_incoming_webhook != ''",
-            'the read of the Slack webhook'
-        );
-        $slack_row = $slack_result->fetch_assoc();
-        if (!empty($slack_row['user_slack_incoming_webhook']) && class_exists('Slack')) {
+        // Account 1's, as the setting is: queued, and sent by the minute's tier.
+        $slack = class_exists('Slack') ? Slack::forAccount($db, 1) : null;
+        if ($slack !== null) {
             if ($report['before'] !== null) {
                 $date = date('Y-m-d', (int) $report['before']);
             } else {
@@ -1582,15 +1670,13 @@ function ClearOldClicks()
                 }
                 $date = is_array($dayRow) ? date('Y-m-d', (int) $dayRow['click_time']) : 'click ' . (int) $report['marker'];
             }
-            // Account 1's, as the setting is: queued, and sent by the minute's tier.
-            $slack = Slack::forAccount($db, 1);
-            $slack?->push('click_data_deleted', [
+            $slack->push('click_data_deleted', [
                 'user' => 'cron',
                 'date' => $date,
             ]);
         }
     } catch (\Throwable $e) {
-        error_log('ClearOldClicks: Slack notification failed - ' . $e->getMessage());
+        error_log('ClearOldClicks: the notice of it failed - ' . $e->getMessage());
     }
 }
 

@@ -149,7 +149,8 @@ says "we keep our records for 90 days" is wrong about them:
 - **Conversions**, each with the click's number, its transaction id, and the
   IP address and browser of the request that reported it, and the ads credited
   with it. A sale from a payment platform also keeps a hash of its receipt
-  number.
+  number. A sale your own server sent with the buyer's hashed email or phone
+  keeps those hashes for 90 days.
 - **Customers**, with their orders, subscriptions and what they did on your
   pages.
 - **App installs**. One that could not be matched to a real click is removed
@@ -161,6 +162,12 @@ says "we keep our records for 90 days" is wrong about them:
   and 5,000 refused, with visitors' details taken out, but the click's number
   and the transaction id kept. A payment notification in a currency you do not
   count in is held for 90 days, with the same two and the amount.
+- **Which click a Stripe or Digistore24 order belongs to**: the platform's own
+  number for a subscription or order with the click's number, kept while your
+  account is, so a renewal years later counts on its
+  click while that is still there; and the platform's
+  number for each payment with its transaction id, for 400 days. Nothing about
+  the buyer.
 - **Postbacks answered before they are recorded**, if you turned that on under
   *Answer postbacks* in Personal Settings: for a day once recorded, with the
   click's number, and for 30 days when one could not be, with its transaction

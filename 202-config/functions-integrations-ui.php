@@ -116,7 +116,7 @@ function p202_connection_secret(?array $secret): string
         return '';
     }
     $said = match ($secret['stored']) {
-        true => ($secret['count'] ?? 1) > 1 ? $secret['count'] . ' are saved' : 'Saved',
+        true => ($secret['count'] ?? 1) > 1 ? $secret['count'] . ' saved' : 'Saved',
         false => 'None is saved',
         null => 'Saved, but it cannot be read',
     };

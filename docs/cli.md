@@ -897,7 +897,7 @@ p202 conversion list --all
 | `--time-from`   |         | Start: unix seconds, a date (`2026-10-01`, account timezone) or a time with offset |
 | `--time-to`     |         | End, inclusive: the same forms |
 | `--click-id`    |         | Only this click's conversions |
-| `--source`      |         | Only this source's: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `app_install`, `goal`, `legacy_baseline` |
+| `--source`      |         | Only this source's: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `stripe`, `digistore24`, `app_install`, `goal`, `legacy_baseline` |
 | `--match-method` |        | Only conversions whose click was found this way: `click_id`, `ad_click_id`, `cookie`, `visitor_id`, `visitor_cookie`, `same_ip`, `unknown` |
 | `--goal`        |         | Only this goal's outcomes (every version) |
 | `--all`         | false   | Fetch all rows across pages |
@@ -978,7 +978,7 @@ them too. `list`, `get`, `update`, `readiness` and `delete` do the rest, and
 `conversion inbound-log --postback-id 3` lists the requests that named it. See
 the [Setup API](../documentation/api/27-setup.md#saved-postbacks).
 
-### Delivery log: what was sent to webhooks, Slack, traffic sources and destinations
+### Delivery log: what was sent to webhooks, Slack, Telegram, traffic sources and destinations
 
 ```bash
 p202 delivery list --status failed
@@ -986,15 +986,15 @@ p202 delivery list --channel postback --limit 20 --json
 p202 delivery replay postback 4812
 ```
 
-One log over the five channels (`webhook`, `postback`, `destination`, `slack`,
-`export`), newest first: where each went, its event, status, tries, the
+One log over the six channels (`webhook`, `postback`, `destination`, `slack`,
+`telegram`, `export`), newest first: where each went, its event, status, tries, the
 receiver's last answer, when it first failed and when the next try is. A delivery that fails is tried up to 21 times over
 about three days, no sooner than the receiver's `Retry-After` asks; one that
 still fails stays `failed`, and `delivery replay <channel> <delivery_id>` sends
 it again under the same id (rows with `can_replay`). A stopped webhook is
 revived first (`p202 ltv webhooks revive`), which sends what it missed; the
 row's `replay_note` says so. An attribution export sends the file it wrote,
-without running again. Slack notices are kept 30 days, by name and never with
+without running again. Slack and Telegram notices are kept 30 days, by name and never with
 their text. Same as Setup › Outbound Log.
 
 `--endpoint-id` with `--channel webhook` or `destination` lists one receiver's
@@ -1439,6 +1439,7 @@ All report commands (`report summary|breakdown|timeseries|daypart|weekpart|cross
 | `--publisher-id`    | Clicks a publisher link credited to this publisher (the id of a `--breakdown publisher` row), or `none` for clicks on no publisher link |
 | `--agent-id`        | Clicks from this AI agent (the id of a `--breakdown agent` row), or `none` for clicks from no AI agent |
 | `--agent-kind`      | Clicks from AI agents of a kind: `person` (acting for a person), `crawler`, `unknown`; several separated by commas |
+| `--chatgpt`         | Visits from ChatGPT: `paid` (your ChatGPT ads) or `unpaid` (links in its ordinary answers) |
 
 A filter the server does not know, or a malformed value (`--ip 999.1.1.1`), is a
 validation error naming it; `--show`, `--method-of-promotion` and `--period` are
@@ -1532,7 +1533,7 @@ p202 report groups --by ppc_network,campaign,keyword --period last7   # the Grou
 | `-o, --offset`     | 0             | Pagination offset          |
 | `--goals`          |               | Goal ids in funnel order, comma separated (up to 10): each row's goal funnel |
 
-**Breakdown dimensions:** campaign, aff_network, ppc_account, ppc_network, landing_page, keyword, country, city, region, browser, platform, device, isp, text_ad, ip, referer (the referring domain), referer_url (the whole URL), device_type (Desktop/Mobile/Tablet/Bot), c1, c2, c3, c4, utm_source, utm_medium, utm_campaign, utm_term, utm_content, rotator, rotator_rule, rotator_rule_redirect, publisher (the publisher a publisher link credited the click to), publisher_link (the link such a click came on, by its t202id), agent (the AI agent a click came from), agent_kind (person, crawler or unknown), agent_proof (declared or verified), goal, match_method, transaction, or var:<parameter> for a traffic source's custom variable (var:ad_id, spelled as its URL parameter; the answer's `available_variables` lists yours) (aliases: lp, source, network, offer, geo, referrer, referrer_url, rule). The server advertises its own list as `features.report_breakdowns` in `/capabilities`; a value missing from the CLI's list is sent when the server lists it.
+**Breakdown dimensions:** campaign, aff_network, ppc_account, ppc_network, landing_page, keyword, country, city, region, browser, platform, device, isp, text_ad, ip, referer (the referring domain), referer_url (the whole URL), device_type (Desktop/Mobile/Tablet/Bot), c1, c2, c3, c4, utm_source, utm_medium, utm_campaign, utm_term, utm_content, rotator, rotator_rule, rotator_rule_redirect, publisher (the publisher a publisher link credited the click to), publisher_link (the link such a click came on, by its t202id), agent (the AI agent a click came from), agent_kind (person, crawler or unknown), agent_proof (declared or verified), chatgpt (a visit from ChatGPT: your ad, or a link in an ordinary answer), goal, match_method, transaction, or var:<parameter> for a traffic source's custom variable (var:ad_id, spelled as its URL parameter; the answer's `available_variables` lists yours) (aliases: lp, source, network, offer, geo, referrer, referrer_url, rule). The server advertises its own list as `features.report_breakdowns` in `/capabilities`; a value missing from the CLI's list is sent when the server lists it.
 
 goal (the goal, or the source of a conversion no goal recorded), match_method and transaction split a click by its conversions, as the Group Overview's levels do: a row's income is its own conversions', and the click, its lead and its cost are counted once, in the row of its latest conversion. They need a key that may read conversions, and `report waste`, `losers`, `winners` and `breakeven` refuse them.
 
@@ -2183,7 +2184,7 @@ request. A free-text flag given `""` clears it.
 | `--user-pref-same-ip-fallback` | `1`: a pixel that names no click credits your latest click from the visitor's IP address, on the pixel's campaign when it names one (a guess, `same_ip`); `0`: none. New accounts start at `0` |
 | `--user-pref-click-id-params` | The postback parameters your networks send an ad click id back in, comma-separated (`aff_sub3`): read when a global postback's SubID is empty or unfilled, and matched among your clicks (`ad_click_id`). `""` for none |
 | `--user-pref-time-predefined`, `--user-pref-limit`, `--user-cpc-or-cpv`, `--chart-time-range` | report and chart defaults |
-| `--cb-key`, `--ipqs-api-key`, `--jvzoo-ipn-secret-key`, `--paykickstart-ipn-secret-keys`, `--shopify-webhook-secret`, `--user-slack-incoming-webhook`, `--zaxaa-api-signature` | Integrations: each one's secret (a value here stays in shell history) |
+| `--cb-key`, `--digistore24-passphrase`, `--ipqs-api-key`, `--jvzoo-ipn-secret-key`, `--paykickstart-ipn-secret-keys`, `--shopify-webhook-secret`, `--user-slack-incoming-webhook`, `--stripe-webhook-secrets`, `--user-telegram-bot`, `--zaxaa-api-signature` | Integrations: each one's secret (a value here stays in shell history) |
 | `--user-ltv-customer-cparam`, `--user-ltv-personalization-fields`, `--user-ltv-score-weights`, `--user-ltv-rec-fatigue` | LTV › Settings |
 
 `--paykickstart-ipn-secret-keys` takes one key for each PayKickstart campaign,
@@ -2296,6 +2297,7 @@ p202 system health       # Health check (unauthenticated) and TLS certificate ch
 p202 system health --cert-warn-days 30
 p202 system version      # Prosper202 + PHP + MySQL versions
 p202 system db-stats     # Database table sizes
+p202 system diagnostics > prosper202-diagnostics.json   # what support asks about this install, for a ticket; no keys, no visitor data
 p202 system partitions   # Large tables that are not partitioned here (MySQL 8 installs from before 1.9.82)
 p202 system partitions --sql > partitions.sql   # the SQL that partitions them; its first lines say what it costs
 p202 system cron         # Is cron ticking? Rows and last run per job type
@@ -2309,7 +2311,7 @@ p202 system metrics      # Sync counters, job queue and active alerts
 | Command              | Auth required |
 |----------------------|---------------|
 | `p202 system health` | No            |
-| `p202 system info`, `partitions`, `release-notes`, `login-log`, `retention …`, `isp-lookup …`, `licence …`, `autocron …`, `host-survey …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
+| `p202 system info`, `diagnostics`, `partitions`, `release-notes`, `login-log`, `retention …`, `isp-lookup …`, `licence …`, `autocron …`, `host-survey …`, `traffic-source-owners …` | Admin, and a role with `access_to_settings` |
 | `p202 system integrations` | Admin, and a role with `access_to_api_integrations` |
 | All others           | Admin         |
 
@@ -2452,8 +2454,8 @@ hour`, or `no:` and why: `may_be_theirs`, `same_name`, `no_such_user`,
 which source, who kept it, who got a copy for which accounts, when, and
 whether the cron job or a user made it (`auto_split`, `auto_split_blocked_by`
 and `splits` in `--json`). New clicks on the moved accounts record their
-custom variable values again, and the values recorded earlier read under the
-copy in Analyze › Variables.
+custom variable values again, within three minutes of the split, and the values
+recorded earlier read under the copy in Analyze › Variables.
 Account › Settings shows the same list to the same admins, as a notice whose
 Review link opens a panel that moves or splits each source through the same
 code and the same checks.

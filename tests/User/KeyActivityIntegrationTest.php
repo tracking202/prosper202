@@ -591,6 +591,55 @@ final class KeyActivityIntegrationTest extends TestCase
         self::assertStringContainsString('<bdi class="text-break">served' . self::OTHER . '</bdi> has none.', $page);
     }
 
+    public function testAKeyNobodyHoldsIsDeletedByItsRef(): void
+    {
+        $admins = self::key(self::ADMIN, '*', 'Admin script');
+        $lost = self::key(self::OTHER, '*', 'Lost');
+        $kept = self::key(self::OTHER, '*', 'Kept');
+        $keys = '/users/' . self::OTHER . '/api-keys';
+        [$status, $answer, $raw] = self::api('GET', $keys, $admins);
+        self::assertSame(200, $status, $raw);
+        $refs = array_column($answer['data'], 'ref', 'label');
+        self::assertSame(ApiKeyStore::hash($lost), $refs['Lost']);
+        self::assertStringNotContainsString($lost, $raw);
+
+        // A ref signs in to nothing, and a key is not read as one.
+        self::assertSame(401, self::api('GET', '/me', $refs['Lost'])[0]);
+        foreach (
+            [
+            $lost => 404,
+            strtoupper($refs['Lost']) => 422,
+            substr($refs['Lost'], 1) => 422,
+            ] as $wrong => $expected
+        ) {
+            [$status, $answer, $raw] = self::api('DELETE', "$keys/by-ref/$wrong", $admins);
+            self::assertSame($expected, $status, $raw);
+            self::assertSame($expected === 422, isset($answer['field_errors']['ref']), $raw);
+        }
+        self::assertSame(404, self::api('DELETE', "$keys/{$refs['Lost']}", $admins)[0], 'nor a ref as a key');
+        self::assertSame(
+            404,
+            self::api('DELETE', '/users/' . self::ADMIN . "/api-keys/by-ref/{$refs['Lost']}", $admins)[0],
+            'another user\'s'
+        );
+        $own = self::key(self::ADMIN, '*', null);
+        self::assertSame(
+            403,
+            self::api('DELETE', '/users/' . self::ADMIN . '/api-keys/by-ref/' . ApiKeyStore::hash($own), $kept)[0]
+        );
+
+        [$status, $answer, $raw] = self::api('DELETE', "$keys/by-ref/{$refs['Lost']}?dry_run=1", $admins);
+        self::assertSame([200, 'Lost'], [$status, $answer['data']['record']['label'] ?? null], $raw);
+        self::assertTrue(self::lives($lost) && self::lives($kept) && self::lives($own));
+
+        self::assertSame(204, self::api('DELETE', "$keys/by-ref/{$refs['Lost']}", $admins)[0], self::serverLog());
+        self::assertSame([false, true], [self::lives($lost), self::lives($kept)]);
+        self::assertSame(404, self::api('DELETE', "$keys/by-ref/{$refs['Lost']}", $admins)[0]);
+        self::assertSame([['Lost', (string) self::ADMIN]], self::requireScratch()->query(
+            'SELECT label, revoked_by FROM 202_api_key_revocations WHERE user_id = ' . self::OTHER
+        )->fetch_all());
+    }
+
     public function testEveryWayToRevokeKeepsWhatTheKeyDid(): void
     {
         $admins = self::key(self::ADMIN, '*', 'Admin script');

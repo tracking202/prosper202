@@ -12,14 +12,9 @@ if (!AUTH::check_csrf_token()) {
 }
 
 $slack = false;
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username FROM 202_users AS 2u WHERE 2u.user_id = '".$mysql['user_own_id']."'";
-$user_results = $db->query($user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
+$queries = new \Prosper202\Database\PageQueries($db);
+$accountId = (int) $_SESSION['user_id'];
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]);
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
@@ -94,9 +89,8 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 		'tracker_rotator' => ['202_rotators', 'id', null, 'That redirector'],
 	];
 	$ownedRows = [];
-	// Read from the primary; Connection throws on a failed prepare, execute
+	// Read from the primary; PageQueries throws on a failed prepare, execute
 	// or fetch, so a failure is an error page, never "not yours" (#1).
-	$ownedConn = new \Prosper202\Database\Connection($db);
 	foreach ($owned as $field => [$table, $column, $deletedColumn, $what]) {
 		$raw = $_POST[$field] ?? '';
 		if (!is_string($raw)) {
@@ -110,9 +104,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 		}
 		$ownedSql = 'SELECT * FROM `' . $table . '` WHERE `' . $column . '` = ? AND `user_id` = ?'
 			. ($deletedColumn !== null ? ' AND COALESCE(`' . $deletedColumn . '`, 0) = 0' : '') . ' LIMIT 1';
-		$ownedStmt = $ownedConn->prepareWrite($ownedSql);
-		$ownedConn->bind($ownedStmt, 'ii', [(int) $raw, (int) $_SESSION['user_id']]);
-		$ownedRow = $ownedConn->fetchOne($ownedStmt);
+		$ownedRow = $queries->row($ownedSql, 'ii', [(int) $raw, $accountId]);
 		if ($ownedRow === null) {
 			die(p202_flash('bad', $what . ' is not one of yours, or it was removed.'));
 		}
@@ -142,7 +134,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 	}
 	if ($rawPublisher !== '' && $rawPublisher !== '0') {
 		$linkPublisher = preg_match('/^[1-9]\d{0,9}$/D', $rawPublisher) === 1
-			? (new \Prosper202\Click\PublisherCredit($ownedConn))->grantableById((int) $_SESSION['user_id'], (int) $rawPublisher)
+			? (new \Prosper202\Click\PublisherCredit($queries->connection))->grantableById($accountId, (int) $rawPublisher)
 			: null;
 		if ($linkPublisher === null) {
 			die(p202_flash('bad', 'That publisher cannot be credited on your links: it needs the Publisher role, and to be switched on, in User management.'));
@@ -155,7 +147,6 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
     // written again from this form. An edit of anything but one of this
     // account's links is refused; it made a new link and said the edited one
     // was updated.
-    $get_tracker_result = null;
     $get_tracker_row = null;
     if (isset($_POST['edit_tracker']) && $_POST['edit_tracker']) {
         $editTrackerId = \Prosper202\Click\PublicId::parse($_POST['tracker_id'] ?? null);
@@ -166,7 +157,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
         // it is the tracker's own account's (CLAUDE.md #27). A tracker saved
         // before 229df10 can name another account's campaign, source or
         // redirector; that name is not this account's to announce.
-        $get_tracker_sql = "SELECT
+        $get_tracker_row = $queries->row("SELECT
 							tracker_id, 
 							tracker_id_public,
 							202_trackers.aff_campaign_id,
@@ -192,16 +183,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 							LEFT JOIN 202_ppc_networks USING (ppc_network_id, user_id)
 							LEFT JOIN 202_landing_pages ON (202_trackers.landing_page_id = 202_landing_pages.landing_page_id AND 202_landing_pages.user_id = 202_trackers.user_id) 
 							LEFT JOIN 202_rotators ON (202_trackers.rotator_id = 202_rotators.id AND 202_rotators.user_id = 202_trackers.user_id)
-							WHERE 202_trackers.tracker_id_public = " . $editTrackerId . " AND 202_trackers.user_id = '".$mysql['user_id']."'";
-
-        $get_tracker_result = $db->query($get_tracker_sql);
-        if (!$get_tracker_result) {
-            record_mysql_error($get_tracker_sql);
-        }
-        $get_tracker_row = $get_tracker_result->fetch_assoc();
-        if ($get_tracker_row === false) {
-            record_mysql_error($get_tracker_sql);
-        }
+							WHERE 202_trackers.tracker_id_public = ? AND 202_trackers.user_id = ?", 'ii', [$editTrackerId, $accountId]);
         if ($get_tracker_row === null) {
             die(p202_flash('bad', 'That tracking link is not one of yours, or it was removed.'));
         }
@@ -216,39 +198,33 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 
 //show tracking code
 
-	$input_landing_page_id = $db->real_escape_string((string)($_POST['landing_page_id'] ?? '0'));
-	$landing_page_sql = "SELECT * FROM `202_landing_pages` WHERE `landing_page_id`='".$input_landing_page_id."' AND `user_id`='".$mysql['user_id']."'";
-	$landing_page_result = $db->query($landing_page_sql) or record_mysql_error($landing_page_sql);
-	$landing_page_row = $landing_page_result->fetch_assoc();
+	$landing_page_row = $queries->row(
+		'SELECT * FROM 202_landing_pages WHERE landing_page_id = ? AND user_id = ?',
+		'si',
+		[(string)($_POST['landing_page_id'] ?? '0'), $accountId]
+	);
 	
+	$tracker = [];
 	if (isset($_POST['cost_type']) && $_POST['cost_type'] == 'cpc') {
 		$click_cpc = ($_POST['cpc_dollars'] ?? '0') . '.' . ($_POST['cpc_cents'] ?? '00');
-		$mysql['click_cpc'] = $db->real_escape_string($click_cpc);
-		$cost_sql = "`click_cpc`='".$mysql['click_cpc']."',";
+		$tracker['click_cpc'] = $click_cpc;
 	} else if (isset($_POST['cost_type']) && $_POST['cost_type'] == 'cpa') {
 		$click_cpa = ($_POST['cpa_dollars'] ?? '0') . '.' . ($_POST['cpa_cents'] ?? '00');
-		$mysql['click_cpa'] = $db->real_escape_string($click_cpa);
-		$cost_sql = "`click_cpa`='".$mysql['click_cpa']."',";
+		$tracker['click_cpa'] = $click_cpa;
 	}
 
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$mysql['aff_campaign_id'] = $db->real_escape_string((string)($_POST['aff_campaign_id'] ?? '0'));
-	$mysql['text_ad_id'] = $db->real_escape_string((string)($_POST['text_ad_id'] ?? '0'));
-	$mysql['ppc_network_id'] = $db->real_escape_string((string)($_POST['ppc_network_id'] ?? '0')); 
-	$mysql['ppc_account_id'] = $db->real_escape_string((string)($_POST['ppc_account_id'] ?? '0')); 
-	$mysql['click_cloaking'] = $db->real_escape_string((string)($_POST['click_cloaking'] ?? '-1')); 
-	$mysql['landing_page_id'] = $db->real_escape_string((string)($landing_page_row['landing_page_id'] ?? '0'));
-	$mysql['rotator_id'] = $db->real_escape_string((string)($_POST['tracker_rotator'] ?? '0'));
-	$mysql['tracker_time'] = time();
+	$tracker['aff_campaign_id'] = (string)($_POST['aff_campaign_id'] ?? '0');
+	$tracker['text_ad_id'] = (string)($_POST['text_ad_id'] ?? '0');
+	$ppc_network_id = (string)($_POST['ppc_network_id'] ?? '0');
+	$tracker['ppc_account_id'] = (string)($_POST['ppc_account_id'] ?? '0');
+	$tracker['click_cloaking'] = (string)($_POST['click_cloaking'] ?? '-1');
+	$tracker['landing_page_id'] = $landing_page_row['landing_page_id'] ?? '0';
+	$tracker['rotator_id'] = (string)($_POST['tracker_rotator'] ?? '0');
+	$tracker['tracker_time'] = time();
 
     // The traffic source's variables, for the link: read before anything is
     // written, so a failed read leaves no link saved that the answer cannot show.
-    $get_variables = "SELECT * FROM 202_ppc_network_variables"
-        . " WHERE ppc_network_id = '".$mysql['ppc_network_id']."' AND deleted = 0";
-    $get_variables_result = $db->query($get_variables);
-    if ($get_variables_result === false) {
-        record_mysql_error($get_variables);
-    }
+    $get_variables_rows = $queries->rows('SELECT * FROM 202_ppc_network_variables WHERE ppc_network_id = ? AND deleted = 0', 's', [$ppc_network_id]);
     // And the link's base, the one GET /trackers/{id}/url builds the same
     // link on: https unless the tracking domain is saved with http://, or
     // saved without a scheme and this request came over plain HTTP.
@@ -258,114 +234,112 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
     // An edit updates the tracker in place, so its tracker_id (the id the API
     // and CLI hold) survives; a new link is inserted and given its public id.
     //
-    // A failed statement inside goes to record_mysql_error($db, ...), which rolls
-    // the transaction back and exits (it is `never`); a failed begin or commit is
-    // Connection's QueryException, caught below, after its rollback.
-
-    // Set only for a cost type.
-    $cost_sql ??= '';
-    try {
-        $trackerConn = new \Prosper202\Database\Connection($db);
-        [$tracker_row, $tracker_id_public] = $trackerConn->transaction(static function () use (
-            $db,
-            $mysql,
-            $cost_sql,
-            $get_tracker_result,
-            $get_tracker_row,
-            $linkPublisher,
-            $trackerConn
-        ): array {
-            // Written with the link, after it: a link refused below grants nothing.
-            $grant = static function () use ($linkPublisher, $trackerConn): void {
-                if ($linkPublisher !== null) {
-                    (new \Prosper202\Click\PublisherCredit($trackerConn))
-                        ->grant((int) $_SESSION['user_id'], $linkPublisher['user_id'], time());
-                }
-            };
-            if (isset($get_tracker_result) && $get_tracker_result->num_rows > 0) {
-                $edit_tracker_id = $db->real_escape_string((string)$get_tracker_row['tracker_id']);
-                // Lock the row first: a link removed since it was read is refused, not recreated.
-                $lock_sql = "SELECT `tracker_id` FROM `202_trackers`
-                            WHERE `tracker_id`='".$edit_tracker_id."' AND `user_id`='".$mysql['user_id']."'
-                            FOR UPDATE";
-                $locked = $db->query($lock_sql);
-                if (!$locked) {
-                    record_mysql_error($db, $lock_sql);
-                }
-                if ($locked->num_rows !== 1) {
-                    die(p202_flash('bad', 'That tracking link is not one of yours, or it was removed.'));
-                }
-                // Every column the form owns, the unsent cost type cleared as an insert left it.
-                $edit_sql = "UPDATE `202_trackers`
-                            SET			`aff_campaign_id`='".$mysql['aff_campaign_id']."',
-                                        `text_ad_id`='".$mysql['text_ad_id']."',
-                                        `ppc_account_id`='".$mysql['ppc_account_id']."',
-                                        `click_cpc`=" . (isset($mysql['click_cpc']) ? "'".$mysql['click_cpc']."'" : 'NULL') . ",
-                                        `click_cpa`=" . (isset($mysql['click_cpa']) ? "'".$mysql['click_cpa']."'" : 'NULL') . ",
-                                        `landing_page_id`='".$mysql['landing_page_id']."',
-                                        `rotator_id`='".$mysql['rotator_id']."',
-                                        `click_cloaking`='".$mysql['click_cloaking']."',
-                                        `tracker_time`='".$mysql['tracker_time']."'
-                            WHERE		`tracker_id`='".$edit_tracker_id."' AND `user_id`='".$mysql['user_id']."'";
-                if (!_mysqli_query($db, $edit_sql)) {
-                    record_mysql_error($db, $edit_sql);
-                }
-                $grant();
-
-                return [['tracker_id' => $get_tracker_row['tracker_id']], (string) $get_tracker_row['tracker_id_public']];
+    // A failed statement, begin or commit is a QueryException, thrown on once
+    // transaction() has rolled back: the database error page.
+    [$tracker_row, $tracker_id_public] = $queries->connection->transaction(static function () use (
+        $db,
+        $queries,
+        $accountId,
+        $tracker,
+        $get_tracker_row,
+        $linkPublisher
+    ): array {
+        // Written with the link, after it: a link refused below grants nothing.
+        $grant = static function () use ($linkPublisher, $queries, $accountId): void {
+            if ($linkPublisher !== null) {
+                (new \Prosper202\Click\PublisherCredit($queries->connection))
+                    ->grant($accountId, $linkPublisher['user_id'], time());
             }
-
-            $tracker_sql = "INSERT INTO `202_trackers`
-                            SET			`user_id`='".$mysql['user_id']."',
-                                        `aff_campaign_id`='".$mysql['aff_campaign_id']."',
-                                        `tracker_id_public`='0',
-                                        `text_ad_id`='".$mysql['text_ad_id']."',
-                                        `ppc_account_id`='".$mysql['ppc_account_id']."',
-                                        ".$cost_sql."
-                                        `landing_page_id`='".$mysql['landing_page_id']."',
-                                        `rotator_id`='".$mysql['rotator_id']."',
-                                        `click_cloaking`='".$mysql['click_cloaking']."',
-                                        `tracker_time`='".$mysql['tracker_time']."'";
-            $tracker_result = _mysqli_query($db, $tracker_sql);
-            if (!$tracker_result) {
-                record_mysql_error($db, $tracker_sql);
-                die('Error creating tracker');
+        };
+        if ($get_tracker_row !== null) {
+            $edit_tracker_id = (int) $get_tracker_row['tracker_id'];
+            // Lock the row first: a link removed since it was read is refused, not recreated.
+            $locked = $queries->row('SELECT tracker_id FROM 202_trackers WHERE tracker_id = ? AND user_id = ? FOR UPDATE', 'ii', [$edit_tracker_id, $accountId]);
+            if ($locked === null) {
+                die(p202_flash('bad', 'That tracking link is not one of yours, or it was removed.'));
             }
-
-            $tracker_row['tracker_id'] = \Prosper202\Audit\AuditedMysqli::insertIdOf($db);
-            $mysql['tracker_id'] = $db->real_escape_string((string)$tracker_row['tracker_id']);
-
-            // A digit, the tracker's id, a digit, as every Get Links link has
-            // been -- drawn until no tracker in any account holds it: the click
-            // endpoints find a tracker by this id alone (TrackerPublicId).
-            try {
-                $tracker_id_public = \Prosper202\Setup\TrackerPublicId::forPage(
-                    $db,
-                    (int) $tracker_row['tracker_id']
-                );
-            } catch (\RuntimeException $e) {
-                record_mysql_error($db, 'choosing a free tracker public id', $e->getMessage());
-            }
-            $mysql['tracker_id_public'] = $db->real_escape_string((string)$tracker_id_public);
-
-            $tracker_id_public = $mysql['tracker_id_public'];
-
-            $tracker_sql = "UPDATE 		`202_trackers`
-                            SET			`tracker_id_public`='".$mysql['tracker_id_public']."'
-                            WHERE		`tracker_id`='".$mysql['tracker_id']."'"
-                            . " AND `user_id`='" . $mysql['user_id'] . "'";
-            $tracker_result = _mysqli_query($db, $tracker_sql);
-            if (!$tracker_result) {
-                record_mysql_error($db, $tracker_sql);
-                die('Error setting tracker ID');
-            }
+            // Every column the form owns, the unsent cost type cleared as an insert left it.
+            $queries->write(
+                'UPDATE 202_trackers
+                SET aff_campaign_id = ?,
+                    text_ad_id = ?,
+                    ppc_account_id = ?,
+                    click_cpc = ?,
+                    click_cpa = ?,
+                    landing_page_id = ?,
+                    rotator_id = ?,
+                    click_cloaking = ?,
+                    tracker_time = ?
+                WHERE tracker_id = ? AND user_id = ?',
+                'ssssssssiii',
+                [
+                    $tracker['aff_campaign_id'],
+                    $tracker['text_ad_id'],
+                    $tracker['ppc_account_id'],
+                    $tracker['click_cpc'] ?? null,
+                    $tracker['click_cpa'] ?? null,
+                    $tracker['landing_page_id'],
+                    $tracker['rotator_id'],
+                    $tracker['click_cloaking'],
+                    $tracker['tracker_time'],
+                    $edit_tracker_id,
+                    $accountId,
+                ]
+            );
             $grant();
 
-            return [$tracker_row, $tracker_id_public];
-        });
-    } catch (\Prosper202\Database\Exceptions\QueryException $e) {
-        record_mysql_error($db, 'the transaction for tracker creation', $e->getMessage());
-    }
+            return [['tracker_id' => $get_tracker_row['tracker_id']], (string) $get_tracker_row['tracker_id_public']];
+        }
+
+        // Only the cost type sent is named: the other keeps its default, and the
+        // audit log lists the columns a statement names.
+        $cost_set = '';
+        $cost = [];
+        if (isset($tracker['click_cpc'])) {
+            $cost_set = 'click_cpc = ?, ';
+            $cost = [$tracker['click_cpc']];
+        } elseif (isset($tracker['click_cpa'])) {
+            $cost_set = 'click_cpa = ?, ';
+            $cost = [$tracker['click_cpa']];
+        }
+        $tracker_row = ['tracker_id' => $queries->insert(
+            "INSERT INTO 202_trackers SET tracker_id_public = '0', user_id = ?, aff_campaign_id = ?, text_ad_id = ?, ppc_account_id = ?, "
+                . $cost_set . 'landing_page_id = ?, rotator_id = ?, click_cloaking = ?, tracker_time = ?',
+            'isss' . str_repeat('s', count($cost)) . 'sssi',
+            [
+                $accountId,
+                $tracker['aff_campaign_id'],
+                $tracker['text_ad_id'],
+                $tracker['ppc_account_id'],
+                ...$cost,
+                $tracker['landing_page_id'],
+                $tracker['rotator_id'],
+                $tracker['click_cloaking'],
+                $tracker['tracker_time'],
+            ]
+        )];
+
+        // A digit, the tracker's id, a digit, as every Get Links link has
+        // been -- drawn until no tracker in any account holds it: the click
+        // endpoints find a tracker by this id alone (TrackerPublicId).
+        try {
+            $tracker_id_public = \Prosper202\Setup\TrackerPublicId::forPage(
+                $db,
+                $tracker_row['tracker_id']
+            );
+        } catch (\RuntimeException $e) {
+            throw new \Prosper202\Database\Exceptions\QueryException('Choosing a free tracker public id failed: ' . $e->getMessage(), 0, $e);
+        }
+
+        $queries->write(
+            'UPDATE 202_trackers SET tracker_id_public = ? WHERE tracker_id = ? AND user_id = ?',
+            'iii',
+            [$tracker_id_public, $tracker_row['tracker_id'], $accountId]
+        );
+        $grant();
+
+        return [$tracker_row, (string) $tracker_id_public];
+    });
 
 	// Milestone event on create only (edits delete + re-insert; must not emit).
 	// Analytics tier → self-gates on consent; failures log + swallow.
@@ -401,27 +375,24 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 	$html = [];
 	
 	//loop over all our internal vars to see if user has set up a custom var in step 1
-	if ($get_variables_result->num_rows > 0) {
-	    while ($get_variables_row = $get_variables_result->fetch_assoc()) {
+	foreach ($get_variables_rows as $get_variables_row) {
 
-	        $key=array_search($get_variables_row['parameter'], $t202variables); // look for the current paramaeter in the list of internal url variables
+	    $key=array_search($get_variables_row['parameter'], $t202variables); // look for the current paramaeter in the list of internal url variables
 
-	        if($key===FALSE){ //if not found the output 
-	             $tracking_variable_string .= $get_variables_row['parameter'].'=' . $get_variables_row['placeholder'] . '&';
-	        }
-	        else{ //if found save into our html array for later
-	            $html[$t202variables[$key]]=$get_variables_row['placeholder'];
-	        }
-	       unset($key); //unset just in case old values get stuck
-	        
+	    if($key===FALSE){ //if not found the output 
+	         $tracking_variable_string .= $get_variables_row['parameter'].'=' . $get_variables_row['placeholder'] . '&';
 	    }
+	    else{ //if found save into our html array for later
+	        $html[$t202variables[$key]]=$get_variables_row['placeholder'];
+	    }
+	    unset($key); //unset just in case old values get stuck
 	}
 
 	//loop over all our internal variables again
     foreach ($t202variables as $key) {
 
         if (isset($_POST[$key]) && trim((string) $_POST[$key]) != '') { //if there is a non empty value posted, then overwrite current value in html array with it 
-            $html[$key] = $db->real_escape_string(trim((string) $_POST[$key]));
+            $html[$key] = trim((string) $_POST[$key]);
         }
         if (isset($html[$key]) || $key=='t202kw')
             $tracking_variable_string .= $key . '=' . ($html[$key] ?? '') . '&'; //now write out the values/ but only if they are not empty with the exception of t202kw with we will write out no matter what
@@ -436,11 +407,12 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
     // landed, and Get Links shows the error page as a failed request, so a
     // failure is logged, that notice is not sent, and the answer says so
     // above the link (CLAUDE.md #13).
-    $noticeRow = static function (string $sql) use ($db): array|false|null {
+    $noticeRow = static function (string $sql, string $id) use ($queries, $accountId): array|false|null {
         static $told = false;
-        $result = $db->query($sql);
-        if ($result === false) {
-            p202LogFailedQuery($db, $sql, debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0] ?? []);
+        try {
+            return $queries->row($sql, 'si', [$id, $accountId]);
+        } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+            error_log(p202UncaughtLogLine('generate_tracking_link.php: a name for a Slack notice could not be read', $e));
             if (!$told) {
                 $told = true;
                 echo p202_flash('warn', 'Slack was not told about every change to this link:'
@@ -448,8 +420,6 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
             }
             return false;
         }
-
-        return p202FetchRow($result, $sql);
     };
 
 	if ($slack) {
@@ -478,14 +448,12 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 
 			$slack->push('tracking_link_created', ['type' => $tracker_type, 'id' => $tracker_row['tracker_id'], 'user' => $user_row['username']]);
 
-		} else if($editTracker && !empty($_POST['tracker_id']) && $get_tracker_result->num_rows > 0) {
+		} else if($editTracker && !empty($_POST['tracker_id']) && $get_tracker_row !== null) {
 
 			if ($_POST['tracker_type'] == '0') {
 				if ($_POST['aff_campaign_id'] != $get_tracker_row['aff_campaign_id']) {
 					
-					$mysql['aff_campaign_id'] = $db->real_escape_string((string)$_POST['aff_campaign_id']);
-					$sql = "SELECT aff_network_name, aff_campaign_name FROM 202_aff_campaigns LEFT JOIN 202_aff_networks USING (aff_network_id, user_id) WHERE aff_campaign_id = '".$mysql['aff_campaign_id']."' AND user_id = '".$mysql['user_id']."'";
-                    $row = $noticeRow($sql);
+                    $row = $noticeRow('SELECT aff_network_name, aff_campaign_name FROM 202_aff_campaigns LEFT JOIN 202_aff_networks USING (aff_network_id, user_id) WHERE aff_campaign_id = ? AND user_id = ?', (string)$_POST['aff_campaign_id']);
 
                     if ($row !== false) {
                         $slack->push('tracking_link_category_changed', ['type' => $tracker_type, 'id' => $tracker_row['tracker_id'], 'old_category' => $get_tracker_row['aff_network_name'], 'new_category' => $row['aff_network_name'], 'user' => $user_row['username']]);
@@ -509,9 +477,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 			if (($_POST['method_of_promotion'] ?? '') == 'landingpage' || $_POST['tracker_type'] == '1') {
 				if (($get_tracker_row['landing_page_id']) && $_POST['landing_page_id'] != $get_tracker_row['landing_page_id']) {
 					
-					$mysql['landing_page_id'] = $db->real_escape_string((string)($_POST['landing_page_id'] ?? '0'));
-					$sql = "SELECT landing_page_nickname FROM 202_landing_pages WHERE landing_page_id = '".$mysql['landing_page_id']."' AND user_id = '".$mysql['user_id']."'";
-                    $row = $noticeRow($sql);
+                    $row = $noticeRow('SELECT landing_page_nickname FROM 202_landing_pages WHERE landing_page_id = ? AND user_id = ?', (string)($_POST['landing_page_id'] ?? '0'));
 
                     if ($row !== false) {
                         $slack->push('tracking_link_landing_page_changed', ['type' => $tracker_type, 'id' => $tracker_row['tracker_id'], 'old_lp' => $get_tracker_row['landing_page_nickname'], 'new_lp' => $row['landing_page_nickname'], 'user' => $user_row['username']]);
@@ -522,9 +488,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 			if (isset($_POST['tracker_type']) && ($_POST['tracker_type'] == '0' || $_POST['tracker_type'] == '1')) {
 
 				if (!empty($_POST['text_ad_id']) && $get_tracker_row['text_ad_id']) {
-					$mysql['text_ad_id'] = $db->real_escape_string((string)($_POST['text_ad_id'] ?? '0'));
-					$sql = "SELECT text_ad_name FROM 202_text_ads WHERE text_ad_id = '".$mysql['text_ad_id']."' AND user_id = '".$mysql['user_id']."'";
-                    $row = $noticeRow($sql);
+                    $row = $noticeRow('SELECT text_ad_name FROM 202_text_ads WHERE text_ad_id = ? AND user_id = ?', (string)($_POST['text_ad_id'] ?? '0'));
 
 					if (is_array($row)) {
 						$slack->push('tracking_link_text_ad_changed', ['type' => $tracker_type, 'id' => $tracker_row['tracker_id'], 'old_ad' => $get_tracker_row['text_ad_name'], 'new_ad' => $row['text_ad_name'], 'user' => $user_row['username']]);
@@ -532,9 +496,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 				}
 
 				if (!empty($_POST['text_ad_id']) && !$get_tracker_row['text_ad_id']) {
-					$mysql['text_ad_id'] = $db->real_escape_string((string)($_POST['text_ad_id'] ?? '0'));
-					$sql = "SELECT text_ad_name FROM 202_text_ads WHERE text_ad_id = '".$mysql['text_ad_id']."' AND user_id = '".$mysql['user_id']."'";
-                    $row = $noticeRow($sql);
+                    $row = $noticeRow('SELECT text_ad_name FROM 202_text_ads WHERE text_ad_id = ? AND user_id = ?', (string)($_POST['text_ad_id'] ?? '0'));
 
 					if (is_array($row)) {
 						$slack->push('tracking_link_text_ad_added', ['type' => $tracker_type, 'id' => $tracker_row['tracker_id'], 'ad' => $row['text_ad_name'], 'user' => $user_row['username']]);
@@ -569,9 +531,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 			}
 
 			if ($_POST['ppc_account_id'] != $get_tracker_row['ppc_account_id']) {
-				$mysql['ppc_account_id'] = $db->real_escape_string((string)$_POST['ppc_account_id']);
-				$sql = "SELECT ppc_account_name, ppc_network_name FROM 202_ppc_accounts LEFT JOIN 202_ppc_networks USING (ppc_network_id, user_id) WHERE ppc_account_id = '".$mysql['ppc_account_id']."' AND user_id = '".$mysql['user_id']."'";
-                $row = $noticeRow($sql);
+                $row = $noticeRow('SELECT ppc_account_name, ppc_network_name FROM 202_ppc_accounts LEFT JOIN 202_ppc_networks USING (ppc_network_id, user_id) WHERE ppc_account_id = ? AND user_id = ?', (string)$_POST['ppc_account_id']);
 
                 if ($row !== false) {
                     $slack->push('tracking_link_pcc_network_changed', ['type' => $tracker_type, 'id' => $tracker_row['tracker_id'], 'old_source' => $get_tracker_row['ppc_network_name'], 'new_source' => $row['ppc_network_name'], 'user' => $user_row['username']]);
@@ -598,9 +558,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
 
 			if ($_POST['tracker_type'] == '2') {
 				if ($_POST['tracker_rotator'] != $get_tracker_row['rotator_id']) {
-					$mysql['rotator_id'] = $db->real_escape_string((string)$_POST['tracker_rotator']);
-					$sql = "SELECT name FROM 202_rotators WHERE id = '".$mysql['rotator_id']."' AND user_id = '".$mysql['user_id']."'";
-                    $row = $noticeRow($sql);
+                    $row = $noticeRow('SELECT name FROM 202_rotators WHERE id = ? AND user_id = ?', (string)$_POST['tracker_rotator']);
 
                     if ($row !== false) {
                         $slack->push('tracking_link_rotator_changed', ['type' => $tracker_type, 'id' => $tracker_row['tracker_id'], 'old_rotator' => $get_tracker_row['name'], 'new_rotator' => $row['name'], 'user' => $user_row['username']]);
@@ -662,7 +620,7 @@ if (!in_array($_POST['click_cloaking'] ?? '-1', ['-1', '0', '1'], true)) {
     $onChatGpt = false;
     if (isset($ownedRows['ppc_account_id'])) {
         try {
-            $onChatGpt = (new \Prosper202\Setup\ChatGptAdsSource($ownedConn))
+            $onChatGpt = (new \Prosper202\Setup\ChatGptAdsSource($queries->connection))
                 ->isAccountOnSource((int) $_SESSION['user_id'], (int) $ownedRows['ppc_account_id']['ppc_account_id']);
         } catch (\Throwable $e) {
             error_log('generate_tracking_link.php: traffic source platform read failed: ' . $e->getMessage());

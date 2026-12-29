@@ -30,9 +30,10 @@ var evalRunCmd = &cobra.Command{
 		"The agent command must read the ask, drive `p202` (the one on PATH — that\n" +
 		"is the capture shim), print the agent's reply to stdout, and exit 0.\n" +
 		"The shim records each command's exit status: runs_one_of credits only a\n" +
-		"command that exited 0 (or the case's runs_one_of_exit), and names the\n" +
-		"status of a matching command that failed; never_runs counts every\n" +
-		"attempt. Each result's commands_failed counts what did not exit 0.\n" +
+		"command that exited 0 (or the case's runs_one_of_exit, or 5 under its\n" +
+		"runs_one_of_partial), and names the status of a matching command that\n" +
+		"failed; never_runs counts every attempt. Each result's commands_failed\n" +
+		"counts what did not exit 0.\n" +
 		"computed_one_of names figures one of which a command that exited 0 must\n" +
 		"have printed (a report, or `p202 calc`) and not been given: an agent that\n" +
 		"worked the figure out itself fails, however right it is.\n" +

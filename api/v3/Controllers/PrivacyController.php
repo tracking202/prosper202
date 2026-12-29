@@ -353,7 +353,10 @@ final class PrivacyController
      */
     private function records(array $person): array
     {
-        $data = ['clicks' => [], 'conversions' => [], 'consent' => [], 'identity' => [], 'app_installs' => [], 'customers' => []];
+        $data = array_fill_keys(
+            ['clicks', 'conversions', 'hashed_contacts', 'consent', 'identity', 'app_installs', 'customers'],
+            []
+        );
         $clicks = new ClicksController($this->db, $this->userId);
         foreach ($person['clicks'] as $clickId) {
             $data['clicks'][] = $clicks->get($clickId)['data'];
@@ -362,6 +365,10 @@ final class PrivacyController
             $in = implode(',', $person['clicks']);
             $data['conversions'] = $this->rows('SELECT conv_id, click_id, transaction_id, campaign_id, click_payout, currency, click_time, conv_time,'
                 . " ip, user_agent, customer_id, source, event_name, consent_state, deleted FROM 202_conversion_logs WHERE user_id = ? AND click_id IN ($in) ORDER BY conv_id");
+            $data['hashed_contacts'] = $this->rows('SELECT h.conv_id, h.kind, LOWER(HEX(h.digest)) AS sha256'
+                . ' FROM 202_conversion_contact_hashes AS h'
+                . ' JOIN 202_conversion_logs AS cl ON cl.conv_id = h.conv_id AND cl.user_id = h.user_id'
+                . " WHERE h.user_id = ? AND cl.click_id IN ($in) ORDER BY h.conv_id, h.kind, h.position");
             $data['consent'] = $this->rows('SELECT click_id, choice, source, created_at FROM 202_consent_records'
                 . " WHERE user_id = ? AND click_id IN ($in) ORDER BY consent_record_id");
             $data['identity'] = $this->rows('SELECT cv.click_id, cv.visitor_key, o.signal_type, o.observed_at FROM 202_clicks_visitor AS cv'

@@ -51,6 +51,8 @@ const usage = `p202-agent looks after Prosper202 installs on this server for a c
   p202-agent rotate           replace this server's key
   p202-agent revoke           end the pairing and remove the key
   p202-agent audit            check both audit logs
+  p202-agent panel            the installs on a cPanel server, as JSON; what the pages in WHM and cPanel ask
+             [--account=NAME] [--action=install|retry|link] [--domain=NAME] [--folder=NAME] [--deployment=ID]
   p202-agent version
 
 Everything but run and status is for root. None of them stops or changes a site.
@@ -130,6 +132,17 @@ func (a *app) run(args []string) error {
 			return err
 		}
 		return a.pair(p)
+	case "panel":
+		ask := panelRequest{}
+		flags.StringVar(&ask.account, "account", "", "")
+		flags.StringVar(&ask.action, "action", "", "")
+		flags.StringVar(&ask.domain, "domain", "", "")
+		flags.StringVar(&ask.folder, "folder", "", "")
+		flags.StringVar(&ask.deployment, "deployment", "", "")
+		if err := parse(flags, rest); err != nil {
+			return err
+		}
+		return a.panel(ask)
 	}
 	return usageError{fmt.Errorf("%q is not a command", command)}
 }

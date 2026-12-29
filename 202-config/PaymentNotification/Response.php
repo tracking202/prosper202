@@ -20,7 +20,7 @@ final class Response
     public static function status(OutcomeKind $kind): int
     {
         return match ($kind) {
-            OutcomeKind::RECORDED, OutcomeKind::REVERSED, OutcomeKind::DUPLICATE,
+            OutcomeKind::RECORDED, OutcomeKind::REVERSED, OutcomeKind::RESTORED, OutcomeKind::DUPLICATE,
             OutcomeKind::TEST, OutcomeKind::IGNORED, OutcomeKind::NO_CLICK => 200,
             OutcomeKind::MALFORMED => 400,
             OutcomeKind::UNVERIFIED => 403,
@@ -66,5 +66,17 @@ final class Response
         header('Cache-Control: no-store');
         $json = json_encode(self::body($outcome, $code), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         echo $json !== false ? $json : '{"error":true,"code":' . $code . '}';
+    }
+
+    /** For a provider that reads the answer's text and not its status: $accepted for a 200, else why not. */
+    public static function sendText(Outcome $outcome, int $code, string $accepted): void
+    {
+        http_response_code($code);
+        if ($outcome->kind === OutcomeKind::METHOD_NOT_ALLOWED) {
+            header('Allow: POST');
+        }
+        header('Content-Type: text/plain; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo $code === 200 ? $accepted : $outcome->message;
     }
 }

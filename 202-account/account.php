@@ -35,19 +35,13 @@ $pageFlashes = [];
 /** @var array<string, string> what the person typed, shown again after a refused profile submit */
 $profileForm = [];
 $html = [];
-$mysql = [];
 
 $utc = new DateTimeZone('UTC');
 $dt = new DateTime('now', $utc);
 
 $slack = false;
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username FROM 202_users AS 2u WHERE 2u.user_id = '" . $mysql['user_own_id'] . "'";
-$user_results = _mysqli_query($db, $user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql) ?? [];
+$queries = new \Prosper202\Database\PageQueries($db);
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]) ?? [];
 $username = $user_row['username'];
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
@@ -216,10 +210,10 @@ if (!empty($_GET['remove_user_stats202_app_key'])) {
 		http_response_code(403);
 		die('Invalid token.');
 	}
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$sql = "UPDATE 202_users SET user_stats202_app_key='' WHERE user_id='" . $mysql['user_id'] . "'";
-	if (!_mysqli_query($db, $sql)) {
-		error_log('account.php: the Stats202 app key was not removed: ' . $db->error);
+	try {
+		$queries->write("UPDATE 202_users SET user_stats202_app_key = '' WHERE user_id = ?", 'i', [(int) $_SESSION['user_id']]);
+	} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+		error_log('account.php: the Stats202 app key was not removed: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 		p202_account_flash('bad', 'The Stats202 App Key could not be removed; try again.');
 		p202_account_redirect('202-account/account.php');
 	}
@@ -234,10 +228,10 @@ if (!empty($_GET['remove_user_api_key'])) {
 		http_response_code(403);
 		die('Invalid token.');
 	}
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$sql = "UPDATE 202_users SET user_api_key='' WHERE user_id='" . $mysql['user_id'] . "'";
-	if (!_mysqli_query($db, $sql)) {
-		error_log('account.php: the Tracking202 API key was not removed: ' . $db->error);
+	try {
+		$queries->write("UPDATE 202_users SET user_api_key = '' WHERE user_id = ?", 'i', [(int) $_SESSION['user_id']]);
+	} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+		error_log('account.php: the Tracking202 API key was not removed: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 		p202_account_flash('bad', 'The Tracking202 API key could not be removed; try again.');
 		p202_account_redirect('202-account/account.php');
 	}
@@ -247,11 +241,10 @@ if (!empty($_GET['remove_user_api_key'])) {
 }
 
 //get all of the user data
+// $shownUserId is whose row the page reads again at the end, to show.
 if (!$canPersonal) {
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-	$user_sql = "SELECT 	user_email
-				 FROM   	`202_users`
-				 WHERE  	`user_id`='" . $mysql['user_id'] . "'";
+	$shownUserId = (int) $_SESSION['user_own_id'];
+	$readAccountRow = static fn (): ?array => $queries->row('SELECT user_email FROM 202_users WHERE user_id = ?', 'i', [$shownUserId]);
 } else {
 	// Make a missing preferences row before reading it: the usage-data question
 	// makes it later in this request, which would leave every form's version stale.
@@ -260,18 +253,15 @@ if (!$canPersonal) {
 	} catch (\Throwable $noRow) {
 		error_log('202-account: the preferences row could not be made: ' . $noRow->getMessage());
 	}
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$user_sql = "SELECT 	*
-				 FROM   	`202_users`
-				 LEFT JOIN	`202_users_pref` USING (user_id)
-				 WHERE  	`202_users`.`user_id`='" . $mysql['user_id'] . "'";
+	$shownUserId = (int) $_SESSION['user_id'];
+	$readAccountRow = static fn (): ?array => $queries->row(
+		'SELECT * FROM 202_users LEFT JOIN 202_users_pref USING (user_id) WHERE 202_users.user_id = ?',
+		'i',
+		[$shownUserId]
+	);
 }
 
-$user_result = _mysqli_query($db, $user_sql);
-if ($user_result === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_result, $user_sql) ?? [];
+$user_row = $readAccountRow() ?? [];
 $currentUserEmail = isset($user_row['user_email']) ? (string)$user_row['user_email'] : '';
 
 // The stored values each settings form here shows (ShownSettings): its field
@@ -302,7 +292,6 @@ $accountShown = static function (string $form, array $row) use ($accountShownCol
     }
     return $values;
 };
-$accountRowSql = $user_sql;
 $accountRequireShown = static function (
     string $form,
     int $writesUser,
@@ -310,20 +299,13 @@ $accountRequireShown = static function (
     string $stale = P202_ACCOUNT_SHOWN_STALE
 ) use (
     $db,
-    $accountRowSql,
+    $readAccountRow,
     $accountShown
 ): array {
-    $readShown = static function () use ($db, $accountRowSql, $accountShown, $form): array {
-        $result = _mysqli_query($db, $accountRowSql);
-        if ($result === false) {
-            throw new RuntimeException('the account row could not be read: ' . $db->error);
-        }
-        $row = $result->fetch_assoc();
-        if (!is_array($row)) {
-            throw new RuntimeException('the account row was not found');
-        }
-        return $accountShown($form, $row);
-    };
+    $readShown = static fn (): array => $accountShown(
+        $form,
+        $readAccountRow() ?? throw new RuntimeException('the account row was not found')
+    );
 
     return p202_account_require_shown($db, $writesUser, $form, $readShown, $reloadTo, $stale);
 };
@@ -387,15 +369,12 @@ $p202RecordConsentChoices = static function () use ($db): bool {
 // guess the password toward a takeover, nor point the lost-password mail at
 // an address of their own. The token is checked before this is called, so a
 // forged cross-site POST cannot force anyone out.
-$p202CurrentPasswordCheck = static function (int $userId, mixed $posted) use ($db): string {
+$p202CurrentPasswordCheck = static function (int $userId, mixed $posted) use ($queries): string {
     if (!is_string($posted) || $posted === '') {
         return 'missing';
     }
     try {
-        $passConn = new \Prosper202\Database\Connection($db);
-        $verify_stmt = $passConn->prepareWrite('SELECT user_pass FROM 202_users WHERE user_id = ? LIMIT 1');
-        $passConn->bind($verify_stmt, 'i', [$userId]);
-        $stored = $passConn->fetchOne($verify_stmt);
+        $stored = $queries->row('SELECT user_pass FROM 202_users WHERE user_id = ? LIMIT 1', 'i', [$userId]);
     } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception) {
         return 'unread';
     }
@@ -463,18 +442,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		if ($canPersonal) {
 			//check user_email
 			if (!isset($error['user_email'])) {
-				$mysql['user_email'] = $db->real_escape_string($submittedEmail);
-				$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-				$count_sql = "	SELECT 	*
-							  	FROM  		`202_users`
-							  	WHERE 	`user_email` = '" . $mysql['user_email'] . "'
-								AND   		`user_id`!='" . $mysql['user_id'] . "'
-								AND user_deleted != 1";
-				$emailInUse = _mysqli_query($db, $count_sql);
-				if ($emailInUse === false) {
+				try {
+					$emailInUse = $queries->row(
+						'SELECT user_id FROM 202_users WHERE user_email = ? AND user_id != ? AND user_deleted != 1 LIMIT 1',
+						'si',
+						[$submittedEmail, (int) $_SESSION['user_id']]
+					) !== null;
+					if ($emailInUse) {
+						$error['user_email'] = 'That email address is already being used.';
+					}
+				} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+					error_log('account.php: the email was not checked: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 					$error['user_email'] = 'Your email could not be checked; try again.';
-				} elseif ($emailInUse->num_rows > 0) {
-					$error['user_email'] = 'That email address is already being used.';
 				}
 			}
 
@@ -534,15 +513,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 			if (!$error) {
 
-				$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-				$mysql['user_timezone'] = $db->real_escape_string($postedTimezone);
-				$mysql['user_keyword_searched_or_bidded'] = $db->real_escape_string((string)$_POST['user_keyword_searched_or_bidded']);
-				$mysql['user_referer'] = $db->real_escape_string((string)$_POST['user_referer']);
-				$mysql['cloak_referer'] = $db->real_escape_string((string)$_POST['cloak_referer']);
-				$mysql['user_pref_ad_settings'] = $db->real_escape_string((string)$_POST['user_pref_ad_settings']);
-				$mysql['user_pref_dynamic_bid'] = $db->real_escape_string((string)$_POST['user_bid']);
-				$mysql['user_tracking_domain'] = $db->real_escape_string(trim((string)($_POST['user_tracking_domain'] ?? '')));
-
 				// cache_time is written only when the form sends it. No form
 				// on this page has sent user_cached_reports for several
 				// releases, and writing '' into the integer column failed the
@@ -583,18 +553,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 					$pageFlashes[] = ['kind' => 'bad', 'text' => 'Your settings could not be saved. Nothing you see below has changed'
 						. ($consentSaved && !empty($_POST['consent_form']) ? ' apart from your Data & communication choice' : '') . '; try again.'];
 				} else {
-					$_SESSION['user_pref_ad_settings'] = $mysql['user_pref_ad_settings'];
 					//set the  session's user_timezone
 					$_SESSION['user_timezone'] = $postedTimezone;
 					//try to set non expiring cache for values that are used in redirects
 					if (!empty($memcacheWorking)) {
-						$tid = $mysql['user_id'];
-						setCache(md5('user_id_' . $tid . systemHash()), $mysql['user_id'], 0);
-						setCache(md5('user_timezone_' . $tid . systemHash()), $mysql['user_timezone'], 0);
-						setCache(md5('user_keyword_searched_or_bidded_' . $tid . systemHash()), $mysql['user_keyword_searched_or_bidded'], 0);
-						setCache(md5('user_referer_' . $tid . systemHash()), $mysql['user_referer'], 0);
-						setCache(md5('cloak_referer_' . $tid . systemHash()), $mysql['cloak_referer'], 0);
-						setCache(md5('user_pref_dynamic_bid_' . $tid . systemHash()), $mysql['user_pref_dynamic_bid'], 0);
+						$tid = (string) $_SESSION['user_id'];
+						setCache(md5('user_id_' . $tid . systemHash()), $tid, 0);
+						setCache(md5('user_timezone_' . $tid . systemHash()), $postedTimezone, 0);
+						setCache(md5('user_keyword_searched_or_bidded_' . $tid . systemHash()), $prefSet['user_keyword_searched_or_bidded'], 0);
+						setCache(md5('user_referer_' . $tid . systemHash()), $prefSet['user_pref_referer_data'], 0);
+						setCache(md5('cloak_referer_' . $tid . systemHash()), $prefSet['user_pref_cloak_referer'], 0);
+						setCache(md5('user_pref_dynamic_bid_' . $tid . systemHash()), (string) $prefSet['user_pref_dynamic_bid'], 0);
 						// Not the privacy setting: connect2.php reads it from its row.
 					}
 
@@ -671,26 +640,30 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			}
 		} else {
 			if (!isset($error['user_email'])) {
-				$mysql['user_email'] = $db->real_escape_string($submittedEmail);
-				$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-				$count_sql = "	SELECT 	*
-								  	FROM  		`202_users`
-								  	WHERE 	`user_email` = '" . $mysql['user_email'] . "'
-								  	AND   		`user_id`!='" . $mysql['user_id'] . "'";
-				$ownEmailInUse = _mysqli_query($db, $count_sql);
-				if ($ownEmailInUse === false) {
+				try {
+					$ownEmailInUse = $queries->row(
+						'SELECT user_id FROM 202_users WHERE user_email = ? AND user_id != ? LIMIT 1',
+						'si',
+						[$submittedEmail, (int) $_SESSION['user_own_id']]
+					) !== null;
+					if ($ownEmailInUse) {
+						$error['user_email'] = 'That email address is already being used.';
+					}
+				} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+					error_log('account.php: the email was not checked: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 					$error['user_email'] = 'Your email could not be checked; try again.';
-				} elseif ($ownEmailInUse->num_rows > 0) {
-					$error['user_email'] = 'That email address is already being used.';
 				}
 
 				if (!$error) {
-					$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-					$mysql['user_email'] = $db->real_escape_string($submittedEmail);
-					$sql = "UPDATE 202_users SET user_email = '" . $mysql['user_email'] . "' WHERE user_id = '" . $mysql['user_id'] . "'";
-					if (!_mysqli_query($db, $sql)) {
+					try {
+						$queries->write('UPDATE 202_users SET user_email = ? WHERE user_id = ?', 'si', [$submittedEmail, (int) $_SESSION['user_own_id']]);
+						$emailSaved = true;
+					} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+						error_log('account.php: the email was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 						p202_account_flash('bad', 'Your email could not be saved; try again.');
-					} else {
+						$emailSaved = false;
+					}
+					if ($emailSaved) {
 						if ($slack && $submittedEmail !== $currentUserEmail) {
 							$slack->push('user_email_changed', ['user' => $username, 'old_email' => $currentUserEmail, 'new_email' => $submittedEmail]);
 						}
@@ -910,18 +883,33 @@ if (!empty($_POST['record_earlier_currency']) && $_POST['record_earlier_currency
 			$recorded = \Prosper202\Conversion\Ledger\RowCurrency::recordBefore(
 				new \Prosper202\Database\Connection($db), (int) $_SESSION['user_id'], $earlierCurrency, $earlierBefore, $earlierSince
 			);
-			// What was held back from the ad platforms for want of a currency goes out at the worker's next run.
-			(new \Prosper202\Destinations\DestinationQueue(new \Prosper202\Database\Connection($db)))
-				->releaseHeldForCurrency((int) $_SESSION['user_id'], time());
-			p202_account_flash($recorded['left'] === 0 ? 'ok' : 'warn', ($recorded['stamped'] === 0
+		} catch (Throwable $failed) {
+			// It works in batches, so some may be done; said again, it goes on from there.
+			error_log('account.php: the earlier conversions were not all given a currency: ' . $failed->getMessage());
+			$recorded = null;
+			$pageFlashes[] = ['kind' => 'bad', 'text' => 'The earlier conversions could not all be updated. Record them again to finish.'];
+		}
+		if ($recorded !== null) {
+			$earlierSaid = $recorded['stamped'] === 0
 				? 'No conversion changed: every one in that range was already recorded in ' . $earlierCurrency . ', or was recorded with its own currency.'
 				: number_format($recorded['stamped']) . ' earlier conversion' . ($recorded['stamped'] === 1 ? ' is' : 's are')
-					. ' now recorded in ' . $earlierCurrency . '.')
-				. ($recorded['left'] > 0 ? ' ' . number_format($recorded['left']) . ' are still to do: save again to continue.' : ''));
-			p202_account_redirect('202-account/account.php#currency');
-		} catch (Throwable $failed) {
-			error_log('account.php: the earlier conversions were not given a currency: ' . $failed->getMessage());
-			$pageFlashes[] = ['kind' => 'bad', 'text' => 'The earlier conversions could not be updated; try again.'];
+					. ' now recorded in ' . $earlierCurrency . '.';
+			$earlierLeft = $recorded['left'] > 0
+				? ' ' . number_format($recorded['left']) . ' still to do: record them again to continue.' : '';
+			// What was held back from the ad platforms for want of a currency goes out at the worker's next run.
+			try {
+				(new \Prosper202\Destinations\DestinationQueue(new \Prosper202\Database\Connection($db)))
+					->releaseHeldForCurrency((int) $_SESSION['user_id'], time());
+			} catch (Throwable $failed) {
+				error_log('account.php: what was held back for a currency was not queued: ' . $failed->getMessage());
+				$earlierLeft .= ' What was held back from your ad platforms for them could not be queued: record them again to send it.';
+			}
+			// With something left to do the form stays as it was sent, to be sent again.
+			if ($earlierLeft === '') {
+				p202_account_flash('ok', $earlierSaid);
+				p202_account_redirect('202-account/account.php#currency');
+			}
+			$pageFlashes[] = ['kind' => 'warn', 'text' => $earlierSaid . $earlierLeft];
 		}
 	}
 }
@@ -984,24 +972,19 @@ if (!empty($_POST['change_user_api_key']) && $_POST['change_user_api_key'] == '1
 
 		if (!$keyErrors) {
 
-			$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-			$mysql['user_api_key'] = $db->real_escape_string($typedKey);
-			$user_sql = "	UPDATE 	`202_users`
-								SET     		`user_api_key`='" . $mysql['user_api_key'] . "'
-								WHERE  	`user_id`='" . $mysql['user_id'] . "'";
-			$apiKeySaved = _mysqli_query($db, $user_sql);
-
+			$shownUserId = (int) $_SESSION['user_id'];
 			// Only a write that landed changes the session and says so: the
 			// session key is the one used against Tracking202 from here on,
 			// and a flash saying "updated" over an unchanged row is #1.
-			if (!$apiKeySaved) {
-				error_log('account.php: the Tracking202 API key was not saved: ' . $db->error);
-				p202_account_flash('bad', 'The Tracking202 API key could not be saved; try again.');
-			} else {
+			try {
+				$queries->write('UPDATE 202_users SET user_api_key = ? WHERE user_id = ?', 'si', [$typedKey, (int) $_SESSION['user_id']]);
 				$_SESSION['user_api_key'] = $typedKey;
 
 				p202_account_flash('ok', 'You have updated your Tracking202 API Key.');
 				p202_account_redirect('202-account/account.php');
+			} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+				error_log('account.php: the Tracking202 API key was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+				p202_account_flash('bad', 'The Tracking202 API key could not be saved; try again.');
 			}
 		}
 	}
@@ -1026,21 +1009,20 @@ if (!empty($_POST['change_user_stats202_app_key']) && $_POST['change_user_stats2
 
 		if (!$keyErrors) {
 
-			$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-			$mysql['user_stats202_app_key'] = $db->real_escape_string((string)$_POST['user_stats202_app_key']);
-			$user_sql = "	UPDATE 	`202_users`
-								SET     		`user_stats202_app_key`='" . $mysql['user_stats202_app_key'] . "'
-								WHERE  	`user_id`='" . $mysql['user_id'] . "'";
-			$statsKeySaved = _mysqli_query($db, $user_sql);
-
-			if (!$statsKeySaved) {
-				error_log('account.php: the Stats202 app key was not saved: ' . $db->error);
-				p202_account_flash('bad', 'The Stats202 App Key could not be saved; try again.');
-			} else {
+			$shownUserId = (int) $_SESSION['user_id'];
+			try {
+				$queries->write(
+					'UPDATE 202_users SET user_stats202_app_key = ? WHERE user_id = ?',
+					'si',
+					[(string)$_POST['user_stats202_app_key'], (int) $_SESSION['user_id']]
+				);
 				$_SESSION['user_stats202_app_key'] = $_POST['user_stats202_app_key'];
 
 				p202_account_flash('ok', 'You have updated your Stats202 App Key.');
 				p202_account_redirect('202-account/account.php');
+			} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+				error_log('account.php: the Stats202 app key was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+				p202_account_flash('bad', 'The Stats202 App Key could not be saved; try again.');
 			}
 		}
 	}
@@ -1062,8 +1044,7 @@ if (!empty($_POST['update_p202_customer_api_key']) && $_POST['update_p202_custom
 	$postedCustomerKey = $removeCustomerKey || \Prosper202\Setup\SavedSecret::keeps($_POST['p202_customer_api_key'] ?? null)
 		? ''
 		: trim($_POST['p202_customer_api_key']);
-	$mysql['p202_customer_api_key'] = $db->real_escape_string($postedCustomerKey);
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
+	$shownUserId = (int) $_SESSION['user_own_id'];
 	if ($postedCustomerKey === '' && !$removeCustomerKey) {
 		$keyErrors['p202_customer_api_key'] = 'Enter a customer API key to save. A saved key is kept until you replace it or press Remove key.';
 	} elseif ($postedCustomerKey !== '') {
@@ -1072,11 +1053,13 @@ if (!empty($_POST['update_p202_customer_api_key']) && $_POST['update_p202_custom
 		}
 	}
 	if (!isset($keyErrors['p202_customer_api_key'])) {
-		if (!_mysqli_query($db, "UPDATE 202_users SET p202_customer_api_key = '" . $mysql['p202_customer_api_key'] . "' WHERE user_id = '" . $mysql['user_id'] . "'")) {
-			p202_account_flash('bad', 'Your Prosper202 customer API key could not be saved; try again.');
-		} else {
+		try {
+			$queries->write('UPDATE 202_users SET p202_customer_api_key = ? WHERE user_id = ?', 'si', [$postedCustomerKey, (int) $_SESSION['user_own_id']]);
 			p202_account_flash('ok', $postedCustomerKey === '' ? 'Your Prosper202 customer API key was removed.' : 'Your Prosper202 customer API key is saved.');
 			p202_account_redirect('202-account/account.php#customer-key');
+		} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+			error_log('account.php: the Prosper202 customer API key was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+			p202_account_flash('bad', 'Your Prosper202 customer API key could not be saved; try again.');
 		}
 	}
 }
@@ -1151,15 +1134,11 @@ if (!empty($_POST['change_user_pass']) && $_POST['change_user_pass'] == '1') {
 }
 
 //update new values from the db
-$user_sql = "	SELECT 	*
-				 FROM   	`202_users`
-				 LEFT JOIN	`202_users_pref` USING (user_id)
-				 WHERE  	`202_users`.`user_id`='" . $mysql['user_id'] . "'";
-$user_result = _mysqli_query($db, $user_sql);
-if ($user_result === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_result, $user_sql) ?? [];
+$user_row = $queries->row(
+	'SELECT * FROM 202_users LEFT JOIN 202_users_pref USING (user_id) WHERE 202_users.user_id = ?',
+	'i',
+	[$shownUserId]
+) ?? [];
 
 $e = static fn (mixed $v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 /** The stored value, or what the person typed on a refused submit. */
@@ -1860,9 +1839,14 @@ echo p202_account_render_flashes($extraFlashes);
 							<span class="input-group-text">they were in</span>
 							<select class="form-select<?php echo p202_account_invalid($keyErrors, 'earlier_currency'); ?>" name="earlier_currency" id="earlier_currency" aria-label="Their currency" required>
 								<?php // None is offered as the answer: only the owner knows which it was. ?>
-								<option value="" selected disabled>Choose a currency</option>
-								<?php foreach (\Api\V3\Controllers\UsersController::SUPPORTED_CURRENCIES as $code) {
-									echo '<option value="' . $e($code) . '">' . $e($code) . '</option>';
+								<?php
+								$earlierCodes = \Api\V3\Controllers\UsersController::SUPPORTED_CURRENCIES;
+								$earlierChosen = $_POST['earlier_currency'] ?? '';
+								$earlierNone = in_array($earlierChosen, $earlierCodes, true) ? '' : ' selected';
+								?>
+								<option value=""<?php echo $earlierNone; ?> disabled>Choose a currency</option>
+								<?php foreach ($earlierCodes as $code) {
+									echo '<option value="' . $e($code) . '"' . ($code === $earlierChosen ? ' selected' : '') . '>' . $e($code) . '</option>';
 								} ?>
 							</select>
 							<button class="btn btn-secondary" type="submit">Record</button>
@@ -1870,7 +1854,7 @@ echo p202_account_render_flashes($extraFlashes);
 						<div class="form-text">Before 1.9.80 a conversion kept no currency of its own. The upgrade labelled each with your account's currency then<?php echo $unrecordedConversions > 0 ? ', and left these without one because it could not tell' : ''; ?>. If you changed your account currency before the upgrade, give the date of the change and the currency you counted in before it. Only those conversions change, with their refunds: one recorded with its own currency, as every conversion has been since the upgrade, keeps it.</div>
 						<?php echo p202_account_field_error($keyErrors, 'earlier_before'); ?>
 						<?php echo p202_account_field_error($keyErrors, 'earlier_currency'); ?>
-						<details class="p202-disclosure mt-2"<?php echo isset($keyErrors['earlier_since']) ? ' open' : ''; ?>>
+						<details class="p202-disclosure mt-2"<?php echo isset($keyErrors['earlier_since']) || trim((string) ($_POST['earlier_since'] ?? '')) !== '' ? ' open' : ''; ?>>
 							<summary>Advanced <span class="p202-disclosure__hint">changed more than once</span></summary>
 							<div class="p202-disclosure__body">
 								<label class="form-label" for="earlier_since">From</label>

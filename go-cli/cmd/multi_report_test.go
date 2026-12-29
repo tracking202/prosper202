@@ -879,7 +879,7 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 func TestOtherCurrenciesNote(t *testing.T) {
 	summary := `{"data":{"total_income":40.0,"currency":"EUR"},"other_currencies":[{"currency":"USD","conversions":3,"amount":37.5},{"currency":null,"conversions":1,"amount":4}]}`
 	note := otherCurrenciesNote([]byte(summary))
-	for _, want := range []string{"not all revenue in this period is in EUR", "USD 37.5 (3 conversions)", "4 with no currency recorded (1 conversions)", "Nothing converts them"} {
+	for _, want := range []string{"not all revenue in this period is in EUR", "USD 37.5 (3 conversions)", "4 with no currency recorded (1 conversion)", "Nothing converts them"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("note %q does not say %q", note, want)
 		}
@@ -889,7 +889,9 @@ func TestOtherCurrenciesNote(t *testing.T) {
 		t.Errorf("a list answer states its currency beside data, got %q", note)
 	}
 	for _, none := range []string{`{"data":{"currency":"EUR"},"other_currencies":[]}`,
-		`{"data":[],"currency":"EUR","other_currencies":[{"currency":"USD","conversions":1,"amount":0}]}`, `{"data":[]}`, `not json`} {
+		`{"data":[],"currency":"EUR","other_currencies":[{"currency":"USD","conversions":1,"amount":0}]}`, `{"data":[]}`, `not json`,
+		// A role that is not shown the money.
+		`{"data":{"currency":"EUR"},"other_currencies":[{"currency":"USD","conversions":null,"amount":null}],"masked":true}`} {
 		if note := otherCurrenciesNote([]byte(none)); note != "" {
 			t.Errorf("%s: want no note, got %q", none, note)
 		}

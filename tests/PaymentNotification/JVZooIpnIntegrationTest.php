@@ -709,8 +709,8 @@ final class JVZooIpnIntegrationTest extends TestCase
         $answer = json_decode($body, true, 4, JSON_THROW_ON_ERROR);
         self::assertSame('unknown_click', $answer['outcome']);
         self::assertSame(
-            'There is no click ' . self::OTHER_CLICK . ' in any of the 2 accounts whose secret key verified this'
-            . ' notification (each stores that key, and the click decides which of them a sale is credited to);'
+            'There is no click ' . self::OTHER_CLICK . ' in any of the 2 accounts whose secret verified this'
+            . ' notification (each stores that secret, and the click decides which of them a sale is credited to);'
             . ' nothing was recorded. The click is the notification\'s caffitid, which the JVZoo affiliate link\'s'
             . ' ?tid=[[subid]] carries when the buyer comes through a tracker of one of those accounts.',
             $answer['msg']
@@ -839,13 +839,13 @@ final class JVZooIpnIntegrationTest extends TestCase
             $answers['affiliate: a refund with no click']
         );
         self::assertSame(
-            'There is no click ' . $missing . ' in the account whose secret key verified this notification;'
+            'There is no click ' . $missing . ' in the account whose secret verified this notification;'
             . ' nothing was recorded. The click is the notification\'s caffitid, which the JVZoo affiliate link\'s'
             . ' ?tid=[[subid]] carries when the buyer comes through a tracker of that account.',
             $answers['affiliate: a sale on a click that is not there']
         );
         self::assertSame(
-            'There is no click ' . $missing . ' in the account whose secret key verified this notification;'
+            'There is no click ' . $missing . ' in the account whose secret verified this notification;'
             . ' nothing was recorded. The click is the notification\'s subid in cvendthru, which the buy link\'s'
             . ' ?subid=[[subid]] carries when the buyer comes through a tracker of that account.',
             $answers['vendor: a sale on a click that is not there']
@@ -859,7 +859,7 @@ final class JVZooIpnIntegrationTest extends TestCase
         }
         self::assertSame([], self::conversions());
         self::assertStringContainsString('JVZoo notification: no_click (200), SALE (sale), transaction '
-            . self::RECEIPT . ': Verified.', (string) file_get_contents($this->log));
+            . self::RECEIPT . ', account ' . self::ACCOUNT . ': Verified.', (string) file_get_contents($this->log));
     }
 
     /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */

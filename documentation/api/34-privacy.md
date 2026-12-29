@@ -65,8 +65,8 @@ curl -X POST "$P202/api/v3/privacy/export" -H "Authorization: Bearer $KEY" \
   -H "Content-Type: application/json" -d '{"click_id": 940001}'
 ```
 
-`data` holds `clicks`, `conversions`, `consent` (choices on your consent
-banner), `identity` (which kinds of signal linked each click, never the
+`data` holds `clicks`, `conversions`, `hashed_contacts` (the SHA-256 hashes of
+an email or phone sent with a sale), `consent` (choices on your consent banner), `identity` (which kinds of signal linked each click, never the
 hashes), `app_installs` and `customers` (the record, aliases, custom fields,
 revenue and engagement events), with `left_out`. Nobody found is empty lists,
 not an error. A person with more than 2,000 clicks gets 2,000 and `complete:

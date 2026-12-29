@@ -29,7 +29,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
 
     /** The shared senders: a file that calls one makes a request of its own. */
     private const SENDER_CLASSES = [
-        'WebhookSender', 'PostbackSender', 'SlackWebhook', 'GuardedCurlTransport', 'AdvertiserApi', 'GoogleAdsApi',
+        'WebhookSender', 'PostbackSender', 'SlackWebhook', 'TelegramBot', 'GuardedCurlTransport', 'AdvertiserApi', 'GoogleAdsApi',
         'MessagingClient', 'ChatPassClient', 'PairingClient', 'BenchmarksClient', 'IpqsClient', 'FraudDetectionIPQS',
         'EgressProxyCheck', 'SoapClient',
     ];
@@ -39,6 +39,8 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
     private const NOT_A_FLOW = [
         '202-cronjobs/process_dataengine_job.php' => 'asks this install\'s own page',
         '202-config/Setup/TrackingCheck/InstallRequests.php' => 'the tracking check asking this install\'s own endpoints, at its own tracking domain',
+        'build/whmcs/modules/servers/prosper202/lib/Client.php'
+            => 'no install\'s: a hosting company\'s WHMCS ordering from the partner API',
         'cli/ApiClient.php' => 'the command line asking the user\'s own install',
         '202-config/Http/VendorFetch.php' => 'the transport of getData() and getUrl(), whose callers are listed',
         '202-config/functions-tracking202api.php' => 'getUrl() itself',
@@ -56,7 +58,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-account/benchmarks.php' => ['benchmarks'],
         '202-appstore/index.php' => ['feeds'],
         '202-config/AdPlatforms/OpenAiAds/AdvertiserApi.php' => ['openai_ads'],
-        '202-config/Alerts/AlertNotifier.php' => ['alert_email', 'slack'],
+        '202-config/Alerts/AlertNotifier.php' => ['alert_email', 'slack', 'telegram'],
         '202-config/Alerts/AlertRun.php' => ['slack'],
         '202-config/Attribution/ExportDeliveries.php' => ['webhooks'],
         '202-config/Attribution/ExportRunner.php' => ['webhooks'],
@@ -80,12 +82,16 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/FraudDetectionIPQS.class.php' => ['ipqs'],
         '202-config/GeoIp/GuardedCurlTransport.php' => ['geoip'],
         '202-config/GeoIp/MaxMindDownload.php' => ['geoip'],
+        '202-config/Home/HomeOffers.php' => ['offers'],
         '202-config/HostSurvey/HostSurveyClient.php' => ['host_survey'],
         '202-config/Http/DnsLookup.php' => ['name_lookups'],
         '202-config/Integrations/Providers/IPQualityScore.php' => ['ipqs'],
         '202-config/Integrations/Providers/Slack.php' => ['slack'],
+        '202-config/Integrations/Providers/Telegram.php' => ['telegram'],
         '202-config/License/ClickServerKeyValidator.php' => ['licence'],
         '202-config/License/Entitlement/CurlLicencePortal.php' => ['signed_licence'],
+        '202-config/Links/LinkProbe.php' => ['link_check'],
+        '202-config/Links/LinkWatch.php' => ['slack'],
         '202-config/Lpo/PairingClient.php' => ['maxx'],
         '202-config/Ltv/DeliverySender.php' => ['webhooks', 'maxx', 'extensions'],
         '202-config/Ltv/Payback/Learning/PaybackBenchmarkRead.php' => ['benchmarks'],
@@ -95,6 +101,8 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/Notifications/NotificationOutbox.php' => ['traffic_source_postbacks'],
         '202-config/Notifications/SlackNoticeQueue.php' => ['slack'],
         '202-config/Notifications/SlackWebhook.php' => ['slack'],
+        '202-config/Notifications/TelegramBot.php' => ['telegram'],
+        '202-config/Notifications/TelegramNoticeQueue.php' => ['telegram'],
         '202-config/Referral/RemoteJson.php' => ['referral'],
         '202-config/Rotator/FraudScore.php' => ['ipqs'],
         '202-config/Setup/LandingPageCheck.php' => ['landing_page_check'],
@@ -103,6 +111,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/Update/ReleaseSignature.php' => ['one_click_upgrade'],
         '202-config/User/ExchangeRates.php' => ['exchange_rates'],
         '202-config/functions-alerts-ui.php' => ['slack'],
+        '202-config/functions-telegram-ui.php' => ['telegram'],
         '202-config/functions-tracking202.php' => [
             'licence', 'survey_status', 'vip_perks', 'redirector_suggestions', 'updates', 'offer_import', 'exchange_rates',
         ],
@@ -126,12 +135,11 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
 
     /** Files whose markup or script makes the browser load from another host => the flows. */
     private const BROWSER_LOADS = [
-        '202-account/index.php' => ['way_back', 'offers'],
+        '202-account/index.php' => ['way_back'],
         '202-config/Slack.class.php' => ['slack'],
         '202-config/assets.php' => ['charts'],
         '202-config/functions.php' => ['sign_in_picture'],
         '202-config/get_apikey.php' => ['way_back'],
-        '202-config/template.php' => ['logo'],
         'api-key-required.php' => ['way_back'],
         '202-js/p202-fb-pixel-assistant.js' => ['landing_page_pixels'],
         'tracking202/static/landing.php' => ['landing_page_pixels'],

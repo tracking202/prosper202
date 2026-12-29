@@ -33,11 +33,14 @@ var reportWindowFlags = []string{"period", "time_from", "time_to"}
 var reportFilterFlags = []string{
 	"aff_campaign_id", "aff_network_id", "ppc_account_id", "ppc_network_id", "landing_page_id", "country_id",
 	"text_ad_id", "region_id", "isp_id", "browser_id", "platform_id", "device_type",
-	"method_of_promotion", "show", "keyword", "ip", "referer", "publisher_id", "agent_id", "agent_kind",
+	"method_of_promotion", "show", "keyword", "ip", "referer", "publisher_id", "agent_id", "agent_kind", "chatgpt",
 }
 
 // reportShowValues are the Analyze pages' "show" menu (ReportFilter::SHOW).
 var reportShowValues = []string{"all", "real", "filtered", "filtered_bot", "leads"}
+
+// chatGPTVisits are ReportFilter::CHATGPT_VISITS.
+var chatGPTVisits = []string{"paid", "unpaid"}
 
 // agentKinds are ReportFilter::AGENT_KINDS.
 var agentKinds = []string{"person", "crawler", "unknown"}
@@ -91,6 +94,8 @@ func addReportFilterFlags(cmd *cobra.Command) {
 	cmd.Flags().String("agent_id", "", "Only clicks from this AI agent (a `--breakdown agent` row's id), or none")
 	cmd.Flags().String("agent_kind", "", "Only clicks from AI agents of this kind (person: acting for a person): {values}")
 	enumFlag(cmd, "agent_kind", newEnum(agentKinds, enumList()))
+	cmd.Flags().String("chatgpt", "", "Only visits from ChatGPT: {values} (unpaid = links in its ordinary answers)")
+	enumFlag(cmd, "chatgpt", newEnum(chatGPTVisits, enumList()))
 }
 
 var reportSummaryCmd = &cobra.Command{

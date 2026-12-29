@@ -413,6 +413,29 @@ try {
         Bootstrap::errorResponse(\Prosper202\Install\HostPause::MESSAGE, 403, ['code' => ErrorCode::INSTALL_PAUSED]);
         exit;
     }
+    // A conversion signed with the account's postback signing secret, by a sender that holds no API key.
+    if ($path === \Api\V3\Support\SignedConversion::PATH) {
+        \Api\V3\Apps\PublicIntake::preflight(1_048_576, ['POST']);
+        \Api\V3\Apps\PublicIntake::rateLimit('conversions-signed', \Api\V3\Support\SignedConversion::PER_MINUTE, 60);
+        $withheld = \Api\V3\Support\AiConnect::withheldFlag($queryParams);
+        if ($withheld !== null) {
+            Bootstrap::errorResponse(
+                $withheld . ' is not supported on ' . $path . '; it writes or does nothing',
+                422,
+                ['code' => ErrorCode::DRY_RUN_UNSUPPORTED]
+            );
+            exit;
+        }
+        Bootstrap::jsonResponse(\Api\V3\Support\SignedConversion::record(
+            $db,
+            (string) ($raw ?? ''),
+            $payload,
+            RequestContext::header(\Api\V3\Support\SignedConversion::TIMESTAMP),
+            RequestContext::header(\Api\V3\Support\SignedConversion::SIGNATURE),
+            time()
+        ), 201);
+        exit;
+    }
     $signedInBySession = \Api\V3\SessionSignIn::applies($headers, $_COOKIE);
     $auth = $signedInBySession
         ? \Api\V3\SessionSignIn::authenticate($method, $headers, $db)
@@ -1103,6 +1126,7 @@ try {
         // masked with the clicks and leads.
         $breakdownFigures = [...$reportFigures, ...\Api\V3\Support\CampaignFigures::GOAL_FUNNEL];
         $router->group('/reports', function (Router $r) use (
+            $actorUserId,
             $crud,
             $queryParams,
             $campaignFigures,
@@ -1163,6 +1187,12 @@ try {
             $r->get('/client', function () use ($crud, $cls, $queryParams, $auth, $db) {
                 $auth->requirePermission($db, 'access_to_campaign_data');
                 return $crud($cls)->clientReport($queryParams);
+            });
+            // The Monday brief, as Account › Weekly brief shows it: campaign
+            // data in every line, so asked for as the client report is.
+            $r->get('/weekly-brief', function () use ($queryParams, $auth, $db, $actorUserId) {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                return (new \Api\V3\Controllers\WeeklyBriefController($db))->brief($actorUserId, $auth, $queryParams);
             });
             // The wasted money and the rows to cut are campaign data through
             // and through (a masked answer would still name every loser and
@@ -2325,6 +2355,14 @@ try {
                 $make()->deleteApiKey(PathId::of($ctx), (string)$ctx['keyId'], $auth->userId());
                 return null;
             });
+            // By the ref the list answers, for a key nobody holds any more.
+            // A path of its own: a key and a ref can look alike.
+            $r->delete('/{id}/api-keys/by-ref/{ref}', function ($ctx) use ($auth, $make, $db, $liveUser) {
+                $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
+                $liveUser(PathId::of($ctx));
+                $make()->deleteApiKey(PathId::of($ctx), (string)$ctx['ref'], $auth->userId(), true);
+                return null;
+            });
             // The key to replace is in the body: it works for a day more,
             // and a path is logged.
             $r->post('/{id}/api-keys/replace', function ($ctx) use ($auth, $make, $payload, $db, $liveUser) {
@@ -2428,6 +2466,24 @@ try {
                 $liveUser(PathId::of($ctx));
                 return $alerts()->list(PathId::of($ctx), $queryParams);
             });
+            $r->get('/{id}/watched-links', function ($ctx) use ($auth, $alerts, $db, $liveUser) {
+                $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
+                $liveUser(PathId::of($ctx));
+                return $alerts()->links(PathId::of($ctx));
+            });
+
+            // Whether a user is sent the weekly brief (Account › Weekly brief's switch).
+            $brief = fn() => new \Api\V3\Controllers\WeeklyBriefController($db);
+            $r->get('/{id}/weekly-brief', function ($ctx) use ($auth, $brief, $db, $liveUser) {
+                $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
+                $liveUser(PathId::of($ctx));
+                return $brief()->settings(PathId::of($ctx));
+            });
+            $r->put('/{id}/weekly-brief', function ($ctx) use ($auth, $brief, $payload, $db, $liveUser) {
+                $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
+                $liveUser(PathId::of($ctx));
+                return $brief()->update(PathId::of($ctx), $payload);
+            });
         });
 
         // ── What needs attention ─────────────────────────────────────────
@@ -2439,22 +2495,12 @@ try {
         // dismissal is the caller's own, of an item it may see. Not
         // stageable, and no preview.
         $router->group('/dashboard/attention', function (Router $r) use ($db, $auth, $actorUserId, $queryParams, $payload) {
-            $make = static function () use ($db, $auth, $actorUserId): \Api\V3\Controllers\AttentionController {
-                $refused = [];
-                if (!$auth->hasPermission($db, 'access_to_api_integrations')) {
-                    $refused['postback_token'] = 'the access_to_api_integrations permission';
-                }
-                if (!$auth->hasPermission($db, 'access_to_setup_section') || !$auth->hasPermission($db, 'access_to_campaign_data')) {
-                    $refused['google_feed'] = 'the access_to_setup_section and access_to_campaign_data permissions';
-                }
-                if (!$auth->hasPermission($db, 'access_to_campaign_data')) {
-                    $refused['losing_campaigns'] = 'the access_to_campaign_data permission';
-                } elseif (!$auth->hasScope('reports:read')) {
-                    $refused['losing_campaigns'] = 'a key with the reports:read scope';
-                }
-
-                return new \Api\V3\Controllers\AttentionController($db, $actorUserId, $refused);
-            };
+            $make = static fn (): \Api\V3\Controllers\AttentionController
+                => new \Api\V3\Controllers\AttentionController(
+                    $db,
+                    $actorUserId,
+                    \Prosper202\Attention\AttentionList::refusedTo($auth, $db)
+                );
             $r->get('', fn() => $make()->list($queryParams));
             $r->post('/{item}/dismiss', fn($ctx) => $make()->dismiss((string) $ctx['item'], $payload));
             $r->post('/{item}/restore', fn($ctx) => $make()->restore((string) $ctx['item'], $payload));
@@ -2496,6 +2542,7 @@ try {
             $cls = \Api\V3\Controllers\AdministrationController::class;
             $r->get('/info',                     fn() => $crud($cls)->info(isset($GLOBALS['mchost']) && is_string($GLOBALS['mchost']) ? $GLOBALS['mchost'] : null));
             $r->get('/release-notes',            fn() => $crud($cls)->releaseNotes($queryParams));
+            $r->get('/diagnostics',              fn() => $crud(\Api\V3\Controllers\DiagnosticsController::class)->bundle(isset($GLOBALS['mchost']) && is_string($GLOBALS['mchost']) ? $GLOBALS['mchost'] : null));
             $r->get('/login-log',                fn() => $crud($cls)->loginLog($queryParams));
             $r->get('/retention',                fn() => $crud($cls)->retention());
             $r->put('/retention',                fn() => $crud($cls)->setRetention($payload));
@@ -2572,7 +2619,7 @@ try {
                 'conversions'   => '/conversions',
                 'update'        => '/clicks/cpc, /conversions/{subids|subids/delete|subids/reset|uploads}',
                 'reports'       => '/reports/{summary|breakdown|timeseries|daypart|weekpart|groups|late-sales|geo|payout|test-plan|pacing|'
-                    . 'client|waste|bot-clicks|budget-curves|bids|channel-mix|refused-sales|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|account-health|skills[/{id}|/check]|'
+                    . 'client|weekly-brief|waste|bot-clicks|budget-curves|bids|channel-mix|refused-sales|claims|cohort-curves|hour-by-day|fatigue[/learn]|payback[/learning]|account-health|skills[/{id}|/check]|'
                     . 'review-plans[/suggest|/{id}[/run|/runs]]|journal[/export|/{id}]}',
                 'privacy'       => '/privacy/{requests|export|delete}',
                 'referral'      => '/referral/{settings|key[/rotate]|ledger[/verify]|clicks/{click}|claims[/{id}]|receipts|resolve/{referrer}|register|registry[/{referrer}]}',
@@ -2592,9 +2639,9 @@ try {
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
-                'users'         => '/users[/{id}[/alert-settings|/alerts]]',
+                'users'         => '/users[/{id}[/alert-settings|/alerts|/watched-links|/weekly-brief]]',
                 'dashboard'     => '/dashboard/attention[/{item}/dismiss|/{item}/restore]',
-                'system'        => '/system/{health|version|db-stats|partitions|cron|errors|dataengine|metrics|info|release-notes|login-log|retention|retention/delete-before|isp-lookup|licence|licence/renew|autocron|host-survey|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split|edge[/key|/refusals]}',
+                'system'        => '/system/{health|version|db-stats|partitions|cron|errors|dataengine|metrics|info|diagnostics|release-notes|login-log|retention|retention/delete-before|isp-lookup|licence|licence/renew|autocron|host-survey|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split|edge[/key|/refusals]}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
                 'audit'         => '/audit[/verify|/settings|/sync-jobs]',
@@ -2705,6 +2752,11 @@ try {
                 $liveUser(PathId::of($ctx));
                 return $make()->deleteApiKeyPreview(PathId::of($ctx), (string)$ctx['keyId']);
             });
+            $r->delete('/{id}/api-keys/by-ref/{ref}', function ($ctx) use ($auth, $make, $db, $liveUser) {
+                $auth->requirePersonalSettingsOf($db, PathId::of($ctx));
+                $liveUser(PathId::of($ctx));
+                return $make()->deleteApiKeyPreview(PathId::of($ctx), (string)$ctx['ref'], true);
+            });
             $r->delete('/{id}/roles/{roleId}', function ($ctx) use ($auth, $make, $db, $liveUser) {
                 $auth->requireMayChangeRoles($db, PathId::of($ctx), null);
                 $liveUser(PathId::of($ctx));
@@ -2771,6 +2823,7 @@ try {
                 static fn () => \Api\V3\Support\LtvAccess::require($auth, $db, 'settings_write')
             )));
             $r->put('/alert-settings', fn($ctx) => $plan((new \Api\V3\Controllers\AlertsController($db))->planned(PathId::of($ctx), $payload)));
+            $r->put('/weekly-brief', fn($ctx) => $plan((new \Api\V3\Controllers\WeeklyBriefController($db))->planned(PathId::of($ctx), $payload)));
             $filter = static fn() => new \Api\V3\Controllers\ClickFilterController($db);
             $r->put('/click-filter', fn($ctx) => $plan($filter()->planned(PathId::of($ctx), $payload)));
             $r->post('/click-filter/entries', fn() => $plan($filter()->plannedNewEntry($payload)));
@@ -2966,6 +3019,7 @@ try {
         $r->post('/{id}/roles', $stageable);
         $r->delete('/{id}/roles/{roleId}', $stageable);
         $r->delete('/{id}/api-keys/{keyId}', $stageable);
+        $r->delete('/{id}/api-keys/by-ref/{ref}', $stageable);
         $r->post('/{id}/identity-key/rotate', $stageable);
         $r->put('/{id}/preferences', $stageable);
         $r->put('/{id}/click-filter', $stageable);
@@ -2973,6 +3027,7 @@ try {
         $r->put('/{id}/click-filter/entries/{entryId}', $stageable);
         $r->delete('/{id}/click-filter/entries/{entryId}', $stageable);
         $r->put('/{id}/alert-settings', $stageable);
+        $r->put('/{id}/weekly-brief', $stageable);
     });
 
     // Settings are not here: a body can hold a secret. Nor are new
@@ -3430,6 +3485,12 @@ try {
                 (string) $response['data']['change_id'],
                 (int) $response['data']['expires_at_epoch'],
                 (int) $response['data']['created_at_epoch']
+            );
+            \Prosper202\Brief\BriefSchedule::noteProposed(
+                $db,
+                $userId,
+                (string) $response['data']['change_id'],
+                (int) $response['data']['expires_at_epoch']
             );
         }
     } else {

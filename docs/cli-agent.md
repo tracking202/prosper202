@@ -386,7 +386,7 @@ Response fields: `total_clicks`, `total_leads`, `total_income`, `total_cost`, `t
 p202 report breakdown --breakdown country --period last7 --sort total_net --sort-dir DESC --limit 10 --json
 ```
 
-Available breakdowns: `campaign`, `aff_network`, `ppc_account`, `ppc_network`, `landing_page`, `keyword`, `country`, `city`, `region`, `browser`, `platform`, `device`, `isp`, `text_ad`, `ip`, `referer` (referring domain), `referer_url`, `device_type` (Desktop/Mobile/Tablet/Bot), `c1`–`c4`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `rotator`, `rotator_rule`, `rotator_rule_redirect`, `publisher` (the publisher a publisher link credited the click to; Analyze › Publishers is `report groups --by publisher,publisher_link,campaign`), `publisher_link` (the link such a click came on, by its `t202id`; stored since 1.9.80), `agent` (the AI agent a click came from), `agent_kind` (`person`: acting for a person, `crawler`, `unknown`), `agent_proof` (`declared`: only the request says so, `verified`: from an address the operator publishes; all three stored since 1.9.82), `goal`, `match_method`, `transaction`, and `var:<parameter>`, a traffic source's custom variable by its URL parameter (`var:ad_id`, compared exactly; the answer's `available_variables` lists the account's) (aliases `lp`, `source`, `network`, `offer`, `geo`, `referrer`, `referrer_url`, `rule`). The server lists its own dimensions in `/capabilities` as `features.report_breakdowns`. When a value is not on the CLI's built-in list, the CLI asks the server: a dimension the server lists is sent, and anything else fails with the server's list in the message.
+Available breakdowns: `campaign`, `aff_network`, `ppc_account`, `ppc_network`, `landing_page`, `keyword`, `country`, `city`, `region`, `browser`, `platform`, `device`, `isp`, `text_ad`, `ip`, `referer` (referring domain), `referer_url`, `device_type` (Desktop/Mobile/Tablet/Bot), `c1`–`c4`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `rotator`, `rotator_rule`, `rotator_rule_redirect`, `publisher` (the publisher a publisher link credited the click to; Analyze › Publishers is `report groups --by publisher,publisher_link,campaign`), `publisher_link` (the link such a click came on, by its `t202id`; stored since 1.9.80), `agent` (the AI agent a click came from), `agent_kind` (`person`: acting for a person, `crawler`, `unknown`), `agent_proof` (`declared`: only the request says so, `verified`: from an address the operator publishes; all three stored since 1.9.82), `chatgpt` (a visit from ChatGPT: `ChatGPT Ads`, or `ChatGPT, unpaid` for a link in an ordinary answer), `goal`, `match_method`, `transaction`, and `var:<parameter>`, a traffic source's custom variable by its URL parameter (`var:ad_id`, compared exactly; the answer's `available_variables` lists the account's) (aliases `lp`, `source`, `network`, `offer`, `geo`, `referrer`, `referrer_url`, `rule`). The server lists its own dimensions in `/capabilities` as `features.report_breakdowns`. When a value is not on the CLI's built-in list, the CLI asks the server: a dimension the server lists is sent, and anything else fails with the server's list in the message.
 
 A row is one stored value: clicks with no value for the dimension (no referer, no `c1`, not matched by a rotator rule) are in `report summary` and in no row, so rows can add up to less than the summary. `rotator_rule` rows carry `rotator_id`; a rotator's default is in `p202 rotator stats <id>`, not here.
 
@@ -981,6 +981,7 @@ Get started (Home), and is my tracking working? (Help):
 ```
 p202 setup progress [--json] # data.steps[] traffic_source|campaign|link|click|conversion, data.next, data.complete, data.activated
 p202 setup health [--json]   # data.status working|attention|broken|not_checked, data.checks[]
+p202 setup audit [--json]    # whole setup, worst first: data[] {severity break|warn, check, kind, id, ids, about, problem, fix, clicks_7d}, checks.<name>.status checked|partial|unread|skipped, complete; changes nothing
 p202 setup check [--json]    # test click + postback, read back: data.status passed|failed, data.failed_step; one at a time per install (409: nothing recorded, ask again), 6/min per account (429)
 p202 setup check --url '<url>'  # the same through a network's postback or pixel URL, macros filled in: data.url.notes, .received
 ```
@@ -1061,7 +1062,7 @@ starts names the one it meant, the same block twice is a 409 naming the entry.
 ```
 p202 conversion list   [--limit 50] [--offset 0] [--campaign-id N] [--all]
                        [--time-from T] [--time-to T] [--click-id N]
-                       [--source pixel|postback|universal_pixel|api|subid_upload|revenue_upload|legacy_pixel|clickbank|paykickstart|jvzoo|shopify|zaxaa|app_install|goal|legacy_baseline]
+                       [--source pixel|postback|universal_pixel|api|subid_upload|revenue_upload|legacy_pixel|clickbank|paykickstart|jvzoo|shopify|zaxaa|stripe|digistore24|app_install|goal|legacy_baseline]
                        [--match-method click_id|ad_click_id|cookie|visitor_id|visitor_cookie|same_ip|unknown]   # how the click was found; visitor_cookie, same_ip = inferred
                        [--goal N] [--json]
 p202 conversion match-methods [--aff-campaign-id N] [--period P] [--time-from T] [--time-to T] [--json]
@@ -1081,16 +1082,16 @@ p202 conversion offline-export --format google|google_uploads|microsoft [--days 
                        [--output FILE] [--summary] [--json]
                        # Setup › Offline Conversions: the Google Ads / Microsoft Advertising import CSV;
                        # --summary says how many conversions it holds and why each other one is left out
-p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint pb|gpb|px|gpx|upx|clickbank|jvzoo|paykickstart|shopify|zaxaa]
+p202 conversion inbound-log [--outcome refused|accepted|<outcome>] [--endpoint pb|gpb|px|gpx|upx|clickbank|digistore24|jvzoo|paykickstart|shopify|stripe|zaxaa]
                        [--search SUBID|TXID] [--click-id N] [--postback-id N] [--limit 1-500] [--before ID] [--json]
                        # Setup › Inbound Log: postbacks, pixels and IPNs received, newest first, with why each was refused,
                        # what to do about it (fix) and whether it can be recorded now (can_record)
 p202 conversion inbound-log record <inbound_id> [--json]
                        # record a refused postback's or pixel's conversion or event from the log (rows with can_record);
                        # run twice, it records once
-p202 delivery list [--channel webhook|postback|destination|slack|export] [--status pending|delivered|failed|withheld|cancelled]
+p202 delivery list [--channel webhook|postback|destination|slack|telegram|export] [--status pending|delivered|failed|withheld|cancelled]
                        [--endpoint-id N] [--limit 1-500] [--before CURSOR] [--json]
-                       # Setup › Outbound Log: what was sent to webhooks, Slack, traffic sources and destinations, newest first
+                       # Setup › Outbound Log: what was sent to webhooks, Slack, Telegram, traffic sources and destinations, newest first
 p202 delivery replay <channel> <delivery_id> [--json]
                        # send a failed one again under the same id (rows with can_replay; replay_note says what to do first)
 p202 integration list [--json]
@@ -1324,7 +1325,7 @@ Output rows carry the point forecast, `lower_bound`/`upper_bound` (the band `--c
 
 Anomaly check for alerting: an observed value below `lower_bound` (or above `upper_bound`) of the band forecast for that date is outside the band's nominal coverage (90% at the default confidence). Full guide with worked examples: `documentation/cli/11-forecasting.md`.
 
-Report filter flags (all optional, all combine): `--aff-campaign-id`, `--ppc-account-id`, `--aff-network-id`, `--ppc-network-id`, `--landing-page-id`, `--country-id`, `--text-ad-id`, `--region-id`, `--isp-id`, `--browser-id`, `--platform-id`, `--device-type` (1 Desktop, 2 Mobile, 3 Tablet, 4 Bot), `--method-of-promotion directlink|landingpage`, `--show all|real|filtered|filtered_bot|leads`, `--keyword TEXT` (contains), `--ip ADDRESS` (exact, IPv4 or IPv6), `--referer TEXT` (contains), `--publisher-id ID|none` (clicks a publisher link credited to that publisher; `none` is clicks on no publisher link), `--agent-id ID|none` (clicks from that AI agent), `--agent-kind person|crawler|unknown` (several separated by commas; "agent sessions" are `person,unknown`). An id of 0 is no filter. `report losers`/`winners` turn their attribution check off when any filter other than the breakdown's own is set.
+Report filter flags (all optional, all combine): `--aff-campaign-id`, `--ppc-account-id`, `--aff-network-id`, `--ppc-network-id`, `--landing-page-id`, `--country-id`, `--text-ad-id`, `--region-id`, `--isp-id`, `--browser-id`, `--platform-id`, `--device-type` (1 Desktop, 2 Mobile, 3 Tablet, 4 Bot), `--method-of-promotion directlink|landingpage`, `--show all|real|filtered|filtered_bot|leads`, `--keyword TEXT` (contains), `--ip ADDRESS` (exact, IPv4 or IPv6), `--referer TEXT` (contains), `--publisher-id ID|none` (clicks a publisher link credited to that publisher; `none` is clicks on no publisher link), `--agent-id ID|none` (clicks from that AI agent), `--agent-kind person|crawler|unknown` (several separated by commas; "agent sessions" are `person,unknown`), `--chatgpt paid|unpaid` (visits from your ChatGPT ads, or from its ordinary answers). An id of 0 is no filter. `report losers`/`winners` turn their attribution check off when any filter other than the breakdown's own is set.
 
 `dashboard` defaults `period=today` if omitted.
 
@@ -1692,6 +1693,7 @@ p202 system dataengine [--json]     # Admin only
 p202 system metrics    [--json]     # Admin only; sync counters, queue, alerts
 
 # Account › Settings — Admin and a role with access_to_settings:
+p202 system diagnostics [--json]   # the file for a support ticket, printed without the data envelope (--json adds it): versions, php.extensions, cron.last_run_at, geoip.age_days, database_schema.missing_tables, database_errors with values taken out; a part under could_not_read is null
 p202 system partitions [--sql] [--json]   # state partitioned|unpartitioned|unsupported, and the tables in one piece; --sql prints the SQL for the operator to run (clicks wait while it runs), and runs nothing
 p202 system release-notes [--since 1.9.76] [--json]   # installed version's notes, or every version's after that one; installed_version_has_notes false = none shipped for it
 p202 system info       [--json]     # versions (database_upgrade_needed), PHP limits, memcache, clicks, DB size, cron, DataEngine, geoip_database (state current|stale|missing|unreadable, built_on, age_days), geoip_refresh (last_outcome, last_error; never the MaxMind credentials)
@@ -1714,7 +1716,7 @@ p202 system traffic-source-owners repair --all [--force]                        
 p202 system traffic-source-owners split <ppc_network_id> [--force]                  # a copy of its own for each named_by user; their accounts move onto it
 # Admin and a role with access_to_api_integrations:
 p202 system integrations [--json]   # notification URLs per integration; secret_stored, never the secret; held_notifications (recordable, waiting) and jvzoo no_role_url
-p202 system integrations record-held <paykickstart|shopify|zaxaa> [--json]   # record the notifications held for their currency, once the account counts in it; run again while left > 0
+p202 system integrations record-held <digistore24|paykickstart|shopify|stripe|zaxaa> [--json]   # record the notifications held for their currency, once the account counts in it; run again while left > 0
 ```
 
 - A key whose user is not an Admin or the Super user gets exit 2 with
@@ -1942,7 +1944,7 @@ Rules:
 | conversion undo-upload | Yes | A batch already undone removes nothing more (`removed: 0`); after a failure part way, it deletes what is left |
 | --dry-run on the Update commands | Yes | None (the endpoint's own `?dry_run=1`) |
 | landing-page code, conversion postback-url / pixel | Yes | None (reads) |
-| setup health | Yes | None (read) |
+| setup health, setup audit | Yes | None (reads); an audit has the server fetch up to 10 landing pages and keep what it found beside each |
 | setup check | Yes | Each run records another test click and conversion, which no report reads |
 | landing-page check | Yes | The answer kept beside the page is replaced by the newer one |
 | ppc-network variable create / ppc-account pixel create | With `--idempotency-key` | Without a key, adds another each call |

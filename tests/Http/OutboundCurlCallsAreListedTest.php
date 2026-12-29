@@ -43,6 +43,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
     private const SELF_CALL = "direct to this server's own listener (SelfCall), never through the egress proxy";
     private const OPERATOR_MACHINE = "the PHP CLI on the operator's machine, which has no install's settings";
 
+    private const WHMCS_MACHINE = "a hosting company's WHMCS, which has no install's settings or classes";
+
     /** @var array<string, array{0: int, 1: string, 2: string}> path => [curl_init() calls, whose URL and what keeps it safe, its route] */
     private const LISTED = [
         '202-config/Notifications/PostbackSender.php' => [
@@ -52,7 +54,15 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         ],
         '202-config/Setup/LandingPageCheck.php' => [
             1,
-            "a landing page's saved URL (Get LP Code's Check my page): WebhookGuard::checkPage() at every hop,"
+            "a landing page's saved URL (Get LP Code's Check my page): WebhookGuard::checkPage() at every"
+                . ' hop,'
+            . " PostbackSender's options (" . self::ROUTED . '), body capped',
+            self::GUARDED,
+        ],
+        '202-config/Links/LinkProbe.php' => [
+            1,
+            "a link the account sends visitors to (Prosper202\\Links\\LinkWatch): WebhookGuard::checkPage() at every"
+                . ' hop,'
             . " PostbackSender's options (" . self::ROUTED . '), body capped',
             self::GUARDED,
         ],
@@ -103,6 +113,13 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         ],
         '202-cronjobs/process_dataengine_job.php' => [1, "this server's own listener: DataEngine\\SelfCall's pin", self::SELF_CALL],
         'cli/ApiClient.php' => [1, "the PHP CLI's own configured server, on the operator's machine", self::OPERATOR_MACHINE],
+        'build/whmcs/modules/servers/prosper202/lib/Client.php' => [
+            1,
+            "the partner API's address, which the hosting company's admin set as a WHMCS server: https (http only to"
+            . ' loopback),'
+            . ' no redirects, body capped',
+            self::WHMCS_MACHINE,
+        ],
         'tracking202/Apps/StoreListing.php' => [
             1,
             'the stores: fixed origins and icon hosts, https, no redirects; the override is loopback only',
@@ -164,6 +181,11 @@ final class OutboundCurlCallsAreListedTest extends TestCase
         ],
         '202-config/License/ClickServerKeyValidator.php' => [1, self::FIXED . ', each redirect held to that host', self::FIXED_ROUTE],
         '202-config/Cron/AutoCronService.php' => [1, self::FIXED, self::FIXED_ROUTE],
+        '202-config/Home/HomeOffers.php' => [
+            1,
+            "Home's offers, read from the ads host (a constant) over verified TLS: no redirects, body capped",
+            self::FIXED_ROUTE,
+        ],
         '202-config/functions-tracking202.php' => [15, self::FIXED, self::FIXED_ROUTE],
         '202-config/Http/VendorFetch.php' => [
             1,
@@ -279,7 +301,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 "$path takes its route from neither EgressProxy::routeOptions() nor PostbackSender::curlOptions()"
             );
         }
-        self::assertSame(9, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, InstallRequests,'
+        self::assertSame(10, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck,'
+            . ' LinkProbe, InstallRequests,'
             . ' PreflightProbe, GuardedCurlTransport, S3Client, RemoteApiClient, CurlLicencePortal');
     }
 

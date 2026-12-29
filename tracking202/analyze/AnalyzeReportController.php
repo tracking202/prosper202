@@ -203,6 +203,7 @@ final class AnalyzeReportController
             'suggestions' => [],
         ];
         $analyze += $this->runReport($time, $page, $order);
+        $analyze['chatGpt'] = $this->type === 'referer' ? $this->chatGptVisits($time, $values) : [];
         $analyze['flashes'] = $this->flashes;
         // Revenue of the period that is not in the account's currency, said above the figures.
         $analyze['currencyNotice'] = \Prosper202\Conversion\Ledger\RevenueCurrencies::notice(
@@ -376,6 +377,36 @@ final class AnalyzeReportController
             error_log('Analyze ' . $this->type . ' report failed: ' . $e->getMessage());
             $this->flash('bad', 'The report could not be read. Try again in a moment; if it keeps happening, the server log says why.');
             return ['result' => null];
+        }
+    }
+
+    /**
+     * The visits from ChatGPT, its ads' apart from the rest; null when they
+     * could not be read, which leaves the report itself on the page.
+     *
+     * @param array<string, mixed> $time
+     * @param array<string, string> $values
+     * @return list<array<string, mixed>>|null
+     */
+    private function chatGptVisits(array $time, array $values): ?array
+    {
+        $accountId = $this->dataUserId();
+        if ($accountId === null || $accountId <= 0) {
+            return [];
+        }
+        try {
+            return ChatGptVisits::read(
+                new \Api\V3\Controllers\ReportsController(\DB::getInstance()->getConnection(), $accountId),
+                (int) $time['from'],
+                (int) $time['to'],
+                $values
+            );
+        } catch (\Api\V3\Exception\ValidationException) {
+            // A stored filter of a form the API refuses: the page's own report finds nothing by it either.
+            return [];
+        } catch (\Throwable $e) {
+            error_log('Analyze referer: the ChatGPT visits were not read: ' . $e->getMessage());
+            return null;
         }
     }
 

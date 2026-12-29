@@ -24,6 +24,7 @@ import (
 // /system/retention/delete-before):
 //
 //	p202 system info                       versions, PHP limits, clicks, database size, cron, DataEngine
+//	p202 system diagnostics                the file for a support ticket (system_diagnostics.go)
 //	p202 system partitions                 the tables in one piece, and the SQL (system_partitions.go)
 //	p202 system login-log                  the sign-in attempts the page lists
 //	p202 system retention show|set|delete-before

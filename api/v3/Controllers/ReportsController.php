@@ -22,6 +22,7 @@ use Api\V3\Support\VisitorEstimate;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
 use Prosper202\Click\AgentCatalog;
+use Prosper202\Click\ChatGptVisit;
 use Prosper202\Click\Filter\ClickFilterVerdict;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
@@ -113,6 +114,9 @@ class ReportsController
      *    it acts for a person (1), crawls (2) or is unknown (3), and whether
      *    only the request says so (1) or its address is one the operator
      *    publishes (2). A click from no agent is in no row.
+     *  - chatgpt: a visit from ChatGPT by what brought it, an ad of the
+     *    account's (1) or an ordinary answer (2), as ChatGptVisit tells
+     *    them apart. A click from elsewhere is in no row.
      */
     private const array BREAKDOWNS = [
         'campaign'     => ['table' => '202_aff_campaigns',      'id' => 'aff_campaign_id',  'name' => 'aff_campaign_name',  'de_id' => 'aff_campaign_id'],
@@ -230,6 +234,8 @@ class ReportsController
             'join' => self::AGENT_JOIN,
             'name_sql' => "CASE ref.proof WHEN 1 THEN 'declared' WHEN 2 THEN 'verified' END",
         ],
+        // Its join is ChatGptVisit's, not a table's (dimensionJoin()).
+        'chatgpt' => ['id' => 'kind_id', 'name' => 'kind_name', 'de_id' => 'click_id'],
     ];
 
     private const string AGENT_JOIN = 'INNER JOIN 202_click_agents ref ON ref.click_id = de.click_id';
@@ -2065,6 +2071,9 @@ class ReportsController
         $bd = self::BREAKDOWNS[$dimension];
         if (isset($bd['join'])) {
             return $bd['join'];
+        }
+        if ($dimension === 'chatgpt') {
+            return ChatGptVisit::dimensionJoin();
         }
         $on = "de.{$bd['de_id']} = ref.{$bd['id']}";
         if (in_array($dimension, self::ACCOUNT_DIMENSIONS, true)) {

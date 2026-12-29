@@ -174,7 +174,7 @@ func TestACreditedSaleRefundedInFullIsNotNoted(t *testing.T) {
 		t.Errorf("a sale refunded in full is noted: %s", note)
 	}
 	for _, data := range [][]byte{answer(refunded+","+earned, ""), answer(refunded, earned)} {
-		if note := otherCurrenciesNote(data); !strings.Contains(note, "GBP 0.5 (1 conversions)") || strings.Contains(note, "USD") {
+		if note := otherCurrenciesNote(data); !strings.Contains(note, "GBP 0.5 (1 conversion)") || strings.Contains(note, "USD") {
 			t.Errorf("the note names what was earned and nothing else: %s", note)
 		}
 	}

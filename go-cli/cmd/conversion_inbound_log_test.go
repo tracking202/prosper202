@@ -75,9 +75,9 @@ func TestInboundLogRefusesABadLimitWithAHint(t *testing.T) {
 
 func TestInboundLogRefusesAnUnknownEndpoint(t *testing.T) {
 	goalServer(t, 200, inboundLogJSON)
-	_, _, err := executeCommand("conversion", "inbound-log", "--endpoint", "stripe")
+	_, _, err := executeCommand("conversion", "inbound-log", "--endpoint", "paypal")
 	if err == nil || !strings.Contains(err.Error(), "jvzoo") {
-		t.Fatalf("--endpoint stripe should be refused listing the endpoints, got %v", err)
+		t.Fatalf("--endpoint paypal should be refused listing the endpoints, got %v", err)
 	}
 }
 

@@ -40,11 +40,17 @@ final class RatePrior
     public const float STEP = 0.15;
     /** The grid runs this far below the rows' pooled log rate... */
     public const float BELOW = 5.0;
-    /** ...and this far above. */
+    /** ...and this far above, or further for a row whose own rate the top would misread. */
     public const float ABOVE = 2.5;
+    /** The top misreads a row it explains worse than the row's own rate by this much in the log likelihood... */
+    private const float MISREAD = 2.0;
+    /** ...so the grid then runs this far above that rate... */
+    private const float HEADROOM = 1.0;
+    /** ...but never further than this above the pooled one. */
+    private const float ABOVE_MAX = 12.0;
     /** Each grid point's gamma shape: about STEP wide in the log. */
     public const float KERNEL = 44.0;
-    /** Cubic B-spline segments across the grid. */
+    /** Cubic B-spline segments across a grid from BELOW to ABOVE; a longer one has as many to its length. */
     public const int SEGMENTS = 30;
     /** The third-difference penalties tried; the evidence picks one. */
     public const array LAMBDAS = [2.0, 20.0, 200.0, 2000.0];
@@ -115,8 +121,9 @@ final class RatePrior
     /**
      * @param list<array{0: float, 1: float}> $rows each row's [conversions, exposure]
      * @param float $centreRate conversions per unit of spend the weak pull is centred on
+     * @param list<array{0: float, 1: float}> $judged other rows this prior will judge: their rates are kept on the grid
      */
-    public static function fit(array $rows, float $centreRate): self
+    public static function fit(array $rows, float $centreRate, array $judged = []): self
     {
         if (!is_finite($centreRate) || $centreRate <= 0.0) {
             throw new \InvalidArgumentException("The centre rate must be a positive number; got $centreRate");
@@ -142,15 +149,20 @@ final class RatePrior
         }
         $u0 = log($centreRate);
         $c0 = $sumY > 0.0 ? log($sumY / $sumE) : $u0;
-        $K = (int) round((self::BELOW + self::ABOVE) / self::STEP) + 1;
+        $above = self::ABOVE;
+        foreach ([...$rows, ...$judged] as [$y, $e]) {
+            $above = max($above, self::reach($y, $e, $c0));
+        }
+        $K = (int) round((self::BELOW + $above) / self::STEP) + 1;
+        $segments = (int) round(self::SEGMENTS * (self::BELOW + $above) / (self::BELOW + self::ABOVE));
         $theta = [];
         $rates = [];
         for ($k = 0; $k < $K; $k++) {
             $theta[$k] = $c0 - self::BELOW + $k * self::STEP;
             $rates[$k] = exp($theta[$k]);
         }
-        $basis = Spline::basis($theta, self::SEGMENTS);
-        $J = self::SEGMENTS + 3;
+        $basis = Spline::basis($theta, $segments);
+        $J = $segments + 3;
         $penalty = Spline::differencePenalty($J, 3);
         $reference = $basis->fit(array_map(static fn (float $t): float => -0.5 * (($t - $u0) / self::LOG_RATE_SD) ** 2, $theta));
 
@@ -224,6 +236,20 @@ final class RatePrior
         }
 
         return new self($rates, $weights, $draws, array_map('exp', $basis->logDensity($c)), $lambda, $n, $sumY);
+    }
+
+    /** How far above the pooled log rate the grid has to run for this row to be read. */
+    private static function reach(float $conversions, float $exposure, float $pooled): float
+    {
+        if ($conversions <= 0.0 || $exposure <= 0.0) {
+            return self::ABOVE;
+        }
+        $over = log($conversions / $exposure) - $pooled - self::ABOVE;
+        if ($over <= 0.0 || $conversions * ($over - 1.0 + exp(-$over)) <= self::MISREAD) {
+            return self::ABOVE;
+        }
+
+        return min(self::ABOVE_MAX, self::ABOVE + $over + self::HEADROOM);
     }
 
     /**

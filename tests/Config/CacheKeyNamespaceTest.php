@@ -47,6 +47,7 @@ final class CacheKeyNamespaceTest extends TestCase
         '202-config/functions-db.php' => 'memcache_get()/memcache_set(), the caller\'s key; no caller in the served tree',
         '202-config/functions-shared.php' => 'getCache()/setCache(), the caller\'s key; p202ThroughCache() takes systemHash()',
         'api/v3/Controllers/AdministrationController.php' => 'whether the server answers; no key',
+        'api/v3/Controllers/DiagnosticsController.php' => 'AdministrationController\'s same answer; no key',
         'tracking202/redirect/dl.php' => self::BY_SYSTEM_HASH,
         'tracking202/redirect/lp.php' => self::BY_SYSTEM_HASH,
         'tracking202/redirect/off.php' => self::BY_SYSTEM_HASH,

@@ -81,7 +81,7 @@ const say = (good, text) => console.log((good ? '  PASS ' : '  FAIL ') + text);
     return Promise.race([refused, new Promise((resolve) => setTimeout(() => resolve('framed'), 5000))]);
   });
   say(other === 'frame-src', 'the policy refuses a frame of another origin');
-  const unexpected = violations.filter((text) => !/https:\/\/(my|ads)\.tracking202\.com/.test(text));
+  const unexpected = violations.filter((text) => !/https:\/\/(my|ads)\.prosper202\.com/.test(text));
   say(unexpected.length === 0, 'the pages kept to their policies' + (unexpected.length ? ': ' + unexpected[0] : ''));
   await browser.close();
 })().catch((error) => {

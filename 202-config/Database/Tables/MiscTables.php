@@ -73,6 +73,8 @@ final class MiscTables
             self::slackNotices(),
             // The address lists AI assistants' operators publish
             self::assistantRanges(),
+            self::homeOffers(),
+            self::homeOfferAnswers(),
             // Bot202 Facebook Pixel tables
             self::bot202FacebookPixelAssistant(),
             self::bot202FacebookPixelContentType(),
@@ -214,6 +216,45 @@ final class MiscTables
                 PRIMARY KEY (`operator`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='Address lists AI assistants'' operators publish, as last fetched'"
+        );
+    }
+
+    /**
+     * Home's Special offers as the ads host last gave them, one row for the
+     * install: offers is a JSON list, NULL until a fetch has succeeded; a
+     * failed one keeps it and records why. From 1.9.84, added by its rung.
+     */
+    public static function homeOffers(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::HOME_OFFERS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::HOME_OFFERS . "` (
+                `page_id` tinyint(3) unsigned NOT NULL,
+                `offers` mediumtext DEFAULT NULL,
+                `fetched_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `attempted_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `failure` varchar(255) DEFAULT NULL,
+                PRIMARY KEY (`page_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The Home offers a user hid, why, and until when (0: for good). From
+     * 1.9.84, added by its rung.
+     */
+    public static function homeOfferAnswers(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::HOME_OFFER_ANSWERS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::HOME_OFFER_ANSWERS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `offer_key` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `answer` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `hidden_until` int(10) unsigned NOT NULL DEFAULT '0',
+                `answered_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`,`offer_key`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
 

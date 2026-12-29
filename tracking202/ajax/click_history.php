@@ -136,23 +136,30 @@ if ($isSpy) {
 
 //run query — use read-only connection for spy view
 $click_sql = $query['click_sql'];
-$query_db = ($isSpy && $spyDb instanceof mysqli) ? $spyDb : $db;
-$click_result = $query_db->query($click_sql) or record_mysql_error($click_sql);
+$queries = new \Prosper202\Database\PageQueries(($isSpy && $spyDb instanceof mysqli) ? $spyDb : $db);
 
 // For incremental spy mode, output just the new rows and exit early. The
 // newest-click marker is a hidden row, so a table body parses it.
 if ($incremental) {
 	AUTH::set_timezone($_SESSION['user_timezone']);
-	$html = [];
 	$latestTime = (int)$since;
-	while ($click_row = $click_result->fetch_array(MYSQLI_ASSOC)) {
-		$latestTime = max($latestTime, (int)$click_row['click_time']);
-		$tr_attrs = '';
-		include __DIR__ . '/click_history_row.php';
-	}
+	// Unlimited, so drawn as it is read: the row's markup runs no statement.
+	$queries->connection->eachRow(
+		$queries->connection->prepareWrite($click_sql),
+		static function (array $row) use (&$latestTime, $userObj): void {
+			$html = [];
+			// As text, as PageQueries gives a row: the markup compares it with ''.
+			$click_row = array_map(static fn (mixed $value): ?string => $value === null ? null : (string) $value, $row);
+			$latestTime = max($latestTime, (int)$click_row['click_time']);
+			$tr_attrs = '';
+			include __DIR__ . '/click_history_row.php';
+		}
+	);
 	echo '<tr hidden data-p202-spy-latest data-time="' . $latestTime . '"></tr>';
 	exit;
 }
+
+$click_rows = $queries->rows($click_sql);
 
 //set the timezone for the user, to display dates in their timezone
 AUTH::set_timezone($_SESSION['user_timezone']);
@@ -167,7 +174,7 @@ if ($askedReason !== null) {
 	$empty['title'] = 'No clicks filtered for this reason match these filters';
 }
 
-if ($click_result->num_rows == 0) {
+if ($click_rows === []) {
 	echo '<div class="p202-empty">'
 		. '<i class="bi ' . $empty['icon'] . ' p202-empty__icon"></i>'
 		. '<strong class="p202-empty__title">' . htmlspecialchars($empty['title'], ENT_QUOTES, 'UTF-8') . '</strong>'
@@ -212,7 +219,7 @@ if (!$isSpy) {
 			$html = [];
 
 			// Row rendering is shared with the incremental Spy path.
-			while ($click_row = $click_result->fetch_array(MYSQLI_ASSOC)) {
+			foreach ($click_rows as $click_row) {
 				$spyLatestTime = max($spyLatestTime, (int)$click_row['click_time']);
 				$tr_attrs = '';
 				include __DIR__ . '/click_history_row.php';

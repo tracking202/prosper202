@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Prosper202\Install;
 
+use Prosper202\Database\Connection;
+use Prosper202\Extension\ExtensionUpkeep;
+use Prosper202\Update\ReleaseFileList;
 use Prosper202\Update\ReleaseFiles;
 use Prosper202\Update\ReleaseSignature;
 
@@ -51,11 +54,19 @@ final readonly class TerminalUpgrade
                     "The zip is {$version}, older than this install's " . PROSPER202_VERSION . '; nothing was changed.'
                 );
             }
+            $changed = ReleaseFileList::changed($this->root);
             $result = ReleaseFiles::install($copy, $this->root);
             if (!$result['installed']) {
                 throw new InstallProblem('release', (string) $result['problem']);
             }
             $this->report->add('release', InstallReport::DONE, "{$checked}. Files of {$version} are in place");
+            if ($changed !== null) {
+                $this->report->set('core_files_changed', count($changed));
+            }
+            if ($changed !== null && $changed !== []) {
+                $this->report->add('release-files', InstallReport::DONE, count($changed) . ' files had been changed or'
+                    . ' deleted here since the last release and were replaced: ' . ReleaseFileList::named($changed));
+            }
         } finally {
             if (is_file($copy)) {
                 @unlink($copy);
@@ -92,24 +103,50 @@ final readonly class TerminalUpgrade
     /** The database step, in a process that loads the files just put in place. */
     public function databaseInNewProcess(): void
     {
-        $process = @proc_open(
-            [PHP_BINARY, $this->root . '/bin/p202-install', 'upgrade-database'],
-            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']],
+        $log = tmpfile();
+        $process = $log === false ? false : @proc_open(
+            [PHP_BINARY, $this->root . '/bin/p202-install', 'upgrade-database', '--json'],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => $log],
             $pipes
         );
         if (!is_resource($process)) {
             throw new InstallProblem('upgrade', 'The database step could not be started.', self::again());
         }
-        $said = stream_get_contents($pipes[2]);
-        fclose($pipes[2]);
-        if (proc_close($process) !== 0) {
+        $said = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        $status = proc_close($process);
+        $answer = json_decode($said === false ? '' : $said, true);
+        if (!is_array($answer) || ($answer['ok'] ?? null) !== true) {
             throw new InstallProblem(
                 'upgrade',
-                'The new files are in place, but the database step failed: ' . trim($said === false ? '' : $said),
+                'The new files are in place, but the database step failed: '
+                    . (is_string($answer['error']['message'] ?? null) ? $answer['error']['message']
+                        : "it ended with status {$status} and no answer. " . self::written($log)),
                 self::again()
             );
         }
         $this->report->add('upgrade', InstallReport::DONE, 'The database step ran');
+        foreach (is_array($answer['steps'] ?? null) ? $answer['steps'] : [] as $step) {
+            if (($step['step'] ?? null) === 'extensions' && is_string($step['status'] ?? null)) {
+                $this->report->add('extensions', $step['status'], (string) ($step['detail'] ?? ''));
+            }
+        }
+        foreach (['extensions_enabled', 'extensions_failing'] as $count) {
+            if (is_int($answer[$count] ?? null)) {
+                $this->report->set($count, $answer[$count]);
+            }
+        }
+    }
+
+    /**
+     * What the process wrote, by the file's name: this handle's own position
+     * was moved by the process, unseen, and a seek back to 0 does nothing.
+     *
+     * @param resource $log
+     */
+    private static function written($log): string
+    {
+        return trim((string) @file_get_contents((string) stream_get_meta_data($log)['uri'], false, null, 0, 500));
     }
 
     /** In the new process: the ladder, whose answer is true only once the database is the code's version. */
@@ -122,6 +159,32 @@ final readonly class TerminalUpgrade
             throw new InstallProblem('upgrade', \UPGRADE::$lastRunBusy
                 ? 'Another upgrade of this database is running.'
                 : implode(' ', \UPGRADE::failures()), self::again());
+        }
+    }
+
+    /** What the upgrade meant for the extensions. It stands whatever they do. */
+    public static function extensions(\mysqli $db, InstallReport $report): void
+    {
+        try {
+            ['enabled' => $enabled, 'failing' => $failing] = ExtensionUpkeep::after(new Connection($db), time());
+        } catch (\Throwable $e) {
+            $report->add(
+                'extensions',
+                InstallReport::UNCONFIRMED,
+                'The extensions were not all checked: ' . $e->getMessage()
+            );
+
+            return;
+        }
+        $report->set('extensions_enabled', $enabled);
+        $report->set('extensions_failing', $failing);
+        if ($enabled > 0) {
+            $report->add(
+                'extensions',
+                $failing === 0 ? InstallReport::DONE : InstallReport::UNCONFIRMED,
+                $failing === 0 ? "All {$enabled} extensions work with this version"
+                    : "{$failing} of {$enabled} extensions do not work now; My Account › Extensions says why"
+            );
         }
     }
 

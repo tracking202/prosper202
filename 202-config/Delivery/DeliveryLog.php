@@ -14,13 +14,14 @@ use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Notifications\NotificationAttemptEvidence;
 use Prosper202\Notifications\NotificationOutbox;
 use Prosper202\Notifications\PostbackSender;
+use Prosper202\Notifications\TelegramBot;
 
 /**
  * What the account sent to other systems, newest first, across the three
- * queues that hold it: LTV webhooks, Slack notices and attribution exports'
- * files (202_outbox), traffic source postbacks (202_notification_pending) and
+ * queues that hold it: LTV webhooks, Slack and Telegram notices and attribution
+ * exports' files (202_outbox), traffic source postbacks (202_notification_pending) and
  * destinations (202_destination_deliveries). One shape and one set of status
- * names; never a payload (a Slack notice shows by its name, not its text), a
+ * names; never a payload (a notice shows by its name, not its text), a
  * secret, or more of a URL than its host.
  */
 final class DeliveryLog
@@ -29,8 +30,18 @@ final class DeliveryLog
     public const POSTBACK = 'postback';
     public const DESTINATION = 'destination';
     public const SLACK = Outbox::SLACK;
+    public const TELEGRAM = Outbox::TELEGRAM;
     public const EXPORT = Outbox::EXPORT;
-    public const CHANNELS = [self::WEBHOOK, self::POSTBACK, self::DESTINATION, self::SLACK, self::EXPORT];
+    public const CHANNELS = [
+        self::WEBHOOK,
+        self::POSTBACK,
+        self::DESTINATION,
+        self::SLACK,
+        self::TELEGRAM,
+        self::EXPORT,
+    ];
+    /** The channels of notices, whose log forgets them (NoticeQueue::KEEP_SECONDS). */
+    public const NOTICES = [self::SLACK, self::TELEGRAM];
     public const STATUSES = ['pending', 'delivered', 'failed', 'withheld', 'cancelled'];
     public const DEFAULT_LIMIT = 50;
     public const MAX_LIMIT = 500;
@@ -43,6 +54,7 @@ final class DeliveryLog
         self::DESTINATION => ['pending' => ['pending'], 'delivered' => ['sent'], 'failed' => ['failed'],
             'withheld' => ['withheld'], 'cancelled' => ['cancelled']],
         self::SLACK => ['pending' => ['pending'], 'delivered' => ['delivered'], 'failed' => ['failed']],
+        self::TELEGRAM => ['pending' => ['pending'], 'delivered' => ['delivered'], 'failed' => ['failed']],
         self::EXPORT => ['pending' => ['pending'], 'delivered' => ['delivered'], 'failed' => ['failed']],
     ];
 
@@ -54,6 +66,7 @@ final class DeliveryLog
     ];
 
     private const NO_SLACK = 'the account has no Slack webhook now, so save one on Account › API integrations first';
+    private const NO_TELEGRAM = 'the account has no Telegram bot now, so save one on Account › API integrations first';
     private const NO_FILE = 'its file is gone from this server, so make the export again';
 
     /** The newest rows recent() looks through for tries. */
@@ -124,7 +137,13 @@ final class DeliveryLog
     public function recent(int $userId, string $channel, ?int $endpointId, int $limit): array
     {
         [$table, $id, $event, $settled, $index] = match ($channel) {
-            self::WEBHOOK, self::SLACK, self::EXPORT => ['202_outbox', 'delivery_id', 'event_name', 'updated_at', 'user_log'],
+            self::WEBHOOK, self::SLACK, self::TELEGRAM, self::EXPORT => [
+                '202_outbox',
+                'delivery_id',
+                'event_name',
+                'updated_at',
+                'user_log',
+            ],
             self::POSTBACK => ['202_notification_pending', 'notification_id', 'kind', 'sent_at', 'user_id'],
             self::DESTINATION => ['202_destination_deliveries', 'delivery_id', 'kind', 'sent_at', 'user_log'],
             default => throw new \LogicException('no delivery channel ' . $channel),
@@ -209,7 +228,7 @@ final class DeliveryLog
                 default => null,
             };
         }
-        if ($row['channel'] === self::SLACK || $row['channel'] === self::EXPORT) {
+        if (in_array($row['channel'], [...self::NOTICES, self::EXPORT], true)) {
             $why = $row['replay_note'] ?? null;
 
             return $why ?? ($row['endpoint'] === null ? 'its export was deleted' : null) ?? ((new Outbox($this->conn))->replay($userId, $row['channel'], $id, $now) ? null : 'its status changed; read the log again');
@@ -269,6 +288,13 @@ final class DeliveryLog
                     NULLIF(TRIM(p.user_slack_incoming_webhook), '') AS endpoint, NULL AS last_try, 1 AS live
                 FROM 202_outbox d $index LEFT JOIN 202_users_pref p ON p.user_id = d.user_id
                 WHERE d.channel = 'slack' AND d.user_id = ?", 'd.delivery_id'],
+            self::TELEGRAM => ["SELECT d.delivery_id, d.endpoint_id, d.event_name AS event, NULL AS conversion_id, d.status, d.attempts,
+                    d.next_attempt_at, d.last_status_code, d.last_response_body AS reason, d.created_at,
+                    IF(d.status = 'pending', NULL, d.updated_at) AS settled_at, d.first_failed_at,
+                    IF(s.user_id IS NULL, NULL, '" . TelegramBot::HOST . "') AS endpoint, NULL AS last_try, 1 AS live
+                FROM 202_outbox d $index
+                LEFT JOIN 202_integration_secrets s ON s.user_id = d.user_id AND s.secret_name = '" . TelegramBot::NAME . "'
+                WHERE d.channel = 'telegram' AND d.user_id = ?", 'd.delivery_id'],
             self::EXPORT => ["SELECT d.delivery_id, d.endpoint_id, d.event_name AS event, NULL AS conversion_id, d.status, d.attempts,
                     d.next_attempt_at, d.last_status_code, d.last_response_body AS reason, d.created_at,
                     IF(d.status = 'pending', NULL, d.updated_at) AS settled_at, d.first_failed_at, e.webhook_url AS endpoint, e.file_path, NULL AS last_try, 1 AS live
@@ -390,6 +416,7 @@ final class DeliveryLog
         $note = match (true) {
             $replayable && $off !== null => self::reviveFirst($off, (int) $row['endpoint_id'], $row['quarantined']),
             $channel === self::SLACK && $status === 'failed' && $endpoint === null => self::NO_SLACK,
+            $channel === self::TELEGRAM && $status === 'failed' && $endpoint === null => self::NO_TELEGRAM,
             // Asked of the disk: a file can go, or come back, after the delivery failed.
             $replayable && $channel === self::EXPORT && !(new ExportFiles())->isThere((string) $row['file_path']) => self::NO_FILE,
             default => null,

@@ -88,6 +88,7 @@ final class PrivacyPolicyGuideTest extends TestCase
         '202_users_pref' => null,
         '202_inbound_log' => 'log of requests',
         '202_held_payment_notifications' => 'A payment notification',
+        '202_payment_references' => 'Which click a Stripe or Digistore24 order belongs to',
         '202_edge_state' => null,
         '202_edge_refusals' => null, // an id no click has, and why; no address and no URL
         '202_provider_receipt_claims' => 'a hash of its receipt number',
@@ -113,6 +114,8 @@ final class PrivacyPolicyGuideTest extends TestCase
         'alert.spend_without_conversions' => 'money-loss alerts',
         'alert.postback_refusals_spiked' => 'money-loss alerts',
         'alert.click_ids_missing' => 'money-loss alerts',
+        'alert.link_down' => 'money-loss alerts',
+        'alert.link_changed' => 'money-loss alerts',
         'alert.test' => 'money-loss alerts',
     ];
 

@@ -277,6 +277,9 @@ class CapabilitiesController
                     // restored by item id; GET and PUT
                     // /users/{id}/alert-settings, and GET /users/{id}/alerts.
                     'attention' => true,
+                    // GET /reports/weekly-brief, and GET and PUT
+                    // /users/{id}/weekly-brief (`p202 brief`).
+                    'weekly_brief' => true,
                     // GET /reports/geo: each country's, region's or city's
                     // chance of beating the CPA or ROAS target and the bid
                     // change it earns (`p202 report geo`).

@@ -32,6 +32,7 @@ outcomes, such as test clicks (`POST /clicks/delete`).
 | `ip` | string | — | One address, IPv4 or IPv6, however it is written |
 | `agent_id` | integer or `none` | — | Clicks from this AI agent; `none` is the clicks from no agent |
 | `agent_kind` | string | — | Clicks from AI agents of this kind: `person`, `crawler` or `unknown`, several separated by commas ([below](#ai-agents)) |
+| `chatgpt` | string | — | Visits from ChatGPT: `paid` (your ChatGPT ads) or `unpaid` (links in its ordinary answers) ([how they are told apart](../features/chatgpt-ads.md#free-visits-from-chatgpt)) |
 | `click_lead` | `0` or `1` | — | 0 = clicks only, 1 = conversions only |
 | `click_bot` | `0` or `1` | — | 0 = human traffic, 1 = bot traffic |
 | `filter_reason` | string | — | Only filtered clicks, by why ([below](#why-a-click-is-filtered)): `sign_in_address`, `crawler_range`, `repeat_visit`, `filter_list`, `fraud_score`, `bot`, or `not_recorded` for a filtered click with no reason (one filtered before 1.9.79) |
@@ -317,17 +318,18 @@ Each row (`data[]`) carries:
 | `not_counted_reason` | when it is not: `deleted`, `unpaid` (a tracked outcome), `superseded` (see `superseded_reason`: `replace` — the campaign pays the latest conversion; `batch` — a newer revenue upload; `pre_ledger` — recorded before the ledger, its value carried in as a `legacy_baseline` row; `legacy_non_lead` — retention removed the visits from a click that had no lead; `replay` or `reevaluation` — the goals engine re-decided the outcome), or `not_netted` (a reversal of a sale that does not count) |
 | `superseded_by` | the row that replaced it, when there is one |
 | `explanation` | the reason as a sentence |
-| `source`, `source_label` | what produced the row: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `app_install`, `goal`, `legacy_baseline` |
+| `source`, `source_label` | what produced the row: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `stripe`, `digistore24`, `app_install`, `goal`, `legacy_baseline` |
 | `source_ref`, `linked_to` | what that is, resolved: a goal and its version (`Goal "Level 3" v2`), a revenue upload and its file, the conversion a reversal nets, or the API key that wrote the row (named by when it was created — the reference is a digest, never the key) |
 | `match_method`, `match_method_label` | how the row's click was found: `click_id` (the request named it), `ad_click_id` (a postback or pixel sent back an ad click id a click carries), `cookie`, `visitor_id` (the landing-page script's visitor id), `visitor_cookie` (inferred: the latest click in 30 days of the visitor whose cookie came with the pixel), `same_ip` (a guess from the visitor's address) or `unknown` (recorded before 1.9.79); see [Conversions](10-conversions.md#how-each-conversions-click-was-found) |
 | `event_name`, `transaction_id`, `reverses_conv_id` | the event that reached a goal, the network's id, and the sale a reversal reverses |
 | `moved_to_click_id` | on a repeat visit, the visitor's real click a `show=real` report counts the row on; `null` when it counts here |
 | `replaced_in_real_by` | the conversion that replaces this one in a `show=real` report, once a repeat visit's outcomes are combined with the real click's |
-| `currency`, `stated_amount`, `stated_currency` | the currency `amount` is in, as the row recorded it (`null` when none was recorded), and what a postback or pixel sent when `amount` is that converted into the account's currency; see [Currencies](../features/conversion-currency.md) |
+| `currency`, `currency_recorded`, `stated_amount`, `stated_currency` | the currency `amount` is in, as the row recorded it (`null` when none was recorded), how it is known (`written` with the row, `upgrade`, `owner` or `by_click`), and what a postback or pixel sent when `amount` is that converted into the account's currency; see [Currencies](../features/conversion-currency.md) |
 
 `click` holds the click's value as the reports show it (`click_payout`,
-`lead`) beside what its counted rows add up to (`ledger_value`), the
-campaign's `payout_mode`, and `matches_click`, which is false only if the
+`lead`) beside what its counted rows add up to (`ledger_value`), when the
+click arrived (`click_time`) and the ad its variables name (`ad_id`, `null` when
+the link passed none), both from 1.9.84, the campaign's `payout_mode`, and `matches_click`, which is false only if the
 two disagree. A click that converted before the conversion ledger, and has
 had no conversion since, is `ledger_state: "pre_ledger"`: its value is the
 click's own figure until its next conversion carries it in as a

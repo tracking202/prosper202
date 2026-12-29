@@ -744,8 +744,8 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         self::assertOutcome(OutcomeKind::UNKNOWN_CLICK, 404, $neither);
         self::assertNull($neither->accountId);
         self::assertSame(
-            'There is no click ' . self::OTHER_CLICK . ' in any of the 2 accounts whose secret key verified this'
-            . ' notification (each stores that key, and the click decides which of them a sale is credited to);'
+            'There is no click ' . self::OTHER_CLICK . ' in any of the 2 accounts whose secret verified this'
+            . ' notification (each stores that secret, and the click decides which of them a sale is credited to);'
             . ' nothing was recorded. The click is the notification\'s custom_subid, which the checkout link\'s'
             . ' subid=[[subid]] carries when the buyer comes through a tracker of one of those accounts.',
             $neither->message
@@ -849,7 +849,7 @@ final class PayKickstartIpnIntegrationTest extends TestCase
             $answers['a refund with no click']
         );
         self::assertSame(
-            'There is no click ' . $missing . ' in the account whose secret key verified this notification;'
+            'There is no click ' . $missing . ' in the account whose secret verified this notification;'
             . ' nothing was recorded. The click is the notification\'s custom_subid, which the checkout link\'s'
             . ' subid=[[subid]] carries when the buyer comes through a tracker of that account.',
             $answers['a sale on a click that is not there']
@@ -861,7 +861,7 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         );
         self::assertSame([], self::conversions());
         self::assertStringContainsString('PayKickstart notification: no_click (200), sales (sale), transaction'
-            . ' PK-TX-0001: Verified.', (string) file_get_contents($this->log));
+            . ' PK-TX-0001, account ' . self::ACCOUNT . ': Verified.', (string) file_get_contents($this->log));
     }
 
     public function testAStoredEntryThatIsNotAKeyVerifiesNothing(): void

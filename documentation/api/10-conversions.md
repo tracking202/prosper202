@@ -21,6 +21,7 @@ List, inspect, manually create, and delete conversions.
 | `POST` | `/conversions/shopify-refunds/{id}/close` | Close one with nothing recorded |
 | `GET` | `/offline-conversions/{key}` | A fetch URL made on Setup › Offline Conversions: the file, with no API key |
 | `POST` | `/conversions` | Manually log a conversion |
+| `POST` | `/conversions/signed` | The same for a sender with no API key, signed with the postback signing secret ([below](#signed-conversions)) |
 | `DELETE` | `/conversions/{id}` | Delete a conversion |
 | `GET` | `/conversions/postback-code` | The conversion pixels and postback URLs Setup › Postback / Pixel shows ([Setup API](27-setup.md)) |
 | `GET` | `/conversions/postback-auth` | The mode, the postback token those URLs carry, the signing secret, and how to sign ([Setup API](27-setup.md#postback-authentication)) |
@@ -31,7 +32,9 @@ List, inspect, manually create, and delete conversions.
 
 Each conversion is answered with `currency`, the currency its
 `click_payout` is in as the conversion recorded it (`null` when none was
-recorded; from 1.9.80), and with `stated_amount` and `stated_currency` when
+recorded; from 1.9.80), with `currency_recorded`, how that is known
+(`written` with the conversion, `upgrade`, `owner` or `by_click`; from
+1.9.84), and with `stated_amount` and `stated_currency` when
 `click_payout` is an amount a postback or pixel sent in another currency,
 converted into the account's ([Currencies](../features/conversion-currency.md)).
 A later change of the account's currency does not alter them.
@@ -50,7 +53,7 @@ uploading a revenue report — the UI's Update section — are in the
 | `time_from` | string | — | Start, inclusive: unix seconds, a date (`2026-10-01`, from its first second in the account's timezone) or a time with its offset (`2026-10-01T09:30:00Z`) |
 | `time_to` | string | — | End, inclusive: the same forms; a date runs through its last second |
 | `click_id` | integer | — | Only this click's conversions |
-| `source` | string | — | Only conversions this source produced (`pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `app_install`, `goal`, `legacy_baseline`) |
+| `source` | string | — | Only conversions this source produced (`pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `stripe`, `digistore24`, `app_install`, `goal`, `legacy_baseline`) |
 | `match_method` | string | — | Only conversions whose click was found this way (`click_id`, `ad_click_id`, `cookie`, `visitor_id`, `visitor_cookie`, `same_ip`, `unknown`; [below](#how-each-conversions-click-was-found)) |
 | `goal` | integer | — | Only this goal's outcomes, under every version of it |
 
@@ -62,7 +65,7 @@ shows them, with whether each row counts toward the click.
 
 ## Response Fields
 
-`conv_id`, `click_id`, `transaction_id`, `campaign_id`, `click_payout`, `user_id`, `click_time`, `conv_time`, `deleted`, `aff_campaign_name`, and the row's provenance in the ledger: `source`, `source_ref` (`goal:<id>:<version>`, `batch:<upload>`, `conv:<the conversion a reversal reverses>`, `apikey:<digest of the key that wrote it>`), `match_method` (how its click was found), `event_name`, `payable`, `reverses_conv_id`, `superseded_by`, `superseded_reason`, and for a goal row its `goal_id` and `goal_version`.
+`conv_id`, `click_id`, `transaction_id`, `campaign_id`, `click_payout`, `user_id`, `click_time`, `conv_time`, `deleted`, `aff_campaign_name`, and the row's provenance in the ledger: `source`, `source_ref` (`goal:<id>:<version>`, `batch:<upload>`, `conv:<the conversion a reversal reverses>`, `apikey:<digest of the key that wrote it>`), `match_method` (how its click was found), `event_name`, `payable`, `reverses_conv_id`, `superseded_by`, `superseded_reason`, and for a goal row its `goal_id` and `goal_version`. From 1.9.84 a row also has `aff_network_id`, the campaign's category, and `click_ad_id`, the ad the click's variables name (the ad id the traffic source passed in the `ad_id` variable, `null` when it passed none); [`p202 reconcile`](../features/reconcile.md) reads both.
 
 A conversion created through this API records `source: "api"` and names the
 key that wrote it in `source_ref` as a truncated SHA-256 digest of the key, so
@@ -307,7 +310,7 @@ consent, a transaction id already on file, a click that has converted (when
 there is no transaction id), and a click whose traffic source has a browser
 pixel on `gpb.php`. A bad click id, campaign or token is refused before
 anything is kept, with the same status as ever. Pixels and payment platforms
-(ClickBank, JVZoo, PayKickstart, Shopify, Zaxaa) are not changed.
+are not changed.
 
 **What differs when it is on.**
 
@@ -440,6 +443,8 @@ deactivated account or of a role that no longer reads campaign data, alike.
 | ----- | ---- | -------- | ----------- |
 | `click_id` | integer | Yes | The click to attribute this conversion to |
 | `payout` | decimal | No | Override payout (defaults to the click's campaign payout). At most what one conversion holds, -999999.99999 to 999999.99999 once rounded to five places (`click_payout` is `decimal(11,5)`); a larger one is a `422` naming `payout`, not a value cut to the column |
+| `currency` | string | No | The currency `payout` is in, such as `EUR` (from 1.9.84): one your account or a campaign can count in. Left out, it is your account's. A sale is recorded in the currency it names, not converted; a refund in another currency than its sale is converted into its sale's at the kept rate, and is a `503` to send again later when there is none ([Currencies](../features/conversion-currency.md)). Sent without `payout`, it is a `422` |
+| `hashed_email`, `hashed_phone` | string or list | No | The buyer's email and phone number as SHA-256 hashes, for your ad platforms ([below](#hashed-email-and-phone); from 1.9.84) |
 | `transaction_id` | string | No | Deduplication key: a string of at most 255 bytes, or a JSON integer up to 9223372036854775807 read as its digits. A longer number, a fraction, `true` or an object is a `422` naming it; send a longer number as a string, because JSON decoding makes it a floating-point number, which cannot tell `12345678901234567891` from `12345678901234567892` |
 | `conv_time` | integer | No | Unix timestamp (defaults to now) |
 | `status` | string | No | Only `"reversed"`: records a reversal of the click's conversion with this `transaction_id` instead of a new conversion (a sale is reversed once; `404` when the click has no such conversion, or its goals only tracked it). A sale that reached several paid goals is taken back from every one of them, a reversal row for each; the answer is the first of these |
@@ -461,8 +466,8 @@ retried request without one records another conversion there.
 
 A request that matches a recorded conversion this way is that sale again
 only when it states what was recorded: the `payout` (compared as the ledger
-stores it, so `"10.00"` is `10`), `conv_time`, the customer it names and its
-`items`, each compared when the request sends it. The `payout` of a refund that
+stores it, so `"10.00"` is `10`), its `currency`, `conv_time`, the customer it
+names, its `items` and its hashed email and phone, each compared when the request sends it. The `payout` of a refund that
 was taken from several goals is compared with what its reversal rows took in
 all. A different one is a
 `422` naming `transaction_id`, with what differs in the message (`payout
@@ -555,6 +560,66 @@ A number is a JSON number or a string holding one (`"25"`); anything else
 payout (an adjustment) are stored negative, amount and quantity, whichever
 sign is sent. `POST /ltv/revenue` reads its `items` and `customer_crm` by the
 same rules.
+
+### Hashed email and phone
+
+`hashed_email` and `hashed_phone` let an ad platform match the sale to the
+person who bought, when no LTV customer with an email or phone is linked to
+it. Each is a SHA-256 written as 64 hex characters, or a list of up to two.
+An address or number that is not hashed is refused with a `422` and is not
+kept.
+
+Platforms clean a value up differently before they hash it, and each matches
+only its own form. Send both when they differ:
+
+| | Meta, ChatGPT Ads, LinkedIn, TikTok | Google Ads, Google Analytics 4 |
+| --- | --- | --- |
+| Email | trimmed, lower case: `jane.doe+news@gmail.com` | the same, and for gmail.com no dots and no `+tag`: `janedoe@gmail.com` |
+
+| | Meta, ChatGPT Ads, LinkedIn | Google Ads, Google Analytics 4, TikTok |
+| --- | --- | --- |
+| Phone | the digits with the country code: `15551234567` | the same after a `+`: `+15551234567` |
+
+TikTok is sent one email and one phone: the linked customer's or, with none,
+the first of each list. So put the plain email and the phone with the `+`
+first when you send to TikTok.
+
+They go to a [destination](../features/destinations.md) only where *send
+hashed email and phone* is on, beside the linked customer's own. They are
+kept for 90 days, the longest any platform takes a sale for, and are deleted
+sooner with the conversion, its customer or the visitor's data. For a visitor
+who refused consent they are not kept at all: the sale is recorded and the
+answer says `contact_hashes_not_kept`. A reversal takes none.
+
+## Signed conversions
+
+`POST /conversions/signed` records a conversion for a sender that should not
+hold an API key: a shop's server, a CRM or an automation tool. It takes the
+same body as `POST /conversions` and is signed with the account's postback
+**signing secret** (Setup › Postback / Pixel, or `p202 conversion
+postback-auth get`). That secret records conversions and reads nothing back.
+
+| Header | Value |
+| ------ | ----- |
+| `X-P202-Timestamp` | Unix seconds, within 300 seconds of the server's clock |
+| `X-P202-Signature` | Lower-case hex HMAC-SHA256, keyed with the signing secret (its 64 characters as text), of `P202-CONVERSION-V1\n<timestamp>\n<body>`. The body is signed exactly as sent, byte for byte |
+
+```bash
+body='{"click_id":12345,"payout":40,"currency":"EUR","transaction_id":"ORD-1"}'
+ts=$(date +%s)
+sig=$(printf 'P202-CONVERSION-V1\n%s\n%s' "$ts" "$body" | openssl dgst -sha256 -hmac "$SIGNING_SECRET" | sed 's/^.* //')
+curl -X POST https://your-domain.com/api/v3/conversions/signed \
+  -H "Content-Type: application/json" \
+  -H "X-P202-Timestamp: $ts" -H "X-P202-Signature: $sig" --data-binary "$body"
+```
+
+A `201` holds the conversion's `conv_id`, `click_id`, `transaction_id`,
+`click_payout`, `currency` and `conv_time`, with `duplicate: true` when it was
+on file already. Send a `transaction_id`: the same request sent again is then
+one sale. A signature that does not match the account the click belongs to is
+a `401`, and so is a click that does not exist, in the same words. After a
+rotation the old secret signs for its grace period. `dry_run` and `staged` are
+refused, and one address may send 600 requests a minute.
 
 ## Example
 

@@ -243,7 +243,7 @@ func parseImportCSV(path string, data []byte) (*importTable, error) {
 		t.records = append(t.records, rec)
 	}
 	if len(t.records) == 0 {
-		return nil, validationError("%s has a header row but no conversions", path).
+		return nil, validationError("%s has a header row and no rows under it", path).
 			WithHint("Export the network's conversions for the period you need, then import that file.")
 	}
 	return t, nil
@@ -399,7 +399,10 @@ func parseImportSubid(subid, referrer string) (int64, string) {
 
 // importHasTokens: whether any subid is a referral token, whose referrer id the server must confirm.
 func importHasTokens(t *importTable, cols importColumns) bool {
-	i := cols[importSubidRole.key].index
+	return importHasTokensIn(t, cols[importSubidRole.key].index)
+}
+
+func importHasTokensIn(t *importTable, i int) bool {
 	for _, rec := range t.records {
 		if i >= 0 && i < len(rec.cells) {
 			if _, _, ok := splitReferralToken(strings.TrimSpace(rec.cells[i].value)); ok {

@@ -17,7 +17,7 @@ final class InstallReport implements \JsonSerializable
 
     /** @var list<array{step: string, status: string, detail: string}> */
     private array $steps = [];
-    /** @var array<string, string|bool|null> */
+    /** @var array<string, string|bool|int|null> */
     private array $facts = [];
 
     /** @param (\Closure(string, string, string): void)|null $onStep told of each step as it ends */
@@ -33,7 +33,7 @@ final class InstallReport implements \JsonSerializable
         }
     }
 
-    public function set(string $fact, string|bool|null $value): void
+    public function set(string $fact, string|bool|int|null $value): void
     {
         $this->facts[$fact] = $value;
     }

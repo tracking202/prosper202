@@ -1,0 +1,63 @@
+{
+ "offers": [
+  {
+   "id": "00000000-0000-4000-8000-000000000021",
+   "name": "MaxBounty - Global - Keto A",
+   "namePostfix": "Keto A",
+   "url": "https://offers.example/keto?a=1&s2={clickid}&zone={var1}&os={os}",
+   "deleted": false,
+   "affiliateNetwork": {
+    "id": "00000000-0000-4000-8000-000000000001"
+   },
+   "currencyCode": "USD",
+   "payout": {
+    "type": "MANUAL",
+    "value": 12.5
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000022",
+   "name": "MaxBounty - Global - Keto B",
+   "namePostfix": "Keto B",
+   "url": "https://offers.example/keto-b?a=1#top",
+   "deleted": false,
+   "affiliateNetwork": {
+    "id": "00000000-0000-4000-8000-000000000001"
+   },
+   "currencyCode": "USD",
+   "payout": {
+    "type": "AUTO"
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000023",
+   "name": "MaxBounty - Global - Skin",
+   "namePostfix": "Skin",
+   "url": "https://offers.example/skin?sub={clickid}&own={network_macro}",
+   "deleted": false,
+   "affiliateNetwork": {
+    "id": "00000000-0000-4000-8000-000000000001"
+   },
+   "currencyCode": "USD",
+   "payout": {
+    "type": "MANUAL",
+    "value": 12.5
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000024",
+   "name": "MaxBounty - Global - Gone",
+   "namePostfix": "Gone",
+   "url": "https://offers.example/gone",
+   "deleted": true,
+   "affiliateNetwork": {
+    "id": "00000000-0000-4000-8000-000000000001"
+   },
+   "currencyCode": "USD",
+   "payout": {
+    "type": "MANUAL",
+    "value": 12.5
+   }
+  }
+ ]
+}

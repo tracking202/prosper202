@@ -28,10 +28,12 @@ final class Outbox
     public const WEBHOOK = 'webhook';
     /** Slack notices; endpoint_id is the account, which has one Slack webhook (Notifications\SlackNoticeQueue). */
     public const SLACK = 'slack';
+    /** Telegram notices; endpoint_id is the account, which has one bot (Notifications\TelegramNoticeQueue). */
+    public const TELEGRAM = 'telegram';
     /** An attribution export's file; endpoint_id is the export and payload is '': the file is its own (Attribution\ExportDeliveries). */
     public const EXPORT = 'export';
     /** Every channel whose rows are here. */
-    public const CHANNELS = [self::WEBHOOK, self::SLACK, self::EXPORT];
+    public const CHANNELS = [self::WEBHOOK, self::SLACK, self::TELEGRAM, self::EXPORT];
 
     public const PENDING = 'pending';
     public const DELIVERED = 'delivered';
@@ -168,12 +170,12 @@ final class Outbox
         ) === 1 ? $lease : null;
     }
 
-    /** The receiver took it. A Slack notice's text, which nothing sends again, is not kept. */
+    /** The receiver took it. A Slack or Telegram notice's text, which nothing sends again, is not kept. */
     public function delivered(int $userId, int $deliveryId, ?int $statusCode, string $answer, int $now): void
     {
         $this->write(
             "UPDATE 202_outbox SET status = 'delivered', attempts = attempts + 1, lease_until = 0,
-                last_status_code = ?, last_response_body = ?, updated_at = ?, payload = IF(channel = 'slack', '', payload)
+                last_status_code = ?, last_response_body = ?, updated_at = ?, payload = IF(channel IN ('slack', 'telegram'), '', payload)
              WHERE delivery_id = ? AND user_id = ? AND status = 'pending'",
             'isiii',
             [$statusCode, self::text($answer), $now, $deliveryId, $userId]
@@ -184,7 +186,7 @@ final class Outbox
      * A try that failed: due again after RetryPolicy's wait, or failed when
      * it was the last or the receiver is gone.
      *
-     * @param bool $final whether another try could only fail the same way (a refused address, a removed Slack webhook)
+     * @param bool $final whether another try could only fail the same way (a refused address, a removed Slack webhook, a blocked Telegram bot)
      * @return string|null the row's status now, null when this claim no longer held it
      */
     public function tried(

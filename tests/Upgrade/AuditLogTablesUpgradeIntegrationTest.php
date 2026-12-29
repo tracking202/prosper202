@@ -55,7 +55,7 @@ final class AuditLogTablesUpgradeIntegrationTest extends TestCase
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
             self::assertStringNotContainsString('Prosper202 upgrade', $err, "pass $pass: a rung that converged logs nothing");
-            self::assertSame('1.9.83', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+            self::assertSame('1.9.84', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertSame($installed, self::shapes(), "pass $pass");
             if ($pass === 1) {
                 self::q("INSERT INTO 202_audit_chain VALUES (1, 1, 1, 1, REPEAT('a', 32), REPEAT('b', 32))");

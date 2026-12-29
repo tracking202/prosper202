@@ -143,7 +143,7 @@ extension's signing secret. The type carries its version:
 | --- | --- |
 | `conversion.recorded` | `conversions:read` |
 | `customer.updated`, `revenue.recorded`, `subscription.changed`, `engagement.recorded` | `ltv:read` |
-| `alert.conversions_stopped`, `alert.spend_without_conversions`, `alert.postback_refusals_spiked`, `alert.click_ids_missing`, `alert.test` | `reports:read` |
+| `alert.conversions_stopped`, `alert.spend_without_conversions`, `alert.postback_refusals_spiked`, `alert.click_ids_missing`, `alert.link_down`, `alert.link_changed`, `alert.test` | `reports:read` |
 
 Two more go to their own paths, signed the same way. Answer them with 2xx
 within 10 seconds, only once the work is done, and expect that one may come
@@ -215,6 +215,54 @@ extension's id, and that `exp` has not passed. It says which account
 (`account_id`), installation, slot and context the page was opened for, and
 does not say who is looking. Take the campaign from the token, not from the
 message.
+
+### Test it before you publish it
+
+`p202 extension test` asks your service, from outside, what Prosper202 counts
+on. It reads the manifest alone, needs no install and never sees your code.
+Run it on a copy that may hold made-up records, started with a signing secret
+of its own:
+
+```bash
+printf 'whsec_%s' "$(openssl rand -base64 32)" > test-secret     # start the copy with it
+p202 extension test manifest.json --signing-secret-file test-secret \
+    --service-url http://127.0.0.1:8808 --install-url https://track.example.com --with-hooks
+```
+
+It fails when the service
+
+- is not at a public address on port 443 or 8443, or its `health_path` does
+  not answer 2xx;
+- does not take an example of each event the manifest names, the same event a
+  second time, one with a field it does not know, or a sale whose visitor
+  refused tracking;
+- takes a message that is not signed, is signed with another secret, was
+  changed after it was signed, or was signed an hour ago. The answer to those
+  is 400, 401 or 403;
+- does not answer its pages as `text/html`, or lets every site, or none, show
+  them in a frame (`Content-Security-Policy: frame-ancestors`);
+- with `--with-hooks`, does not take the migrate and uninstall messages, and
+  each a second time. They can delete the copy's records.
+
+The result is `passed` when every check was asked and passed, and `incomplete`
+when something was not asked: `--service-url` leaves out your public address,
+so run it once more without it when the service is there. Under `--json` the
+answer names the manifest it tested by its SHA-256. What it cannot see is what
+your service does with what it is sent.
+
+### When the extension API changes
+
+The version is `major.minor`. A minor version only adds: a field, an event, a
+slot. Anything your service could misread takes a new major, and an extension
+that does not name that major is quarantined rather than sent something else.
+What version 1 promises, with an example of every message, is in
+[`extension-api.v1.json`](https://github.com/tracking202/prosper202/blob/master/go-cli/internal/extensioncheck/extension-api.v1.json);
+Prosper202's own tests fail when a message no longer has what is in it.
+
+To try your extension on a version that is not released yet, take the
+`prosper202-preview` zip from a run of the
+[Extension Lab](https://github.com/tracking202/prosper202/actions/workflows/extension-lab.yml)
+on that version's branch. It is not signed and not for a live install.
 
 ## When something is wrong
 

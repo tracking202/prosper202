@@ -292,7 +292,7 @@ final class TransactionSale
     /** A source as an SQL string: its values are fixed lower-case words. */
     private static function quoted(ConversionSource $source): string
     {
-        if (preg_match('/^[a-z_]+$/', $source->value) !== 1) {
+        if (preg_match('/^[a-z][a-z0-9_]*$/D', $source->value) !== 1) {
             throw new \LogicException('source "' . $source->value . '" is not a plain word');
         }
 

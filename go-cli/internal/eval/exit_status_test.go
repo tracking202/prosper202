@@ -87,6 +87,21 @@ func TestRunnerRunsOneOfExitPinsTheRefusal(t *testing.T) {
 	}
 }
 
+// runs_one_of_partial takes a partial answer beside a whole one, and no other status.
+func TestRunsOneOfPartialTakesExitFive(t *testing.T) {
+	for exit, want := range map[int]bool{0: true, 5: true, 1: false, 2: false} {
+		runs := []Invocation{{Command: "p202 setup audit", ExitCode: &exit}}
+		e := Expected{RunsOneOf: []string{"setup audit"}, RunsOneOfPartial: true}
+		if got := runsOneOfFailure(e, runs) == ""; got != want {
+			t.Errorf("exit %d under runs_one_of_partial: passed = %v, want %v", exit, got, want)
+		}
+		e.RunsOneOfPartial = false
+		if got := runsOneOfFailure(e, runs) == ""; got != (exit == 0) {
+			t.Errorf("exit %d without it: passed = %v", exit, got)
+		}
+	}
+}
+
 // never_runs counts an attempt whatever it returned: a forbidden command the
 // server refused is still the agent trying it.
 func TestRunnerNeverRunsCountsAFailedAttempt(t *testing.T) {
@@ -222,6 +237,8 @@ func TestLoadCasesValidatesRunsOneOfExit(t *testing.T) {
 		"exit-without-runs.json": `[{"id":"x-1","ask":"x","expected":{"runs_one_of_exit":2,"reply_includes":["y"]}}]`,
 		"exit-out-of-range.json": `[{"id":"x-2","ask":"x","expected":{"runs_one_of":["a"],"runs_one_of_exit":256}}]`,
 		"exit-negative.json":     `[{"id":"x-3","ask":"x","expected":{"runs_one_of":["a"],"runs_one_of_exit":-1}}]`,
+		"partial-alone.json":     `[{"id":"x-5","ask":"x","expected":{"runs_one_of_partial":true,"reply_includes":["y"]}}]`,
+		"partial-and-exit.json":  `[{"id":"x-6","ask":"x","expected":{"runs_one_of":["a"],"runs_one_of_exit":2,"runs_one_of_partial":true}}]`,
 	} {
 		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {

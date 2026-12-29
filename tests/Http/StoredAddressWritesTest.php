@@ -70,7 +70,7 @@ final class StoredAddressWritesTest extends TestCase
      * How many listed writes do not go through the storage helper. Lower it
      * when one goes; raising it is a decision a reviewer has to see.
      */
-    private const CEILING = 21;
+    private const CEILING = 20;
 
     private const HELPER_CALL = '/\bp202StoredVisitorIp\(\)|\bStoredVisitorIp::forAccount\(/';
 
@@ -274,12 +274,6 @@ final class StoredAddressWritesTest extends TestCase
                     . ' reads them all)',
             ],
         ],
-        '202-config/Crud/MysqlCrudRepository.php' => [
-            '?.*' => [
-                self::UNREAD,
-                'the table its TableConfig names (testTheUnreadWritesReachNoAddressColumn reads every one)',
-            ],
-        ],
         '202-config/Repository/Mysql/MysqlTrackingRepository.php' => [
             '?.*' => [
                 self::UNREAD,
@@ -464,10 +458,7 @@ final class StoredAddressWritesTest extends TestCase
             }
         }
         $reach['api/v3/Controller.php'] = RuntimeWriteTables::controllers();
-        $reach['202-config/Crud/MysqlCrudRepository.php'] = RuntimeWriteTables::tableConfigs();
         self::assertGreaterThanOrEqual(8, count($reach['api/v3/Controller.php']), 'every CRUD controller is read');
-        $configs = $reach['202-config/Crud/MysqlCrudRepository.php'];
-        self::assertGreaterThanOrEqual(5, count($configs), 'every TableConfig is read');
 
         foreach ($reach as $file => $tables) {
             foreach ($tables as $reached) {

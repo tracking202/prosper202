@@ -240,7 +240,7 @@ final class AdministrationController
      *
      * @return array{installed: bool, running: bool}
      */
-    private static function memcache(?string $host): array
+    public static function memcache(?string $host): array
     {
         $host = $host === null || $host === '' ? '127.0.0.1' : $host;
         if (extension_loaded('memcache') && class_exists('Memcache')) {
@@ -931,10 +931,9 @@ final class AdministrationController
                     $marker = (new IntegrationSecretStore($this->conn))->marker($this->userId, $secret->name, time());
                     $state['secret_set_at'] = $marker['set_at'] ?? null;
                     $state['previous_secret_expires_at'] = $marker['previous_expires_at'] ?? null;
-                } else {
-                    $count = $secret->count($stored->open($prefs));
-                    $state += $count === null ? [] : ['keys_stored' => $count];
                 }
+                $count = $secret->count($stored->open($prefs));
+                $state += $count === null ? [] : ['keys_stored' => $count];
                 if ($held !== null && $manifest->inbound?->holdsOtherCurrencies) {
                     $state['held_notifications'] = CurrencyMismatch::held(
                         $held,

@@ -152,6 +152,16 @@ final class OutboundFlows
             'group' => self::WHEN_ON,
             'switch' => ['3rd Party API Integrations', '202-account/api-integrations.php'],
         ],
+        'telegram' => [
+            'title' => 'Telegram notices',
+            'to' => 'Telegram (api.telegram.org)',
+            'sends' => 'Your bot\'s token and the chat\'s ID, setup and settings changes and who made them, failed'
+                . ' sign-ins with the address they came from, and alerts.',
+            'when' => 'As each happens; when you connect a bot, which also asks which chats it has heard from;'
+                . ' and when you press Test.',
+            'group' => self::WHEN_ON,
+            'switch' => ['3rd Party API Integrations', '202-account/api-integrations.php#telegram'],
+        ],
         'alert_email' => [
             'title' => 'Alert emails',
             'to' => 'Your email address, through this server\'s own mail',
@@ -225,8 +235,9 @@ final class OutboundFlows
         'offers' => [
             'title' => 'Partner offers on the account home',
             'to' => 'Tracking202 (ads.prosper202.com)',
-            'sends' => 'Nothing about you: your browser loads the panel, so the server sees its address and this install\'s.',
-            'when' => 'When you open the account home.',
+            'sends' => 'Nothing: this server asks for the offers and Prosper202 draws them. Your browser goes there only if you click one.'
+                . ' Which offers you hide, and why, stays on this install.',
+            'when' => 'When someone whose ad settings show offers opens the account home, at most once a day.',
             'group' => self::UNTIL_OFF,
             'switch' => ['Personal Settings › Ad settings', '202-account/account.php#profile'],
         ],
@@ -277,6 +288,17 @@ final class OutboundFlows
             'sends' => 'A visit to the page\'s address.',
             'when' => 'When you check a page.',
             'group' => self::IN_USE,
+        ],
+        'link_check' => [
+            'title' => 'Checks of the links you send visitors to',
+            'to' => 'The sites of your offers and landing pages',
+            'sends' => 'A visit to each landing page, and for an offer a connection with no request in it.'
+                . ' If you turn on opening offer links, also a visit to the offer.'
+                . ' The address has made-up click values, never a visitor\'s.',
+            'when' => 'Hourly, for the links with a click in the last 7 days; an offer is opened once a day,'
+                . ' and hourly while it is down.',
+            'group' => self::UNTIL_OFF,
+            'switch' => ['Personal Settings › Money-loss alerts', '202-account/account.php#money-loss-alerts'],
         ],
         'address_check' => [
             'title' => 'Address check during setup',
@@ -380,13 +402,6 @@ final class OutboundFlows
             'to' => 'Tracking202 and Amazon S3',
             'sends' => 'Nothing from this install: the browser loads the picture, so the server sees its address.',
             'when' => 'When the sign-in, install or upgrade page opens.',
-            'group' => self::ALWAYS,
-        ],
-        'logo' => [
-            'title' => 'Logo at the top of each page',
-            'to' => 'Tracking202 (ads.prosper202.com)',
-            'sends' => 'Nothing about you: your browser loads it, so the server sees its address and this install\'s. Ad settings do not remove it.',
-            'when' => 'On every signed-in page.',
             'group' => self::ALWAYS,
         ],
         'way_back' => [

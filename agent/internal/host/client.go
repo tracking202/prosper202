@@ -169,6 +169,56 @@ func (c Client) Licences(ctx context.Context) (map[string]string, error) {
 	return licences, nil
 }
 
+// Installs are what an account here may ask for and what is there, as the
+// pages in cPanel and WHM show it.
+type Installs struct {
+	Available bool      `json:"available"` // the hosting company lets accounts ask
+	Installs  []Install `json:"installs"`
+	Truncated bool      `json:"truncated"`
+}
+
+// Install is one of them.
+type Install struct {
+	Deployment string     `json:"deployment_id"`
+	Account    *string    `json:"cpanel_username"`
+	State      string     `json:"state"`
+	URL        string     `json:"url"`
+	Problem    *string    `json:"problem"`
+	CanRetry   bool       `json:"can_retry"`
+	OwnerLink  *OwnerLink `json:"owner_link,omitempty"`
+}
+
+// OwnerLink makes whoever has it the install's owner.
+type OwnerLink struct {
+	State string  `json:"state"`
+	URL   *string `json:"url"`
+}
+
+// Panel reads what an account has, or "" what every account has, which comes
+// without links.
+func (c Client) Panel(ctx context.Context, account string) (Installs, error) {
+	path := "/agent/v1/panel"
+	if account != "" {
+		path += "?cpanel_username=" + account
+	}
+	var answer Installs
+	err := c.call(ctx, http.MethodGet, path, nil, &answer)
+	return answer, err
+}
+
+// Asked is the install an account's request was about.
+type Asked struct {
+	Deployment string `json:"deployment_id"`
+	State      string `json:"state"`
+}
+
+// PanelAsk asks for an install, or for a step of one again, as an account.
+func (c Client) PanelAsk(ctx context.Context, request map[string]string) (Asked, error) {
+	var answer Asked
+	err := c.call(ctx, http.MethodPost, "/agent/v1/panel", request, &answer)
+	return answer, err
+}
+
 // LicenceDocuments are what every install checks a licence against. They are
 // public, so the request says nothing of this host. ok is false while the
 // control plane publishes none.

@@ -7,7 +7,7 @@ parameters:
 
 		-
 			identifier: prosper202.stringCastOfRequestParam
-			count: 43
+			count: 34
 			path: '202-account/account.php'
 
 		-
@@ -227,7 +227,7 @@ parameters:
 
 		-
 			identifier: prosper202.numericCastOfRequestParam
-			count: 3
+			count: 2
 			path: 'tracking202/ajax/click_history.php'
 
 		-
@@ -242,7 +242,7 @@ parameters:
 
 		-
 			identifier: prosper202.stringCastOfRequestParam
-			count: 2
+			count: 1
 			path: 'tracking202/ajax/dni_get_offers.php'
 
 		-
@@ -297,12 +297,12 @@ parameters:
 
 		-
 			identifier: prosper202.numericCastOfRequestParam
-			count: 5
+			count: 4
 			path: 'tracking202/setup/aff_campaigns.php'
 
 		-
 			identifier: prosper202.stringCastOfRequestParam
-			count: 25
+			count: 21
 			path: 'tracking202/setup/aff_campaigns.php'
 
 		-
@@ -322,7 +322,7 @@ parameters:
 
 		-
 			identifier: prosper202.stringCastOfRequestParam
-			count: 17
+			count: 6
 			path: 'tracking202/setup/landing_pages.php'
 
 		-
@@ -332,7 +332,7 @@ parameters:
 
 		-
 			identifier: prosper202.stringCastOfRequestParam
-			count: 26
+			count: 21
 			path: 'tracking202/setup/ppc_accounts.php'
 
 		-
@@ -357,13 +357,8 @@ parameters:
 
 		-
 			identifier: prosper202.stringCastOfRequestParam
-			count: 31
+			count: 18
 			path: 'tracking202/setup/text_ads.php'
-
-		-
-			identifier: prosper202.stringCastOfRequestParam
-			count: 2
-			path: 'tracking202/static/gpx.php'
 
 		-
 			identifier: prosper202.stringCastOfRequestParam
@@ -374,11 +369,6 @@ parameters:
 			identifier: prosper202.numericCastOfRequestParam
 			count: 1
 			path: 'tracking202/static/p13n_event.php'
-
-		-
-			identifier: prosper202.stringCastOfRequestParam
-			count: 2
-			path: 'tracking202/static/upx.php'
 
 		-
 			identifier: prosper202.stringCastOfRequestParam

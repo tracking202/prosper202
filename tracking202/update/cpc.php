@@ -102,11 +102,11 @@ $formValue = static fn (string $field): string => ((int) ($form[$field] ?? 0)) >
 $campaigns = p202_update_campaign_lists($db, $userId);
 $traffic = p202_update_traffic_lists($db, $userId);
 $landingPages = [];
-foreach (p202_setup_rows($db, "SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages WHERE user_id = '" . $userId . "' AND landing_page_deleted = 0 ORDER BY landing_page_nickname ASC") as $row) {
+foreach (p202_setup_rows($db, "SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages WHERE user_id = ? AND landing_page_deleted = 0 ORDER BY landing_page_nickname ASC", 'i', [$userId]) as $row) {
 	$landingPages[(string) $row['landing_page_id']] = (string) $row['landing_page_nickname'];
 }
 $textAds = [];
-foreach (p202_setup_rows($db, "SELECT text_ad_id, text_ad_name FROM 202_text_ads WHERE user_id = '" . $userId . "' AND text_ad_deleted = 0 ORDER BY text_ad_name ASC") as $row) {
+foreach (p202_setup_rows($db, "SELECT text_ad_id, text_ad_name FROM 202_text_ads WHERE user_id = ? AND text_ad_deleted = 0 ORDER BY text_ad_name ASC", 'i', [$userId]) as $row) {
 	$textAds[(string) $row['text_ad_id']] = (string) $row['text_ad_name'];
 }
 $advancedSet = $formValue('landing_page_id') !== '' || $formValue('text_ad_id') !== '' || ($form['method_of_promotion'] ?? '') !== ''

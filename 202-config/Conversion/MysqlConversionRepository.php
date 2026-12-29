@@ -936,6 +936,14 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         if ($convId <= 0) {
             throw new RuntimeException('conversion insert for click ' . $clickId . ' returned no id');
         }
+        // Nothing of a visitor who refused is kept for an ad platform.
+        $contactHashes = $data['contact_hashes'] ?? [];
+        $hashesLeftOut = $contactHashes !== [] && ($consentWithheld || ConsentRefusal::stands($this->conn, $clickId));
+        if ($consentWithheld) {
+            ContactHashes::forget($this->conn, $userId, 'click_id', [$clickId]);
+        } elseif (!$hashesLeftOut) {
+            ContactHashes::store($this->conn, $userId, $convId, $contactHashes, time());
+        }
 
         // A verified refund may precede the provider's sale notification.
         // Bind the shared transaction now, in the reversal transaction, so
@@ -968,7 +976,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // cache the customer on the click. All inside this transaction.
         if ($customerId !== null) {
             // The revenue event is in the row's currency, as the row is.
-            $currency = $rowCurrency !== RowCurrency::UNKNOWN ? $rowCurrency : $this->customers->accountCurrency($userId);
+            $currency = $rowCurrency !== RowCurrency::UNKNOWN
+                ? $rowCurrency
+                : $this->customers->currencyAt($userId, $convTime);
             // A negative payout is a correction. Ledger it as an
             // adjustment: recording it as a "purchase" would bump
             // order_count while draining revenue, corrupting LTV/AOV.
@@ -1113,6 +1123,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             'unconverted' => $stamped && $statedUnits === null && $rowCurrency !== $accountCurrency,
             // LTV fields recorded nowhere, as no customer resolved
             'ltvDropped' => $ltvDropped,
+            // The hashed email and phone, not kept as the visitor refused
+            'hashesLeftOut' => $hashesLeftOut,
         ];
 
         if ($receipt instanceof ProviderReceipt && !$consentWithheld && empty($data['skip_bridge'])) {
@@ -2226,6 +2238,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             // gone out gets a retraction. The engine's own retirements (the
             // branch below) are settled by the engine, never twice.
             $this->outbox()->onReplaced($userId, $id, null);
+            ContactHashes::forget($this->conn, $userId, 'conv_id', [$id]);
         } else {
             // The mark is the provenance a revival reads; a deletion that
             // did not carry it would be one the engine can never undo.
@@ -2710,6 +2723,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                     throw new LedgerIntegrityException('conversion ' . $convId . ' was locked live and not deleted');
                 }
                 $this->voidRevenueEvent($convId, $row['customer_id'] !== null ? (int) $row['customer_id'] : 0, $userId);
+                ContactHashes::forget($this->conn, $userId, 'conv_id', [$convId]);
                 // As softDeleteLocked(): its postbacks cancelled or retracted.
                 if (!$deletingClick) {
                     $this->outbox()->onReplaced($userId, $convId, null);

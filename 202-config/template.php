@@ -284,11 +284,7 @@ function p202_template_options_are_known(array $options): void
 }
 
 /**
- * The shared header: the logo placement, primary navigation, account menu.
- *
- * The logo is the Prosper202 banner iframe, as the old navbar had it, so it
- * can change without a release. The static 202-img/prosper202.png that the
- * first draft of this header put beside it is gone: it was a second logo.
+ * The shared header: the logo, primary navigation, account menu.
  *
  * Framework-neutral markup (see the comment on template_top()); icons are
  * inline SVG, so the header draws before the icon font arrives.
@@ -323,6 +319,9 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	if ($can('access_to_personal_settings')) {
 		$menu[] = ['id' => 'AgentLimitsPage', 'href' => '202-account/agent-limits.php', 'label' => 'AI agent limits', 'active' => $nav2 === 'agent-limits.php'];
 		$menu[] = ['id' => 'ProposedChangesPage', 'href' => '202-account/proposed-changes.php', 'label' => 'Proposed changes', 'active' => $nav2 === 'proposed-changes.php'];
+		if ($can('access_to_campaign_data')) {
+			$menu[] = ['id' => 'WeeklyBriefPage', 'href' => '202-account/weekly-brief.php', 'label' => 'Weekly brief', 'active' => $nav2 === 'weekly-brief.php'];
+		}
 		$menu[] = ['id' => 'KeyActivityPage', 'href' => '202-account/key-activity.php', 'label' => 'Key activity', 'active' => $nav2 === 'key-activity.php'];
 	}
 	if ($can('access_to_api_integrations')) {
@@ -352,12 +351,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	$menu[] = ['id' => 'HelpPage', 'href' => '202-account/help.php', 'label' => 'Help', 'icon' => 'question', 'active' => $nav2 === 'help.php'];
 
 	$html = '<header class="p202c-header"><div class="p202c-header__inner">';
-	if (defined('TRACKING202_ADS_URL')) {
-		// The logo follows the system theme until p202-chrome.js posts the
-		// page's own; every page has a dark mode, so every page asks for it.
-		$logoSrc = TRACKING202_ADS_URL . '/prosper202-cs-topleft/?theme=auto';
-		$html .= '<div class="p202c-brand"><iframe class="advertise-top-left" src="' . $e($logoSrc) . '" scrolling="no" frameborder="0" title="Prosper202"></iframe></div>';
-	}
+	$html .= '<div class="p202c-brand"><img src="' . $e($base . '202-img/prosper202-clickserver.png') . '" width="225" height="60" alt="Prosper202 ClickServer"></div>';
 	$html .= '<nav class="p202c-nav" aria-label="Primary">';
 	foreach ($links as $link) {
 		$label = !empty($link['raw']) ? $link['label'] : $e($link['label']);

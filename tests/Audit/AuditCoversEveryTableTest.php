@@ -18,7 +18,7 @@ use Tests\Support\SourceScan;
 final class AuditCoversEveryTableTest extends TestCase
 {
     /** How many tables AuditTables leaves out, the log's own three included. Lower it when one is added to the log. */
-    private const NOT_AUDITED = 179;
+    private const NOT_AUDITED = 185;
 
     /** Files that open a connection of their own, and why the log need not see it. */
     private const OPENS_A_CONNECTION = [
@@ -66,9 +66,11 @@ final class AuditCoversEveryTableTest extends TestCase
         'tracking202/static/upx.php' => 'a pixel; the inbound log keeps it',
         // On connect.php, and left out there by their directory.
         'tracking202/static/cb202.php' => 'a payment notification; the inbound log keeps it',
+        'tracking202/static/digistore24.php' => 'a payment notification; the inbound log keeps it',
         'tracking202/static/jvzoo.php' => 'a payment notification; the inbound log keeps it',
         'tracking202/static/paykickstart.php' => 'a payment notification; the inbound log keeps it',
         'tracking202/static/shopify.php' => 'a payment notification; the inbound log keeps it',
+        'tracking202/static/stripe.php' => 'a payment notification; the inbound log keeps it',
         'tracking202/static/zpn.php' => 'a payment notification; the inbound log keeps it',
     ];
 

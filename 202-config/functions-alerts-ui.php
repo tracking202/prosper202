@@ -5,6 +5,7 @@
  * form's handling, its test alert, the read the card shows, and the card;
  * and the account's alerts as Home and the card list them. Every value goes
  * through AlertSettings::fromInput(). The card needs functions-account-ui.php.
+ * And Setup › Check Links' list of the links being watched.
  */
 
 declare(strict_types=1);
@@ -17,6 +18,9 @@ use Prosper202\Alerts\MysqlAlertStore;
 use Prosper202\Attention\AttentionSignals;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Links\LinkState;
+use Prosper202\Links\LinkWatchStore;
+use Prosper202\Links\WatchedLinks;
 
 const P202_ALERTS_RETURN = '202-account/account.php#money-loss-alerts';
 /** The seconds between an account's test alerts. */
@@ -55,8 +59,12 @@ function p202_alerts_post(\mysqli $db, int $userId, array $post): array
     $posted = [
         'enabled' => $post['alerts_enabled'] ?? '0',
         'notify_slack' => $post['alerts_notify_slack'] ?? '0',
+        'notify_telegram' => $post['alerts_notify_telegram'] ?? '0',
         'notify_email' => $post['alerts_notify_email'] ?? '0',
         'notify_webhook' => $post['alerts_notify_webhook'] ?? '0',
+        'check_links' => $post['alerts_check_links'] ?? '0',
+        'open_offer_links' => $post['alerts_open_offer_links'] ?? '0',
+        'switch_off_dead_rules' => $post['alerts_switch_off_dead_rules'] ?? '0',
         'gap_multiple' => $post['alerts_gap_multiple'] ?? '',
         'min_conversions' => $post['alerts_min_conversions'] ?? '',
         'daily_cost_cap' => $post['alerts_daily_cost_cap'] ?? '',
@@ -64,9 +72,13 @@ function p202_alerts_post(\mysqli $db, int $userId, array $post): array
     [$settings, $errors] = AlertSettings::fromInput($posted);
     if ($settings === null) {
         $labels = [
-            'enabled' => 'Alerts', 'notify_slack' => 'Slack', 'notify_email' => 'Email', 'notify_webhook' => 'Webhooks',
+            'enabled' => 'Alerts', 'notify_slack' => 'Slack', 'notify_telegram' => 'Telegram',
+            'notify_email' => 'Email',
+            'notify_webhook' => 'Webhooks',
             'gap_multiple' => 'The multiple of the usual gap', 'min_conversions' => 'The converting hours a week',
             'daily_cost_cap' => 'The daily cost cap',
+            'check_links' => 'Check my links', 'open_offer_links' => 'Open offer links',
+            'switch_off_dead_rules' => 'Switch off redirector rules',
         ];
         foreach ($errors as $field => $why) {
             $answer['errors']['alerts_' . $field] = ($labels[$field] ?? $field) . ' ' . $why . '.';
@@ -92,7 +104,7 @@ function p202_alerts_post(\mysqli $db, int $userId, array $post): array
     }
     p202_account_flash('ok', match (true) {
         !$settings->enabled => 'Money-loss alerts are off for your account. Turn them back on here at any time.',
-        !$settings->anyChannel() => 'Money-loss alerts are on, with Slack, email and webhooks all off: you will see'
+        !$settings->anyChannel() => 'Money-loss alerts are on, with nowhere to send them turned on: you will see'
             . ' them only on Home and on this card. The cron job checks your campaigns every hour.',
         default => 'Money-loss alerts are on. The cron job checks your campaigns every hour.',
     });
@@ -129,7 +141,7 @@ function p202_alerts_send_test(
                 . ' seconds ago. Send the next in ' . $wait . ' seconds.'];
         }
         if (!$settings->anyChannel()) {
-            return ['warn', 'No test alert was sent: Slack, email and webhooks are all off in your saved settings,'
+            return ['warn', 'No test alert was sent: everywhere alerts can go is off in your saved settings,'
                 . ' so your alerts are shown only on Home and on this card.'];
         }
         $notifier ??= new AlertNotifier(
@@ -148,9 +160,10 @@ function p202_alerts_send_test(
     }
     $took = [
         AlertNotifier::SLACK => 'Slack took it: look for it in your channel.',
+        AlertNotifier::TELEGRAM => 'Telegram took it: look for it in your chat.',
         AlertNotifier::EMAIL => 'Email: this server\'s mail system accepted it for ' . $contact['email']
             . '. If it has not arrived in a few minutes (look in spam too), this server is not delivering mail:'
-            . ' use Slack or a webhook as well. Every alert is listed on Home and on this card whatever happens to'
+            . ' use Slack, Telegram or a webhook as well. Every alert is listed on Home and on this card whatever happens'
             . ' its message.',
         AlertNotifier::WEBHOOK => 'Webhooks: queued as alert.test for your webhooks that take the alerts; the cron'
             . ' job sends it within a minute.',
@@ -262,14 +275,14 @@ function p202_alerts_home_panel(\mysqli $db, int $userId, string $base, int $now
  * a stored address); and the alerts of the last 30 days, null when they
  * cannot be read (the card says so rather than "none").
  *
- * @return array{settings: ?AlertSettings, contact: array{email: string, slack: string, domain: string},
+ * @return array{settings: ?AlertSettings, contact: array{email: string, slack: string, telegram: bool, domain: string},
  *     recent: ?list<array<string, mixed>>, links: bool, flashes: list<array{kind: string, text: string}>}
  */
 function p202_alerts_view(\mysqli $db, int $userId): array
 {
     $view = [
         'settings' => null,
-        'contact' => ['email' => '', 'slack' => '', 'domain' => ''],
+        'contact' => ['email' => '', 'slack' => '', 'telegram' => false, 'domain' => ''],
         'recent' => [],
         'links' => true,
         'flashes' => [],
@@ -305,12 +318,12 @@ function p202_alerts_view(\mysqli $db, int $userId): array
 }
 
 /**
- * @param array{email: string, slack: string, domain: string} $contact
+ * @param array{email: string, slack: string, telegram: bool, domain: string} $contact
  * @param array<string, string> $errors
  * @param array<string, mixed> $form what a refused save sent
  * @param ?list<array<string, mixed>> $recent the account's alerts of the last 30 days (MysqlAlertStore::recent()),
  *        null when they could not be read
- * @param bool $links whether email and Slack messages can link this install (AlertNotifier::settingsUrl())
+ * @param bool $links whether messages can link this install (AlertNotifier::settingsUrl())
  */
 function p202_alerts_card(
     AlertSettings $settings,
@@ -358,18 +371,24 @@ function p202_alerts_card(
             . $e($name) . '" name="' . $e($name) . '" value="' . $e($text($key)) . '" ' . $attrs . '>'
             . '<div class="form-text">' . $e($help) . '</div>' . p202_account_field_error($errors, $name) . '</div>';
     };
-    $integrations = '<a href="' . $e(get_absolute_url() . '202-account/api-integrations.php#slack')
-        . '">API integrations</a>';
+    $integrations = static fn (string $id): string => '<a href="'
+        . $e(get_absolute_url() . '202-account/api-integrations.php#' . $id) . '">API integrations</a>';
     $slackHelp = $contact['slack'] === ''
-        ? 'No Slack webhook is set for your account: add one on ' . $integrations . '.'
-        : 'To the Slack incoming webhook set on ' . $integrations . '.';
+        ? 'No Slack webhook is set for your account: add one on ' . $integrations('slack') . '.'
+        : 'To the Slack incoming webhook set on ' . $integrations('slack') . '.';
+    $telegramHelp = $contact['telegram']
+        ? 'By the Telegram bot set on ' . $integrations('telegram') . '.'
+        : 'No Telegram bot is set for your account: add one on ' . $integrations('telegram') . '.';
     $emailHelp = $contact['email'] === ''
         ? 'Your account has no valid email address; set one under your profile above.'
         : 'To ' . $e($contact['email']) . ', sent by this server\'s mail().';
-    $webhookHelp = 'Queued for your account\'s webhooks subscribed to <code>' . $e(AlertKind::ConversionsStopped->value)
-        . '</code>, <code>' . $e(AlertKind::SpendWithoutConversions->value) . '</code>, <code>'
-        . $e(AlertKind::PostbackRefusalsSpiked->value) . '</code> or <code>'
-        . $e(AlertKind::ClickIdsMissing->value) . '</code> (or to every event).';
+    $events = array_map(
+        static fn (AlertKind $kind): string => '<code>' . $e($kind->value) . '</code>',
+        AlertKind::DETECTED
+    );
+    $last = array_pop($events);
+    $webhookHelp = 'Queued for your account\'s webhooks subscribed to ' . implode(', ', $events) . ' or ' . $last
+        . ' (or to every event).';
 
     return '<section class="p202-panel mt-4" id="money-loss-alerts">'
         . '<div class="p202-panel__head"><h2 class="p202-panel__title">Money-loss alerts</h2>'
@@ -382,10 +401,11 @@ function p202_alerts_card(
         . ' of your postbacks and pixels are refused in an hour than usual (Setup › Inbound Log), or when a traffic'
         . ' source whose clicks carried the ad platform\'s click ID (gclid, gbraid, wbraid, msclkid, fbclid, ttclid,'
         . ' oppref) stops sending it, so conversions can no longer be sent back to the platform'
-        . ' (Setup › Check Links). A conversion re-arms the first, and a source carrying its click ID again'
-        . ' re-arms the last; the other two are told at most once a day.'
+        . ' (Setup › Check Links). It also checks the links you send visitors to, and tells you when an offer or'
+        . ' landing page stops working or starts going somewhere new.'
         . ' Email goes to your account\'s address, Slack'
-        . ' only if you set a webhook, and webhooks only to ones subscribed to the alerts.</p>'
+        . ' only if you set a webhook, Telegram only if you set a bot, and webhooks only to ones subscribed to'
+        . ' the alerts.</p>'
         . '<form method="post" action="' . $action . '">'
         . '<input type="hidden" name="update_money_loss_alerts" value="1">' . p202_account_token_field()
         . p202_account_shown_field('money_loss_alerts', $settings->toArray())
@@ -396,11 +416,12 @@ function p202_alerts_card(
         )
         . '<h3 class="p202-panel__title mb-2 mt-3">Where they go</h3>'
         . $switch('notify_slack', 'Slack', $slackHelp)
+        . $switch('notify_telegram', 'Telegram', $telegramHelp)
         . $switch('notify_email', 'Email', $emailHelp)
         . $switch('notify_webhook', 'Webhooks', $webhookHelp)
-        . '<p class="form-text mt-0">With all three off you are sent nothing: your alerts are shown only on Home and'
+        . '<p class="form-text mt-0">With all of them off you are sent nothing: your alerts are shown only on Home and'
         . ' in the list below.</p>'
-        . ($links ? '' : '<p class="form-text mt-0" id="money-loss-alerts-no-links">Email and Slack messages carry'
+        . ($links ? '' : '<p class="form-text mt-0" id="money-loss-alerts-no-links">Messages carry'
             . ' no links yet, because this install has no tracking domain stored: set one in the first account\'s'
             . ' Personal settings. The alerts listed on Home and below always link.</p>')
         . '<h3 class="p202-panel__title mb-2 mt-3">When</h3>'
@@ -427,6 +448,42 @@ function p202_alerts_card(
             'maxlength="10"'
         )
         . '</div>'
+        . '<h3 class="p202-panel__title mb-2 mt-3">Your links</h3>'
+        . $switch(
+            'check_links',
+            'Check my links every hour',
+            'Every offer and landing page with a click in the last '
+                . WatchedLinks::DAYS
+                . ' days. See them under <a href="'
+                . $e(
+                    get_absolute_url()
+                    . 'tracking202/setup/check_links.php#watched-links'
+                ) . '">Setup › Check Links</a>.'
+        )
+        . '<details class="p202-disclosure mb-3" data-p202-remember="alerts-links-advanced"'
+        . (
+            isset($errors['alerts_open_offer_links'])
+            || isset($errors['alerts_switch_off_dead_rules'])
+            ? ' open'
+            : ''
+        ) . '>'
+        . '<summary>Advanced <span class="p202-disclosure__hint">open offers, switch off dead rules</span></summary>'
+        . '<div class="p202-disclosure__body">'
+        . $switch(
+            'open_offer_links',
+            'Open each offer link once a day',
+            'Off, an offer is checked only for whether its site answers, because your network may count an opened link'
+                . ' as a click. On, you are also told when an offer is gone, goes to a new site or drops your click\'s'
+                . ' values, and your network may show about one extra click a day for each, and one an hour'
+                . ' while it is down.'
+        )
+        . $switch(
+            'switch_off_dead_rules',
+            'Switch off a redirector rule while its links are down',
+            'Its visitors go to the next rule or the redirector\'s default, as long as the default works. The rule is'
+                . ' switched back on when a link answers.'
+        )
+        . '</div></details>'
         . '<div class="p202-form-actions">'
         . '<button class="btn btn-primary" type="submit">Save money-loss alerts</button></div>'
         . '</form>'
@@ -467,4 +524,81 @@ function p202_alerts_actions(array $actions, string $base): string
     }
 
     return $out === '' ? '' : '<div>' . $out . '</div>';
+}
+
+/**
+ * Setup › Check Links' list of the links the hourly check watches
+ * (Prosper202\Links\LinkWatch), those that need a look first, and the
+ * redirector rules it switched off.
+ */
+function p202_watched_links_panel(\mysqli $db, int $userId, string $base): string
+{
+    $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+    $panel = static fn (string $body): string => '<section class="p202-panel mt-4" id="watched-links">'
+        . '<div class="p202-panel__head"><h2 class="p202-panel__title">Links being watched</h2>'
+        . '<p class="p202-panel__sub">The offers and landing pages that got a click in the last ' . WatchedLinks::DAYS
+        . ' days, checked every hour. <a href="' . $e($base . P202_ALERTS_RETURN) . '">Settings</a></p></div>'
+        . '<div class="p202-panel__body">' . $body . '</div></section>';
+    try {
+        $conn = new Connection($db);
+        $settings = (new MysqlAlertStore($conn))->settings($userId);
+        $store = new LinkWatchStore($conn);
+        $rows = $store->rows($userId);
+        $rules = $store->switchedOff($userId);
+    } catch (\Throwable $error) {
+        error_log(
+            'check_links.php: the watched links could not be read: '
+            . get_class($error)
+            . ': '
+            . $error->getMessage()
+        );
+
+        return $panel('Your watched links could not be read just now. Reload the page to see them.');
+    }
+    $body = '';
+    if (!$settings->enabled || !$settings->checkLinks) {
+        $body .= '<p>Your links are not being checked. Turn on <strong>Check my links every hour</strong> under'
+            . ' Money-loss alerts in <a href="' . $e($base . P202_ALERTS_RETURN) . '">Personal settings</a>.</p>';
+    }
+    foreach ($rules as $rule) {
+        $body .= '<p><span class="p202-pill p202-pill--warn">Rule off</span> ' . $e($rule['rule']) . ' of redirector '
+            . $e($rule['redirector']) . ' has been off since ' . $e(date('Y-m-d H:i', $rule['since']))
+            . ' because its links are down. It is switched back on when one answers.</p>';
+    }
+    if ($rows === []) {
+        return $panel(
+            $body
+            . '<p class="mb-0">None yet. Links are listed here after the cron job\'s next hourly run.</p>'
+        );
+    }
+    $pills = [
+        LinkState::DOWN => ['p202-pill--bad', 'Down'],
+        LinkState::FAILING => ['p202-pill--warn', 'Failed once'],
+        LinkState::UNKNOWN => ['', 'Can\'t tell'],
+        LinkState::OK => ['p202-pill--good', 'Works'],
+    ];
+    $rank = array_flip(array_keys($pills));
+    usort($rows, static fn (array $a, array $b): int =>
+        ($rank[$a['state']->status] ?? 9) <=> ($rank[$b['state']->status] ?? 9)
+        ?: ($b['state']->changedAt ?? 0) <=> ($a['state']->changedAt ?? 0));
+    $lines = '';
+    foreach ($rows as ['link' => $link, 'state' => $state]) {
+        [$class, $word] = $pills[$state->status] ?? ['', $state->status];
+        $lines .= '<tr><td class="text-nowrap"><span class="p202-pill ' . $class . '">' . $e($word) . '</span></td>'
+            . '<td><strong>' . $e(
+                mb_strtoupper(mb_substr($link->label, 0, 1))
+                . mb_substr($link->label, 1)
+            ) . '</strong><div>'
+            . $e($state->detail)
+            . ($state->downSince === null ? '' : ', since ' . $e(date('Y-m-d H:i', $state->downSince))) . '</div>'
+            . ($state->changedAt === null ? '' : '<div>' . $e(date(
+                'Y-m-d H:i',
+                $state->changedAt
+            ) . ': ' . $state->change) . '</div>')
+            . '</td><td class="text-nowrap">' . $e(date('Y-m-d H:i', $state->checkedAt)) . '</td></tr>';
+    }
+
+    return $panel($body . '<div class="p202-table-wrap"><table class="table p202-table"><thead><tr><th>Now</th>'
+        . '<th>Link</th>'
+        . '<th>Last checked</th></tr></thead><tbody>' . $lines . '</tbody></table></div>');
 }

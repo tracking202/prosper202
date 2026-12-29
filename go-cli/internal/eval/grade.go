@@ -28,7 +28,7 @@ func grade(
 	var failures []string
 
 	if len(e.RunsOneOf) > 0 {
-		if msg := runsOneOfFailure(e.RunsOneOf, e.RunsOneOfExit, runs); msg != "" {
+		if msg := runsOneOfFailure(e, runs); msg != "" {
 			failures = append(failures, msg)
 		}
 	}
@@ -123,6 +123,9 @@ func holdsFigure(text, figure string) bool {
 	return false
 }
 
+// exitPartial is the status of a p202 command that answered in part.
+const exitPartial = 5
+
 // runsMatchedMax bounds how many failed matching runs a failure line names.
 const runsMatchedMax = 5
 
@@ -131,13 +134,14 @@ const runsMatchedMax = 5
 // command that matched and failed is named with its exit status, so the
 // reader of a red run sees "exited 2" (a refusal, an unknown flag from a
 // stale binary) rather than a check that seems to have missed the command.
-func runsOneOfFailure(patterns []string, want int, runs []Invocation) string {
+func runsOneOfFailure(e Expected, runs []Invocation) string {
+	patterns, want := e.RunsOneOf, e.RunsOneOfExit
 	var matched []Invocation
 	for _, run := range runs {
 		if !containsAny(run.Command, patterns) {
 			continue
 		}
-		if run.ExitCode != nil && *run.ExitCode == want {
+		if run.ExitCode != nil && (*run.ExitCode == want || (e.RunsOneOfPartial && *run.ExitCode == exitPartial)) {
 			return ""
 		}
 		matched = append(matched, run)

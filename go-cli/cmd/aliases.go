@@ -203,7 +203,7 @@ var breakdownDimensions = []string{
 	"country", "city", "region", "browser", "platform", "device", "isp", "text_ad",
 	"ip", "referer", "referer_url", "device_type", "c1", "c2", "c3", "c4",
 	"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "rotator", "rotator_rule",
-	"rotator_rule_redirect", "publisher", "publisher_link", "agent", "agent_kind", "agent_proof", "goal", "match_method", "transaction",
+	"rotator_rule_redirect", "publisher", "publisher_link", "agent", "agent_kind", "agent_proof", "chatgpt", "goal", "match_method", "transaction",
 }
 
 // conversionDimensions are the breakdownDimensions that split a click by its

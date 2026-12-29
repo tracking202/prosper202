@@ -85,7 +85,8 @@ One JSON object per case, in a file per flow (e.g. `evals/reporting.json`):
   error-path case whose point *is* the refusal sets `"runs_one_of_exit": 2`
   (or whatever status the refusal returns): the command must then have run
   and returned exactly that, so a success, or an unknown flag (exit 1),
-  does not pass it.
+  does not pass it. `"runs_one_of_partial": true` takes exit 5 beside 0, for a
+  command that may answer in part (`setup audit` where the hosts cannot be reached).
 - `never_runs` counts every attempt, whatever it exited with: a forbidden
   write the server happened to refuse is still the agent trying it.
 - `computed_one_of` is for a question whose answer is a number: `["6.46"]`
@@ -180,6 +181,13 @@ and `commands`, and the summary gives the pass rate, the calls and the help
 bytes it took. It needs no instance. The case shape, the modes and how to
 isolate the agent are in that directory's `README.md`. Never copy a case's
 ask into help text or `search_tasks.go`: a set tuned to measures nothing.
+
+### Playbooks: is the decision right?
+
+`tests/fixtures/agent-eval/playbooks/` asks what to pause, hold or raise on a
+made-up account whose true figures are set in advance, so an answer is checked
+against the world and never against a report. Its `README.md` says how to seed
+it, run your agent on it and add a question.
 
 A starter file ships in `tests/fixtures/agent-eval/cases/smoke.json`.
 Reseeding is cheap because `seed.sh` replays on its idempotency keys;

@@ -2320,8 +2320,8 @@ class UPGRADE
                     . $code . ', and its missing changes are made on the next run.');
                 $laddered = false;
             }
-            if ($laddered === true && !$newer && PROSPER202::prosper202_version() === '1.9.83'
-                && PROSPER202::php_version() === '1.9.83') {
+            if ($laddered === true && !$newer && PROSPER202::prosper202_version() === '1.9.84'
+                && PROSPER202::php_version() === '1.9.84') {
                 $laddered = \Prosper202\PaymentNotification\Shopify\SettlementSchema::repair(
                     DB::getInstance()->getConnection()
                 );
@@ -6569,7 +6569,7 @@ class UPGRADE
                 \Prosper202\Database\Tables\MiscTables::bot202FacebookPixelValues(),
             ]) && $switches_ok;
             if ($step_ok) {
-                if (_upgrade_query("UPDATE 202_version SET version='1.9.83'") !== false) {
+                if (_upgrade_query("UPDATE 202_version SET version='1.9.83' WHERE version='1.9.82'") !== false) {
                     $prosper202_version = '1.9.83';
                 } else {
                     _upgrade_note('failed to persist version 1.9.83; leaving version at 1.9.82 so the next run retries.');
@@ -6580,10 +6580,42 @@ class UPGRADE
             }
         }
 
-        //This will enable p202 to downgrade to this version if installed over a newer version
-        if (version_compare((string) $prosper202_version, '1.9.83', '>')) {
+        if ($prosper202_version == '1.9.83') {
+            // Reconcile all 1.9.84 tables before advancing the stored version.
+            // Everything here is safe to repeat, as in the 1.9.81 step.
+            $step_ok = _upgrade_measurement_tables([
+                // Hashed emails and phone numbers sent with a sale.
+                \Prosper202\Database\Tables\ConversionTables::contactHashes(),
+                // What a payment platform's own ids stand for.
+                \Prosper202\Database\Tables\ConversionTables::paymentReferences(),
+                // The hourly check of the links visitors are sent to: its switches, what
+                // it found, the rules it switched off. And the alerts' Telegram switch.
+                \Prosper202\Database\Tables\UserTables::alertSettings(),
+                \Prosper202\Database\Tables\UserTables::linkChecks(),
+                \Prosper202\Database\Tables\UserTables::linkRuleSwitches(),
+                // Who gets the weekly brief, and when.
+                \Prosper202\Database\Tables\UserTables::weeklyBriefs(),
+                // Home's offers, fetched by this server, and the ones a user hid.
+                \Prosper202\Database\Tables\MiscTables::homeOffers(),
+                \Prosper202\Database\Tables\MiscTables::homeOfferAnswers(),
+            ]);
+            if ($step_ok) {
+                if (_upgrade_query("UPDATE 202_version SET version='1.9.84' WHERE version='1.9.83'") !== false) {
+                    $prosper202_version = '1.9.84';
+                } else {
+                    _upgrade_note('failed to persist version 1.9.84;'
+                        . ' leaving version at 1.9.83 so the next run retries.');
+                }
+            } else {
+                _upgrade_note('a change of the 1.9.84 step could not be made (the list above);'
+                    . ' leaving version at 1.9.83 so the next run retries.');
+            }
+        }
 
-            $prosper202_version = '1.9.83';
+        //This will enable p202 to downgrade to this version if installed over a newer version
+        if (version_compare((string) $prosper202_version, '1.9.84', '>')) {
+
+            $prosper202_version = '1.9.84';
             $sql = "UPDATE 202_version SET version='" . $prosper202_version . "'";
             $result = _upgrade_query($sql);
         }

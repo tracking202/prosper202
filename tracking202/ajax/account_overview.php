@@ -35,20 +35,19 @@ $time = grab_timeframe();
 $from = (string) (int) $time['from'];
 $to = (string) (int) $time['to'];
 
-$mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-$user_sql = "SELECT up.user_pref_show, up.user_cpc_or_cpv, ac.aff_campaign_name, ac.aff_campaign_id, ch.data AS chart_data, ch.chart_time_range
+$user_rows = (new \Prosper202\Database\PageQueries($db))->rows(
+	'SELECT up.user_pref_show, up.user_cpc_or_cpv, ac.aff_campaign_name, ac.aff_campaign_id, ch.data AS chart_data, ch.chart_time_range
 				 FROM 202_users_pref AS up
 				 LEFT OUTER JOIN 202_aff_campaigns AS ac ON (up.user_id = ac.user_id AND ac.aff_campaign_deleted = 0)
 				 LEFT OUTER JOIN 202_charts AS ch ON (up.user_id = ch.user_id)
-				 WHERE up.user_id=" . $mysql['user_id'] . "";
-$user_result = _mysqli_query($user_sql);
-if (!$user_result instanceof mysqli_result) {
-	record_mysql_error($user_sql);
-}
+				 WHERE up.user_id = ?',
+	'i',
+	[(int) $_SESSION['user_id']]
+);
 
 $aff_campaigns = [];
 $user_row = ['user_cpc_or_cpv' => 'cpc', 'chart_data' => '', 'chart_time_range' => ''];
-while ($user_row2 = $user_result->fetch_assoc()) {
+foreach ($user_rows as $user_row2) {
 	$user_row2 = \Prosper202\DataEngine\ReportView::apply($user_row2, $_SESSION['user_id']);
 	$user_row['user_cpc_or_cpv'] = (string) $user_row2['user_cpc_or_cpv'];
 	$user_row['chart_data'] = (string) ($user_row2['chart_data'] ?? '');

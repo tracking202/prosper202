@@ -60,6 +60,7 @@ each refusal against a running instance.
 | `POST` | `/users/{id}/api-keys` | Self with `access_to_personal_settings`, or a user you may manage | Generate a new API key |
 | `POST` | `/users/{id}/api-keys/replace` | Self with `access_to_personal_settings`, or a user you may manage | Replace a key: a new one with the same scope and label, the old one works 24 hours more |
 | `DELETE` | `/users/{id}/api-keys/{keyId}` | Self with `access_to_personal_settings`, or a user you may manage | Delete an API key |
+| `DELETE` | `/users/{id}/api-keys/by-ref/{ref}` | Self with `access_to_personal_settings`, or a user you may manage | Delete an API key you no longer have, by the `ref` the list answers |
 
 API keys are masked after the first 8 characters in list responses. The full key is only returned once, at creation time.
 
@@ -68,6 +69,8 @@ A key can be named when it is created, for what will use it: `"label"` in the bo
 From 1.9.80 each key in the list also carries `last_used_at` (when it last authenticated a request, to within five minutes; `null` when no use is recorded), `last_used_api` (`v1`, `v2` or `v3`), `last_used_client` (the `User-Agent` that request sent, as the client named itself) and `ends_at`. `ends_at` is set on a key that was replaced, in My Account › Personal Settings › API keys, with `POST /users/{id}/api-keys/replace` (body `{"api_key": "<the old key>"}`) or with `p202 user apikey rotate`: the replaced key keeps working for 24 hours and is refused with `401` from then on, with a message saying it was replaced. It stays in the list for seven days after it ends and is then removed. To end a key at once, delete it. Replace answers `409` for a key already replaced and for an AI app's key (connect the app again), and `403` to a scoped caller for a key broader than its own.
 
 From 1.9.82 each key also carries `device_name`: the device an app signed in on ([Signing an app in](35-app-sign-in.md)), or `null` for any other key. Such a key is ended with **Sign out this device** in My Account, by the app itself (`POST /connect/revoke`) or with `DELETE`; replacing it answers `409`.
+
+From 1.9.84 each key also carries `ref`, which names it where the key itself is not known. It is the key's SHA-256 and signs in to nothing. `DELETE /users/{id}/api-keys/by-ref/{ref}` deletes that key; `p202 user apikey delete <user_id> --ref <ref>` does the same. With `?staged=1` the delete is proposed for a person to approve, which a delete that names the key itself cannot be: the proposal would show a working key to everyone who reviews it.
 
 ### What a key did
 
@@ -105,18 +108,22 @@ staged (`?staged=1`).
 | `GET` | `/users/{id}/alert-settings` | The settings, where the alerts can go (`delivers_to`) and `limits` |
 | `PUT` | `/users/{id}/alert-settings` | Change any of the settings below |
 | `GET` | `/users/{id}/alerts?days=30&limit=20` | The alerts raised, the latest seen first; `days` up to 90, `limit` up to 200 |
+| `GET` | `/users/{id}/watched-links` | The offers and landing pages checked every hour and what the last check found |
 
 | Field | Value | Default |
 | ----- | ----- | ------- |
 | `enabled` | raise alerts at all | on |
-| `notify_email`, `notify_slack`, `notify_webhook` | send them there | on |
+| `notify_email`, `notify_slack`, `notify_telegram`, `notify_webhook` | send them there | on |
+| `check_links` | check the links visitors are sent to every hour | on |
+| `open_offer_links` | also open each offer's link once a day, and hourly while it is down, which its network may count as a click | off |
+| `switch_off_dead_rules` | switch a redirector's rule off while every link it sends to is down | off |
 | `gap_multiple` | 2 to 20: how many times its usual gap a campaign may go without a conversion | 5 |
 | `min_conversions` | 3 to 1000: the converting hours in 7 days that make a campaign steady | 10 |
 | `daily_cost_cap` | 0 to 9999999.99: a day's cost with no conversion that is an alert; 0 is no cap | 0 |
 
 A field left out keeps its value; an unknown field or a value out of range is
 a 422 naming it. `delivers_to` has the email address and whether a Slack
-webhook is set, never the webhook's address.
+webhook and a Telegram bot are set, never the webhook's address or the bot's token.
 
 ```bash
 curl -s -X PUT "$P202/api/v3/users/1/alert-settings" -H "Authorization: Bearer $KEY" \
@@ -129,6 +136,28 @@ whether it is still going on (`active`), how it was sent (`delivery`:
 `delivery_note`) and whether it was `dismissed`. `truncated` says there are
 more than `limit`. To show and dismiss what needs attention, alerts and the
 rest, use [`GET /dashboard/attention`](34-attention.md).
+
+Each watched link has its `kind` (`offer`, `landing_page`,
+`redirector_default` or `redirector_rule`), `name`, `host`, `status` (`ok`,
+`failing` after one failed check, `down` after two, or `unknown`), `detail`
+in words, and the `route` it took when it was opened. `checking` says whether
+the checks are on, and `rules_switched_off` lists the redirector rules that
+are off because their links are down.
+
+## Weekly Brief Endpoints
+
+Account › **Weekly brief** ([what it says](../features/weekly-brief.md)).
+Both ask what the preferences ask: your own with
+`access_to_personal_settings`, or a user you may manage. The `PUT` can be
+staged (`?staged=1`).
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| `GET` | `/users/{id}/weekly-brief` | `enabled`, `next_at`, `sent_at`, `problem` (why the last one due was not sent) and `sent_to` |
+| `PUT` | `/users/{id}/weekly-brief` | `{"enabled": true}` or `{"enabled": false}` |
+
+A user whose role may not see campaign figures cannot be sent one: turning it
+on for them is a 422. The channels are the alert settings' own.
 
 ## Click Filter Endpoints
 
@@ -273,11 +302,14 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_cpc_or_cpv` | `cpc`, `cpv` | report pages |
 | `chart_time_range` | `hours`, `days` | Overview chart (kept in `202_charts`, where the chart reads it) |
 | `cb_key` | at most 250 characters (changing it resets `cb_verified`). `""` removes it | Integrations |
+| `digistore24_passphrase` | the SHA passphrase of the Digistore24 IPN connection that sends to `tracking202/static/digistore24.php`, which you make up and enter in both places: 8 to 250 letters, digits and punctuation, stored trimmed and sealed (`documentation/features/integration-secrets.md`). `""` removes it | Integrations |
 | `ipqs_api_key` | at most 250 characters. `""` removes it | Integrations |
 | `jvzoo_ipn_secret_key` | the JVZIPN secret key (JVZoo, My Account › Account Details › Seller Settings) both JVZoo URLs are verified with, stored trimmed: at most 250 characters of text (a line break, a control character or bytes that are not UTF-8 are refused, since no notification would verify with them). `""` removes it | Integrations |
 | `paykickstart_ipn_secret_keys` | the keys PayKickstart's product IPN is verified with, one for each PayKickstart campaign, separated by commas, spaces or new lines: at most 20, each 8 to 128 letters, digits and punctuation other than the comma. The list **replaces** every stored key (none can be read back), so send them all. A key that is not one is refused by its place in the list, never by its text. `""` removes it | Integrations |
 | `shopify_webhook_secret` | the secret Shopify signs the store's webhooks with (Settings › Notifications › Webhooks, or a custom app's client secret), which `tracking202/static/shopify.php` verifies `X-Shopify-Hmac-Sha256` with, stored trimmed and sealed (it replaces the stored one at once, with no overlap; `documentation/features/integration-secrets.md`): 16 to 250 letters, digits and punctuation. `""` removes it | Integrations |
 | `user_slack_incoming_webhook` | an `https://` URL at a public address: refused when it names a private, loopback, link-local or metadata address, a local name, a user name or a fragment (`P202_WEBHOOK_ALLOW_NETWORKS` in `202-config.php` admits the operator's own network). Each notice is checked again when it is sent, and one that fails is tried again for about three days. `""` removes it | Integrations |
+| `stripe_webhook_secrets` | the signing secrets of the Stripe webhook endpoints that send to `tracking202/static/stripe.php`, each starting `whsec_`, separated by commas, spaces or new lines: at most 10, stored sealed (`documentation/features/integration-secrets.md`). The list **replaces** every stored secret (none can be read back), so send them all. One that is not a signing secret is refused by its place in the list, never by its text. `""` removes it | Integrations |
+| `user_telegram_bot` | the bot's token as `@BotFather` gave it, a space, and the chat: its ID (a whole number, negative for a group or channel) or a public channel's `@name`. Each notice is tried again for about three days. `""` removes it | Integrations |
 | `zaxaa_api_signature` | at most 250 characters, none a line break or a control character. `""` removes it | Integrations |
 | `user_ltv_customer_cparam` | `0` (off), `1`-`4` (c1-c4) | LTV › Settings |
 | `user_ltv_personalization_fields` | comma list of `first_name`, `last_name`, `company`, `city`, `country`, `cf:<field_key>`, `rec:next_offer` | LTV › Settings |

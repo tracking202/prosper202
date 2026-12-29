@@ -162,12 +162,14 @@ final class UserDataPurge
      */
     public const CONVERSION_STATEMENTS = [
         'DELETE FROM 202_conversion_uploads WHERE user_id = ?',
+        'DELETE FROM 202_conversion_contact_hashes WHERE user_id = ?',
         'DELETE FROM 202_offline_conversion_names WHERE user_id = ?',
         // The requests the inbound log kept for the account.
         'DELETE FROM 202_inbound_log WHERE user_id = ?',
         'DELETE FROM 202_inbound_log_prune WHERE user_id = ?',
         'DELETE FROM 202_postback_queue WHERE user_id = ?',
         'DELETE FROM 202_held_payment_notifications WHERE user_id = ?',
+        'DELETE FROM 202_payment_references WHERE user_id = ?',
         'DELETE FROM 202_shopify_pending_refunds WHERE user_id = ?',
         'DELETE FROM 202_shopify_refund_transactions WHERE user_id = ?',
     ];
@@ -177,7 +179,7 @@ final class UserDataPurge
 
     private const ACK_COUNTER_PURGE = 'DELETE FROM 202_notification_ack_counters WHERE user_id = ?';
 
-    /** Queued traffic-source postbacks, where corrections to them would go, the destinations and their deliveries, the ad platform connections and queued Slack notices: a deleted account's never go out. */
+    /** Queued traffic-source postbacks, where corrections to them would go, the destinations and their deliveries, the ad platform connections and queued Slack and Telegram notices: a deleted account's never go out. */
     private const NOTIFICATION_STATEMENTS = [
         'DELETE FROM 202_notification_pending WHERE user_id = ?',
         self::ACK_COUNTER_PURGE,
@@ -230,8 +232,14 @@ final class UserDataPurge
         'DELETE FROM 202_alert_settings WHERE user_id = ?',
         'DELETE FROM 202_alert_state WHERE user_id = ?',
         'DELETE FROM 202_alert_log WHERE user_id = ?',
+        'DELETE FROM 202_link_checks WHERE user_id = ?',
+        'DELETE FROM 202_link_rule_switches WHERE user_id = ?',
         // Whether the user is told of proposed changes, and the ones waiting for a notice.
         'DELETE FROM 202_proposal_notices WHERE user_id = ?',
+        // Whether the user gets the weekly brief.
+        'DELETE FROM 202_weekly_briefs WHERE user_id = ?',
+        // The Home offers the user hid.
+        'DELETE FROM 202_home_offer_answers WHERE user_id = ?',
         // The AI agent limits and the log of what they decided.
         'DELETE FROM 202_agent_guard WHERE user_id = ?',
         'DELETE FROM 202_agent_guard_log WHERE user_id = ?',

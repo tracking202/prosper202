@@ -120,7 +120,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		prosper_log('login', 'Invalid credentials for username ' . $username);
 	}
 
-	if ($error && $user_row && !empty($user_row['user_slack_incoming_webhook'])) {
+	if ($error && $user_row) {
 		$slack = Slack::forAccount($db, (int) $user_row['user_id']);
 		$slack?->push('failed_login', ['username' => $username, 'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown']);
 	}

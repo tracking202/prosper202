@@ -12,23 +12,14 @@ if (!$userObj->hasPermission("access_to_setup_section")) {
 
 // Initialize variables to prevent undefined variable warnings
 $error = [];
-$html = [];
-$mysql = [];
-$selected = [];
 $add_success = false;
 $delete_success = false;
 $editing = false;
-$copying = false;
 
 $slack = false;
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username FROM 202_users AS 2u WHERE 2u.user_id = '".$mysql['user_own_id']."'";
-$user_results = $db->query($user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
+$queries = new \Prosper202\Database\PageQueries($db);
+$accountId = (int) $_SESSION['user_id'];
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]);
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
@@ -53,9 +44,6 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
 	}
 
 	if (!$error) {
-		$mysql['rotator_name'] = $db->real_escape_string($_POST['rotator_name']);
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-
 		if ($editing == true) {
             // Renamed only when it is the account's own. The UPDATE named the
             // account, so another account's redirector, or one removed, was
@@ -64,43 +52,28 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             $renameId = is_string($rawRenameId) && preg_match('/\A[1-9][0-9]{0,9}\z/', $rawRenameId) === 1
                 ? (int) $rawRenameId : 0;
             $renameName = (string) $_POST['rotator_name'];
-            $renameUserId = (int) $_SESSION['user_id'];
-            $renamed = false;
-            try {
-                $rotatorConn = new \Prosper202\Database\Connection($db);
-                $renamed = $rotatorConn->transaction(
-                    static function () use ($rotatorConn, $renameId, $renameName, $renameUserId): bool {
-                        $owned = $rotatorConn->prepareWrite('SELECT id FROM 202_rotators WHERE id = ? AND user_id = ? FOR UPDATE');
-                        $rotatorConn->bind($owned, 'ii', [$renameId, $renameUserId]);
-                        if ($rotatorConn->fetchOne($owned) === null) {
-                            return false;
-                        }
-                        $rename = $rotatorConn->prepareWrite('UPDATE 202_rotators SET name = ?'
-                            . ' WHERE id = ? AND user_id = ?');
-                        $rotatorConn->bind($rename, 'sii', [$renameName, $renameId, $renameUserId]);
-                        $rotatorConn->executeUpdate($rename);
-
-                        return true;
+            $renamed = $queries->connection->transaction(
+                static function () use ($queries, $renameId, $renameName, $accountId): bool {
+                    if ($queries->row('SELECT id FROM 202_rotators WHERE id = ? AND user_id = ? FOR UPDATE', 'ii', [$renameId, $accountId]) === null) {
+                        return false;
                     }
-                );
-            } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception $e) {
-                record_mysql_error($db, 'UPDATE 202_rotators (redirector ' . $renameId . ')', $e->getMessage());
-            }
+                    $queries->write('UPDATE 202_rotators SET name = ? WHERE id = ? AND user_id = ?', 'sii', [$renameName, $renameId, $accountId]);
+
+                    return true;
+                }
+            );
             if (!$renamed) {
                 $error['rotator_id'] = 'That redirector was not found on this account. Nothing was saved.';
             }
 		} else {
-			$sql = "INSERT INTO 202_rotators SET name='" . $mysql['rotator_name'] . "', user_id='" . $mysql['user_id'] . "'";
-            if (_mysqli_query($db, $sql) === false) {
-                record_mysql_error($sql);
-            }
-			$rotator_id = \Prosper202\Audit\AuditedMysqli::insertIdOf($db);
+			$rotator_id = $queries->insert('INSERT INTO 202_rotators SET name = ?, user_id = ?', 'si', [$_POST['rotator_name'], $accountId]);
 
-			// public_id is derived from insert_id, so only generate it for the INSERT path
-			$sql = "UPDATE 202_rotators SET public_id='" . random_int(1, 9) . $rotator_id . random_int(1, 9) . "' WHERE id='" . $rotator_id . "' AND user_id='" . $mysql['user_id'] . "'";
-            if (_mysqli_query($db, $sql) === false) {
-                record_mysql_error($sql);
-            }
+			// public_id is derived from the new id, so only the INSERT path makes one
+			$queries->write(
+				'UPDATE 202_rotators SET public_id = ? WHERE id = ? AND user_id = ?',
+				'sii',
+				[random_int(1, 9) . $rotator_id . random_int(1, 9), $rotator_id, $accountId]
+			);
 		}
 
         if (!$error) {
@@ -131,33 +104,19 @@ if (isset($_GET['delete_rotator_id'])) {
         $rawRotatorId = $_GET['delete_rotator_id'];
         $deleteRotatorId = is_string($rawRotatorId) && preg_match('/\A[1-9][0-9]{0,9}\z/', $rawRotatorId) === 1
             ? (int) $rawRotatorId : 0;
-        $deleteUserId = (int) $_SESSION['user_id'];
-        try {
-            $rotatorConn = new \Prosper202\Database\Connection($db);
-            $delete_success = $rotatorConn->transaction(
-                static function () use ($rotatorConn, $deleteRotatorId, $deleteUserId): bool {
-                    $owned = $rotatorConn->prepareWrite('SELECT id FROM 202_rotators WHERE id = ? AND user_id = ? FOR UPDATE');
-                    $rotatorConn->bind($owned, 'ii', [$deleteRotatorId, $deleteUserId]);
-                    if ($rotatorConn->fetchOne($owned) === null) {
-                        return false;
-                    }
-                    foreach ([
-                        ['DELETE FROM 202_rotator_rules_criteria WHERE rotator_id = ?', [$deleteRotatorId]],
-                        ['DELETE FROM 202_rotator_rules_redirects WHERE rule_id IN (SELECT id FROM 202_rotator_rules WHERE rotator_id = ?)', [$deleteRotatorId]],
-                        ['DELETE FROM 202_rotator_rules WHERE rotator_id = ?', [$deleteRotatorId]],
-                        ['DELETE FROM 202_rotators WHERE id = ? AND user_id = ?', [$deleteRotatorId, $deleteUserId]],
-                    ] as [$deleteSql, $deleteParams]) {
-                        $stmt = $rotatorConn->prepareWrite($deleteSql);
-                        $rotatorConn->bind($stmt, str_repeat('i', count($deleteParams)), $deleteParams);
-                        $rotatorConn->executeUpdate($stmt);
-                    }
-
-                    return true;
+        $delete_success = $queries->connection->transaction(
+            static function () use ($queries, $deleteRotatorId, $accountId): bool {
+                if ($queries->row('SELECT id FROM 202_rotators WHERE id = ? AND user_id = ? FOR UPDATE', 'ii', [$deleteRotatorId, $accountId]) === null) {
+                    return false;
                 }
-            );
-        } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception $e) {
-            record_mysql_error($db, 'DELETE FROM 202_rotators (redirector ' . $deleteRotatorId . ')', $e->getMessage());
-        }
+                $queries->write('DELETE FROM 202_rotator_rules_criteria WHERE rotator_id = ?', 'i', [$deleteRotatorId]);
+                $queries->write('DELETE FROM 202_rotator_rules_redirects WHERE rule_id IN (SELECT id FROM 202_rotator_rules WHERE rotator_id = ?)', 'i', [$deleteRotatorId]);
+                $queries->write('DELETE FROM 202_rotator_rules WHERE rotator_id = ?', 'i', [$deleteRotatorId]);
+                $queries->write('DELETE FROM 202_rotators WHERE id = ? AND user_id = ?', 'ii', [$deleteRotatorId, $accountId]);
+
+                return true;
+            }
+        );
         if (!$delete_success) {
             $error['delete_rotator'] = 'That redirector was not found on this account. Nothing was removed.';
         } elseif ($slack) {
@@ -189,18 +148,18 @@ $self = $base . 'tracking202/setup/rotator.php';
 $token = (string) ($_SESSION['token'] ?? '');
 $uid = (int) $_SESSION['user_id'];
 
-$rotators = p202_setup_rows($db, "SELECT * FROM `202_rotators` WHERE `user_id`='" . $uid . "' ORDER BY `name` ASC");
+$rotators = p202_setup_rows($db, "SELECT * FROM `202_rotators` WHERE `user_id`=? ORDER BY `name` ASC", 'i', [$uid]);
 $rulesByRotator = [];
 $ruleOrder = \Prosper202\Rotator\RuleOrder::orderBy('r');
-foreach (p202_setup_rows($db, "SELECT r.* FROM 202_rotator_rules AS r INNER JOIN 202_rotators AS ro ON (ro.id = r.rotator_id) WHERE ro.user_id = '" . $uid . "' " . $ruleOrder) as $rule) {
+foreach (p202_setup_rows($db, "SELECT r.* FROM 202_rotator_rules AS r INNER JOIN 202_rotators AS ro ON (ro.id = r.rotator_id) WHERE ro.user_id = ? " . $ruleOrder, 'i', [$uid]) as $rule) {
 	$rulesByRotator[(int) $rule['rotator_id']][] = $rule;
 }
 $criteriaByRule = [];
-foreach (p202_setup_rows($db, "SELECT c.* FROM 202_rotator_rules_criteria AS c INNER JOIN 202_rotators AS ro ON (ro.id = c.rotator_id) WHERE ro.user_id = '" . $uid . "' ORDER BY c.id ASC") as $criterion) {
+foreach (p202_setup_rows($db, "SELECT c.* FROM 202_rotator_rules_criteria AS c INNER JOIN 202_rotators AS ro ON (ro.id = c.rotator_id) WHERE ro.user_id = ? ORDER BY c.id ASC", 'i', [$uid]) as $criterion) {
 	$criteriaByRule[(int) $criterion['rule_id']][] = $criterion;
 }
 $redirectsByRule = [];
-foreach (p202_setup_rows($db, "SELECT rr.* FROM 202_rotator_rules_redirects AS rr INNER JOIN 202_rotator_rules AS r ON (r.id = rr.rule_id) INNER JOIN 202_rotators AS ro ON (ro.id = r.rotator_id) WHERE ro.user_id = '" . $uid . "' ORDER BY rr.id ASC") as $redirect) {
+foreach (p202_setup_rows($db, "SELECT rr.* FROM 202_rotator_rules_redirects AS rr INNER JOIN 202_rotator_rules AS r ON (r.id = rr.rule_id) INNER JOIN 202_rotators AS ro ON (ro.id = r.rotator_id) WHERE ro.user_id = ? ORDER BY rr.id ASC", 'i', [$uid]) as $redirect) {
 	$redirectsByRule[(int) $redirect['rule_id']][] = $redirect;
 }
 
@@ -220,20 +179,16 @@ foreach ($campaignOptions as $group) {
 $pageOptions = [];
 foreach (p202_setup_rows($db, "SELECT lp.landing_page_id, lp.landing_page_nickname, lp.landing_page_type FROM 202_landing_pages AS lp"
 	. " LEFT JOIN 202_aff_campaigns AS ac ON (ac.aff_campaign_id = lp.aff_campaign_id AND ac.user_id = lp.user_id)"
-	. " WHERE lp.user_id = '" . $uid . "' AND COALESCE(lp.landing_page_deleted,0) = 0"
+	. " WHERE lp.user_id = ? AND COALESCE(lp.landing_page_deleted,0) = 0"
 	. " AND (lp.landing_page_type = 1 OR (ac.aff_campaign_id IS NOT NULL AND COALESCE(ac.aff_campaign_deleted,0) = 0))"
-	. " ORDER BY lp.landing_page_type, lp.landing_page_nickname") as $page) {
+	. " ORDER BY lp.landing_page_type, lp.landing_page_nickname", 'i', [$uid]) as $page) {
 	$pageOptions[(string) $page['landing_page_id']] = (string) $page['landing_page_nickname'] . ((string) $page['landing_page_type'] === '1' ? ' (advanced)' : ' (simple)');
 }
 
 $criterionTypes = \Prosper202\Rotator\CriterionMatcher::TYPES;
 
 // What each rule would do with a visitor that its maker should hear before the traffic does (NeverMatches).
-try {
-	$matchAccount = \Prosper202\Rotator\NeverMatches::account(new \Prosper202\Database\Connection($db), $uid);
-} catch (\Throwable $matchAccountError) {
-	record_mysql_error($db, 'reading what the redirector rules of account ' . $uid . ' can ask', $matchAccountError->getMessage());
-}
+$matchAccount = \Prosper202\Rotator\NeverMatches::account($queries->connection, $uid);
 // The account's own MaxMind ISP setting, the one its redirects read (ClickPathReads::redirectorTracker()).
 $ispEnabled = $matchAccount['isp'];
 $integrationsUrl = $base . '202-account/api-integrations.php#ipqs';

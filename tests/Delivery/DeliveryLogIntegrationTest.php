@@ -133,7 +133,10 @@ final class DeliveryLogIntegrationTest extends TestCase
 
     public function testARoleSeesAndReplaysOnlyItsChannels(): void
     {
-        self::assertSame(['webhook', 'slack'], DeliveriesController::channelsFor(static fn (string $p): bool => $p === 'access_to_api_integrations'));
+        self::assertSame(
+            ['webhook', 'slack', 'telegram'],
+            DeliveriesController::channelsFor(static fn (string $p): bool => $p === 'access_to_api_integrations')
+        );
         self::assertSame(['export'], DeliveriesController::channelsFor(static fn (string $p): bool => $p === 'view_attribution_reports'));
         self::assertSame(['postback', 'destination'], DeliveriesController::channelsFor(
             static fn (string $p): bool => in_array($p, ['access_to_setup_section', 'access_to_campaign_data'], true)));
@@ -262,12 +265,14 @@ final class DeliveryLogIntegrationTest extends TestCase
         for ($i = 0; $i < 60; $i++) {
             self::delivery($webhook, 100 + $i, 'delivered');
             self::delivery(self::USER, 100 + $i, 'delivered', ['channel' => 'slack']);
+            self::delivery(self::USER, 100 + $i, 'delivered', ['channel' => 'telegram']);
             self::delivery(1 + $i, 100 + $i, 'delivered', ['channel' => 'export']);
             self::postback($conv, 100 + $i, 'sent', ['destination' => $i]);
             self::sent($destination, 100 + $i, 'sent', ['conv_id' => $conv + $i]);
             // What failed for others must not be read to find this account's.
             self::delivery($webhook + 1, 100 + $i, 'failed', ['user_id' => self::OTHER]);
             self::delivery(self::OTHER, 100 + $i, 'failed', ['user_id' => self::OTHER, 'channel' => 'slack']);
+            self::delivery(self::OTHER, 100 + $i, 'failed', ['user_id' => self::OTHER, 'channel' => 'telegram']);
             self::delivery(100 + $i, 100 + $i, 'failed', ['user_id' => self::OTHER, 'channel' => 'export']);
             self::postback($conv + 1 + $i, 100 + $i, 'failed', ['user_id' => self::OTHER]);
             self::sent($destination + 1, 100 + $i, 'failed', ['conv_id' => $conv + $i, 'user_id' => self::OTHER]);

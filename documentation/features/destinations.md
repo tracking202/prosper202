@@ -346,7 +346,10 @@ destination is sent, for your visitors; this section is the detail.
   terms the browser reference OpenAI's pixel set on your landing page
   (its `__obref` cookie, [kept with the click](chatgpt-ads.md#4-put-openais-pixel-on-your-landing-page))
   goes as `user.obref`, unchanged. The raw
-  values are never written to the queue, the log or an error.
+  values are never written to the queue, the log or an error. Hashes your own
+  server sends with the sale (`hashed_email` and `hashed_phone` on
+  [`POST /conversions`](../api/10-conversions.md#hashed-email-and-phone)) go
+  beside the customer's under the same switch.
 - **How much of the IP address goes** is each destination's own *IP
   address* setting (`ip_address`): `full` (the default) sends it as the
   click stored it, `truncated` (*Network only*) sends only its network (an

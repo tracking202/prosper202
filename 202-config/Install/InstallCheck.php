@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Install;
 
 use Prosper202\Setup\TestAccount;
+use Prosper202\Update\ReleaseFileList;
 
 /** Whether an install is as it should be. Changes nothing. */
 final readonly class InstallCheck
@@ -71,6 +72,23 @@ final readonly class InstallCheck
         });
 
         return $state;
+    }
+
+    /** Whether what runs is what was released. An install that was not made from a release zip is not asked. */
+    public function releaseFiles(): void
+    {
+        $changed = ReleaseFileList::changed($this->root);
+        if ($changed === null) {
+            return;
+        }
+        $this->report->set('core_files_changed', count($changed));
+        $this->report->add(
+            'release-files',
+            $changed === [] ? InstallReport::DONE : InstallReport::UNCONFIRMED,
+            $changed === [] ? "Every file of the application is the release's" : count($changed)
+                . ' files of the application are not as they were released: ' . ReleaseFileList::named($changed)
+                . '. An upgrade puts the release\'s own in their place'
+        );
     }
 
     /** An install is in use from here on; until then it only runs. */

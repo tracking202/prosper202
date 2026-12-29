@@ -63,6 +63,7 @@ record links only to the caller's own records
 | Day Parting / Week Parting | `/reports/daypart`, `/reports/weekpart` | `p202 report daypart`, `report weekpart` | ✅ |
 | Analyze › Bot Clicks | `/reports/bot-clicks` | `p202 report bot-clicks` (`--print request\|exclusions\|placement-exclusions` for the texts to copy) | ✅ |
 | Analyze › Bot Clicks, the AI agents table | `/reports/groups?by=agent_kind,agent,agent_proof`, `agent_id` and `agent_kind` on every `/reports/*` | `p202 report groups --by agent_kind,agent,agent_proof`, `--agent-id`, `--agent-kind` | ✅ |
+| Analyze › Referers, the From ChatGPT table | `/reports/breakdown?breakdown=chatgpt`, `chatgpt` on every `/reports/*` | `p202 report breakdown --breakdown chatgpt`, `--chatgpt` | ✅ |
 | Analyze › Hour by Day | `/reports/hour-by-day` | `p202 report hour-by-day` (`--paste google\|microsoft\|meta` for the schedules) | ✅ |
 | Group Overview (up to four groupings, nested, with subtotals) | `GET /reports/groups?by=…` (Goal / source is `goal`, Transaction ID `transaction`) | `p202 report groups --by …` | ◐ every level but Publisher/User, which is one group in an account's own report: the user its clicks belong to. The publishers its links credited are `publisher` |
 | Channel Mix (what each traffic source's spend adds to total sales, and the budget move to make) | `GET /reports/channel-mix` | `p202 report channel-mix` (`--weekly`) | ✅ |
@@ -116,15 +117,18 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Personal Settings: profile, password, time zone, currency, report and privacy preferences | `/users/{id}`, `/users/{id}/preferences` | `p202 user update`, `p202 user prefs get/update` | ✅ |
 | Personal Settings: Click filtering (the checks, the repeat window, the address list, testing an address) | `/users/{id}/click-filter` | `p202 click-filter get/set/list/test` | ✅ |
 | Personal Settings: Money-loss alerts (the settings, the alerts raised) | `/users/{id}/alert-settings`, `/users/{id}/alerts` | `p202 alert get/set/list` | ◐ Send a test alert is the page's only |
+| Setup › Check Links: the links being watched | `/users/{id}/watched-links` | `p202 alert links` | ✅ |
 | Home: money-loss alerts and the account's notices | `/dashboard/attention`, `/dashboard/attention/{item}/dismiss`, `…/restore` | `p202 attention list/dismiss/restore`; dismissing has no page, and hides the item from Home | ✅ |
 | Personal Settings: REST API keys | `/users/{id}/api-keys` | `p202 user apikey create/list/rotate/delete`, `p202 whoami` | ✅ |
 | Account › AI agent limits (on or off, mode, caps, steps, approvals, kill switch and what it paused, recent decisions) | `/agent-guard`, `/agent-guard/kill`, `/agent-guard/reset`, `/agent-guard/log` | `p202 agent-guard show/set/kill/reset/log`; `agent-guard check` (`POST /agent-guard/check`) has no page | ✅ |
+| Account › Weekly brief (last week in one read, sending it on Mondays) | `GET /reports/weekly-brief`, `/users/{id}/weekly-brief` | `p202 brief show/status/set` | ✅ |
 | Account › Proposed changes (each proposal in words, approve, discard) | `/staged-changes`, `/staged-changes/{id}/review`, `/staged-changes/{id}/apply`, `/staged-changes/{id}/discard` | `p202 change list/show/apply/discard` | ◐ the notice of a new proposal is set on the page |
 | Account › Referral tokens: token on the links, event ledger on or off | `GET`/`PUT /referral/settings`, `GET /referral/ledger` | `p202 referral settings`, `settings set`, `ledger` | ✅ |
-| Account › Key activity (what each key read, changed and proposed, by area; revoke) | `DELETE /users/{id}/api-keys/{keyId}` for the revoke; last use in `/users/{id}/api-keys` | `p202 user apikey list/delete` | ◐ the record by area is the page's |
+| Account › Key activity (what each key read, changed and proposed, by area; revoke) | `DELETE /users/{id}/api-keys/{keyId}` or `…/by-ref/{ref}` for the revoke; last use in `/users/{id}/api-keys` | `p202 user apikey list/delete` | ◐ the record by area is the page's |
 | Personal Settings: the my.prosper202.com customer key, LPO pairing | — | — | — hosted service |
 | Settings: what's new in the installed version | `/system/release-notes` | `p202 system release-notes` (`--since` for every later version) | ✅ |
 | Settings: versions, cron, DataEngine, memcache, database size | `/system/info`, `/system/cron`, `/system/dataengine`, `/system/db-stats`, `/system/metrics` | `p202 system info`, `system cron`, `system dataengine`, `system db-stats`, `system metrics` | ✅ |
+| Settings: Download diagnostics, for support | `/system/diagnostics` | `p202 system diagnostics` | ✅ |
 | Settings: tables that are not partitioned, and the SQL | `/system/partitions` | `p202 system partitions [--sql]` | ✅ |
 | Settings: login log | `/system/login-log` | `p202 system login-log` | ✅ |
 | Settings: click-data retention, request header retention, delete before a date | `/system/retention`, `/system/retention/delete-before` | `p202 system retention show/set/delete-before` | ✅ |

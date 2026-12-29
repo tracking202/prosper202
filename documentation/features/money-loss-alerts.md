@@ -118,27 +118,79 @@ pass a new drop off as itself. Which incidents are open is kept with the
 alerts' other records; the click IDs are the ones the click path already
 keeps.
 
+**Link down.** Offers are paused and landing pages break without notice, and
+the ads keep sending visitors to them. Once an hour the cron job checks every
+offer URL and landing page your clicks went to in the last 7 days, and every
+destination of the redirectors those clicks went through, with each
+redirector's default. A link is down when two checks in a row fail: the
+second an hour later, or a few seconds later when the answer is one an hour
+would not change (HTTP 404 or 410, a certificate browsers refuse). One alert
+names the links that are down; another that goes down later is told again.
+
+What is checked depends on the link:
+
+- A **landing page** is opened, and its redirects are followed, up to 10.
+- An **offer URL** is not opened, because a network can count that as a
+  click. Its host is looked up and connected to, and its certificate is
+  checked, which no network counts. That finds a site that is gone; it does
+  not find an offer the network has paused. **Open each offer link once a
+  day** (off by default) opens it as a landing page is, once a day, and
+  again the next hour when that failed or found something new. While it is
+  down it is opened once an hour, so you hear when it is back.
+
+An answer that may be only for this check (HTTP 401, 403, 405, 406, 407,
+408, 425, 429, 451 or 999) is shown as *Can't tell* and never alerted. So is
+a URL whose host is filled in for each click, or that names a private
+address. In a URL that is opened, each `[[token]]` is sent as `p202check`.
+When three or more sites were checked and none answered, the server
+Prosper202 runs on is likelier to be offline than all of them down, so a link
+then takes four failed checks to count as down. A run stops after 90 seconds and the next one starts
+with the links not checked for longest.
+
+**Link goes somewhere new.** For a link that is opened, the check keeps the
+hosts it goes through and whether your click's values (the `[[subid]]` and
+the others) are still in the address it ends on. When two checks in a row
+find a route never seen before, or the values gone, you are alerted once,
+and the new route is then a known one: up to 10 are kept, so a network that
+takes turns between a few domains is told once for each. A `www.` added or
+dropped, a step to https and a new path on the same host are not changes.
+
+**Switch off a redirector rule while its links are down** (off by default)
+switches a rule off when every link it sends to is down and the redirector's
+default answers, so its visitors go to the next rule that matches or to the
+default. The rule is switched on again when one of its links answers, or
+when you turn this, the link checks or the alerts off. A rule you switch back
+on yourself is left on until its links have answered again.
+
+**Setup › Check Links** lists the links being watched and what the last
+check found, as `p202 alert links` and [`GET
+/users/{id}/watched-links`](../api/14-users.md#money-loss-alert-endpoints)
+do. To check none, turn off **Check my links every hour** on the settings
+card.
+
 Conversions are counted by when they arrived. A reversal does not count as
 one. Each alert is sent once per incident.
 
 ## Where alerts go
 
-Each channel uses your own account's settings. By default all three are on,
+Each channel uses your own account's settings. By default all are on,
 and each sends only where it has somewhere to go:
 
 - **Email**: your account's email address, sent through the server's
   `mail()`. If the server cannot send email, the failure is logged.
 - **Slack**: only if you have set an incoming webhook under Account › API
   integrations.
+- **Telegram**: only if you have connected a bot under Account › API
+  integrations.
 - **Webhooks**: your account webhooks (`p202 ltv webhooks create`, or
   `POST /ltv/webhooks`) subscribed to `alert.conversions_stopped`,
   `alert.spend_without_conversions`, `alert.postback_refusals_spiked`,
-  `alert.click_ids_missing`, or every event (`*`). They are signed and
+  `alert.click_ids_missing`, `alert.link_down`, `alert.link_changed`, or every event (`*`). They are signed and
   retried as every webhook event is; see [the payloads](../api/20-ltv.md).
 
-An account with no email address, no Slack webhook and no subscribed webhook
+An account with no email address, Slack webhook, Telegram bot or subscribed webhook
 is sent nothing; its alerts are still listed in the app. You can also switch
-all three off and keep the alerts on: they are then shown in the app only.
+all of them off and keep the alerts on: they are then shown in the app only.
 
 ## In the app
 
@@ -146,7 +198,7 @@ Every alert is also listed on **Home** (the last 7 days) and on the settings
 card (the last 30 days) from the moment it is raised, whatever became of its
 message: when it was first seen, whether the problem is still going on (the
 last hourly run still found it), a link to the page that shows the problem,
-and how it was sent, or why each channel did not take it. A server whose
+and how it was sent, which channels failed and why, and, when nothing took it, which had nowhere to send it. A server whose
 `mail()` accepts a message and never delivers it cannot hide an alert there.
 The list keeps an alert for 90 days after its problem was last seen.
 
@@ -162,7 +214,7 @@ settings can be read and changed there too
 Each message carries the same link when the install's address is known (see
 below): the
 Inbound Log for conversions that stopped and for refused postbacks, the
-campaign for spend with no conversions, Check Links for missing click IDs. Webhook payloads carry it as `url`.
+campaign for spend with no conversions, Check Links for missing click IDs and for the links being watched. Webhook payloads carry it as `url`.
 
 ## Send a test alert
 
@@ -176,7 +228,7 @@ alerts is dead or switched off. Webhooks receive it as the event
 event. A test is not listed as an alert, and an account can send one every
 30 seconds.
 
-Every email and Slack message ends with a line saying how to turn the alerts
+Every message ends with a line saying how to turn the alerts
 off. The line, and the link to the problem, carry this install's address when
 it is known. The host is always the tracking domain stored for user 1, never
 the address a request came in on. A cron job fetched through the web server

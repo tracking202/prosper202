@@ -83,9 +83,6 @@ final class LookupTablesWrittenOnlyByRepositoriesTest extends TestCase
         'api/v3/Controller.php' => [
             'INSERT INTO %s (%s) VALUES (%s)' => 'the table each CRUD controller names in tableName()',
         ],
-        '202-config/Crud/MysqlCrudRepository.php' => [
-            'INSERT INTO … (…) VALUES (…)' => 'the table its TableConfig names',
-        ],
     ];
 
     /**
@@ -101,7 +98,7 @@ final class LookupTablesWrittenOnlyByRepositoriesTest extends TestCase
     ];
 
     /** How many writes (sites, tables) the two lists hold. Lower it when one goes. */
-    private const CEILING = 7;
+    private const CEILING = 6;
 
     /** How much of an unread INSERT's text names it in UNREAD_WRITERS, in bytes (a part unread is one). */
     private const SITE_BYTES = 60;
@@ -217,11 +214,9 @@ final class LookupTablesWrittenOnlyByRepositoriesTest extends TestCase
             '202-config/DataEngine/ClickRollupSql.php' => ['202_dataengine', '202_dataengine_new'],
             '202-config/class-dataengine.php' => ['202_dataengine', '202_dataengine_new'],
             'api/v3/Controller.php' => RuntimeWriteTables::controllers(),
-            '202-config/Crud/MysqlCrudRepository.php' => RuntimeWriteTables::tableConfigs(),
         ];
         self::assertSame(array_keys(self::UNREAD_WRITERS), array_keys($reach), 'every unread writer is read');
         self::assertGreaterThanOrEqual(8, count($reach['api/v3/Controller.php']), 'every CRUD controller is read');
-        self::assertGreaterThanOrEqual(5, count($reach['202-config/Crud/MysqlCrudRepository.php']));
 
         foreach ($reach as $path => $tables) {
             self::assertSame([], array_values(array_intersect($tables, self::LOOKUP_TABLES)), $path);

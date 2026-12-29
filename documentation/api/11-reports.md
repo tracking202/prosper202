@@ -20,6 +20,7 @@ Aggregate performance data across campaigns, networks, time periods, and dimensi
 | `GET` | `/reports/bids` | A campaign's target bids from what a customer is worth over their lifetime (see [Target bids](#target-bids)) |
 | `GET` | `/reports/cohort-curves` | Customer retention and lifetime value by the month of first payment, overall or per traffic source, from Customer LTV's customers (see [Retention and LTV curves by cohort](20-ltv.md#retention-and-ltv-curves-by-cohort-get-reportscohort-curves)) |
 | `GET` | `/reports/pacing` | Where this month's spend lands at today's pace, and the average daily budget that lands it on a budget or a target cost per sale (see [Monthly spend pacing](#monthly-spend-pacing)) |
+| `GET` | `/reports/weekly-brief` | The last whole week against the one before, as Account › Weekly brief shows it (see [Weekly brief](../features/weekly-brief.md)) |
 | `GET` | `/reports/client` | A window written up for a client against the one before: what happened, why, what to do next (see [Client report](#client-report)) |
 | `GET` | `/reports/late-sales` | The recent days' sales still to come, by traffic source, and cost per sale and ROI as expected once they arrive (see [Sales still to come](#sales-still-to-come)) |
 | `GET` | `/reports/payback` | Payback months and LTV:CAC per traffic source, from the reports' spend and Customer LTV's customers (see [Payback and LTV:CAC](20-ltv.md#payback-and-ltvcac-get-reportspayback)) |
@@ -59,6 +60,7 @@ All report endpoints accept the window and the filters the Analyze pages offer:
 | `publisher_id` | integer or `none` | Clicks a publisher link credited to this publisher (a user id, the `id` of a `breakdown=publisher` row); `none` is the clicks credited to no publisher |
 | `agent_id` | integer or `none` | Clicks from this AI agent (the `id` of a `breakdown=agent` row); `none` is the clicks from no AI agent |
 | `agent_kind` | string | Clicks from AI agents of this kind: `person` (acting for a person), `crawler` or `unknown`; several separated by commas ([AI agents](09-clicks.md#ai-agents)) |
+| `chatgpt` | string | Visits from ChatGPT: `paid` (your ChatGPT ads), `unpaid` (links in its ordinary answers) or `paid,unpaid` ([how they are told apart](../features/chatgpt-ads.md#free-visits-from-chatgpt)) |
 
 **Repeat visits.** With `show=real`, a conversion or goal outcome recorded on a
 click filtered as a [repeat visit](09-clicks.md#why-a-click-is-filtered) counts
@@ -141,7 +143,7 @@ Next to `data`, `breakdown` and `available_breakdowns` the response carries `lim
 {"data": [...50 rows...], "breakdown": "keyword", "available_breakdowns": [...], "truncated": true, "limit": 50, "offset": 0}
 ```
 
-**Breakdown dimensions:** `campaign`, `aff_network`, `ppc_account`, `ppc_network`, `landing_page`, `keyword`, `country`, `city`, `region`, `browser`, `platform`, `device`, `isp`, `text_ad`, `ip`, `referer`, `referer_url`, `device_type`, `c1`, `c2`, `c3`, `c4`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `rotator`, `rotator_rule`, `rotator_rule_redirect`, `publisher`, `publisher_link`, `agent`, `agent_kind`, `agent_proof`, `goal`, `match_method`, `transaction`, and `var:<parameter>` for a traffic source's custom variable.
+**Breakdown dimensions:** `campaign`, `aff_network`, `ppc_account`, `ppc_network`, `landing_page`, `keyword`, `country`, `city`, `region`, `browser`, `platform`, `device`, `isp`, `text_ad`, `ip`, `referer`, `referer_url`, `device_type`, `c1`, `c2`, `c3`, `c4`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `rotator`, `rotator_rule`, `rotator_rule_redirect`, `publisher`, `publisher_link`, `agent`, `agent_kind`, `agent_proof`, `chatgpt`, `goal`, `match_method`, `transaction`, and `var:<parameter>` for a traffic source's custom variable.
 
 | Dimension | `name` is | Page it mirrors |
 | --------- | --------- | --------------- |
@@ -159,6 +161,7 @@ Next to `data`, `breakdown` and `available_breakdowns` the response carries `lim
 | `agent` | The AI agent the click came from: ChatGPT-User, Claude-Agent, GPTBot, …, or `Unknown agent` | Analyze › Bot Clicks |
 | `agent_kind` | `person` (`id` 1: it acts for a person), `crawler` (2) or `unknown` (3) | Analyze › Bot Clicks |
 | `agent_proof` | `declared` (`id` 1: only the request says so) or `verified` (2: it came from an address the operator publishes) | Analyze › Bot Clicks |
+| `chatgpt` | `ChatGPT Ads` (`id` 1) or `ChatGPT, unpaid` (2): what brought a visit from ChatGPT ([how](../features/chatgpt-ads.md#free-visits-from-chatgpt)). Any other click is in no row | Analyze › Referers |
 | `goal` | `Goal: <name>`, or the source of a conversion no goal recorded (`Postback`). `id` is `goal:<id>` or `source:<source>`, beside `goal_id` (null for a source) and `source` | Group overview › Goal / source |
 | `match_method` | How the click of the conversions was found (`Click id`, `Cookie`); `id` is the method as `/conversions?match_method=` takes it | Group overview › Match method |
 | `transaction` | The conversion's transaction id, or `[No transaction ID]`; `id` carries its bytes in hex | Group overview › Transaction ID |
@@ -2006,8 +2009,12 @@ connector: `report_late_sales`; in the app: Overview › Late Sales.
 /reports/skills/{id}` answers one, written for the settings sent. A skill is
 a `SKILL.md` in the Agent Skills format that Claude Code and claude.ai read:
 instructions for an AI assistant to do one job with this install's report
-tools. The four are `ad-account-audit`, `weekly-performance-review`,
-`search-terms-cleanup` and `creative-fatigue-check`.
+tools. They are `ad-account-audit`, `weekly-performance-review`,
+`search-terms-cleanup`, `creative-fatigue-check` and `pause-hold-or-raise`
+(1.9.84). Each answer's `since` is the first version whose tools the skill
+can rely on, and the skill's text has the assistant check it. How often the
+last one's decisions are right is measured in
+[Agent playbooks](../features/agent-playbooks.md).
 
 | Parameter | Meaning |
 | --------- | ------- |

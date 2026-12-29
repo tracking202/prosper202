@@ -31,7 +31,8 @@ final class SampleNotificationsTest extends TestCase
     {
         $adapter = Registry::get($id)->inbound?->adapter(new FakeMysqliConnection(), $endpoint);
         self::assertNotNull($adapter);
-        $now = 1793000000;
+        // The clock's: a signature that states its time is refused once it is old.
+        $now = time();
         $sample = $adapter->sample('the-right-secret-123', 4711, $now);
 
         self::assertNull($adapter->verify($sample, [7 => ['another-secret-12345']]), 'a secret that did not sign it verified it');

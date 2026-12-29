@@ -88,6 +88,9 @@ final class RemovedRowsStayRemovedTest extends TestCase
             'read | 202_ppc_network_variables' => 'a click\'s ad id is the value it was recorded with: removing'
                 . ' the ad_id variable later does not change which ad a past click came from, or what it cost',
         ],
+        '202-config/Spend/ClickAds.php' => [
+            'read | 202_ppc_network_variables' => 'the ad a past click came from, as LedgerCost reads it',
+        ],
         'api/v3/Controllers/ReportsController.php' => [
             'read | 202_ppc_network_variables' => 'the variables a report can be broken down by: a removed'
                 . ' variable\'s values are still its past clicks\', as on the Custom Variables report',

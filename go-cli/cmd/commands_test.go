@@ -173,7 +173,14 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised when 1.9.82's app sign-in, backups and split winners merged on top, bringing it to 47,035.
 // Raised when 1.9.82's edge and partition commands merged on top, bringing it to 47,350.
 // Raised when 1.9.82's delivery and integration commands merged on top, bringing it to 47,881.
-const briefCatalogBudget = 47950
+// Raised for `p202 extension test`, bringing it to 47,976.
+// Raised for `p202 alert links`, bringing it to 48,047.
+// Raised for `p202 system diagnostics`, bringing it to 48,155.
+// Raised for `p202 brief`, bringing it to 48,337.
+// Raised for `p202 reconcile`, bringing it to 48,459.
+// Raised for `p202 migrate`, bringing it to 48,625.
+// `p202 setup audit` fits in it.
+const briefCatalogBudget = 48800
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

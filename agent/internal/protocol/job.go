@@ -69,6 +69,15 @@ func IsLeaseID(id string) bool { return leaseID.fits(id) }
 // IsDeploymentID says whether id is an install's, which is a file name here.
 func IsDeploymentID(id string) bool { return deploymentID.fits(id) }
 
+// IsDomain says whether name is a domain as a job has it.
+func IsDomain(name string) bool { return domainForm.fits(name) }
+
+// IsAccount says whether name is a cPanel account's, which is a file name here.
+func IsAccount(name string) bool { return accountForm.fits(name) }
+
+// IsFolder says whether name is a folder an install may be in.
+func IsFolder(name string) bool { return folderForm.fits(name) }
+
 // IsHostID says whether id is a host's.
 func IsHostID(id string) bool { return hostID.fits(id) }
 

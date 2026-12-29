@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Attention;
 
+use Api\V3\Auth;
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
 use Prosper202\Alerts\MysqlAlertStore;
@@ -41,6 +42,30 @@ final class AttentionList
     ) {
         $this->conn = new Connection($db);
         $this->signals = new AttentionSignals($this->conn, $userId);
+    }
+
+    /**
+     * The signals a caller may not see, each with what it lacks: every signal
+     * asks what the page that shows it asks.
+     *
+     * @return array<string, string>
+     */
+    public static function refusedTo(Auth $auth, \mysqli $db): array
+    {
+        $refused = [];
+        if (!$auth->hasPermission($db, 'access_to_api_integrations')) {
+            $refused[AttentionSignals::POSTBACK_TOKEN] = 'the access_to_api_integrations permission';
+        }
+        if (!$auth->hasPermission($db, 'access_to_setup_section') || !$auth->hasPermission($db, 'access_to_campaign_data')) {
+            $refused[AttentionSignals::GOOGLE_FEED] = 'the access_to_setup_section and access_to_campaign_data permissions';
+        }
+        if (!$auth->hasPermission($db, 'access_to_campaign_data')) {
+            $refused[AttentionSignals::LOSING_CAMPAIGNS] = 'the access_to_campaign_data permission';
+        } elseif (!$auth->hasScope('reports:read')) {
+            $refused[AttentionSignals::LOSING_CAMPAIGNS] = 'a key with the reports:read scope';
+        }
+
+        return $refused;
     }
 
     /**

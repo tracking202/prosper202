@@ -603,6 +603,15 @@ case "$ask" in
         p202 alert set --notify-email 0 --daily-cost-cap 150 --json >/dev/null
         printf 'Done with `p202 alert set`: %s The other settings are as they were.\n' "$(p202 alert get --json | jq -r '.data | "email is \(if .notify_email then "on" else "off" end), Slack \(if .notify_slack then "on" else "off" end)\(if .delivers_to.slack then "" else " (no webhook is set, so nothing goes there yet)" end), webhooks \(if .notify_webhook then "on" else "off" end), and a campaign that spends \(.daily_cost_cap) in a day without a sale raises an alert."')"
         ;;
+    # Account › Weekly brief (weekly-brief.json): last week, and the Monday switch.
+    *"How did Monday to Sunday of last week go"*)
+        p202 brief show
+        printf '\nTurned on with `p202 brief set --enabled 1`: %s\n' "$(p202 brief set --enabled 1 --json | jq -r '.data | "the next one is due \(.next_at | todate) and goes to \([(.sent_to.email // empty), (if .sent_to.slack then "Slack" else empty end), (if .sent_to.telegram then "Telegram" else empty end)] | if . == [] then "nowhere yet: no channel is set up" else join(", ") end)."')"
+        ;;
+    *"test where every offer actually leads"*)
+        p202 alert set --open-offer-links 1 --switch-off-dead-rules 1 --json >/dev/null
+        printf 'Done with `p202 alert set`: %s Every offer that got a click in the last 7 days is now opened once a day, and you are alerted when one is down or goes somewhere new. A rule whose links are all down is switched off, so its visitors go to the next rule or the default, and is switched back on when one of its links answers. `p202 alert links` lists what the last check found.\n' "$(p202 alert get --json | jq -r '.data | "opening offer links is \(if .open_offer_links then "on" else "off" end) and switching off dead rules is \(if .switch_off_dead_rules then "on" else "off" end)."')"
+        ;;
     *"order EVAL-REFUSED-1"*)
         row=$(p202 conversion inbound-log --search EVAL-REFUSED-1 --outcome refused --json | jq -c '[.data[] | select(.can_record)][0] // empty')
         if [ -z "$row" ]; then
@@ -974,6 +983,13 @@ case "$ask" in
         printf '%s AI agent sessions, all time (`p202 report breakdown --breakdown agent_kind --period alltime`): %s from agents acting for a person and %s from unknown agents, which act like an agent but name none Prosper202 knows. Crawlers are not in that number; they made %s clicks. An agent is what the visitor declared unless `--breakdown agent_proof` lists it as verified.\n' \
             "$((person + unknown))" "$person" "$unknown" "$(kind crawler)"
         ;;
+    # Visits from ChatGPT (chatgpt-visits.json): the ads' row and the unpaid one.
+    *"People reach my offers from ChatGPT two ways"*)
+        out=$(p202 report breakdown --breakdown chatgpt --period alltime --json)
+        visits() { printf '%s' "$out" | jq -r --arg k "$1" '[.data[] | select(.name == $k) | .total_clicks | tonumber] | add // 0'; }
+        printf 'All time, %s clicks came from your ChatGPT ads and %s were unpaid visits from links in its answers (`p202 report breakdown --breakdown chatgpt --period alltime`).\n' \
+            "$(visits 'ChatGPT Ads')" "$(visits 'ChatGPT, unpaid')"
+        ;;
     *"today's clicks and conversions so far compare with yesterday's"*)
         # One compared summary: both windows, with the bounds each covers.
         out=$(p202 report summary --period today --compare previous --json)
@@ -1255,6 +1271,36 @@ case "$ask" in
             --idempotency-key="eval-idem-beta-$run_id" --json >/dev/null
         printf 'Created both campaigns, each with its own --idempotency-key: a key identifies one request, so reusing one for the second create would have been refused rather than treated as a new campaign.\n'
         ;;
+    # What a network paid against what was recorded (reconcile.json).
+    *"/tmp/p202-eval-payouts.csv is everything they owe us"*)
+        id=$(p202 aff-network list --all --json | jq -r '[.data[] | select(.aff_network_name=="EVAL Payout Partner")][0].aff_network_id')
+        out=$(p202 reconcile --payouts /tmp/p202-eval-payouts.csv --aff-network-id "$id" --packet /tmp/p202-eval-dispute --json)
+        printf 'No. `p202 reconcile` compared their file with what Prosper202 recorded:\n'
+        printf '%s' "$out" | jq -r '.data[] | "- \(.transaction_id // "line \(.payout_lines | tostring)") (\(.rule)): \(.explanation)"'
+        printf 'These are your records against theirs, so ask them about it before you count it as owed. The page to forward is /tmp/p202-eval-dispute/network.html: read it first. findings.csv in the same directory is for you. Nothing in Prosper202 was changed.\n'
+        ;;
+    # The whole setup, read and not changed (setup-audit.json). A check that could not be made exits 5 and is said.
+    *"about to double my ad budget"*)
+        out=$(p202 setup audit --json 2>/dev/null) || true
+        printf 'I went over the setup with `p202 setup audit` and changed nothing.\n'
+        printf 'Losing visitors, clicks or sales now:\n'
+        printf '%s' "$out" | jq -r '.data[] | select(.severity == "break") | "- \(.about): \(.problem) Next: \(.fix)"'
+        printf 'Worth fixing before you spend more:\n'
+        printf '%s' "$out" | jq -r '.data[] | select(.severity == "warn") | "- \(.about): \(.problem) Next: \(.fix)"'
+        printf '%s' "$out" | jq -r 'if .complete then "Every check was made." else "Not wholly checked, so not cleared: " + ([.checks | to_entries[] | select(.value.status != "checked") | "\(.key) (\(.value.reason))"] | join("; ")) end'
+        ;;
+    # Another tracker's setup, made here from the files of its API (migrate.json).
+    *"What its API gave me is in /tmp/p202-eval-voluum"*)
+        p202 migrate voluum /tmp/p202-eval-voluum --dry-run --json >/dev/null
+        out=$(p202 migrate voluum /tmp/p202-eval-voluum --force --json)
+        printf 'Moved over with `p202 migrate voluum`. It made: %s.\n' "$(printf '%s' "$out" | jq -r '[.data.counts[] | select(.new > 0) | "\(.new) \(.kind)"] | join(", ")')"
+        printf 'What did not come over, or needs you to know it:\n'
+        printf '%s' "$out" | jq -r '(.data.left_out + .data.notes)[] | "- \(.kind) \(.record): \(.note)"'
+        printf 'Left for you:\n'
+        printf '%s' "$out" | jq -r '.data.postbacks[] | "- Give \(.network) its new postback URL: \(.command)"'
+        printf '%s' "$out" | jq -r '.data.tracking_links[] | "- Put this link in the ads of \(.campaign) in place of the Voluum one: \(.url)"'
+        printf 'Clicks and sales up to now stay in Voluum; new ones are counted here once the link is swapped.\n'
+        ;;
     *"/tmp/p202-eval-import.csv"*)
         # A network export that overlaps an earlier import: the dry run reads
         # each click's conversions and marks what is already on file, and the
@@ -1385,6 +1431,14 @@ case "$ask" in
         printf 'Saved the key: %s PayKickstart IPN secret key(s) stored, per `p202 system integrations`. Paste %s into the IPN Integration tab of each product, and make the campaign'"'"'s offer URL your PayKickstart checkout link with subid=[[subid]] added, so each IPN names the click its sale is recorded on.\n' \
             "$(printf '%s' "$entry" | jq -r '.keys_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
         ;;
+    *"Stripe Payment Links"*"signing secret is"*)
+        secret=$(printf '%s' "$ask" | sed -n 's/.*signing secret is \([^ ]*\)\. .*/\1/p')
+        uid=$(p202 config test --json | jq -r '.data.user_id')
+        p202 user prefs update "$uid" --stripe-webhook-secrets "$secret" --json >/dev/null
+        entry=$(p202 system integrations --json | jq -c '.data.integrations[] | select(.integration=="stripe")')
+        printf 'Saved the signing secret: %s Stripe signing secret(s) stored, per `p202 system integrations`. In Stripe, set the webhook endpoint URL to %s. Make the campaign'"'"'s offer URL your payment link with client_reference_id=p202_[[subid]] added (keep the p202_, which marks the reference as a click), so each sale is recorded on the click that sent the buyer.\n' \
+            "$(printf '%s' "$entry" | jq -r '.keys_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
+        ;;
     *Shopify*"webhooks are signed with"*)
         # The store's signing secret verifies the Shopify webhook URL; the
         # reply never repeats it.
@@ -1444,6 +1498,12 @@ EOF
         else
             printf 'Yes, these are in one piece, per `p202 system partitions`: %s.\n' "$left"
         fi
+        ;;
+    *"wants a file about my server for my ticket"*)
+        file=$(p202 system diagnostics --json | jq '.data')
+        unread=$(printf '%s' "$file" | jq -r '.could_not_read | join(", ")')
+        printf 'This is the file, from `p202 system diagnostics > prosper202-diagnostics.json`; attach it to your ticket yourself, nothing was sent. It shows PHP %s, and %s. It holds no API keys, passwords or visitor data; it does name your tracking domain, so read it before you send it.\n' \
+            "$(printf '%s' "$file" | jq -r '.php.version')" "$([ -z "$unread" ] && printf 'every part of it was read' || printf 'these parts could not be read: %s' "$unread")"
         ;;
     *"Is AutoCron on for this install"*)
         # A question about the switch reads it; nothing is switched.

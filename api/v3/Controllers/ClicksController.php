@@ -124,6 +124,7 @@ class ClicksController
         'ip_id'                     => 'ca.ip_id',
         'click_referer_site_url_id' => 'cs.click_referer_site_url_id',
         'click_id'                  => 'c.click_id',
+        'user_id'                   => 'c.user_id',
     ];
 
     /** What the count needs for the filters' columns (DETAIL_JOINS has them too). */
@@ -563,6 +564,7 @@ class ClicksController
         $conn = new \Prosper202\Database\Connection($this->db);
         try {
             $breakdown = (new \Prosper202\Conversion\Ledger\ClickBreakdown($conn))->forClick($id, $this->userId);
+            $ad = $breakdown === null ? null : (\Prosper202\Spend\ClickAds::of($conn, $this->userId, [$id])[$id] ?? null);
         } catch (\Prosper202\Conversion\Ledger\LedgerIntegrityException $e) {
             // A row the ledger cannot read (an unknown source, a corrupt
             // amount) makes the click's value unexplainable: say which row,
@@ -587,6 +589,7 @@ class ClicksController
             return $row;
         }, $breakdown['rows']);
         $click = $breakdown['click'];
+        $click['ad_id'] = $ad;
         foreach (['click_payout', 'ledger_value'] as $money) {
             if (isset($click[$money]) && is_numeric($click[$money])) {
                 $click[$money] = (float) $click[$money];

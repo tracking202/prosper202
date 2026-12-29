@@ -21,7 +21,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const VERSION = '1.9.83';
+    private const VERSION = '1.9.84';
 
     private const FIRST_BUILD = [
         'DROP TABLE 202_schema_repairs, 202_agent_guard, 202_agent_guard_log, 202_api_key_activity, 202_api_key_revocations,'

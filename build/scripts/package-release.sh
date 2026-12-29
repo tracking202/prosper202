@@ -79,6 +79,8 @@ cp "$STAGE/build/release-manifest.php" "$TOOLS/build/"
 cp "$STAGE/build/scripts/release-tree.php" "$STAGE/build/scripts/ReleaseTree.php" \
     "$STAGE/build/scripts/release-sbom.php" "$STAGE/build/scripts/Sbom.php" \
     "$STAGE/build/scripts/package-cli.sh" "$TOOLS/build/scripts/"
+mkdir -p "$TOOLS/202-config/Update"
+cp "$STAGE/202-config/Update/ReleaseFileList.php" "$TOOLS/202-config/Update/"
 
 # --- 2. bake production Composer deps into vendor/, exactly as locked ---
 # validate exits non-zero when composer.lock no longer matches composer.json;
@@ -115,6 +117,10 @@ composer dump-autoload --no-dev --optimize --no-interaction --working-dir="$STAG
 # suPHP/suEXEC hosts answer 500 for scripts in group- or world-writable files,
 # and what tar and composer create depends on the builder's umask.
 chmod -R go-w "$STAGE"
+
+# What was released, for an install to compare itself with later.
+php "$TOOLS/build/scripts/release-tree.php" list "$STAGE"
+chmod go-w "$STAGE/202-config/release-files.sha256"
 
 # --- 5. verify the tree is what a no-terminal host needs ---
 echo "==> Verifying the release tree..."

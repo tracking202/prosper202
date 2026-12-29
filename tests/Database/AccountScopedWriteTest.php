@@ -42,7 +42,7 @@ use Tests\Support\SqlJoinScan;
  * a class's in GUARDED, with the method of the class that ties the row
  * first, which testEveryGuardedWriteRunsAfterItsGuard() holds (CallsBefore,
  * CLAUDE.md #22); the generic writers' in GENERIC, whose every table
- * testTheGenericWritersTieEveryTableTheyWrite() reads; and the rest in
+ * testTheGenericWriterTiesEveryTableItWrites() reads; and the rest in
  * REVIEWED, each with a reviewer's reason and nothing to hold it but the
  * ceiling.
  *
@@ -96,7 +96,7 @@ final class AccountScopedWriteTest extends TestCase
      * their whole primary key (testEachOneRowTableIsKeyedByItsColumn()). A
      * write ties the row with `<column> = 1`; a `?` there is still a finding.
      */
-    private const ONE_ROW = ['202_licence_entitlement' => 'only_row', '202_ledger_state' => 'state_id'];
+    private const ONE_ROW = ['202_licence_entitlement' => 'only_row', '202_ledger_state' => 'state_id', '202_home_offers' => 'page_id'];
 
     private const ROTATOR_REMOVAL = 'the rules, criteria and redirects of the redirector removed in the same'
         . ' transaction, which first locks it `WHERE id = ? AND user_id = ?` and removes nothing when that finds'
@@ -115,12 +115,9 @@ final class AccountScopedWriteTest extends TestCase
      */
     private const THROUGH_PARENT = [
         'tracking202/ajax/custom_variables.php' => [
-            "202_ppc_network_variables | ppc_variable_id = '{\$variableId}'"
-                . " AND ppc_network_id = '{\$ppcNetworkId}'" => self::SOURCE_VARIABLES,
-            "202_ppc_network_variables | ppc_variable_id NOT IN ( {\$keptList} )"
-                . " AND ppc_network_id = '{\$ppcNetworkId}'" => self::SOURCE_VARIABLES,
-            "202_ppc_network_variables | ppc_network_id = '{\$ppcNetworkId}' AND deleted = '0'"
-                => self::SOURCE_VARIABLES,
+            '202_ppc_network_variables | ppc_variable_id = ? AND ppc_network_id = ?' => self::SOURCE_VARIABLES,
+            '202_ppc_network_variables | ppc_variable_id NOT IN ( {$marks} ) AND ppc_network_id = ?' => self::SOURCE_VARIABLES,
+            "202_ppc_network_variables | ppc_network_id = ? AND deleted = '0'" => self::SOURCE_VARIABLES,
         ],
         'tracking202/setup/rotator.php' => [
             '202_rotator_rules_criteria | rotator_id = ?' => self::ROTATOR_REMOVAL,
@@ -196,21 +193,16 @@ final class AccountScopedWriteTest extends TestCase
 
     /**
      * The generic writers' statements, whose table and tie column are named
-     * at runtime: testTheGenericWritersTieEveryTableTheyWrite() reads every
+     * at runtime: testTheGenericWriterTiesEveryTableItWrites() reads every
      * table and column they can be given.
      *
      * @var array<string, array<string, string>>
      */
     private const GENERIC = [
-        '202-config/Crud/MysqlCrudRepository.php' => [
-            'table built at runtime | {{$c->table}} | UPDATE {{$c->table}} SET {implode(\', \', $sets)} WHERE {{$c->primaryKey}} = ? AND {{$c->userIdColumn}} = ?' => 'testTheGenericWritersTieEveryTableTheyWrite',
-            'table built at runtime | {{$c->table}} | DELETE FROM {{$c->table}} WHERE {{$c->primaryKey}} = ? AND {{$c->userIdColumn}} = ?' => 'testTheGenericWritersTieEveryTableTheyWrite',
-            'table built at runtime | {{$c->table}} | UPDATE {{$c->table}} SET {{$c->deletedColumn}} = 1 WHERE {{$c->primaryKey}} = ? AND {{$c->userIdColumn}}' => 'testTheGenericWritersTieEveryTableTheyWrite',
-        ],
         'api/v3/Controller.php' => [
-            'table built at runtime | {$this->tableName()} | UPDATE {$this->tableName()} SET {implode(\', \', $sets)} WHERE {implode(\' AND \', $where)}' => 'testTheGenericWritersTieEveryTableTheyWrite',
-            'table built at runtime | {$this->tableName()} | UPDATE {$this->tableName()} SET {$this->deletedColumn()} = 1 WHERE {implode(\' AND \', $where)}' => 'testTheGenericWritersTieEveryTableTheyWrite',
-            'table built at runtime | {$this->tableName()} | DELETE FROM {$this->tableName()} WHERE {implode(\' AND \', $where)}' => 'testTheGenericWritersTieEveryTableTheyWrite',
+            'table built at runtime | {$this->tableName()} | UPDATE {$this->tableName()} SET {implode(\', \', $sets)} WHERE {implode(\' AND \', $where)}' => 'testTheGenericWriterTiesEveryTableItWrites',
+            'table built at runtime | {$this->tableName()} | UPDATE {$this->tableName()} SET {$this->deletedColumn()} = 1 WHERE {implode(\' AND \', $where)}' => 'testTheGenericWriterTiesEveryTableItWrites',
+            'table built at runtime | {$this->tableName()} | DELETE FROM {$this->tableName()} WHERE {implode(\' AND \', $where)}' => 'testTheGenericWriterTiesEveryTableItWrites',
         ],
     ];
 
@@ -368,6 +360,10 @@ final class AccountScopedWriteTest extends TestCase
         '202-config/Identity/VisitorWithdrawal.php' => [
             'no user_id tie | 202_identity_signals | withdrawn_at < ? AND visitor_key = 0' => self::R_RETENTION,
         ],
+        '202-config/License/MysqlLicenceAnswerStore.php' => [
+            // The answers kept by a licence key's hash, which no account owns.
+            'owned through its parent | 202_licence_answers | GREATEST ( COALESCE ( valid_at , 0 ) , COALESCE ( paid_at , 0 ) ) < ?' => self::R_RETENTION,
+        ],
         '202-config/Ltv/MysqlCompanyRepository.php' => [
             'OR in the WHERE | 202_customers | c.company IS NULL OR c.company <> co.name' => 'LtvMaintenance (cron): every account\'s customers, each from its own company (`co.user_id = c.user_id` in the join)',
         ],
@@ -481,7 +477,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 137;
+    private const REVIEWED_CEILING = 138;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 
@@ -1469,7 +1465,11 @@ final class AccountScopedWriteTest extends TestCase
     public function testEachOneRowTableIsKeyedByItsColumn(): void
     {
         $definitions = [];
-        $made = [...\Prosper202\Database\Tables\SecretTables::getDefinitions(), ...\Prosper202\Database\Tables\ReferralTables::getDefinitions()];
+        $made = [
+            ...\Prosper202\Database\Tables\SecretTables::getDefinitions(),
+            ...\Prosper202\Database\Tables\ReferralTables::getDefinitions(),
+            ...\Prosper202\Database\Tables\MiscTables::getDefinitions(),
+        ];
         foreach ($made as $definition) {
             $definitions[$definition->tableName] = $definition->createStatement;
         }
@@ -1614,13 +1614,12 @@ final class AccountScopedWriteTest extends TestCase
     }
 
     /**
-     * The two generic writers name their table at runtime and tie it by a
-     * column they also name at runtime: every table they can write has the
-     * column, and the column is user_id. api/v3/Controller.php's tables
-     * are the concrete controllers' (RuntimeWriteTables::controllers());
-     * MysqlCrudRepository's are TableConfig's.
+     * The generic writer names its table at runtime and ties it by a column
+     * it also names at runtime: every table it can write has the column, and
+     * the column is user_id. api/v3/Controller.php's tables are the concrete
+     * controllers' (RuntimeWriteTables::controllers()).
      */
-    public function testTheGenericWritersTieEveryTableTheyWrite(): void
+    public function testTheGenericWriterTiesEveryTableItWrites(): void
     {
         $owned = AccountScopedJoinTest::accountTables();
         $problems = [];
@@ -1642,23 +1641,7 @@ final class AccountScopedWriteTest extends TestCase
                 $problems[] = "$class writes $table tied by " . var_export($column, true);
             }
         }
-        $configs = 0;
-        $tc = new \ReflectionClass(\Prosper202\Crud\TableConfig::class);
-        foreach ($tc->getMethods(\ReflectionMethod::IS_STATIC) as $method) {
-            if (!$method->isPublic() || $method->getNumberOfRequiredParameters() !== 0) {
-                continue;
-            }
-            $config = $method->invoke(null);
-            if (!$config instanceof \Prosper202\Crud\TableConfig) {
-                continue;
-            }
-            $configs++;
-            if ($config->userIdColumn !== 'user_id' || !isset($owned[strtolower($config->table)])) {
-                $problems[] = "TableConfig::{$method->getName()}() writes {$config->table} tied by {$config->userIdColumn}";
-            }
-        }
         self::assertGreaterThanOrEqual(10, $controllers, 'the controllers were not found');
-        self::assertGreaterThan(3, $configs, 'the table configs were not found');
         self::assertSame([], $problems, implode("\n", $problems));
     }
 

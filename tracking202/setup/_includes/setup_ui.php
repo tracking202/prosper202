@@ -433,26 +433,15 @@ function p202_setup_only_option(array $options): ?string
 // ─── Data ──────────────────────────────────────────────────────────────
 
 /**
- * Rows of a query, or the page stops with the database error recorded.
+ * Rows of a query, its values bound. A failed one is thrown, so it cannot
+ * render as an empty list (CLAUDE.md #1): the page is the database error page.
  *
- * record_mysql_error() never returns, so a failed query cannot render as an
- * empty list — "you have no campaigns" when the truth is "the database did
- * not answer" (error pattern #1).
- *
- * @return list<array<string, mixed>>
+ * @param list<mixed> $values
+ * @return list<array<string, ?string>>
  */
-function p202_setup_rows(mysqli $db, string $sql): array
+function p202_setup_rows(mysqli $db, string $sql, string $types = '', array $values = []): array
 {
-    $result = $db->query($sql);
-    if (!$result instanceof mysqli_result) {
-        record_mysql_error($db, $sql);
-    }
-    $rows = [];
-    while ($row = $result->fetch_assoc()) {
-        $rows[] = $row;
-    }
-    $result->free();
-    return $rows;
+    return (new \Prosper202\Database\PageQueries($db))->rows($sql, $types, $values);
 }
 
 /**
@@ -470,8 +459,8 @@ function p202_setup_campaign_options(mysqli $db, int $userId): array
     $rows = p202_setup_rows($db, "SELECT ac.aff_campaign_id, ac.aff_campaign_name, an.aff_network_id, an.aff_network_name
         FROM 202_aff_campaigns AS ac
         INNER JOIN 202_aff_networks AS an ON (an.aff_network_id = ac.aff_network_id AND an.user_id = ac.user_id)
-        WHERE ac.user_id = '" . $userId . "' AND ac.aff_campaign_deleted = 0 AND an.aff_network_deleted = 0
-        ORDER BY an.aff_network_name ASC, ac.aff_campaign_name ASC");
+        WHERE ac.user_id = ? AND ac.aff_campaign_deleted = 0 AND an.aff_network_deleted = 0
+        ORDER BY an.aff_network_name ASC, ac.aff_campaign_name ASC", 'i', [$userId]);
     $groups = [];
     foreach ($rows as $row) {
         $group = 'n' . $row['aff_network_id'];

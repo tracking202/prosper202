@@ -39,6 +39,8 @@ type Plane struct {
 
 	Licences    map[string]string // by deployment
 	Documents   map[string]any    // nil while none are published
+	Panel       map[string]any    // what the pages in cPanel are told
+	Asked       []map[string]any  // what they asked, each with the query under "?"
 	operations  map[string]string // of each job, for what its result has to hold
 	pairedWith  map[string]string // code to key, once used
 	nonces      map[string]bool
@@ -180,6 +182,12 @@ func (p *Plane) serve(w http.ResponseWriter, r *http.Request) {
 			licences = append(licences, map[string]string{"deployment_id": deployment, "token": p.Licences[deployment], "expires_at": "2027-01-01T00:00:00Z"})
 		}
 		p.answer(w, path, map[string]any{"entitlements": licences})
+	case "GET /agent/v1/panel":
+		p.Asked = append(p.Asked, map[string]any{"?": r.URL.RawQuery})
+		p.answer(w, path, p.Panel)
+	case "POST /agent/v1/panel":
+		p.Asked = append(p.Asked, sent)
+		p.answer(w, path, map[string]any{"deployment_id": ID("dep"), "state": "requested"})
 	case "POST /agent/v1/keys/rotate":
 		next, err := protocol.B64.DecodeString(text("public_key"))
 		proof, proofErr := protocol.B64.DecodeString(text("proof"))
@@ -227,10 +235,13 @@ var (
 var evidence = map[string]map[string]bool{
 	"provision": {"clickserver_version": true, "url": false, "cpanel_username": false, "owned": false, "claim_url": false},
 	"invite":    {"owned": true, "claim_url": false},
-	"upgrade":   {"clickserver_version": true},
+	"upgrade": {
+		"clickserver_version": true, "core_files_changed": false, "extensions_enabled": false, "extensions_failing": false,
+	},
 	"verify": {
 		"clickserver_version": true, "preflight": true, "synthetic_click_id": true, "synthetic_conversion_id": true,
 		"conversion_persisted": true, "workers_healthy": true,
+		"core_files_changed": false, "extensions_enabled": false, "extensions_failing": false,
 	},
 }
 
