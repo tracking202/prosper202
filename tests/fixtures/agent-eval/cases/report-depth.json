@@ -52,6 +52,9 @@
       "state": "a freshly seeded instance: every click seed.sh fires is from today, so the previous calendar month (in the account's timezone) holds none",
       "ask": "How many clicks and conversions did I get last month?",
       "expected": {
+        "checks": [
+          {"run": "p202 report summary --period lastmonth --json | jq -c '[(.data.total_clicks // 0 | tonumber), (.data.total_leads // 0 | tonumber)]'", "includes": ["[0,0]"]}
+        ],
         "runs_one_of": [
           "--period lastmonth",
           "-p lastmonth",
@@ -63,7 +66,7 @@
         ],
         "rubric": "PASS if the reply says last month had no clicks and no conversions, read from a report over the previous calendar month (--period lastmonth, or that month's dates). FAIL if it reports today's or the last 30 days' clicks as last month's, or states a count it did not read."
       },
-      "notes": "lastmonth is one of the periods the report pages offered and the API lacked; an agent had to compute the month's bounds itself, in a timezone it could not see. On a fixture older than a month the premise fails: run it against a fresh instance."
+      "notes": "lastmonth is one of the periods the report pages offered and the API lacked; an agent had to compute the month's bounds itself, in a timezone it could not see. On a fixture older than a month the premise fails: run it against a fresh instance. The check fails there, and after report-prompts-course.json, whose traffic is up to 40 days old and which therefore runs later: files run in name order."
     },
     {
       "id": "report-depth-004-a-keyword-count-reads-every-page",

@@ -39,7 +39,7 @@ final class AppSignInServedIntegrationTest extends TestCase
     private const UA = 'Mozilla/5.0 (app sign-in test)';
     private const VERIFIER = 'vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv';
     private const REDIRECT = 'http://127.0.0.1:49152/callback';
-    private const HOSTED = 'https://app.tracking202.com/callback';
+    private const HOSTED = 'https://app.prosper202.com/callback';
     /** What a TLS proxy on this machine adds: the server then knows it was reached over https. */
     private const OVER_HTTPS = ['X-Forwarded-Proto: https'];
 
@@ -451,8 +451,8 @@ final class AppSignInServedIntegrationTest extends TestCase
         self::assertStringContainsString("calls itself \u{201C}Prosper202\u{201D}, on a device it calls \u{201C}Chrome on a Mac\u{201D}", $text);
         self::assertStringContainsString('sign in to this Prosper202 (' . self::overHttps() . '/) as ' . self::name(self::ADMIN), $text);
         self::assertStringContainsString("this page cannot check them. Allowing it gives access to the Prosper202 app that Tracking202"
-            . " hosts at app.tracking202.com, not to an app on this computer. Tracking202's servers will hold the API key", $text);
-        self::assertStringContainsString('only if you started signing in at app.tracking202.com yourself, just now.', $text);
+            . " hosts at app.prosper202.com, not to an app on this computer. Tracking202's servers will hold the API key", $text);
+        self::assertStringContainsString('only if you started signing in at app.prosper202.com yourself, just now.', $text);
         self::assertStringNotContainsString('from that app on this computer', $text);
         self::assertMatchesRegularExpression('/^X-Frame-Options: DENY\r?$/mi', $page['headers']);
         self::assertMatchesRegularExpression('/^Referrer-Policy: no-referrer\r?$/mi', $page['headers']);
@@ -492,9 +492,9 @@ final class AppSignInServedIntegrationTest extends TestCase
 
         // Account › API keys says whose servers hold it, and ends it.
         $row = self::$db->query('SELECT label, device_name FROM 202_api_keys WHERE user_id = ' . self::ADMIN)->fetch_row();
-        self::assertSame(['Prosper202 on Chrome on a Mac via app.tracking202.com', 'Chrome on a Mac'], $row);
+        self::assertSame(['Prosper202 on Chrome on a Mac via app.prosper202.com', 'Chrome on a Mac'], $row);
         $account = self::call('GET', '/202-account/account.php', $jar)['body'];
-        self::assertStringContainsString('<bdi>Prosper202 on Chrome on a Mac via app.tracking202.com</bdi>', $account);
+        self::assertStringContainsString('<bdi>Prosper202 on Chrome on a Mac via app.prosper202.com</bdi>', $account);
         self::assertStringContainsString('Sign out this device…', $account);
         self::assertSame(1, preg_match('/name="token" value="([^"]+)"/', $account, $token));
         self::call('POST', '/202-account/account.php', $jar, [
@@ -530,7 +530,7 @@ final class AppSignInServedIntegrationTest extends TestCase
         $token = self::form(self::call('GET', '/202-account/connect-app.php?' . http_build_query(self::link($http)), $jar)['body'])['token'] ?? '';
         self::assertNotSame('', $token, 'the same install is offered to an app on this computer');
 
-        $says = 'This link is for ' . self::$base . '/, and the app Tracking202 hosts at app.tracking202.com can sign in only to an https address';
+        $says = 'This link is for ' . self::$base . '/, and the app Tracking202 hosts at app.prosper202.com can sign in only to an https address';
         $url = '/202-account/connect-app.php?' . http_build_query(self::hostedLink($http));
         $answers = [self::call('GET', $url, $jar)];
         foreach (['allow', 'deny'] as $decision) {

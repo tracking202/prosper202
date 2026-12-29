@@ -246,10 +246,13 @@ final class ConfigChangesReachTheEdgeTest extends TestCase
     /** @dataProvider harmless */
     public function testWhatGoesThroughASeamOrWritesNothingIsLeftAlone(string $php): void
     {
+        $unsafe = [];
         foreach (self::rawCalls("<?php\n" . $php) as $call) {
-            self::assertSame([[], false], [$call['writes'], $call['unread']], $php);
+            if ($call['writes'] !== [] || $call['unread'] !== false) {
+                $unsafe[] = $call;
+            }
         }
-        self::assertTrue(true);
+        self::assertSame([], $unsafe, $php);
     }
 
     public function testAStatementRunByHandIsSeen(): void

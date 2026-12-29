@@ -27,7 +27,7 @@ final class SignInReturnTest extends TestCase
                 . '&device_name=Dan%27s+MacBook&install=https%3A%2F%2Ftrack.example%2F',
         ];
         yield 'a sign-in to the app Tracking202 hosts' => [
-            '/202-account/connect-app.php?redirect_uri=https%3A%2F%2Fapp.tracking202.com%2Fcallback'
+            '/202-account/connect-app.php?redirect_uri=https%3A%2F%2Fapp.prosper202.com%2Fcallback'
                 . '&device_name=Chrome+on+a+Mac&install=https%3A%2F%2Ftrack.example%2F',
         ];
         yield 'an install in a folder' => ['/p202/tracking202/setup/'];

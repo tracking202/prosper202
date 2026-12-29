@@ -11,6 +11,7 @@ import Foundation
 ///
 ///     cust_sig = hex(HMAC-SHA256(linking_key, "<type>:<id>"))
 ///
+/// with the key decoded from hex to its 32 bytes,
 /// — and the app fetches it from that server (never from the linking key,
 /// which must not ship in a binary). The SDK checks the id and the
 /// signature's shape, canonicalises the id exactly as the server will, and

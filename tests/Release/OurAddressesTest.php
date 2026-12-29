@@ -12,8 +12,8 @@ use Tests\TestCase;
  * name from before (my, mcp, prosper, support, ads or rss under tracking202.com)
  * is written only where FORMER says why, and every prosper202.com name in what
  * ships is one the Release workflow asks before it builds
- * (scripts/check-service-addresses.sh): a name nobody set up would leave each
- * install of that version cut off.
+ * (scripts/check-service-addresses.sh), or NOT_ASKED says why not: a name
+ * nobody set up would leave each install of that version cut off.
  *
  * Not seen: a name put together at run time from its parts.
  */
@@ -40,6 +40,11 @@ final class OurAddressesTest extends TestCase
         'tests/User/SignInAdsTest.php' => [2, 'What released versions of the wallpaper service answer.'],
         'tests/fixtures/agent-eval/ci/licence-stub.sh' => [3, 'Versions before 1.9.83, which the upgrade job runs, ask the former name.'],
         'tests/fixtures/licence/fake_portal.py' => [1, 'Names the issuer it stands in for.'],
+    ];
+
+    /** Host => why a release does not ask it. An address an install calls is never one of these. */
+    private const NOT_ASKED = [
+        'app.prosper202.com' => 'The hosted app is not up yet, and no install calls it: a sign-in may only return there (AppSignIn::HOSTED_HOST).',
     ];
 
     public function testNoFileNamesAServiceByItsFormerAddress(): void
@@ -73,7 +78,8 @@ final class OurAddressesTest extends TestCase
         }
         $script = (string) file_get_contents(SourceScan::repoRoot() . '/scripts/check-service-addresses.sh');
         self::assertGreaterThan(4, preg_match_all("~^    'https://([a-z0-9.-]+)/[^|']*\\|[^']+'$~m", $script, $asked));
-        $hosts = array_values(array_unique($asked[1]));
+        self::assertSame([], array_intersect(array_keys(self::NOT_ASKED), $asked[1]), 'The release check asks these now: take them off NOT_ASKED.');
+        $hosts = array_values(array_unique([...$asked[1], ...array_keys(self::NOT_ASKED)]));
         sort($hosts);
         ksort($named);
         self::assertSame($hosts, array_keys($named), 'What ships names these addresses (second), and the release check asks these (first): '

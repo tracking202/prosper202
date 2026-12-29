@@ -2157,6 +2157,7 @@ browsers and devices only when it carries `cust_sig`, computed on your own serve
 cust_sig = hex(HMAC-SHA256(linking_key, "<cust_type>:<cust>"))
 ```
 
+The key is hex: decode it to its 32 bytes and sign with those, not with the text.
 `cust_type` defaults to `custom`; `email_md5` and `email_sha256` digests are signed
 in lower case. `sign` prints the signature `tests/fixtures/app-sdk-contract/customer-id.json`'s vector
 is held to, so your own code can be checked against it. Rotating the key stops every signature made with the old one from
