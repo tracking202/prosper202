@@ -342,7 +342,7 @@ if (!function_exists('p202AcceptPostback')) {
                 || ($answerIsKnown !== null && !$answerIsKnown())) {
                 return null;
             }
-            $receiptId = (new \Prosper202\Conversion\PostbackQueue\PostbackQueue($conn))->accept($endpoint, $receipt, time());
+            $receiptId = (new \Prosper202\Conversion\PostbackQueue\PostbackQueue($conn))->accept($endpoint, $receipt);
             if ($receiptId !== null) {
                 \Prosper202\InboundLog\RequestLog::current()?->queued($receipt->clickId(), $receipt->transactionId);
             }

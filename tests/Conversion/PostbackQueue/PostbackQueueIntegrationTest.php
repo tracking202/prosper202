@@ -13,6 +13,7 @@ use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
 use Prosper202\Conversion\PostbackAuth\PostbackSignature;
 use Prosper202\Conversion\PostbackQueue\PostbackQueue;
 use Prosper202\Conversion\PostbackQueue\PostbackWorker;
+use Prosper202\Conversion\PostbackQueue\Receipt;
 use Prosper202\Database\Connection;
 
 /**
@@ -204,6 +205,31 @@ final class PostbackQueueIntegrationTest extends TestCase
         );
         self::assertCount(1, self::rows('SELECT 1 FROM 202_notification_pending WHERE conv_id = ' . $rows[0]['conv_id']), 'its traffic source is told');
         self::assertSame(0, self::work()['done'], 'once');
+    }
+
+    /** The clock moved on between the request and its receipt. */
+    public function testTheReceiptAndItsSaleAreDatedWhenTheRequestCame(): void
+    {
+        $click = self::click(self::S2S);
+        $came = time() - 3;
+        $receipt = Receipt::of(
+            ['click_id' => $click, 'user_id' => self::USER, 'conv_time' => $came, 'ip' => '203.0.113.7', 'pixel_type' => 2,
+                'user_agent' => '', 'click_payout' => '7.50', 'source' => 'postback', 'once_per_click' => false],
+            MatchMethod::CLICK_ID,
+            '',
+            true,
+            '7.50',
+            'CAME',
+            [],
+            [],
+            []
+        );
+        self::assertNotNull($receipt);
+        self::assertNotNull((new PostbackQueue(new Connection(self::$db)))->accept('gpb', $receipt));
+
+        self::assertSame((string) $came, self::receipts($click)[0]['received_at']);
+        self::assertSame(1, self::work()['done']);
+        self::assertSame([(string) $came], array_column(self::conversions($click), 'conv_time'));
     }
 
     public function testWhereTheSenderCanBeLetGoTheRequestRecordsItAfterItsAnswer(): void
