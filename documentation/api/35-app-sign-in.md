@@ -169,19 +169,19 @@ it ends no other API key.
 ## The one web address
 
 In preparation for a Prosper202 app that Tracking202 hosts, an install also
-accepts sign-ins that go to exactly `https://app.tracking202.com/callback`. No
+accepts sign-ins that go to exactly `https://app.prosper202.com/callback`. No
 setting changes that address or adds another; an app of your own listens on a
 loopback address, as above.
 
 Everything on this page holds for it, with these differences:
 
-- The approval page says that access goes to `app.tracking202.com`, and that
+- The approval page says that access goes to `app.prosper202.com`, and that
   Tracking202's servers will hold the key.
 - `install` has to be an `https` address. A link with an `http` one is refused:
   the key would cross the internet in the clear. A sign-in on a loopback
   address takes either.
 - `device_name` is up to 40 characters. The key is listed as
-  `<app> on <device> via app.tracking202.com`.
+  `<app> on <device> via app.prosper202.com`.
 - One server takes the answers of many people, so `state` has to belong to the
   browser that brings it: compare it with what that browser's own session
   holds, before the code is used.

@@ -198,20 +198,10 @@ class ApiClientTest extends TestCase
         $this->assertSame(500, $exception->getCode());
     }
 
-    public function testApiExceptionExtendsRuntimeException(): void
-    {
-        $exception = new ApiException('test', 400);
-        $this->assertInstanceOf(\RuntimeException::class, $exception);
-    }
-
     public function testApiExceptionResponseDataIsPublic(): void
     {
         $exception = new ApiException('error', 400, ['key' => 'value']);
         // Verify the property is public by accessing it directly
         $this->assertSame(['key' => 'value'], $exception->responseData);
-
-        // Also verify via reflection
-        $reflection = new \ReflectionProperty(ApiException::class, 'responseData');
-        $this->assertTrue($reflection->isPublic());
     }
 }

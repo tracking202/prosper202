@@ -50,7 +50,7 @@ final class AppSignIn
     public const CLIENT_LENGTH = ApiKeyStore::LABEL_LENGTH - ApiKeyStore::DEVICE_LENGTH - 4;
 
     /** The host of the Prosper202 app Tracking202 hosts, as the approval page and its keys' labels name it. */
-    public const HOSTED_HOST = 'app.tracking202.com';
+    public const HOSTED_HOST = 'app.prosper202.com';
 
     /** Where that app takes a code: compared whole, and replaced by no setting. */
     public const HOSTED_CALLBACK = 'https://' . self::HOSTED_HOST . '/callback';

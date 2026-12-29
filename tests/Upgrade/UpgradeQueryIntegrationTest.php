@@ -34,14 +34,15 @@ final class UpgradeQueryIntegrationTest extends TestCase
         }
 
         $host = getenv('P202_TEST_DB_HOST') ?: '127.0.0.1';
+        $port = (int) (getenv('P202_TEST_DB_PORT') ?: 3306);
         $user = getenv('P202_TEST_DB_USER') ?: 'root';
         $pass = getenv('P202_TEST_DB_PASS') ?: '';
 
         // Don't let the driver throw on the connection probe; we want a clean skip.
         mysqli_report(MYSQLI_REPORT_OFF);
 
-        self::$main = @new \mysqli($host, $user, $pass, $name);
-        self::$lock = @new \mysqli($host, $user, $pass, $name);
+        self::$main = @new \mysqli($host, $user, $pass, $name, $port);
+        self::$lock = @new \mysqli($host, $user, $pass, $name, $port);
 
         // Restore the codebase default (connect.php uses MYSQLI_REPORT_STRICT) right
         // after the probe so the OFF state can't leak into the rest of the process —

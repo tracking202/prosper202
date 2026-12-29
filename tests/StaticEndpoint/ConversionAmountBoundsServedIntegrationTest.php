@@ -160,6 +160,11 @@ final class ConversionAmountBoundsServedIntegrationTest extends TestCase
         self::assertNotFalse($ch);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_PROXY => '', CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_TIMEOUT => 30]);
+        // The pixel sends its GIF before recording the sale. Wait for the
+        // test server to close the response before reading the result.
+        if (str_contains($path, '/tracking202/static/')) {
+            curl_setopt($ch, CURLOPT_IGNORE_CONTENT_LENGTH, true);
+        }
         $body = (string) curl_exec($ch);
 
         return [(int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), $body];

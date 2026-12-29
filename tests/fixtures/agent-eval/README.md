@@ -127,6 +127,18 @@ and `P202_EVAL_TRIAGE_DB_PORT`, `P202_EVAL_TRIAGE_DB_USER` and
 root, pass `--cases tests/fixtures/agent-eval/cases/triage.json` and use
 `tests/fixtures/agent-eval/reference-agent.sh` as the agent command.
 
+`cases/report-prompts-course.json` needs the same variables, and the install at
+`http://127.0.0.1:8000`, which two of its asks name. Its first case that
+reads a report runs `attribution-traffic.sh`, once per install and in about a
+minute: sources and ads that look different under first and last touch, their
+sales, and one attribution model of each type. Some of it is dated up to 40
+days back, so the file is named to run after `report-depth.json`, whose empty
+last month would not be empty. The cases read "this month" and
+"the last 7 days", so run them on the day the traffic was made. Two cases start
+from a CLI with no URL and no key: `unconfigured-cli.sh start` puts the config
+aside and `unconfigured-cli.sh restore`, their cleanup, puts it back. If a run
+was killed in between, run `restore` yourself with the same variables set.
+
 ## Continuous integration
 
 The `Agent Evals` workflow (`.github/workflows/agent-evals.yml`) runs this
