@@ -32,6 +32,7 @@ printf '%s\n' "$*" >> "$P202_TRACE"
 SH);
         $this->command('phpunit', <<<'SH'
 #!/bin/bash
+case "$*" in *"${P202_FAKE_SLOW:-no such suite}") sleep 4 ;; esac
 [ -z "${P202_TRACE_PHPUNIT:-}" ] || { printf '%s\t' "$@"; echo; } >> "$P202_TRACE_PHPUNIT"
 case "${P202_FAKE_RESULT:-pass}" in
   skip) echo 'OK, but incomplete, skipped, or risky tests!'; exit 0 ;;
@@ -235,6 +236,23 @@ TXT);
         ]);
         self::assertSame(0, $status, $output);
         self::assertStringContainsString('tests/Gone.php is not a selected suite; ignored', $output);
+    }
+
+    public function testASuiteFarSlowerThanItsWeightIsNamedAsItFinishes(): void
+    {
+        $slow = ['P202_IT_SLOW_SECONDS' => '1', 'P202_FAKE_SLOW' => 'tests/Suite03Test.php', 'P202_IT_SHARD_COUNT' => '40'];
+        $run = fn (string $weights, array $more = []): string => $this->runShard($slow + $more + [
+            'P202_IT_SHARD_INDEX' => '0', 'P202_IT_WEIGHTS_FILE' => $this->weights($weights), 'GITHUB_ACTIONS' => 'true',
+        ])[1];
+
+        $low = $run("1 tests/Suite03Test.php\n", ['P202_IT_DEFAULT_WEIGHT' => '1', 'P202_IT_SHARD_INDEX' => '3']);
+        self::assertMatchesRegularExpression(
+            '~^PASS tests/Suite03Test\.php .*\n::warning::tests/Suite03Test\.php took \d+ s, planned 1 s: re-measure it in tests/integration-suite-weights\.txt$~m',
+            $low
+        );
+        $right = $run("5 tests/Suite03Test.php\n");
+        self::assertStringContainsString('PASS tests/Suite03Test.php', $right);
+        self::assertStringNotContainsString('re-measure', $right);
     }
 
     public function testPlanOnlyPrintsEveryUnitOnceAndRunsNothing(): void
