@@ -108,12 +108,14 @@ final class DestinationQueue
         $this->conn->bind($stmt, 'i', [$userId]);
         $queued = 0;
         foreach ($this->conn->fetchAll($stmt) as $row) {
-            // Unreadable settings queue the row rather than fail the conversion; the worker says why it cannot send.
-            $campaigns = json_decode((string) $row['settings'], true)['campaign_ids'] ?? [];
-            if (is_array($campaigns) && $campaigns !== [] && !in_array($campaignId, $campaigns, true)) {
-                continue;
+            $campaigns = DestinationStore::storedCampaigns((string) $row['settings']);
+            $id = (int) $row['destination_id'];
+            if ($campaigns === null) {
+                // Keep a visible, retryable failure without scheduling an attempt.
+                $this->insert($userId, $id, $convId, $now, self::filterError($id));
+            } elseif ($campaigns === [] || in_array($campaignId, $campaigns, true)) {
+                $queued += $this->insert($userId, $id, $convId, $now);
             }
-            $queued += $this->insert($userId, (int) $row['destination_id'], $convId, self::KIND_CONVERSION, 'pending', $now);
         }
 
         return $queued;
@@ -329,11 +331,10 @@ final class DestinationQueue
         if ($days < 1 || $days > $most) {
             throw new DestinationInputException('days', 'days must be 1 to ' . $most . ' for this destination: its platform takes nothing older.');
         }
-        $campaigns = ((array) $destination['settings'])['campaign_ids'] ?? [];
+        $campaigns = ((array) $destination['settings'])['campaign_ids'] ?? null;
         if (!is_array($campaigns)) {
             throw new DestinationInputException('settings.campaign_ids', 'This destination\'s campaign filter cannot be read; save its campaigns again.');
         }
-        $campaigns = array_values(array_filter($campaigns, 'is_int'));
         $queued = 0;
         $after = 0;
         while ($queued < self::BACKFILL_BATCH) {
@@ -349,7 +350,7 @@ final class DestinationQueue
             $rows = $this->conn->fetchAll($stmt);
             foreach ($rows as $row) {
                 $after = (int) $row['conv_id'];
-                $queued += $this->insert($userId, $destinationId, $after, self::KIND_CONVERSION, 'pending', $now);
+                $queued += $this->insert($userId, $destinationId, $after, $now);
             }
             if (count($rows) < 500) {
                 return ['queued' => $queued, 'more' => false];
@@ -469,10 +470,11 @@ final class DestinationQueue
         if ($conv['superseded_by'] !== null) {
             return ['cancelled', new SendResult(false, false, null, 'the conversion was replaced by conversion ' . (int) $conv['superseded_by'] . ' before this was sent')];
         }
-        $campaigns = $destination['settings']['campaign_ids'] ?? [];
+        $campaigns = $destination['settings']['campaign_ids'] ?? null;
         if (!is_array($campaigns)) {
-            // A filter that is not a list is not read as "every campaign".
-            return ['failed', new SendResult(false, false, null, 'not sent: destination ' . (int) $destination['destination_id'] . '\'s campaign filter cannot be read; save its campaigns again')];
+            $reason = self::filterError((int) $destination['destination_id']);
+
+            return ['failed', new SendResult(false, false, null, $reason)];
         }
         if ($campaigns !== [] && !in_array((int) $conv['campaign_id'], $campaigns, true)) {
             return ['cancelled', new SendResult(false, false, null, 'the conversion\'s campaign is not one this destination sends')];
@@ -802,13 +804,20 @@ final class DestinationQueue
         return \Api\V3\Controllers\UsersController::normalizeCurrency($this->conn->fetchOne($stmt)['user_account_currency'] ?? null);
     }
 
-    private function insert(int $userId, int $destinationId, ?int $convId, string $kind, string $status, int $now): int
+    private static function filterError(int $destinationId): string
+    {
+        return "not sent: destination $destinationId's campaign filter cannot be read; save its campaigns again";
+    }
+
+    private function insert(int $userId, int $destinationId, int $convId, int $now, ?string $error = null): int
     {
         // ON DUPLICATE KEY, not IGNORE: a replayed conversion queues once, and nothing is truncated in silence.
         $stmt = $this->conn->prepareWrite('INSERT INTO `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` (user_id, destination_id, conv_id, kind, status, attempts, next_attempt_at, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+            . '` (user_id, destination_id, conv_id, kind, status, attempts, next_attempt_at, created_at, last_error)
+             VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
              ON DUPLICATE KEY UPDATE delivery_id = delivery_id');
-        $this->conn->bind($stmt, 'iiissii', [$userId, $destinationId, $convId, $kind, $status, $now, $now]);
+        $this->conn->bind($stmt, 'iiissiis', [$userId, $destinationId, $convId, self::KIND_CONVERSION,
+            $error === null ? 'pending' : 'failed', $now, $now, $error]);
 
         return $this->conn->executeUpdate($stmt);
     }

@@ -620,7 +620,17 @@ if ($logDestination !== null) {
                             ? 'conversion action ' . p202_setup_e(isset($settings['conversion_action']) ? p202_gads_named($settings, 'conversion_action', 'conversion_action') : 'not picked yet')
                                 . (empty($settings['campaign_conversion_actions']) ? '' : ' (+' . count((array) $settings['campaign_conversion_actions']) . ' per campaign)')
                             : 'event ' . p202_setup_e((string) ($settings['event_name'] ?? '')) . ' · client id from ' . p202_setup_e((string) ($settings['client_id_source'] ?? ''))); ?>
-                        <span class="p202-list__meta"><?php echo $typeMeta; ?> · <?php echo empty($settings['campaign_ids']) ? 'every campaign' : count($settings['campaign_ids']) . ' campaign(s)'; ?> · hashed user data <?php echo !empty($settings['send_user_data']) ? 'on' : 'off'; ?></span>
+                        <?php
+                        $campaignsSent = $settings['campaign_ids'] ?? null;
+                        $campaignSummary = match (true) {
+                            !is_array($campaignsSent) => 'choose campaigns again',
+                            $campaignsSent === [] => 'every campaign',
+                            default => count($campaignsSent) . ' campaign(s)',
+                        }; ?>
+                        <span class="p202-list__meta">
+                            <?php echo $typeMeta; ?> · <?php echo $campaignSummary; ?> ·
+                            hashed user data <?php echo !empty($settings['send_user_data']) ? 'on' : 'off'; ?>
+                        </span>
                     </div>
                     <?php if ($isAds && !isset($settings['settings_invalid']) && (($d['status'] ?? '') === 'needs_account' || ($choose === $id && ($d['status'] ?? '') === 'ready'))) {
                         // Read from Google for this one destination, now.

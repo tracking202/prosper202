@@ -199,7 +199,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
     $stored = static fn (string $key): string => is_scalar($settings[$key] ?? null) ? (string) $settings[$key] : '';
     $choice = static fn (string $key, string $storedValue): string => $posted === null ? $storedValue : (is_string($posted[$key] ?? null) ? $posted[$key] : '');
     $selectedCampaigns = array_map('strval', $posted === null ? (array) ($settings['campaign_ids'] ?? []) : array_filter((array) ($posted['campaign_ids'] ?? []), 'is_string'));
-    $every = $posted === null ? $selectedCampaigns === [] : ($posted['all_campaigns'] ?? '') === '1';
+    $every = $posted === null ? ($settings['campaign_ids'] ?? null) === [] : ($posted['all_campaigns'] ?? '') === '1';
     $checked = static fn (bool $on): string => $on ? ' checked' : '';
     // A stored campaign that is gone is still offered, selected (CLAUDE.md #4): saving says to take it out.
     $offered = $campaigns;

@@ -25,6 +25,7 @@ final class DestinationStore
     public const MAX_PER_ACCOUNT = 25;
     /** The settings every type takes. */
     public const COMMON_SETTINGS = ['campaign_ids', 'send_user_data', 'consent'];
+    private const MAX_CAMPAIGNS = 500;
     private const AAD = 'p202-destination-credential-v1|';
     private const COLUMNS = 'destination_id, user_id, type, name, enabled, settings, credentials, created_at, updated_at';
 
@@ -144,11 +145,13 @@ final class DestinationStore
                 }
                 $enabled = $patch['enabled'];
             }
-            $settings = self::decode((string) $row['settings']);
+            $storedJson = (string) $row['settings'];
             $credentials = null;
             if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
                 // A null is refused below, never read as "keep" (CLAUDE.md #4).
-                $settings = array_key_exists('settings', $patch) ? $patch['settings'] : $settings;
+                $settings = array_key_exists('settings', $patch)
+                    ? $patch['settings']
+                    : self::storedSettings($storedJson);
                 if (array_key_exists('credentials', $patch) && !is_array($patch['credentials'])) {
                     throw new DestinationInputException('credentials', 'credentials must be an object; leave it out to keep the stored ones.');
                 }
@@ -166,6 +169,7 @@ final class DestinationStore
                     $given += array_intersect_key($stored, array_flip($adapter->credentialKeys()));
                 }
                 [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $given);
+                $storedJson = self::json($settings);
                 if ($credentials !== null && $adapter instanceof AuthorisedDestination && $stored !== []) {
                     // Typed credentials never carry the grant; it stays while it is the same client's.
                     $credentials = $adapter->keptOnReplace($stored, $credentials);
@@ -173,7 +177,7 @@ final class DestinationStore
             }
             $update = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATIONS . '` SET name = ?, enabled = ?, settings = ?, updated_at = ?
                  WHERE destination_id = ? AND user_id = ? AND deleted_at IS NULL');
-            $this->conn->bind($update, 'sisiii', [$name, $enabled ? 1 : 0, self::json($settings), $now, $destinationId, $userId]);
+            $this->conn->bind($update, 'sisiii', [$name, $enabled ? 1 : 0, $storedJson, $now, $destinationId, $userId]);
             $this->conn->execute($update);
             if ($credentials !== null) {
                 $this->writeCredentials($userId, $destinationId, $credentials);
@@ -270,9 +274,35 @@ final class DestinationStore
             'user_id' => $userId,
             'type' => (string) $row['type'],
             'enabled' => (int) $row['enabled'] === 1,
-            'settings' => self::decode((string) $row['settings']),
+            'settings' => self::storedSettings((string) $row['settings']),
             'credentials' => $credentials,
         ];
+    }
+
+    /** @return list<int>|null Only a stored empty list means every campaign. */
+    public static function storedCampaigns(string $json): ?array
+    {
+        // Decoding objects as arrays here would turn an empty object into an empty list.
+        $ids = json_decode($json, false, 32)->campaign_ids ?? null;
+        if (!is_array($ids) || !array_is_list($ids) || count($ids) > self::MAX_CAMPAIGNS) {
+            return null;
+        }
+        foreach ($ids as $id) {
+            if (!is_int($id) || $id <= 0) {
+                return null;
+            }
+        }
+
+        return $ids;
+    }
+
+    /** @return array<string, mixed> */
+    private static function storedSettings(string $json): array
+    {
+        $settings = self::decode($json);
+        $settings['campaign_ids'] = self::storedCampaigns($json);
+
+        return $settings;
     }
 
     /**
@@ -293,8 +323,8 @@ final class DestinationStore
             }
         }
         [$own, $credentials] = $adapter->validate($settings, $credentials);
-        $campaigns = $settings['campaign_ids'] ?? [];
-        if (!is_array($campaigns) || !array_is_list($campaigns) || count($campaigns) > 500) {
+        $campaigns = array_key_exists('campaign_ids', $settings) ? $settings['campaign_ids'] : [];
+        if (!is_array($campaigns) || !array_is_list($campaigns) || count($campaigns) > self::MAX_CAMPAIGNS) {
             throw new DestinationInputException('settings.campaign_ids', 'campaign_ids must be a list of campaign ids (empty for every campaign).');
         }
         $ids = [];
@@ -380,7 +410,7 @@ final class DestinationStore
     private function shape(array $row): array
     {
         try {
-            $settings = self::decode((string) $row['settings']);
+            $settings = self::storedSettings((string) $row['settings']);
         } catch (\JsonException | \RuntimeException) {
             // One unreadable row is shown as such, not a failed list (CLAUDE.md #24).
             error_log('destinations: the settings of destination ' . (int) $row['destination_id'] . ' cannot be read');
@@ -446,7 +476,7 @@ final class DestinationStore
     private function configured(DestinationType $adapter, array $row): string
     {
         try {
-            return $adapter->configured(self::decode((string) $row['settings'])) ? 'ready' : 'needs_account';
+            return $adapter->configured(self::storedSettings((string) $row['settings'])) ? 'ready' : 'needs_account';
         } catch (\JsonException | \RuntimeException) {
             // Unreadable settings are shown as such by shape().
             return 'ready';

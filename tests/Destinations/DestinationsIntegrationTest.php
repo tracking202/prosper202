@@ -1449,6 +1449,111 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertCount(1, $this->bodies);
     }
 
+    /** @return array<string, array{string}> */
+    public static function unreadableCampaignFilters(): array
+    {
+        return [
+            'missing' => ["JSON_REMOVE(settings, '$.campaign_ids')"],
+            'null' => ["JSON_SET(settings, '$.campaign_ids', NULL)"],
+            'object' => ["JSON_SET(settings, '$.campaign_ids', JSON_OBJECT())"],
+            'string id' => ["JSON_SET(settings, '$.campaign_ids', JSON_ARRAY('30'))"],
+            'mixed ids' => ["JSON_SET(settings, '$.campaign_ids', JSON_ARRAY(30, 0))"],
+        ];
+    }
+
+    /** @dataProvider unreadableCampaignFilters */
+    public function testAnUnreadableCampaignFilterStopsOnlyItsOwnDeliveries(string $invalid): void
+    {
+        $id = $this->destination(['campaign_ids' => [30]]);
+        $all = $this->destination(['campaign_ids' => []]);
+        $other = $this->destination(['campaign_ids' => [31]]);
+        $this->click(100);
+        $this->record(100, 'ORD-BEFORE');
+        self::fixture("UPDATE 202_destinations SET settings = $invalid WHERE destination_id = $id");
+        $this->click(101);
+        $this->record(101, 'ORD-AFTER');
+
+        $this->worker()->sendDue(10, 5, time() + 1);
+        self::assertSame(['sent', 'sent'], array_column(self::deliveries($all), 'status'));
+        self::assertSame([], self::deliveries($other));
+        self::assertCount(2, $this->bodies, 'only the destination explicitly set to every campaign sends');
+        $rows = self::deliveries($id);
+        self::assertSame(['failed', 'failed'], array_column($rows, 'status'));
+        self::assertSame(['1', '0'], array_column($rows, 'attempts'), 'the new conversion needs no worker attempt');
+        foreach ($rows as $row) {
+            self::assertStringContainsString('campaign filter cannot be read', (string) $row['last_error']);
+        }
+
+        $settings = ['measurement_id' => 'G-ABC123', 'campaign_ids' => [31]];
+        $this->store()->update(1, $id, ['settings' => $settings], time());
+        self::assertSame(2, $this->worker()->resend(1, $id, null, 'failed', time())['queued']);
+        self::assertSame(2, $this->worker()->sendDue(10, 5, time() + 1)['cancelled']);
+        self::assertCount(2, $this->bodies, 'a retry honours the repaired filter');
+    }
+
+    /** @dataProvider unreadableCampaignFilters */
+    public function testBackfillRequiresAReadableCampaignFilter(string $invalid): void
+    {
+        $this->click(100);
+        $this->record(100, 'ORD-EARLIER');
+        $id = $this->destination(['campaign_ids' => [31]]);
+        self::fixture("UPDATE 202_destinations SET settings = $invalid WHERE destination_id = $id");
+        try {
+            $this->worker()->backfill(1, $id, 1, time());
+            self::fail('An unreadable campaign filter must be repaired before backfill');
+        } catch (\Prosper202\Destinations\DestinationInputException $e) {
+            self::assertStringContainsString('campaign filter cannot be read', $e->getMessage());
+        }
+        self::assertSame([], self::deliveries($id));
+    }
+
+    public function testTheApiDistinguishesANullCampaignSelectionFromAnEmptyList(): void
+    {
+        $id = $this->destination(['campaign_ids' => [31]]);
+        $api = new \Api\V3\Controllers\DestinationsController(self::$db, 1);
+        $settings = ['measurement_id' => 'G-ABC123'];
+        try {
+            $api->update($id, ['settings' => $settings + ['campaign_ids' => null]]);
+            self::fail('A null campaign selection is not an empty list');
+        } catch (\Api\V3\Exception\ValidationException $e) {
+            self::assertSame([31], $this->store()->get(1, $id)['settings']['campaign_ids']);
+        }
+        $this->click(100);
+        $this->record(100, 'ORD-KEEP');
+        self::assertSame([], self::deliveries($id));
+        $api->update($id, ['settings' => $settings + ['campaign_ids' => []]]);
+        $this->click(101);
+        $this->record(101, 'ORD-ALL');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 1)['sent']);
+    }
+
+    public function testANameChangeDoesNotRepairACampaignFilterOrWidenIt(): void
+    {
+        $id = $this->destination(['campaign_ids' => [31]]);
+        self::fixture("UPDATE 202_destinations SET settings = JSON_SET(settings, '$.campaign_ids', JSON_OBJECT())
+            WHERE destination_id = $id");
+        $this->store()->update(1, $id, ['name' => 'Renamed'], time());
+        $this->click(100);
+        $this->record(100, 'ORD-EDIT');
+        self::assertSame('failed', self::deliveries($id)[0]['status']);
+        $this->expectException(\Prosper202\Destinations\DestinationInputException::class);
+        $this->store()->update(1, $id, ['credentials' => ['api_secret' => self::SECRET]], time());
+    }
+
+    public function testTruncatedSettingsLeaveTheSaleAndOtherDestinationsIntact(): void
+    {
+        $id = $this->destination(['campaign_ids' => [31]]);
+        $all = $this->destination();
+        self::fixture("UPDATE 202_destinations SET settings = '{' WHERE destination_id = $id");
+        $this->click(100);
+        $conv = $this->record(100, 'ORD-TRUNCATED');
+        self::assertGreaterThan(0, $conv);
+        self::assertSame('failed', self::deliveries($id)[0]['status']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 1)['sent']);
+        self::assertSame('sent', self::deliveries($all)[0]['status']);
+        self::assertCount(1, $this->bodies);
+    }
+
     public function testACampaignFilterChangedAfterQueueingIsHonouredAtSend(): void
     {
         $id = $this->destination();
