@@ -197,7 +197,12 @@ final class Connection
             $taken[$handle] = true;
         }
         ConfigChanges::beforeExecute($stmt);
-        if (!$stmt->execute()) {
+        try {
+            $ran = $stmt->execute();
+        } catch (\mysqli_sql_exception $refused) {
+            throw self::refusedWithoutValues($refused);
+        }
+        if (!$ran) {
             $error = self::text(static fn (): string => $stmt->error, '(unknown)');
             $errno = self::number(static fn (): int => $stmt->errno);
             unset($this->boundValues[spl_object_id($stmt)]);
@@ -349,7 +354,11 @@ final class Connection
      */
     private function resultSet(object $stmt): mysqli_result
     {
-        $result = $stmt->get_result();
+        try {
+            $result = $stmt->get_result();
+        } catch (\mysqli_sql_exception $refused) {
+            throw self::refusedWithoutValues($refused);
+        }
         if (!$result instanceof mysqli_result) {
             $error = self::text(static fn (): string => $stmt->error, '(unknown)');
             // A lock wait that ends inside a locking read is told here, not by execute().
@@ -423,7 +432,15 @@ final class Connection
                 throw new QueryException('MySQL bind_result failed: ' . self::text(static fn (): string => $stmt->error, '(unknown)'));
             }
             $count = 0;
-            while (($fetched = $stmt->fetch()) !== null) {
+            while (true) {
+                try {
+                    $fetched = $stmt->fetch();
+                } catch (\mysqli_sql_exception $refused) {
+                    throw self::refusedWithoutValues($refused);
+                }
+                if ($fetched === null) {
+                    break;
+                }
                 if ($fetched === false) {
                     $error = self::text(static fn (): string => $stmt->error, '');
                     $errno = self::number(static fn (): int => $stmt->errno);
@@ -1030,6 +1047,18 @@ final class Connection
         }
 
         return p202FailedQueryMessage($errno, $error);
+    }
+
+    /**
+     * The driver's own exception, as the API's error mode throws it, without
+     * the values: the same class and code. The original is not kept as the
+     * previous one, since a log that walks the chain would write it.
+     */
+    private static function refusedWithoutValues(\mysqli_sql_exception $refused): \mysqli_sql_exception
+    {
+        $errno = (int) $refused->getCode();
+
+        return new \mysqli_sql_exception(self::withoutValues($errno, $refused->getMessage()), $errno);
     }
 
     /**

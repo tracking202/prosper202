@@ -39946,8 +39946,9 @@ components:
           format: email
           maxLength: 100
           description: >-
-            Another account's email is a 422. Changing your own to another
-            address needs `current_password`.
+            Another account's email is a 422; a deleted user's can be used
+            again. Changing your own to another address needs
+            `current_password`.
         user_pass:
           type: string
           minLength: 8
