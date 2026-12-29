@@ -488,6 +488,28 @@ final class PostbackReceiverTest extends TestCase
         $this->assertTrue($result['body']['error']);
     }
 
+    public function testARefusedInsertIsLoggedWithoutTheValueTheServerQuotes(): void
+    {
+        $rawBody = json_encode($this->signedV4Postback());
+        $this->assertNotFalse($rawBody);
+        $db = $this->capturingDb([], static function (): never {
+            throw new \mysqli_sql_exception("Incorrect integer value: 'a-transaction-id' for column 'app_id' at row 1", 1366);
+        });
+        $log = (string) tempnam(sys_get_temp_dir(), 'p202-postback-log');
+        $before = ini_set('error_log', $log);
+        try {
+            $result = $this->receiver($db)->receive($rawBody, '1.2.3.4');
+            $logged = (string) file_get_contents($log);
+        } finally {
+            ini_set('error_log', (string) $before);
+            unlink($log);
+        }
+
+        $this->assertSame(500, $result['status']);
+        $this->assertStringContainsString("Incorrect integer value: ? for column 'app_id' at row 1", $logged);
+        $this->assertStringNotContainsString('a-transaction-id', $logged);
+    }
+
     public function testAMalformedRetentionOverrideSkipsThatClassInsteadOfPruningOnTheDefault(): void
     {
         // "never" is what an operator writes meaning KEEP. Falling back to

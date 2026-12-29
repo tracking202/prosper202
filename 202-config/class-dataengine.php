@@ -1228,7 +1228,7 @@ ORDER BY 2st.ppc_network_id, name,
         $info_result = $db->query($query);
         if (!$info_result) {
             // Log details server-side; do not expose DB error or SQL to the response.
-            error_log('dataengine doQuery failed: ' . $db->error);
+            error_log('dataengine doQuery failed: ' . p202FailedQueryMessage($db->errno, $db->error));
             throw new RuntimeException('dataengine query failed');
         }
 
@@ -1290,14 +1290,14 @@ ORDER BY 2st.ppc_network_id, name,
                 . substr($valuesList, 0, -1)
                 . " ON DUPLICATE KEY UPDATE " . substr($updateList, 0, -1);
             if (!_mysqli_query($outsql)) {
-                error_log('DataEngine doSummary insert failed: ' . $db->error);
+                error_log('DataEngine doSummary insert failed: ' . p202FailedQueryMessage($db->errno, $db->error));
             }
         }
 
         if ($upgrade) {
             $sql = "UPDATE 202_dataengine_job SET processing = '0', processed = '1' WHERE time_from = '" . $upgrade_from . "' AND time_to = '" . $upgrade_to . "'";
             if (!_mysqli_query($sql)) {
-                error_log('DataEngine doSummary job flag failed: ' . $db->error);
+                error_log('DataEngine doSummary job flag failed: ' . p202FailedQueryMessage($db->errno, $db->error));
             }
         }
     }

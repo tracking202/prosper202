@@ -201,11 +201,12 @@ final class Connection
             $ran = $stmt->execute();
         } catch (\mysqli_sql_exception $refused) {
             throw self::refusedWithoutValues($refused);
+        } finally {
+            unset($this->boundValues[spl_object_id($stmt)]);
         }
         if (!$ran) {
             $error = self::text(static fn (): string => $stmt->error, '(unknown)');
             $errno = self::number(static fn (): int => $stmt->errno);
-            unset($this->boundValues[spl_object_id($stmt)]);
             $stmt->close();
             // The errno tag makes error-class detection (deadlock, duplicate
             // key, unknown column) locale-independent — the message text
@@ -214,7 +215,6 @@ final class Connection
                 'MySQL execute failed: ' . self::withoutValues($errno, $error) . ($errno > 0 ? ' [errno ' . $errno . ']' : '')
             );
         }
-        unset($this->boundValues[spl_object_id($stmt)]);
     }
 
     /**

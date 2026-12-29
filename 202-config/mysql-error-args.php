@@ -169,8 +169,11 @@ if (!function_exists('p202FailedQueryMessage')) {
      * unescaped: 1062 `Duplicate entry 'O'Brien' for key 'uk'`, 1366 and 1292
      * under a strict sql_mode, 1064's quote of the statement from where parsing
      * stopped. So everything from the first quote to the last is taken out,
-     * except in the messages known to quote nothing but names, and a duplicate
-     * entry keeps the name of its key.
+     * except in the messages known to quote nothing but names; a duplicate
+     * entry keeps the name of its key, and an incorrect value its column's.
+     *
+     * A message may come through twice (Connection's, then a logger's), so what
+     * this answers it answers again unchanged.
      */
     function p202FailedQueryMessage(int $errno, string $message): string
     {
@@ -184,9 +187,13 @@ if (!function_exists('p202FailedQueryMessage')) {
         }
         // A caught failure (Connection's) puts its words before the server's
         // and its errno tag after them; neither quotes anything.
-        $duplicate = "/\\A([^'\"]*)Duplicate entry '.*' for key ('[^']*')( \\[errno 1062\\])?\\z/s";
-        if ($errno === 1062 && preg_match($duplicate, $message, $m) === 1) {
-            return $m[1] . 'Duplicate entry ? for key ' . $m[2] . ($m[3] ?? '');
+        $keepsName = match ($errno) {
+            1062 => "/\\A([^'\"]*Duplicate entry )(?:'.*'|\\?)( for key '[^']*'(?: \\[errno 1062\\])?)\\z/s",
+            1292, 1366 => "/\\A([^'\"]* value: )(?:'.*'|\\?)( for column '[^']*' at row \\d+(?: \\[errno \\d+\\])?)\\z/s",
+            default => null,
+        };
+        if ($keepsName !== null && preg_match($keepsName, $message, $m) === 1) {
+            return $m[1] . '?' . $m[2];
         }
 
         // From the first quote to the last, or to the end when there is one.
