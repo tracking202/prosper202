@@ -2310,14 +2310,14 @@ class ReportsController
         }
         if ($trackRevenue) {
             $currency = $this->accountCurrency();
-            $trackedRevenue .= "SUM(SUM(de.income)) OVER () AS window_revenue,
-               MAX(MAX(COALESCE(de.income, 0) <> 0 OR EXISTS (SELECT 1 $clickLedger))) OVER () AS window_has_revenue,
-               MAX(MAX(COALESCE((SELECT CASE
+            $trackedRevenue .= "SUM(de.income) AS bucket_revenue,
+               MAX(COALESCE(de.income, 0) <> 0 OR EXISTS (SELECT 1 $clickLedger)) AS bucket_has_revenue,
+               MAX(COALESCE((SELECT CASE
                    WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
                     AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
                     AND MIN(COALESCE(cl.currency, '')) = ? THEN 0 ELSE 1 END
-                   $clickLedger GROUP BY cl.user_id), COALESCE(de.income, 0) <> 0))) OVER ()
-                   AS window_unverified_revenue,";
+                   $clickLedger GROUP BY cl.user_id), COALESCE(de.income, 0) <> 0))
+                   AS bucket_unverified_revenue,";
             $binds = [$currency, ...$binds];
             $types = 's' . $types;
         }
@@ -2330,9 +2330,17 @@ class ReportsController
             {$ledger?->join}
             $groupJoin
             $whereClause
-            GROUP BY period$groupKey
-            ORDER BY period ASC$groupOrder
-            LIMIT " . (self::TIMESERIES_MAX_ROWS + 1);
+            GROUP BY period$groupKey";
+        if ($trackRevenue) {
+            // The window's totals are taken over the finished buckets: MariaDB
+            // 10.11 refuses a subquery under an OVER () in ONLY_FULL_GROUP_BY.
+            $sql = "SELECT b.*, SUM(b.bucket_revenue) OVER () AS window_revenue,
+                    MAX(b.bucket_has_revenue) OVER () AS window_has_revenue,
+                    MAX(b.bucket_unverified_revenue) OVER () AS window_unverified_revenue
+                FROM ($sql) b";
+            $groupOrder = $groupBy === '' ? '' : ', group_id IS NULL, group_id ASC';
+        }
+        $sql .= " ORDER BY period ASC$groupOrder LIMIT " . (self::TIMESERIES_MAX_ROWS + 1);
 
         $stmt = $this->prepare($sql);
         $this->bind($stmt, $types, ...$binds);

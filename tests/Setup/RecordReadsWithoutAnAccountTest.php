@@ -108,7 +108,6 @@ final class RecordReadsWithoutAnAccountTest extends TestCase
         '202-config/Ltv/LtvCurrencies.php', // customers(): the account it was made for, in every table of it
         '202-config/Ltv/MysqlCompanyRepository.php',
         '202-config/Ltv/MysqlLtvRepository.php',
-        '202-config/Ltv/Payback/PaybackMeasures.php',
         '202-config/Notifications/NotificationOutbox.php', // the queue sent from; a test account has no traffic source, so nothing of its is queued
         '202-config/Report/MysqlReportRepository.php',
         '202-config/Setup/TrafficSourceOwners.php',
