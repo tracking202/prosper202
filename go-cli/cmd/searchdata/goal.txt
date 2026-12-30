@@ -797,6 +797,39 @@ is the tracking plan valid
 preview website goals
 read through the plan for the site's goals
 simulate the website plan
+preview the website tracking plan
+dry run my goals plan
+check plan.json before applying
+what goals would this plan create
+test a tracking plan for my site
+validate the website goal plan
+try out the event plan
+show what the plan would set up
+is my website plan correct
+get the approval digest for this plan
+review the goals plan first
+plan preview from stdin
+does this site plan cover signup and purchase
+simulate the tracking plan
+read plan.json and tell me what it would change
+website goals proposal, check it
+errors in my tracking plan
+An agent wrote a tracking plan for our shop with six goals in it. I'd like to see what it would do before anything is created.
+I've put signup, trial and purchase into a json plan for the website. Test it and tell me whether each goal would match its events.
+we are redesigning the checkout and i drafted new website goals in plan.json, please check the draft without saving anything to the tracker
+Before I approve the measurement plan for our landing site, walk me through which goals it adds and which existing ones it touches.
+Our developer changed the event names on the site last night. Run the website plan as a trial to see if the goals still fit.
+I need the digest that goes with this plan so that I can approve it later. Don't apply it, only produce the preview.
+The plan file came from another account of ours, so I don't trust it blindly. Does it make sense for this website?
+Can you try the goals plan against our website first? If it looks right to me, then I'll tell you to put it live.
+We map every step of the funnel to a goal: lead, demo, order. The plan is written, so show me the outcome in advance.
+Pipe this JSON through the website plan check and report problems, for instance a goal that has no event or a currency that's missing.
+As an agent, after drafting the plan for a site's conversions you should test it first; do that with ./site-plan.json.
+i changed one value in the tracking plan since we last looked, so give me a fresh preview and a new approval code
+trial run of website goals
+see the effect of a goals plan
+is this plan ready to approve
+sanity check on the website plan
 
 [goal plan apply]
 Apply reviewed website goals
@@ -819,3 +852,37 @@ put the previewed site goals in place
 create all the goals in the plan
 write the goal plan
 apply the goal plan with its approval code
+apply the website plan
+approve plan.json with its digest
+put the reviewed goals live
+create the goals from the plan
+the plan looks good, apply it
+goal plan with approval sha
+make the previewed website goals real
+roll out the tracking plan
+save the goals i just reviewed
+go ahead with the site's goal plan
+execute the approved plan
+commit the website plan
+activate the reviewed tracking plan
+write the plan's goals to the account
+install the measurement plan i approved
+turn the previewed plan into goals
+apply site-plan.json, digest abc123
+finish the website goals setup from the plan
+I've read the preview of the website plan and I agree with all five goals. Go ahead and create them with the digest it gave.
+You tested the tracking plan for the shop a moment ago and it passed. Now put it into effect, using the same file.
+the preview showed exactly what we want for signups and orders, so approve it and set the goals up on the account
+Our marketing lead signed off on the plan this morning. The approval code is in the ticket, please apply the plan with it.
+Everything in site-plan.json has been reviewed by two people. Make those website goals live before the campaign starts at noon.
+Last week we previewed a goals plan but never carried it out. The file hasn't changed since, so apply it now.
+As the agent, once the user says yes to the previewed plan, write its goals to the tracker with the digest you were given.
+I don't need another test of the plan, I've already seen the result. Just make it happen with this approval.
+The new checkout goes live tonight and the goals for it are in the plan we reviewed together. Please put them in place.
+Take the JSON plan from the file, along with the digest from the preview, and set up all the website goals in one go.
+the plan preview came back clean, no warnings, and i copied the approval value, so what's left is applying it to my account
+We postponed the website goals until the developer confirmed the event names. He has, so carry out the reviewed plan.
+approved, apply the goals plan
+publish the website goal plan
+plan accepted, create its goals
+run the plan for real

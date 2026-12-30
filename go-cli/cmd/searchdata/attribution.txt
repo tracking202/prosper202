@@ -954,3 +954,37 @@ conversions a source touched
 conversions a source assisted
 recent conversions credited to another source
 Lists the conversions in the range with the shape of each one's journey, newest first.
+journeys touched by ppc_account:3
+last five conversions with their paths
+sales assisted by source 2
+conversions where taboola was in the path
+journeys, all time, account 9
+list sales by journey
+which conversions did microsoft ads help with
+paths of the last fifty sales
+conversions touched by a source but closed by another
+recent journeys as json
+sales with a facebook click somewhere earlier
+source_touches per conversion
+did our retargeting account take part in these sales
+multi-click sales this week
+which sales had more than three touches
+conversions that included a click from account 14
+orders and the length of their paths
+journeys from last month, newest at the top
+By last click, our native account looks useless. I'd like to see the sales in which it had a click at any point on the way.
+Did the YouTube ads help at all? List the recent conversions that had a visit from that source, even if another one got the sale.
+i want to look at the last twenty sales one by one and see how many clicks each buyer needed and whether google was in between
+Before I switch off traffic source account 6, show me which conversions in the last 90 days it was part of.
+Email rarely closes a sale here, but I believe that it's often in the middle. Give me the conversions with an email click in their path.
+For the client's presentation I need five real examples of sales that passed through several of our traffic sources.
+As an agent judging the pinterest budget, get all the conversions touched by source 11 this quarter and count those where it converted.
+Our two agencies both claim the same sales. List the conversions that had clicks from account 3 along with who had the last one.
+Not the averages or the share of one-touch journeys, please. I'd like the individual sales with their paths, latest first.
+Yesterday there were nine sales. For each of them tell me how long the journey was and which amount it counts for.
+which of november's orders would never have a trace of tiktok in the last click report although tiktok brought the person in the first time
+Pull the conversions between 1 and 10 December with their journeys, a hundred at a time, for my own analysis.
+sales with source 5 in the chain
+list of conversion journeys
+every order that outbrain touched
+latest conversions and their touches

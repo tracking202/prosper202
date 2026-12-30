@@ -31,6 +31,40 @@ voluum export
 import from another tracker
 switch trackers
 Move your campaigns over from Voluum.
+voluum migrate dry run
+import ./voluum
+voluum files to campaigns
+voluum offers.json import
+goodbye voluum
+import voluum landers and flows
+voluum refugee here, help me move
+carry over voluum traffic sources
+voluum bulk edit csv import
+turn voluum flows into redirectors
+continue the voluum import where it stopped
+recreate everything from voluum's api export
+voluum offers in euro, import at 1.08
+which voluum rules can't be carried over
+rebuild my voluum account in prosper202
+take over campaigns from voluum
+voluum json folder, load it
+list what the voluum import would make
+Our Voluum subscription ends on the 31st and I don't want to retype 80 offers by hand. How do I get them all into this tracker?
+I saved offers.json, landers.json, campaigns.json and flows.json from Voluum in one folder. Create the same setup here from those files.
+we've been on voluum for five years and are now switching to our own server, can you move the campaigns, landers and networks across
+Before anything gets created, list what you'd make out of my Voluum export and what you wouldn't be able to bring along.
+The Voluum plan I have doesn't include API access, but I did export offers and landers as CSV from the bulk editor. Will those do?
+The import from Voluum broke off halfway because of my internet. Run it again without creating the ones that are already there twice.
+Our agency manages a client on Voluum who wants to be moved to Prosper202. The exported files are in ./client-voluum, please bring them in.
+Some of the Voluum offers pay in euros while this account is in dollars. Import them with a rate of 1.09 for each euro.
+In Voluum my campaigns split visitors over several paths. Will those splits exist here too if you import the flows?
+As the agent handling the tracker change, load the Voluum directory without asking for confirmation and give me the answer as JSON.
+i like voluum but the price keeps going up, so i'm rebuilding everything here, is there a way to import my campaigns from it
+After the move from Voluum each network needs a new postback URL. Do the import and tell me how to get those URLs.
+voluum exodus
+port voluum campaigns
+voluum to this tracker, all of it
+get voluum affiliate networks in here
 
 [migrate redtrack]
 Move your campaigns over from RedTrack
@@ -63,6 +97,40 @@ redtrack export
 import from another tracker
 switch trackers
 Move your campaigns over from RedTrack.
+redtrack migrate dry run
+import ./redtrack
+redtrack campaigns.json import
+redtrack funnels into this tracker
+leaving redtrack this month
+redtrack landings import
+bring in redtrack sources and networks
+port redtrack campaigns
+continue the redtrack import
+redtrack fallback url for filtered funnels
+what can't be moved from redtrack
+rebuild my redtrack account here
+redtrack api export, load it
+redtrack to self-hosted
+copy my whole redtrack setup
+redtrack offers in gbp, import with a rate
+turn redtrack campaigns into tracking links
+list what the redtrack import would create
+Our RedTrack trial has run out and we've decided on this tracker instead. Please take the campaigns that we built there and recreate them.
+I pulled offers, landings, networks, sources and campaigns out of RedTrack's API into one directory. Turn those files into a setup here.
+we have more than a thousand offers at redtrack, so i saved offers.json and offers-2.json, can the import deal with both files
+Show me first, without creating anything, which RedTrack campaigns would come across and which settings I'd have to redo by hand.
+In RedTrack some of my funnels only accept certain countries. Visitors who match none should go to https://www.example.com/, import it like that.
+The RedTrack move failed after the landing pages were done. Start it again and let it go on from there, without duplicates.
+My media buyer has all his campaigns in RedTrack, and I'd like the whole team in one place. Bring his over to this account.
+RedTrack stores our payouts in pounds, but the account here runs in dollars. Import with 1.27 dollars for each pound.
+As an agent doing the change of tracker, read the RedTrack export folder, make everything, and report back what was left out.
+Will my RedTrack traffic sources keep their parameters when they're moved here? Import them and we'll see how the links look.
+i've cancelled redtrack as of next friday and still have twelve live campaigns on it, please help me get those over in time
+Clicks and sales from RedTrack can stay behind, that's fine. What matters to me is that offers, landers and campaigns exist here.
+redtrack switch
+move redtrack over
+redtrack import, resume
+load redtrack networks and offers
 
 [migrate binom]
 Move your campaigns over from Binom
@@ -95,3 +163,37 @@ binom export
 import from another tracker
 switch trackers
 Move your campaigns over from Binom.
+binom migrate dry run
+import ./binom
+binom campaigns-1.json import
+binom landers and offers into this tracker
+off binom for good
+port binom campaigns
+continue the binom import
+binom field name differs, affiliate_network_id
+which binom rules must i add by hand
+rebuild my binom tracker here
+binom v2 export, load it
+binom to prosper
+copy my whole binom setup
+bring binom traffic sources with their tokens
+binom offers in euros, import with a rate
+turn binom campaigns into tracking links
+list what the binom import would create
+binom networks into categories
+Our Binom server is getting old and I'd rather not renew it. Take the campaigns, landers and offers from it and set them up here.
+I've saved the output of Binom's API for offers, landings, networks and sources, plus a file per campaign. Create all of it in this tracker.
+binom calls the network field something else in my version, so the import complains, how do i tell it which field to use
+Without creating anything yet, go through my Binom files and tell me what you'd make and which rules I need to add myself.
+We host Binom ourselves, and this tracker too, on the same machine. Is there a way of moving our 35 campaigns between them?
+The import of the Binom folder stopped at the ninth campaign. Carry on from there and don't create the first eight again.
+My partner swears by Binom, but we agreed on using one tracker from January. Move his setup into ours from the exported files.
+Binom rotates my landers with weights. I'd like the same splits here after the move, so import the campaign files with their paths.
+As an agent, run the Binom import from ./binom without the confirmation question and hand me a JSON summary of what was made.
+Our Binom licence isn't being extended. The offers there have about 60 different URLs with Binom's tokens, and those should be rewritten for this tracker.
+i exported my campaigns one by one from binom, there are 22 json files in the folder now, please load them all here
+History can stay on the old Binom machine. I need the working parts in here: sources, networks, offers, landing pages, campaigns.
+binom switch
+move binom over
+binom import, resume
+load binom landings and networks

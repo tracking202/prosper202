@@ -1907,6 +1907,40 @@ Shows the network postbacks (pb.php, gpb.php) that were answered before their co
 recorded, on an account that asks for that (`p202 user prefs update <user_id>
 --user-pref-fast-postbacks 1`): how many wait, since when, and the newest that used up their
 tries, each with why. Normally none wait for more than a minute.
+queue length for postbacks
+postbacks pending
+any failed receipts
+incoming postbacks still waiting
+oldest waiting postback
+unrecorded network postbacks
+gpb.php calls not written yet
+how far behind is postback recording
+postback receipts that gave up and why
+fast postback mode, is it keeping up
+are there incoming sales that haven't been saved
+did any network call exhaust its tries
+postbacks accepted but not in the conversion list yet
+is recording of postbacks delayed
+show the waiting line of network calls
+postback intake status
+sales received from networks but still unwritten
+count of postbacks we answered and haven't recorded
+We turned on quick answers for postbacks last month. Is the recording behind them keeping up, or is there a pile waiting somewhere?
+The network shows a 200 for all 60 postbacks, but I only count 54 conversions. Are the other six sitting unrecorded on our side?
+our database had a hiccup around midnight, so tell me if there are network calls that came in and never made it into the reports
+Cron was off for two hours this morning. How many postbacks are waiting to be written since then, and from what time is the oldest?
+An affiliate manager fired a test postback a minute ago and got OK back. It isn't in my conversions, so is it still in line?
+Before I blame the network for missing sales, check whether their postbacks reached us and failed when we tried to save them.
+I'd like a monitoring agent to check every ten minutes that no incoming postback has been waiting longer than a minute or has failed for good.
+Black Friday traffic is heavy and I worry about lag between a network calling us and the sale showing up. What is waiting at the moment?
+We answered the caller before storing the sale, that's how it's configured. Show me the ones which failed afterwards along with the error.
+some sales from clickbank look late today, is there a backlog on our end between receiving the call and recording the conversion
+Which receipts used up all their attempts? I want their numbers and reasons, but don't process them again until I've read those.
+Support asked us to look at the list of network calls that were acknowledged but not yet turned into conversions. Where is it?
+postbacks lagging behind
+unsaved incoming conversions
+is a postback waiting for cron
+failed gpb receipts
 
 [conversion postback-queue retry]
 Try the failed postbacks again
@@ -1937,3 +1971,37 @@ try failed postbacks again
 Gives every failed postback of the account its tries back, or the one --receipt-id names. The next
 postback or the next cron run records them. One that is on file already is recognised, so this
 never counts a sale twice. Needs a role that may open Setup and Update.
+retry receipt 512
+retry the failed receipts
+failed postbacks, second chance
+record failed receipts again
+give receipt 73 its tries back
+reset the tries on failed postbacks
+rerun failed gpb postbacks
+process receipt 209 once more
+make the failed network calls count after all
+save the postbacks that errored out
+try again to write those incoming sales
+get the exhausted postbacks recorded
+let the failed incoming calls run through again
+the queue shows 4 failed, try them all again
+recover incoming postbacks that hit an error
+reattempt recording of the network's sales
+put failed receipts back in line
+redo the incoming postbacks that didn't save
+The disk was full last night and eleven postbacks failed to be saved. There's space again, so have the tracker try them once more.
+Receipt 1044 failed because the table was locked. That was a one-off, so give just that postback another chance and leave the others.
+we fixed the broken campaign settings that made the network's calls fail, now please record all of those failed ones properly
+The network won't send its postbacks twice, but we still hold the ones that failed on our side. Work through them again.
+Six sales from this afternoon are listed as failed in the postback queue. Can they be tried again without counting anything double?
+After the database upgrade I found a few incoming postbacks which had used up their attempts. Reset them so they get processed.
+I read the errors in the queue and they were all connection timeouts. Go ahead and run the failed ones again now.
+An affiliate is waiting for his commission because our server didn't store his sale. The receipt is number 388; try recording it again.
+Don't ask the network to resend anything. Take the postbacks that we received and couldn't record, and make another attempt at them.
+You told me two incoming postbacks gave up after their last try. The cause is solved, so start them over.
+the mysql server restarted in the middle of the evening rush and some network conversions got stuck as failed, push them through please
+Our ops agent should clear failed incoming postbacks after an outage: attempt every one again and then tell me what's left.
+second try for all failed incoming postbacks
+get those lost network sales written
+retry postback receipts
+unfail the postback queue

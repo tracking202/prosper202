@@ -33,6 +33,39 @@ data access request
 Answers a person who asks what you hold about them: their clicks, conversions, consent
 choices, identity links, app installs and customer records, as JSON on stdout. Name them
 with one of --visitor-id, --click-id, --email, --email-sha256 or --request-id.
+access request for mara@example.com
+download a visitor's personal data
+what did we ever record about this visitor
+show a data subject their own data
+dsar for ada@example.com
+everything on visitor with click 940001
+gdpr access request, email known
+personal data of a visitor as json
+what have we stored about this person
+give this visitor a copy of their data
+all data tied to jo@example.com
+person.json for click 551200
+copy of someone's records for them
+right of access answer
+who is this person to us, all records
+pull one person's clicks, consent and customer record
+information we hold on a single customer
+A lady wrote to us asking what information we have on her. Her address is mara@example.com. Put together everything the tracker holds.
+Under GDPR we have thirty days to answer this man's access request, and day 26 is today. Collect all of his data into a file.
+someone clicked our ad once and now demands a copy of all the data we keep on them, they gave me the visitor code from our privacy page
+Our support got a request for personal data. We only have the SHA-256 of the email address, is that enough to export the person's records?
+The visitor sent in a request through the privacy page, number 12. Before deciding on it, give me what we've got stored about that person.
+Legal needs to see which clicks, consent choices and app installs belong to one individual. The click id that we know is 940001.
+I'm not deleting anything yet. First I'd like a complete copy of what we know about lee@example.com, also for our own file.
+We've checked that the customer with the unsigned id is the same person. Include that one too when you put her data together.
+As the privacy agent, prepare the answer for the person behind this cookie id: all of their records, in JSON, ready to be sent.
+A former customer would like to take his data along to another company. Export whatever is stored on him in this tracker.
+can you find out everything we know about the person who made this click and save it to a file that i can mail to them
+The regulator forwarded a complaint from kim@example.com and asks what we have on record. Produce that for the reply.
+hand over a person's data
+export for a data subject
+one individual's stored data
+answer to "what do you know about me"
 
 [privacy delete]
 Delete everything the account holds about one person
@@ -74,6 +107,39 @@ Answers a person who asks to be deleted: their clicks go, their conversions are 
 deleted with the address and browser blanked, their customer records lose every name,
 contact and alias, and their identity graph rows go. Name them as in `p202 privacy export`,
 which also says who counts as one person.
+forget ada@example.com
+erasure request
+delete one person's data
+gdpr delete by click id
+right to be forgotten for this visitor
+carry out deletion request 12
+remove all traces of jo@example.com
+wipe a visitor
+dry run erasing a person
+what would go if we deleted this person
+erase this individual's clicks
+fulfil request 31 from the privacy page
+delete person by visitor cookie
+anonymise everything about this buyer
+purge personal data for one email
+scrub mara@example.com from the tracker
+data subject deletion
+A man wrote that he wants us to delete everything about him. His address is lee@example.com, and I've confirmed that it's really him.
+We received a deletion through our privacy page, it's request number 31. Carry it out, and tell me how much was removed.
+one of our visitors insists on being forgotten completely, clicks and purchases and all, she read me the code from the privacy page
+Before we erase this person, show me what would disappear and what would stay in the totals. After that I'll say yes.
+Our lawyer says we must erase a person's data within a month of the request. The email is kim@example.com, please do it today.
+The deletion of request 18 stopped partway through last night. Run it again so that the person's data is entirely gone.
+I've already sent her the copy of her data. Now she'd like it all removed: her name, her contacts, her clicks, everything.
+An ex-employee's private email is in our customer records and he wants it out, together with anything else tied to him.
+Only a click id is known, 940001, but the person behind it has asked for erasure of all that belongs to them.
+As the agent for privacy requests, erase the data of the person with this hashed email, after a dry run has been shown.
+is it possible to remove one single person from the tracker entirely without losing the revenue they brought in from our reports
+He withdrew his consent and demands deletion under article 17. We know him by his visitor id, so take out all of his records.
+make the tracker forget someone
+delete a user's personal records on request
+execute an erasure
+get this person out of our data
 
 [privacy requests]
 Exports and deletions run, and the deletions visitors asked for
@@ -107,6 +173,38 @@ Lists each export and deletion that was run (by whom, when, how it ended, how mu
 covered) and each deletion a visitor asked for on the tracking domain's privacy page,
 newest first. `--state received` lists the ones waiting for you; carry one out with
 `p202 privacy delete --request-id <id>`, or turn it down with `p202 privacy dismiss <id>`.
+erasures and exports so far
+any privacy requests today
+pending deletions
+received requests
+failed erasures
+data requests this month
+gdpr request queue
+are there unanswered deletion requests
+deletions we ran, with dates
+exports of personal data, who ran them
+privacy requests in state partial
+how many people asked to be forgotten
+history of privacy exports
+dismissed privacy requests
+next 100 privacy requests
+request ids waiting for me
+deletion requests from the privacy page
+Have any visitors asked for their data to be deleted lately? I haven't looked at the privacy page's requests for two weeks.
+Our data protection officer wants a list of all deletions carried out this year with who ran each one and when it was done.
+i need to know which deletion requests are still waiting for an answer, because we only have a month to deal with each of them
+Someone ran an export of a person's data last week and I'd like to know who. Show the record of exports and deletions.
+Did the erasure of request 18 finish, or did it stop in the middle? Look at the states of the requests.
+Every Friday an agent should check if new deletion requests have come in through our tracking domain, and give me their numbers.
+We suddenly have hundreds of deletion requests, which smells like a bot. List those in state received so I can look at them.
+For the yearly report, count the privacy requests that we handled and the ones that we turned down, straight from the log.
+A visitor says that he sent us a request on the privacy page on Sunday. Is there one from that day on the list?
+I'm not carrying out anything today. I'd only like to see what privacy requests exist and what state each is in.
+before the auditor arrives, show me that every request to be deleted has been answered, so none may be left in the received state
+Where can I see the requests people submit on the privacy page? Our legal team believes there's an inbox for that.
+list of data subject requests
+what privacy work is waiting
+all requests with their outcome
 
 [privacy dismiss]
 Turn down deletions visitors asked for, such as a flood of made-up ones
@@ -136,3 +234,37 @@ Takes requests in state `received` (`p202 privacy requests --state received`) of
 waiting list without deleting anything, at most 1000 at a time. What a request held to
 find its person goes with it, so it cannot be carried out later; whoever sent it is
 opted out already and may ask again. It asks first; --force skips the question.
+dismiss request 12
+turn down deletion 31
+reject privacy requests 40 to 45
+bogus deletion requests, clear them
+spam on the privacy page, drop the requests
+decline an erasure request
+don't delete, dismiss request 9
+discard fake privacy requests
+refuse the deletion asked for in request 27
+throw out made-up requests
+clear the received privacy queue without deleting anyone
+mark request 14 as not to be carried out
+bulk dismiss deletion requests
+remove test requests from the privacy list
+ignore request 22, it was me testing
+empty the queue of junk deletion requests
+say no to a visitor's deletion request
+dismiss without asking, 12 13 14
+Somebody flooded our privacy page with 300 fake deletion requests last night. Take them off the waiting list without deleting any data.
+Request 27 was sent by our own tester while he tried out the form. There's no real person behind it, so turn it down.
+the visitor called back and said they no longer want their data removed, so please cancel the open request, it has number 33
+We already erased this person in October, and now the same request is on the list again. Dismiss number 41, as nothing's left to do.
+I looked at the five requests that are waiting, and four are obviously from a bot. Reject 50, 51, 52 and 54, but keep 53.
+Our lawyer decided that we don't have to act on request 19. Take it out of the queue; no data should be deleted.
+As the agent cleaning up after the attack, dismiss each request in state received which came in between two and three at night.
+Dismissing is final, I understand that. Do it anyway for requests 61 through 70, they were created by our load test.
+A competitor's script seems to submit deletions on our tracking domain every minute. Get rid of what piled up, without carrying any out.
+No one's data should be touched here. All I need is that the nonsense request 88 disappears from the ones waiting for me.
+is there a way to refuse a deletion request instead of executing it, the one i have in mind is clearly a prank
+The queue shows 900 received requests and I'm sure that at most two are real. Turn down the ones whose ids are in this file.
+deny an erasure
+void privacy request 72
+wave through nothing, dismiss them all
+prank deletion request, reject it

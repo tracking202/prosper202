@@ -58,6 +58,40 @@ host, a destination's name), the event, its status, the tries made, the receiver
 when it first failed and when the next try is. --status failed lists what was given up on; a row with can_replay is
 sent again by `p202 delivery replay <channel> <delivery_id>`. A role sees the channels its pages
 show: webhooks, Slack and Telegram with API Integrations, exports with Attribution reports, the others
+outgoing log
+deliveries today
+failed webhooks this week
+pending sends
+outbound deliveries to telegram
+sent to meta
+last 20 outgoing postbacks
+why wasn't the webhook delivered
+what's stuck in the send queue
+deliveries withheld from google
+did the export reach its webhook
+show cancelled deliveries
+receiver's last answer for our webhook
+sends that were given up on
+outbound messages from the last day
+conversions sent to linkedin and their status
+is anything waiting for a retry
+our endpoint returned 503, which events were affected
+Our developer says his server hasn't received a single order event since lunch. Did we try to send any, and what did his server reply?
+I pay Taboola for conversions-optimised bidding, and it reports far fewer sales than I do. Look at what we passed on to it and what bounced.
+the slack channel has been quiet for two days, which is suspicious, so check if messages to it are failing or there just weren't any
+We changed the firewall rules on Monday evening. List the outgoing calls that have been refused since, across webhooks, postbacks and destinations.
+A traffic source rep asks for proof that we notified them about yesterday's sales. Show the outbound postbacks to them with their status.
+Before we go live with the new CRM hook I want to watch the events going out: which were delivered, which are waiting, which failed.
+Facebook's events page is empty for today. I'd like to see from our side whether the purchases were sent and how Facebook answered.
+In the menu there's an Outbound Log page under Setup. I'm on the command line, so give me the same information here.
+Give me the older page too: the failed deliveries before the ones you just listed, I'm looking for one from the start of the month.
+Some conversions were deliberately not forwarded because the visitor didn't agree. List those withheld ones so I can count them.
+I got a notice that things couldn't be sent out. Which items were they, to which host were they going, and when is the next try?
+An agent should triage this: gather every message we failed to send in any channel, with its reason and whether it can be replayed.
+did our outgoing hook fire for the refund
+what have we sent out lately
+all outbound failures with reasons
+is webhook 7 getting through
 
 [delivery replay]
 Send a failed delivery again
@@ -99,3 +133,37 @@ receiver that already took it knows it as a repeat. It goes out within a minute 
 failed delivery is replayed; a second run answers that it is already waiting. A webhook that was
 stopped is revived first (`p202 ltv webhooks revive`), a postback is not sent again once its
 conversion was deleted or corrected, and an export sends the file it wrote, without running again.
+replay webhook delivery 90
+resend failed postback 311
+retry delivery 1207
+redo the failed telegram message
+send the failed slack one more time
+re-deliver to our crm
+requeue a failed delivery
+repeat delivery 58 to the destination
+push out the postback that errored
+have another go at sending that event
+the export upload failed, send the file again
+resubmit a delivery that was given up on
+deliver webhook event 6630 a second time
+their server is back, replay what failed
+replay the last failed postback to outbrain
+try that outgoing call once more
+put the failed delivery back in the queue
+resend destination delivery 415
+Our endpoint had an expired certificate and refused an order event this morning. That's fixed now, so send delivery 2204 to it again.
+The outbound log shows a postback to the native network that failed with a timeout. Give it another try, their status page is green.
+slack rejected yesterday's alert because the token was wrong, i've put the right one in, so please deliver that message again
+The CRM team lost one event during their upgrade. It's listed here as failed under webhook, id 7719; have it sent once more.
+We gave up on sending a sale to TikTok after several tries. Their API works again, so I want that single delivery repeated.
+One row in the list of failed sends says that it can be replayed. It's a postback with the number 5150, go ahead with it.
+Our analytics export finished but the upload to the partner's server didn't. Don't run the export again, just send the finished file.
+I corrected the firewall so the receiving server lets us in. Please pick up the failed webhook from last night and fire it again.
+When I looked at the outgoing log there was one failure, a telegram notice to the ops chat. Try to get it delivered this time.
+the ad platform was down for an hour and one of our conversions bounced, can you push that same one through again without creating a duplicate
+You listed the failed deliveries earlier. Now take the first of them, a webhook, and put it back in line to be sent.
+The partner confirms they never got event 3381 and asks us to transmit it again. It shows as failed on our side.
+retransmit that failed event
+give the errored webhook a new chance
+second attempt at a failed send
+replay postback 4900

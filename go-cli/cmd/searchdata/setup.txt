@@ -47,6 +47,40 @@ what is wrong with my setup
 links that pass no tokens
 check everything before I spend
 Looks over the account once and lists each problem with the command that shows or fixes it:
+audit everything
+setup audit, only the serious ones
+worst setup problems first
+check all trackers, landers and offers for mistakes
+any misconfiguration losing clicks
+setup review without contacting offer hosts
+pre-launch account inspection
+which parts of my setup lose money
+missing click ids across all offers
+dead ends in my redirectors and links
+landing pages lacking code, offers lacking subid, all at once
+broken or incomplete pieces in the account
+comb through my configuration
+are any traffic source accounts passing no tokens
+grade my tracking setup
+list setup faults with the command to fix each
+quality check on the whole account setup
+where does my configuration leak conversions
+I took over this account from an agency, and I don't trust how they built it. Go through everything and list what's wrong, worst first.
+Tomorrow we triple the budget. Before that happens, look over all links, landing pages, redirect rules and offer URLs for anything that would lose sales.
+my roi is half of what the network says it should be, maybe something is set up wrong somewhere, can you go over the entire account
+We've got sixty trackers made by four people over three years. Which of them have faults, like missing tokens or an offer without the click id?
+Don't fix anything yet. First give me a prioritised list of all the setup mistakes that you can find, with how to repair each.
+An agent should do a monthly inspection of our configuration: links, tokens, redirectors, pages, offers. Run that and report only what is broken.
+Some of our landing pages may have lost their tracking code after the redesign, and some offers were edited. Check the account as a whole.
+I'd like a second pair of eyes on what I've built this week: categories, campaigns, links, a rotator. Anything wrong in there?
+We lose about ten percent between clicks and the network's count. Is there something in our configuration that could explain that? Check everything.
+The client pays us to find leaks. Start with a full check of his tracking configuration, leaving out the requests to landing pages.
+is there one command that looks at my whole setup and says what is costing me conversions, instead of me checking page by page
+After the import of all these campaigns I want to know which of them aren't wired up properly, sorted by how much traffic they get.
+account wide setup inspection
+errors anywhere in my setup
+configuration problems, please list
+what should be repaired in my tracking configuration
 
 [setup check]
 Run a test click and postback and read them back
@@ -93,6 +127,40 @@ test my postback url
 The server clicks a test tracking link on its own tracking domain, reads the SubID from the
 redirect, fires its postback URL with that SubID and your postback credentials, and looks for
 the click and the conversion in the database. Each step says passed, failed or skipped.
+test click and postback
+check my postback url
+simulated sale, see if it lands
+run the setup test
+pixel test for the url i gave the network
+does a sale get recorded, try it
+try one click through the whole chain
+make a dummy conversion and read it back
+tracking self-check as json
+verify the redirect and the postback both work
+test https://track.example.com/tracking202/static/gpb.php?subid={aff_sub}
+prove conversions get stored
+which step of tracking fails, test it
+do a live test of my install
+test the chain click to sale
+try the tracker out before launch
+run a fake order through
+one test conversion that stays out of my numbers
+I've just finished installing and nothing has gone through yet. Send a test click and a test sale through, and tell me if both were recorded.
+This is the postback URL that I pasted at the network. Fill it in the way they would and see whether my tracker accepts it.
+before i spend a single dollar on ads i want proof that a click gets redirected and that a sale is counted, with a fake one please
+We moved to a new domain today. Do a complete trial with an artificial click and an artificial conversion, but don't touch my reports.
+The network's rep says that our postback doesn't answer. Try the exact URL we gave them and tell me which step goes wrong.
+I changed the postback password yesterday and I'm afraid that conversions are now refused. Make a test one and see what happens.
+As the agent finishing the installation, run a click and a postback through the server itself and report every step as passed or failed.
+Nothing has sold yet, so I can't tell if tracking works or if it's just a bad offer. Run a made-up sale to find out.
+After every server update I'd like to see that clicking, redirecting and recording a sale all still work. Do that test now.
+Is there a way to try out the entire path from ad click to recorded conversion without being the first customer myself?
+the pixel url in my network account was typed in by hand, so can you test that very url and see if a sale would be registered
+Health looks fine on paper, but I want an actual trial: one click in, one conversion back, both found in the database.
+test drive my tracking
+fake click, fake conversion, does it work
+trial run of click and postback
+check that my install counts a sale
 
 [setup health]
 Is my tracking working: latest click, postback, cron, domain
@@ -137,6 +205,40 @@ Reads what this account's records say about its tracking. Nothing is requested o
 `status` is working, attention (something is late or refused), broken (the last
 `p202 setup check` failed) or not_checked (nothing has shown yet that conversions are
 recorded). Each check is ok, waiting, warning or failed.
+tracking status now
+is it still tracking
+latest postback time
+are clicks arriving
+tracking alive?
+when did we last get a sale
+cron late?
+health of my tracking as json
+is anything late or refused
+have postbacks dried up
+last recorded click and conversion
+are we recording at the moment
+is my tracker getting traffic
+tracking ok or broken
+how fresh is the data
+status check, tracking only
+did clicks stop at some point today
+is the domain, cron and postback side all fine
+My dashboard has shown zero clicks since breakfast. Is tracking down or is there simply no traffic? When did the last click come in?
+Before I complain to the network I'd like to know when their last postback reached us and whether any were refused.
+we had a server reboot at 4am and i want to be sure that clicks, sales and the cron job have all been coming in since then
+I don't want any test records made. Just read what the tracker already knows about itself: is recording working or not?
+Sales have been oddly quiet since yesterday. Tell me the time of the last conversion, the last click and the last cron run.
+Every morning at eight, an agent should confirm that tracking is alive. What does the present status say: working, attention or broken?
+Is my tracker OK? A friend's was down for two days without his noticing, and that made me nervous about mine.
+The hosting company moved our site overnight. Check that data is still flowing in, as far as the tracker's own records show.
+We changed DNS for the tracking domain an hour ago. Have clicks been recorded since, and does the domain look right?
+I'm not after a list of mistakes in my campaigns. I only want to know if tracking as a whole is up at this moment.
+did we stop receiving conversions at some point this weekend, because the graph has a big hole in it on sunday afternoon
+Give me a one-glance answer on whether clicks and sales are being recorded right now, with when each last happened.
+are postbacks and clicks current
+does tracking look healthy
+check that data still comes in
+has recording stopped
 
 [setup progress]
 First-run steps, and the next one
@@ -178,3 +280,37 @@ Reads the five first-run steps: traffic source, campaign, tracking link, first c
 sale (a test one counts). `next` is the first step left, `complete` says none is, and
 `activated` says a real sale has been recorded. Under --json the link step carries `url`,
 the link to put in the ad. Nothing is written.
+onboarding status
+next setup step
+what remains to be done before my first sale
+setup checklist as json
+first-run guide
+how many steps are left
+am i done with onboarding
+what is step one
+start here
+continue my setup
+which first step haven't i done
+have i made my first tracking link yet
+new account, what's next
+is my onboarding complete
+newbie, tell me how to begin
+show where i left off in setting up
+steps to get from install to first sale
+getting going
+I installed this yesterday and added a traffic source, then I had to stop. What was the next thing that I was supposed to do?
+My daughter set up half of this account for me. Which of the beginning steps are finished and which one do I do now?
+i've never used a tracker before and i'm looking at an empty dashboard, please tell me what the very first thing to do is
+The welcome screen had five steps on it, but I closed it. Show me those again with the ones I've completed.
+We're guiding a new client through his start. Where does he stand: has he got a source, a campaign and a link yet?
+I made a campaign and got a link, and I think I've had one click. Is there anything left in the first steps?
+As an assistant helping someone new, check how far along they are in the first-run steps and tell them only the next one.
+Has this account recorded a real sale yet, or only test ones? I'd like to know if the getting started part is over.
+Okay, I'm finally ready to do this properly. What comes first, and how many things do I need to do before running ads?
+Do I need a landing page before I can get my link, or is the next step something else? Look at where my account is.
+it's my first day with prosper202 and i don't want to read a manual, just tell me step by step what i have to do next
+Let me see which of the starting tasks are ticked off for this install. I want to be finished by tonight.
+the step after creating a campaign
+first-time user steps
+what's my next move as a beginner
+getting started, where am i

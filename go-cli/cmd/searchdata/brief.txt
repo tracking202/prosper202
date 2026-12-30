@@ -38,6 +38,40 @@ last week in one read
 what made and lost the most last week
 Prints your own account's brief as text; --json answers the figures behind it as well. It sends and
 changes nothing.
+monday brief
+last week's brief
+print the brief
+the week in words
+weekly brief as json
+how did the past week turn out
+what stood out last week
+read out the weekly brief
+summary for last week please, no tables
+short recap of last week for my boss
+last week versus the week before, in plain words
+what would this monday's brief have said
+one page on last week
+quick catch up on last week
+brief me on last week
+give me the monday morning rundown
+the weekly write-up, right here in the terminal
+last week, what went up and what went down
+It's Monday and I have the team stand-up in ten minutes. Give me last week in a few sentences that I can read out loud.
+I deleted the monday email by accident before reading it. Can you print the same text again so I don't miss anything?
+my partner never logs in but always asks how the week was, so i want the ready-made summary that i can forward to her
+We don't have the weekly email switched on, but I'd still like to see what it would tell me about last week.
+I was sick from Wednesday until Sunday. What does the weekly brief say happened with spend, sales and profit in that time?
+Rather than building a report myself, show the finished text that the tracker writes about the previous week every Monday.
+Before I plan this week's budgets I want to read the tracker's own account of last week, including which campaigns improved or slipped.
+You're preparing my Monday agenda. Start with the weekly brief's text and the figures behind it, then we'll pick topics from that.
+Slack swallowed the Monday message for some reason. Show me here what the weekly brief contained, I don't need it sent again.
+for the newsletter to our investors i need a couple of plain sentences on last week, so print the weekly brief and i'll edit it
+Tell me the story of last week, not a spreadsheet: what earned, what lost, and what was different from the week before.
+A new colleague asked what the Monday brief looks like. Print the latest one so that I can show her an example.
+last week's story in brief
+weekly brief text
+can i read the monday brief now
+show the brief
 
 [brief set]
 Turn the Monday brief on or off
@@ -78,6 +112,40 @@ send me the brief every monday morning
 turn the weekly brief on or off
 The first one goes out the next Monday from 6 AM in the account's time zone. Slack, Telegram and email
 are turned on and off with `p202 alert set`.
+weekly brief on
+disable monday brief
+start the weekly email
+monday summary off for user 12
+brief enabled 1
+turn off weekly recap mail
+i'd like a monday morning email with last week's numbers
+subscribe user 6 to the weekly brief
+never send me a weekly summary again
+switch the monday recap back on
+opt out of the weekly brief
+opt in to the monday brief
+please begin sending the weekly brief
+kill the weekly brief
+weekly brief for the new buyer, enable it
+i want the week's recap waiting for me each monday
+let the tracker write to me every monday
+have a monday morning message go out about the week before
+I keep forgetting to look at the numbers on Mondays. Could the tracker send me last week's summary by itself every week?
+The Monday brief is just one more unread message for me these days. Please stop it, I check the reports myself anyway.
+Our CFO, user 14, never opens the tracker but wants to stay informed. Have the weekly write-up sent out on Mondays for that account.
+we already get a weekly deck from the agency, so there's no point in the tracker also mailing a summary each monday, turn it off
+Some time ago I unsubscribed from the weekly recap and now I miss it. Get it going again, starting with next Monday.
+I'm leaving the company on the 31st. Make sure that no weekly summary goes out for my account any more after today.
+Every Monday I copy figures into slack by hand, which is silly. Switch on the automatic weekly brief so it posts there for me.
+Set my account up so that on Monday mornings there's a message with how the previous week went, without me asking for it.
+The team in Lisbon asked to be left out of the Monday mailing. Switch the weekly brief off for user 21 but leave mine alone.
+New client accounts should all receive the Monday recap from the start, so turn it on for user 30, which I created an hour ago.
+i would love a short automatic report at the start of each week instead of opening six different pages, can you enable that
+While the campaigns are paused over the winter, a weekly summary of zeros is useless. Switch the Monday message off until spring.
+start my monday updates
+end the weekly mailing
+flip the weekly brief to on
+recurring weekly summary, on please
 
 [brief status]
 Whether the brief is sent, when, and where to
@@ -105,3 +173,37 @@ did slack get the weekly summary
 last weekly brief sent on
 brief status
 problem says why the last one due was not sent.
+brief on or off
+next brief date
+is the weekly brief enabled for user 6
+where does the monday brief go
+last brief sent when
+why no brief this monday
+does the brief get sent to telegram
+do i receive a weekly summary at the moment
+when's the next weekly summary due
+was the weekly recap delivered on monday
+check the weekly brief's schedule
+is there a problem with my monday brief
+what time do weekly briefs leave
+which address gets the weekly brief
+am i subscribed to the weekly brief
+weekly summary delivery problem
+did user 8 get their weekly brief
+see if the monday mailing is active
+It's Monday, nearly noon, and my usual summary hasn't shown up in my inbox. Find out whether it was sent and what went wrong.
+I turned the weekly email on last Thursday, or at least I believe so. Can you confirm that it's on and when the first goes out?
+the slack channel was renamed on friday and today there was no weekly recap in it, was the last one sent or did it fail
+A client says they never get the weekly brief. Look up for user 17 if it's enabled, and through which channel it would go.
+Before I tell the team to expect a Monday message, I want to know on which day and hour the next one is scheduled.
+Our mail server was offline over the weekend. Did last Monday's brief get out regardless, or is there a reason noted for it failing?
+I don't want the brief itself, only whether it's being sent, where it's going and when that last happened.
+Two of us share this account and only one gets the weekly summary. Where exactly is it being delivered at the moment?
+We changed the account's time zone to Sydney last month. When will the next weekly brief be sent, given that change?
+Somebody may have switched off my Monday recap while cleaning up notifications. Check whether it is still active on my account.
+Agent hand-over question: does this account have the weekly brief turned on, and if the previous one wasn't delivered, what's the stated cause?
+i'd rather not wait until next monday to discover it's broken, so tell me now if the weekly mail is set up to go out
+is my monday report still scheduled
+brief not received
+weekly brief delivery status
+where did monday's brief go

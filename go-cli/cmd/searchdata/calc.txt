@@ -60,3 +60,39 @@ check my math
 Works out one expression with + - * / ( ), a minus sign, and round(x, decimals), min, max, sum and avg.
 The arithmetic is exact: 0.1 + 0.2 is 0.3. The answer repeats the expression and the inputs and says
 whether the result was rounded, so anyone can check it or run it again. It needs no install.
+2300 * 0.15
+7 / 3
+quick math
+sum of 4, 9 and 11
+what's 1249.99 * 12
+percent of a number
+margin on 210 when cost is 138
+cost / clicks from the json i pipe in
+max of 18.4, 22.1 and 9
+subtract 312.40 from 1000
+half of 947
+17.5 percent off 260
+multiply 1420 clicks by 0.38
+turn 0.0274 into a percentage
+min of three bids
+average my four daily spends: 88, 102, 97.5 and 110
+round 12.34567 to 3 places
+what is 1.2 * 1.2 * 1.2
+The network pays 38 a lead and takes back 6 percent of them. What does one lead really bring me on average?
+I bought 5,240 clicks at 0.31 each and made 61 sales worth 34 apiece. Work out the profit and show how you got there.
+don't do this in your head please, i need it exact: 18,204.77 minus 6,911.38 minus 402.15
+My ad rep offered a 7.5 percent rebate on 12,400 of spend. How much money is that, to the cent?
+We split the bill three ways between the partners. Divide 4,871.60 by three, with two decimals, and show the rounding.
+I have revenue of 9,310 and a target return of 140 percent on ad cost. What's the most I can spend and still hit it?
+Take the total cost of the first row in this report's json, divide it by the total leads, and give me four decimals.
+an agent told me the return is 38.4 percent from 2,215 revenue and 1,600 cost, can you check that arithmetic for me
+If my conversion rate goes from 1.8 percent to 2.3 percent, by what percentage has it risen? Just the arithmetic, no reports needed.
+I need a number I can defend in the meeting: (4,120 + 3,870 + 5,015) divided by 3, with the inputs written out next to it.
+Suppose I keep 65 cents of each dollar after costs and sold 418 units at 29.95. What's left over? Compute it exactly.
+Take a payout of 27, an expected 1.6 conversions per hundred clicks, and a 25 percent margin. What bid per click does that allow?
+1899 minus 20 percent
+what percentage is 312 of 4,100
+weighted average of 2.1 and 3.4 with weights 300 and 900
+add tax of 21 percent to 450
+compute without a server
+12 * (45 - 31.5)

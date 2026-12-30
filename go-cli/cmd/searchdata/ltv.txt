@@ -2892,6 +2892,40 @@ trace a payment
 which revenue events make up this customer's total
 search payments by transaction id
 all renewals of one customer
+ledger for customer 88
+transactions of customer 1204
+find pi_3Kx in the customer ledger
+all charges and refunds for this buyer
+customer statement
+does transaction 77120 exist for customer 9
+next page of customer 15's ledger
+every money movement on customer 230
+which entries make up this customer's revenue
+credits and debits for customer 51
+show renewals and chargebacks of one customer
+look for order A-5521 on customer 64
+line items behind customer 18's total
+customer 340 account statement
+first 200 ledger events for customer 72
+ledger entries after event 9010
+one customer's paid and refunded amounts, dated
+full money history of customer 402
+A customer named on ticket 311 says she was charged twice in October. Her id is 1204, so show every payment and refund we recorded for her.
+Our support team wants to see whether refund re_8812 was ever booked on customer 88. Search that customer's ledger for the exact id.
+the total for customer 51 looks too high to me, can you list the individual events it is made of so i can add them up
+Customer 230 has been with us for four years and must have hundreds of payments. Page through them, two hundred at a time.
+I need to send an accountant all the purchases, renewals, refunds and adjustments of a single customer, number 402, in order.
+Has the chargeback on customer 15 been entered yet? Look through the lines in that customer's ledger rather than the overall totals.
+The bank gave me a transaction number and I know which customer it's from. Check whether customer 64's ledger contains it.
+As an agent answering a billing question, read the ledger of customer 340 and quote the date and amount of each entry.
+She cancelled in June, and I'd like to be certain that no renewal was recorded after that. Her customer id is 72.
+We merged two customers last week. Show me the combined list of payments on the one that remained, customer 18.
+i don't need cohorts or averages, only a plain list of what customer 977 has paid us and what we gave back
+Which payment came right after event 9010 for this customer? Continue the ledger from there, please, fifty rows is enough.
+payment lines of a buyer
+customer ledger search by transaction
+charges on customer 5, itemised
+read the money log of one customer
 
 [ltv offer-tests discover]
 List the paired site, pools, tests and current campaign goals
@@ -2914,6 +2948,40 @@ look for running offer tests
 show the pools and goals i can test with
 starting point for an upsell test
 ltv offer-tests discover
+what offer tests exist
+which pools can i test
+list goals for campaign 12 for an offer test
+paired site for offer tests
+offer test ingredients
+is a maxx site paired for offer testing
+which campaign goals can judge an offer test
+show pools, tests and goals together
+offer testing options as json
+what's available for a next-offer experiment
+where do i begin with an offer test
+look up ids i need for an offer test plan
+list existing offer tests
+do we have offer pools that can be tested
+which goals does campaign 40 have for testing offers
+more offer tests, next page
+inventory for customer offer tests
+can i already run an offer test here
+I'd like to test two upsells on existing customers. Before writing any plan, show me which site, pools and goals I have to work with.
+A colleague said that an offer test is already running on this account. List the offer tests that exist and what each belongs to.
+i want an agent to draft an offer test plan for me, so first it needs to find the pools, experiments and goals that are available
+The plan asks for a goal version and I don't know which there are. Look up the goals that campaign 12 offers for tests.
+We connected our Maxx site yesterday. Is it paired properly for offer tests, and what could we test on it right now?
+Before I bother our developer: do we have everything in place to test what we offer to customers after a purchase?
+Someone asked for an experiment on the thank-you offer. Find out which offer pools could take part and whether any test uses them already.
+I can't remember the name of the offer test we ran in autumn. Show me all of them, page by page if there are many.
+Not results, please. I just want the catalogue: the site, the offer pools, the tests, and the campaign's goals.
+For campaign 77 tell me which of its goals can be used to measure if an offer to returning customers pays off.
+as a first step towards testing a second product on our buyers, what building blocks does the tracker already know about
+We have three offer pools and I'm wondering which of them are eligible for a test and which are tied up in one.
+offer test setup information
+discover what can be tested on customers
+known offer tests and pools
+what goes into an offer test here
 
 [ltv offer-tests preview]
 Review eligibility, page variants and the approval without showing an offer
@@ -2936,6 +3004,40 @@ is my upsell test set up right
 read the plan for the offer test back to me
 test an offer plan without showing it to anyone
 ltv offer-tests preview
+preview offer-test plan.json
+is customer 88 eligible for the test offer
+approval digest for my offer test
+validate offer test json
+offer plan check
+what would the offer test show customer 230
+page variants in the offer test plan
+rehearse the offer test
+inspect the upsell plan before going live
+would this offer test be allowed to start
+look at eligibility for the offer experiment
+see the measurement windows in my offer test plan
+offer test plan, any errors
+is the offer test plan complete
+simulate the offer decision for customer 15
+don't start the offer test, just check it
+what will the offer test measure
+show the approval i need for the offer test
+I wrote a plan for testing the premium upsell. Check it for customer 1204 and tell me whether she'd be eligible, without showing her anything.
+Our offer test should start on Monday. Before that, I'd like to review what it measures, over which window, and on which page variants.
+an agent made this offer test plan and i'm not going to approve it unread, so walk me through what it would do
+The plan needs an approval code before it can be activated. Run the review of it, and give me that code at the end.
+Someone changed the refund window in our upsell test plan. Check the new file, but nothing may go live or be recorded yet.
+Customer 340 complained about too many offers. Would the planned offer test include him? Look at eligibility only, please.
+Pass this JSON plan through the offer test review and report anything that would stop it: missing goals, no variants, a wrong experiment.
+Is it certain that nobody sees the new offer while we're only reviewing the test? If so, run the review with plan.json.
+As the agent preparing the experiment, produce a preview for the user with the offer, the variants, the goals and the approval.
+We've got two versions of the offer page. Show me how the test plan would use them, for example for customer 51.
+i want to see the offer test on paper first, who gets in, what page they'd see and how success is counted
+The last review was before we changed the offer's price. Do it again with the current plan, since the approval has probably changed.
+offer test preview for a single customer
+review of an upsell test
+check who the offer test would include
+plan review for next-offer test
 
 [ltv offer-tests publish]
 Activate the previewed measurement plan for a running Maxx experiment
@@ -2956,6 +3058,40 @@ put the offer test live
 run the offer experiment now
 switch the offer test on
 ltv offer-tests publish
+publish offer test with approval abc
+offer test go
+activate plan.json for the offer test
+start measuring the upsell
+make the reviewed offer test active
+launch the approved offer test
+offer test plan approved, turn it on
+put the upsell experiment into operation
+publish my offer test plan
+kick off the offer test
+let the offer test begin deciding
+get the next-offer test running
+activate the previewed upsell plan
+the offer experiment is running in maxx, publish its plan
+start the customer offer experiment
+offer test live from now
+go for the offer test
+enable the approved offer measurement plan
+I've read through the preview of the upsell test and everything is as I want it. Start it, using the approval that it printed.
+The Maxx experiment is running since this morning, so our measurement plan for the offer can be activated now. The plan is in plan.json.
+yesterday you showed me who would qualify for the second product test, i agree with that, so please make the test live today
+The client approved the offer test over the phone. Here's the digest from the review; publish the plan with it.
+We're finished with reviewing. From this moment on, customers who qualify should be entered in the offer test and measured.
+As the agent, after the user's yes, activate the offer test's plan. Use the same file as in the preview and its approval.
+All goals and windows in the offer plan are confirmed by our analyst, so nothing stands in the way of launching the upsell test.
+We held the offer test back until the new page variant was live. It's live now, so go ahead and activate the test plan.
+Don't preview it again, we've done that three times. Put the offer test into effect with this approval, please.
+The product team would like the bundle offer tested on customers over the holidays. The plan has been reviewed, begin the test tonight.
+i have the plan, i have the approval sha and the experiment in maxx is running, what's left is to publish the offer test
+Our returning customers should start getting decisions from the offer test today. Activate the plan we went through on Friday.
+offer test activation
+publish the upsell test plan
+bring the offer test online
+commence the offer test
 
 [ltv offer-tests pause]
 Stop new decisions locally and check whether to pause the Maxx experiment
@@ -2976,6 +3112,40 @@ halt the upsell experiment
 put the offer test on pause
 stop offering the test offer to customers
 ltv offer-tests pause
+pause the upsell test
+offer test off for now
+stop new offer decisions
+no more offers from the test
+halt offer test with approval abc
+put the customer offer test on ice
+interrupt the next-offer test
+offer test, stop it today
+stop entering customers in the upsell test
+cease the offer experiment
+break off the offer test for a while
+pause the bundle offer test
+suspend decisions in the offer test
+do i have to pause maxx as well when i stop the offer test
+quit the running offer test
+hold the upsell experiment until monday
+stop testing offers on customers
+offer test emergency stop
+We're out of stock on the bundle that our upsell test offers. Stop the test from giving it to anyone else until we have more.
+Two customers were annoyed by the test offer this week. Put the offer test on hold while we talk about the wording.
+the refund rate in the offer test looks scary, i want no new customers in it from this minute, but keep the results we have
+Please pause the next-offer test, and tell me whether I need to pause the experiment in Maxx too or if that isn't needed.
+Our checkout is under maintenance tonight. The offer test shouldn't be making decisions while the page behind it is unavailable.
+The price in the test offer is wrong. Stop the test immediately, we'll correct the plan and start over tomorrow.
+As an agent watching the upsell test, halt it when the user asks. The user has just asked, and here's the plan's approval.
+Management wants a freeze on all customer experiments over Christmas. Suspend the offer test until the 2nd of January.
+I don't want to delete the offer test or its data. Just make it stop deciding which offer a customer gets.
+We learned enough from the upsell experiment for the time being. No further customers should be put in it, starting now.
+can you stop the offer test but leave the website running as usual, the page itself is fine and only the offer is a problem
+The person who runs the offer experiment is on sick leave, so I'd like it paused until she's back next week.
+stop the test of offers
+pause next-offer decisions
+freeze the upsell test
+take the offer test out of action for now
 
 [ltv offer-tests report]
 Read a page of results or trace a decision and its refunds
@@ -2999,6 +3169,40 @@ offer test outcome after refunds
 read decisions in the offer test
 explain why this customer was shown the offer
 ltv offer-tests report
+upsell test numbers
+offer test results so far
+trace decision d_8812
+report for offer test abc
+how much did the test offer earn
+did customers take the test offer
+next page of offer test decisions
+offer test, revenue after refunds
+is the bundle offer winning its test
+read out the offer experiment
+which decisions led to a refund
+offer test report as json
+twenty most recent offer test decisions
+results of testing the second product
+what did decision d_55 result in
+conversion in the upsell test per offer
+outcome of our customer offer test
+how's the upsell experiment looking
+We've been testing a premium upsell on existing customers for four weeks. Show me the results, refunds taken into account.
+A customer in the upsell test bought and then asked for the money back. Trace that decision and show me how it was counted.
+i'd like to tell the product team if offering the bundle to past buyers made more than offering nothing, what does the test say
+Give me the first hundred decisions of the offer test with what each customer was offered and what came of it.
+Before we end the offer experiment, let me see how many customers have been in it and how much revenue each offer brought.
+The approval of the test is abc123. Read its report and summarise for me whether the test offer is worth keeping.
+Page one ended at a position that I noted. Continue reading the offer test's results from that position onwards.
+Someone claims the upsell test only looks good since refunds weren't subtracted. Check the report of the test with refunds included.
+As an agent, look at the offer test's outcomes daily and tell me once one of the offers is clearly doing better.
+What happened with decision d_4410? The customer says that he never got the offer, but our records say he bought it.
+we stopped the offer test last friday, so now i want the final figures for it, and a list of the decisions behind them
+Did the discount we tried on returning customers pay for itself? The offer test should have the numbers by now.
+offer test performance
+decision trace in the upsell test
+figures from the offer experiment
+test offer versus no offer results
 
 [ltv offer-tests shown]
 Record a consented delivery using a signed Maxx receipt
@@ -3018,6 +3222,40 @@ log the offer display
 save that the upsell was shown
 record the impression of the test offer
 ltv offer-tests shown
+offer shown, consent true
+record receipt for the offer test
+log delivery of the test offer
+visitor saw the upsell, record it
+customer 88 was shown the test offer
+save this signed maxx receipt
+offer rendered, customer consented
+report that the offer page displayed
+register an offer test delivery
+the offer wasn't rendered, record that
+post the page's receipt to the offer test
+test offer displayed to customer 230
+mark the offer decision as delivered
+confirm delivery of the upsell with its receipt
+count this customer as having seen the test offer
+store proof that the offer was on screen
+send the receipt back for the offer test
+consented view of the test offer
+Our server gets a signed receipt when the offer page loads. How do I report it for customer 1204, who agreed to measurement?
+The visitor accepted tracking and the upsell appeared on her screen. Record that delivery in the offer test with this receipt.
+i'm building the thank-you page and after the offer shows up i need to tell the tracker it was really displayed, with the signed receipt
+The page sent back a receipt, but the offer block failed to render. Log it for the test with rendered set to false.
+For the offer test to count a customer, somebody has to confirm that the offer was seen. Do that for customer 340 now.
+Consent was given, the page was shown, and here's the receipt string from Maxx. Enter it for the running upsell test.
+As the site's backend agent, after each decision submit the receipt together with the customer id and the consent the visitor gave.
+Results of the offer test show zero deliveries, since we never reported any. Report the first one by hand with this receipt.
+Customer 51 opened the page with the bundle offer a minute ago and had said yes to measurement. Note it down in the test.
+We've got the decision and the page was displayed properly. The step that's missing is telling the offer test about the impression.
+which call do i use to say that a customer in the offer test has seen the offer, given that they allowed us to measure
+Take this signed receipt from the browser and record that the test offer was delivered, with consent, to customer 15.
+offer test impression with receipt
+delivered test offer, log it
+record what the page rendered in the offer test
+submit offer receipt
 
 [ltv reconcile preview]
 Check an export without writing
@@ -3042,6 +3280,40 @@ look at the effect of a billing export
 reconcile revenue with our billing system, show me first
 missing renewals according to billing
 ltv reconcile preview
+billing.json versus the ledger
+preview billing export
+ledger check against stripe export
+what's missing according to billing
+reconcile dry run
+compare invoices with customer revenue
+check export.json, write nothing
+missing refunds in our ledger, compare with billing
+billing export differences
+get a batch id for this billing file
+does the chargebee export match our ltv numbers
+look for unrecorded renewals
+test-read the billing export
+validate a version 1 billing export
+which of these billing rows are new to us
+how far off is ltv from the billing system
+verify the payments file before committing
+pipe the export in and show the differences
+Our finance team exported all payments from the billing system for November. Compare it with the customer revenue here, but don't write anything yet.
+The LTV total is about 3,000 lower than what Stripe says we took. Use this export to find out which payments we don't have.
+i have a json file with every invoice and refund from last year and want to know what would change in the ledger if i loaded it
+Before the agent corrects anything in customer revenue, it should show me the rows where billing and the tracker differ.
+We suspect that webhooks were lost during the outage in September. Check the billing export against the ledger to see which payments are absent.
+Is this export file even in the right format? Read it, tell me about the errors, and leave the ledger untouched.
+I'd like the batch number that I need for the later commit. Run the check on export.json and print the number.
+Some refunds were given by hand in the payment provider's dashboard. See whether the billing export has refunds which our customer ledger lacks.
+Do a trial comparison of our subscription renewals: the billing export is on stdin, the ledger is what we have here.
+Accounting closes the books on Friday. Until then I need to know if customer revenue in the tracker equals the billing export.
+as a monthly routine, take the payment system's export and list whatever our ltv records don't have, only listing, no changes
+Two hundred rows were in the first export and we got 198 customers' payments. Which two are the ones that don't line up?
+trial reconciliation with billing
+diff between billing and ltv revenue
+spot the gaps in our customer payments
+review a billing export
 
 [ltv reconcile apply]
 Commit or resume a reviewed batch
@@ -3063,6 +3335,40 @@ carry on with the billing batch
 fix the ledger from the billing export i checked
 write the refunds billing has and we don't
 ltv reconcile apply
+apply batch b_90
+commit the billing export
+write batch b_12 to the ledger
+billing reconciliation, do it now
+resume batch b_55
+post the missing refunds to customers
+book the reviewed payments
+finish applying the export
+commit 100 rows at a time
+the billing diff is right, apply it
+load the checked billing export into the ledger
+bring customer revenue up to date from billing
+execute the reconcile batch
+continue the interrupted reconciliation
+accept the previewed billing batch
+save all reviewed billing rows
+make the ledger match the export
+get the missing invoices recorded, batch b_31
+I went through the 14 payments that billing has and we don't, and they're all real. Add them to the ledger with batch b_90.
+The connection dropped while the reconciliation was being written. Pick it up where it stopped, the batch is b_55.
+yesterday's check of the billing file showed only the lost september payments, so go ahead and write those into customer revenue
+Finance has approved the comparison between the billing export and our ledger. Commit it in small steps of 25 rows, please.
+We don't need another preview. The export was checked this morning, its batch id is b_12, now carry it out.
+Customer revenue should include the refunds that were issued by hand. I've reviewed the batch, so record them for good.
+The agent previewed the export and found 41 missing renewals. I agree with the list, please have them entered in the ledger.
+It stopped after 150 of the 400 rows, apparently because the server restarted. Run the same batch again until it's complete.
+As the last step of closing the month, apply the reviewed billing batch and tell me how many rows were written.
+The differences are explained and accepted. Take billing.json and the batch number from the preview and update the ledger with it.
+okay, the numbers from stripe are the right ones, make our customer ledger follow them using the batch we just looked at
+Half of the reviewed payments are in the ledger and the other half are not. Complete the batch, making sure nothing is doubled.
+apply reviewed payments
+commit reconcile batch
+finalize the billing import
+push the batch into the ledger
 
 [ltv reconcile receipt]
 Recover a committed batch receipt
@@ -3082,6 +3388,40 @@ result of the ledger reconciliation
 lookup of a committed reconcile batch
 confirmation for the billing import
 ltv reconcile receipt
+receipt b_90
+receipt for the billing batch
+reconcile proof for batch b_12
+what did batch b_55 change
+batch result again please
+did batch b_31 go through
+lost my reconcile output
+committed rows of a billing batch
+show the confirmation of the reconciliation
+reprint the receipt
+billing batch summary for accounting
+evidence that the export was booked
+read back batch b_90
+outcome of a finished reconcile
+look up what a batch wrote
+receipt from last week's billing import
+which payments came in with batch b_12
+recover the batch receipt
+The terminal closed right after the billing batch was applied, so I never saw the result. Get me the receipt for b_90.
+Our accountant wants a document that says which payments were added to customer revenue in the reconciliation. The batch is b_12.
+i applied a billing batch on monday and can't tell anymore whether it was completed or only half written, its id is b_55
+For the audit file, fetch the confirmation of each billing batch that we've committed this quarter, beginning with b_31.
+Nothing needs to be written again. I only want to see what the committed batch recorded, how many rows and which amounts.
+An agent said it had reconciled the ledger last night. Show me the receipt of its batch so I can verify that claim.
+The call timed out when we applied the export, so did it take effect? Check by looking for the receipt of that batch.
+Customer totals jumped on Tuesday, and I think that's from the reconciliation. Show me what batch b_77 put in.
+We need the receipt of the billing batch a second time, since the first copy went to someone who has left.
+Before applying the next export I'd like to read the record of the previous one, batch b_12, to see it was finished.
+can you bring up the summary that was printed after the last reconciliation, i forgot to save it and finance is asking
+As proof for the client, print what was committed to the ledger in batch b_90, with its time and row counts.
+batch b_44 receipt
+finished billing batch details
+reconciliation confirmation
+get back the receipt i lost
 
 [ltv references missing]
 List revenue events with no payment id
@@ -3104,6 +3444,40 @@ imported revenue without transaction ids
 what in the ledger has no payment id
 untraceable payments
 ltv references missing
+blank transaction ids
+revenue events with no txid
+sales with no processor reference
+list payments missing an id
+customer 88's events without payment id
+imports with no transaction id
+which conversions lack a payment id in the ledger
+unreferenced revenue
+subscription payments with an empty reference
+api-recorded sales missing their order id
+next page of events without reference
+how many payments have no id
+gaps in our payment references
+revenue i can't look up at stripe
+events with nothing in the transaction id field
+holes in the payment ids
+old sales without a transaction number
+payments nobody can trace
+I want to match our ledger with the payment provider line by line, but some entries have no id. List those entries for me.
+The import we did in spring left out the order numbers, I believe. Find revenue from imports which has no payment id.
+our accountant can't tie some of the revenue to a bank payout because the reference is empty, which events are those exactly
+Before an agent begins filling in payment ids, it should make a list of all the events that don't have one.
+Refund handling fails for sales whose transaction id was never stored. Show me every one of those sales for customer 1204.
+Two hundred at a time, please go through the revenue events and give me the ones where the payment reference is missing.
+Some of the renewals recorded by our API have an amount and a date and no id at all. How do I find them?
+We switched payment processors in May and I suspect that the first weeks lack references. Show which events have none.
+Tell me if there's any revenue in the customer ledger that we couldn't trace to a charge if someone asked us to.
+I'm not looking for payments we never recorded, but for recorded ones whose id from the payment system is blank.
+as part of the yearly cleanup, list the sales without reference numbers so that somebody can look those numbers up in paypal
+Which subscription events were saved without the processor's id? I'd like the first fifty along with customer and amount.
+missing references report
+events lacking a stripe id
+where is the payment id empty
+incomplete payment references
 
 [ltv references fill]
 Fill an event's empty payment id
@@ -3129,6 +3503,40 @@ ltv references fill
 Fills only a reference the event does not have, and only when the customer, invoice (idempotency key), type,
 amount, currency and time given are the event's own. Amounts, totals, attribution and webhooks are untouched,
 and running it again changes nothing. A reference already recorded is never replaced.
+event 812 is pi_77
+fill event 90's transaction id
+add stripe id ch_551 to event 301
+set missing reference on event 44
+give this sale its paypal id
+enter payment id for a renewal
+dry run filling a reference
+put txn 88213 on event 610
+add the refunded payment's id to a refund
+complete event 75 with its order id
+missing id found, save it on event 812
+backfill one payment id
+write in the charge id we were missing
+reference repair for event 129
+attach pi_9 to an existing revenue event
+insert the processor's id on that payment
+note the transaction number on event 58
+the chargeback on event 402 needs its payment's id
+Event 812 was a purchase of 49.95 by customer 42 and has no payment id. I found it in the June payout: pi_77, please add it.
+I looked up the order in PayPal and the number we were missing for event 301 is 5TY88213. Store that with the sale.
+the refund on event 96 doesn't say which payment it belongs to, it's ch_4410, so fill that in without changing the amount
+Our accountant went through the entries without a reference and wrote the ids next to them. Start with event 44, whose id is txn_2071.
+Don't alter any amounts or dates. The only thing I'd like is that event 129 gets the transaction id it never had.
+First check whether it would be accepted, then add the Stripe charge id to the renewal which was recorded without one, event 75.
+The purchase came in through our API before we sent ids along. Its event number is 610 and the processor's id is pi_3Kd.
+As an agent with the payout export at hand, supply the id for each event that lacks one, giving the export as the reason.
+A sale from last spring can't be matched with the bank because nothing is in its reference field. Enter pay_7781 there, it's event 58.
+Event 402 is a chargeback, and the id of the payment that was disputed is missing from it. Add ch_120 as that id.
+i have the invoice number, the amount, the customer and now also the transaction id, so please put the id on the existing event
+The repair should say where the number comes from: "looked up in the processor's dashboard". Event 733 gets the id tr_5512.
+save a payment id to an event that has none
+supply the lost transaction id
+patch in the reference for event 27
+fill in the blank reference
 
 [ltv references show]
 Show an event's payment ids and repairs
@@ -3149,3 +3557,37 @@ reference details of an event
 who repaired this payment's id
 see where the payment id came from
 ltv references show
+references on event 812
+event 90, which payment id
+show payment id for event 301
+repairs made to event 44
+does event 610 have a transaction id
+order number stored on event 58
+external ref of a refund event
+check the reference of revenue event 75
+who added the id to event 129
+when was event 812's reference filled
+payment ids of one ledger event
+is there a repair on this event
+what's the stripe id for event 96
+read event 402's references
+inspect the ids on a sale
+reason given for the reference repair
+event reference info as json
+look up a single event's processor id
+Someone filled in a payment id on event 812 last month. I'd like to see who did that, when, and which reason they gave.
+The payment provider asks me for the charge id of a certain purchase. In our ledger it's event 301; which id is on it?
+before i add an id to this sale i want to be sure that it doesn't have one already, so show me event 58's references
+Event 96 is a refund. Tell me which payment it's linked to, and whether that link was there from the start or added later.
+We're disputing a chargeback, and the bank wants the original transaction number. Look at event 402 and read out its ids.
+An agent repaired several references yesterday. Let me verify one of them: event 129, with its present ids and the repair history.
+Is the transaction id on event 610 the one from Stripe or something that we made up ourselves? Show me what's stored.
+You filled the missing id on event 75 just now. Show the event's references again so I can see that it's right.
+I don't want a list of what is missing, only the reference details for this one revenue event, number 44.
+Customer 42 has two purchases on the same day. For event 733, which payment id did we record, and has it been changed?
+the accountant doubts that the reference on event 27 is original, can you find out if it was filled in afterwards and why
+Give me the transaction id and the external reference of revenue event 551, plus any notes about repairs to them.
+view an event's payment reference
+reference history, event 88
+ids behind a revenue event
+event 19 payment id lookup

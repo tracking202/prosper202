@@ -29,6 +29,40 @@ extension list
 third party add-ons
 plugins on my account
 partner integrations installed
+installed add-ons
+extensions and versions
+list plugins as json
+active extensions
+what is installed under extensions
+show all third-party apps on this install
+names and ids of our extensions
+do we have a crm add-on
+is any extension switched off
+inventory of plugins
+what have we bolted on to this tracker
+extensions with a bad health state
+connected add-ons at the moment
+how many extensions are we running
+which vendor add-ons live here
+unsigned extensions installed here
+give me the extension ids
+let me see our plugins
+I took over this account from someone else and want to know which outside add-ons were installed on it before I got here.
+Our security review asks for an inventory of all third-party code that can reach the tracker's data. What extensions do we have?
+I need the id of the reporting add-on so that I can turn it off, but I don't remember it. Show me everything that's installed.
+Last year we tried out several plugins and probably never removed them. List what's still there and whether each is on or off.
+i think somebody on the team added a plugin last week without telling anyone, can you show me what's installed right now
+Before upgrading the tracker I'd like to see each extension we use together with its version, in case one isn't compatible.
+The Extensions page takes ages to load on my phone. Give me the list from there in text, with status and version number.
+As an agent, first find out if a Slack digest extension already exists on this account; don't install one if it does.
+One of our plugins seems to be failing its health check, but I don't know which. Go through all the installed ones with their state.
+Tell me what add-ons are plugged into this tracker today, I'm writing the handover document for the next administrator.
+We pay three vendors for add-ons, yet I can only recall two of them. What are the extensions on our account?
+Are there any extensions here at all, or is this a plain install without anything from third parties added to it?
+full list of extensions please
+everything installed from outside vendors
+plugin overview
+are add-ons in use here
 
 [extension get]
 One extension: its grant, settings, health, versions and log
@@ -55,6 +89,40 @@ read an extension's log
 look at plugin 1
 which settings does the extension have
 extension get
+show com.example.analytics
+extension details with its log
+permissions held by the crm add-on
+which version is com.example.digest on
+history of versions for one extension
+settings of extension com.example.sync
+what was granted to this plugin
+recent log lines of an add-on
+who publishes this installed extension
+errors reported by one plugin
+is this add-on active and healthy
+view a single extension
+open the extension's page
+extension's previous versions
+read the add-on's current configuration
+what does com.example.leads have access to
+look up one plugin by id
+one extension in full, json
+The vendor's support asks which version of their add-on we run and what's in its log. The id is com.example.attribution, look it up.
+I'm worried that the digest plugin can see customer emails. Which permissions did we give it when it was installed here?
+com.example.heatmaps has been behaving oddly since tuesday, so show me its health, its settings and the latest entries from its log
+Before I roll back that add-on I'd like to see which version it had earlier and when the current one was put on.
+We have an add-on for our warehouse sync. I'd like to read how it's configured right now, without altering anything.
+Tell me everything about the extension com.example.budgetbot: whether it's on, what it may do and how its last health check went.
+Someone granted the forecasting plugin more than it needed, I believe. Pull up that extension and read out its grant.
+An installed plugin claims it wrote data at 4am. Is there anything in that extension's own log about what it did then?
+I know the id already and don't need the whole list: give me the details page of com.example.invoices.
+Our data officer wants a sheet per add-on with its publisher, permissions and state. Start with com.example.surveys.
+Is the mailing add-on signed or did we accept it without a signature? Open its record and tell me.
+the add-on says it's missing a region setting, can you check what values are stored for that extension at the moment
+inspect installed plugin com.example.geo
+what is the digest extension permitted to do
+state of a particular add-on
+extension record
 
 [extension install]
 Install an extension from its manifest
@@ -90,6 +158,40 @@ install a partner's extension from its manifest
 Stores the manifest and what you grant. The extension is given nothing until `extension activate`.
 A signature that does not verify is always refused. A signed manifest needs --trust-publisher-key;
 one with no signature needs --acknowledge-unsigned and stays marked unsigned.
+install com.example.digest from ./digest.json
+install unsigned plugin
+add extension with read-only grant
+put this vendor plugin in
+install manifest, trust key ed25519:abc
+new add-on from a json file
+install and grant reports:read
+sideload an extension
+set up the partner's add-on here
+add the budget helper extension
+first install of an extension
+load this manifest into the tracker
+i was sent an extension, add it
+install with its .sig file
+get the heatmap add-on onto our install
+register a third-party extension
+put in the extension but don't turn it on yet
+accept this add-on with only two permissions
+A developer we hired wrote a small add-on for us and sent the manifest.json. It isn't signed, which is fine, please install it.
+Our CRM vendor published an extension for this tracker. I've got the manifest and their key fingerprint, so add it to our account.
+I've checked what the manifest asks for and I'm happy with it. Go ahead and install it, but only allow it to read campaigns and reports.
+the download has two files, manifest.json and manifest.json.sig, can you install the plugin from them and trust the publisher's key
+We want the weekly digest plugin on our tracker. Here's the file; give it permission to read reports and nothing more than that.
+This add-on isn't on our install yet, so there's nothing to upgrade. Put it in for the first time from the manifest in my downloads folder.
+I found a nice extension that posts daily numbers to Notion. How do I get it into my Prosper202 from the file they provide?
+Please bring in the analytics add-on that our agency uses on its other servers, I copied the manifest over to this machine already.
+An agent built an extension and saved it as ext/manifest.json. Install that on the tracker, acknowledging that there's no signature.
+My partner says the publisher's fingerprint matches what is on their website, so trust it and install the plugin from this manifest.
+We decided to go with the loyalty add-on. Install it today, leave it switched off, and I'll activate it after lunch.
+someone gave me a json file that supposedly adds a new feature to the tracker, i want to add it with as few rights as possible
+add this plugin, minimal rights
+get an outside tool installed from its manifest
+install the third-party connector
+bring this add-on aboard
 
 [extension validate]
 Check a manifest and show what it asks for, without installing it
@@ -120,6 +222,40 @@ what does this extension ask for
 check an extension manifest
 extension permissions before installing
 Asks the install to read the manifest, and its .sig file when there is one: whether it is signed, whether this version can run it, and which permissions you could not grant.
+manifest ok?
+check ./manifest.json
+validate the extension file
+does this manifest have a good signature
+which rights would this plugin want
+dry check of an extension manifest
+is my extension's manifest well formed
+can our version run this add-on
+scan a plugin manifest for problems
+which permissions could i not grant
+read the manifest before i commit to anything
+test whether the manifest would be accepted
+is the .sig valid for this manifest
+manifest problems
+verify a vendor's manifest without adding it
+preview the access an extension would have
+check compatibility of a plugin file
+explain what this manifest requests
+A vendor mailed me a manifest and I don't fully trust them. Tell me what access it wants before we put anything on the server.
+I'm writing my first extension. Does the manifest I have so far pass, or are there fields missing or misspelled in it?
+we are on an older release of the tracker, so before installing this add-on find out if the version we have can run it
+Don't install it yet. Just read the file and list each permission it asks for, plus whether the publisher signed it.
+My role may not be allowed to grant everything this plugin asks for. Look at the manifest and tell me which permissions I couldn't give.
+Our admin insists on a review step for every add-on: read the manifest, confirm the signature holds, and report what it would be able to touch.
+The build pipeline produces a manifest on each commit. Have the install look it over so that we catch errors before publishing.
+Someone may have edited the manifest after it was signed. Check the file against its signature and tell me the result, nothing else.
+I have two versions of an add-on's manifest and want to know what the newer one asks for, without upgrading anything on the server.
+is it safe to go ahead with this extension file, i mean what would it be able to read or change if i said yes
+An agent downloaded an extension for me. Have it examined first: publisher, signature, required version and permissions, then I'll decide.
+The install refused my plugin with a vague message. Could you check the manifest by itself and point at what is wrong?
+look but don't install
+sanity check for a manifest
+what is this plugin asking of us
+would this add-on be accepted here
 
 [extension activate]
 Turn an extension on and show its credentials once
@@ -146,6 +282,40 @@ get the add-on going
 extension activate
 Makes its API key and signing secret and prints both. They are not shown again: give them to the
 extension's service now, or replace them with `extension rotate-credentials`.
+activate com.example.digest
+turn the crm plugin on
+switch the extension on and print its secret
+plugin on
+start com.example.sync
+enable the installed add-on
+issue the extension its key and secret
+go live with the add-on
+bring the extension to life
+extension status active please
+get the api key made for the plugin
+begin running the heatmap extension
+flip the add-on on
+put the installed plugin into service
+re-enable the extension we paused
+let the add-on start working
+turn on com.example.budgetbot
+make the extension active
+I installed the digest extension yesterday, and it's just sitting there. Turn it on and give me the key for its service.
+The vendor's setup page asks for an API key and a signing secret from our tracker. Switch their extension on so we get those.
+everything is reviewed and approved, so the loyalty add-on can start now, please activate it and show me the credentials once
+We turned the reporting plugin off during the audit. The audit is finished, so I'd like that plugin running again.
+Our add-on is in the list as installed but inactive. What we need is for it to begin receiving events from now on.
+You put the extension in without switching it on, as I asked. I've now set up its server, so enable it.
+Please turn on com.example.leads and hand me what I have to paste into its configuration, I know it is displayed only one time.
+Its settings are filled in and the health of its server is fine. The only step left is to actually enable the add-on.
+i paused the plugin while the vendor fixed a bug, they say it's sorted out, so switch it back on for our account
+As the last step of the rollout, activate the attribution extension and store the printed key in our password manager myself.
+The sync add-on isn't doing anything because nobody ever enabled it after installation. Do that now, and tell me when it's on.
+Let the forecasting extension have its access: it's installed, its permissions are what I want, so it may start.
+enable plugin and get credentials
+start up the add-on
+turn on what i installed
+power on the extension
 
 [extension deactivate]
 Turn an extension off and end its credentials
@@ -176,6 +346,40 @@ turn off an extension
 revoke an extension's access
 stop a plugin
 Its API key and signing secret stop working at once. Its settings stay.
+deactivate com.example.digest
+plugin off
+turn off the crm add-on
+disable com.example.sync
+stop the heatmap extension
+kill the plugin's access but leave it installed
+switch the add-on off for the weekend
+put com.example.leads to sleep
+suspend the vendor's plugin
+halt the extension
+make the add-on inactive
+its key should stop working, turn it off
+temporarily disable a plugin
+extension off, keep the settings
+block the add-on until further notice
+freeze the extension
+turn off com.example.budgetbot now
+stop the third-party tool from getting events
+The heatmap vendor had a data breach this morning. Until we know more, cut their add-on off right away but don't remove it.
+Our reports are slow, and I suspect the sync plugin. Switch it off for an hour so we can see if things improve.
+I don't want to uninstall it since we may use it again in spring. Just turn the budget extension off and keep how it's configured.
+the add-on is sending duplicate messages to our slack every few minutes, please disable it while the publisher looks into the problem
+We're in the middle of an audit and no outside tool should have access to the account. Turn the reporting extension off for now.
+The trial of the forecasting add-on ends today and I haven't decided on buying it. Stop it from running, leave everything else in place.
+Somebody posted the plugin's API key in a public channel. End its credentials by switching the extension off, then we'll talk.
+Our contract with that vendor is paused through February. Their extension shouldn't be able to read our data during that time.
+I'd like to see what happens without com.example.scoring for a week. Turn it off but make sure its settings survive.
+The extension is still active even though its server was shut down. Make it inactive, so the tracker quits calling it.
+as an agent i noticed the plugin failing every health check since noon, so disable it and leave the installation itself alone
+Can we stop that add-on from doing anything without losing the region and token we entered for it?
+pull the plug on the extension for now
+deactivate the misbehaving add-on
+no more access for this plugin, but keep it
+turn that add-on off again
 
 [extension uninstall]
 Remove an extension, its credentials, settings and secrets
@@ -206,6 +410,40 @@ delete a plugin
 Tells its service first; one that does not confirm stops the uninstall unless --ignore-service.
 The records the service keeps are its publisher's to delete or keep, as the manifest declares;
 the answer's service_records says which.
+uninstall com.example.digest
+remove com.example.sync completely
+wipe the heatmap plugin
+delete the crm add-on
+extension removal
+take off the vendor's plugin for good
+clear out an unused extension
+get this add-on out of here
+uninstall it even if its service is dead
+dry run of removing an extension
+what would go if i uninstalled this plugin
+strip the add-on and its secrets
+purge the old extension
+scrap the budget plugin
+permanently remove the add-on
+drop com.example.leads
+erase the extension along with its credentials
+we're done with this plugin, delete it
+We cancelled the contract with the heatmap company last month. Their add-on should disappear from our tracker along with its key and settings.
+The vendor went out of business and their server no longer answers, so uninstall their extension without waiting for a confirmation from it.
+i installed the wrong plugin by mistake a minute ago, com.example.digest2, please take it off the tracker again entirely
+Turning it off isn't enough: legal wants every trace of the survey add-on, including the stored token, gone from this install.
+We tested six extensions in the summer and kept one. Remove com.example.quiz first, showing me beforehand what would be deleted.
+There's an extension on the list that nobody uses or recognises. I've asked around, so go ahead and delete it from the account.
+Before I agree to remove the CRM add-on I want to know what goes with it, so only simulate the uninstall this time.
+Our own developers have rebuilt this feature, which makes the third-party plugin redundant. Please get rid of it for good.
+The extension's publisher keeps some records on their own server. Uninstall it and tell me what the manifest says about those records.
+As part of closing this client's account, all add-ons must be removed. Begin by uninstalling com.example.invoices.
+I don't want to pause this plugin or go back a version, I want it off the system together with everything it stored here.
+the forecasting add-on is a disappointment, we never look at it, so take it out and delete its secrets while you're at it
+remove plugin entirely
+uninstall the abandoned extension
+bin the add-on
+goodbye to the survey plugin, delete it
 
 [extension upgrade]
 Install a newer version of an extension
@@ -232,6 +470,40 @@ extension upgrade
 The manifest's id names the extension. Its service migrates its own records first, and one that does
 not finish leaves the extension as it was. A version that asks for a new permission needs --grant,
 the whole list it is to hold.
+upgrade com.example.digest
+new manifest, same extension
+plugin update from file
+install v2 of the add-on
+update the crm extension
+move com.example.sync from 1.3 to 1.4
+apply the vendor's update
+latest version of the plugin
+patch the extension
+the add-on has an update
+upgrade with a new permission granted
+get the newest build of the heatmap plugin on
+swap in the newer manifest
+extension release 3.0 is out, put it on
+bring com.example.leads up to 2.2
+update the add-on and keep its settings
+extension version bump
+raise the plugin to the current release
+The vendor mailed us version 2.1 of their add-on with a fix for the duplicate messages. We're running 2.0, so please update it.
+Our extension is two versions behind, and the publisher will drop support for the old one. Here's the new manifest, put it on.
+i already have the plugin installed and only want the newer release from this manifest.json, its settings should stay the way they are
+The new release of the forecasting add-on needs one more permission, reading spend. I agree to that, so upgrade it with the full list.
+We fixed a bug in our in-house extension and raised its version number. Roll the new version out to the tracker from dist/manifest.json.
+There's a security notice for com.example.surveys below version 1.9. We are on 1.7. Bring it to the fixed version today.
+The add-on's page says "update available". I downloaded the signed manifest and its signature file, now install that over the current version.
+Don't remove and reinstall the plugin, because we'd lose its token. Just move the existing installation to the new version.
+As an agent maintaining this server, take the newer manifest in /tmp/ext/ and use it to update the extension that's already here.
+Our staging install has been running the new version of the digest plugin without trouble for a week. Now update it here too.
+the publisher released 4.0 of the attribution extension last night and it finally supports our version of the tracker, please upgrade ours
+Version 1.2 of the invoicing add-on is what we have, 1.3 is what I was sent. Replace the older one with it.
+get the add-on onto its newest version
+newer plugin version, please apply
+upgrade our installed extension
+extension needs the june release
 
 [extension rollback]
 Go back to the version an extension had before
@@ -255,6 +527,40 @@ roll the add-on back
 go back to an extension's older version
 Returns to the version the current one replaced, with the permissions it had. Refused when the current
 version says its service cannot take its records back. Nothing in the account's data is reversed.
+rollback com.example.digest
+previous version of the plugin
+undo the extension upgrade
+revert the add-on
+go back to 1.3 of the crm extension
+the update broke it, back to the old version
+restore the version we had before
+downgrade com.example.sync
+reverse the plugin update
+return the heatmap add-on to its last version
+version 2 is worse, give me version 1 again
+un-upgrade the extension
+back out the add-on's new release
+switch the plugin back to the earlier build
+put the old extension version back
+step the add-on back one version
+downgrade a plugin
+take back this morning's extension update
+We upgraded the digest add-on an hour ago, and since then it posts nothing at all. Go back to the version that worked.
+The new release of our sync plugin crashes on every event. Until the publisher fixes that, return to the one it replaced.
+i shouldn't have accepted the update to 2.0 because it wants more access than before, please put the previous version back with its old permissions
+Yesterday's update of the forecasting extension changed all its numbers. Can you revert that add-on to how it was before?
+Our agent upgraded com.example.leads overnight without asking. I prefer the older version, so undo that change of version.
+The vendor told us to step back to 1.8 while they investigate a data problem in 1.9. Do that for their extension.
+Since the plugin's upgrade the page takes thirty seconds to load. Restore the release we were running last week, please.
+We don't want to remove the add-on, only its latest version. The one we had until Tuesday was perfectly fine.
+is it possible to get the former version of the survey plugin back, the new one dropped the feature that we use every day
+An update of the invoicing extension went wrong half an hour ago. Take us back to the version from before it.
+Tell the tracker to run the earlier version of the scoring add-on again and give it the permissions it had at that time.
+The upgrade looked good in testing, but in production the add-on fails its health check. Undo the upgrade and I'll report the bug.
+older version of the extension please
+revert plugin to what it was
+extension downgrade to prior release
+the last add-on update, reverse it
 
 [extension health-check]
 Ask an extension's service whether it works
@@ -280,6 +586,40 @@ see if the add-on is reachable
 extension not answering
 extension health-check
 Asks its health path now, as the hourly job does.
+is com.example.digest up
+ping the extension's service
+plugin health now
+does the add-on respond
+check the crm extension's server
+test whether the extension is alive
+run a health check on com.example.sync
+extension not answering?
+is the plugin working right now
+see if the add-on's backend is reachable
+ask the extension how it's doing
+health path of the heatmap add-on
+probe the plugin
+recheck the extension's health
+did the add-on recover
+is the vendor's service online
+quick check that the extension works
+extension service status
+The heatmap add-on hasn't produced anything since this morning. Ask its service directly whether it's working at the moment.
+The publisher says that their outage is over. Can you check right now, instead of waiting for the hourly job, that our extension is healthy?
+i just restarted the server that our own extension runs on, so check if the tracker can reach it and gets a good answer
+Before the demo at three I want to be sure that the CRM plugin's service responds. Give it a health check now.
+The list shows our sync extension as unhealthy, but that was forty minutes ago. Check it again and tell me the current result.
+I've put a new address in the add-on's configuration. Let the tracker ask the service whether it's well, so I know the address is right.
+Is com.example.surveys down, or is the problem on our side? Contact its health endpoint and tell me what comes back.
+We moved the extension's backend behind a firewall yesterday. Verify that the tracker still gets an OK from it.
+As a monitoring agent, call the health path of com.example.budgetbot and alert me only if it doesn't say that it's fine.
+Customers report that the loyalty add-on shows errors. Start with the basics and check whether its service is answering at all.
+the plugin was failing its checks all night and the vendor claims to have fixed it five minutes ago, so please verify that
+Don't change anything about the extension, just find out if it's currently able to do its work.
+health of one add-on
+does com.example.geo answer
+live check of the plugin
+is our extension's backend okay
 
 [extension settings]
 Set an extension's settings and secrets
@@ -307,6 +647,40 @@ reset one option of the plugin
 extension settings
 Changes the settings named and leaves the others. A secret is read from a file (- for piped stdin),
 kept in the install's secrets vault and never shown.
+set region=eu for com.example.analytics
+configure the crm add-on
+change a plugin's settings
+give the extension its token from a file
+clear the add-on's region
+edit extension options
+plugin secret update
+set the digest hour to 9 in the add-on
+store the vendor's api token for the extension
+reset a plugin option to its default
+remove the secret saved for com.example.sync
+point the extension at our eu account
+adjust how the heatmap plugin samples pages
+put a value into the add-on's configuration
+enter the webhook address the extension asks for
+extension configuration, channel=#ads
+update com.example.leads: limit 50
+fill in the plugin's required settings
+The digest add-on posts to #general and annoys everybody. Change its channel setting to #marketing-numbers and leave the rest as is.
+Our token at the CRM vendor expired and I got a new one, saved in token.txt. Put that into the extension's settings.
+the sync extension should run against the european data centre from now on, so its region has to be eu instead of us
+I made the forecasting plugin too aggressive last week. Set its sensitivity option back to whatever the default was.
+After installing the add-on it says that an account number is missing. It's 88213, please enter that in its configuration.
+Please remove the password we stored for the invoicing extension, but don't uninstall the extension or touch its other options.
+I'd rather pipe the secret in from our vault than type it on the command line. Save it as the plugin's api_key setting.
+We changed our company name, and the reporting plugin prints the old one in its headers. Update that text in the add-on's options.
+The extension reports in US dollars whereas we work in euros. There's a currency option in its settings, make it EUR.
+Two values have to change for com.example.scoring: the threshold becomes 0.7 and the window becomes 14 days.
+An agent should set up the survey add-on after activation: language nl, frequency weekly, and the secret from ./survey-secret.
+can i change what the budget plugin considers a big day without reinstalling it, i think the option is called big_day_amount
+tweak the add-on's options
+extension setting timezone=Europe/Berlin
+save a secret for the plugin
+new value for an extension setting
 
 [extension rotate-credentials]
 Replace an extension's API key and signing secret
@@ -329,6 +703,40 @@ the plugin's old key should stop working, make another
 fresh key for the plugin
 extension rotate-credentials
 The old ones stop working at once; the new ones are printed once.
+new key for com.example.digest
+rotate the add-on's secret
+replace extension credentials
+regenerate the plugin's api key
+the extension's key leaked
+fresh signing secret for the crm add-on
+roll the extension's keys
+reissue the add-on's key and secret
+invalidate the old plugin key, make another
+i lost the extension's api key, give me a new one
+extension key rotation
+swap the credentials of com.example.sync
+change the plugin's signing secret
+renew the key the add-on uses
+new credentials, same extension
+quarterly key rotation for our plugins
+make the add-on's old secret worthless
+plugin secret was exposed, replace it
+The API key of our digest extension ended up in a public GitHub repo. Replace it straight away and show me the new one.
+When I activated the add-on I didn't write down the secret, and it isn't shown again. Generate a new pair so I can finish the setup.
+our security policy says that every third-party credential has to be changed each quarter, so give com.example.leads new ones today
+A contractor who configured the CRM add-on left on Friday. He knows its key and signing secret, so I want both replaced.
+The extension should stay on and keep its settings, but the key and secret it uses should be new ones. Do that now.
+The vendor asks us to supply a different signing secret after an incident on their side. Issue new credentials for their plugin.
+I pasted the wrong key into the add-on's server and lost the right one. Can you make a fresh key so that I can start over?
+Someone screenshotted the page where the plugin's secret was displayed. To be safe, make the present ones stop working and print replacements.
+Change the credentials that the sync extension signs in with, I'll update its server within the minute since the old ones die at once.
+We are moving the extension's service to another company's hosting and don't want the old host to retain a working key.
+As an agent handling the leak, rotate the key and secret of the survey extension and give the new values only to the user.
+the heatmap plugin gets 401 because its key was overwritten in their dashboard, please produce new credentials i can enter there
+extension api key replacement
+both secrets of the add-on, new please
+re-key the plugin
+issue new extension credentials
 
 [extension keygen]
 For publishers: make a key to sign manifests with
@@ -352,6 +760,40 @@ extension keygen
 Writes a new Ed25519 private key to --key-file, readable by you alone, and prints the public key and
 its fingerprint. Publish the fingerprint where people can compare it. Keep the private key: installs
 take later versions only from the key they trusted first. Sends nothing.
+publisher key pair
+generate signing key for my extensions
+ed25519 key for manifests
+make a key to sign my plugin
+create publisher key in ~/keys/ext.key
+i want to publish extensions, i need a key
+new private key for manifest signing
+extension author key
+get a fingerprint for my publisher key
+key generation for add-on developers
+set me up as an extension publisher
+produce a signing key file
+extension signing keypair
+write a new key to publisher.key
+print the public key and fingerprint for a new signing key
+first key for signing plugins
+create the key that people will trust for our add-ons
+keygen for extension authors
+I've written an add-on that I want to share with other Prosper202 users. Before I can sign it I need a key of my own.
+Our agency is going to publish three extensions. Create the private key that we'll sign all of them with and show me its fingerprint.
+users complain that my plugin is marked unsigned, i don't have a signing key yet, so how do i make one
+I need something to put on our website so that people can check the add-on is from us. Generate a publisher key and its fingerprint.
+The laptop holding our old publisher key was stolen. Make a new key pair for signing manifests, written to /secure/publisher2.key.
+As a vendor starting out with extensions, my first step is making an Ed25519 key. Put the private half in a file only I can read.
+Our build server will sign each manifest automatically. For that it needs a private key file, so please generate one for us.
+Don't sign anything yet; I only want the key that later signatures will be made with, plus the public part to publish.
+A customer asked for our publisher fingerprint and I realised we never made a key. Create it now and print the fingerprint.
+We develop plugins in-house under two brand names and want separate signing identities. Make a new key for the second brand.
+i'm following the guide for extension publishers and it says to begin by creating a key pair, can you do that step
+Generate the key with which installs will recognise our updates as coming from the same publisher as the first version.
+make me a manifest signing key
+publisher identity key, new
+create an ed25519 private key for plugins
+key file for signing add-ons
 
 [extension sign]
 For publishers: sign a manifest
@@ -374,6 +816,39 @@ i changed the manifest, sign it again
 extension sign
 Writes <manifest>.sig, which goes with the manifest: `extension install` and `extension upgrade` find it
 beside it. The signature is over the file's exact bytes, so sign last. Sends nothing.
+sign my plugin's manifest
+create the .sig file
+manifest signature with my publisher key
+sign the extension before release
+sign dist/manifest.json using publisher.key
+make a signature for my add-on
+re-sign the manifest after editing
+produce manifest.json.sig
+put our signature on the extension
+sign version 1.5's manifest
+extension needs signing before we ship it
+attach a publisher signature to the plugin
+sign with the key i generated
+release signing for add-ons
+manifest changed, signature needed again
+sign this extension file so users can trust it
+write the signature next to the manifest
+The manifest for version 2.0 of our add-on is final. Sign it with the key in ~/keys/ext.key so that I can publish both files.
+I corrected a typo in the manifest and now the signature doesn't match any more. Make a new one with our publisher key.
+people who install my plugin get a warning that it's unsigned, i have a key already, so how do i sign the file
+Our release script should end with signing. Take build/manifest.json and the private key from the vault file and write the .sig.
+Customers will only accept the extension when it carries our signature. The key exists, the manifest is ready, please sign it.
+I made my publisher key yesterday as you told me to. The next step is signing the manifest that I wrote, so do that.
+We ship the add-on to eleven clients this afternoon and I almost forgot: the manifest hasn't been signed with the company key yet.
+Use the same private key as for the previous version, otherwise installs will refuse the update, and sign the new manifest with it.
+Nothing should be uploaded or installed. Just take this manifest and my key file, and give me the signature file that goes with it.
+As the publisher's agent, bump the version in the manifest first and after that sign the finished file with publisher.key.
+the signature file got lost when i zipped the release, so generate it again for the exact same manifest using my key
+Two add-ons are ready for release today. Begin with the loyalty one: sign its manifest with the key at /secure/publisher2.key.
+signature for a manifest
+add-on signing
+sign the plugin release
+get my extension signed
 
 [extension test]
 For publishers: test an extension's service the way Prosper202 uses it
@@ -405,3 +880,36 @@ check an extension before publishing it
 Sends the service made-up events and reads its pages, from its manifest alone: does it answer, take every
 event it asked for, refuse what is not signed, was changed or is old, and may its pages be shown? Give
 it a copy of the service that may hold made-up records, with a signing secret of its own:
+test my extension locally
+run the test events against my plugin
+does my add-on refuse unsigned events
+test the service at http://localhost:8808
+try out my extension's backend with made-up events
+check that my plugin handles every event it asked for
+test my add-on's service before release
+does the extension reject tampered messages
+developer test of an add-on
+send sample events to my plugin's server
+verify my extension's signature checks
+run extension tests with hooks
+will my extension's pages display inside the tracker
+self-test for plugin authors
+exercise the add-on on localhost
+simulate prosper202 calling my extension
+do old or replayed events get refused by my plugin
+I'm developing an extension and its server runs on my laptop, port 8808. Send it the kind of events the tracker would and say what fails.
+Before we sign and publish version 1.0 I want proof that our service accepts proper events and turns away forged ones.
+my plugin works when i call it by hand but i want to see it handle everything prosper202 would throw at it, with fake data
+We rewrote the signature verification in our add-on's backend. Does it still refuse a message that was altered or is too old?
+Our add-on has a page that should show up inside the tracker at track.example.com. Test whether that page is allowed to be framed there.
+CI should fail when the extension's service misses an event type listed in its manifest. Which command runs those checks for me?
+I have a throwaway copy of the service with made-up records. Run the full test on it, the migrate and uninstall messages included.
+The manifest is valid, that's been checked. What I need now is to find out if the service behind it behaves as it should.
+An outside developer delivered the extension yesterday. Put his service through its paces with invented events before we install it for real.
+As the coding agent building this plugin, start the service with a test secret and run the publisher's checks against it.
+It passed all but one of the checks last time, the one for stale timestamps. I changed that code, so test the extension again.
+is there some way to try an extension i'm writing without installing it on a real tracker and without real sales going through it
+try my add-on against fake events
+publisher test suite for my plugin
+does my extension's service pass
+extension dev testing

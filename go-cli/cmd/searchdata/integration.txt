@@ -46,6 +46,40 @@ not), failing, waiting (set up, nothing has come or gone yet), off, no_history (
 kept) or not_set_up. failed counts the failures among its newest 100 events. --json adds the
 direction, the secret's state, what its test sends, and where its log is. unread names a kind of
 connection that could not be read: it is not a kind you have none of.
+connection statuses
+integrations overview
+all integrations with last event
+which connections are failing
+status page for our connections
+integrations not set up yet
+what's connected to what
+health of every integration
+is any connection broken
+integrations as json
+which providers have never sent anything
+connection list with failure counts
+are all hooks and postbacks working
+show integrations that are waiting for their first event
+which links to outside services are down
+stripe, shopify, slack: what's their status
+last event per connection
+connections switched off
+We plug the tracker into about ten different services. I'd like one table that tells me which of them work and which don't.
+I inherited this account and have no idea what's hooked up to it. Show me every connection there is, with when it last did something.
+something between us and the outside world stopped working yesterday, i just don't know which one, so list all integrations with their state
+Before the holiday season starts I want to confirm that each service we're connected to has had a successful event recently.
+There's an Integration Status page in the menu, and I'd like what it shows, here in the terminal, without opening a browser.
+Which of our connections were set up and then never received a single event? I suspect that a few were forgotten halfway.
+Agent task for each morning: go over all connections and report those that are failing or had some failures in their newest events.
+We changed servers on Sunday. Go through everything that talks to the tracker and tell me what has gone silent since.
+My client wants to know what other systems his data flows to and from. Give me the full list of connections on the account.
+Not one particular integration, please, but all of them at once: status, last event and the number of failures for each.
+Shopify orders are arriving, but I'm less sure about PayPal, the CRM hook and the ad accounts. Check them all in one view.
+i finished connecting everything this afternoon and would like to see a checklist of which integrations now count as working
+what outside services is this tracker tied into
+connections that recently failed
+any integration in trouble
+integrations dashboard
 
 [integration get]
 One connection: its health, URLs, secret's state and newest events
@@ -79,6 +113,40 @@ integration get
 Shows one connection with its newest 10 events, each with why it failed, and the URLs its provider
 is given. secret says whether one is stored and what it does, never the secret; previous_expires_at
 is until when the one it replaced still works. log is where the whole log is read.
+stripe connection details
+show integration postbacks
+integration webhook-3
+last ten events of the shopify connection
+why is the clickbank integration failing
+url to give jvzoo
+is a secret stored for the stripe hook
+one integration's recent errors
+details for destination-2
+when did the paykickstart connection last work
+newest events for our postback connection
+until when does the old secret still work
+health of just the shopify link
+open the digistore connection
+what would a test of this integration send
+the slack integration, in detail
+look into one failing connection
+webhook url and state for a single integration
+The Shopify connection is marked some_failed. Show me its newest events and the reason that each failed one was rejected.
+I replaced the Stripe secret on Friday. Does the connection know the new one, and does the previous one still work for a while?
+which address do i have to paste into digistore for its notifications, and has anything arrived there from them so far
+Zaxaa says they've been notifying us all week, yet I see nothing. Look at that particular connection and tell me when it last got an event.
+Before you run a test on webhook-3, I'd like to know what it would send and to where. Read the connection's details first.
+Our postbacks connection shows a high number of failures. Which ones were the latest, and what was wrong with each of them?
+Only one integration concerns me, the ad account link for OpenAI. How healthy is it, and is a key stored for it?
+Someone told me there's a log somewhere for the ClickBank notifications. Pull up that connection and say where its full log can be read.
+I'm on the phone with the payment provider's support. They ask for our endpoint URL and the last error, for the PayKickstart integration.
+Out of all the connections the third webhook is the odd one. Give me everything you know about it, as JSON if possible.
+As an agent diagnosing the missing Stripe orders, read the record of the Stripe connection with its recent events before changing anything.
+we think that the jvzoo connection has been using a wrong secret, can you see on its page why its events were refused
+inspect a connection
+what's up with the shopify integration
+recent failures for one hook
+connection info by key
 
 [integration test]
 Walk a sample through a connection; records nothing
@@ -114,3 +182,36 @@ recorded. For a provider that notifies this install, and for postbacks, the samp
 on the server and nothing is sent. For the others something is sent to the real address, once: a
 webhook gets one webhook.test event, a destination a made-up conversion its platform does not
 count, an ad account one read. sends says what, and `p202 integration get <key>` says it before you
+send a test event to webhook-3
+try the postbacks integration
+sample run through the shopify link
+integration test for destination-1
+does the clickbank connection work, test it
+run a sample order through jvzoo
+fire a webhook.test at our endpoint
+check a connection end to end without recording a sale
+verify the digistore hook
+walk a dummy sale through the integration
+test ad account connection
+try out my new webhook connection
+is the hook wired right? test it
+make a pretend notification for paykickstart
+prove that the slack connection delivers
+dry sample for the postback connection
+test step by step where the integration breaks
+I've just pasted the secret from Stripe into the settings. Run a sample through the connection so I know that it would accept a real order.
+Our endpoint for order events is finally online. Send it one harmless test event through the webhook connection and tell me what it answers.
+i set up shopify today but there are no orders yet, how can i tell the integration works without buying something myself
+The Meta destination has been silent, and I'd like to see each step of a made-up conversion going through it, without counting anything.
+Before we tell the client that ClickBank is connected, push a fake notification through and make sure that none of the steps fails.
+After replacing the certificates I want to try every connection again, one at a time. Start with webhook-2, then we'll see.
+Nothing should be recorded and no sale should show up in the reports, but please do a trial of the PayKickstart connection.
+Is the secret we typed in for Zaxaa right? The quickest way to know is a sample message through that integration, so do that.
+An agent finished configuring the JVZoo integration. As a last step it should walk a sample through it and show me the result.
+The connection's page says that it's waiting for a first event. Give it an artificial one so we can see whether it's wired up properly.
+we rotated the key of our openai ad account, can you check that the connection to it still works by doing one read
+Which step goes wrong when a notification from Digistore comes in? Send a sample through that link and report step by step.
+integration trial run
+test-drive the shopify connection
+sample event through connection postbacks
+connection check with fake data

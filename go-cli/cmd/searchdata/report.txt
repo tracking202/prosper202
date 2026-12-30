@@ -3044,3 +3044,37 @@ by day (in your account's time zone) and the campaign the pixel names. Nothing a
 visitor is kept, so these sales are in no other report and belong to no ad, click or
 traffic source; do not add them to a source's results. A visitor who reloads the
 thank-you page is counted again. without_amount counts the sales whose pixel sent no
+sales with tracking refused
+refused-consent sales last30
+orders after a declined cookie banner
+unattributed sales due to refusal
+untracked sales page
+sales from the opted-out, november
+campaign 12's sales without consent
+how many buyers said no to tracking
+revenue from people who rejected the banner
+refusals who still purchased, per day
+amount of consentless sales yesterday
+purchases we can't tie to an ad because of consent
+privacy opt-out sales as json
+sales my reports leave out for lack of consent
+no to cookies, yes to buying
+count the orders from refusers
+consent denied but converted
+turnover hidden by cookie refusals
+Our shop shows 212 orders for the week, and the tracker 187. How many of the missing ones came from visitors who refused tracking?
+Since we put up the new consent banner in Germany, reported sales have fallen. Show me the sales from people who clicked reject.
+i know that some people decline cookies and buy anyway, those orders aren't in any campaign report, so how many are there and what are they worth
+My client doesn't believe that consent choices hide a tenth of his revenue. Give me the figure for untracked sales by day.
+For campaign 12 only, list the sales where the visitor hadn't agreed to be tracked, from the 1st of December until now.
+How much of our revenue last quarter can't be assigned to any source, simply because the buyers didn't want to be followed?
+Before we blame the pixel for lost conversions, find out how many it reported for visitors who had said no.
+The Overview menu has an item named Untracked Sales. Print that report here for the last ninety days, please.
+Legal made us drop all tracking for people who refuse. Nonetheless I'd like the plain number of their purchases and the total amount.
+As an agent explaining the difference between shop orders and tracked sales, fetch the sales which were counted without consent.
+Are there sales whose pixel sent no amount among those from visitors that refused tracking? Give me the report for all time.
+did more people buy after declining the cookies in december than in november, i want those order counts day by day
+orders by people who opted out
+refused visitors' purchases
+sales total for non-consenting visitors
+consent gap in our sales
