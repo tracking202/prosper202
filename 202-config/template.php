@@ -336,6 +336,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 		$menu[] = ['id' => 'SettingsPage', 'href' => '202-account/administration.php', 'label' => 'Settings', 'icon' => 'gear', 'active' => $nav2 === 'administration.php'];
 	}
 	$menu[] = ['id' => 'AiSkillsPage', 'href' => '202-account/ai-skills.php', 'label' => 'AI Skills', 'active' => $nav2 === 'ai-skills.php'];
+	require_once __DIR__ . '/Install/HeldFeatures.php';
 	if (\Prosper202\Install\HeldFeatures::isOpen(\Prosper202\Install\HeldFeatures::SHARED_BENCHMARKS)) {
 		$menu[] = ['id' => 'BenchmarksPage', 'href' => '202-account/benchmarks.php', 'label' => 'Shared Benchmarks', 'active' => $nav2 === 'benchmarks.php'];
 	}
