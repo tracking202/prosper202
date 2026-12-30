@@ -94,9 +94,9 @@ final class AccountScopedJoinTest extends TestCase
     private const DIRTY_MARKS = 'marks the hours a changed click or conversion sits in, for whichever account owns them: the account read is the row\'s own (its journey meta row by conv_id, the credit\'s model by model_id), and it is the one marked';
     private const RUNTIME_CHECKED = 'built per dimension at runtime; testRuntimeBuiltSqlIsTied() runs the builder for every dimension and scans what it returns';
     private const JOIN_REWRITE = 'str_replace() arguments that turn dimensionJoin()\'s INNER JOIN into a LEFT JOIN for the group report and the grouped timeseries; the join itself is testRuntimeBuiltSqlIsTied()\'s';
-    private const GROUP_LEAVES = 'the group report\'s innermost groups, a derived table: its WHERE is'
-        . ' filtered()\'s, which begins `de.user_id = ?` with the account, and its joins are dimensionJoin()\'s,'
-        . ' which testRuntimeBuiltSqlIsTied() runs';
+    private const GROUP_LEAVES = 'the group report\'s innermost groups, a derived table over summedClicks()\'s, or over'
+        . ' ShowRows::table()\'s clicks with filtered()\'s WHERE, which begins `de.user_id = ?` with the account; its joins'
+        . ' are dimensionJoin()\'s, which testRuntimeBuiltSqlIsTied() runs';
     private const GEO_LOCATIONS = 'geoRows(): the table is one of GEO_LEVELS\' 202_locations_country,'
         . ' 202_locations_region and 202_locations_city, which have no user_id column (every account\'s clicks'
         . ' share their rows, testTheAccountTablesComeFromTheSchema() holds 202_locations_country to that),'
@@ -110,8 +110,8 @@ final class AccountScopedJoinTest extends TestCase
         . ' filtered()\'s, which begins `de.user_id = ?` with the account, and its conversions are joined on'
         . ' `cl.user_id = de.user_id`; WasteExactNegativesIntegrationTest seeds another account\'s sales, on its'
         . ' own clicks and on this account\'s click id, and measures none of them';
-    private const SUMMED_CLICKS = 'summedClicks(): the runtime text is the spend ledger\'s join, and the WHERE after it'
-        . ' is filtered()\'s, which begins `de.user_id = ?` with the account; testRuntimeBuiltSqlIsTied() runs it';
+    private const SUMMED_CLICKS = 'summedClicks() over ShowRows::table(): the runtime text is the spend ledger\'s join, and the'
+        . ' WHERE after it is filtered()\'s, which begins `de.user_id = ?` with the account; testRuntimeBuiltSqlIsTied() runs it';
     private const JOIN_ORDER = 'the SELECT\'s join-order modifier, not a join';
     private const PUBLISHER_CREDIT = 'the publisher a click was credited to, named in the click\'s own account\'s'
         . ' report: 202_clicks_publisher is written only by MysqlClickRepository (ClickRowsWrittenOnlyByTheWriterTest),'
@@ -382,7 +382,7 @@ final class AccountScopedJoinTest extends TestCase
         ],
         '202-config/Click/LatestVisit.php' => [
             'condition built at runtime | 202_clicks | lv.click_id = {{$clickId}}'
-                . ' {($onlyVisit === null ? \'\' : "AND lv.click_time = {$onlyVisit} ")}'
+                . ' {($times === \'\' ? \'\' : \'AND lv.click_time BETWEEN ? AND ? \')}'
                 . ' {self::orderBy(\'lv\', \'lvr\')}' => self::LATEST_VISIT,
             'no user_id tie | 202_clicks | lead_visit.click_id = {$clicks}.click_id AND lead_visit.user_id ='
                 . ' {$clicks}.user_id AND lead_visit.click_lead = 1' => 'anyVisitIsLead(): tied, to the caller\'s'
@@ -440,6 +440,9 @@ final class AccountScopedJoinTest extends TestCase
                 => self::ENGAGEMENT_LATEST,
             'condition built at runtime | 202_customers | cu2.user_id = ? AND cu2.company = ? AND'
                 . ' cu2.merged_into_customer_id IS NULL AND {LatestVisit::isLatest(\'c\')}' => self::ENGAGEMENT_LATEST,
+            'subquery table built at runtime | {$cur->customers(\'cu1\')} | AS avg_video_pct FROM {{$cur->customers(\'cu1\')}}'
+                . ' WHERE cu1.user_id = ? AND cu1.company' => 'the account\'s own customers, named by LtvCurrencies::customers(),'
+                . ' which testRuntimeBuiltSqlIsTied() runs',
         ],
         '202-config/Ltv/MysqlOfferPoolRepository.php' => [
             'condition built at runtime | 202_revenue_events | re.user_id = ? AND re.occurred_at <= ?'
@@ -595,13 +598,11 @@ final class AccountScopedJoinTest extends TestCase
             'subquery with runtime text before its WHERE | 202_conversion_logs | {$shown->outcomeJoin(\'l.click_id\', \'l.user_id\')}'
                 => 'Platform Claims reads the account\'s own ledger rows (l.user_id bound to the account) and joins them to the report row by click and account; the runtime join is tied to l.user_id.',
             'no table after JOIN | ? | INNER JOIN' => self::JOIN_REWRITE,
-            'subquery table built at runtime | $shown->table() | {implode(\', \', array_map(static fn (string $sum, string $column): string'
-                . ' => "$sum AS $column", $sums, array_keys($sums)))} {($conversions === \'\' ? $currencies?->columns() ?? \'\' : \'\')} FROM {$shown->t…'
-                => self::GROUP_LEAVES,
-            'subquery table built at runtime | $clicks | AS cost FROM {$clicks} {implode("\n ", $joins)} {$whereClause}'
-                . ' GROUP BY {implode(\', \', $group)} LIMIT ? ) leaf {($windows === [] ? \'\' : "\n WINDOW "'
-                . '.implode(\', \', $windows))}' => self::GROUP_LEAVES,
-            'subquery with runtime text before its WHERE | 202_dataengine | {$ledger?->join}' => self::SUMMED_CLICKS,
+            'subquery table built at runtime | $clicks | {implode(\', \', array_map(static fn (string $sum, string $column): string'
+                . ' => "$sum AS $column", $sums, array_keys($sums)))} {$others} FROM {$clicks} {implode("\\n ", $joins)} {$rest}'
+                . ' GROUP BY {implode(…' => self::GROUP_LEAVES,
+            'subquery table built at runtime | {$shown->table()} | cost {($ledger?->currencies?->columns() ?? \'\')} FROM'
+                . ' {{$shown->table()}} de {{$ledger?->join}} {$rest} ) de' => self::SUMMED_CLICKS,
             'no table after JOIN | ? | STRAIGHT_JOIN' => self::JOIN_ORDER,
             'no table after JOIN | ? | LEFT JOIN' => self::JOIN_REWRITE,
             'no table after JOIN | ? | INNER JOIN #2' => self::JOIN_REWRITE,
@@ -815,7 +816,7 @@ final class AccountScopedJoinTest extends TestCase
             $checked += $this->assertTied($sql, "ReportsController::dimensionJoin('$dimension')");
             $by = 'de.user_id, de.' . $reports->getConstant('BREAKDOWNS')[$dimension]['de_id'];
             $summed = $reports->getMethod('summedClicks')
-                ->invoke(null, null, "WHERE de.user_id = ? GROUP BY $by", "$by,");
+                ->invoke(null, null, \Prosper202\DataEngine\ShowRows::plain(), "WHERE de.user_id = ? GROUP BY $by", "$by,");
             $checked += $this->assertTied(
                 "SELECT 1 FROM $summed " . $join->invoke(null, $dimension),
                 "ReportsController::summedClicks() by '$dimension'"

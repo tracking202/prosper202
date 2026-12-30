@@ -374,7 +374,11 @@ final class PrivacyPolicyGuideTest extends TestCase
                 $names[] = self::SCRIPT . $name;
             }
         }
+        $removed = array_column(CallArgs::calls($source, ['header_remove']), 'line');
         foreach (AssembledStrings::of($source) as $text) {
+            if (strcasecmp($text['text'], 'set-cookie') === 0 && in_array($text['line'], $removed, true)) {
+                continue; // taken off the answer
+            }
             if (preg_match('/set-cookie|^\\\\*set(raw)?cookie$/i', $text['text']) === 1) {
                 $this->unread[] = "$file:{$text['line']}: a cookie set through a header or a callable's name";
             }

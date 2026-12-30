@@ -28,6 +28,7 @@ final class ReportRowsAreReadThroughShowRowsTest extends TestCase
         '202-config/Conversion/Ledger/CarriedValues.php' => [1, 'which clicks hold a value from before the ledger, each on its own row'],
         '202-config/Conversion/Ledger/LedgerReportSql.php' => [2, 'one for show=all, one joined through ShowRows::logs()'],
         '202-config/Conversion/Ledger/RevenueCurrencies.php' => [1, 'names the currencies of the account\'s own rows, no show; ClickCurrencies::totals() for the rest'],
+        '202-config/Destinations/OpenAiStrategy/AdGroupThemes.php' => [1, 'what the ad groups an account\'s links name brought in, no show'],
         '202-config/Links/WatchedLinks.php' => [
             1,
             'which campaigns, pages and redirectors had a click in the last days, over every click',
@@ -38,7 +39,7 @@ final class ReportRowsAreReadThroughShowRowsTest extends TestCase
         '202-config/Spend/ClickRowCost.php' => [1, 'what a click\'s ledger share is matched by; costSql() takes the read\'s ShowRows'],
         '202-config/Spend/LedgerCost.php' => [2, 'the clicks an ad\'s spend is shared over: every click'],
         '202-config/Spend/PlatformConversions.php' => [1, 'every sale beside the platform\'s own count, no show'],
-        '202-config/functions-tracking202.php' => [1, 'counts a click list, narrowed by ShowRows::clickFiltered()'],
+        '202-config/functions-tracking202.php' => [4, 'counts a click list and finds its page, narrowed by ShowRows::clickFiltered(), then reads those clicks; the last names the text it looks for'],
         '202-config/functions-ui-overview.php' => [1, 'values seen, by clicks'],
         'tracking202/Report/ReportPrefsStore.php' => [1, 'values seen, by clicks'],
         'tracking202/ajax/click_history.php' => [1, 'a click list, narrowed by ShowRows::clickFiltered()'],

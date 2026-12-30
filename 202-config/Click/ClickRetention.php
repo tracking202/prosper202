@@ -129,7 +129,11 @@ final class ClickRetention
         '202_clicks' => 'click_id',
         '202_clicks_spy' => 'click_id',
         '202_clicks_variable' => 'click_id',
+        '202_consent_records' => 'click_id',
+        '202_ledger_records' => 'click_conversion',
+        '202_offer_decisions' => 'click_retention',
         '202_purlink_pixel_fires' => 'click_id',
+        '202_repeat_visit_superseded' => 'click_id',
     ];
 
     /**

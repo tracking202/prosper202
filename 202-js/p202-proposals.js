@@ -69,7 +69,7 @@
 
         /* Resolves {status, body}: status 0 is no answer, body null is one that was not JSON. */
         function call(method, path, body) {
-            var options = { method: method, credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } };
+            var options = { method: method, credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } };
             if (method !== 'GET') {
                 options.headers['X-P202-CSRF'] = data.token;
                 options.headers['Content-Type'] = 'application/json';

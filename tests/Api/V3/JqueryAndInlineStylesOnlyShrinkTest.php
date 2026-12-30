@@ -82,7 +82,6 @@ final class JqueryAndInlineStylesOnlyShrinkTest extends TestCase
         '202-config/ReportSummaryForm.class.php' => 2,
         '202-config/Setup/PostbackCode.php' => 4,
         '202-config/connect.php' => 1,
-        '202-config/functions-standalone-ui.php' => 1,
         '202-config/functions-tracking202.php' => 1,
         '202-config/functions-ui-overview.php' => 3,
         '202-config/functions-ui-partials.php' => 3,

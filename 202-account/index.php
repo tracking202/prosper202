@@ -138,7 +138,7 @@ echo p202_extension_panels('dashboard.widgets');
                     if (card.hidden || document.hidden) { return; }
                     asked += 1;
                     if (asked > 180) { window.clearInterval(timer); return; }
-                    fetch(<?php echo json_encode($base . '202-account/ajax/setup-progress.php', JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP); ?>, { credentials: 'same-origin', cache: 'no-store' })
+                    fetch(<?php echo json_encode($base . '202-account/ajax/setup-progress.php', JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP); ?>, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
                         .then(function (response) { return response.ok && !response.redirected ? response.text() : ''; })
                         .then(function (html) {
                             /* A signed-out answer is not the checklist, and an unchanged one is left alone. */
@@ -163,7 +163,7 @@ echo p202_extension_panels('dashboard.widgets');
                 window.addEventListener('load', function () {
                     fetch(<?php echo json_encode($base . '202-account/ajax/home-offer.php', JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP); ?>, {
                         method: 'POST', credentials: 'same-origin', cache: 'no-store',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
                         body: 'token=' + encodeURIComponent(<?php echo json_encode((string) ($_SESSION['token'] ?? ''), JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP); ?>)
                     })
                         .then(function (response) { return response.status === 200 && !response.redirected ? response.text() : null; })

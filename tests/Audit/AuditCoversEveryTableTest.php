@@ -82,7 +82,7 @@ final class AuditCoversEveryTableTest extends TestCase
         'saveJob' => 'state of a job whose start, run and cancel are logged',
         'appendJobEvent' => 'the job\'s own log',
         'settleJob' => 'housekeeping', 'pruneSettledJobs' => 'housekeeping', 'pruneSetAside' => 'housekeeping',
-        'dismissRestoreNotices' => 'hides a notice', 'recordChange' => 'the change feed', 'appendAudit' => 'the sync audit',
+        'dismissRestoreNotices' => 'hides a notice', 'recordChanges' => 'the change feed', 'appendAudit' => 'the sync audit',
         'reserveIdempotent' => 'a replay guard', 'releaseIdempotent' => 'a replay guard',
         'markIdempotentIndeterminate' => 'a replay guard', 'putIdempotent' => 'a replay guard',
         'issuePruneToken' => 'a short-lived token', 'validatePruneToken' => 'a short-lived token',

@@ -65,6 +65,7 @@ final class StagedChangeReview
         'DELETE /goals/{}/every-campaign' => ['Stop every campaign counting', 'goal', '/goals/{1}'],
         'POST /goals/{}/reevaluation' => ['Work out again', 'goal', '/goals/{1}'],
         'POST /events' => ['Record', 'event', null],
+        'POST /destinations/{}/strategy' => ['Set the optimization strategy of', 'conversion destination', '/destinations/{1}'],
         'POST /ad-connections/{}/campaigns/{}/pause' => ['Pause', 'ChatGPT Ads campaign', '/ad-connections/{1}/campaigns/{2}'],
         'POST /ad-connections/{}/campaigns/{}/activate' => ['Turn on', 'ChatGPT Ads campaign', '/ad-connections/{1}/campaigns/{2}'],
         'POST /ad-connections/{}/campaigns/{}/template' => ['Set the tracking template of', 'ChatGPT Ads campaign', '/ad-connections/{1}/campaigns/{2}'],
@@ -146,7 +147,7 @@ final class StagedChangeReview
     ];
 
     /** Counts that move with traffic: no part of what an approval is of. */
-    private const LIVE_COUNTS = ['live_outcomes'];
+    private const LIVE_COUNTS = ['live_outcomes', 'waiting'];
 
     /** The same, of what a delete takes: an approval is of there being some, or none. */
     private const LIVE_CASCADES = ['attribution-credits'];
@@ -199,6 +200,7 @@ final class StagedChangeReview
         'click_cloaking' => 'Cloaking',
         'query_string_template' => 'Tracking template',
         'conversion_event_setting_ids' => 'Conversion events',
+        'optimize' => 'Optimization strategy',
         'user_fname' => 'First name',
         'user_lname' => 'Last name',
         'url' => 'URL',

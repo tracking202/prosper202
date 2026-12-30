@@ -109,5 +109,5 @@ template_top('Help Resources');  ?>
 		</section>
 	</div>
 </div>
-<?php echo '<script src="' . $e(get_absolute_url() . '202-js/p202-setup.js?v=5') . '" defer></script>';
+<?php echo '<script src="' . $e(p202_own_asset_url('202-js/p202-setup.js', get_absolute_url())) . '" defer></script>';
 template_bottom();

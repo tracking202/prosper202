@@ -96,9 +96,8 @@ try {
 
 // A page in a frame of another could have its Approve pressed for it.
 header('X-Frame-Options: DENY');
-$script = md5_file(__DIR__ . '/../202-js/p202-proposals.js');
 template_top('Proposed changes', [
-    'extra_head' => '<script src="' . $e(get_absolute_url() . '202-js/p202-proposals.js?v=' . substr((string) $script, 0, 12)) . '" defer></script>',
+    'extra_head' => '<script src="' . $e(p202_own_asset_url('202-js/p202-proposals.js', get_absolute_url())) . '" defer></script>',
 ]);
 ?>
 

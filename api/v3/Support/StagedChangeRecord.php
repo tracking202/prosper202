@@ -16,7 +16,8 @@ use Api\V3\Exception\ValidationException;
  * The record a staged change is about, read now, in the proposer's account
  * and with the reader's own permissions: through the API's own GET (a
  * delete's through its dry run, which says what else goes; a ChatGPT Ads
- * write's through its dry run, which asks OpenAI).
+ * write's through its dry run, which asks OpenAI; a strategy's through its
+ * own, which checks it as the save does).
  *
  * state: 'read'; 'new' for a write that makes a record; 'gone' when there is
  * none any more; 'unavailable' when it could not be read, with a note saying
@@ -26,6 +27,8 @@ final class StagedChangeRecord
 {
     /** The dry runs that say what would change; every other route's record is read with a GET. */
     private const DRY_RUN_PATHS = '#^/ad-connections/[^/]+/(campaigns|ad-groups|ads)/[^/]+/(pause|activate|template|event-settings)$#D';
+
+    private const STRATEGY_PATHS = '#^/destinations/[^/]+/strategy$#D';
 
     /** The dry run of these names the split test, and each version's weight before and after. */
     private const WINNER_PATHS = '#^/(landing-pages/[^/]+|rotators/[^/]+/rules/[^/]+)/split-test/winner$#D';
@@ -73,6 +76,20 @@ final class StagedChangeRecord
                 $preview = ($this->read)($method, $path, $payload, 'dry_run');
                 if (is_array($preview)) {
                     return self::answer('read', $preview['record'] ?? null, null, is_array($preview['change'] ?? null) ? $preview['change'] : []);
+                }
+            }
+            if ($method === 'POST' && preg_match(self::STRATEGY_PATHS, $path) === 1) {
+                $preview = ($this->read)($method, $path, $payload, 'dry_run');
+                if (is_array($preview)) {
+                    $change = $preview['change'];
+                    // When it is turned on: now, at every read, and at the apply.
+                    foreach (['from', 'to'] as $side) {
+                        if (is_array($change['optimize'][$side])) {
+                            unset($change['optimize'][$side]['since']);
+                        }
+                    }
+
+                    return self::answer('read', $preview['record'], null, $change);
                 }
             }
             if ($method === 'POST' && preg_match(self::WINNER_PATHS, $path) === 1) {

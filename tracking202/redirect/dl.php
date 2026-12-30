@@ -322,7 +322,7 @@ $judgeVisitor = function () use ($db, &$mysql, &$dlVisitor, $locationRepo, $user
         $mysql['click_filter_entry_id'] = $clickFilter->filtered ? (string) ($clickFilter->entryId ?? 0) : '0';
     }
 
-    return $dlVisitor = [$detect, $device_id];
+    return $dlVisitor = [$detect, $device_id, $clickIsBot, $mysql['click_filtered'] === '1'];
 };
 
 // Compute redirect URL (needed before redirect)
@@ -340,7 +340,7 @@ $dlReferral = \Prosper202\Referral\LinkTokens::forNewClick(
     (int) $tracker_row['user_id'],
     (int) $click_id,
     static function () use (&$mysql, $click_id, $tracker_row, $judgeVisitor): \Prosper202\Referral\ClickCommitment {
-        $judgeVisitor();
+        [, , $clickIsBot, $clickIsFiltered] = $judgeVisitor();
 
         return \Prosper202\Referral\ClickCommitment::click(
             (int) $click_id,
@@ -351,8 +351,8 @@ $dlReferral = \Prosper202\Referral\LinkTokens::forNewClick(
             0,
             number_format((float) $mysql['click_cpc'], 5, '.', ''),
             number_format((float) $mysql['click_payout'], 5, '.', ''),
-            $mysql['click_bot'] === '1',
-            $mysql['click_filtered'] === '1'
+            $clickIsBot,
+            $clickIsFiltered
         );
     }
 );

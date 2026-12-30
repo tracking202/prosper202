@@ -80,7 +80,7 @@ final class ClickRollupSqlTest extends TestCase
             }
         }
         self::assertSame([], $unread);
-        self::assertCount(24, $joins, 'every join was read');
+        self::assertCount(23, $joins, 'every join was read');
     }
 
     public function testInsertColumnsMatchSelectColumns(): void

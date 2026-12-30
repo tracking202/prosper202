@@ -17,7 +17,8 @@ use Tests\Support\ScratchDir;
  * an unknown one and a setting that cannot be read all show it. Settings
  * offers the switch only to a paid install, and its save refuses otherwise.
  *
- * The page's request for its wallpaper and banner is answered by
+ * The page shows without them; its script's request for the wallpaper and
+ * banner (202-account/ajax/wallpaper.php) is answered by
  * fixtures/wallpaper-service.php, over the page's own TLS connection.
  *
  * Needs a 202-config.php (connect.php exits without one) and P202_TEST_DB_*.
@@ -33,6 +34,8 @@ final class SignInPageAdIntegrationTest extends TestCase
     private const INSTALL_HASH = 'w3zx-sign-in-ad-install';
     private const KEY = 'w3zx-sign-in-ad-key';
     private const SLOT = 'class="p202-standalone__ad"';
+    /** Where the page's script puts the ad; hidden until then. */
+    private const PLACE = '<div data-p202-sign-in-ad hidden></div>';
     private const LINK = 'https://sponsors.tracking202.com/c/7';
     private const WALLPAPER = ['wallpaperImg' => 'https://sponsors.tracking202.com/i/1', 'wallpaperUrl' => 'https://sponsors.tracking202.com/c/1'];
     private const BANNER = ['img' => 'https://sponsors.tracking202.com/i/7-0123456789abcdef.png', 'url' => self::LINK, 'alt' => 'Host "with" <us>'];
@@ -195,8 +198,7 @@ final class SignInPageAdIntegrationTest extends TestCase
     {
         $env += ['P202_SU_USER' => (string) self::ADMIN_USER, 'P202_SU_SESSION_DIR' => self::$sessions,
             'P202_SU_SHOWN_SECRET' => str_repeat('5b', 32)];
-        $proxy = 'http://127.0.0.1:' . trim((string) file_get_contents(self::$service . '/port'));
-        $env += ['https_proxy' => $proxy, 'HTTPS_PROXY' => $proxy, 'no_proxy' => '', 'NO_PROXY' => ''];
+        $env += self::proxy();
         $proc = proc_open(
             [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1',
                 '-d', 'curl.cainfo=' . self::$service . '/ca.pem',
@@ -228,13 +230,38 @@ final class SignInPageAdIntegrationTest extends TestCase
         return $request;
     }
 
-    /** The sign-in page as a visitor with no session opens it. */
+    /** The sign-in page as a visitor with no session sees it, once its script has asked for what another host puts on it. */
     private static function signInPage(): string
     {
-        $page = self::request('202-login.php', ['P202_SU_SESSION' => 'none']);
-        self::assertStringContainsString('id="login-form"', $page['output'], 'the sign-in page rendered');
+        $page = self::request('202-login.php', ['P202_SU_SESSION' => 'none'])['output'];
+        self::assertStringContainsString('id="login-form"', $page, 'the sign-in page rendered');
+        self::assertStringNotContainsString('sponsors.tracking202.com', $page, 'and waited for no other host');
+        $answer = json_decode(self::output(dirname(__DIR__, 2) . '/202-account/ajax/wallpaper.php'), true, 4, JSON_THROW_ON_ERROR);
 
-        return $page['output'];
+        return str_replace(self::PLACE, $answer['ad'], $page) . ($answer['wallpaper']['img'] ?? '');
+    }
+
+    /** What an endpoint that opens no session answers. */
+    private static function output(string $file): string
+    {
+        $proc = proc_open([PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'curl.cainfo=' . self::$service . '/ca.pem', $file],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, self::proxy() + getenv());
+        self::assertIsResource($proc);
+        $answer = (string) stream_get_contents($pipes[1]);
+        $errors = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertSame([0, ''], [proc_close($proc), $errors], $answer);
+
+        return $answer;
+    }
+
+    /** @return array<string, string> the environment that sends a request to the wallpaper service */
+    private static function proxy(): array
+    {
+        $proxy = 'http://127.0.0.1:' . trim((string) file_get_contents(self::$service . '/port'));
+
+        return ['https_proxy' => $proxy, 'HTTPS_PROXY' => $proxy, 'no_proxy' => '', 'NO_PROXY' => ''];
     }
 
     private static function assertAdShown(string $page, string $why): void
@@ -284,7 +311,7 @@ final class SignInPageAdIntegrationTest extends TestCase
         $page = self::signInPage();
         self::assertStringNotContainsString('p202-standalone__ad', $page);
         self::assertStringNotContainsString('evil.example', $page);
-        self::assertSame($wallpaper, str_contains($page, 'class="p202-standalone__wallpaper"'));
+        self::assertSame($wallpaper, preg_match('~\.jpg$|sponsors\.tracking202\.com/i/1$~', $page) === 1);
     }
 
     /** @return iterable<string, array{?bool, int}> */

@@ -75,7 +75,7 @@ final class ClickRetentionCoversEveryClickTableTest extends TestCase
         foreach (ClickRetention::TABLES as $table) {
             $names = preg_match('/FORCE INDEX \((\w+)\)/', ClickRetention::deleteSql($table), $named);
             self::assertSame(1, $names, "$table: the delete names an index");
-            $key = $named[1] === 'PRIMARY' ? 'PRIMARY KEY' : 'KEY\s+`' . $named[1] . '`';
+            $key = $named[1] === 'PRIMARY' ? 'PRIMARY KEY' : '(?:UNIQUE\s+)?KEY\s+`' . $named[1] . '`';
             self::assertMatchesRegularExpression(
                 '/^\s*' . $key . '\s*\(\s*`click_id`/mi',
                 $statements[$table] ?? '',

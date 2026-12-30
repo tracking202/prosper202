@@ -198,7 +198,7 @@ final class ReportsControllerTest extends TestCase
             (new ReportsController($db, 1, self::noLedger()))->breakdown($params);
 
             $sql = $this->onlyStatementContaining($prepared, 'LIMIT ? OFFSET ?');
-            self::assertSame(1, preg_match('/^SELECT\s+(\S.*?) as id,/s', $sql, $id), $sql);
+            self::assertSame(1, preg_match('/^SELECT\s+(?:STRAIGHT_JOIN\s+)?(\S.*?) as id,/s', $sql, $id), $sql);
             $byName = isset(ReportDimension::CONVERSIONS[$dimension]);
             self::assertSame(
                 1,

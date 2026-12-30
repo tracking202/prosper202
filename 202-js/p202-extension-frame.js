@@ -57,7 +57,9 @@
             slot: frame.getAttribute('data-slot'),
             campaign_id: frame.getAttribute('data-campaign-id') || ''
         });
-        fetch(window.location.pathname, { method: 'POST', body: body, credentials: 'same-origin' }).then(function (answer) {
+        fetch(window.location.pathname, {
+            method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        }).then(function (answer) {
             return answer.json().then(function (data) {
                 if (!answer.ok || typeof data.token !== 'string') {
                     throw new Error(typeof data.error === 'string' ? data.error : 'HTTP ' + answer.status);

@@ -71,7 +71,9 @@ final class ClickIdOrderIsDecidedTest extends TestCase
             . ' earliest click_time.'],
         '202-config/Update/CpcUpdate.php::preview' => [1, self::TIE . ' MAX() is over (time, id) as one text; the'
             . ' update is bounded by that click\'s time, never by its id.'],
-        'api/v3/Controllers/ClicksController.php::{main}' => [1, self::TIE], // list(), whose name PHP reads as a keyword
+        'api/v3/Controllers/ClicksController.php::page' => [1, self::TIE],
+        '202-config/functions-tracking202.php::query' => [1, 'After the list\'s own order, by time, which'
+            . ' its caller hands in: it settles two clicks of one second.'],
         'api/v3/Controllers/ReportsController.php::botClicksNow' => [1, self::TIE],
         '202-config/Fraud/IpqsScoring.php::clicks' => [2, self::TIE . ' A cursor on (time, id) over the clicks of seconds'
             . ' SETTLE_SECONDS old: the id orders one second\'s clicks, and reading resumes after the pair.'],
@@ -109,6 +111,8 @@ final class ClickIdOrderIsDecidedTest extends TestCase
         '202-config/Update/SubidBatch.php::resetClicks' => [2, self::SET . ' The earliest is read from click_time.'],
 
         // A stretch of the index, not of time.
+        '202-config/Click/ClickRetention.php::rowsByClick' => [1, 'The span of the batch\'s ids, to count the rows a'
+            . ' table has of each; a click in between that is not of the batch is counted and not used.'],
         '202-config/Ltv/Cohort/CohortMeasures.php::stageSources' => [2, 'The span of the ids already chosen, which'
             . ' bounds one index scan joined back to those ids: a click in between that is not one of them never'
             . ' joins. Edge ids widen it, and fitsClickRange() then refuses the scan.'],

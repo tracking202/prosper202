@@ -111,6 +111,9 @@ final class RedirectPathTest extends TestCase
         'waits tracking202/redirect/rtr.php::rtr_record_visit' => [1, 'A re-click whose write deadlocked is tried'
             . ' again, at most three times, after 5 to 90 ms.'],
 
+        'foreign 202-config/connect2.php::p202ReleaseVisitor' => [1, 'LiteSpeed\'s own fastcgi_finish_request(): the web'
+            . ' server\'s function, which this PHP does not have.'],
+
         'calls a value 202-config/Click/AssistantClaim.php::fromList' => [1, self::OWN],
         'calls a value 202-config-sample.php::__construct' => [1, 'mysqli: P202_DB_CLASS, which names the audited'
             . ' connection, is defined by the pages and the API and not here.'],

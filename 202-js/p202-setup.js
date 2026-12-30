@@ -1233,7 +1233,7 @@
         fetch(list.getAttribute('data-revoke-url'), {
             method: 'POST',
             credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
             body: new URLSearchParams({
                 publisher_id: button.getAttribute('data-revoke-publisher'),
                 token: list.getAttribute('data-revoke-token') || ''
@@ -1274,6 +1274,7 @@
         return fetch(panel.getAttribute('data-p202-split-results'), {
             method: 'POST',
             credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
             body: new URLSearchParams({ token: panel.getAttribute('data-p202-split-token') })
         }).then(function (response) {
             return response.text().then(function (text) {

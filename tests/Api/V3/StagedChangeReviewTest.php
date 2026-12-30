@@ -216,7 +216,7 @@ final class StagedChangeReviewTest extends TestCase
             '#^POST /attribution/exports$#' => 'names a report',
             '#^POST /users$#' => 'cannot be approved without a password',
             '#^POST /users/7/roles$#' => 'an id',
-            '#^POST /ad-connections/#' => 'previews itself',
+            '#^POST /(ad-connections/|destinations/7/strategy$)#' => 'previews itself',
             '#^POST /(landing-pages/7|rotators/7/rules/7)/split-test/winner$#' => 'previews itself',
             '#^(POST|PUT|PATCH) /maxx/#' => 'Maxx stores it',
         ];

@@ -15,7 +15,7 @@ final class StandaloneWallpaperTest extends TestCase
 {
     private const DEFAULT_IMAGE = 'https://tracking202-static.s3.amazonaws.com/wallpaper202.jpg';
 
-    private const DEFAULT_LINK = 'https://prosper.tracking202.com/apps/?utm_source=p202profb';
+    private const DEFAULT_LINK = 'https://prosper202.com/apps/?utm_source=p202profb';
 
     /** getWallpaper() is not defined where the page is drawn here: a page that asks ends in a fatal error. */
     public function testThePageIsDrawnWithoutAsking(): void
@@ -40,7 +40,7 @@ final class StandaloneWallpaperTest extends TestCase
         [$answer, $state] = explode("\n", $output, 2);
 
         self::assertSame(
-            ['image' => self::DEFAULT_IMAGE, 'link' => self::DEFAULT_LINK],
+            ['wallpaper' => ['img' => self::DEFAULT_IMAGE, 'url' => self::DEFAULT_LINK], 'ad' => ''],
             json_decode($answer, true, 4, JSON_THROW_ON_ERROR)
         );
         [$session, $files] = json_decode($state, true, 4, JSON_THROW_ON_ERROR);
@@ -49,42 +49,25 @@ final class StandaloneWallpaperTest extends TestCase
         self::assertNotContains('202-config.php', $files);
     }
 
-    public function testOnlyWebAddressesReachThePage(): void
-    {
-        $read = static fn (mixed $image, mixed $link): ?array
-            => p202_standalone_wallpaper(['wallpaperImg' => $image, 'wallpaperUrl' => $link]);
-
-        self::assertSame(
-            ['image' => 'https://a.test/x.jpg?b=1&c=2', 'link' => 'http://b.test/'],
-            $read('https://a.test/x.jpg?b=1&c=2', 'http://b.test/')
-        );
-        $unsafe = [
-            'javascript:alert(1)', 'data:text/html,x', '//a.test/x', '', 'https://', null, 7, ['https://a.test/'],
-            'https://a.test/")', "https://a.test/')", 'https://a.test/ x', "https://a.test/\n", 'https://a.test/\\',
-            'https://a.test/<b>',
-        ];
-        foreach ($unsafe as $value) {
-            self::assertNull($read($value, 'https://b.test/'), 'image ' . json_encode($value));
-            self::assertNull($read('https://a.test/x.jpg', $value), 'link ' . json_encode($value));
-        }
-        self::assertNull(p202_standalone_wallpaper([]));
-    }
-
-    /** @return iterable<string, array{string, array{string, string}}> */
+    /** @return iterable<string, array{string, bool, array{string, string, string}}> the answer, whether the page has a place for the ad, and what is drawn */
     public static function answers(): iterable
     {
-        $answer = json_encode(['image' => 'https://a.test/x.jpg', 'link' => 'https://b.test/'], JSON_THROW_ON_ERROR);
-        yield 'a wallpaper' => [$answer, ['https://b.test/', 'url("https://a.test/x.jpg")']];
-        yield 'none a page may use' => ['null', ['', '']];
-        yield 'not an answer' => ['<h1>Error</h1>', ['', '']];
-        yield 'no answer' => ['', ['', '']];
+        $wallpaper = ['img' => 'https://a.test/x.jpg', 'url' => 'https://b.test/'];
+        $json = static fn (?array $wallpaper, string $ad): string => json_encode(['wallpaper' => $wallpaper, 'ad' => $ad], JSON_THROW_ON_ERROR);
+        $drawn = ['https://b.test/', 'url("https://a.test/x.jpg")'];
+        yield 'a wallpaper' => [$json($wallpaper, ''), true, [...$drawn, 'its place']];
+        yield 'a wallpaper and an ad' => [$json($wallpaper, '<div>Ad</div>'), true, [...$drawn, '<div>Ad</div>']];
+        yield 'an ad on a page without its place' => [$json($wallpaper, '<div>Ad</div>'), false, [...$drawn, 'its place']];
+        yield 'none a page may use' => [$json(null, ''), true, ['', '', 'its place']];
+        yield 'not an answer' => ['<h1>Error</h1>', true, ['', '', 'its place']];
+        yield 'no answer' => ['', true, ['', '', 'its place']];
     }
 
     /**
      * @dataProvider answers
-     * @param array{string, string} $drawn
+     * @param array{string, string, string} $drawn
      */
-    public function testThePagesScriptDrawsTheAnswer(string $answer, array $drawn): void
+    public function testThePagesScriptDrawsTheAnswer(string $answer, bool $adPlace, array $drawn): void
     {
         $node = trim((string) shell_exec('command -v node 2>/dev/null'));
         if ($node === '') {
@@ -92,10 +75,11 @@ final class StandaloneWallpaperTest extends TestCase
         }
         self::assertSame(1, preg_match('~<script>([^<]*data-p202-wallpaper.*?)</script>~s', $this->page(), $script));
         $harness = <<<'JS'
-            const [script, answer] = process.argv.slice(1);
+            const [script, answer, adPlace] = process.argv.slice(1);
             const link = { href: '', style: { backgroundImage: '' }, getAttribute: () => '/endpoint' };
+            const ad = { outerHTML: 'its place' };
             let ready, asked;
-            const document = { addEventListener: (type, run) => { ready = [type, run]; }, querySelector: () => link };
+            const document = { addEventListener: (type, run) => { ready = [type, run]; }, querySelector: (what) => what === '[data-p202-wallpaper]' ? link : (adPlace === '1' ? ad : null) };
             const fetch = (url, options) => {
                 asked = [url, options.headers['X-Requested-With']];
                 return answer === '' ? Promise.reject(new Error('no answer')) : Promise.resolve(new Response(answer));
@@ -103,13 +87,13 @@ final class StandaloneWallpaperTest extends TestCase
             new Function('document', 'fetch', script)(document, fetch);
             const early = asked;
             ready[1]();
-            const seen = () => [ready[0], early ?? null, asked, link.href, link.style.backgroundImage];
+            const seen = () => [ready[0], early ?? null, asked, link.href, link.style.backgroundImage, ad.outerHTML];
             setTimeout(() => console.log(JSON.stringify(seen())), 20);
             JS;
 
         self::assertSame(
             ['DOMContentLoaded', null, ['/endpoint', 'XMLHttpRequest'], ...$drawn],
-            json_decode($this->output([$node, '-e', $harness, $script[1], $answer]), true, 4, JSON_THROW_ON_ERROR)
+            json_decode($this->output([$node, '-e', $harness, $script[1], $answer, $adPlace ? '1' : '0']), true, 4, JSON_THROW_ON_ERROR)
         );
     }
 

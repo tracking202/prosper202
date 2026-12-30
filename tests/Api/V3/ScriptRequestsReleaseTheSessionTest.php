@@ -37,6 +37,8 @@ final class ScriptRequestsReleaseTheSessionTest extends TestCase
         'tracking202/static/landing.php' => [
             'p202EventUrl, {' => 'asked by a landing page of the tracking path, which opens no session',
             'updateUrl, {' => 'asked by a landing page of the tracking path, which opens no session',
+            'refUrl, {' => 'asked by a landing page of the tracking path, which opens no session',
+            'url, {' => 'the visitor\'s consent, asked by a landing page of the tracking path, which opens no session',
         ],
         'tracking202/setup/templates/mobile_apps.php' => [
             'url, init' => 'another tab\'s app is asked with credentials: omit, so it has no session',

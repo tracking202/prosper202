@@ -289,7 +289,7 @@ final class ClickIdentity
                 );
             } catch (\Throwable $e) {
                 // A lock wait timeout has already kept the visitor waiting: once more at most.
-                $again = $e instanceof IdentityRaceException || Connection::isMysqlError($e, 1213, 'Deadlock found')
+                $again = $e instanceof IdentityRaceException || Connection::isRunAgainError($e)
                     || ($attempt === 1 && Connection::isRetryableLockError($e));
                 if ($attempt < self::ATTEMPTS && $again) {
                     usleep(random_int(1_000, 8_000) * $attempt);

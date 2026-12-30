@@ -104,7 +104,7 @@ $base = get_absolute_url();
 <head>
     <meta charset="utf-8">
     <title><?php echo $e($slot['title'] ?? 'Extension'); ?></title>
-    <link rel="stylesheet" href="<?php echo $e($base); ?>202-css/p202-components.css">
+    <link rel="stylesheet" href="<?php echo $e(p202_own_asset_url('202-css/p202-components.css', $base)); ?>">
 </head>
 <body class="p202-extension-page">
 <?php if ($refusal !== null || $slot === null) { ?>
@@ -120,7 +120,7 @@ $base = get_absolute_url();
         data-slot-version="<?php echo (int) $slot['version']; ?>"
         data-campaign-id="<?php echo $e((string) ($context['campaign_id'] ?? '')); ?>"
         data-token="<?php echo $e((string) ($_SESSION['token'] ?? '')); ?>"></iframe>
-    <script src="<?php echo $e($base); ?>202-js/p202-extension-frame.js"></script>
+    <script src="<?php echo $e(p202_own_asset_url('202-js/p202-extension-frame.js', $base)); ?>"></script>
 <?php } ?>
 </body>
 </html>

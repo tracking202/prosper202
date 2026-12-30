@@ -52,6 +52,8 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
     private const SENDERS = [
         '202-account/administration.php' => ['egress_proxy'],
         '202-account/ajax/chat-pass.php' => ['support_chat'],
+        '202-account/ajax/check-for-update.php' => ['updates'],
+        '202-account/ajax/wallpaper.php' => ['sign_in_picture', 'sign_in_ad'],
         '202-account/api-integrations.php' => ['maxx'],
         '202-account/auto-upgrade-premium.php' => ['updates', 'one_click_upgrade'],
         '202-account/auto-upgrade.php' => ['updates', 'one_click_upgrade'],
@@ -115,14 +117,12 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/functions-tracking202.php' => [
             'licence', 'survey_status', 'vip_perks', 'redirector_suggestions', 'updates', 'offer_import', 'exchange_rates',
         ],
-        '202-config/functions-standalone-ui.php' => ['sign_in_picture'],
         '202-config/functions.php' => ['updates', 'sign_in_picture'],
         '202-config/requirements.php' => ['feeds'],
         '202-config/upgrade.php' => ['feeds'],
         '202-cronjobs/bridge_config.php' => ['maxx'],
         '202-cronjobs/index.php' => ['maxx'],
         '202-cronjobs/lpo_dimensions.php' => ['maxx'],
-        '202-login.php' => ['sign_in_picture', 'sign_in_ad'],
         '202-lost-pass.php' => ['password_reset'],
         '202-resources/index.php' => ['feeds'],
         '202-tv/index.php' => ['feeds'],

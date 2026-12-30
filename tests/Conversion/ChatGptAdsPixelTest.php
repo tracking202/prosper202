@@ -62,7 +62,7 @@ final class ChatGptAdsPixelTest extends TestCase
     public function testTheEventGoesUnderTheDestinationsTypeForTheCampaign(): void
     {
         $db = self::db([
-            ['destination_id' => 1, 'settings' => json_encode(['pixel_id' => 'px_other', 'event_type' => 'lead_created'])],
+            ['destination_id' => 1, 'settings' => json_encode(['pixel_id' => 'px_other', 'campaign_ids' => [], 'event_type' => 'lead_created'])],
             ['destination_id' => 2, 'settings' => json_encode(['pixel_id' => 'px_1', 'campaign_ids' => [5], 'event_type' => 'trial_started'])],
             ['destination_id' => 3, 'settings' => json_encode(['pixel_id' => 'px_1', 'campaign_ids' => [], 'event_type' => 'order_created', 'event_types' => ['42' => 'lead_created']])],
         ]);
@@ -93,7 +93,7 @@ final class ChatGptAdsPixelTest extends TestCase
 
     public function testACustomEventCarriesItsName(): void
     {
-        $db = self::db([['destination_id' => 3, 'settings' => json_encode(['pixel_id' => 'px_1', 'event_type' => 'custom', 'custom_event_name' => 'quiz_done'])]]);
+        $db = self::db([['destination_id' => 3, 'settings' => json_encode(['pixel_id' => 'px_1', 'campaign_ids' => [], 'event_type' => 'custom', 'custom_event_name' => 'quiz_done'])]]);
         $out = self::fire($db, ['payout' => '0', TrafficSourcePixels::EVENT_ID => 'E2']);
         self::assertSame(
             "<img src='https://bzr.openai.com/v1/sdk/events?pid=px_1&amp;event=custom&amp;event_id=E2&amp;custom_event_name=quiz_done"

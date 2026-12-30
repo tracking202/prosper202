@@ -273,7 +273,7 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_attribution_exports | export_id = ? AND status = \'running\' #3' => 'the export runner\'s (cron) claim and outcome of an export its due() read chose',
         ],
         '202-config/Click/ClickRetention.php' => [
-            'table built at runtime | {{$table}} | DELETE FROM {{$table}} WHERE click_id IN ( {$in} )' => self::R_RETENTION,
+            'table built at runtime | {{$table}} | DELETE FROM {{$table}} USING JSON_TABLE ( ? , \'$[*]\' COLUMNS ( click_id' => self::R_RETENTION,
         ],
         '202-config/Click/RequestFlagsRetention.php' => [
             'owned through its parent | 202_click_request_flags | recorded_at < ?' => self::R_RETENTION,
@@ -282,8 +282,8 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_last_ips | l.time < {$day} AND ( s.user_id IS NULL OR s.repeat_visits = 0 OR s.repeat_window <= 86400 OR l.time < {$now} - s.repeat_window )' => self::R_RETENTION,
         ],
         '202-config/Click/MysqlClickRepository.php' => [
-            'no user_id tie | 202_clicks | click_id = ?' => self::R_CLICK_LOCK,
-            'no user_id tie | 202_clicks | c.click_id = ? AND c.click_lead = 0' => self::R_CLICK_LOCK,
+            'no user_id tie | 202_clicks | click_id = ? AND click_time BETWEEN ? AND ? #3' => self::R_CLICK_LOCK,
+            'no user_id tie | 202_clicks | c.click_id = ? AND c.click_time BETWEEN ? AND ? AND c.click_lead = 0' => self::R_CLICK_LOCK,
             'owned through its parent | 202_clicks_record | click_id = ?' => self::R_CLICK_LOCK,
             'owned through its parent | 202_clicks_record | click_id = ? #2' => self::R_CLICK_LOCK,
             'owned through its parent | 202_clicks_site | click_id = ? #2' => self::R_CLICK_LOCK,
