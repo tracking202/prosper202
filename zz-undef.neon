@@ -1,8 +1,0 @@
-parameters:
-    level: 2
-    phpVersion: 80300
-    bootstrapFiles: [phpstan-legacy-stubs.php]
-    paths: [api, 202-config, 202-account, 202-cronjobs, cli, tracking202, .well-known]
-    excludePaths: {analyseAndScan: [vendor (?), node_modules (?)]}
-    reportUnmatchedIgnoredErrors: false
-    treatPhpDocTypesAsCertain: false

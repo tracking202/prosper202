@@ -84,7 +84,7 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
                 self::q("DELETE p FROM 202_$part p INNER JOIN 202_rotators r ON r.id = p.rotator_id WHERE r.user_id = $user");
             }
             self::q("DELETE v FROM 202_extension_versions v INNER JOIN 202_extensions e ON e.installation_id = v.installation_id WHERE e.user_id = $user");
-            foreach (['202_extensions', '202_extension_events', '202_goals', '202_rotators', '202_ppc_accounts', '202_ppc_networks', '202_click_filter_entries', '202_click_filter_settings'] as $table) {
+            foreach (['202_destinations', '202_extensions', '202_extension_events', '202_goals', '202_rotators', '202_ppc_accounts', '202_ppc_networks', '202_click_filter_entries', '202_click_filter_settings'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = $user");
             }
             self::q("DELETE FROM 202_aff_campaigns WHERE user_id = $user");
@@ -271,6 +271,34 @@ final class StagedChangeReviewServedIntegrationTest extends TestCase
         [$again, $answer] = self::api('POST', "/staged-changes/$id/apply", self::$writer, ['shown' => $shown]);
         self::assertSame(409, $again);
         self::assertStringContainsString('is applied, not staged', (string) $answer['message']);
+    }
+
+    /** The strategy's review is a dry run that names the moment it is asked, so what was shown must not move with the clock. */
+    public function testAnOptimizationStrategyIsShownAndApplied(): void
+    {
+        $db = self::requireScratch();
+        $destination = (new \Prosper202\Destinations\DestinationStore(new \Prosper202\Database\Connection($db)))->create(
+            self::OWNER,
+            \Prosper202\Destinations\OpenAiAdsDestination::TYPE,
+            'ChatGPT Ads',
+            ['pixel_id' => 'px_4821', 'scope' => 'all', 'event_type' => 'order_created'],
+            ['conversions_api_key' => 'oai-capi-Key_0123456789abcdef'],
+            time()
+        );
+        $id = self::stage('POST', "/destinations/{$destination['destination_id']}/strategy", ['optimize' => ['enabled' => true, 'min_value' => 40]], self::$writer);
+        $review = self::review($id);
+        self::assertSame(['conversion destination', 'ChatGPT Ads', 'read'], [
+            $review['review']['noun'], $review['review']['record_name'], $review['review']['record_state'],
+        ], (string) json_encode($review['review']));
+        self::assertSame('Optimization strategy', self::rows($review)['optimize']['label']);
+        self::assertNull(self::rows($review)['optimize']['old']);
+        sleep(1);
+        self::assertSame($review['shown'], self::review($id)['shown'], 'the clock alone is not a change');
+
+        [$status, , $raw] = self::api('POST', "/staged-changes/$id/apply", self::$writer, ['shown' => $review['shown']]);
+        self::assertSame(200, $status, $raw . self::serverLog());
+        $settings = json_decode((string) $db->query('SELECT settings FROM 202_destinations WHERE user_id = ' . self::OWNER)->fetch_row()[0], true);
+        self::assertTrue($settings['optimize']['enabled']);
     }
 
     public function testAnApplyIsRefusedOnceTheRecordMovedOn(): void
