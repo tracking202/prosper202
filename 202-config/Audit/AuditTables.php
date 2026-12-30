@@ -227,6 +227,7 @@ final class AuditTables
         '202_notification_ack_counters' => self::QUEUE,
         '202_slack_notices' => self::QUEUE,
         '202_destination_deliveries' => self::QUEUE,
+        '202_destination_verdicts' => self::QUEUE,
         '202_google_ads_geo_receipts' => self::QUEUE,
         '202_ltv_webhook_deliveries' => self::QUEUE,
         '202_outbox' => self::QUEUE,
