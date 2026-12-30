@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\User;
 
+use Prosper202\Install\HeldFeatures;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Integrations\Registry;
 use Tests\Extension\ManifestFixture;
@@ -160,7 +161,7 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
      * @param array<string, mixed> $post
      * @return array{out: string, status: int|null, flashes: list<array<string, mixed>>}
      */
-    private static function open(string $page, array $get, array $post = []): array
+    private static function open(string $page, array $get, array $post = [], string $opened = HeldFeatures::SHARED_BENCHMARKS): array
     {
         $env = [
             'P202_TEST_REPORT_USER' => (string) self::USER,
@@ -168,6 +169,8 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             'P202_TEST_GET' => (string) json_encode((object) $get),
             'P202_TEST_POST' => (string) json_encode((object) $post),
             'P202_TEST_SHOWN_SECRET' => self::SECRET,
+            // A held page has a settings form as well.
+            'P202_OPEN_FEATURES' => $opened,
             // The hosted services sit behind a proxy on a closed port, so nothing leaves the machine.
             'https_proxy' => self::CLOSED, 'HTTPS_PROXY' => self::CLOSED, 'http_proxy' => self::CLOSED,
             'HTTP_PROXY' => self::CLOSED, 'all_proxy' => '', 'ALL_PROXY' => '', 'no_proxy' => '', 'NO_PROXY' => '',
@@ -192,6 +195,18 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
         $end = json_decode(trim(substr($out, $at + strlen("\nP202-RUNNER-END "))), true, 8, JSON_THROW_ON_ERROR);
 
         return ['out' => substr($out, 0, $at), 'status' => $end['status'], 'flashes' => array_values($end['flashes'])];
+    }
+
+    public function testAHeldPageIsInNoMenuAndDrawsNothing(): void
+    {
+        $label = 'Shared Benchmarks';
+        self::assertStringContainsString($label, self::open('202-account/account.php', [])['out']);
+        self::assertStringContainsString('What you share', self::open('202-account/benchmarks.php', [])['out']);
+
+        $account = self::open('202-account/account.php', [], [], '')['out'];
+        self::assertStringContainsString('AI Skills', $account);
+        self::assertStringNotContainsString($label, $account);
+        self::assertStringNotContainsString('What you share', self::open('202-account/benchmarks.php', [], [], '')['out']);
     }
 
     /**

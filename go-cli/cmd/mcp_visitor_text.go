@@ -55,7 +55,6 @@ var visitorTools = map[string]string{
 	"click_list": "", "click_get": "", "click_conversions": "", "conversion_list": "", "conversion_get": "",
 	"goal_outcomes": "", "ltv_ledger": "sku",
 	"ltv_reconcile_preview": "batch_id", "ltv_reconcile_apply": "batch_id", "ltv_reconcile_receipt": "batch_id",
-	"offer_test_report":      "decision variant goal roles descriptive_leader approval next_after",
 	"destination_deliveries": "conversion_action click_id action_source event_source event conversion user user_identifiers left_out adUserData adPersonalization ad_user_data ad_personalization",
 	"delivery_list":          "channel channels endpoint event next_before replay_note",
 	"integration_list":       "key name direction does sends api page settings unread",

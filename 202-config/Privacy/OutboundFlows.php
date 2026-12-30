@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Privacy;
 
+use Prosper202\Install\HeldFeatures;
+
 /**
  * Everything this install, and the browser of someone signed in to it, sends
  * to another server: what, to whom, when, and where it is switched. Account ›
@@ -430,12 +432,17 @@ final class OutboundFlows
     /** @return array<string, array{title: string, to: string, sends: string, when: string, group: string, switch?: array{string, string}, visitor?: string}> */
     public static function all(): array
     {
-        return self::FLOWS;
+        $flows = self::FLOWS;
+        if (!HeldFeatures::isOpen(HeldFeatures::SHARED_BENCHMARKS)) {
+            unset($flows['benchmarks']);
+        }
+
+        return $flows;
     }
 
     /** @return array<string, array{title: string, to: string, sends: string, when: string, group: string, switch?: array{string, string}, visitor?: string}> */
     public static function of(string $group): array
     {
-        return array_filter(self::FLOWS, static fn (array $flow): bool => $flow['group'] === $group);
+        return array_filter(self::all(), static fn (array $flow): bool => $flow['group'] === $group);
     }
 }

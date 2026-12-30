@@ -47,14 +47,3 @@ func TestLtvOfferTestInputRefusals(t *testing.T) {
 		t.Fatal(s.seen())
 	}
 }
-
-func TestLtvOfferTestDiscoveryMCP(t *testing.T) {
-	s := newLtvServer(t, nil)
-	cursor := strings.Repeat("a", 64)
-	if _, stderr, err := mcpExecute(t, "mcp", "call", "offer_test_discover", "--input", `{"after":"`+cursor+`","campaign":"8"}`); err != nil {
-		t.Fatal(err, stderr)
-	}
-	if r := s.only(t); r.RawQuery != "after="+cursor+"&campaign=8" {
-		t.Fatal(r)
-	}
-}

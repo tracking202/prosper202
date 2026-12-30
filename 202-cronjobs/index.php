@@ -662,6 +662,9 @@ function SendWeeklyBriefs(): void
  */
 function SendSharedBenchmarks(): void
 {
+    if (!\Prosper202\Install\HeldFeatures::isOpen(\Prosper202\Install\HeldFeatures::SHARED_BENCHMARKS)) {
+        return;
+    }
     try {
         $db = getDatabaseConnection();
         $conn = new \Prosper202\Database\Connection($db);
@@ -696,6 +699,9 @@ function SendHostSurvey(): void
 /** The shared benchmarks' deletes still queued, asked again every hour until the service confirms them. */
 function RetrySharedBenchmarkDeletes(): void
 {
+    if (!\Prosper202\Install\HeldFeatures::isOpen(\Prosper202\Install\HeldFeatures::SHARED_BENCHMARKS)) {
+        return;
+    }
     try {
         $db = getDatabaseConnection();
         $tally = (new \Prosper202\Benchmarks\BenchmarkDeletes(new \Prosper202\Database\Connection($db), $db, \Prosper202\Benchmarks\Registry::forDatabase($db)))

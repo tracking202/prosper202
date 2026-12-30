@@ -303,12 +303,7 @@ each time it fails again, at most a day; `learning.last_failure` says why
 the last one failed and when the next is due. The model is fitted from the
 account's own customers, in its currency, and stored in
 `202_payback_learning`. Individual customer records and the fitted model
-stay on the installation. When Payback sharing is enabled and the account
-has an eligible configured group, a refit may request a Shared Benchmarks
-comparison if there is no fresh cached result. The request includes the
-contributor ID, benchmark tool and version, and cohort group. The comparison
-is displayed alongside the account's result without changing the fitted
-model. A book of more than 25,000 subscriptions and buyers is fitted on a
+stay on the installation. A book of more than 25,000 subscriptions and buyers is fitted on a
 sample of whole customers, the same ones on every fit, and `learning.counts.sampled_share` gives the
 share read (absent means every customer): a sampled fit's forecasts,
 ranges and cost ceilings can differ from a fit on every customer.
@@ -1272,6 +1267,8 @@ a newly imported renewal also requires review. Retrying a previously recorded
 subscription event still returns its own receipt.
 
 ## Offer tests
+
+> Not available yet. Offer tests wait for a Maxx page that reports which version it showed. Until then the endpoints below answer 404, except the report and the pause. `P202_OPEN_FEATURES=offer-tests` in the environment opens them on one server, for a test.
 
 Suppose a Solo customer can upgrade to Team. Offer pools decide which product the customer can see. Maxx assigns the page. An offer test connects that assignment to approved campaign goals and payments so you can trace a refund back to the page that led to the sale.
 

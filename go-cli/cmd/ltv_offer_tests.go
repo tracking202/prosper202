@@ -99,7 +99,8 @@ func offerTestRun(cmd *cobra.Command, args []string) error {
 }
 
 func init() {
-	group := &cobra.Command{Use: "offer-tests", Short: "Measure goal and payment outcomes for offers shown by Maxx"}
+	// Hidden while the install holds offer tests (Prosper202\Install\HeldFeatures).
+	group := &cobra.Command{Use: "offer-tests", Hidden: true, Short: "Measure goal and payment outcomes for offers shown by Maxx"}
 	for _, spec := range []struct {
 		name, help string
 		write      bool

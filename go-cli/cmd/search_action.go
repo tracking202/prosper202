@@ -596,7 +596,6 @@ var askedInOwnWords = func() map[string]string {
 		"apply approve commit confirm resume write save finish":   "ltv reconcile apply",
 		"repair fix split move":                                   "system traffic-source-owners repair|system traffic-source-owners split",
 		"publish launch start":                                    "maxx experiment publish",
-		"publish launch start activate begin turnon":              "ltv offer-tests publish",
 		"dismiss reject decline discard ignore refuse clear turn": "privacy dismiss",
 		"roll rollback back undo revert downgrade return":         "extension rollback",
 		"close settle": "conversion shopify-refunds close",

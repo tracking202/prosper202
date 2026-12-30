@@ -580,8 +580,8 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"review_plan_get,review_plan_runs,review_plan_create,review_plan_update,review_plan_run,review_plan_delete,journal_list,journal_create,journal_update,report_channel_mix,"+
 		"report_refused_sales,tracking_health,tracking_check,learning_list,learning_refresh,learning_hold,learning_release,goal_list,goal_get,goal_create,goal_update,"+
 		"goal_plan_preview,goal_plan_apply,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,offer_pools_apply,next_offer_get,next_offer_impression,"+
-		"ltv_ledger,ltv_reconcile_preview,ltv_reconcile_apply,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_publish,offer_test_shown,offer_test_report,"+
-		"offer_test_pause,api_key_create,identity_key_get" {
+		"ltv_ledger,ltv_reconcile_preview,ltv_reconcile_apply,ltv_reconcile_receipt,"+
+		"api_key_create,identity_key_get" {
 		t.Errorf("--deferred lists %s", got)
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
@@ -591,8 +591,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"maxx_experiment_live,attention_list,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,"+
 		"campaign_overview,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,review_plan_suggest,review_plan_list,"+
 		"review_plan_get,review_plan_runs,journal_list,report_channel_mix,report_refused_sales,tracking_health,learning_list,goal_list,goal_get,goal_plan_preview,"+
-		"goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt,offer_test_discover,"+
-		"offer_test_preview,offer_test_report" {
+		"goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_send_to_winner,rotator_send_to_winner,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
@@ -605,7 +604,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"report_geo,report_waste,report_client,report_fatigue,report_account_health,campaign_overview,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,"+
 		"report_hour_by_day,skill_list,skill_show,review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,journal_list,report_channel_mix,report_refused_sales,"+
 		"tracking_health,learning_list,goal_list,goal_get,goal_create,goal_update,goal_plan_preview,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,"+
-		"next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt,offer_test_discover,offer_test_preview,offer_test_report" {
+		"next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt" {
 		t.Errorf("--staged --deferred lists %s", got)
 	}
 	for _, name := range names("mcp", "tools") {
@@ -623,11 +622,11 @@ func TestMCPDeferredToolsSayWhenTheyReachOut(t *testing.T) {
 	}
 	for _, tool := range tools {
 		// The test fire, the connection check and every campaign tool make the install call OpenAI.
-		// Maxx tools and offer test preview/publish call the paired Maxx service.
+		// Maxx tools call the paired Maxx service.
 		// A delivery sent again goes to the webhook, traffic source or platform it was for.
 		// A connection's test may send to the address it is for.
 		want := tool.Name == "destination_test" || tool.Name == "delivery_replay" || tool.Name == "integration_test" || tool.Name == "ad_connection_check" || strings.HasPrefix(tool.Name, "ad_campaign_") ||
-			strings.HasPrefix(tool.Name, "maxx_") || tool.Name == "offer_test_preview" || tool.Name == "offer_test_publish"
+			strings.HasPrefix(tool.Name, "maxx_")
 		if tool.Annotations.OpenWorldHint != want {
 			t.Errorf("%s openWorldHint %v, want %v", tool.Name, tool.Annotations.OpenWorldHint, want)
 		}
@@ -667,8 +666,6 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 		destructive["learning_refresh"], destructive["learning_hold"], destructive["learning_release"] = true, true, true
 		// A goal edit replaces its definition for the events still to come.
 		destructive["offer_pools_apply"] = true
-		destructive["offer_test_publish"] = true
-		destructive["offer_test_pause"] = true
 		destructive["goal_update"] = true
 		// A strategy change changes what OpenAI is told about sales.
 		destructive["destination_set_strategy"] = true

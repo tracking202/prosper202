@@ -313,8 +313,7 @@ var ltvPaybackRefitCmd = &cobra.Command{
 	Long: "Fits the account's payback model now, as the daily maintenance does: the churn curve chosen by\n" +
 		"backtest, the repeat-purchase model, each source's credibility weights, the first-week signals and the\n" +
 		"corrections from past forecasts. It reads and stores on the server; the account's history never leaves the\n" +
-		"install. With payback sharing switched on (the web UI's Shared Benchmarks page), the shared benchmark is read\n" +
-		"and its median churn shown beside the fit; it is not blended into the churn curve (learning.shared_benchmark).\n" +
+		"install.\n" +
 		"It has the maintenance's 45-second budget, and one fit of an account runs at a time (a second is refused).\n" +
 		"`p202 ltv payback` then shows the fitted figures.",
 	Example: "  p202 ltv payback refit\n  p202 ltv payback refit --json",

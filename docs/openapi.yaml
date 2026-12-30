@@ -24408,7 +24408,7 @@ paths:
     get:
       tags: [LTV]
       summary: Discover offer tests, goal versions and paired site
-      description: Requires campaign data, Setup, ltv:read, goals:read and maxx:read.
+      description: Not available yet, and answers 404. Requires campaign data, Setup, ltv:read, goals:read and maxx:read.
       operationId: ltvOfferTestDiscover
       parameters:
         - name: campaign
@@ -24441,7 +24441,7 @@ paths:
       tags: [LTV]
       summary: Review the exact offer and Maxx variants without recording delivery
       description: >-
-        Requires campaign data, Setup, ltv:read, goals:read and maxx:read.
+        Not available yet, and answers 404. Requires campaign data, Setup, ltv:read, goals:read and maxx:read.
         The approval includes the IDs and versions of all additional goal
         dependencies in snapshot.prerequisites. Preview again after an edit.
       operationId: ltvOfferTestPreview
@@ -24471,7 +24471,7 @@ paths:
     post:
       tags: [LTV]
       summary: Link an approved plan to the running Maxx version
-      description: Requires campaign data, Setup, ltv:read, goals:read and maxx:read plus ltv:write.
+      description: Not available yet, and answers 404. Requires campaign data, Setup, ltv:read, goals:read and maxx:read plus ltv:write.
       operationId: ltvOfferTestPublish
       requestBody:
         required: true
@@ -24502,7 +24502,7 @@ paths:
     post:
       tags: [LTV]
       summary: Verify a signed delivery and record a decision once
-      description: Requires campaign data, Setup, ltv:read, goals:read and maxx:read plus ltv:write.
+      description: Not available yet, and answers 404. Requires campaign data, Setup, ltv:read, goals:read and maxx:read plus ltv:write.
       operationId: ltvOfferTestShown
       requestBody:
         required: true
@@ -25517,11 +25517,7 @@ paths:
         past it. One fit of an account runs at a time: while one runs (this
         endpoint's or the maintenance's) the answer is a 409 naming it.
         Individual customer records and the fitted model stay on the
-        installation. When Payback sharing is enabled and the account has
-        an eligible configured group, the refit may request a display-only
-        Shared Benchmarks comparison if no fresh result is cached. That
-        request includes the contributor ID, benchmark tool and version,
-        and cohort group. Needs the reports:write scope and the
+        installation. Needs the reports:write scope and the
         access_to_campaign_data permission.
       operationId: reportsPaybackLearningRefresh
       requestBody:

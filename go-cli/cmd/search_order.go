@@ -128,8 +128,6 @@ var orderForms = map[string][]orderForm{
 	"ltv fields delete":          {{deleteOrder, "custom field|ltv field|customer field|customer custom field", ""}},
 	"ltv integrations delete":    {{deleteOrder + "|disconnect", "integration|ltv integration|integration record|stripe integration|paddle integration", ""}},
 	"ltv offer-pools apply":      {{"publish|apply", "offer pool|offer pool policy", ""}},
-	"ltv offer-tests pause":      {{pauseOrder, offerTest, ""}},
-	"ltv offer-tests publish":    {{"publish|activate", offerTest, ""}},
 	"ltv reconcile apply":        {{"apply|commit|resume", "reconcile batch|reconciliation batch|reconciliation|billing reconciliation|billing batch", ""}},
 	"ltv product delete":         {{deleteOrder, "product|ltv product|catalog product|product from catalog", ""}},
 	"ltv webhooks delete":        {{deleteOrder, "webhook|ltv webhook", ""}},
@@ -190,7 +188,6 @@ const (
 		"chatgpt ad optimization rule|openai strategy|openai ad strategy|openai optimization strategy|openai ad optimization strategy|strategy of destination|strategy on destination|" +
 		"strategy for destination|strategy from destination|optimization strategy of destination|optimization strategy on destination|optimization strategy for destination|optimization strategy from destination"
 	experiment  = "experiment|maxx experiment|maxx test"
-	offerTest   = "offer test|offer experiment|next offer test|next offer experiment"
 	anExtension = "extension|plugin|add-on"
 )
 

@@ -1468,25 +1468,6 @@ A cohort comparison supports up to 60,000 live campaigns and 16 MiB of combined 
 
 The comparison also returns 422 if one customer's history exceeds 12,000 evidence rows or 2 MiB of evidence text, counted across all of that customer's history reads. The response names the customer. A smaller page can retrieve earlier customers. Reuse the first revision and pass that customer's ID as `after` if you choose to continue without evaluating that customer.
 
-#### Measure an offer test
-
-Run `p202 --json ltv offer-tests discover --campaign 8` and `p202 --json maxx experiment get "$experiment"`. For older tests, repeat discovery with `--after <next_after>` until `next_after` is null. Build the [versioned plan](../documentation/api/20-ltv.md#offer-tests) from these responses. Review the page and metric with the operator. Publish the approved Maxx version separately. Rediscover the running version and preview the exact plan again before linking it.
-
-```sh
-p202 --json ltv offer-tests preview --file plan.json --customer-id 42
-# Use the digest of the approved running snapshot.
-p202 --json ltv offer-tests publish --file plan.json --approval "$approval"
-p202 --json ltv offer-tests report --approval "$approval"
-# For a consented assignment, pass --rendered on success or --rendered=false on failure.
-p202 --json ltv offer-tests shown --approval "$approval" --receipt "$receipt" --customer-id 42 --consent --rendered
-p202 --json ltv offer-tests report --approval "$approval" --decision "$decision"
-p202 --json ltv offer-tests pause --approval "$approval"
-# Run the next command only if maxx_action tells you to pause page traffic.
-p202 --json maxx experiment pause "$experiment" --expected-version "$version"
-```
-
-Local deferred MCP equivalents are `offer_test_discover`, `offer_test_preview`, `offer_test_publish`, `offer_test_shown`, `offer_test_report` and `offer_test_pause`. Pass `plan` as an object, `customer_id` as a string, and explicit booleans for `rendered` and `consent`. Use `maxx_experiment_get`, `maxx_experiment_publish` and `maxx_experiment_pause` for page traffic. Measurement writes are immediate and refuse staged mode. Hosted MCP omits these six tools.
-
 Reads take `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (custom-field
 filters, at most 3; `.min`/`.max` on number and date fields) on summary,
 customers, breakdown and predict.

@@ -1328,14 +1328,17 @@ try {
         // Preview accepts a draft in the body but never records an impression.
         $router->group('/ltv', function (Router $r) use ($crud, $queryParams, $payload, $auth) {
             $cls = \Api\V3\Controllers\LtvController::class;
-            $tests = static function () use ($auth, $crud) {
+            $tests = static function (bool $held = false) use ($auth, $crud) {
                 $auth->requireScope('goals:read');
                 $auth->requireScope('maxx:read');
+                if ($held) {
+                    \Api\V3\Controllers\OfferTestsController::requireOpen();
+                }
                 return $crud(\Api\V3\Controllers\OfferTestsController::class);
             };
-            $r->get('/offer-tests', fn() => $tests()->discover($queryParams));
+            $r->get('/offer-tests', fn() => $tests(true)->discover($queryParams));
             $r->get('/offer-tests/report', fn() => $tests()->report($queryParams));
-            $r->post('/offer-tests/preview', fn() => $tests()->preview($payload));
+            $r->post('/offer-tests/preview', fn() => $tests(true)->preview($payload));
             $r->get('/offer-pools', fn() => $crud($cls)->offerPools($queryParams));
             $r->post('/offer-pools/compare', fn() => $crud($cls)->compareOfferPools($payload));
             $r->post('/offer-pools/preview', fn() => $crud($cls)->previewOfferPools($payload));
@@ -1352,14 +1355,17 @@ try {
         ]);
         $router->group('/ltv', function (Router $r) use ($crud, $payload, $auth) {
             $cls = \Api\V3\Controllers\LtvController::class;
-            $tests = static function () use ($auth, $crud) {
+            $tests = static function (bool $held = false) use ($auth, $crud) {
                 $auth->requireScope('ltv:read');
                 $auth->requireScope('goals:read');
                 $auth->requireScope('maxx:read');
+                if ($held) {
+                    \Api\V3\Controllers\OfferTestsController::requireOpen();
+                }
                 return $crud(\Api\V3\Controllers\OfferTestsController::class);
             };
-            $r->post('/offer-tests/publish', fn() => $tests()->publish($payload));
-            $r->post('/offer-tests/shown', fn() => $tests()->shown($payload));
+            $r->post('/offer-tests/publish', fn() => $tests(true)->publish($payload));
+            $r->post('/offer-tests/shown', fn() => $tests(true)->shown($payload));
             $r->post('/offer-tests/pause', fn() => $tests()->pause($payload));
             $r->put('/offer-pools', fn() => $crud($cls)->saveOfferPools($payload));
         }, [

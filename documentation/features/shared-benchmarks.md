@@ -1,5 +1,7 @@
 # Shared benchmarks
 
+> Not available yet. The benchmarks service is not live, so the page is hidden and nothing is sent or read. `P202_OPEN_FEATURES=shared-benchmarks` in the environment opens it on one server, for a test against a service of your own.
+
 Shared benchmarks let an account compare a tool's figures with businesses of
 the same type and region. Nothing is shared until the account switches a tool
 on, and the page shows exactly what will be sent before it is sent.

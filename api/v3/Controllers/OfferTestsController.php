@@ -13,6 +13,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\InstallId;
 use Prosper202\Goals\MysqlGoalRepository;
 use Prosper202\Identity\ConsentRefusal;
+use Prosper202\Install\HeldFeatures;
 use Prosper202\Lpo\ClickContext;
 use Prosper202\Ltv\MysqlOfferPoolRepository;
 use Prosper202\Ltv\MysqlRecommendationRepository;
@@ -59,6 +60,14 @@ final class OfferTestsController
             ksort($v, SORT_STRING);
         }
         return array_map(self::canonical(...), $v);
+    }
+
+    /** A test already published can still be read and paused; nothing new starts (HeldFeatures). */
+    public static function requireOpen(): void
+    {
+        if (!HeldFeatures::isOpen(HeldFeatures::OFFER_TESTS)) {
+            throw new NotFoundException('Offer tests are not available yet: they need a Maxx page that reports which version it showed.');
+        }
     }
 
     private function account(): string

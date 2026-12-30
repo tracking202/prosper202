@@ -765,7 +765,7 @@ var searchTasks = []searchTask{
 		Instead: "it lists Tracking202's hosted offers", Hint: "Open the page in the web UI."},
 	{Pages: []string{"VIP Perks Profile"}, Instead: "it is your profile on Tracking202's hosted service", Hint: "Open the page in the web UI."},
 	{Pages: []string{"Shared Benchmarks"}, Phrases: []string{"what is sent to the benchmarks"},
-		Instead: "sharing is set on its web UI page", Hint: "Open the page in the web UI."},
+		Instead: "it is not available yet, and nothing is sent", Hint: "`p202 ltv payback` reads your own figures."},
 	{Pages: []string{"Key activity"}, Phrases: []string{"what did a key do", "what each api key read", "which key changed a campaign"},
 		Instead: "it shows each API key's reads, changes and proposals",
 		Hint:    "`p202 user apikey list` shows each key's last use."},

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Privacy;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Install\HeldFeatures;
 use Prosper202\Privacy\OutboundFlows;
 use Tests\Support\SourceScan;
 
@@ -18,6 +19,17 @@ use Tests\Support\SourceScan;
  */
 final class OutboundFlowsAreDisclosedTest extends TestCase
 {
+    /** A held feature's flow is checked as it will be shown once it opens. */
+    protected function setUp(): void
+    {
+        putenv('P202_OPEN_FEATURES=' . HeldFeatures::SHARED_BENCHMARKS);
+    }
+
+    protected function tearDown(): void
+    {
+        putenv('P202_OPEN_FEATURES');
+    }
+
     /** Functions that open a connection or send mail. */
     private const PRIMITIVES = [
         'curl_init', 'curl_multi_init', 'fsockopen', 'pfsockopen', 'stream_socket_client', 'stream_context_create',
