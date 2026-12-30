@@ -36,8 +36,8 @@ if (upgrade_needed() == false && !(
 $paid_1956 = p202_came_from_paid_1956($db);
 // Read before the upgrade too: a page drawn after it failed may have no database to ask.
 $stored_version = (string) PROSPER202::prosper202_version();
-// An early build's number can be above this version's: that database is upgraded, not taken back.
-$early_build = \Prosper202\Database\PrereleaseRepair::neededOrUnknown($db, $stored_version) === true;
+$early_build = $stored_version === $version
+    && \Prosper202\Database\PrereleaseRepair::neededOrUnknown($db, $stored_version) === true;
 
 // Initialize version error tracking array
 $version_error = [];
@@ -148,7 +148,7 @@ if (!empty($version_error)) {
     $success = $success ?? false;
     $csrf_error = $csrf_error ?? false;
 
-    if (!$early_build && version_compare($stored_version, $version) > 0) {
+    if (version_compare($stored_version, $version) > 0) {
         $task_202 = "Downgrade";
         $task_202_2 = "Downgrading";
     } else {

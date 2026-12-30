@@ -27,7 +27,7 @@ final class OpenAiDeliverySchemaUpgradeIntegrationTest extends TestCase
 
     public static function storedVersions(): array
     {
-        return ['1.9.79 upgrade' => ['1.9.79'], 'an early build of 1.9.80' => ['1.9.80'], 'one numbered 1.9.81' => ['1.9.81']];
+        return ['1.9.79 upgrade' => ['1.9.79'], 'an early build of 1.9.80' => ['1.9.80']];
     }
 
     /** @dataProvider storedVersions */

@@ -2286,7 +2286,7 @@ class UPGRADE
             $before = (string) PROSPER202::prosper202_version();
             $code = (string) PROSPER202::php_version();
             // A newer database's version is set back by the ladder; nothing here repairs it.
-            $newer = version_compare($before, $code, '>') && !\Prosper202\Database\PrereleaseRepair::needed($connection, $before);
+            $newer = version_compare($before, $code, '>');
             self::$climbedTo = '';
             $laddered = self::ladder($time_from);
             if ($laddered === true && $before === $code && self::$climbedTo !== $code) {

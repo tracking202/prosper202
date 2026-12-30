@@ -9,7 +9,7 @@ use Prosper202\Database\PrereleaseRepair;
 
 /**
  * The report rollup's currency on a database that was upgraded, or stamped
- * 1.9.82, before the column came: added by the step's list, its place in the
+ * 1.9.80, before the column came: added by the step's list, its place in the
  * key by RollupCurrencySchema, no row touched, and nothing left for the
  * ladder to ask for again.
  *
@@ -35,15 +35,13 @@ final class RollupCurrencyUpgradeIntegrationTest extends TestCase
         self::$db = null;
     }
 
-    /** @return array<string, array{string, list<string>}> */
+    /** @return array<string, array{list<string>}> */
     public static function databases(): array
     {
         return [
-            '1.9.81' => ['1.9.81', [self::NO_KEY, self::NO_COLUMN, self::NO_STATE]],
-            'stamped 1.9.82 before the change' => ['1.9.82', [self::NO_KEY, self::NO_COLUMN, self::NO_STATE]],
-            'stamped 1.9.83 before the change' => ['1.9.83', [self::NO_KEY, self::NO_COLUMN, self::NO_STATE]],
-            '1.9.82 with the column and not the key' => ['1.9.82', [self::NO_KEY]],
-            '1.9.82 with the rollup and not its state' => ['1.9.82', [self::NO_STATE]],
+            'incomplete 1.9.80' => [[self::NO_KEY, self::NO_COLUMN, self::NO_STATE]],
+            'missing currency key' => [[self::NO_KEY]],
+            'missing rollup state' => [[self::NO_STATE]],
         ];
     }
 
@@ -51,7 +49,7 @@ final class RollupCurrencyUpgradeIntegrationTest extends TestCase
      * @dataProvider databases
      * @param list<string> $damage
      */
-    public function testTheCurrencyIsAddedAndTheOldRowsKept(string $stamp, array $damage): void
+    public function testTheCurrencyIsAddedAndTheOldRowsKept(array $damage): void
     {
         $db = self::requireScratch();
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
@@ -65,8 +63,7 @@ final class RollupCurrencyUpgradeIntegrationTest extends TestCase
                 self::q($sql);
             }
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => $stamp]);
-            self::q('DELETE FROM 202_schema_repairs'); // an early build's database has no record of this version's step
+            self::row('202_version', ['version' => '1.9.80']);
             self::q('INSERT INTO 202_attribution_rollup (user_id, part, dim, model_id, grain, bucket, key_null, dim_key, n, credit, revenue, cost)
                 VALUES (' . self::USER . ', 1, 1, 7, 0, 472222, 0, 3, 0, 1.5, 12.5, 0)');
             self::q('INSERT INTO 202_attribution_rollup_state (user_id, built_through_hour, updated_at) VALUES (' . self::USER . ', 472223, 1)');
