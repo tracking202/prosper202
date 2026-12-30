@@ -255,6 +255,30 @@ final class StagedChangesControllerTest extends TestCase
         $this->assertSame('discarded', $writer->discard($id)['data']['status']);
     }
 
+    public function testStagedStrategyRemovalReplaysTheObservedSettings(): void
+    {
+        $proposer = $this->controller($this->authFor(5, 'read,stage'));
+        $writer = $this->controller($this->authFor(5, 'write'));
+        $current = ['enabled' => true, 'hold_days' => 2];
+        foreach ([[$current, false], [null, false], [$current, true], [null, true]] as [$seen, $explicit]) {
+            $preview = ['change' => ['optimize' => ['from' => $seen, 'to' => null]]];
+            $payload = ['optimize' => null];
+            if ($explicit) {
+                $payload['expected_optimize'] = $seen;
+                $preview = null;
+            }
+            $id = $proposer->stage('POST', '/destinations/3/strategy', $payload, $preview)['data']['change_id'];
+            $sent = null;
+            $writer->apply($id, static function (string $method, string $path, array $body) use (&$sent): array {
+                $sent = $body;
+                return ['data' => []];
+            });
+            self::assertSame(['optimize' => null, 'expected_optimize' => $seen], $sent);
+        }
+        $this->expectException(ValidationException::class);
+        $proposer->stage('POST', '/destinations/3/strategy', ['optimize' => null], null);
+    }
+
     public function testApplyDispatchesTheRecordedWriteAndStampsTheApplier(): void
     {
         $proposer = $this->controller($this->authFor(5, 'read,stage'));

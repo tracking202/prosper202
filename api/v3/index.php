@@ -1569,6 +1569,8 @@ try {
         $router->group('/destinations', function (Router $r) use ($crud, $queryParams) {
             $cls = \Api\V3\Controllers\DestinationsController::class;
             $r->get('/{id}/deliveries', fn($ctx) => $crud($cls)->deliveries(PathId::of($ctx), $queryParams));
+            // The ChatGPT Ads optimization strategy: its reads carry sales and revenue, as the delivery log does.
+            $r->get('/{id}/strategy', fn($ctx) => $crud($cls)->strategy(PathId::of($ctx), $queryParams));
         }, [$setupSection, static function () use ($auth, $db): void {
             $auth->requirePermission($db, 'access_to_campaign_data');
         }]);
@@ -1583,6 +1585,14 @@ try {
             $r->post('/{id}/deliveries/resend', fn($ctx) => $crud($cls)->resend(PathId::of($ctx), $payload));
             $r->post('/{id}/backfill', fn($ctx) => $crud($cls)->backfill(PathId::of($ctx), $payload));
         }, [$setupSection]);
+        // The strategy alone, apart from the settings PATCH so it can be staged: a preview shows what the
+        // rules would have done with recent sales, so it asks for campaign data like the strategy read.
+        $router->group('/destinations', function (Router $r) use ($crud, $payload, $queryParams) {
+            $cls = \Api\V3\Controllers\DestinationsController::class;
+            $r->post('/{id}/strategy', fn($ctx) => $crud($cls)->setStrategy(PathId::of($ctx), $payload, writeDryRunRequested($queryParams)));
+        }, [$setupSection, static function () use ($auth, $db): void {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+        }]);
 
         // ── Review plans: saved checks with action points ────────────────
         // Under /reports for the reports scope. A run carries cost and
@@ -2633,7 +2643,7 @@ try {
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',
-                'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/campaigns|/google-ads/pick|/google-ads/geo-bids]',
+                'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/strategy|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/campaigns|/google-ads/pick|/google-ads/geo-bids]',
                 'deliveries'    => '/deliveries[/{channel}/{id}/replay]',
                 'integrations'  => '/integrations[/{key}][/test]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
@@ -2874,6 +2884,7 @@ try {
     $writePreviewRouter->put('/rotators/{id}/rules', $writePreview);
     $writePreviewRouter->post('/rotators/{id}/rules/{ruleId}/split-test/winner', $writePreview);
     $writePreviewRouter->post('/landing-pages/{id}/split-test/winner', $writePreview);
+    $writePreviewRouter->post('/destinations/{id}/strategy', $writePreview);
     $writePreviewRouter->group('/ad-connections/{id}', function (Router $r) use ($writePreview) {
         $r->post('/campaigns/{objectId}/pause', $writePreview);
         $r->post('/campaigns/{objectId}/activate', $writePreview);
@@ -2980,6 +2991,8 @@ try {
     // An event is a write like a conversion: stageable, and applied through
     // the real route (received at apply time).
     $stageableRouter->post('/events', $stageable);
+    // A ChatGPT Ads destination's optimization strategy, apart from its settings (whose PATCH carries keys).
+    $stageableRouter->post('/destinations/{id}/strategy', $stageable);
     // The ChatGPT Ads campaign writes: a proposal is applied through the
     // same route, so a propose-only key (an AI connection's) proposes a
     // pause and a person applies it, as every other hosted write.
@@ -3429,6 +3442,17 @@ try {
                 $auth->requireScope('campaigns:read');
                 $previewed = $buildRouters($payload, ['dry_run' => '1'], $userId)['router']->match($method, $path);
                 $stagePreview = $previewed === null ? null : ($previewed['handler'])($previewed['pathParams'])['data'];
+            } catch (AuthException) {
+                $stagePreview = null;
+            }
+        }
+        if ($method === 'POST' && preg_match('#^/destinations/([1-9][0-9]*)/strategy$#', $path, $m) === 1) {
+            // The change and what the rules would have done with recent sales, read as the dry run reads it.
+            try {
+                $auth->requireScope('destinations:read');
+                $auth->requirePermission($db, 'access_to_campaign_data');
+                $previewed = (new \Api\V3\Controllers\DestinationsController($db, $userId))->setStrategy((int) $m[1], $payload, true);
+                $stagePreview = $previewed['data'] ?? null;
             } catch (AuthException) {
                 $stagePreview = null;
             }

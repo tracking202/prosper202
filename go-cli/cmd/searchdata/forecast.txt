@@ -1,0 +1,107 @@
+[forecast]
+predict next month revenue
+project future clicks and profit
+how much will i make
+estimate upcoming spend
+what will traffic look like
+Forecast future performance metrics using historical data
+forecast
+Forecast future values for any tracked metric using statistical methods.
+Fetches historical time-series data from your Prosper202 instance and projects it forward using the selected algorithm.
+Requires --interval day or hour.
+Event-aware forecasting (--events, --event-tag) uses stored calendar events and requires --interval day.
+--all-metrics forecasts all core metrics together this way.
+Bounds are empirical quantiles from a rolling backtest (meta "bounds" names the pair, e.g.
+short histories fall back to Gaussian bounds (meta "bounds_source").
+Short outlier runs such as a tracking outage are masked from fitting and listed in meta "anomalies_masked";
+a detected level shift is reported as "level_shift_at" and the new regime is fitted.
+Use --no-anomaly-mask / --no-level-shift to fit the history exactly as-is.
+clicks next week
+future profit projection
+how much will i make in january
+guess daily leads for the next 14 days
+project cost and income for campaign 6
+net after black friday, factor in my events
+at this rate wheres revenue in 30 days
+weekends are always lower, include that in the prediction
+bank wants a projection of sales for the next quarter, use the last 90 days to estimate with a range
+planning hiring and need a rough idea of lead volume per day over the coming three weeks
+estimate the next two weeks of all the main numbers together from history, with an 80 percent range on each
+predict next month's revenue
+project clicks two weeks
+expected leads next week
+what will profit look like for the next month
+estimate daily spend ahead, with weekday patterns
+how many conversions should i expect on black friday
+extrapolate income for 8 weeks at 90% confidence
+use holt-winters to predict clicks for campaign 3
+future clicks, leads, income and cost all together
+the user wants a revenue outlook for early january based on how the last 90 days went
+take holidays from the saved calendar into account and predict daily leads through the end of the promotion
+i need hourly click volume predicted for the next two days so the server team knows what to prepare for
+what will january bring
+guess next week's sales
+where is this heading
+how many visitors can i expect tomorrow
+how much will i earn by spring
+predict the next fourteen days of orders
+best and worst case for next week's income
+i need to order stock for the coming two weeks, so roughly how many sales should i plan for
+going by the last ninety days, will i still make a profit next month or is it slipping away
+black friday is saved in my calendar in here, take it into account and estimate each day of november
+predict next week's leads
+q1 revenue projection
+expected spend, next fortnight
+where's profit heading over the next month
+black friday clicks estimate with last year's lift
+seasonal outlook for income, 30 days out
+project leads with weekday swings, 90% band
+network wants a volume commitment on the solar offer, estimate daily leads for the next three weeks
+need to front cash for ad spend, so give me likely cost and income per day through february
+if this trend holds what does the account net in six weeks, best and worst case
+how much revenue will we make next week
+predict clicks for the next 14 days
+what will profit look like over the coming month
+expected conversions tomorrow
+project spend for the next 7 days
+where is my conversion rate heading over the next four weeks
+estimate next month's income from the last 90 days
+is roi likely to keep falling over the next couple of weeks
+expected earnings per click next week
+what cpc should I expect in ten days
+predict cost per conversion for the next two weeks
+how many people will click through to the offer next week
+forecast clicks, leads, income, cost and net all together for 7 days
+everything for next week in one projection, sales, spend and profit that add up
+hour by hour click prediction for the next 24 hours
+weekly revenue projection for the next 8 weeks
+monthly sales outlook for the next quarter
+project revenue but allow for weekends being slower
+Tuesdays always do better, so factor weekdays into next week's sales prediction
+predicted profit with the holidays taken into account
+what will Christmas week traffic look like given the holidays I've saved
+use only the promo events and predict orders for the next ten days
+revenue prediction ignoring all events except us holidays
+simple straight line trend for clicks going forward
+use a moving average to project daily cost
+weighted average forecast of leads
+exponential smoothing on revenue, two weeks out
+which method is most accurate for predicting my sales, let it pick automatically
+range of likely revenue next week with 80% confidence
+worst case and best case for profit over the next month
+give me a tight 50% band around next week's clicks
+next week's sales for campaign 5 only
+how many leads will the solar offer bring in by the 15th
+expected clicks from Google Ads next week
+projected revenue from Australia over the next 14 days
+what will this landing page bring in over the next fortnight
+paydays matter to us, so include day of month effects in the sales projection
+we had a tracking outage last week, predict without hiding those odd days
+treat the jump in traffic in October as normal history when predicting clicks
+predict from this year's data what we'll net in January
+if things carry on like this how much will I have spent by Friday
+future sales trend
+outlook for my insurance category next month
+revenue tomorrow, based on the past week
+finance wants a rough income figure for the next 30 days, low and high
+

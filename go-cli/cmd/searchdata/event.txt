@@ -1,0 +1,56 @@
+[event send]
+track a purchase on a click
+post a custom event server side
+record a signup for a visitor
+upload web events from a file
+Send an event (or a file of events) for a click
+event send
+Stores the event on the click and evaluates the click's campaign goals, in one transaction:
+a goal it reaches records a conversion (and tells the traffic source when the campaign pays for it and notifies).
+--id is your id for the event:
+sending the same id again is answered as a duplicate and records nothing, so a retry is always safe.
+send purchase event
+log event click 8841
+send signup event through
+log a $49 purchase event on click 5520
+add a trial started action to click 9107
+push events.json through for one click
+customer upgraded to pro, attach that to his click
+mark that click 3042 added to cart
+post an add to cart without double counting retries
+someone who came from click 7718 booked a call yesterday, i want that to count toward the campaigns goal
+our crm knows when a lead gets qualified, how do i pass that back for the click it came from
+send a purchase of 129 for click 60233 with plan yearly in the properties and order number A-5512
+send a purchase event
+report an event
+log click 8812 signup
+tell prosper202 that visitor 40231 started a trial
+push events.json for one click
+record that this visitor added something to the cart
+pass on a 49 dollar in-app purchase, visitor 5531
+player reached level ten, attach it to this visitor
+fire a custom event with plan=pro as a property
+the crm knows when a lead books a call, so i want that action attached to the original visitor
+someone finished the onboarding two hours ago, add it to visitor 61907 with the time it happened
+send a day's worth of in-app actions for this click from a file without risking duplicates
+visitor 5510 just subscribed
+note this person upgraded
+record: visitor watched video
+note visitor 90233 paid 49 dollars after trial
+report that this visitor booked a call with us
+pass in this file of one visitor's actions
+customer finished onboarding, make that known for their visit
+somebody who came through our ad phoned and ordered the pro plan, put that action on visit 71826
+our website should report when a visitor starts a trial, do it by hand for visit 3308 this time
+my last try may have failed, so send the order placed action again for visitor 6120 without counting it twice
+log purchase, click 88123
+push deposit event
+add-to-cart, subid 40312
+report a $49 sale event on click 7719
+post events.json against click 66120
+user finished the quiz, tell the tracker, click 5038
+fire trial_started with plan=pro on a click
+crm just marked the lead qualified, pass that up to click 902144 so the campaign goal pays
+backend dev needs one sample in-funnel action posted by hand, name level_10, click 31877, id LV-1
+player made a second deposit of 120 last night, submit it with yesterday's timestamp on click 55402
+

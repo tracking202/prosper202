@@ -1,0 +1,357 @@
+[ad-campaign activate]
+activate a chatgpt ads campaign
+turn a chatgpt campaign back on
+resume chatgpt ad
+Resume a ChatGPT Ads campaign, ad group or ad
+ad-campaign activate
+resume chatgpt campaign
+unpause my chatgpt ad
+turn openai ads on
+start spending on ChatGPT again
+switch the paused ad group back on in ChatGPT
+get 5521 running again on ChatGPT
+our ChatGPT promo is off, make it live
+re-enable ChatGPT campaign cmp_61, but show the change first
+restock came in, restart ChatGPT advertising
+we stopped the holiday promo in ChatGPT while the site was down, it's back up now so let it run
+one of the ad groups on OpenAI got switched off last week and I want it spending again today
+can you flip my ChatGPT ad back to active, just that single ad and not the rest of the campaign
+unpause openai ad
+ad group on again
+start our paused chatgpt ads again
+lander is fixed, let the openai campaign run again
+switch one stopped chatgpt ad back on
+dry run of resuming ad group adgrp_71 at openai
+make the holiday chatgpt campaign live again
+get openai to serve this campaign from today
+we stopped our chatgpt ads over the weekend because support was closed, and now they should start running again
+the budget was topped up this morning, so campaign cmp_208 on openai can go back to serving
+only one ad in the chatgpt group was halted for a typo; it's corrected, so put that single ad live
+chatgpt ad back on
+restart paused chatgpt ad
+chatgpt ads, start again
+my stopped chatgpt ads should run again after christmas
+the chatgpt campaign is off, switch it on
+start showing just this one ad in chatgpt again
+switch a stopped group of chatgpt ads back on
+we ran out of stock so i stopped our chatgpt advert, now shelves are full so let it run again
+i want people chatting with chatgpt to see our ad again, it has been off since last tuesday
+what would happen if i started the sleeping chatgpt campaign, tell me first and don't touch it yet
+unpause chatgpt campaign
+resume that chatgpt adgroup
+cap reset, get cmp_81 serving on chatgpt again
+flip the paused chatgpt ad live
+restart our openai campaign, budget got approved
+dry run switching chatgpt adgroup ag_12 on
+paused our chatgpt ads over the weekend because the call center was closed, start the campaign up again now
+new creative got approved at openai so set that single ad live, leave the rest of the group alone
+lander is fixed, put the chatgpt campaign back into delivery but show me what it would change first
+
+[ad-campaign attach-events]
+attach conversion events to a chatgpt campaign
+chatgpt campaign conversion event settings
+Add conversion event settings to a ChatGPT Ads campaign
+ad-campaign attach-events
+add conversion events chatgpt
+attach purchase event openai
+chatgpt campaign conversion tracking
+ChatGPT campaign isn't optimizing for sales, add the events
+put event setting ces_81f on the campaign
+tell OpenAI which sales my promo should count
+add the lead event to our ChatGPT campaign
+put the default event settings on a ChatGPT campaign
+hook conversion settings onto campaign cmp_204 at OpenAI
+I made a new campaign in ChatGPT Ads by hand and it has no conversion events on it, add ours
+we connected the account weeks ago but this one ChatGPT campaign shows zero conversions, give it the event settings
+add the signup event next to what's already there on the ChatGPT campaign, don't wipe the others out
+attach conversion events chatgpt
+put conversions on cmp_19
+hook purchases to cmp_77
+my openai ads don't optimize for sales, fix it
+connect ces_481 to cmp_208 at openai
+put the default conversion events on this chatgpt campaign
+what would be hooked onto cmp_77, change nothing
+make openai count leads from our new ads
+hook ces_90 and ces_91 onto cmp_31 too
+we made a new chatgpt campaign in openai's own screen, and it lacks the conversion events our connection made
+openai overwrites the whole list each time, so i need one more event added while keeping those on campaign cmp_19
+our chatgpt ads spend but openai reports zero purchases because no purchase setting is tied to them; fix that
+chatgpt ad ignores sales
+count chatgpt ad purchases
+tell chatgpt what counts
+my chatgpt ad doesn't notice buyers, connect that
+make the chatgpt campaign watch for sign-ups as well
+add the sales count to my chatgpt campaign
+openai shows zero buyers, link our buying signal
+i made a chatgpt ad before setting up the part that tells openai about sales, now join the two
+the ad in chatgpt is running but it can't learn because it was never told what a win looks like
+add the "someone booked a call" signal to my chatgpt campaign without losing the ones that are already on it
+chatgpt campaign conversion events
+openai campaign purchase event
+chatgpt campaign missing goals
+put ces_4410 on my chatgpt ads campaign
+openai can't optimize, no conversion event on it
+attach default event settings to cmp_19
+add lead and purchase tracking to the openai campaign
+chatgpt campaign was built in their ui so it's missing our conversion events, tack them on without dropping existing ones
+want openai bidding toward sales, connect the event settings from our setup to campaign cmp_207
+see what would change if I add two more conversion events to that chatgpt campaign, don't write yet
+
+[ad-campaign get]
+why is this chatgpt ad rejected
+chatgpt ad review status
+one chatgpt campaign's budget
+One ChatGPT Ads campaign, ad group or ad, as OpenAI has it
+ad-campaign get
+show one chatgpt campaign
+chatgpt ad details
+view openai ad group
+what's the budget on my ChatGPT campaign cmp_77
+how is this ChatGPT ad set up at OpenAI
+pull ad group ag_310 the way OpenAI has it
+is ChatGPT campaign cmp_12 paused or live
+look at a single ChatGPT ad's text and link
+what url is on ChatGPT ad ad_906
+I changed something in OpenAI's ads manager, show me how campaign cmp_58 looks there at this moment
+which template is on this particular ChatGPT ad group, ag_44, I want to see its settings before editing
+a coworker built one ChatGPT campaign yesterday, let me see everything about it, id is cmp_131
+show chatgpt campaign cmp_208
+one openai ad's details
+view ad group adgrp_12
+what does openai currently hold for this one campaign
+what's the budget on my chatgpt campaign cmp_55
+read a single chatgpt ad's url and status
+check one ad group's bid as openai stores it
+is chatgpt campaign cmp_19 paused or running
+did the tracking suffix save on that openai ad
+i just changed something in openai's ads manager and want to read that one campaign back to confirm it took
+the user pasted an ad id from chatgpt ads; open that ad and tell me where it sends people
+before i edit cmp_340 on openai, give me its present settings so i can put them back if needed
+view one chatgpt ad
+check chatgpt campaign settings
+that chatgpt ad's details
+show what openai has saved for this ad
+what daily amount is on my chatgpt campaign
+is this particular chatgpt ad on right now
+open up the chatgpt ad group called winter boots
+i have the code of one advert at openai and want to read its wording and where it sends people
+my nephew set up a campaign in chatgpt for me, let me see how that single one is arranged
+did openai keep the change i made to this ad yesterday, pull up its current version from their side
+inspect chatgpt campaign cmp_81
+one openai ad's status
+chatgpt adgroup details
+what budget does openai show for cmp_19
+why isn't chatgpt ad ad_553 serving
+pull ad group ag_12 straight from openai
+which tracking template is on this chatgpt campaign
+rep says this one chatgpt campaign is approved, check how openai itself has it right now
+buyer swears he changed the bid on ag_30, read that chatgpt ad group back from the platform
+need one specific openai ad's creative text and review state so I can quote it to compliance
+
+[ad-campaign list]
+list chatgpt ads campaigns
+chatgpt ad status
+why is my chatgpt ad not serving
+chatgpt ad rejected
+openai ads campaign budget
+List ChatGPT Ads campaigns, ad groups or ads, with serving issues
+ad-campaign list
+list chatgpt campaigns
+all openai ads
+chatgpt ads not serving
+what do I have running on ChatGPT
+why are some of my ChatGPT ads not showing
+ad groups inside ChatGPT campaign cmp_20
+show all the ads in ad group ag_9
+anything rejected or limited on ChatGPT
+need the ids of our ChatGPT campaigns
+we have a few campaigns on ChatGPT and I can't tell which are live, show them all with any problems
+nothing is getting impressions on OpenAI this week, go through everything there and flag what's blocking it
+I'm about to pause something in ChatGPT Ads but first want to see every ad group and its id
+all our openai ads
+ad groups under cmp_77
+which chatgpt ads aren't being served and why
+what campaigns are running on openai right now
+show the ads inside chatgpt ad group adgrp_12
+any rejected or limited ads on chatgpt
+next page of openai campaigns after this cursor
+i need ids for all my chatgpt ad groups
+our chatgpt ads get no impressions, so go through every ad and look for a serving issue openai has flagged
+the user means "the summer one" on openai but gave no id; show all campaigns to find it
+make an inventory of what we run on chatgpt: each campaign, then the groups in campaign cmp_31
+all my chatgpt ads
+chatgpt ads not showing
+what's running in chatgpt
+is something stopping my ads from appearing in chatgpt
+how many campaigns do i have over at openai
+every ad inside the chatgpt boots group
+names and codes of all my adverts in chatgpt
+i put some ads in chatgpt and nobody seems to see them, show them all and what's wrong with each
+which of our chatgpt campaigns are on and which are off, i have lost track of what my helper made
+i need the code for the holiday campaign at openai before i can stop it, so show me them all
+my chatgpt campaigns
+openai ads not delivering
+all chatgpt ad groups
+which chatgpt ads got disapproved
+ads inside chatgpt ad group ag_12
+what are we running on openai
+serving issues across our chatgpt account
+taking over the chatgpt ads account, show me every campaign with its id and whether it's delivering
+impressions fell off a cliff on openai, go through the ad groups under cmp_81 and flag which have problems
+need ids for all the chatgpt creatives so I can kill the weak ones, up to 500 rows
+
+[ad-campaign pause]
+pause a chatgpt ads campaign
+stop a losing chatgpt campaign
+turn off chatgpt ad
+pause openai ad
+Pause a ChatGPT Ads campaign, ad group or ad
+ad-campaign pause
+pause chatgpt campaign
+stop openai ads
+kill the ChatGPT promo, it's burning money
+put ad group ag_71 on hold in ChatGPT Ads
+stop just one ChatGPT ad, not the campaign
+what would change if I paused cmp_33 on OpenAI
+halt our ChatGPT advertising for the weekend
+ChatGPT spend is out of control, stop it now
+the product sold out this morning so stop showing it on ChatGPT until I say otherwise
+this ad on ChatGPT has the wrong price in it, take it offline quick while I fix the copy
+site goes down for maintenance tonight and I don't want to pay for ChatGPT clicks, so switch it off
+stop an openai ad
+halt ad group adgrp_12
+our chatgpt ads are burning money, stop them now
+the offer is sold out, stop the openai campaign
+switch off just one chatgpt ad, not the campaign
+what would stopping cmp_208 do, no changes yet
+hold the openai ads until monday
+turn off chatgpt ad group for the uk
+the checkout is broken and every openai click is wasted, so stop campaign cmp_55 until the developers have fixed it
+one creative in our chatgpt group brings no sales; take that ad out of rotation but keep the others serving
+client asked to freeze all spend on their chatgpt campaign cmp_90 over new year, we'll start it again afterwards
+stop my chatgpt ad
+chatgpt ads off temporarily
+hold the chatgpt campaign
+we sold out, stop our chatgpt ad until friday
+put just one advert inside chatgpt on hold
+chatgpt is eating my money, halt that campaign
+stop this chatgpt ad group, leave the rest running
+the shop is closed for two weeks so nobody should see our advert in chatgpt during that time
+a price in our chatgpt ad is wrong and people are complaining, take it down until i correct it
+i would like to know what stopping the chatgpt campaign would affect before you really do it
+stop chatgpt campaign
+kill the openai ad
+halt chatgpt adgroup ag_12
+offer hit cap, shut off chatgpt campaign cmp_81
+openai cpa is garbage, turn it off
+lander's down, stop chatgpt ads right now
+dry run pausing that one chatgpt ad creative
+advertiser pulled the offer an hour ago and chatgpt is still sending clicks, take that campaign out of delivery
+one creative is bleeding at triple the target CPA on openai, switch off only that ad and leave its siblings
+call center closes at 6, so put the chatgpt ad group on hold until monday
+
+[ad-campaign set-template]
+push the tracking template to chatgpt ads
+set the chatgpt campaign query string
+chatgpt ads url parameters
+Set the tracking template OpenAI appends to ad URLs
+ad-campaign set-template
+Sets the query string OpenAI appends to the ad's URL on a campaign (or --level ad-groups, ads;
+the lowest level set wins).
+Without --template it is the generic ChatGPT Ads template, not your tracker's.
+It matches Get Links only when the destination is the tracking link, campaign_id and ad_id keep their default placeholders, and the link has no other variables;
+A template must not set oppref:
+OpenAI adds its click id to the URL itself and refuses one that does.
+set chatgpt tracking template
+chatgpt utm suffix
+openai url parameters
+add tracking parameters to my ChatGPT ads
+what gets appended to ChatGPT ad links, change it
+put our t202id on the ChatGPT campaign's urls
+ChatGPT ad links carry no campaign id, fix template
+different query string on ChatGPT ad group ag_15
+apply the standard ChatGPT Ads template to cmp_90
+visits from ChatGPT aren't tied to an ad in my reports, so tag the ad urls at OpenAI's end
+I have the query string from my tracking link, stick it on the ChatGPT campaign so every ad carries it
+one ChatGPT ad needs its own utm_content, override what the campaign appends for that ad only, preview first
+tag openai ad urls
+default url suffix, cmp_77
+chatgpt clicks arrive without our parameters, append them
+put this query string on our openai ad urls
+put tracker 44's parameters on a chatgpt ad group
+what template would be written to cmp_19, just preview
+make openai add ad ids to our urls
+change the utm string appended to one chatgpt ad
+our reports show chatgpt visitors without any ids, so tell openai to tack the standard parameters onto the ad urls
+i've got the query string for tracker 63 and now it has to be placed on openai campaign cmp_208
+one ad group needs different utm values from the rest on chatgpt, so override the appended string at that level
+label chatgpt ad visits
+chatgpt visitors show unknown
+tag my chatgpt links
+people come from chatgpt, but which ad, label them
+have openai add my tracking bits to links
+set the extra ending for one chatgpt ad only
+openai adds the wrong ending to addresses, change it
+every visitor from chatgpt looks the same in my numbers, so have the ad's own name passed in the address
+i was given a line starting with t202id to put on my chatgpt campaign so that the visits get counted
+all ads in this chatgpt campaign should carry the standard labels, i don't have any special wording of my own
+chatgpt url params
+t202id on openai ads
+chatgpt campaign tracking string
+openai clicks carry no campaign id, append it
+set utms on every chatgpt ad under cmp_81
+different query string for one chatgpt ad group
+put the default tracking params on our openai campaign
+chatgpt traffic lands on our own page, make openai tack my tracker's parameters onto the ad urls
+swap what openai appends to links on cmp_19 so utm_campaign carries our naming, preview before writing
+one ad needs its own c1 value, so override the appended string at the ad level on chatgpt
+
+[ad-campaign spend]
+chatgpt ads spend by campaign
+openai ads spend by campaign
+campaign spend live at openai
+ChatGPT Ads spend by campaign (default yesterday)
+ad-campaign spend
+chatgpt ads spend
+openai ad cost yesterday
+chatgpt campaign costs
+how much did ChatGPT cost me yesterday
+what did each ChatGPT campaign spend last week
+ChatGPT ad spend from 2026-11-01 to 2026-11-30
+which ChatGPT campaign is eating the budget
+money going to OpenAI for each promo
+what have we paid OpenAI for advertising this month
+accounting wants the ChatGPT Ads bill split by campaign for October, what did each one run us
+we started advertising on ChatGPT last Tuesday, how much has gone out on each promo since then
+my card got a big charge from OpenAI ads, which campaigns was that for between Dec 1 and Dec 15
+chatgpt ads spend yesterday
+openai ad costs
+chatgpt cost per campaign
+how much did openai ads cost last week
+chatgpt ad cost from the 1st to the 15th
+is openai charging us more than we planned
+yesterday's bill for our chatgpt ads
+money spent on chatgpt ads since december 1
+which openai campaign is eating the most budget
+the client budgeted 2000 for the chatgpt trial, so tell me how much was used from 2026-11-01 to 2026-11-30
+morning check: get what openai says we spent per campaign yesterday so i can put it in the daily note
+invoice from openai looks high, and i want its own campaign-level cost figures for october to compare against it
+chatgpt ad bill yesterday
+what chatgpt ads cost
+chatgpt ad money gone
+which chatgpt campaign is using the most money
+cost of chatgpt ads, 1 to 15 november
+did my chatgpt adverts use any money yesterday
+i gave chatgpt advertising a try and want to know how much money has gone, campaign by campaign
+my card was charged by openai and i need to see which adverts that money went on over those days
+is the christmas campaign inside chatgpt going through its money quicker than the everyday one, show me the amounts
+chatgpt spend yesterday
+what did openai charge
+openai ad spend from dec 1 to dec 14
+are we over budget on chatgpt this month
+how much did cmp_81 burn on chatgpt ads
+pull daily chatgpt costs for the invoice
+finance is reconciling the openai bill, give me what each campaign spent between november 1 and november 30
+scaled the chatgpt campaign on friday, want to see what the weekend cost us before I raise it again
+client pays us a percent of media, so I need total openai media cost by campaign for last week
+

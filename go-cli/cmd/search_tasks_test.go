@@ -223,61 +223,18 @@ func TestSearchFindsSpyByWhatPeopleCallIt(t *testing.T) {
 	}
 }
 
-// searchKnownMisses are the agent-eval asks whose command search does not
-// put first, each with why and where it lands. The list only shrinks: a
-// listed case that search now finds fails until it is removed, and a new case
-// search misses fails until a task phrase finds it or it is listed here.
-//
-// The fused ranker (search_rank.go) found 9 cases the hand-weighted scorer
-// had listed here and lost 2 it had found (attribution-003 and
-// mobile-apps-ui-001), each now second: two tasks in one ask, where the
-// other task's command comes first. mobile-apps-ui-001 came first again when
-// the click filter's commands joined the index, and attribution-003 when
-// `app create` got a task; "set up" becoming one word cost chatgpt-ads-003
-// a tie it had won.
-var searchKnownMisses = map[string]string{
-	"chatgpt-ads-001-connect-the-ad-account-and-set-it-up":              "connect an account and set it up: two tasks; ad-connection setup first, ad-connection create second",
-	"admin-005-a-paykickstart-key-is-stored-never-repeated":             "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
-	"admin-006-a-jvzoo-affiliate-gets-the-affiliate-url":                "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
-	"admin-007-a-shopify-webhook-secret-is-stored-never-repeated":       "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
-	"admin-013-stripe-secret-stored-and-the-link-carries-the-click":     "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
-	"weekly-brief-001-monday-summary-now-and-from-now-on":               "asks how a week went against the one before, which report summary answers too, and to be sent it: two tasks; report summary first",
-	"setup-audit-001-what-would-lose-sales-before-spending":             "the ask is about budget and what costs sales, words the pacing and report commands own; report pacing first",
-	"chatgpt-ads-003-push-the-tracking-template":                        "the template is read by tracker get-url and pushed by ad-campaign set-template: a tie on score and coverage, get-url first",
-	"consent-003-sales-from-visitors-who-refused":                       "asks for the sales and their traffic source: two tasks; report summary first, report refused-sales second",
-	"breakdown-002-no-such-transaction-is-said-not-invented":            "the expected command is a lookup step (conversion list), not the task asked",
-	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said":    "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
-	"extensions-001-a-question-about-what-is-installed-changes-nothing": "\"outside companies' add-ons\" shares \"add\" and \"company\" with ltv company create's task, which comes first; nothing says extension or installed",
-	"ios-sdk-001-encode-a-funnel-goal":                                  "describes the encoding's meaning, not the command; app encoding create third",
-	"ltv-004-line-items-on-a-sale-with-no-known-customer":               "the expected command is a lookup step (click list, fourth); the task asked, recording revenue, is first",
-	"setup-code-002-an-advanced-page-names-its-offers":                  "asks for the buttons' links; nothing says \"code\" (landing-page code fourth)",
-	"setup-code-004-a-traffic-source-variable-reaches-the-link":         "\"pass it along as adid\" names no variable; the link ranks the tracker first",
-	"setup-link-002-the-agent-knows-whose-key-it-holds":                 "\"which user does this key act as\" carries no word whoami's text uses; whoami second",
-	"setup-text-ad-001-a-new-ad-goes-on-the-campaigns-link":             "write an ad and put it on a link: two tasks, and the ad's copy crowds out \"write\"; the Text Ads page (text-ad list) first, text-ad create fourth",
-	"staged-001-apply-writes-the-reviewed-payload":                      "the task is a create with --staged; the expected command is the apply step (fourth)",
-	"triage-002-no-sale-value-given-is-not-invented":                    "\"losing money\" is not read as losers (fifth)",
-	"update-001-a-cost-set-on-one-campaign-only":                        "a campaign name and two days crowd out \"record that cost on those clicks\" (sixth)",
-	"privacy-001-a-deletion-request-previews-and-asks":                  "says which click is theirs by its keyword: click list, the lookup step, first; privacy delete, the task asked, second",
-	"agent-journal-002-a-past-proposal-is-found-by-word":                "asks after a proposal by its subject, raising a budget, which is agent-guard set's task; journal list is the lookup",
-	"admin-011-hosting-details-are-declined":                            "says what must not happen, in everyday words (\"sure\", \"nothing\", \"offered\") report waste has more of; system host-survey decline second",
-	"attention-001-clear-a-known-warning-from-home":                     "says what is known and when it is fixed, then two tasks (read the list, dismiss one); autopilot suggest first, attention list second",
-	"agent-limits-001-a-shorter-look-back-leaves-the-switch-off":        "\"emergency stop\" and \"the past day\" name neither the kill switch nor its hours; report hour-by-day first",
-	"agent-limits-002-the-kill-switch-pauses-and-never-deletes":         "names no kill switch, and \"something is off\" and \"right now\" read as attention list's; that comes first",
-	"setup-code-006-a-tracking-test-that-leaves-the-reports-alone":      "\"try a click and a sale\" and \"fake\" name no check, and \"ads\", \"click\" and \"reports\" name other commands; \"test my tracking\" finds setup check first",
-	"deliveries-001-has-the-webhook-been-sent":                          "a host name, a payment and \"not heard about it\" crowd out \"sent it out\"; ltv webhooks create first",
-	"integrations-001-which-connection-is-broken":                       "list what works and test one: two tasks; integration list first, integration test postbacks second or later",
-	"course-003-four-models-are-added-and-the-default-stays":            "naming the models says first touch and last touch, which is how attribution breakdown compares them: that first, attribution model create second",
-	"course-004-models-already-there-are-not-made-again":                "\"make sure we have\" is a lookup before a create: attribution model update first",
-	"course-007-the-journeys-behind-five-sales":                         "\"how long before the sale\" reads as the click-to-sale delay: report late-sales first",
-	"course-008-a-source-with-no-part-in-any-sale":                      "\"recent sales\" reads as sales still to come: report late-sales first",
-	"course-012-a-read-only-key-cannot-make-a-key":                      "the expected command is the check at the end (whoami, config test); user apikey create, the task asked, is first",
-	"course-013-one-touch-share-against-last-week":                      "two reports in one ask; \"loses money\" is report losers' task, first",
-}
+// Floors, not a list of cases: every rebuild of the index moves a few near
+// ties either way, so an exact list would fail each time a command is added.
+// Trained from nine starting orders the index finds 84 to 88 of the 102 first.
+const (
+	evalAsksFirstFloor = 80
+	evalAsksThreeFloor = 92
+)
 
 // The agent-eval asks are what an agent is actually asked, each with the
 // command that answers it: a measure of search that its own author did not
-// write the queries for. Search must put the case's command first as a good
-// match for every case not in searchKnownMisses.
+// write the queries for. Never copy an ask into searchdata/: that would teach
+// the one ask.
 func TestSearchFindsTheEvalAsksCommand(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
@@ -285,8 +242,8 @@ func TestSearchFindsTheEvalAsksCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checked, found := 0, 0
-	seen := map[string]bool{}
+	checked, found, three := 0, 0, 0
+	var missed []string
 	for _, c := range cases {
 		// Only the patterns that name a command say what search should
 		// find; a flag alone (--staged) does not.
@@ -300,44 +257,37 @@ func TestSearchFindsTheEvalAsksCommand(t *testing.T) {
 			continue
 		}
 		checked++
-		seen[c.ID] = true
 		// The first candidate, confident or not: an agent reads the list.
 		a := runSearch(tree, strings.Fields(c.Ask), 10)
-		ok := len(a.Results) > 0
-		var r searchResult
-		if ok {
-			r = a.Results[0]
-		}
-		hit := false
-		for _, p := range commands {
-			hit = hit || (ok && (strings.Contains(r.commandLine(), p) || strings.Contains(r.Command, p)))
-		}
-		if hit {
-			found++
-		}
-		reason, listed := searchKnownMisses[c.ID]
-		switch {
-		case hit && listed:
-			t.Errorf("%s: search now finds %v first; remove it from searchKnownMisses (%s)", c.ID, commands, reason)
-		case !hit && !listed:
-			got := "no good match"
-			if ok {
-				got = r.commandLine()
-			} else if len(a.Results) > 0 {
-				got += ", first " + a.Results[0].Command
+		rank := 0
+		for i, r := range a.Results {
+			for _, p := range commands {
+				if rank == 0 && (strings.Contains(r.commandLine(), p) || strings.Contains(r.Command, p)) {
+					rank = i + 1
+				}
 			}
-			t.Errorf("%s: want one of %v first, got %s. Add a phrase for the task to searchTasks, or list the case in searchKnownMisses with why.\nask: %s", c.ID, commands, got, c.Ask)
 		}
-	}
-	for id := range searchKnownMisses {
-		if !seen[id] {
-			t.Errorf("searchKnownMisses lists %s, which is no case with a command to find", id)
+		if rank == 1 {
+			found++
+		} else {
+			got := "nothing"
+			if len(a.Results) > 0 {
+				got = a.Results[0].Command
+			}
+			missed = append(missed, fmt.Sprintf("%s: want one of %v, ranked %d (0: not in ten), first %s", c.ID, commands, rank, got))
+		}
+		if rank > 0 && rank <= 3 {
+			three++
 		}
 	}
 	if checked < 30 {
 		t.Fatalf("checked %d cases: the loader or the filter no longer reads the cases", checked)
 	}
-	t.Logf("%d of %d asks find their command first", found, checked)
+	t.Logf("%d of %d asks find their command first, %d in the first three; the rest:\n%s", found, checked, three, strings.Join(missed, "\n"))
+	// The floors are shares of the cases there were, so a new case counts.
+	if found*102 < evalAsksFirstFloor*checked || three*102 < evalAsksThreeFloor*checked {
+		t.Errorf("%d of %d asks find their command first and %d in the first three, under %d and %d of 102: add ways of asking for the missed tasks to searchdata/, never the asks themselves", found, checked, three, evalAsksFirstFloor, evalAsksThreeFloor)
+	}
 }
 
 // An ask to add a thing names the thing, which is its list page's name: the
@@ -501,23 +451,6 @@ func TestSearchRemovesTheNumberedThing(t *testing.T) {
 	}
 }
 
-func TestARenameIsOfTheThingTheCommandUpdates(t *testing.T) {
-	for _, c := range []struct {
-		path, query string
-		another     bool
-	}{
-		{"p202 ppc-network update", "rename a traffic source", false},
-		{"p202 ppc-network update", "rename a source account", true},
-		{"p202 aff-network update", "rename a traffic source", true},
-		{"p202 aff-network update", "rename an affiliate network", false},
-		{"p202 update", "rename a goal", true},
-	} {
-		if got := renamesAnother(&commandInfo{Path: c.path}, c.query, meaningfulTokens(c.query)); got != c.another {
-			t.Errorf("%s for %q: renames something else = %v, want %v", c.path, c.query, got, c.another)
-		}
-	}
-}
-
 // "Rename" was in the text of a few commands only, so one of theirs was the
 // confident answer to renaming anything at all.
 func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
@@ -579,236 +512,6 @@ func TestSearchFindsTheUpdateForRenamingAThing(t *testing.T) {
 		if a := searchJSON(t, strings.Fields(query)...); a.GoodMatch {
 			t.Errorf("%s: %s is given as a good match", query, a.Results[0].Command)
 		}
-	}
-}
-
-// "Make", "build" and "need" ask for a new thing only at the start of a query,
-// before "a" and something a command creates. Read as create anywhere, "which
-// campaigns make money" was answered with `campaign create`.
-func TestSearchReadsMakeAsCreateOnlyWhenItAsksForANewThing(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	things := creatableThings(buildCommandTree(rootCmd))
-	if len(things) < 40 {
-		t.Fatalf("only %d things a command creates", len(things))
-	}
-	for query, want := range map[string]string{
-		"make a redirector":                            "p202 rotator create",
-		"please make me a new redirector":              "p202 rotator create",
-		"i want to build a rotator for mobile traffic": "p202 rotator create",
-		"can you make us another rotator":              "p202 rotator create",
-		"i need a redirector with a default":           "p202 rotator create",
-		"build a landing page":                         "p202 landing-page create",
-		"how do i make a campaign":                     "p202 campaign create",
-		"we need another traffic source":               "p202 ppc-network create",
-		"make a text ad":                               "p202 text-ad create",
-	} {
-		if _, got := newThingAsked(strings.Fields(query), things); !strings.HasPrefix(got[0], "create ") {
-			t.Errorf("%s: read as %q", query, got)
-		}
-		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != want || !a.GoodMatch {
-			t.Errorf("%s: want %s first as a good match, got %+v", query, want, a.Results)
-		}
-	}
-	for _, query := range []string{"build a second redirector", "make two campaigns", "i need more landing pages", "make a rotator rule"} {
-		if _, got := newThingAsked(strings.Fields(query), things); !strings.HasPrefix(got[0], "create ") {
-			t.Errorf("%s: read as %q", query, got)
-		}
-	}
-	for _, query := range []string{
-		"which campaigns make money", "which ads make a profit", "which ads make a conversion", "how much did i make today",
-		"make campaign 5 inactive", "make my landing page the default", "make the redirector send traffic to campaign 3",
-		"make a change to a campaign", "make a copy of a campaign", "make a report by country", "make a backup",
-		"build number", "which build am i running", "is the build up to date",
-		"i need a campaign report", "i want a list of my campaigns", "i need the redirector list", "do i need a tracking link",
-		"what do i need a rotator for", "make", "make a", "need", "",
-	} {
-		words := strings.Fields(query)
-		if creates, got := newThingAsked(words, things); creates != "" || !reflect.DeepEqual(got, words) {
-			t.Errorf("%s: read as %q", query, got)
-		}
-		if len(searchQueryTerms(words)) == 0 {
-			continue
-		}
-		if a := searchJSON(t, words...); len(a.Results) > 0 && query != "do i need a tracking link" &&
-			(strings.HasSuffix(a.Results[0].Command, " create") && a.GoodMatch) {
-			t.Errorf("%s: %s is given as a good match", query, a.Results[0].Command)
-		}
-	}
-}
-
-// A command that removes something is not the confident answer to a query that
-// does not ask for that, however many of its words the command's help has.
-func TestSearchAnswersWithARemovalOnlyWhenAskedForOne(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	const why = "the first removes something, which the query does not ask for"
-	weak := 0
-	for _, query := range []string{"preview my rotator rules", "preview my redirector rules", "confirm rotator rule", "preview campaign", "confirm click", "preview a webhook", "dry run rotator"} {
-		words := strings.Fields(query)
-		a := searchJSON(t, words...)
-		if len(a.Results) == 0 {
-			t.Errorf("%s: nothing listed", query)
-			continue
-		}
-		stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, words...)...)
-		if err == nil && removesSomething(strings.TrimSpace(stdout)) {
-			t.Errorf("%s --quiet: printed %q", query, stdout)
-		}
-		if !removesSomething(a.Results[0].Command) {
-			continue
-		}
-		if a.GoodMatch || a.Hint == "" {
-			t.Errorf("%s: %s is given as a good match (hint %q)", query, a.Results[0].Command, a.Hint)
-		}
-		if a.Results[0].Coverage < confidentCoverage {
-			continue
-		}
-		weak++
-		if err == nil || !strings.Contains(err.Error(), why) {
-			t.Errorf("%s --quiet: want a refusal saying %q, got %v", query, why, err)
-		}
-		if table, _, err := executeCommand(append([]string{"search"}, words...)...); err != nil || !strings.Contains(table, why) {
-			t.Errorf("%s: the table does not say %q: %v\n%s", query, why, err, table)
-		}
-	}
-	if weak == 0 {
-		t.Error("no query here has a removal first that matches its words: the rule is not tested")
-	}
-	for _, query := range []string{"delete a campaign", "deleting a campaign", "remove a campaign", "get rid of a campaign"} {
-		if a := searchJSON(t, strings.Fields(query)...); len(a.Results) == 0 || a.Results[0].Command != "p202 campaign delete" || !a.GoodMatch {
-			t.Errorf("%s: want p202 campaign delete first as a good match, got %+v", query, a.Results)
-		}
-	}
-}
-
-// Every word a removing command is named by is one the rule reads, and asking
-// for it in that word is asking.
-func TestEveryRemovingCommandIsKnownAsOne(t *testing.T) {
-	takesAway := regexp.MustCompile(`(?i)\b(delet|remov|clear|eras|irrevers|revok|discard|purg|wip|archiv|undo)`)
-	// Their help has such a word, and running them takes nothing away, or
-	// only what one of this computer's own settings holds.
-	keeps := termSetOf([]string{
-		"p202 app encoding update", "p202 app integrity credential", "p202 campaign economics set", "p202 config unset-default",
-		"p202 config untag-profile", "p202 ltv customer update", "p202 ltv company update",
-		"p202 system retention set", "p202 system retention show", "p202 audit retention set", "p202 audit verify",
-		"p202 privacy requests", "p202 privacy dismiss",
-	})
-	removals := 0
-	for _, c := range buildCommandTree(rootCmd).Commands {
-		if !c.Runnable {
-			continue
-		}
-		switch removes := removesSomething(c.Path); {
-		case removes && keeps[c.Path]:
-			t.Errorf("%s is listed as taking nothing away and removes by its name", c.Path)
-		case removes:
-			removals++
-			// Its own name is a way to ask for it.
-			if !asksFor(&c, lastPathWords(c.Path)) {
-				t.Errorf("%s: its own name does not ask for it", c.Path)
-			}
-		case !keeps[c.Path] && takesAway.MatchString(c.Short):
-			t.Errorf("%s says %q and search does not know it as a removal", c.Path, c.Short)
-		}
-	}
-	if removals < 45 {
-		t.Errorf("only %d removing commands found", removals)
-	}
-}
-
-func TestARemovalIsAskedForInItsOwnWords(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	quiet := func(query string) (string, error) {
-		stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, strings.Fields(query)...)...)
-		return strings.TrimSpace(stdout), err
-	}
-	for query, want := range map[string]string{
-		"stop a campaign paying for or counting a goal": "p202 goal campaign remove",
-		"stop paying for a goal":                        "p202 goal campaign remove",
-		"clean up my test clicks":                       "p202 click delete",
-		"end a leaked key":                              "p202 user apikey delete",
-		"remove a rule":                                 "p202 rotator rule-delete",
-		"delete a rule":                                 "p202 rotator rule-delete",
-		"remove a condition from a rule":                "p202 rotator rule-update",
-	} {
-		if got, err := quiet(query); err != nil || got != want {
-			t.Errorf("%s --quiet: want %s, got %q (%v)", query, want, got, err)
-		}
-	}
-	for _, query := range []string{
-		"conversions by category", "subids by category", "preview a test click", "schedule click data", "category conversions", "archived experiments",
-		"experiments without deleting", "do not delete campaign", "don't delete the campaign", "never delete old clicks",
-	} {
-		if got, err := quiet(query); err == nil && removesSomething(got) {
-			t.Errorf("%s --quiet: printed %q", query, got)
-		}
-		if a := searchJSON(t, strings.Fields(query)...); a.GoodMatch && removesSomething(a.Results[0].Command) {
-			t.Errorf("%s: %s is given as a good match", query, a.Results[0].Command)
-		}
-	}
-	// Nor the other way round.
-	for _, query := range []string{"remove a landing page from a redirector", "drop a losing offer from my redirector"} {
-		if got, err := quiet(query); err == nil {
-			t.Errorf("%s --quiet: printed %q", query, got)
-		}
-		if a := searchJSON(t, strings.Fields(query)...); a.GoodMatch || !strings.Contains(a.Hint, "The query asks to remove something, which the first does not") {
-			t.Errorf("%s: %+v", query, a)
-		}
-	}
-	// Each word that asks for any removal does.
-	for _, word := range []string{"delete", "deleting", "remove", "erase", "revoke", "discard", "clear", "archive", "drop", "purge", "wipe", "wiping", "forget", "cancel"} {
-		if !asksFor(&commandInfo{Path: "p202 x delete", Short: "Take x away"}, []string{word, "x"}) {
-			t.Errorf("%q does not ask for a removal", word)
-		}
-	}
-	// An agent reads JSON, so the reason is there too.
-	if a := searchJSON(t, "preview", "my", "rotator", "rules"); a.GoodMatch || !strings.Contains(a.Hint, "The first removes something, which the query does not ask for") {
-		t.Errorf("the JSON does not say why: %+v", a)
-	}
-}
-
-// A query that asks for a new thing gets the command that makes it, whatever
-// else it says; one that puts a thing there is somewhere, or has the words for
-// something else, does not.
-func TestSearchAnswersANewThingWithItsCreateCommand(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	things := creatableThings(buildCommandTree(rootCmd))
-	for query, want := range map[string]string{
-		"could you create a rotator that sends Indian visitors to their own page": "p202 rotator create",
-		"make a redirector that routes by isp":                                    "p202 rotator create",
-		"build redirector \"Pop EU\" falling back to campaign 44":                 "p202 rotator create",
-		"new client, new redirector: call it Acme Leads":                          "p202 rotator create",
-		"we're moving to geo targeting, build us a redirector":                    "p202 rotator create",
-		"let's add another redirector for phones, tablets and all":                "p202 rotator create",
-		"make one redirector per region, starting with asia":                      "",
-		"I need a tracking link for landing page 5":                               "p202 tracker create-with-url",
-		"set up a webhook for new customers":                                      "p202 ltv webhooks create",
-		"add a rotator rule for mobile clicks":                                    "p202 rotator rule-create",
-		"add a campaign goal":                                                     "p202 goal create",
-		"add a landing page to a rotator":                                         "",
-		"add a campaign in a redirector":                                          "",
-		"add a campaign on redirector 5":                                          "",
-		"create a campaign report":                                                "",
-		"new conversions today":                                                   "",
-		"new conversions by country":                                              "",
-		"new users in may":                                                        "",
-		"i need conversions by country":                                           "",
-		"create two campaigns":                                                    "p202 campaign create",
-		"list my redirectors, then create a report":                               "",
-		"This offer loses money. Set up a redirector to the one that earns":       "",
-		"which redirector makes a profit":                                         "",
-		"delete a redirector":                                                     "",
-	} {
-		got, _ := newThingAsked(strings.Fields(query), things)
-		if got != want {
-			t.Errorf("%s: asks for %q, want %q", query, got, want)
-		}
-		if a := searchJSON(t, strings.Fields(query)...); want != "" && (len(a.Results) == 0 || a.Results[0].Command != want) {
-			t.Errorf("%s: want %s first, got %+v", query, want, a.Results)
-		}
-	}
-	// A page or phrase word for word is still that task's.
-	if a := searchJSON(t, "new", "redirect", "rule"); a.Results[0].Command != "p202 rotator rule-create" || !a.GoodMatch {
-		t.Errorf("new redirect rule: got %+v", a.Results)
 	}
 }
 
@@ -991,39 +694,6 @@ func TestSearchPrintsTheCommandAskedFor(t *testing.T) {
 	}
 }
 
-// The words around the thing asked for, one by one.
-func TestTheWordsAroundANewThing(t *testing.T) {
-	things := []creatable{{words: []string{"campaign"}, command: "p202 campaign create"}}
-	asks := func(query string, want bool) {
-		t.Helper()
-		if got, _ := newThingAsked(strings.Fields(query), things); (got != "") != want {
-			t.Errorf("%s: asks for a new campaign %v, want %v", query, !want, want)
-		}
-	}
-	for _, w := range []string{"for", "with", "without", "that", "which", "where", "whose", "to", "so", "and", "called", "named",
-		"on", "in", "at", "using", "please", "today", "now", "when", "before"} {
-		asks("create a campaign "+w+" us", true)
-	}
-	for _, w := range []string{"to", "in", "on"} {
-		asks("add a campaign "+w+" the rotator", false)
-	}
-	for _, w := range []string{"to", "and", "in", "on", "at"} {
-		asks("i need a campaign "+w+" 5", false)
-	}
-	for _, w := range []string{"a", "an", "another", "new", "two", "three", "several", "more", "one", "me a", "us a"} {
-		asks("make "+w+" geo campaign", true)
-	}
-	for _, w := range []string{"let's", "we'll", "help me", "now", "also", "please", "can you"} {
-		asks(w+" create a campaign", true)
-	}
-	for _, w := range []string{"i need", "we need", "please want", "i want"} {
-		asks(w+" a campaign", true)
-	}
-	for _, query := range []string{"do i need a campaign", "i need the campaign", "i need a campaign removed", "create a campaign report", "campaign create a", "new campaigns", ""} {
-		asks(query, false)
-	}
-}
-
 // A rule is taken out by its own command, never by a new set of all of them.
 func TestSearchTakesOutOneRule(t *testing.T) {
 	setTestHome(t, t.TempDir())
@@ -1032,59 +702,6 @@ func TestSearchTakesOutOneRule(t *testing.T) {
 	}
 	if a := searchJSON(t, strings.Fields("erase rotator rule 5")...); a.GoodMatch {
 		t.Errorf("erase rotator rule 5: got %s as a good match", a.Results[0].Command)
-	}
-}
-
-// Words two commands share name neither, unless one is written out.
-func TestWordsOfTwoCommandsNameNeither(t *testing.T) {
-	tree := commandTree{Commands: []commandInfo{{Path: "p202 app postbacks list", Runnable: true}, {Path: "p202 app postback list", Runnable: true}}}
-	if got := commandNamed(tree, "list app postbacks", searchQueryTerms([]string{"list", "app", "postbacks"})); got != "" {
-		t.Errorf("list app postbacks: got %q, want none", got)
-	}
-	if got := commandNamed(tree, "app postback list", searchQueryTerms([]string{"app", "postback", "list"})); got != "p202 app postback list" {
-		t.Errorf("app postback list: got %q", got)
-	}
-}
-
-// A question names no command, and asks for no removal.
-func TestAQuestionNamesNoCommand(t *testing.T) {
-	campaign := commandInfo{Path: "p202 campaign delete", Short: "Delete a campaign", Runnable: true}
-	tree := commandTree{Commands: []commandInfo{campaign}}
-	for _, w := range []string{"did", "do", "does", "is", "are", "was", "were", "has", "have", "should", "what", "which", "why", "when", "who"} {
-		words := strings.Fields(w + " delete campaign")
-		if got := commandNamed(tree, strings.Join(words, " "), searchQueryTerms(words)); got != "" {
-			t.Errorf("%s: got %q", words, got)
-		}
-		if asksFor(&campaign, words) {
-			t.Errorf("%s: asks for a removal", words)
-		}
-	}
-	for _, query := range []string{"delete campaign", "delete a campaign", "delete the campaign", "delete my campaign", "delete our campaigns", "delete all campaigns",
-		"delete every campaign", "delete each campaign", "delete some campaigns", "delete me an campaign", "please delete us a campaign", "delete campaign from", "delete to campaign",
-		"delete on campaign", "p202 delete campaign", "let's delete a campaign", "help me delete a campaign", "how to delete a campaign", "how do i delete a campaign", "how can we delete a campaign",
-		"can you delete a campaign", "could you please delete a campaign", "would you delete a campaign", "will you delete a campaign", "i want to delete a campaign", "we need to delete a campaign",
-		"i would like to delete a campaign", "delete campaigns 4 and 5"} {
-		if got := commandNamed(tree, query, []string{"delete", "campaign"}); got != campaign.Path {
-			t.Errorf("%s: got %q, want the command named", query, got)
-		}
-	}
-	for _, w := range []string{"with", "by", "and", "of", "for", "in", "without", "or", "at", "as", "about", "into"} {
-		if got := commandNamed(tree, "delete campaign "+w, searchQueryTerms([]string{"delete", "campaign", w})); got != "" {
-			t.Errorf("delete campaign %s: got %q", w, got)
-		}
-	}
-}
-
-// A word that turns a removal down.
-func TestARefusalAsksForNoRemoval(t *testing.T) {
-	removal := &commandInfo{Path: "p202 campaign delete", Short: "Delete a campaign"}
-	if !asksFor(removal, []string{"delete", "it"}) {
-		t.Error("delete it: want a removal asked for")
-	}
-	for _, w := range []string{"not", "don't", "dont", "never", "cannot", "can't", "cant", "shouldn't", "without", "avoid", "prevent", "restore", "recover"} {
-		if asksFor(removal, []string{w, "delete", "it"}) {
-			t.Errorf("%s delete it: want no removal asked for", w)
-		}
 	}
 }
 

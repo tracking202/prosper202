@@ -669,6 +669,8 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 		destructive["offer_test_publish"] = true
 		destructive["offer_test_pause"] = true
 		destructive["goal_update"] = true
+		// A strategy change changes what OpenAI is told about sales.
+		destructive["destination_set_strategy"] = true
 		destructive["goal_plan_apply"] = true
 		if want := destructive[tool.Name]; tool.Annotations.DestructiveHint != want {
 			t.Errorf("%s destructiveHint %v, want %v", tool.Name, tool.Annotations.DestructiveHint, want)

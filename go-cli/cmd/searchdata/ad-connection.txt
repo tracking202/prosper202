@@ -1,0 +1,413 @@
+[ad-connection check]
+is my chatgpt ads key still working
+chatgpt ads account currency and time zone
+Re-read the ad account from OpenAI, and whether the key works
+ad-connection check
+does openai key work
+recheck chatgpt ads account
+chatgpt ads connection ok?
+is my openai advertiser key still good
+refresh the ad account details from openai
+something off with chatgpt ads link 1, verify it
+ask openai if our account is still active
+i renamed the account at openai, pull it again
+did they revoke the key on connection 2
+spend stopped coming in from chatgpt ads yesterday, find out if the key we saved still gets accepted
+openai just approved our billing and i want the status here to catch up, reread it for connection 1
+someone on my team deleted keys in openais dashboard, make sure ours survived for connection 3
+is openai key valid
+refresh chatgpt ads status
+recheck ad connection 1
+did openai cut off our access
+confirm the chatgpt ads link still works
+pull the latest account status from openai
+chatgpt ads was suspended, see if it's back
+test the stored openai advertiser credentials
+has our advertiser name changed on openai's side
+spend stopped arriving from chatgpt this morning, so make sure openai still accepts the key we have on file
+billing was fixed in openai's ads manager an hour ago, so read it again and update what we show
+before i blame the pixel, find out whether the saved advertiser key for connection 2 is still good
+chatgpt still linked properly?
+chatgpt key still working?
+chatgpt account in trouble?
+openai emailed about my account, look again
+did chatgpt block my advertising
+refresh what openai says about my ad account
+my key may have been cancelled, verify it
+nothing has come in from chatgpt's ads since friday, ask openai whether the account and the key are still good
+i sorted out the payment problem at openai, have a fresh look and say if it's active again
+before i search for the fault for hours, find out whether openai still accepts the saved key
+chatgpt ads key alive?
+recheck openai account
+is openai refusing us
+advertiser key still valid on connection 1
+refresh the account info we hold from openai
+did openai suspend this ad account
+spend stopped pulling, does the openai key work
+client says they rotated keys in openai's ads manager, verify ours on connection 2 before tonight's sync
+openai approved the account this morning, re-read it so our status stops saying pending
+getting auth errors on chatgpt campaigns, tell me if it's the advertiser key or something else
+
+[ad-connection create]
+connect chatgpt ads
+connect openai ads
+chatgpt ads api key
+advertiser api key
+link my chatgpt ad account
+Connect a ChatGPT Ads account by its Advertiser API key
+ad-connection create
+Reads the Advertiser API key from --api-key-file (- reads piped stdin) and checks it with OpenAI:
+a key OpenAI refuses, or one that could not be checked, is not stored.
+hook up openai ads
+add openai advertiser key
+got a key from openai for ads, save it
+link my chatgpt ad account to prosper
+bring our chatgpt advertising in here, first time
+new openai ads client, goes with source 4
+start connection for ads inside chatgpt
+paste advertiser key from openai ads manager
+we just got into the chatgpt ads program and i have the api key in a file, get it connected
+want to manage my ads on chatgpt from this tool, whats the first step after openai approved me
+second business has its own openai ad account, add it too but dont tie it to any traffic source account
+link openai ads account
+hook our tracker up to chatgpt advertising
+i have the advertiser api key in a file
+bring our openai ads into prosper202
+add a second chatgpt ads login for client lumen
+start managing our chatgpt ads from here
+register our openai ads login under traffic account 7
+the user just got approved for chatgpt ads and has credentials ready, so link them to this install
+pipe the openai key from stdin and register the account without attaching it to any of our traffic accounts
+we want chatgpt spend and campaigns to show here, and the first thing needed is giving it openai's credentials
+link my chatgpt ads
+hook openai advertising up
+add chatgpt ad login
+i have openai's advertiser key, use it
+start using my chatgpt advertising account in here
+let this program into my openai ads
+second chatgpt ad account, bring it in too
+i bought my first ads inside chatgpt and want this website to see that account from now on
+openai gave me a long secret for advertisers and i put it in a text file, get us joined up
+my client advertises in chatgpt as well, bring her account in without tying it to any of my existing ones
+link chatgpt ads account
+onboard client to chatgpt ads
+got openai access, connect
+store the advertiser key from this file
+connect our openai seat to source account 4
+second chatgpt ads account, link it with no source
+client wants in on chatgpt placements, i have their advertiser key in key.txt, get the account hooked up
+running openai ads through the agency now, take the key from stdin and tie it to seat 22
+new channel test with $3k on chatgpt, step one is getting our tracker talking to that ad account
+add an ad connection
+new ad connection
+create an ad connection
+set up an ad connection
+make a new ad connection
+i need another ad connection
+add a chatgpt ads connection
+new chatgpt ads connection
+create a chatgpt ads connection
+set up a chatgpt ads connection
+make a new chatgpt ads connection
+i need another chatgpt ads connection
+
+[ad-connection delete]
+disconnect my chatgpt ads account
+unlink an openai advertiser account
+remove stored advertiser api key
+Delete an ad connection (nothing changes at OpenAI)
+ad-connection delete
+disconnect chatgpt ads
+remove openai connection 2
+delete ad connection
+unlink my openai ads account from here
+we stopped chatgpt ads, forget the saved key
+drop connections 1 and 3
+remove openai from here, will my campaigns stop
+take the old clients chatgpt account out
+get rid of the duplicate openai link, no prompt
+client moved his chatgpt ads to another agency so we shouldnt have access anymore, remove his key from here
+i connected the wrong openai account, delete that connection so i can start over with the right one
+show me what would be removed with openai connection 5 before you actually delete it
+unlink the openai account
+stop storing our advertiser key for chatgpt
+client left, take their openai ads link out
+what happens here if i drop the chatgpt connection
+delete ad connections 3 and 4 together
+forget the old chatgpt account, leave openai alone
+get rid of a mistaken openai ads link
+we no longer run ads on chatgpt, so remove the link here but leave the campaigns at openai untouched
+the wrong company's openai account was connected yesterday, so take it out completely before anyone uses it
+do a dry run and tell me what is lost here when the chatgpt ads link with id 5 goes
+unlink chatgpt ads
+cut off openai access
+forget chatgpt ad account
+i quit advertising in chatgpt, take the link out
+drop the openai account, leave their side alone
+client left, remove her chatgpt link from here
+get rid of chatgpt link number 2
+if i take out the chatgpt link here, will my ads over there keep running, that's what i want
+i linked the wrong openai account this morning and would rather throw it out and begin again
+we no longer want this website holding a key to our openai advertising account, please remove it altogether
+unlink chatgpt ads account
+drop openai connection 2
+remove client's advertiser key
+done testing chatgpt ads, cut the account link
+disconnect both openai accounts, 1 and 3
+what else goes if i unhook the openai one
+client pulled out of chatgpt placements, disconnect them
+offboarding, their openai key can't stay on our server, take that connection out but leave their campaigns running
+hooked the wrong openai account up yesterday, trash that link so i can start over
+security wants unused ad platform credentials gone, delete the dormant chatgpt one without asking
+delete an ad connection
+remove an ad connection
+get rid of an ad connection
+delete ad connection 5
+erase an ad connection
+delete a chatgpt ads connection
+remove a chatgpt ads connection
+get rid of a chatgpt ads connection
+delete chatgpt ads connection 5
+erase a chatgpt ads connection
+
+[ad-connection get]
+check chatgpt ads connection status
+is my openai ads account connected
+see what pixel setup created
+One ad connection: account, status, what setup made
+ad-connection get
+show ad connection 1
+openai connection 3 details
+openai connection 2 status
+what did setup make for openai number 2
+which pixel did it create on my chatgpt account
+what openai account is number 3 tied to
+is openai link 1 under a traffic source account
+view our one chatgpt ads link, id 1
+did setup finish making the conversions key
+i ran the setup last night and closed the window, let me see what it created on connection 4
+need the openai account name and state stored for number 2, just that one no changes
+which traffic source account does our chatgpt ads hookup belong to? its connection 1
+chatgpt connection 1 status
+view one openai link
+which pixel setup made
+what openai advertiser is link 3 tied to
+show setup results for ad connection 2
+which traffic login does this chatgpt link belong to
+is a destination already made for openai link 4
+open connection 6 and read its saved state
+currency and advertiser name on our chatgpt link
+i ran setup last week for connection 1 and need to see the pixel, key and event settings it made
+the user asked which openai advertiser number 2 points at, so look up that single link's saved details
+don't contact openai, just show what we have stored about the chatgpt ads link under id 7
+what chatgpt setup made
+open chatgpt link 1
+one openai link's status
+which chatgpt account is number 2 tied to
+did the setup finish for my openai account
+show the saved details of my chatgpt link
+open link 3 and read me its state
+the setup ran last night, let me see what it ended up creating for that one chatgpt account
+i forgot which of my ad accounts the first chatgpt link belongs with, pull that single link up
+someone asked for the pixel number of our chatgpt link, i think it is stored with link number 1
+show openai connection 1
+openai connection 3 setup
+which pixel got made
+what status is our chatgpt ads link in
+currency and account name on openai connection 2
+did setup finish on the client's chatgpt account
+see which source seat connection 4 is tied to
+need the pixel and destination ids that came out of setup for the one openai account we use
+bring up acme's chatgpt ads link by its id, i want its state and what's still missing
+buyer says the openai account is half configured, look at number 2 and tell me what exists
+show one ad connection
+look up an ad connection by id
+ad connection details
+details of ad connection 12
+open ad connection 7
+show one chatgpt ads connection
+look up a chatgpt ads connection by id
+chatgpt ads connection details
+details of chatgpt ads connection 12
+open chatgpt ads connection 7
+
+[ad-connection list]
+which chatgpt ads accounts are connected
+show all linked openai advertiser accounts
+connected ad accounts overview
+List ad connections (keys never shown)
+ad-connection list
+list ad connections
+all openai accounts connected
+chatgpt ads connections
+how many chatgpt ad accounts are linked here
+do we have any openai ads key saved yet
+show every connected chatgpt advertiser
+whats the connection id for our openai account
+which clients have chatgpt ads hooked up
+see all the linked ones with their status
+i manage chatgpt ads for four shops and wanna see that they are all linked in here
+need the id to run setup but i dont know what number my openai account got, list them
+has anyone already connected openai advertising on this install? show me whatever exists
+all chatgpt ads accounts
+openai connections here
+list linked openai accounts
+how many chatgpt ad accounts are hooked up
+i need the id of our openai ads link
+is any chatgpt ads account connected at all
+every openai advertiser we have, by client
+show which chatgpt accounts point at which traffic account
+which openai links have a problem status
+the agency connected several clients' chatgpt ads accounts, so list them so i can choose the right one
+other commands ask for a connection id, so show me each openai account we've linked with its number
+see whether someone already linked the lumen openai account before i add it a second time
+every chatgpt account linked
+how many openai links
+which chatgpt accounts joined
+did we ever link chatgpt's ads here
+numbers of my openai ad links
+show the chatgpt accounts this website can get into
+are both clients' chatgpt accounts in there
+i run chatgpt ads for three shops and want to see at a glance which of them are linked already
+a former colleague may have joined our openai advertising with this, tell me if there's anything there at all
+it wants the number of the chatgpt link and i never wrote it down, so give me all of them
+every openai account linked
+chatgpt ads accounts, all
+which clients have openai
+how many chatgpt advertiser accounts are hooked in
+ids for our openai ad links
+is acme's openai account already in here
+any openai links with a bad status
+agency runs chatgpt ads for several clients, show which accounts we've plugged in and their state
+not sure if the last guy ever connected openai, list whatever ad platform links exist
+need the number of the acme one before i run setup on it, print them all
+show all ad connections
+show my ad connections
+what ad connections do i have
+which ad connections are there
+all my ad connections
+list chatgpt ads connections
+show all chatgpt ads connections
+show my chatgpt ads connections
+what chatgpt ads connections do i have
+which chatgpt ads connections are there
+all my chatgpt ads connections
+
+[ad-connection setup]
+set up the chatgpt ads pixel
+create an openai conversions api key
+chatgpt ads event settings
+openai ads pixel and conversions
+Find or make the pixel, Conversions API key, destination and event settings
+ad-connection setup
+Runs the steps pixel, conversions_key, destination and event_settings, and prints what each did.
+A step that ran before is kept, so it can be run again.
+Skip one with --skip.
+When OpenAI has pixel or key creation switched off for the account, the step says so:
+give them from Ads Manager.
+chatgpt ads pixel setup
+finish openai setup
+make chatgpt conversions key
+get sales tracking going back to chatgpt ads
+create the openai pixel for me on connection 1
+account is linked, now do the pixel and events
+use pixel clidsrc_551 since our account has several
+rerun the steps that failed on connection 2
+make event settings for leads and orders at openai
+i connected the chatgpt ads account but no conversions show over there, do the rest of the steps for me
+openai wont let us make a key by api so i got one from ads manager, use that file
+do everything needed so openai knows when someone buys, but skip the destination part since i have one
+complete chatgpt ads onboarding
+create the openai pixel
+let chatgpt see sales
+get conversions flowing back to openai for connection 1
+make everything openai needs to receive our sales
+the openai login is linked, do the remaining steps
+count orders and leads in chatgpt ads
+use existing pixel clidsrc_884 for our openai link
+rerun the pixel steps but skip event settings
+i gave it the advertiser key already, and now the pixel, conversions key and destination need to be made
+openai won't let us make pixels by api, so use the pixel id and key file from ads manager
+the login is linked but openai receives no sales, so go through whatever pieces are missing and create them
+finish the chatgpt part
+make chatgpt notice sales
+do remaining openai steps
+i linked chatgpt, what now, do the rest
+create what openai needs to count my orders
+let chatgpt learn about signups as well as orders
+run the chatgpt steps again, one failed
+the account is joined but openai still doesn't hear about purchases, please prepare everything that's missing on both sides
+openai won't let me create the tracking piece from here, so carry on with the number from their site
+there are several of those tracking pieces at openai already, use clidsrc_123 and do the other steps
+make the openai pixel
+finish chatgpt ads wiring
+create capi key, openai
+account's linked, now build pixel and conversion events
+track leads and orders on chatgpt ads, configure
+rerun the openai steps that failed before
+use pixel clidsrc_123, not a new one
+the openai key is in, do the rest for me so conversions flow back to their ads
+openai won't let us make pixels via api, i got one from ads manager, plug it in and finish
+want lead_created as the optimization event on client's chatgpt account, get everything in place for connection 1
+
+[ad-connection update]
+replace the advertiser api key
+rotate the chatgpt ads key
+openai refused the stored key
+Replace an ad connection's API key, or link it to a traffic source account
+ad-connection update
+new openai advertiser key
+replace chatgpt ads key
+swap openai credentials
+our openai key got rotated, save the new one
+chatgpt ads belongs to my ChatGPT Main account
+unlink openai from its traffic source account
+same openai account, different key, swap it
+link connection 2 to source account 9
+fresh openai token in new.txt, use it now
+old employee knew the openai token so i made another one, change it here without redoing the setup
+clicks from chatgpt ads are under a different traffic account now so point openai to number 11
+keep chatgpt ads hooked up but not attached to any of my ad accounts anymore
+replace the openai key
+new chatgpt advertiser credentials
+relink connection to account
+openai credentials were rotated, save the new ones
+tie chatgpt connection 1 to traffic account 4
+detach the openai link from any traffic login
+expired key on connection 2, here's a fresh file
+chatgpt spend is tied to the wrong traffic login
+swap credentials but keep the same openai advertiser
+someone leaked the advertiser secret and we made another in openai, so store it on the link we have
+the openai link was made before we had a traffic account for it, so attach it to number 11 now
+connection 3 stopped working after the security team reset our openai keys, so put this new key on it
+new chatgpt ads key
+swap the openai secret
+tie chatgpt to facebook
+i made a fresh openai key, replace it
+the chatgpt link belongs with a different ad account
+my openai key leaked, put the new one in
+untie chatgpt from my facebook entry
+openai made me renew my advertiser key and the stored one dies tonight, change it but nothing else
+i matched the chatgpt link to the wrong entry in my list of ad accounts, it should be number 6
+the same chatgpt account stays, only the secret in newkey.txt is different, so put that in its place
+change openai's source account
+detach source from connection
+rotate the chatgpt ads key, same account
+openai key leaked, put the new one in
+link existing chatgpt account to source account 9
+connection 2 shouldn't belong to any source anymore
+client regenerated their advertiser key, same ad account, so swap it on what we have, don't add another
+clicks land under the wrong seat for chatgpt traffic, reassign connection 1 to account 15
+old key expires at midnight and i've got the replacement in a file, get it onto connection 3
+edit an ad connection
+update an ad connection
+change an ad connection
+modify an ad connection
+edit ad connection settings
+rename an ad connection
+edit a chatgpt ads connection
+update a chatgpt ads connection
+change a chatgpt ads connection
+modify a chatgpt ads connection
+edit chatgpt ads connection settings
+rename a chatgpt ads connection

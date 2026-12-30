@@ -1,0 +1,904 @@
+[NONE]
+generate ad images
+write facebook headlines
+Draft a 30-second TikTok video script for the hydration powder campaign
+resize our banner to 300x250 and 728x90
+upload video to tiktok
+remove ad photo background
+Translate all of our text ads into Spanish and Italian
+which emotions do our top ad images trigger
+make a carousel ad
+Predict which of these two ad images will win before either one has run a single impression
+add a voiceover to my video ad
+burn subtitles into the ad video
+launch this campaign on facebook
+pause my tiktok ads
+search is doing great on google today, push that campaign's daily budget up by a third for me
+Build a new Google Ads campaign for roofing leads in Denver, with three ad groups and call extensions
+change match types to phrase across my google ads account
+Copy the top Meta ad set into a new Canadian campaign, reusing its creatives and audience
+The ChatGPT Ads campaign from spring is no longer needed, so delete it at OpenAI instead of just pausing it
+rename cmpn_44
+Double the daily budget of the ChatGPT Ads campaign at OpenAI, since it runs out before noon every day
+new chatgpt ad image
+make the linkedin ads start on march 3
+build a lookalike audience
+Upload our purchaser email list to Meta as a custom audience so we can retarget them next month
+people who already bought keep getting my facebook ads, take them out of the targeting so i stop paying twice
+publish this pin as a pinterest ad
+raise meta spending limit
+appeal disapproved google ad
+why did tiktok reject my ad video
+meta business verification
+download my google ads invoices
+top up tiktok balance
+Auction insights
+Quality score history for our search keywords
+facebook interest ideas
+Find new keywords with monthly search volume for CRM software
+how many times did one person see our meta ad
+set a roas target on my performance max campaign
+Switch the TikTok campaign to lowest cost bidding
+Mirror our Google Ads account structure into Microsoft Ads, keeping the same campaigns, keywords and extensions
+which facebook pages are tied to my business manager
+Download submissions from the Facebook lead form
+reply to comments on our meta ads
+half my merchant center feed got disapproved last night over missing gtins, go in and fix those items
+Show the change history of our Google Ads account
+warm up a new facebook ad account
+hide rude comments under our instagram ads
+Which advertisers are running ads against our brand name
+competitor ads in germany
+there's a new shop outranking me everywhere, find out what search keywords they're bidding on
+track google rankings
+backlinks to my lander
+Check the domain authority of every landing page
+estimate how much traffic a competitor's site gets
+tell me the moment a rival brand launches a new ad so i can see their angle
+submit sitemap
+Has anyone copied our landing page and put it live on another domain
+build me a landing page for the keto offer from scratch, something with a quiz feel and big photos
+show me a heatmap of where people tap on the lander, i think nobody notices the second button
+play back a few recorded sessions from the lander, people keep leaving and i want to see what they do
+How far down the presell page do visitors scroll
+time on page
+Lander bounce rate
+how fast does my lander load on mobile
+Run a Lighthouse audit on landing page 12 and list the three changes that would speed it up most
+add an exit popup to my page
+Host the supplied landing page HTML
+Publish index.html to a CDN
+people start the signup form and quit, i want to see which field they give up on
+Translate the landing page into German
+Screenshot every lander
+spellcheck my presell
+Lander accessibility audit
+Restore the landing page's HTML as it stood last week, because the user dislikes the new headline
+put a live chat bubble on the lander
+collect emails on my page
+Add a CAPTCHA to the landing page form
+the certificate on our tracking domain runs out in nine days, get a new one issued and installed
+buy a lander domain
+Set DNS records for track.example.com
+Place Cloudflare in front of the tracking domain
+Convert the landing page to AMP
+Minify the lander's CSS and compress its images so it opens faster on slow phones
+text me when a sale comes in
+send me a whatsapp whenever roi on the solar campaign goes below zero for more than three hours
+Telegram ping when spend passes 500 a day
+push a notification to my phone when a campaign dies
+Email a summary of clicks, cost and profit to the finance team every Monday at eight in the morning
+ring me if the tracker goes down
+Trigger a PagerDuty incident when no postback has arrived for two hours during the daytime
+Post yesterday's profit to the Teams channel
+Sync to Google Sheets
+stream clicks to bigquery
+Load all conversions into Snowflake nightly
+my client lives in looker studio, so build a dashboard there that pulls from this tracker by itself
+Expose the tracker's data to Power BI
+Upload the raw click log to our S3 bucket every hour so the data team can process it
+Run a raw SQL query on the click table
+Generate a PHP SDK for the API
+call my own webhook whenever someone creates a campaign
+Migrate two years of click history from Voluum, keeping each click's original time and visitor details
+Subscribe to forecast events in Outlook calendar
+tracker dark mode
+reorder the columns on the reports page
+Remove the EPC column from the web tables
+put our agency logo on the login page
+Switch the interface language to Portuguese
+Show my starred campaigns above the others
+let me lay out my own home dashboard with four widgets and drag them around how i like
+pin my top campaign to the menu
+i want to send a client a public link to one report that they can open without an account
+Create a share link for a report that expires in a week
+show numbers with commas instead of dots
+is there an iphone app for this tracker
+Install the tracker's browser extension
+bigger font in reports
+undo my delete
+i deleted the wrong campaign yesterday and its links are still live, can you get it back
+Bring back deleted clicks from June
+Undelete traffic source
+bring maria's account back
+Unarchive the old signup goal
+Reactivate an archived Maxx experiment so it starts collecting visitors again from where it stopped
+i revoked the wrong maxx site, turn it back on
+Two different people were merged into customer 317 by mistake; split the record back into the original two customers
+Reverse a completed company merge
+make a nightly backup of the whole tracker database and keep the last two weeks of copies
+Restore MySQL from last night's dump
+copy the database to a new vps
+we ended up with two copies of the same campaign, merge them so the clicks and history sit under one
+Move conversion 5512 onto a different click
+edit the timestamp on a conversion
+Override the country recorded on click 90412
+Last week's clicks landed on the wrong campaign; reassign them to campaign 19 without changing their times or costs
+somebody changed the payout on campaign 12 last friday and nobody admits it, who was it
+Full audit trail of setup edits by teammate
+Version history for campaign 33
+Make campaign 21 read-only for every teammate
+campaign notes
+color code my campaigns
+Stop sending clicks to an offer as soon as it reaches its limit of 200 sales for the day
+give each media buyer a bonus automatically when their campaigns finish the month above plan
+the promo ends on new year's eve so make its tracking link stop working by itself at midnight
+Set a maximum number of clicks on a tracking link
+password on tracking link
+tracker 31 qr code
+Shorten the tracking link through Bitly
+Deep link that opens the app if installed
+Choose the offer by local weather at click time
+swap offers automatically when one runs out of stock
+i'm sending maxbounty a ton of volume, write to my manager there and get the payout bumped
+find a better paying network for insurance leads
+list trending nutra offers
+Request approval to run an offer
+apply to join clickbank
+Withdraw network earnings to PayPal
+Pay our sub-affiliates their October commissions
+recruit affiliates for my product
+Affiliate signup portal for our partners
+issue 1099 forms to partners
+when will the network pay me
+match network wire transfers to the deposits in my bank account and tell me which ones never arrived
+bill the client for september's ad spend plus our fee and send the invoice to their accounts team
+Add a 15 percent agency fee to the client's bill
+Client login that sees only their campaigns
+chase an unpaid client invoice
+draft a media buying contract for a new client
+two-factor login
+company policy says everybody signs in through okta now, hook the tracker up to it
+log out all devices
+Allow sign-ins only from the office IP range
+Create a custom role that can only see reports
+Restrict Jake's account to campaigns 4 and 9
+Require every user on the install to pick a new password every 90 days and block the last five
+log in as another user to see what they see
+upload a profile picture
+Clear the sign-in lockout on Pedro's account
+Raise API rate limit
+Flush memcached
+Raise the PHP memory limit to 512 MB
+Show CPU and RAM usage on the tracker box
+the tracker box feels full, how many gigabytes are left on its disk before uploads start failing
+tail the nginx access log
+install mariadb on ubuntu
+roll the tracker back to the previous release
+Add MySQL replica
+Configure log rotation on the server
+Add servers automatically when click volume spikes, then remove them again once traffic returns to normal
+Open port 443 on the firewall
+Drop unused indexes from the clicks table
+mysql says the clicks table is marked as crashed, repair it without losing any rows
+install the wordpress plugin
+Write a docker compose file for the tracker
+Load test the redirect with 5,000 requests per second and report how many of them time out
+phone call tracking
+Count in-store visits that followed an ad click
+Podcast ad listens
+Get the video completion rate per visitor
+gender and age report
+Split traffic by household income
+Which browser language do our buyers use
+screen sizes of mobile visitors
+does our umbrella store sell more on rainy days, put the weather next to sales by city
+i think a lot of my traffic runs an ad blocker, count how many visitors do
+visitor world map
+chat with a visitor while they're on the page
+tell meta to keep a random tenth of people from ever seeing our ads for six weeks
+ask buyers where they first heard about us and put the answers next to the traffic source
+Train a custom neural network on our clicks
+How many people viewed our TV spot
+Determine which billboard brought in the most sales
+Email everyone who cancelled in the past quarter with a winback offer and stop when they come back
+Create a 20% discount code for repeat buyers
+a buyer wants out, send the 79 dollars back to their visa today through our card processor
+Retry the failed card payments from this week's renewals
+invoice customer 88
+Upgrade a customer's plan inside Stripe
+open a support ticket for a customer
+what's our nps score
+book demo calls with the ten most engaged companies and put them on my calendar for next week
+Auto-dial the new leads
+loyalty points balance
+Track the parcel for a customer's order
+how many units of each product are left in the warehouse
+reorder stock when a sku runs low
+State sales tax owed
+Enrich customer records with job titles from LinkedIn
+Verify which customer email addresses would bounce
+Ask recent buyers for a product review and show the five-star ones on the landing page
+Send birthday messages to customers
+text new leads on whatsapp
+Summarize the recorded sales calls
+send a push to app users
+Report the Android app's crash rate for the latest release and which phone models crash the most often
+answer play store reviews
+App Store ranking for our keywords
+Submit a new build to TestFlight
+Daily active users of the mobile app
+we pushed a buggy update tuesday, how many people uninstalled the app since then
+Change the App Store screenshots
+change the price of an in-app purchase
+Which screens do users open right before they delete the app
+Flip a remote config flag for app users
+Schedule experiment publishing for Friday at midnight
+Watch a Maxx visitor's screen live
+have maxx write the variant copy with ai
+a/b test two email subject lines
+find a media buyer to run my account
+post about the launch on our facebook page
+schedule tweets for launch week
+find influencers for a skincare brand
+write a creative brief for the designer
+Write a privacy policy for our lander
+Generate a data processing agreement for our EU customers
+put google tag manager on my site
+Create a new GA4 property
+Compare Prosper202 pricing with Voluum and RedTrack
+rent an agency ad account
+get a virtual card for ad spend
+Book ad spend into Xero by brand
+payroll for my media buyers
+sponsor a newsletter
+Buy a billboard near the airport for two weeks and report how many drivers saw it
+get press coverage for the product
+Record a screencast of the setup steps for a new hire
+Import open rates from Mailchimp
+see who opened our last newsletter
+import reviews from trustpilot
+Register a trademark for the brand we advertise
+which subreddits should we advertise in
+collect testimonials for the lander
+clone my voice for the video ads
+book a studio for the product shoot
+meta disabled our ad account this morning, open a case with their support and get it switched back on
+Find out how much our competitor spends on YouTube ads each month and on which products
+put our product on google shopping
+find us a cheaper hosting company for the tracker, somewhere close to our visitors in southeast asia
+Get a refund from TikTok for the ads that were delivered to the wrong country in November
+banana bread recipe
+Convert Celsius to Fahrenheit
+fix my printer
+Summarize this PDF
+book a dentist appointment
+flights to lisbon
+Capital of Mongolia
+split the dinner bill
+Sort this Python list
+renew my passport
+mow the lawn reminder
+Explain quantum entanglement
+gift ideas for dad
+Merge two Word documents
+cancel my gym membership
+unclog the kitchen sink
+Regex for phone numbers
+best hikes near boulder
+Rotate a PDF page
+who won the game
+Create a Jira ticket
+learn guitar chords
+Weather in Oslo tomorrow
+defrost chicken fast
+Rebase onto main
+assemble an ikea bed
+change a flat tire
+Kubernetes pod keeps restarting
+name my new puppy
+Balance a chemical equation
+what time is it in tokyo right now
+Write a cover letter for a nursing job
+how do i get red wine out of a carpet
+Translate this menu from Japanese to English
+remind me to water the plants on sunday
+Reset a forgotten iCloud password
+is it safe to eat eggs past the date
+Find a table for six at a Thai restaurant
+how long should i boil an egg
+Center a div with CSS grid
+which vaccines do i need for kenya
+Schedule a team meeting for Thursday afternoon
+my cat wont stop scratching the sofa
+Turn these meeting notes into action items
+how many cups are in a gallon
+Create a pivot table in Excel
+what should i wear to a winter wedding
+Compare electric cars under 40,000 dollars
+play some jazz in the living room
+Reformat this bibliography in APA style
+who invented the zipper
+Undo the last commit in git
+plan a birthday party for a six year old
+Remove duplicates from a spreadsheet column
+can dogs eat watermelon rind
+Explain how a mortgage amortization table works
+find my lost airpods
+Write a haiku about autumn rain
+how do i fold a fitted sheet
+Order more toner for the third-floor copier
+cheapest way to ship a couch across the country
+Check spelling in this essay about whales
+what's a good opening move in chess
+Merge the Outlook contacts with the Google ones
+teach me ten words of italian
+Debug a segmentation fault in this C program
+how late is the pharmacy open tonight
+Set an out-of-office reply through January 4
+why is my sourdough so flat
+Book the large conference room for Tuesday
+does my car need premium gas
+Resize a disk partition in Windows 11
+who played the villain in that heist movie
+Draft a polite note declining a wedding invitation
+how do i mute a group chat
+Convert this WAV recording to MP3
+whats the difference between a crow and a raven
+Look up the plot of The Tempest
+fix the squeaky door in my hallway
+Generate a crossword about space travel
+when do i plant tomatoes in zone 6
+Calculate the area of a trapezoid
+what can i cook with lentils and spinach
+Set up a VPN on my phone
+how do i ask my boss for a raise
+Format a USB stick as exFAT
+file my income taxes this weekend
+List the planets by distance from the sun
+which bus goes to the airport
+Write unit tests for a date parser
+my sister is visiting for four days and loves museums, plan something for us each afternoon
+Review the attached lease and point out any clause that lets the landlord raise the rent early
+the dishwasher leaves white film on every glass no matter which soap i use, what do i try next
+Find the shortest driving route that stops at the bakery, the post office and my son's school
+i have eleven people coming for dinner and two of them can't eat gluten, give me a menu
+Explain to a ten year old why the moon seems to change shape over the course of a month
+my laptop fan runs loud even when nothing is open, how do i find out what is causing it
+Rewrite this paragraph from my thesis so it sounds less repetitive but keeps every citation where it is
+need a workout i can do in a hotel room with no equipment and a bad knee
+Compare the health insurance plans my employer offers and tell me which suits a family of four
+someone dented my parked car and left no note, what should i do before calling the insurance company
+Transcribe the handwritten letter in this photo and keep my grandmother's original spelling and line breaks
+we're repainting the bedroom, how many liters do i need for walls that are four by five meters
+Move every photo from my trip to Peru into one album and delete the blurry ones
+what's a kind way to tell my roommate that his alarm wakes me up every single morning
+Build a study schedule for the bar exam that leaves Sundays free and ends a week early
+i keep getting a blue screen when i plug in my second monitor, what does that code mean
+Write a toast for my best friend's wedding, funny but nothing about her ex or the camping trip
+is there a pharmacy near the train station that is open on christmas day and speaks english
+Work out how much I would save by refinancing a 300,000 dollar home loan at five percent
+my basil plant keeps dying on the windowsill even though i water it daily, what am i doing wrong
+Turn this list of forty student names into random groups of five for the science fair
+the kids want a treehouse but our only big tree leans a little, is it safe to build
+Clean up my inbox by unsubscribing me from every store newsletter I have not opened this year
+how do i get a stuck ring off my finger without cutting it, soap isn't working
+Write a Bash script that renames every photo in a folder by the day it was taken
+looking for a quiet beach town in portugal for two weeks in may, nothing too fancy
+Create a slide deck about photosynthesis for a class of thirteen year olds, with a quiz at the end
+can i still return a jacket after two months if i lost the receipt but kept the tag
+Find three open source alternatives to Photoshop that run on Linux and can open layered files
+send my client a bill for ad spend plus 15 percent
+age and gender of the people clicking my ads
+buy a tracking phone number for my ads
+sell my leads to several buyers with ping post
+make the redirect show a loading animation
+survey buyers about why they purchased
+store the image that goes with each ad
+what's a normal conversion rate for dating offers
+turn off my Meta campaigns for the weekend
+bounce rate for each lander
+build me a lookalike audience from my best buyers
+let affiliates sign up through a form
+User wants every invoice from this year in one zip for the accountant, please gather them
+export my numbers to QuickBooks
+clone a competitor's page and swap the images
+replay last month's clicks to the new landing page
+route phone calls to different buyers by state
+add an age gate to the site
+password protect a shared report
+launch a new TikTok campaign with a $50 daily budget
+send a welcome email to new customers
+download competitor landing pages so I can study them
+build an abandoned cart sequence
+schedule a call with my Google rep
+collect emails on my landing page
+email autoresponder
+come up with a name for my agency
+generate product photos on a white background for my ads
+appeal a disapproved ad for me
+write a follow-up email for leads who went cold
+set up billing on a new Google Ads account
+is my domain on a spam blacklist
+pay my Facebook ads bill
+send whatsapp messages to buyers who haven't come back
+get me an ad credit coupon for Microsoft Advertising
+stop sending traffic to an offer after 100 conversions today
+competitor ad library
+upload my product feed to Google Merchant Center
+I'm brand new to this and need somebody to write my first Google search ad because I'm terrible with words
+generate a printable flyer with a QR code
+add social preview images to my tracking links
+start this campaign automatically on December 26
+which rep closed the most deals
+change the font size on the reports page
+show ad frequency per user by platform
+design a thank you page with an upsell
+collect W-9 forms from my affiliates
+compress the images on my landing page
+calculate sales tax on my orders
+use the dashboard in German
+issue 1099s to everyone I paid over $600
+add a custom 404 page for dead links
+reply to comments under my Facebook ads
+change the country recorded for a click
+contact Prosper202 support
+split profit 60/40 with my partner every month
+what interests should I target on facebook for a camping store
+has the network paid me yet for October
+verify the email addresses people submit
+apply to a new affiliate network for me
+auction each lead to the highest bidder
+get offers from MaxBounty into a searchable list
+come up with a hook for a 15 second tiktok
+which offers are hot right now
+watch a tutorial on setting up postbacks
+add a read replica
+ask Alexa how my campaigns are doing
+add a custom tracking domain per client
+add subtitles to my ad video
+send an in-app message to players who quit
+generate a sitemap
+what's the open rate on my last email campaign
+find broken links on my blog
+split test two email subject lines
+suggest blog topics that would pull organic traffic
+set up SPF and DKIM for my sending domain
+add schema markup to my product pages
+push notification campaign to my subscribers
+schedule posts to Instagram for next week
+create an invoice for client Acme for March management fees
+hide negative comments on my ad
+mark invoice 1042 as paid
+rotate through several tracking domains automatically
+what does my search ad look like on mobile
+switch the interface to dark mode
+run a giveaway and pick a winner
+need a voiceover for my youtube pre-roll
+publish my lander to a domain
+block my ads from showing on kids' apps
+set up a subscription checkout page
+measure how my podcast sponsorship did from promo codes read on air
+put a maximum daily click limit on an offer
+send a contract for signature
+raise my max CPC on Microsoft Advertising by 10%
+split one campaign into two and divide its clicks between them
+show search volume and competition for my keyword list
+we're running out of budget on the company card, can you move ad spend to the other Amex
+find the email address of the CEO at this company
+connect my bank account so I can see cash flow
+write a cold outreach sequence for SaaS founders
+build a landing page for my insurance leads
+measure NPS after a purchase
+retarget people who left my checkout page
+live chat with visitors on my page
+stock photos
+create a performance max campaign in Google Ads for me
+load everything into Snowflake nightly
+connect Looker Studio to my click data
+verify my business with Meta
+generate twenty variations of my winning ad
+A client asked for a Loom style walkthrough of their results, record one with narration
+draft a press release about our app launch
+where is order 5531, has it shipped yet
+check my backlinks
+request a higher spend limit from Facebook
+see how far down the page people scroll
+design a logo for my new brand
+record visitor sessions so I can watch them later
+make a pitch deck for investors
+set up call tracking with dynamic number insertion
+register a domain for my new offer
+email everyone who bought in March
+renew the SSL certificate on my tracker
+schedule a newsletter for Tuesday morning
+add a phone field to my lead form
+text customers when their trial is ending
+check if my tracking domain is flagged by Facebook
+which of our instagram posts got the most likes
+undelete a landing page
+find influencers in the fitness space
+update Prosper202 to the latest version
+what are people saying about my brand on Reddit
+roll back to the previous version of the software
+show my sales pipeline by stage
+restart the web server
+create a follow-up task for the Johnson account
+shard my clicks over two database servers
+book a demo with a prospect
+install Prosper202 on a fresh VPS
+who else is advertising in my niche
+let my team sign in with Google
+make a quote for a prospect with three line items
+organize my creatives in a media library with thumbnails
+assign new leads to my sales reps round robin
+build me an affiliate portal
+top up my TikTok ads balance
+lock a campaign so nobody can edit it
+give a client a live link to view stats without logging in
+write a call to action that makes people click
+create a coupon code for 20% off
+white label the tracker for my clients
+send an SMS blast to my list
+upload a new image to my Meta ad account
+charge the customer's card again after a failed payment
+hide the columns I never use on the overview
+how many units of the blue mug are left in stock
+put campaigns into nested folders by client
+duplicate landing page 14 with the same settings
+leave a comment on the report for my colleague
+run a page speed test on my presell page
+who edited the payout on the Nordic offer last week
+heatmap of clicks on my landing page
+assign a campaign to a team member as its owner
+how long do visitors stay on the page before leaving
+message our Slack channel when ROI drops below zero
+is this offer allowed to run on push traffic
+alert me when a campaign spends over $200 with no sales
+where do I rank on Google for my brand
+phone notification for each new conversion
+write meta descriptions for my pages
+reconcile my Stripe payouts with my bank
+audit my site for SEO problems
+make a carousel ad with four product cards
+write a 1500 word blog post about email deliverability
+Chrome extension to see stats next to my ads
+submit my site to Google Search Console
+QR code for my tracking link
+why did my organic rankings drop
+my google ads account got suspended, file the appeal
+put a popup on the page when someone tries to leave
+send direct mail postcards to old customers
+how many followers did we gain this month
+which visitors walked into our shop
+best time to post on TikTok organically
+what language is each visitor's browser set to
+pay a creator for a sponsored video
+conversions by weather conditions
+add single sign-on with Okta
+score my video's first three seconds
+limit logins to our office IP range
+how many people muted my video
+negotiate a payout bump with my affiliate manager
+view rate on my YouTube ads
+sync my calendar with sales meetings
+brand safety check on the sites showing my ads
+how much do my clients owe me
+pay my affiliates for last month
+remove the background from an ad image
+set a frequency cap of 3 per day
+when will I get paid by the network
+how often is each person seeing my ad on average
+make a one page site with a form and a headline
+warn me before I hit the advertiser's cap
+host my landing pages for me
+clone a text ad under another campaign
+start a referral program for my customers
+merge two campaigns and keep all their stats
+take payments on my landing page
+transfer all my campaigns to another user's account
+fight a chargeback with evidence
+make a campaign template I can reuse
+write my own SQL query against the clicks table
+write product descriptions for my store
+show revenue in euros and dollars side by side
+fix disapproved products in Merchant Center
+lock the exchange rate for November
+pick a color palette for my funnel
+add a chat widget to my sales page
+keyword research for plumbers in Denver
+publish this ad to Facebook
+buy an SSL certificate
+buy traffic for this offer
+point a second domain at my tracker
+put a captcha in front of my landing page
+clean the dead addresses off my mailing list
+send a DMCA notice to someone who stole my lander
+bring back the campaign I deleted by mistake
+generate terms and conditions for my shop
+empty the trash and free up space from deleted trackers
+copy a Google Ads ad group into Microsoft Advertising
+is there a newer release I should install
+make the page accessible for screen readers
+read me the release notes for the new version
+fix the grammar in my sales letter
+increase the PHP memory limit
+how do I start an affiliate business from scratch
+what fields do people abandon on my form
+track hours my team spent on each client
+turn on two factor authentication for my account
+brainstorm a black friday theme for the store
+force everyone to change passwords every 90 days
+write a creative brief for my designer
+sign every user out right now
+put together a brand style guide
+email me when someone logs in from a new country
+stock photos of happy families
+make a public dashboard page anyone can open
+how fast does my lander load on 4G
+put my agency logo on the dashboard
+track my office rent and software costs as business expenses
+what keywords are my competitors bidding on
+which ads made the phone ring
+which credit card is on file with Google Ads
+share ad drafts with the client for feedback
+pin my favorite campaign to the top of the menu
+give each affiliate their own login to see their stats
+star the campaigns I check every day
+warm up a new Facebook account
+tag Maria so she looks at this campaign
+debug why my dataLayer event isn't firing
+show a history of every change made to a campaign
+compare my CPC with the industry average
+send me a daily summary by email
+benchmark my ROAS against similar stores
+text me if conversions stop coming in
+report a bug in the tracker
+ping Telegram on every sale
+cancel my Prosper202 subscription
+send my stats to a Google Sheet every hour
+where do I enter my license key
+stream clicks into BigQuery
+Suggest angles I haven't tried yet for a weight loss product aimed at men over 50
+install the mobile app for checking stats
+create a proposal for a new client's ad budget
+widget with today's profit for my phone's home screen
+what should I charge a client for managing $30k a month
+make a short vanity link like go.example.com/deal
+submit my app to the App Store
+browse a marketplace of offers by vertical
+create a membership area for my course
+in-app ad revenue from AdMob by country
+certify my team in Google Ads
+how many people search for vegan protein powder a month
+make a content calendar for December
+expire a tracking link after 30 days
+build a persona of my ideal customer
+open a support ticket for this customer
+see which ads my rivals are running right now
+show watch time for each video ad
+let me track clicks on links inside a PDF by page number
+completion rate for my ctv spots
+logo maker
+viewability percentage by placement
+get a lawyer to check my disclaimer
+affiliate payouts
+preview how my ad looks on Instagram stories
+invoice template
+get approval from the client on a creative
+find me new keywords for running shoes
+manage permissions in Facebook Business Manager
+track store visits after someone sees my ad
+set a minimum payout threshold for affiliates
+duplicate a rotator with all its rules
+give me ugc script ideas for a skincare brand
+send payouts to publishers by PayPal
+I have 4,000 phone numbers from last year's leads, text them all about the January sale
+change bid strategy to maximize conversions
+translate all my ads into Spanish and Portuguese
+my page builder subscription ran out, build the replacement lander here with a hero, three benefits and a form
+create a quiz funnel that qualifies leads
+the designer quit, please turn my static square ads into vertical ones with moving text
+request a new feature from the developers
+draft some facebook ad copy for a dog training course
+figure out what my competitor Bright Smile is spending on Facebook each month
+use yesterday's exchange rate for old payouts
+set the tracker so that nobody outside Canada can even open the login page
+edit the IP address stored on a click
+someone cloned our quiz page word for word, get their hosting to take it down
+remind me to call a customer on Friday
+onboard a new client with a questionnaire
+exclude past purchasers from my facebook targeting audience
+calculate my agency's margin after salaries
+resize this creative for stories, feed and display
+how much does the pro plan cost
+can you make a banner image, 300x250, for the solar campaign
+personalize the headline with the visitor's first name from their email
+set up paywalls in my app
+add Apple Pay to my order form
+change the keyword on an old click
+turn my landing page into a short video ad
+write alt text for the images on my page
+limit a link to 500 clicks then shut it off
+order 10,000 pops from a traffic seller
+attach a screenshot of the creative to a text ad
+stop people copying my landing page
+attach the insertion order PDF to a campaign
+move clicks from one campaign to another
+dark mode
+sort the campaign menu by dragging
+break down clicks by screen resolution
+password protect a tracking link
+get more Google reviews for my shop
+video editor
+make my page look good on phones
+what's my quality score on brand terms
+the client wants a printed copy of the contract signed by Friday, can you send it over for signature
+SEO audit
+write me five headlines for my keto offer
+enrich my leads with job titles and company size
+check my ad's impression share against other bidders
+pull the transcript of yesterday's strategy call and list the action items
+read the network's terms and tell me what's banned
+collect testimonials and show them on my page
+find me high paying offers in the finance niche
+Find ten TikTok creators under 50k followers who would film a testimonial for our knee brace
+cut this video down to six seconds
+Prepare an image prompt set and render six lifestyle shots of the coffee grinder for the spring launch
+post my results to a leaderboard with other buyers
+turn my best blog article into an email course
+when offer A hits its daily cap switch visitors to offer B
+chase the network for the payment they owe me
+approve a new affiliate application
+can you ring the leads from this morning and qualify them for me
+draft a reply to my client who is angry about November
+send fake visitors to my page to load test it
+send the creative brief to three freelancers for bids
+write the App Store description for my game
+set up Google Tag Manager on my site
+predict which of these two images will win before I spend anything
+print the setup pages for my records
+file my quarterly VAT return
+let visitors book an appointment from the lander
+make a spreadsheet template my interns can use to log creative ideas
+create a custom metric like profit per lead minus fees
+tell me the best performing subject lines from last year's newsletters
+my VA in Manila needs paying on the 15th, can this thing send her the money
+move this lead to the negotiation stage
+check my copy for plagiarism
+ad copywriting
+is there somewhere in here to store the passwords for all my ad accounts so the team can share them
+set an end date on a campaign so it closes itself
+transfer my licence to another server
+click stats by connection speed
+see older versions of a landing page record and go back to one
+loyalty points for repeat buyers
+recruit new publishers for my offer
+build a custom report with my own formulas
+what can I deduct for ad spend on my taxes
+upload my customer list to Meta as a custom audience
+The user asked for three alternative hero images for the lander, so produce them at 1200 by 628
+boss wants our tracker to look like our own brand with our colors and logo for client logins
+delay the redirect by five seconds
+ask the merchant to raise the credit card authorization limit for our account
+translate my landing page into French
+rearrange the dashboard widgets
+check whether a domain name is available
+add a countdown timer to my presell page
+link my Instagram page to my ads account
+clicks per currency
+which currency brings in the most revenue
+revenue by language
+conversions per language
+breakdown by language
+profit per age
+breakdown by age
+which age brings in the most conversions
+conversions by age group
+cost per age group
+breakdown by age group
+sales per gender
+breakdown by gender
+which gender brings in the most cost
+cost by screen size
+revenue per screen size
+breakdown by screen size
+clicks per screen resolution
+breakdown by screen resolution
+which screen resolution brings in the most revenue
+revenue by payment method
+conversions per payment method
+breakdown by payment method
+profit per coupon code
+breakdown by coupon code
+which coupon code brings in the most conversions
+conversions by sales rep
+cost per sales rep
+breakdown by sales rep
+sales per affiliate manager
+breakdown by affiliate manager
+which affiliate manager brings in the most cost
+cost by time zone
+revenue per time zone
+breakdown by time zone
+clicks per invoice
+breakdown by invoice
+which invoice brings in the most revenue
+revenue by shipping method
+conversions per shipping method
+breakdown by shipping method
+profit per store location
+breakdown by store location
+which store location brings in the most conversions
+conversions by weather
+cost per weather
+breakdown by weather
+sales per interest
+breakdown by interest
+which interest brings in the most cost
+cost by income bracket
+revenue per income bracket
+breakdown by income bracket
+clicks per education
+breakdown by education
+which education brings in the most revenue
+revenue by political party
+conversions per political party
+breakdown by political party
+profit per phone brand color
+breakdown by phone brand color
+which phone brand color brings in the most conversions
+conversions by warehouse
+cost per warehouse
+breakdown by warehouse
+sales per employee
+breakdown by employee
+which employee brings in the most cost
+cost by supplier
+revenue per supplier
+breakdown by supplier
+clicks per tax rate
+breakdown by tax rate
+which tax rate brings in the most revenue
+revenue by size and color
+conversions per size and color
+breakdown by size and color
+profit per star rating
+breakdown by star rating
+which star rating brings in the most conversions
+conversions by newsletter
+cost per newsletter
+breakdown by newsletter
+sales per support ticket
+breakdown by support ticket
+which support ticket brings in the most cost
+cost by department
+revenue per department
+breakdown by department
+stop the campaign
+stop campaign 4
+pause my campaign in prosper202
+freeze the campaign for a week
+get the invoice out to the client
+drop shipping suppliers
+drop off the car
+end of quarter party
+what time does the store shut
+upgrade a customer from basic to pro
+stop the campaign now
+pause the campaign
+pause campaign 3
+pause campaigns
+stop all campaigns
+switch the campaign off until monday
+put campaign 9 on hold

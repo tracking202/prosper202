@@ -85,28 +85,23 @@ p202 commands --json report losers # and what that report prints (output_fields)
 `p202 commands --brief` is the catalog to read when choosing a command: each command
 on one line with its summary and the web UI pages it does (with each page's command
 line), then the pages no command does and where they are done instead. It is about
-10,000 tokens, prints as text even for an agent (`--json` gives it as JSON), and takes
+12,000 tokens, prints as text even for an agent (`--json` gives it as JSON), and takes
 a subtree like `p202 commands` does.
 
-`p202 search <words...>` matches your words against every command's name, aliases,
-description, examples, flags, the values its flags accept, and the tasks it runs: the
-web UI page that does the same ("Spy") and the words people use for it ("realtime
-traffic"). Plural forms, inflected forms (imported, charged), split words (real time,
-real-time) and common synonyms match (referrer/referer, offer/campaign, dead/broken,
-undo/revert, link/url, create/add/new/set up, delete/remove/get rid), the web UI's
-"redirector" reads as `rotator`, a command's own words and nothing more
-find it, in any order or opening with another word for the verb ("remove a goal" is `goal delete`),
-one sentence that asks for a new thing by its name, alone or with "for", "with" or "that" next
-("create a campaign for ...", "I need a goal"), finds the one command ending in `create` that makes it (a tracker has two), and "per"/"by" ask for a breakdown. Misspellings are not
-corrected: a word no command mentions is listed first ("No command mentions:
-language."; `unknown_terms` in JSON) -- the commands lack it or call it something
-else. Each result says why it matched and, when a flag value or a task
-matched, prints the command line to try. It lists candidates, best first (`--limit N`,
-default 5), and says when the first is not a confident match (`good_match: false` in
-JSON: it matched under three quarters of your words, it deletes something your words do not
-ask to delete, or it removes, renames, replaces or undoes something else than you asked); `--quiet` prints the first path
-alone, and only for a confident match with no unknown word whose first result scores at
-least 1.25 times the next (or whose words are a page's, a task's or a command's own, or ask for a new thing); otherwise it
+`p202 search <words...>` ranks commands by your words with a small table built into
+the program, learned from thousands of ways of asking for each command; it needs no
+network and calls no AI model. Say it your way ("who are my best customers"), or name
+the web UI page ("Spy"). When a request only adds a thing, the commands that take
+something away move down. A command that deletes, stops or replaces something is a
+confident match only for an order search understands to the last word ("delete tracker
+9").
+Misspellings are not corrected: a word search does not know is listed first ("No
+command mentions: campain."; `unknown_terms` in JSON). Each result says why it matched
+and, when a flag value or a task matched, prints the command line to try. It lists
+candidates, best first (`--limit N`, default 5), and says when the first is not a
+confident match (`good_match: false` in JSON); `--quiet` prints the first path alone,
+and only for a confident match with no unknown word that no other command is as likely
+as (or whose words are a page's or a task's own name); otherwise it
 exits 1 with the candidates in its hint. Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or
 when the words name a UI page no command does, which it answers with where that page's
 work is done instead.

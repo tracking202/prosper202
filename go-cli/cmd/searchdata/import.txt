@@ -1,0 +1,52 @@
+[import]
+restore setup from a backup
+load campaigns from json file
+bring setup from another server
+bulk create from a file
+Import entities from JSON
+import
+import from json
+load campaigns from file
+restore exported data
+bring my exported campaigns into this install
+upload a json of landing pages to create them
+check my import file without creating anything
+create 60 trackers from a json file
+keep going if some records in the file fail
+load traffic sources from backup.json
+I exported everything from the old server and now need those campaigns created on the new one from the file
+got a json with 200 offers from a partner, add them in one shot instead of typing each
+some rows in this file are probably bad, so do a trial run and count what would be added
+import campaigns from json
+load backup file
+restore entities from export
+put the records from trackers.json in here
+validate this json of landing pages without creating anything
+bring in 80 campaigns from file, skip bad ones
+recreate the setup i saved from the old server
+bulk create ad accounts out of a json document
+how many records would loading this file add
+the user exported their campaigns before reinstalling and now wants them back in the new install from that file
+a partner sent a json file with forty landing pages; add them all, and carry on past any that fail
+i dumped everything on staging, edited the file by hand, and now need those entries created on this install
+load my saved file
+bring back old setup
+put a backup back
+load a json file with all my offers
+new server, load what i saved from the old
+a friend gave me his setup file, add it
+check this file is good before loading it
+my old computer died but i kept a copy of my whole setup, how do i get it in here
+i saved my links and pages to a file last month and now this place is empty, refill it
+some rows in my old setup file may be bad, load the good ones and carry on past the rest
+load campaigns.json
+restore my backup file
+bulk load trackers, json
+bring the client's old setup in from json
+validate this entity file, don't write anything
+moving installs, load the dumped landers here
+ingest 300 campaigns from file, skip bad rows
+old server is dying, I exported everything last night and now need those records created on the new box
+template setup for new clients lives in starter.json, put its categories, campaigns and sources into this account
+dev generated a json with 80 campaigns, count what would load first, then we'll run it for real
+

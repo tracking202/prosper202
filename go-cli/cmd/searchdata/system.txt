@@ -1,0 +1,1111 @@
+[system cron]
+are scheduled jobs running
+when did background jobs last run
+is my crontab working
+hourly job not firing
+Show whether cron is ticking: rows and last run per job type
+system cron
+per cronjob_type, its row count and last run (time and age), then the last execution recorded in 202_cronjob_logs with its age.
+Rows record the slot a job ran for:
+the daily row is noon of its day (so before noon it reads as later today), the hourly row the start of its hour.
+The column is char(5):
+hour is the hourly tier, secon the per-minute one (a row a minute, by design).
+hourl is 'hourly' cut short, as development builds between 1.9.55 and 1.9.76 wrote it:
+their check never matched, so that tier ran every minute;
+past 100 such rows a note says so.
+The last execution is a scheduler's run, a cron job's or AutoCron's.
+From 1.9.78 the ping every signed-in page sends as it loads runs the tiers (their rows move) and records no execution;
+a note says so when that is all that ran.
+From 1.9.80 a note also says when conversion postbacks queued for your traffic sources have gone unsent because no cron run has taken them (traffic_source_postbacks under --json).
+--raw prints every row as the server returns it;
+under --json it adds the server's jobs and recent_logs arrays to the summary object.
+cron job status
+scheduled tasks alive?
+did my scheduled stuff stop working overnight
+when did the background tasks last go off
+nothing has updated since yesterday, is cron dead
+check the hourly and daily tasks are firing
+settings page says cron never ran, is that right
+show me each job type and its last run
+i set up the crontab line on the new server an hour ago, is it actually getting picked up
+nothing nightly seems to happen anymore, exports, cleanup, none of it, are the timed tasks even going
+print all the raw cronjob rows too, i want to see if the per minute one is skipping
+last scheduled run
+background work seems to have stopped on our server
+check when the hourly tasks last fired
+did i set up the crontab line correctly?
+are the scheduled jobs ticking every minute?
+show every cronjob row in raw form
+have the nightly tasks fired since tuesday?
+the client's reports have been frozen for hours, so i want to see whether the scheduler has executed anything lately
+after adding the crontab entry on the new droplet i need proof that each job type has actually been run
+my monitor should fail when the scheduler goes quiet, so check the last execution's age and exit non-zero if old
+background jobs stuck?
+nightly chores still running
+nothing's been updating itself
+is the timer on my server actually going off
+when did the automatic tasks last happen
+my host asked if the scheduled job is working
+did the every-minute thing stop after we moved servers
+the guide said to add a line to my hosting so it does things by itself, did that ever start
+my numbers froze since thursday and someone said the scheduled task probably died, how do i see that
+i switched hosting companies and want proof that the hourly and daily jobs are still firing on their own
+are background jobs running
+crontab dead?
+reports stuck since 2am, is the scheduler still firing
+host migrated us, did the crontab come across
+hourly tier hasn't moved, when did jobs last fire
+every raw scheduler row to debug a skipped hour
+stats froze overnight right when our VPS rebooted, I suspect the scheduled task never came back up
+AutoCron is on but I want evidence that something other than page loads is triggering the jobs
+monitoring script needs a non-zero exit code if the per-minute job on the tracking box has gone quiet
+
+[system dataengine]
+is report processing caught up
+state of the report rollup engine
+check the reporting backend
+Show data engine status
+system dataengine
+data engine status
+report processing backlog
+rollups stuck?
+has dataengine caught up yet
+are any hours still waiting to be crunched
+is my report rebuild finished yet
+the stats engine looks stuck, whats its state
+did yesterday's clicks finish getting processed for reports
+progress on rolling clicks into the reports
+i can see clicks coming in but overview shows zero, is the thing that builds the reports stuck
+kicked off a reprocess of november last night, want to know if the data engine is done with it
+cron is running fine but the summary numbers lag by hours, look at the engine behind the reports
+dataengine status
+is report processing behind?
+data engine progress
+are the rollups that feed reports caught up?
+how far along is the report rebuild?
+clicks show in spy but reports are missing them
+look at the state of the reporting engine
+does anything still wait to be crunched for reports?
+check whether the stats processor has a backlog
+i imported old traffic and the overview still looks thin, so see if the engine that prepares reports is finished
+the user complains that yesterday's figures are incomplete, so my first step is checking the report engine for unprocessed hours
+after the upgrade, confirm that the background aggregation of clicks into report rows is healthy and not stuck
+reports lag behind
+numbers caught up yet
+is it still crunching
+clicks exist but totals don't include them yet
+has it finished working through the older visits
+is the part that adds up reports stuck
+how far behind is the number crunching
+i see individual visitors in the list but the summary pages are half empty, is something still being processed
+after the upgrade it said it would rebuild my history, i want to know if that has finished
+the totals changed twice while i was looking, is the machinery that prepares the reports still busy
+report rollup lag
+rebuild progress?
+aggregation backlog
+clicks are in but reports lag, is processing behind
+how far along is the report reprocessing
+any hours still waiting to be crunched into stats
+is the rollup engine stuck on last week
+updated CPC on 400k clicks and the ROI pages have not caught up, how much is left to process
+visitor list shows today's traffic while overview says zero, so check whether the aggregation layer is chewing through it
+after the upgrade it started re-rolling history, I need its status before I send the client a report
+
+[system db-stats]
+how big is my database
+Show database table statistics
+system db-stats
+database table sizes
+how many rows stored
+what's filling my disk
+which part of the database takes the most room
+row counts for every table in the tracker database
+has 202_clicks gotten too big
+mysql is huge, what's taking up the space
+megabytes used by each prosper202 table please
+how large has 202_clicks grown
+hosting company says we're over on storage and i need to see which mysql pieces are the fat ones
+before i move servers i want to know rows and megabytes for each table so i can plan the dump
+everything feels slow lately, break down how many rows we're holding so i can tell what has blown up
+biggest mysql storage users
+db stats
+what is eating all the disk in mysql?
+how many records do our click logs hold now?
+the server disk is almost full, look at mysql
+row counts and sizes for every prosper202 table
+is our mysql data getting too large to handle?
+which click logs take up the most space?
+before suggesting a purge of old traffic, i want to know which tables hold the most data in total
+the host says mysql uses 40 gb, so give me the breakdown to find out exactly what is responsible
+i am planning a migration to a smaller server and need the size of each table to estimate dump time
+what's eating my storage
+which table is biggest
+host says my database is huge, what's inside
+size of each piece of stored data
+is the visitor history what fills up the disk
+how much has it saved in every part
+the hosting company sent a warning about space and i need to see which bits of the database are huge
+i'm told to look at the number of records per table before moving to a cheaper server, where's that
+everything got slow this year and a friend thinks one table has grown massive, help me find which one
+table sizes
+biggest MySQL tables
+row counts per table
+what's eating the disk on the tracking box
+how many rows sit in the clicks tables now
+which table ballooned after the native push
+need MB per table before we resize the RDS
+host is warning us about storage, tell me which part of the tracker's database is hogging it
+quoting a server migration, I need table by table volume so ops can estimate the dump and restore
+queries slowed down past 80 million clicks, show me how large each piece of the database has gotten
+
+[system errors]
+what went wrong on the server
+view the latest error log
+recent failures on my install
+Show recent system errors
+system errors
+recent system errors
+show error log
+what broke today
+what's been failing on the server lately
+did prosper202 log any mysql errors today
+something broke, where do i see the messages
+pull the latest 50 logged errors
+any database failures recorded since this morning
+page crashed and said it was recorded, show me
+a visitor clicked my link and got a database failure screen, i want to see what got logged
+stuff has been acting weird since the update, are there problems piling up behind the scenes
+support asked me to send over the newest errors the tracker has written down, can you grab like 25
+last 50 errors
+why does the setup page keep saying something failed?
+what has the tracker been complaining about lately?
+were any mysql failures recorded today?
+pull the latest logged faults from prosper202
+pages crash now and then, find the recorded reason
+print the ten newest error entries on the install
+a user got a database error page an hour ago, so read what the install logged about it then
+something broke after we moved servers, and i would like the last 200 recorded problems to look for a pattern
+my debugging starts with whatever failures the app itself wrote down recently, not the web server's own log files
+something broke, what happened
+recent things gone wrong
+got a blank page
+page said a problem was recorded, but where
+what's been failing on the server today
+show me the last 20 things that crashed
+any record of the glitches people keep hitting
+a red message flashed up while i was saving and vanished before i could read it, what was it
+support wants to know the exact failure text from this morning and i didn't write anything down at all
+my colleague says it keeps failing for her but not for me, look at what the program noted recently
+what's blowing up server-side
+last 20 MySQL failures
+recent exceptions
+clicks 500ing, anything logged on the tracker
+pull the error log, newest 100
+query failures since this morning's deploy
+postbacks bombing out, what is the box complaining about
+buyers keep getting a database error page on reports, I need the actual messages the install recorded
+support asked for the latest faults logged on our install, grab a couple hundred so I can forward them
+dl.php was choking during the push traffic spike, show whatever failures got written down around then
+
+[system health]
+is the server up
+when does my ssl certificate expire
+is my site reachable
+is my geoip file outdated
+ping the install
+Check system health and the TLS certificate (no auth required)
+system health
+Calls the unauthenticated system/health endpoint and, for an https base URL, checks the TLS certificate of its host first:
+a verified handshake on its own connection, with no HTTP request, so an expired certificate is reported as one instead of as a network error from the API call.
+ok, expiring (expires within --cert-warn-days), expired, hostname_mismatch, unknown_authority, invalid, unreachable;
+not_used for an http:// URL.
+tls_not_after, tls_days_left and tls_issuer describe the certificate the server sent (null when none arrived);
+When only the API call fails, it exits as that error does (3 network, 4 server).
+geoip_database is the GeoIP file's state (current, stale, missing, unreadable), build date and age, and warnings says so when it is not current.
+A warning leaves status healthy and the exit code as it is;
+is my tracker responding
+ssl certificate expired?
+system health check
+does my tracker's https certificate expire soon
+is the tracking server alive and answering
+warn me if ssl runs out within 30 days
+browser says connection not private on my tracking domain
+quick check everything's ok with the install
+is prosper202 down or is it just me
+clicks fell to zero ten minutes ago, first thing i want to know is if the server's even responding
+lets encrypt renewal failed last month on track.example.com, check how many days are left on the cert now
+need something for uptime monitoring that needs no api key and returns an error code when https is bad
+is prosper202 up?
+health check
+tls certificate expiring?
+ping the tracker without needing an api key
+is our tracking server responding at all right now?
+browser warns about an insecure connection on the tracker
+does the install answer, and is https fine?
+check the site's certificate and basic liveness
+the user says links do not open, so find out whether the server is alive and its https is valid
+add a step to our uptime script that fails when the tracker is down or its ssl nears its end
+i have no credentials for this install yet, but i want to know that the address i got really answers
+is it down?
+browser says not secure
+can people reach it
+is my site's padlock about to run out
+are my links dead or is it my wifi
+does the server answer at all right now
+warn me if the certificate ends within 30 days
+friends say my links show a scary privacy warning, is that a problem with my website's certificate or their phones
+i can't log in and can't tell whether the whole thing is offline, is there a quick alive check
+i'm paying for ads this minute, so just confirm the machine is up and its https is fine
+SSL about to lapse?
+tracker responding?
+cert days left
+uptime probe for the tracking box, no key needed
+warn if the TLS cert dies within 21 days
+Safari says tracking domain not private, check the certificate
+quick pulse on trk.example.com before I launch
+need something Pingdom can call without credentials that fails when the box is down or HTTPS is broken
+got burned when Let's Encrypt did not renew and clicks died, how long is the current one good for
+renewed the cert on the tracking domain an hour ago, is it valid and for the right hostname
+
+[system info]
+install settings
+versions
+database size
+geoip database age
+geolite build date
+Settings
+What Account › Settings shows: versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database
+system info
+Whether a newer release exists is not reported:
+the UI asks a remote service for that.
+geoip_database is the GeoLite2 City file every location lookup reads, from its own metadata:
+state (current, stale past stale_after_days, missing, unreadable), built_at and built_on, and age_days;
+reason says why when it is not current.
+geoip_refresh is its weekly refresh with the install's MaxMind account:
+whether the account ID and licence key are stored (never their values), how the last run ended (last_outcome, last_error) and when the next is due.
+The refresh is set up and run under Account › Settings › GeoIP database.
+Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:read.
+settings page info
+php limits here
+clicks recorded to date
+how many clicks has this install tracked in total
+do i need to run a database upgrade
+is memcache working on my server
+how big an upload can this server take
+when was the maxmind location file last refreshed
+total database size and php version please
+my revenue file keeps getting cut off when i send it, what are this server's upload settings
+city lookups look wrong, could be an old geo file, when was ours built and did its refresh fail
+hosting support wants php version, mysql version, memcache state and when cron last ran all in one place
+install environment overview
+php memory limit
+is caching switched on for this install?
+how many clicks have we recorded in total ever?
+does the database need an upgrade after new files?
+country lookups look wrong, how old is that file?
+how large a file may i upload here?
+support asked for our environment details, so gather the software versions, limits, database size and cron state in one go
+the weekly maxmind refresh may have failed, so look up how the last one ended and when another is due
+before i upload a 60 mb conversion file, find out what php limits this server allows and whether caching works
+describe my whole setup
+what's my server running
+location data too old
+support wants all my server details in one go
+what's the biggest file my server lets me upload
+how many clicks recorded here since day one
+is the country lookup file out of date
+visitors show up in the wrong city, i want to see how old the file that decides that is
+the helper on the forum wants my php, database and memory settings together, where do i copy those from
+i inherited this server and know nothing, give me the full rundown of what's installed and its limits
+memory_limit on tracker
+is GeoIP stale
+max upload size
+does the DB need upgrading after the file drop
+total clicks recorded since day one
+is memcache on, scaling to 2M clicks a day
+MySQL and PHP versions plus DB size, one screen
+geo targeting looks off, how old is the MaxMind city file and when is it next due to refresh
+network CSV upload keeps failing at 40MB, what PHP limits is this install running under
+filling in a support ticket and they want everything the settings page says about our server in one paste
+
+[system info | system version]
+what mysql release does our server run on?
+
+[system integrations]
+clickbank url
+jvzoo url
+instant notification url
+shopify webhook url
+3rd Party API Integrations
+The URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart and Shopify for this install
+system integrations
+Each integration's notification URL (INS, IPN, ZPN, webhook) on this install's tracking base, and whether its secret is stored (secret_stored;
+The secrets themselves are never shown.
+--wide shows the URLs in full.
+Needs an Admin or Super user key whose role has access_to_api_integrations (as Account › API integrations asks), and system:read.
+clickbank ins url
+shopify webhook address
+integration urls
+where do i get the jvzoo ipn url
+what address do i give paykickstart for sales notifications
+is my cart's secret key already saved in here
+need the zaxaa zpn link for this install
+which cart platforms already have a secret stored
+notification addresses for my checkout platforms
+want clickbank sales to show up in my tracker, what do i put in their instant notification box
+shop platform is asking where to send order webhooks, whats the right endpoint on our tracking domain
+moved to a new domain so i need all the ipn and webhook links again, full length not cut off
+store notification addresses
+where should my store send its sale notifications?
+i need the ipn link to paste into jvzoo
+is the secret for our cart software saved here?
+what goes in shopify so orders show up here?
+get the zaxaa zpn address for this install
+hook our online shop up, which address goes there?
+the user sells through several shopping carts, so collect the address each of them should notify when somebody pays
+i am setting up a store and must know both the webhook to register and whether its secret is stored
+no sales arrive from our cart platform, so compare the ipn address it uses with the one this tracker expects
+connect my shopify shop
+clickbank's notify me link
+where sales alerts go
+jvzoo wants an address, what do i enter
+the store wants a webhook, what goes there
+which address does paykickstart send my sales to
+did i save the secret for zaxaa already
+i sell through clickbank and they want some instant notification address, where on earth do i get that from
+my shop's orders aren't showing up here and i think i never gave it the address of this tracker
+i'm filling in a settings form at my checkout provider and it needs the web address that receives order messages
+JVZIPN endpoint for JVZoo
+what do I paste into PayKickstart to get sales
+is our ClickBank secret key saved on the tracker
+where should Zaxaa send its ZPN for our install
+Shopify store going live, which notification URL applies
+vendor side at ClickBank asks for an instant notification URL, need ours exactly as this tracker expects
+moved tracking domains so every third-party cart needs its new address, list them all with full URLs
+sales from PayKickstart never show up, first tell me if a secret is stored and which IPN link is right
+
+[system integrations record-held]
+record held sales
+held notifications
+sales in another currency
+currency mismatch
+Record the notifications an integration holds because they stated another currency
+system integrations record-held
+each goes through the checks a notification arriving now goes through, at most 200 a run.
+Run it again while `left` is above 0;
+run twice, each is recorded once.
+<integration> is paykickstart, shopify or zaxaa.
+Needs an Admin or Super user key whose role has access_to_api_integrations (as Account › API integrations asks), and system:write.
+record held shopify notifications
+unstick paykickstart sales
+count parked zaxaa orders
+sales in euros got held, count them now
+account's in euros now, process the waiting orders
+release held notifications from paykickstart
+shopify orders stuck because of the wrong currency
+run the parked zaxaa payments through again
+push through 200 more held notifications, still some left
+our shopify store sells in cad and the account was usd, i've switched it so please book those parked orders
+a pile of paykickstart sales never got counted since they came in gbp, i've switched to pounds, add them
+held_notifications says 312 for shopify and the account's in eur now, get them into my numbers
+process parked sales
+release held currency notifications
+shopify orders in euros were set aside, book them
+paykickstart sales got stuck because the money unit differed
+we fixed the account currency, take in waiting orders
+book the zaxaa payments that were set aside
+recover sales withheld for being in another currency
+run the next batch of held paykickstart notifications
+the account now counts in eur, so the 340 shopify orders kept aside for being in euros should be entered
+earlier zaxaa sales in gbp never appeared because we were on usd, and now that is changed, bring them in
+keep repeating this for paykickstart until none are left, since only 200 of the held payments go through each time
+orders stuck over currency
+let euro sales through
+release the waiting orders
+now in pounds, count the held shopify orders
+paykickstart sales were set aside because of dollars
+add the zaxaa sales that got parked
+finish recording the held orders, some remain
+my shop sells in euros and those orders weren't counted, i've since changed my account to euros so add them
+it told me 340 paykickstart sales are waiting because of the money type, now that it's fixed please book them
+the canadian dollar orders from my store never showed up as income, the setting matches now so bring them in
+release held Shopify sales
+book stuck EUR notifications
+replay held PayKickstart IPNs
+account is GBP now, book the parked Zaxaa sales
+post the Shopify orders stuck on currency mismatch
+200 processed, run the next batch of held PayKickstart
+currency fixed, now ingest what paykickstart had waiting
+store sells in euros and we ran dollars, I've switched the account over, now let those waiting orders through
+Zaxaa sent 340 sales in CAD while we were set to USD, setting is corrected, get them into the numbers
+ROAS looks awful because Shopify orders in another currency were set aside, so put them on the books
+
+[system isp-lookup disable]
+stop detecting mobile carriers
+turn off internet provider detection
+switch off maxmind carrier data
+Turn ISP and carrier lookup off
+system isp-lookup disable
+Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:write.
+disable isp lookup
+turn off carrier detection
+stop identifying visitors' providers
+stop figuring out which carrier each click is on
+quit recording visitors' internet provider
+network detection is slowing redirects, kill it
+i dont need comcast or verizon info, stop collecting
+privacy guy says no isp tracking, turn it off
+shut down the isp and carrier feature
+we never look at the comcast vs verizon stuff so just stop the tracker from checking that
+trying to shave milliseconds off each redirect, first thing to go is identifying the visitor's network provider
+lawyer told us not to collect which internet company people use so please deactivate that
+turn off isp lookup
+stop detecting internet providers
+we do not need to know visitors' internet providers
+switch off finding the mobile carrier for each click
+redirects feel slow, drop the internet provider step
+quit identifying which isp a click came from
+make the tracker ignore mobile operators from now on
+no more internet provider data on new clicks please
+our privacy officer does not want visitors' network providers identified, so shut that feature down for the whole install
+nobody here reads the carrier report, and i want to save the extra lookup on every click by disabling it
+the provider database licence lapsed, so i should stop the tracker from resolving isps until we decide about renewing
+don't identify internet providers
+stop checking phone companies
+no more provider names
+turn off the thing that finds each visitor's carrier
+i'd rather not record who people's broadband is with
+save time by not identifying each visitor's internet company
+that provider database isn't worth it, stop using it
+my lawyer prefers we collect less, so quit working out which phone network or internet company a visitor uses
+every visit seems a hair slower since we began looking up the provider, please switch that part off
+we stopped paying for the file that names internet companies so there's no sense in using it any more
+stop carrier detection
+kill ISP resolution
+no more carrier data
+not using carrier rules, shut that lookup off
+switch off the ISP database lookups on clicks
+privacy guy says stop recording visitors' internet providers
+desktop only now, carrier lookup is wasted cycles, off
+redirects feel slow and we don't use telecom rules any more, so stop resolving the provider on each click
+MaxMind ISP licence is not getting renewed, turn that lookup off across the install before it goes stale
+EU client doesn't want us logging which provider each visitor comes from, flip that setting off please
+
+[system isp-lookup enable]
+start detecting mobile carriers
+track visitors internet provider
+switch on maxmind carrier data
+Turn ISP and carrier lookup on (refused while the ISP database is missing)
+system isp-lookup enable
+Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:write.
+enable isp lookup
+turn on carrier detection
+start recording internet providers
+show me which provider my clicks come from
+switch carrier lookup back on
+begin detecting verizon vs t-mobile on clicks
+isp is blank for every click, turn it on
+activate internet provider detection for the install
+the maxmind file is uploaded, now start using it
+running pin submits where only vodafone users pay so i need the tracker recording the network from now on
+bought the maxmind isp file and dropped it on the server, go ahead and flip the feature on
+somebody disabled provider tracking last month and i want it working again starting today
+turn on isp lookup
+start detecting carriers
+i want each click's mobile operator recorded from now
+begin recording visitors' internet providers
+the isp report is blank, switch that feature on
+activate provider detection now that the database is uploaded
+make new clicks carry their network name
+get verizon and t-mobile identified on incoming clicks
+the user bought the maxmind provider file and copied it to the server, so the lookup can be switched on
+we are launching a carrier billing offer and need every click tagged with its operator, which does not happen today
+someone turned provider detection off last month, and the media buyer wants it back for the telecom campaigns
+start showing internet providers
+record verizon or t-mobile
+begin naming phone networks
+i want to know which phone company visitors use
+start working out each visitor's internet company
+the provider column says unknown, get it going
+i bought the provider database, now start using it
+my offer only works for vodafone customers so i need the tracker to begin noting which network people are on
+the file with internet company names is uploaded to the server, what's the next step to make it work
+i'd like future visitors to be labelled with who they get their internet from, please turn that on
+start carrier detection
+ISP resolution on
+want Verizon vs AT&T
+running carrier billing offers, turn on telecom detection
+pin submits need operator data, activate it on clicks
+bought the MaxMind ISP file, switch the lookup on
+carrier column is blank, start resolving it
+mVAS campaign in Thailand goes up tomorrow and I need clicks tagged by operator, so flip that feature on
+uploaded the provider database to the server last night, now make the tracker actually use it on new clicks
+want to bid down wifi and up on 4G carriers, so we should begin recording who the provider is
+
+[system isp-lookup show]
+is carrier detection on
+do i have the isp database
+check internet provider detection setting
+Whether ISP lookup is on, and whether the ISP database it needs is in place
+system isp-lookup show
+isp lookup status
+provider detection working?
+are we tracking verizon vs t-mobile or not
+does this server have the maxmind provider file
+why is isp empty on all my clicks
+is internet provider detection active
+is the maxmind isp file in the right place
+does this install record the visitor's internet provider
+before i buy an offer that only takes at&t users, can my tracker even tell phone networks apart
+i copied the isp database over ftp, can you check it was found, don't switch anything on yet
+provider report only shows unknown, is that setting off or is the file it needs missing
+is carrier detection on?
+isp database present?
+does our tracker currently identify internet providers?
+check if the internet provider file is installed
+why are all internet providers unknown, is that off?
+can this install tell verizon from comcast?
+see whether isp lookup could be enabled here
+is the maxmind isp file on the server yet?
+the carrier column is empty for all clicks, so find out if the lookup is off or its database missing
+i only want to read the current state of provider detection, not alter it, before the user buys the file
+before we plan a campaign by mobile operator, confirm that operator detection works here and its data file is loaded
+are providers being recorded
+is carrier naming on
+provider file in place?
+why don't i see any phone company names
+did we ever switch on the internet company detection
+do i have the file needed to recognise carriers
+check whether visitors' networks are being identified at present
+before i buy the provider database, is it already there and is the feature running
+all my visitors say unknown for internet company, is that because the option is off or the file is missing
+someone told me this can name mobile networks, can you check if mine is doing that at the moment
+is carrier lookup on
+carrier detection status
+click ISPs all blank, feature off or missing file
+did someone switch off operator detection
+is the provider file actually on the server
+is telecom lookup active before I build rules
+about to build carrier rules for a South Africa pin submit, does this install even resolve operators at the moment
+ops says they installed the MaxMind ISP file, confirm the tracker sees it and whether the setting is on
+carrier report is one giant unknown row, tell me if it's a setting or the database not being there
+
+[system login-log]
+sign-in attempts
+login history
+failed logins
+Sign-in attempts to this install, newest first: who, when, from which IP, and how each ended
+system login-log
+The attempts Account › Settings lists (its last 50 by default;
+--limit up to 500).
+Each row is the user name typed, the time (login_time, unix seconds), the IP address and how it ended (status):
+passed, failed, or not_completed — the password was right but a database failure stopped the sign-in, which the sign-in throttle does not count.
+login_success is true for passed alone.
+--status lists one of them.
+Throttled and token-refused attempts are not recorded.
+Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:read.
+failed login attempts
+who accessed the tracker
+is someone trying to guess my password
+which ip addresses have been logging into the tracker
+show the last 200 sign ins
+was my assistant in the tracker yesterday
+list only the failed sign-ins
+any strangers getting into my account
+i got a brute force warning about our server, want to see everyone who tried to get into prosper202
+an ex employee might still know the password, check whether his username has been used recently
+user says she can't get in even though the password's right, look at what happened on her tries
+failed sign-ins
+who logged in recently?
+login attempts
+is someone trying to guess our admin password?
+which addresses did people get into the tracker from?
+list the last 200 sign-in attempts
+did maria get into prosper202 this morning?
+show only the wrong password tries
+check for logins at strange hours or from strangers
+the owner got a suspicious email about his tracker account, so review every recent attempt to sign in there
+a teammate insists her password is right but she cannot get in, so see how her latest tries ended
+for the security review i need the user name, time and address of everyone who got in during recent weeks
+has anybody broken in
+strange logins last night
+who's been signing in
+someone keeps guessing my password, from where
+did my assistant actually get in this morning
+show only the wrong password attempts
+was there a login from another country this week
+i fired someone on wednesday and want to see whether they opened the tracker after that, and from what address
+i got locked out and fear a stranger keeps trying my name, can i see each attempt
+my co-owner says the password doesn't work for her, look at whether her tries came through as refused
+failed logins this week
+brute force attempts?
+fired a buyer Friday, did he get in since
+show only the bad password attempts, last 500
+what IP did the client user come from
+any sign-ins from outside our office range
+somebody changed my payouts at 3am and I want to know which user was logged in and from what address
+account manager says he can't get in, are his attempts hitting the tracker and how are they ending
+SOC2 auditor wants the access history of the tracking platform, usernames, times and source IPs
+
+[system metrics]
+sync jobs stuck in queue
+active server alerts
+how far behind is the queue
+monitoring counters for the server
+Server metrics: sync counters, the sync job queue (queued, running, lag), recent spans and active alerts
+system metrics
+alerts.active lists a failure spike or a queue lag past its threshold (P202_ALERT_FAILURE_SPIKE, P202_ALERT_QUEUE_LAG_SECONDS on the server).
+Needs an Admin or Super user key with system:read.
+server metrics
+sync queue lag
+any alarms going off
+how many sync jobs are waiting in line
+did a burst of failures trip any alarm
+is background syncing backed up
+recent spans and counters from the server
+are sync jobs running or just piling up
+how far behind is the syncing backlog
+we copy between two installs and it seems slow today, what's waiting and what's in progress
+hooking the tracker into grafana, i need the numbers and warnings it exposes through the api
+i set the queue lag threshold env var at 300 seconds, has that alert tripped
+active alerts
+is background work piling up behind the api?
+how many sync jobs are queued versus running?
+is any failure spike alert firing now?
+recent spans and job counters from the api
+grab the numbers our monitoring board needs right now
+has the lag in copying installs passed its threshold?
+copying between installs feels stuck, so look at how much background work is waiting and how far behind it is
+i am wiring this install into grafana and want counters, queue delay and alert state from one call
+the on-call agent was told that sync failures jumped, so read the server's own counters and any alert it raised
+is copying backed up
+any server alarms active
+jobs waiting to run
+is something piling up behind the scenes
+are the copy jobs between servers falling behind
+has the server raised any warnings about repeated failures
+how many transfers are waiting, and how late
+i asked it to copy everything to the other machine and nothing happens, is there a line of jobs waiting
+our tech person wants the counters and any active warnings from the server, not the sales figures
+transfers used to take a minute and now take an hour, i'd like to see how clogged things are
+sync queue depth
+any active alerts firing
+job lag on server
+profile sync jobs backing up, how many are queued
+is the failure spike alarm tripped right now
+Grafana needs queued, running and lag seconds
+how many sync jobs are running vs waiting
+replicating 900 campaigns to the backup box is crawling, show the server's job counters and how far behind it is
+got a queue lag threshold set in the env, has it been crossed and what does the server report
+want telemetry off the API server, counters and recent spans, to see why sync requests keep timing out
+
+[system retention delete-before]
+delete old clicks
+delete click data before a date
+purge old click data
+preview a click deletion
+Schedule the deletion of all click data from before a day (irreversible; previews and asks first)
+system retention delete-before
+Schedules what Account › Settings › Advanced › "Delete click data from before" does:
+A click visited again that day or later is kept whole.
+Setup data is kept.
+It cannot be undone.
+It always previews first (POST …/delete-before?dry_run=1) and says how many clicks and rows would go now, then asks (--force skips the question, never the preview;
+--dry-run ends with the preview).
+The write carries the cutoff_time the preview named and the server schedules only that, so it never schedules a different cutoff than was shown.
+Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:write.
+delete clicks before 2025
+purge old history once
+wipe everything before july
+get rid of all history from before 2024-06-01
+erase clicks older than january 1st, one time
+clear out ancient traffic records to free disk space
+one-off cleanup of records prior to 2023
+remove last year's traffic records from the whole install
+how much would go if cut at march 1
+disk is 95% full and i dont need any clicks from before 2025-01-01, schedule them to be removed
+we bought this install from another guy and want his history gone, everything prior to the takeover date
+just preview it, how much disappears if i drop all the clicks from before last october
+purge clicks before 2025
+delete old click data
+wipe 2023 traffic history
+erase every click recorded earlier than june 1 2025
+the disk is full, dump last year's traffic once
+one-time cleanup of traffic older than this january
+how many visits would go if cut at 2024-07-01?
+drop all visits from before our march 3 rebrand
+schedule a one-off removal of ancient click records
+the client only wants this financial year kept, so remove all clicks from before april 1 in a single purge
+preview how much would disappear if we threw out everything prior to 2025-10-15, and schedule nothing until the user agrees
+test traffic from the setup months pollutes our all time figures, so clear every visit that predates our may launch
+erase everything before 2024
+wipe visits before march
+dump ancient visits once
+clear all visitor records from before we relaunched
+one-time clear out of clicks prior to 1 july
+first two years are rubbish, wipe those visits
+how much vanishes if i clear before 2025
+we bought this business in june and don't want any of the previous owner's visitor history left on it
+my disk is nearly full and i never look at last year, can i clear those visits in one go
+a customer contract says traffic from before 1 april 2025 must be destroyed, do that but keep my campaigns
+dump clicks pre 2025
+one-time purge before 2024-07-01
+clear out old traffic
+wipe everything older than New Year, once, setup stays
+preview clicks lost if I cut at March 1
+disk full, flush all click history up to June
+schedule a single cleanup of pre-rebrand traffic
+taking over a seasoned install from another agency, erase every click recorded before our start date of April 15
+GDPR request from legal: last year's visitor data has to be gone, show the row counts first, then queue it
+drive is at 95 percent, one-off chop of all traffic from before 2025-10-01 without changing the nightly setting
+clear all clicks from before june
+clear all the old click data
+clear out last year's clicks for good
+
+[system retention set]
+change the retention setting
+turn on automatic click deletion
+Set automatic click-data deletion (0 keeps all) or request-header days; asks when it would keep less
+system retention set
+--days sets how many days of click data the cron job's automatic deletion keeps (0 to 36500;
+--request-headers-days sets how many days each click's request headers (the codes and flags bot checks read) are kept (1 to 36500;
+a click deleted sooner takes them with it.
+Give either or both;
+for the whole install.
+When a new value keeps less than the current one (turning deletion on, or a shorter period) it asks first, because what the cron job deletes cannot be recovered;
+--force skips the question.
+Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:write.
+keep 90 days clicks
+nightly cleanup after 180d
+never delete my clicks
+make the tracker forget traffic after a year
+only hold on to six months of history
+turn off automatic deletion, keep everything
+store request headers for just 30 days
+have old history clean itself up each night
+change click history to 400 days
+db is always growing so from now on anything older than six months should get removed on its own
+our privacy policy promises visitor records are gone within three months, set the tracker so that's actually true
+i want bot check headers around for longer, like 120 days, but leave the click setting alone
+keep clicks 90 days
+auto delete old clicks
+never delete click data
+automatically drop traffic once it is a year old
+stop the tracker from purging old visits every night
+shorten how long request headers are kept: 14 days
+set click data retention to 180 days
+we want visits to expire automatically after six months
+change the header storage period to 30 days
+our privacy policy says visitor records may live 13 months at most, so have the install remove older ones itself
+someone turned on nightly purging and history is vanishing, so set it back to keeping everything forever
+the database grows by 2 gb a week, so make it a rolling window of 120 days of clicks
+forget visits after 90
+don't discard my history
+keep only six months
+make it tidy old visits itself every night
+i never want any click removed, ever
+privacy rules say hold visits one year only
+hold the browser details for only 14 days
+i'm tired of clearing old visits by hand, let it drop anything past 180 days without me asking
+last year's figures disappeared because it was cleaning up on its own, tell it to hold on to everything
+our privacy notice promises we don't hold visit records longer than thirteen months, so make the system do that
+rolling purge at 180
+never auto-delete clicks
+start trimming traffic data nightly, anything past a year
+hold request headers for 14 days only
+turn off automatic click purge, I need full history
+bump data retention from 60 to 400 days
+push volume is 3M clicks a day, have the box drop anything older than 45 days by itself
+client's DPA caps us at 13 months of visitor data, make the tracker enforce that on a rolling basis
+fingerprinting headers are bloating the disk, shorten how long those stick around but leave clicks alone
+
+[system retention show]
+request header retention
+how long request headers are kept
+retention setting
+Show automatic deletion (0 keeps everything), request-header days and any scheduled one-off deletion
+system retention show
+click data older than this many days is deleted each night (0 keeps it).
+each click's request headers (what bot checks read) older than this many days are deleted by the hourly run (a click deleted sooner takes them with it).
+a one-off deletion `delete-before` scheduled — the cron job deletes every click all of whose visits were recorded before cutoff_time (midnight that begins `before`);
+clicks_remaining counts those still there.
+An install that scheduled one before cutoff_time existed shows through_click_id instead (cutoff_time null):
+the clicks below that id go.
+null when none was scheduled.
+how long clicks kept
+click deletion settings
+data retention period
+does this install throw away old clicks by itself
+are my clicks from 2023 going to disappear
+is there a one time purge coming up
+how many days of request headers do we store
+what's the nightly cleanup set to
+check if somebody turned on nightly click deletion
+i can't find anything older than march, is the tracker set to throw away old history
+a cleanup got scheduled last week, tell me the cutoff and how many clicks are still left to go
+client contract says we hold a full year of clicks, can you confirm what the tracker does now
+click retention policy
+current auto-delete setting
+click storage period?
+is old traffic being removed automatically here?
+why did our clicks from last winter disappear?
+check whether a one-off deletion is still scheduled
+after how many days are request headers dropped here?
+see the data retention settings without touching them
+how many clicks remain in the scheduled purge?
+the privacy questionnaire asks how long we store visitor clicks, so read what this install is set to do
+i need to know if last year's clicks are safe for a yearly report, so check the automatic removal rules
+yesterday we scheduled a big purge, and i want to see its cutoff and how much is still waiting
+is old data erased
+how long visits stay
+will my history disappear
+does this thing throw away clicks on its own
+last january is gone, is there some automatic cleanup
+how many days of visitor details do we hold
+is a big deletion still waiting to happen
+i'm filling in a privacy form that asks how long we store visitor records, what is ours set to
+somebody scheduled a wipe of old visits last week and i want to know whether it's done or still going
+before i rely on comparing with two years ago, tell me whether anything gets removed after a while
+click history window
+is auto-purge on
+any pending wipe?
+did somebody schedule a one-off click deletion
+what's our current data window, 90 or 365
+how many clicks left in the purge I queued
+how long do we hang on to request headers
+last year's numbers look thin, is this install set to throw old clicks away after some number of days
+filling out a vendor security form, what does our tracker do with old visitor data right now
+ran the pre-June cleanup Tuesday and want to know if it finished or is still chewing through rows
+
+[system traffic-source-owners repair]
+return traffic source to its user
+traffic source under the wrong user
+fix ownership of a traffic source
+Move a traffic source back to the user whose traffic source accounts name it (asks first)
+system traffic-source-owners repair
+Moves the source to the user `show` names under repair_to;
+--to-user-id moves it to another user whose accounts name it, the only way to move an ambiguous source.
+--all moves every source the report names a user for, and leaves the ambiguous ones.
+It reads the report first, says what it would move and asks (--force skips the question);
+one changed since is left (skipped:
+Only the source's user changes.
+Its accounts' clicks are queued for the cron job's report rollup.
+Each move is logged on the server.
+Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), whose user may act on both users (Account › Users' rule), and system:write.
+repair traffic source owner
+return outbrain to maria
+give me taboola back
+taboola ended up under the wrong login, return it
+put everything back under its rightful login
+fix ownership of traffic source 12
+someone else's login took over my facebook, reverse that
+hand the ambiguous network over to user 7
+move all the ones with a clear owner
+that ownership report names maria for outbrain, go ahead and hand it over to her login
+renaming it years ago put my native network under a different login, and i want it returned to me
+number 31 is marked ambiguous but we know it belongs to john, so hand it to his login without asking
+return source to owner
+fix misplaced traffic source
+move taboola source back
+taboola ended up under the wrong person, return it
+hand google ads back to its rightful buyer, sam
+put all misfiled ad platforms back where they belong
+sam renamed my taboola and now sam has it
+transfer an ambiguous source to user 12 explicitly
+return every wrongly assigned ad platform in one go
+the report says source 17 should belong to dana because her accounts use it, so move it to her now
+the ownership report names a rightful person for nine ad platforms, so correct all nine of those in one go
+it could not decide between two people for outbrain, but the admin names ben, number 6, so ben gets it
+give maria google back
+return facebook to me
+hand bing to lee
+my ad site moved to a coworker, undo it
+hand every misplaced one back to the right user
+number 14 should belong to user 3, move it
+tom's bing entry landed under me, return it
+after somebody renamed it, my ad network vanished from my login and appeared in jo's, please return it to me
+the list says six of them sit with the wrong person, put all the clear cut ones where they belong
+nobody is sure whose this one is, but we agreed it should go to user 5 so place it there
+return Marco's source
+return all misplaced sources
+reassign source 14's owner
+rename bug put Taboola under another buyer, fix it
+source landed in Dana's login, return it to Luis
+hand every wrongly owned source to its real owner
+ambiguous source 22, assign it to user 9 explicitly
+one of my buyers can't see his PropellerAds source any more because it jumped to another login, put it back
+the ownership report names a rightful user for eleven sources, go ahead and move the lot, skip unclear ones
+Outbrain sits in the admin's account while all the accounts on it are Jen's, transfer it over to her
+
+[system traffic-source-owners show]
+missing traffic source
+traffic source taken by another user
+traffic source in the wrong account
+move a traffic source back
+List the traffic sources other users' accounts name: who has each now, whose accounts name it, and what a repair would do
+system traffic-source-owners show
+One row per source:
+the user it is in now, each user whose traffic source accounts name it (with their accounts, clicks and conversions), repair_to (the user `repair` moves it to without --to-user-id;
+blank when ambiguous) and why it is ambiguous:
+owner_has_accounts (its own user has accounts on it too), several_users, saved_after_rename (an account was saved after the source, or in its second:
+the shape the API made before 1.9.77), no_such_user, deleted_user (a source never moves into a deleted user's account;
+a switched-off user's is shown and still repaired).
+No move clears a source marked owner_has_accounts or several_users:
+another user's accounts still name it wherever it is.
+--json carries the account ids and custom variables too.
+variables says `not recorded` for a source with custom variables:
+automatic says what the server's cron job does by itself:
+`split within the hour` where every other user's account was put on the source after it was last saved (each of those users gets a copy;
+nothing moves), or `no:` and why (may_be_theirs, same_name, no_such_user, deleted_user).
+Splits of the last 30 days, the cron job's and users', are listed under the table (splits in --json).
+Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:read.
+traffic source ownership report
+sources with wrong owner
+networks under wrong login
+is my taboola sitting under somebody else's login
+settings shows a warning about traffic source owners, details?
+are any ad networks filed under the wrong person
+are any sources sitting under the wrong user
+what would an ownership repair change
+which ad networks are tangled between our logins
+one of my media buyers says his google vanished, is it sitting under some other person now
+before moving anything i want to see which sources are mixed up between users and how many clicks are involved
+we have 5 logins on this install and some networks look tangled between them, which ones and why
+misassigned traffic sources
+which ad platforms are filed under the wrong person?
+settings warns that some platforms belong to someone else
+which buyers' setups hang off somebody else's ad platform?
+why is outbrain flagged as ambiguous between two people?
+what would fixing source ownership change, just report it
+are any ad platforms mixed up between our buyers?
+an admin notice mentions sources in the wrong account, so list who holds each one and who really uses it
+before moving anything, review every ad platform with mixed ownership, including the clicks and conversions tied to each buyer
+juan cannot find his mgid source any more, so look for sources that now live under a different user
+whose facebook is this
+entries under wrong login
+mixed up between users
+my ad network is missing, who has it now
+which ad sites ended up with the wrong person
+are our users tangled in each other's setup
+before fixing the mix-up, show what belongs to whom
+a warning says some places we advertise are used by one user but held by another, let me see which
+two of us share this install and one of my ad networks vanished, i think it's sitting under his name
+i don't want anything moved yet, just explain which ones are mixed up and why you can't tell the owner
+sources in wrong logins
+mismatched source ownership
+whose Taboola is this
+sources under one buyer but holding another's accounts
+why did my MGID source vanish from my login
+any sources shared by accounts of several users
+see what an ownership fix would change, touch nothing
+settings page is nagging about traffic sources belonging to the wrong user, give me the details behind that notice
+two buyers both claim the Zeropark source, I need to see whose accounts and clicks are sitting on it
+before I move anything, which sources are flagged ambiguous on ownership and what is the reason for each
+
+[system traffic-source-owners split]
+traffic source shared by two users
+give each user their own traffic source
+split a shared traffic source
+Give each user whose traffic source accounts name a source a copy of their own (asks first)
+system traffic-source-owners split
+For a source that accounts of more than one user name (owner_has_accounts, several_users), which no move clears.
+The source stays in the account it is in;
+To have the source end up with another user, move it there first with `repair --to-user-id`, then split it.
+It reads the report first, says what it would copy and asks (--force skips the question), and sends back the owner and users it showed:
+a source that changed since is refused.
+Nothing is copied for a deleted user.
+logged on the server.
+split shared traffic source
+separate copies per user
+stop sharing taboola
+we both buy through network 8, separate us
+john and maria should each have their own google
+moving it won't help, both of us use it
+break up a source several users are sharing
+split source 22 so john and i stop sharing
+duplicate this ad network for everyone who uses it
+the ownership notice never goes away because three buyers share one source, so each should get their own
+my partner and i both run under the same tiktok entry and i want us untangled with our clicks intact
+repair says several_users so nothing can clear it, do the thing where everyone ends up with a separate source
+separate duplicate per person
+duplicate source per user
+two users' accounts hang off one source, untangle them
+give each buyer a separate facebook ad platform entry
+moving mgid did not clear the shared ownership warning
+ana and ben both use platform 23, separate them
+break one jointly used platform into one per person
+source 9 is marked several_users, resolve that
+both dana and another buyer rely on this platform, so nobody can simply take it and each needs their own
+repairing source 31 only shifts the problem to the other person, so make each of them one with identical variables
+the media buyers accidentally share one native ads platform, and i want one for each without losing past clicks
+separate our shared google
+stop sharing one taboola
+one copy per person
+two colleagues use one ad network, separate them
+moving it doesn't help, duplicate it per user
+anna and i both use number 9, untangle us
+give everybody attached to this one their own version
+the warning keeps returning because both of us really use that ad site, so let each keep a private one
+it belongs to neither of us alone, we both have accounts under it, can we stop stepping on each other
+i moved it to lee and now i'm the odd one out, so create one for each of us
+separate copy per buyer
+divide shared Meta source
+two buyers, one source
+clone source 31 to every user holding accounts there
+Ana and Tom share one MGID, give each one
+shared source stays flagged after moving, copy it instead
+break the communal Google source apart by user
+three buyers hang accounts off the same Revcontent source, each should end up with their own and keep clicks
+moving it back only shifts the problem since both logins have accounts there, so duplicate it for each owner
+agency restructure: every buyer needs an own version of the shared ExoClick source, variables included, accounts repointed
+
+[system version]
+which release am i running
+what version is installed
+prosper202 and system version numbers
+Show Prosper202 and system version info
+system version
+prosper202 version
+what release is this
+tracker version number
+which release of prosper202 am i running
+are we on 1.9.80 or older
+version of the software on the server
+tell me the installed prosper202 build
+just the release number, nothing else
+check what version my install is at
+opening a support ticket and the first question is which release i have, how do i find that
+i have two installs and think one is older, what's this one's release number
+a blog post says the feature needs 1.9.78 or later, whats my copy running
+what release is this?
+version number please
+which build of the tracker are we on?
+tell me the exact prosper202 release installed here
+is this server already on 1.9.80?
+print only the release number, no other details
+does the install run the same release as staging?
+find the version string for a bug report
+a feature i want appeared in a certain release, so read which release this server runs before i try it
+support's first question is always which version of the tracker we have, so fetch that for the ticket
+my script picks its api calls by server release, so the opening step is to ask the install for that
+which release is this
+how old's my copy
+is mine 1.9.80
+what number should i tell the support people
+did yesterday's upgrade really go through, which number now
+forum says newer than 1.9.70, what am i on
+tell me the edition installed here
+i'm reading instructions written for a certain release and need to know whether mine is the same one
+my friend has a button that i don't have, maybe our copies differ, what number is mine at
+just the release number of the program and the server please, i'm filling in a help request
+what build is this
+tracker release number
+which p202 version
+are we on 1.9.80 or still behind
+need the build number for a bug report
+did the deploy actually bump the release
+staging and prod on the same release?
+integration spec needs the exact Prosper202 release we run, plus whatever the server says about itself
+a teammate mentioned a feature that I cannot find, which release is our box actually on
+upgraded over the weekend and nobody confirmed it took, just tell me the version string the server reports
+

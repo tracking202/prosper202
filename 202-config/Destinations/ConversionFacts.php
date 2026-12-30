@@ -38,6 +38,8 @@ final class ConversionFacts
      *        that captures identity; null otherwise or when the click has none
      * @param array<string, string>|null $recordedConsent the consent signals of the visitor's own recorded yes
      *        (RecordedYes::signals()), set for a visitor who may be in Europe; null when the destination's stand
+     * @param OpenAiStrategy\Decision|null $strategy the ChatGPT Ads optimization strategy's decision, when the
+     *        destination's strategy is in force for the conversion: whether it goes as the goal, and its amount
      */
     public function __construct(
         public readonly ?int $convId,
@@ -62,6 +64,7 @@ final class ConversionFacts
         public readonly bool $ipIsNetworkOnly = false,
         public readonly ?\Closure $beforeTransport = null,
         public readonly ?array $recordedConsent = null,
+        public readonly ?OpenAiStrategy\Decision $strategy = null,
     ) {
     }
 

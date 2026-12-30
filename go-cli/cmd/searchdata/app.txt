@@ -1,0 +1,1566 @@
+[app create]
+add a mobile app
+register an app
+Register an app from a store link or an app key (claims its stored postbacks)
+app create
+--platform is read from the key's shape when left out).
+The server reads the link, so every client parses it the same way.
+add my iphone app
+register new app
+track my android game
+start tracking installs for com.bluefin.budget
+heres my google play link, set it up
+i want to add id1482093377 to the tracker
+get our workout thing from google play tracked here
+new android app, count installs up to 3 days
+hook up our app store listing so installs count
+we just launched on google play and i need prosper to know about it, how do i put it in
+adding a second app today, ios, call it Pocket Garden in the reports and trust test signals
+apple has been sending us postbacks but the app was never set up here, claim them for id 990231145
+register our ios game
+start tracking installs
+onboard an android package
+add com.lumafit.coach so its installs get counted
+turn this play store url into a tracked app
+our client launched on the app store, register it
+make a mobile record from apple id 1482203794
+postbacks arrived before we had anything configured, claim them
+new android title, attribution window should be 14 days
+the user pasted a google play link and wants installs from it measured from today onward
+i need to bring our second mobile game into the tracker, named Tile Harbor, with play integrity in observe mode
+nothing about this iphone app exists in prosper202 yet, so enter it using the store address they sent
+add my phone game
+start following our app
+add play store address
+my kid's puzzle game needs to be in here
+we launched on iphone, get it into the system
+here's the google play address, take it from there
+i only know the number from apple's store page
+we just released a meditation thing for android and nothing in here knows it exists yet, please set it up
+i want downloads of our recipe app counted, all i have is the web address where people get it
+friend built us a taxi app, its id is com.bluecab.rider, please make it known here so its downloads get counted
+onboard new ios title
+add com.lumo.fitness
+put 1498273310 on file
+client's puzzle game just launched, set it up
+get our play store build into the tracker
+orphan skan postbacks for 6471120985, claim them
+add the android build, 30 day lookback window
+new client handed me an itunes link, i need their product in here before spend goes live
+we're running UAC on com.brightcash.wallet tomorrow and the tracker has never heard of it, get it in
+set up the casino title from its market:// url, cap installs at 1000 a minute, CTIT floor 20s
+register our android app by its google play link
+start tracking installs for com.lumina.notes
+set up the app from https://apps.example.com/us/app/id1553310827
+new ios app, app store id 1290048831
+connect a mobile game so we can count installs
+register the app and accept test signals while we integrate
+add an android app that gives installs 14 days after the click to count
+new android app requiring a play integrity pass before an install counts
+add the android app and only observe integrity verdicts for now
+register the app and let it pay goals from revenue it reports
+new app where goals reached too fast are held and not paid
+add an app called Sleep Coach with a note saying client owned
+we have postbacks for an app nobody registered, claim them
+register the app, installs under 20 seconds after the click should be flagged
+android app setup with a limit of 1000 installs a minute
+new mobile app
+create a mobile app
+set up a mobile app
+make a new mobile app
+i need another mobile app
+add an app
+new app
+create an app
+set up an app
+make a new app
+i need another app
+
+[app delete]
+remove a registered mobile app
+unregister an ios or android app
+stop measuring an app
+Delete an app registration (its SKAN encodings go with it; claimed postbacks keep their owner)
+app delete
+remove an app
+kill app 7
+drop our old game
+get rid of registration 12, we shut it down
+sleep sounds for iphone is dead, take it out
+what would i lose if i removed app 4
+wipe apps 3,5 and 9 in one go
+we sold that game, stop having it in here
+typed the wrong package name, get rid of com.blufin.budget
+added the same android game twice by accident, need to kill the duplicate without messing up the other
+client left so his ios game shouldnt be in our account anymore, remove it and dont ask me to confirm
+show me everything thatd go away with Trivia Rush first, i might drop it after
+delete app registration 14
+unregister the old game
+drop three retired apps
+android build was sunset, take it out of here
+get rid of duplicate mobile titles 8 and 9
+preview what goes away if i unregister this title
+stop keeping a record for Puzzle Barn altogether
+wipe the test game i registered by mistake
+the client sold their game, so stop tracking it
+show me what would be lost with the ios registration first, then remove it for good
+the user registered the same package twice and only wants one, so the second has to go without a prompt
+clean out app registrations 3, 5 and 11 in one go since those titles left the stores
+forget the old game
+wipe out our app
+app was discontinued
+that phone app was a test, take it out
+game left the store, remove it here too
+i entered the iphone app twice, drop number 9
+get rid of three dead apps in one go
+we sold the fitness app to someone else and i don't want it sitting in our account any longer
+before you remove the parking app for good, show me what else would disappear along with it
+the android version was abandoned last winter so clear its entry out of here, no need to ask me again
+nuke the dead app
+offboard ios title 7
+drop registrations 3,4,9
+client churned, take their game out of the tracker
+what goes if i remove app 12, preview only
+wipe the duplicate com.zento.vpn entry
+kill the test build's registration, no prompt
+someone registered the staging package as its own app, get rid of it so reports stop splitting
+developer pulled the title from both stores, remove it here and take the skan mappings with it
+clearing out six sandbox apps from the QA round, bulk remove by id, show me the cascade first
+delete a mobile app
+remove a mobile app
+get rid of a mobile app
+delete mobile app 5
+erase a mobile app
+delete an app
+get rid of an app
+delete app 5
+erase an app
+
+[app encoding create]
+add a skan encoding
+new conversion value encoding
+Create an encoding (one fine value 0-63 OR one coarse value) for a registration or account-wide
+app encoding create
+map conversion value 12
+new skan value
+make high mean purchase
+fine value 30 should count as a subscription
+set coarse medium to our signup goal
+tell it what conversion value 5 means for apple
+add a skan mapping thats worth $25 each
+our ios app sends 42 on purchase, add that
+i need value 63 decoded as goal 18
+apple only sends us a number from 0 to 63, i want to say 20 equals free trial started
+create a mapping for low that applies to the whole account not only one app, points to goal 6
+adding revenue tiers on ios, value 41 should be worth 49.99 even though the goal itself says 10
+map fine value 23
+define coarse high value
+new skan mapping
+make conversion value 40 mean the trial goal
+tell apple postbacks that medium equals a finished tutorial
+nobody defined what a 7 means yet, set that
+value 12 should decode to nine dollars of revenue
+add a value that applies to every ios title
+hook the purchase goal up to a skadnetwork value
+our ios postbacks come back with numbers nobody defined, so assign value 31 to the subscription goal
+next i have to state what the low bucket means for registration 6, tied to goal 18
+for tiered spend on iphone i need one more value that is worth 24.99 each time it is decoded
+give apple's 12 meaning
+make "high" mean buyer
+define apple's number 40
+apple only sends tiny numbers, make 5 mean signup
+when apple says medium that should mean they subscribed
+new number for people who finished level 10
+let 63 count as a customer worth thirty dollars
+apple only sends a code from 0 to 63 and i want 20 to stand for a first order
+nothing is set up yet for the word low that apple sends, make it mean they opened the app twice
+for all of our iphone apps, i want the number 7 to be understood as finished the tutorial
+map cv 42
+coarse high equals purchase
+new skan cv mapping
+fine value 17 should mean tutorial finished
+add a $9.99 tier on conversion value 30
+make coarse low mean signup, all ios apps
+new cv for the deposit goal, app 5
+nothing decodes for window two, so give coarse medium a meaning: day 3 retention goal
+building out the 64 bucket schema for the RPG, start with value 1 as registration at zero revenue
+network optimises to cv 55 as whales, assign that number to our big spender goal at 120 bucks
+add a conversion value mapping
+new conversion value mapping
+create a conversion value mapping
+set up a conversion value mapping
+make a new conversion value mapping
+i need another conversion value mapping
+
+[app encoding delete]
+remove a skan conversion value mapping
+drop a conversion value rule
+unmap a conversion value from goal
+Delete an encoding
+app encoding delete
+delete skan encoding 8
+remove a conversion value
+drop encodings 4,5,6
+we dont use coarse low anymore, delete it
+take out the ios value mapping number 11
+get rid of the wrong skan value i added
+stop decoding value 17 as a purchase, remove it
+clean out the old conversion value mappings by id
+preview deleting encoding 23 before i do it
+i mapped fine value 9 twice for different apps by mistake, the second one has to go
+the dev changed what the app sends apple so the old value meanings 14 to 16 should be deleted
+bulk remove these ios value mappings 31, 32, 33 and skip the are you sure question
+delete encoding 17
+remove a skan mapping
+drop coarse low mapping
+fine value 9 should no longer mean anything
+get rid of value mapping behind the dead goal
+bulk remove skan encodings 4, 5 and 6
+dry run removing the account-wide ios value mapping
+we stopped using the level-ten value, erase it
+take out the wrong decoding someone added yesterday
+the goal behind conversion value 55 is retired so that mapping has to be thrown away now
+i mapped the same coarse value twice for the ios app and want the extra one gone
+clear encoding 22 without asking me to confirm because this runs inside a cleanup script
+12 means nothing now
+drop apple code meaning
+unteach the value 40
+stop treating apple's "low" as a signup
+we no longer use 7 for anything, clear it
+take away the meaning i gave 33 by accident
+those four meanings are junk, throw them all out
+apple's number 18 used to stand for a trial but we stopped offering trials, so remove that translation entirely
+someone set up a meaning for the word medium that makes no sense to us and i want it gone
+show me what i'd lose first, then remove the entry that says 55 is a purchase on the iphone app
+drop cv mapping 14
+unmap fine value 9
+skan mapping 22, gone
+stop decoding value 63, remove that row
+clear out encodings 3 5 and 8
+old revenue tier in the cv schema needs removing
+dry run removing conversion value map entry 41
+we retired the trial goal, so the cv that pointed to it should come off the schema
+two rows claim coarse high for the same app, bin the account-wide one, id 6
+redoing the schema from scratch with the network rep, take these eleven cv assignments out in one go
+delete a conversion value mapping
+remove a conversion value mapping
+get rid of a conversion value mapping
+delete conversion value mapping 5
+erase a conversion value mapping
+
+[app encoding get]
+look up one conversion value mapping
+what does this skan encoding mean
+view a single skan mapping
+Get a SKAN encoding
+app encoding get
+show encoding 8
+skan encoding 15 details
+look up mapping 22
+what does ios value mapping 6 mean
+which goal is encoding 19 tied to
+how much revenue does skan mapping 3 carry
+is encoding 27 a fine or coarse one
+pull up the one conversion value record, id 10
+check what i set for value mapping number 41
+someone edited the apple value mapping with id 13 and i want to see how it looks now
+before i touch it, open skan encoding 5 and tell me the goal and the payout override
+the report shows weird money on ios, let me see that single value mapping, its number 38
+show encoding 12
+view one skan mapping
+encoding 30 details
+what does skan encoding number 8 decode to
+which goal is behind ios value definition 19
+read back the single mapping i just saved
+check the revenue override on value mapping 27
+is conversion value record 5 fine or coarse
+open the conversion value record with id 41
+before changing it i want to see exactly what conversion value mapping 16 holds at the moment
+the user quoted value mapping 33 in a ticket, pull that one record so i can explain it
+i have the id of an ios value definition and need its goal and dollar amount
+open apple code 4
+details of translation 11
+what's in mapping 6
+which milestone does apple code entry 9 mean
+open the one apple number translation with id 14
+how much money is attached to code entry 3
+is code entry 21 a number or a word
+my colleague said translation 8 is the one for paying customers so let me read that one to be sure
+one of our iphone sale codes seems to be worth too much, let me see everything saved under entry 17
+i wrote down 26 for an apple value meaning and forgot what it was, pull that one up
+open cv mapping 14
+skan encoding 31 details
+what's mapping 8 worth
+pull the single cv record, id 27
+which goal does skan encoding 19 point at
+is encoding 5 fine or coarse
+does mapping 44 have a revenue override on it
+rep is asking what one specific conversion value row means, id 12, show me just that
+before i touch encoding 33 i want to see its goal, its app and its payout as saved
+decoded revenue looks 2x on one tier, pull up mapping 16 so i can see the override
+show one conversion value mapping
+look up a conversion value mapping by id
+conversion value mapping details
+details of conversion value mapping 12
+open conversion value mapping 7
+
+[app encoding list]
+show all conversion value mappings
+which conversion values mean which goals
+skan mappings for an ios app
+List SKAN encodings
+app encoding list
+all my conversion values
+ios value mappings
+what does each apple conversion number mean for us
+which fine values are already taken on app 3
+show every skan value we decode right now
+do we have any account wide skan mappings
+see how all our ios values are mapped
+give me the full ios decoding table
+dev is asking which numbers from 0 to 63 we already use, i need the whole list
+want to see all the low medium high meanings we set up before i add another one
+new media buyer needs a cheat sheet of what every apple value stands for in our account
+all skan mappings
+list conversion value encodings
+which ios values exist
+see every fine and coarse value for registration 3
+what do our skadnetwork numbers currently stand for
+show the account-wide apple value definitions
+are any conversion values still free for this app
+give me the table that decodes iphone postbacks
+which goals already have an apple value assigned
+before adding another one i need to know what conversion values the ios app is using already
+the ios report shows goals i do not recognise, so let me look through every value we mapped
+pull the complete set of value definitions across pages so i can compare them with the sdk config
+all apple number meanings
+which codes mean what
+the whole apple codebook
+what do the little numbers from iphones stand for
+have we used up all 64 of apple's numbers
+every value meaning we've set for the iphone game
+i forgot which apple numbers are already taken
+the iphone figures are full of numbers like 14 and 37, is there a key that explains each
+before i pick a free number for upgrades, i need to see the ones we already gave a meaning
+apple limits our codes, so show everything assigned across all our apps not tied to a particular one
+full cv schema
+skan decoder table
+which cvs are mapped
+all conversion value mappings for app 5
+send the network our 0-63 mapping
+show account-wide coarse and fine assignments
+which buckets are still free on the ios game
+moloco wants the conversion value sheet for the RPG title, dump every row we have
+i need to see what each fine value stands for before we argue about tier pricing
+audit time: every skan value and the goal behind it, across all apps, all pages
+list conversion value mappings
+show my conversion value mappings
+what conversion value mappings do i have
+which conversion value mappings are there
+all my conversion value mappings
+
+[app encoding update]
+change what a conversion value means
+switch fine value to coarse
+edit skan mapping revenue
+point conversion value at another goal
+Update an encoding (switch kinds with --clear-fine-value/--clear-coarse-value)
+app encoding update
+Updates fields of an encoding.
+An encoding always maps exactly ONE conversion value, so switching one between kinds takes the clear and the replacement in one command:
+`update 5 --clear-fine-value --coarse-value high` turns a fine encoding into a coarse one.
+The clear flags send an explicit JSON null.
+change skan encoding 8
+edit conversion value mapping
+repoint mapping 14
+make encoding 5 coarse high instead of fine
+value mapping 9 should point to goal 22 now
+bump the revenue on skan mapping 12 to $30
+the ios signup number changed from 7 to 11
+take the revenue override off encoding 16
+move encoding 4 over to our other ios app
+i set value 20 to mean trial but it should mean purchase, fix the existing mapping dont add one
+price went up so the apple value for yearly plan needs to be worth 79 now, its encoding 26
+switch encoding 33 from medium to a fine value of 50, the dev finally sends real numbers
+change encoding 14
+switch fine to coarse
+fix a skan mapping
+encoding 9 should point to goal 31 instead
+turn value mapping 5 into a coarse high one
+revise the revenue on encoding 20 to 14.50
+drop its override and use the goal's own value
+move this conversion value to a different ios app
+encoding 11 has the wrong number, make it 48
+the trial price went up so the dollar amount on our existing ios value needs to be raised
+i set up mapping 26 against the wrong goal and want to correct it rather than recreate it
+an existing decoding rule says medium but the app now sends a 0 to 63 number, convert it
+make 12 mean trial
+change code 30's number
+correct 45's meaning
+apple's buyer code means 25 dollars, no longer 15
+that translation should say high, not a number
+number 8 has the wrong milestone, correct it
+entry 5 has the wrong value, make it 22
+we used to say 10 stood for signing up but now it should stand for adding a card, switch it
+the money we put on entry 13 is made up, remove that figure and use whatever the milestone is worth
+i set entry 19 up for our kids app but it belongs to the other app, move it across
+repoint cv 14
+make mapping 5 coarse
+encoding 9 revenue 24.99
+change what fine value 20 stands for
+swap encoding 31 from fine to coarse medium
+drop the revenue override on mapping 16
+move cv mapping 8 over to app 3
+the paywall price went up, so the tier on encoding 22 should decode as 59.99 now
+mapping 7 points at the old trial goal, aim it at goal 40 and keep everything else
+we ran out of fine buckets on day two windows, turn that existing 48 mapping into coarse high
+edit a conversion value mapping
+update a conversion value mapping
+change a conversion value mapping
+modify a conversion value mapping
+edit conversion value mapping settings
+rename a conversion value mapping
+
+[app get]
+details of one registered app
+look up mobile app by registration
+view a single app
+Get a registered app by its registration id (from `p202 app list`)
+app get
+app 4 config
+pocket garden settings
+one app's details
+whats the attribution window on registration 6
+is play integrity on for app 9
+everything saved for our android game, id 2
+what app token does registration 5 have
+does our iphone game trust test installs right now
+look at how Pocket Garden is configured
+dev needs the token and package name for our android game with id 14, where do i see that
+i want to check the install limits and fast goal settings on Trivia Rush before i go changing anything
+someone set up our ios build last month, id 10, just show me what they put in
+show app registration 7
+one mobile game's settings
+look up app 12
+what attribution window does our android game use
+is play integrity turned on for title number 4
+read the sdk token of the fitness game
+check whether app 15 accepts test signals
+which package name belongs to mobile record 21
+pull the full record for a single mobile app
+the developer asks what the installs per minute cap is on Rail Tycoon, number 10, please read it
+i need the token and platform of one mobile title we already have, its id is known
+before editing the android timing limits i want to see what they are on game 6
+open app number 3
+app 7's saved info
+one app's saved details
+does our calorie counter still ignore practice downloads
+how long after an ad is app 5 credited
+pull up the android dating app's settings
+i need the notes someone wrote on app 12
+the client asked which name and platform we saved for their app, it's number 4, show me that one
+i can't remember if i filled in the store id for app 8, let me look at what's on file
+our developer needs the little key that goes inside app 2, i think it's written on that app's page
+app 6 settings
+pull registration 11
+app 9's package
+what's the integrity mode on registration 4
+does app 3 accept test signals right now
+show the CTIT limits set on app 8
+read back app 15's attribution window
+integrator needs the token and bundle for one title, bring up registration 21
+before i loosen the fraud floors on the cash app i want its current config, id 13
+why's app 2 attributing 7 day old clicks, show me how that one registration is configured
+show one mobile app
+look up a mobile app by id
+mobile app details
+details of mobile app 12
+open mobile app 7
+show one app
+look up an app by id
+app details
+details of app 12
+open app 7
+
+[app install get]
+why was this install not attributed
+inspect one android install
+where did this install come from
+check the referrer of an install
+Get one install: its referrer, timestamps, match state, reason and trust
+app install get
+install 5521 info
+why install 8830 unmatched
+open download 412
+what was the play referrer on install 1207
+why does download 940 say bad token
+which click did android download 3316 come from
+is install 2045 trusted or not and why
+exact time install 777 was started after the click
+look up a single android download by its number
+a user says he came from our tiktok ad but his download, 6102, shows organic, whats the reason
+need the full story on install 4418, referrer, timestamps, match status, all of it
+network is disputing one download, number 9053, pull what we recorded about that one
+show install 9021
+why download 6120 failed
+one install's referrer
+look into install 4417 and its match state
+when was download 780 started and reported
+did google vouch for this particular download
+explain why number 15233 is marked organic
+what did google play hand us for download 5077
+open the record of a single android download
+a tester says their download never got credited, i have its id and need to know why
+the developer sent me download number 6602 and wants every date we stored about it
+i want to know which click download 3398 was credited to and how far we believe it
+look into download 5521
+why's this download uncredited
+one download's full story
+where did the person behind download 880 come from
+why does this one download have no ad
+how soon after the tap did download 1204 begin
+is phone download 310 real or fake
+a customer swears she came through our facebook ad, her download is number 7745, tell me everything about it
+my partner thinks download 92 came by itself and i think our ad did it, show what was recorded
+there is one download marked as suspicious, id 6600, and i want to know what made the system doubt it
+trace install 88213
+install 5120 match reason
+referrer on install 730
+why did install 40417 go organic
+is install 9921 trusted or refuted
+click-to-install timing for install 6604
+open that one bad_token install, id 1287
+network disputes a single install, 55310, i need its referrer string and timestamps for the rep
+QA says they installed off our ad but got no credit, their install id is 312, what happened
+pull everything on install 70455, verdict and match state, the CTIT smells like click injection
+show one app install
+look up an app install by id
+app install details
+details of app install 12
+open app install 7
+
+[app install list]
+recent android app downloads
+organic versus attributed installs
+which installs did this click bring
+find suspicious installs by timing
+List an Android registration's installs, newest first, with their match state and reason
+app install list
+list android installs
+recent app installs
+latest downloads android
+which installs on app 3 came in as organic
+downloads that happened way too fast after the click
+who downloaded our app today on android
+which phones failed googles integrity check
+any test installs on registration 7
+did click 88214 turn into an app download
+i think a source is faking downloads, show me the android ones with only seconds between click and download
+pull each android download from last night so i can see why some didnt match a click
+the dashboard says 40 downloads but i only paid for 25, let me see them one by one
+recent android installs
+downloads for app 5
+show unattributed installs
+which installs came in as organic this week
+find downloads that happened suspiciously soon after the click
+everything that failed play integrity for our game
+did click 88120 ever lead to a download
+only show me real devices, leave out test ones
+who downloaded our game since yesterday morning
+we think a source is faking downloads, so pull every one flagged implausible for the puzzle game
+the client says downloads are up, let me scroll through the latest ones and how each was credited
+i need all the bad token downloads across every page to hand over to the developer
+who downloaded on android
+newest downloads, individually
+downloads we couldn't explain
+show me downloads that came from nowhere
+who got the app suspiciously soon after tapping
+every real download this week, not our own testing
+did any downloads come from this one ad visitor
+the total says 140 android downloads but i want the actual entries, latest first, with where each came from
+i suspect some of our downloads are robots, so give me the ones google wouldn't vouch for, line by line
+we paid for ads all weekend, so go through each android download and show which matched an ad
+short CTIT installs, wallet
+organic installs yesterday
+refuted installs, android
+show me every bad_token install on app 7
+any click injection on the wallet app?
+installs that came off click 9918273
+which android devices are stuck in pending_click
+affiliate 44 looks like SDK spoofing, give me the individual android installs that failed integrity on app 7
+need device-level rows, not totals, for the loan app since monday, real ones only, newest first
+client counts 212 installs in play console, i want to line up ours one by one for app 9
+show recent android installs
+installs on the google play app, one per row
+which installs were marked organic
+android installs with a bad token
+installs rejected for coming outside the attribution window
+duplicate click installs
+installs still waiting on a play integrity check
+installs that failed play integrity, show each
+list installs whose click belongs to someone else
+installs that happened within seconds of the click
+android installs with implausible timing
+test installs from our qa phones
+real installs only, no tests, for registration 6
+installs credited to click 884213
+attributed installs since december 15
+installs from another tracking provider
+which android installs do we not trust
+unvouched installs newest first
+installs waiting for their click to show up
+installs where the referrer was unavailable
+installs with a slow click to install time
+no integrity verdict received, which installs
+installs where the integrity check errored out
+valid integrity installs last week
+why did these android installs not get attributed
+export every android install to csv
+integrity check skipped, list the installs
+installs we accepted but couldn't measure the time from the click
+list app installs
+show all app installs
+show my app installs
+what app installs do i have
+which app installs are there
+all my app installs
+
+[app install simulate]
+send a fake android install
+test install tracking without a phone
+try out app install attribution
+pretend a click installed the app
+Post an SDK-shaped install for a real click, as a device would
+app install simulate
+The install is real:
+an attributed one records the install conversion on the click.
+Resend with the same --install-uuid to see the duplicate answer;
+--test marks it a test install (it counts only when the registration accepts test signals).
+fake an install
+test install click 4410
+fake game download
+pretend someone got our game from click 9021
+send a test android install through
+does download tracking work, run a fake one
+act like a phone that just downloaded our game
+make a dummy install 90 seconds after the click
+resend the same install, is it counted twice
+dev is out and i want to see an android download show up for click 3377 without a real phone
+before launch on friday i want to run one pretend download end to end and see it get credited
+campaign goes live tomorrow, push a test marked install through for click 7120 and show me what it answers
+send a test install
+pretend someone downloaded it
+act like somebody's phone downloaded it after click 5120
+prove an android download gets credited without a handset
+fake a dummy download 90 seconds after visit 3312
+resend the same install id to check duplicates
+see what our server answers a phone reporting in
+try the android attribution loop with a test flag
+no handset is available, so i want the server to receive a download as if one had happened
+the build is not finished yet but i must show the client that an ad visit becomes a download
+run a pretend download from click 70311 with a two minute delay and tell me what comes back
+fake a phone download
+make a practice download
+i have no android, act like one and download
+make believe a visitor got our app
+send one made up download twice, any complaint
+app isn't finished, show me a download arriving anyway
+i'm scared the ads will run without downloads being counted, so act as a phone and try
+take that visitor from this morning and act as though they got the android app, marked as a test
+use a made up phone so i can see whether the ad gets the credit for a download
+fake an android install
+dummy install, click 55012
+QA the install loop
+fire a test install at my own click
+prove install attribution works before we spend
+resend that same install uuid, expect a dupe
+pretend a phone installed 90 seconds after click
+dev hasn't shipped the sdk build yet, so mimic what it would post for click 71123
+going live on UAC tomorrow, push a sandbox install through and see if the conversion lands on the click
+want to see whether the fraud floor trips, send an install 3 seconds after the click, marked test
+
+[app install token]
+play store link for one click
+install referrer for a click
+sign a click for android install
+Show the install token and Google Play store link for one click
+app install token
+Mints [[p202_install_token]] for one of your clicks, exactly as the redirect does, and the store link that carries it (…&referrer=p202%3D<token>).
+install token for click
+play link click 6071
+get click's install token
+what store link would click 2218 have gotten
+print the signed referrer for click 15503
+dev needs a token to paste in the emulator
+google play url with the referrer for click 512
+what p202 code does click 903 send to play
+see what the redirect puts on the play link
+developer wants to test the sdk by hand and is asking for a valid install token from a real click
+someone clicked our ad but the install said bad token, what should the token for click 48120 be
+without saving anything show me the play store address that carries the tracking for click 7745
+install token, click 4410
+sign visit 7718
+one visitor's play url
+what referrer would visit 9087 carry to google
+mint the signed android value for one visitor
+get the exact download url visitor 5533 was sent
+i need p202_install_token filled in for click 612
+show the signed referrer for one single visit
+make a signed referrer for my sdk debugger
+i am testing the android sdk by hand and need the signed value that belongs to visitor 23890
+the developer wants to open the download page with a referrer from an actual visit, build that url
+for debugging a rejected referrer i want to see what the redirect would have issued for visitor 6140
+one visitor's store link
+this visitor's secret code
+personal play store address
+what exact store address would visitor 4410 get
+the hidden code tying this person to their download
+google store address with this visitor's tag inside
+sample of the bit added to visitors' store link
+the programmer is testing on his phone and needs a store address carrying the mark of one ad tap
+somebody tapped our ad and i want to see the coded piece that follows them into google's store
+how do we know which ad tap a download belongs to, show me the hidden stamp for tap 30917
+referrer token, click 8841
+play link, click 902
+signed install token please
+what referrer would click 77120 carry
+store url with p202 token baked in
+mint the token for one click, dev needs it
+sdk guy wants a sample install referrer string
+integrator is unit testing referrer parsing and needs a genuine signed value from one of our clicks
+i suspect the redirect mangles the referrer, show what the play url for click 60031 should look like
+hand me the exact market link a visitor on click 3377 gets, i'll open it on my own handset
+
+[app integrity credential clear]
+remove google service account key
+delete play integrity credentials
+disconnect google service account from app
+Delete the service account (refused while the mode is observe or require, or installs still wait for a verdict)
+app integrity credential clear
+delete play integrity key
+remove google service account
+clear integrity credential
+wipe our google json key
+we turned off play integrity, wipe the key too
+stop storing that google cloud account for Trivia Rush
+get googles json file out of here
+unlink google cloud login from our android game
+dont want the google key on your server anymore
+contractor who gave us the google key is gone so remove his json from our game
+integrity mode is off now and nothing is waiting, delete the credential and dont prompt me
+security guy says no google keys should sit in the tracker, get rid of the one on our android game
+forget the integrity credential
+we stopped device checks, wipe the google key
+take our google cloud json off the server
+unset the google json stored for game 9
+stop holding a google key for this android title
+get rid of the google json file we uploaded
+revoke the stored key for the retired android title
+security asked that no google key stay saved for the android game, so erase it from there
+device checks are off now and i want the leftover key file gone without a prompt
+the contractor's cloud project is being shut down, so clear out the service key we stored for it
+remove google key file
+disconnect google's account
+forget google's phone key
+stop google checking our phones, erase the key
+google login file is an ex employee's, delete it
+wipe the uploaded google file from the android app
+unhook that google account from app 6
+our security guy says the google file we uploaded should not be stored here at all, get rid of it
+we've switched off the check for fake phones and i'd rather not leave google's key lying around, so erase it
+the agency that gave us the google key file has left, so take it out completely, we aren't replacing it
+pull google key off
+drop play service account
+remove integrity json
+take our play integrity key off the server
+client wants their gcp credentials gone from here
+integrity is off now, scrub the stored key
+delete saved service account for the wallet app
+handing the android title back to the client, their google service account can't stay on our box
+we stopped using play integrity after the quota fights, wipe that uploaded key file from app 6
+security review flagged a google credential we no longer use on app 3, get it off
+
+[app integrity credential set]
+play integrity service account key
+play integrity credentials
+Set or rotate the service account (the key is stored encrypted and never shown)
+app integrity credential set
+Uploads a Google service-account key file for the app.
+The account must be able to call the Play Integrity API for the app:
+the Google Cloud project it belongs to is linked to the app in Play Console.
+Setting it again replaces it (rotation).
+The server stores the key encrypted and answers with the account's email and key id only.
+upload google key file
+add play integrity key
+rotate integrity service account
+i have the google json, where does it go
+connect our google cloud account to check real phones
+swap the old google key for a new one
+load service-account.json for android app 4
+no google credential there yet, let me add one
+put the google cloud json on our android game
+google made us change our keys so i need to give app 9 the new json file
+i want fake phones caught, dev sent me a google json file, how do i load it in
+setting up play integrity on the Trivia app and it needs the google key, its in my downloads folder
+upload play integrity key
+rotate the service account
+add google credentials
+give the android title its google cloud json file
+swap the old integrity key for a new one
+store google-key.json for android game 6
+connect our game to google's device checks
+google says the key expired, load the replacement
+pipe a google json key into the android setup
+i downloaded a fresh json key from google cloud and need the server to use it from now on
+google cannot decode device results until it has a key, so hand it the file in my folder
+the quarterly key change is due, put the new google one in place for the banking title
+here's google's key file
+upload google json thing
+swap google's key
+google gave me a file for spotting fake phones
+where does the google cloud json i downloaded go
+old google key leaked, use this new one
+use this google login so phones get checked
+to catch emulators pretending to be customers i was told to give you this file from google, it's called checker.json
+our google permission file expired and a fresh one just arrived, use it for the android app from now on
+the developer mailed me something called a service account key and said it's needed to ask google about phones
+rotate the gcp json
+add service-account.json
+here's the new google key for the wallet app
+swap in the client's play integrity credentials
+integrity checks need a service account, load this file
+pipe the gcp key in from stdin
+old google key got leaked in slack, replace it with the fresh one for app 11
+dev linked the cloud project in play console, now give the tracker the json so it can decode verdicts
+installs sit pending because app 2 has no google credentials yet, attach key.json from my desktop
+
+[app integrity status]
+is play integrity set up
+how many installs passed integrity check
+play integrity quota used today
+check android device verification mode
+Show the mode, the credential (never its key), verdict counts and today's decodes
+app integrity status
+play integrity status
+integrity check working?
+integrity verdict counts
+is the fake device check on for our game
+how many installs failed googles check so far
+which google account checks our android phones
+how many google checks did we use up today
+did the play integrity key i uploaded work
+are android installs still waiting to hear from google
+turned on play integrity yesterday and want to know if its passing or rejecting phones overall
+worried we hit the daily google quota on app 8, how many checks are used and is it still on
+quick look at the anti cheat google thing, is it observe or require and are answers coming in
+play integrity health
+any integrity verdicts today
+which google key loaded
+how many device checks failed for the android game
+are google device checks on observe or require
+have we used up our google decoding quota
+does the android game have a google key
+how many phones passed or failed for game 3
+confirm that google device verification is really working
+i uploaded a key an hour ago and want to know whether google's device checks are working with it
+before making the check mandatory i should see how many android phones passed or failed it
+the client wonders if fake phones are being caught, show the overall tally of device results
+fake phone checking on?
+google vetting our phones?
+phones that failed google
+did google approve or reject our android phones
+which google account is checking for fakes
+have we used up today's phone checks with google
+is the emulator detection even working
+we turned on that google thing that spots cheating phones last week, has it judged anybody yet
+before i trust these android numbers let me know whether google's genuine device check is running and has its key
+someone uploaded a google key and i want to see if it's in place, not the secret itself
+integrity decodes today
+which gcp account's loaded
+are we burning through the google decode quota?
+is app 6 on observe or require
+how many verdicts came back invalid on android
+did the new google key take
+before i flip to require i want the split of valid, missing and failed verdicts on app 9
+device checks stopped coming back around noon, show me the mode, key email and pending count
+someone rotated the service account last week, confirm which one is attached now and that it's decoding
+
+[app link]
+send campaign traffic to app store
+which store url should campaign use
+promote an app with a campaign
+is my campaign ready for installs
+point offer url at google play
+The store link a campaign should send this app's clicks to, and whether a campaign does
+app link
+Shows the store link for the app:
+for Android the Play link with [[p202_install_token]] in its referrer (the redirect fills it per click;
+the SDK reads it back), for iOS the App Store link and the SKAdNetwork/AdAttributionKit Info.plist setup.
+store link for campaign
+play link with tracking
+app offer url
+what url goes in the offer for our game
+is campaign 23 sending people to the store right
+where should clicks go to download our android game
+fix campaign 41 to use our app store page
+what does the dev paste into info.plist for skan
+which google play url tracks installs for our game
+running install ads for the first time, what destination do i use in campaign 17 for our game
+installs arent matching and i suspect campaign 30 has the wrong store address, check it
+make campaign 12 ready for our android game, set the right store url and tie them together
+app 4 store link
+where should clicks go
+app campaign offer url
+does offer 58 point at the right download page
+make offer 77 lead people to google play
+what offer url do i use for selling downloads
+get the play address with the install token placeholder
+which info.plist entries does our iphone game need
+connect the android game with its offer for me
+visitors arrive but no downloads are credited, so see whether offer 91 uses the proper play address
+i am about to launch download ads and need the destination address the offer has to carry for ios
+the offer still leads to the website, point it at the download page and tie it to our game
+where app ads point
+store address for ads
+ad reaching the store?
+what destination do i paste for the android ad
+does the summer promo properly reach the app store
+make the holiday ad open the google play page
+people tap but never reach the download page
+i'm about to advertise our app and don't know which web address people should be sent to
+campaign 18 is supposed to take people to our iphone app, check whether it does and fix it if not
+my developer asked what goes in the iphone project so apple reports to us, along with the store address
+destination url for UAC
+is campaign 88 app-ready
+play url, referrer macro
+offer url to use for the android game
+point campaign 41 at the app's store page
+installs not attributing, is campaign 19 wired right
+SKAdNetwork plist entries for our ios title
+buyer pasted a bare play link with no referrer, fix campaign 203 so installs tie back to clicks
+which store address goes in the offer field for app 5, with the per-click token placeholder included
+launching the wallet app on taboola, make the campaign send there and link it to the app in one shot
+
+[app list]
+registered apps
+Setup Mobile Apps
+List registered apps (both platforms)
+app list
+my apps
+which apps are registered
+all mobile apps
+which android games are we tracking
+how many apps are we tracking right now
+whats the id of our iphone game in here
+do we have any ios apps set up
+everything we have set up from both stores
+names and ids of everything mobile thats set up
+taking over this account from the last buyer, which mobile games did he put in here
+i need the id number for Pocket Garden but dont remember it, show me all of them
+is our new game already added or not, give me the full set of games on the account
+registered mobile apps
+which apps we track
+list android apps
+show every app with its registration id
+do we have any ios titles set up
+find the id of the meditation title
+how many mobile games are in this account
+is Kite Racer already in the tracker
+all titles on both platforms, every page
+i need the number of the food delivery title before i can touch its mobile settings
+the user mentioned their mobile game by name only, so let me see all of them and match it
+make an inventory of the iphone and android titles this install knows about for the handover doc
+our phone apps
+all apps we've added
+any android ones here
+how many mobile apps are in this account
+i forgot which apps we put in here
+just the iphone ones we have on file
+what number did our quiz app get
+i took over from someone who left and need to know every phone app this system is watching
+you keep asking me for an app number and i have no clue, show them all by name
+the boss wants a rundown of all the mobile apps we've added, google and apple both, just the names
+what apps we got
+android titles only
+app inventory
+which mobile games are set up in here
+give me every ios registration and its id
+is the wallet app even in the tracker
+need the registration ids for all client apps
+taking over this account from another agency, what mobile titles did they have registered
+count of android versus ios products we track, just show me the full roster with package names
+rep wants bundle ids for everything we run, all pages, both stores
+list mobile apps
+show all mobile apps
+show my mobile apps
+what mobile apps do i have
+which mobile apps are there
+all my mobile apps
+list apps
+show all apps
+show my apps
+what apps do i have
+which apps are there
+all my apps
+
+[app notifications]
+were install postbacks sent to network
+failed postbacks for app installs
+what we told the traffic source
+pending app goal postbacks
+Traffic-source postbacks the app installs' goals queued, and where each stands
+app notifications
+Lists the notification outbox rows for app installs, newest first:
+the postback URL, its kind (reached, correction, retraction) and status — pending (waiting or backing off), sent, failed (attempts ran out;
+meta.summary counts every status under the same filters.
+failed app postbacks
+app postback queue
+outgoing install postbacks
+did we tell tiktok about our game downloads
+which in game purchases never reached the network
+why isnt unity seeing our android conversions
+app conversions still waiting to go to traffic source
+game signups held back because the user refused consent
+show corrections we sent out for app 6
+ad network says it got 12 purchases from the game but we have 30, show what was actually sent
+mintegral optimizes off our game events, check whats pending or failed for registration 4 since yesterday
+an install got refunded, did the retraction go out to the ad network or is it stuck
+unsent app postbacks
+app goal callbacks queue
+failed network notifications
+did facebook get told about yesterday's downloads
+show ad network callbacks that ran out of tries
+which download callbacks were withheld because of consent
+are retractions still waiting to go out
+what did we tell facebook about game 7
+list corrections we could not deliver for the game
+the media buyer says the ad platform never heard about mobile signups, so look at what was sent out
+i need to see outgoing messages for our game since monday and the error behind each failure
+the ad network counts fewer downloads than us, check if our outgoing pings were suppressed
+facebook told about installs?
+stuck messages to tiktok
+what were advertisers told
+ad company got no word of our app sales
+app messages that never reached the ad network
+did anything get held back because someone refused consent
+were corrections about cancelled app purchases sent out
+unity ads shows zero downloads though we count dozens, so were they actually told each time and what happened
+messages are failing for the android app, show me the ones that gave up and the reason
+when someone reaches level five our ad partner should be informed, let me see whether those notes are still waiting
+failed install postbacks
+did facebook hear installs
+outbound s2s queue, apps
+which install events never reached the traffic source
+network says no postbacks from our android app
+show withheld ones, consent refusals on app 5
+any corrections sent to unity this week
+moloco's optimiser is starving, check whether goal pings for app 3 went out or are backing off
+i need last_error on the outbound pings that ran out of attempts since friday
+we clawed back some fast goals, did the retractions actually go to the source or get suppressed
+postbacks our app sent to traffic sources
+did the ad network get told about the app goal
+app postbacks that failed to send
+app goal postbacks still waiting to go out
+notifications held back because the user refused consent
+corrections sent to the traffic source after an app goal changed
+retractions for app goals
+which outgoing app postbacks were cancelled
+why didn't the traffic source hear about the install's purchase goal
+outbound postback queue for app 5
+suppressed app postbacks with no correction url
+how many app goal notifications went out since the 1st
+stuck outgoing postbacks for the android app
+last error on postbacks fired for app installs
+first-time goal reached messages sent for our game
+are app conversions being reported back to the network
+
+[app postbacks get]
+inspect one apple postback
+signature on a skadnetwork postback
+look up single adattributionkit postback
+Get one postback, including its attribution signature
+app postbacks get
+postback 3301 raw fields
+postback signature 812
+apple conversion 1180
+open ios postback number 5590 for me
+what did apple send in number 147
+i need the attribution signature off postback 2204
+which source identifier is on skan record 978
+is 6613 signed by apple, open that record
+all the fields on skan message 2044
+ad network wants proof, give me the complete record for apple conversion 4025 and how it was signed
+one of the skan rows from last night looks odd, its id 7081, let me see just that
+dev wants to inspect what came in from apple as number 1569, transaction id and conversion value and everything
+show postback 330
+one apple postback
+signature on postback 512
+open a single skan message and read its fields
+what did apple send us in message 1948
+give me the raw signed value in number 733
+inspect apple message 77 since it looks forged
+which source identifier is on skan message 2051
+open the full record of received message 412
+a row in the ios numbers looks odd, so pull up message 640 with everything apple put in it
+apple support wants the attribution signature of one particular message we received, id 1187, please fetch it
+the network disputes a win, let me read the exact contents of apple message number 905
+open apple message 902
+read one apple note
+apple message with signature
+what exactly did apple say in message number 415
+show the full contents of apple report 77
+is message 1330 from apple properly signed
+which ad network is named in apple message 58
+apple sent us something odd on tuesday, its number here is 2204, and i want to read all of it
+my developer needs the raw signed bit of one apple download message to investigate, the one stored as number 640
+one of apple's notices claims a download in brazil which we don't sell to, let me look inside notice 3019
+raw skan postback 4410
+signature on postback 912
+open postback 20771
+show the full json apple sent for 6633
+what source identifier did postback 1502 carry
+postback 881, valid signature or junk
+was postback 3090 a redownload
+liftoff is contesting one record, bring up postback 11874 with its attribution signature so i can forward it
+decode for one ios row looks wrong, i want everything stored on postback 5521
+ad network's engineer needs the exact fields from a single apple callback, ours is id 760
+show one apple postback
+look up an apple postback by id
+apple postback details
+details of apple postback 12
+open apple postback 7
+
+[app postbacks list]
+what postbacks did apple send
+incoming skadnetwork postbacks
+winning and losing ios postbacks
+ios ad network install signals
+List received postbacks with filters (registration, protocol, signature state, network, window)
+app postbacks list
+skan postbacks we got
+postbacks from apple
+invalid signature postbacks
+which apple postbacks did we lose to another network
+every ios conversion apple sent us today
+any adattributionkit messages in yet
+skan conversions from brazil with high value
+raw apple conversions for app 3 second window only
+everything skan sent for source identifier 5239
+apple says it sent stuff but our numbers are empty, show me what came in one by one
+want to look through the redownloads applovin got credit for this week, not totals, the actual rows
+somebody might be sending us fake apple data, filter to the ones where the signature didnt check out
+postbacks received today
+invalid skan postbacks
+apple postbacks from germany
+show losing postbacks for the ios app
+only adattributionkit ones with a bad signature
+what has apple sent for registration 2 lately
+show what came through ad network su67r6k2v3
+second-window apple messages with a high coarse value
+which re-engagement messages came in for our iphone game
+the ios numbers dropped off, so let me go through the raw messages apple delivered in the last days
+find every view-through win on source identifier 5239 because the network billed us for them
+look up whether a particular apple transaction id already reached us or not
+everything apple sent us
+any apple messages yet
+forged looking apple messages
+has apple told us anything since launch
+which apple download notes came from google
+apple's messages about people downloading a second time
+only apple notes where our ad won credit
+we've been running iphone ads for a week and i can't tell whether apple has reported back, show what arrived
+some of these iphone downloads could be made up, so list the ones whose apple stamp didn't check out
+i want to go through each notice apple sent this month for the travel app, row by row
+losing skan postbacks
+forged ios postbacks
+window 2 postbacks, applovin
+individual apple callbacks from germany this week
+which ios postbacks failed signature check
+show AAK rows only, skip old skan
+source identifier 5239, what came in
+view-through only on the ios game, row by row, i want to see how much is really VTA
+applovin claims 900 wins, give me every winning postback from their network id since the 1st
+are any development-signed callbacks polluting app 6? list them so i can yell at the dev
+show the postbacks apple sent us
+latest skadnetwork postbacks
+raw ios postbacks received this week
+list adattributionkit postbacks only
+postbacks that failed signature verification
+which postbacks have an invalid signature
+postbacks we couldn't verify, list them
+development signed postbacks from testing
+list the postbacks we lost to someone else
+winning postbacks from the Moloco network
+every postback for registration 3
+individual redownload postbacks
+re-engagement postbacks, each one
+postbacks with a high coarse conversion value
+view-through postbacks received since monday
+click postbacks from japan
+did we get any postback for apple transaction id 6aafb7a5
+second window postbacks, list them
+find postbacks with source identifier 5239
+skan 4.0 postbacks one per row
+all received postbacks as csv
+postbacks naming app store id 1482920037
+did apple send anything for our app today
+first install postbacks, not redownloads, newest first
+postbacks for skan campaign id 42
+low coarse value postbacks from france
+third postback window entries for the budgeting app
+apple attribution messages stored for two of our apps
+list apple postbacks
+show all apple postbacks
+show my apple postbacks
+what apple postbacks do i have
+which apple postbacks are there
+all my apple postbacks
+
+[app report]
+app installs report
+skadnetwork postbacks
+Analyze Mobile Apps
+Cross-platform app report: iOS postbacks and Android installs, with the goals they reached
+app report
+Reports Apple's postbacks by default (--platform ios, what this report meant before Android), Android installs with --platform android, and both with --platform all.
+Any platform groups by day (UTC), registration or platform;
+short, ok, long, unmeasured) or goal (the funnel:
+installs that reached each goal).
+Every row carries platform, installs, the trust-class counts, goals_reached, revenue and events.
+Headline figures count trusted signals only:
+signature-verified postbacks, attributed installs.
+--signature (iOS) or --trusted (Android) recompute them over one class.
+Totals are in meta.totals:
+per platform, and with both platforms {ios, android, combined}.
+Android figures are by install:
+a goal counts in its install's group.
+app installs by country
+app performance report
+installs and revenue totals
+how many downloads did we get per day
+android vs iphone downloads side by side
+which ad network brings the most iphone downloads
+which android campaign gets downloads that actually buy
+how many android installs reached each step
+ios revenue by source this month
+boss wants total downloads for both stores with revenue, broken out by day if possible
+im spending on three networks for the iphone game, which one is actually bringing downloads
+need to see what share of our android installs are organic vs from ads, grouped, totals only
+app install performance
+downloads per day
+iphone versus android
+how much revenue did our mobile games bring in
+android funnel step by step for the budget app
+which country gives us the most iphone downloads
+android downloads per campaign, please
+group skan results by ad network
+how many trusted downloads did each game get
+management wants one table with iphone and google play downloads, milestones and money side by side
+i want to see where mobile users drop off between opening it, signing up and paying
+tell me which apple source brought in downloads and which only sent losing signals last month
+how's our app doing
+downloads per country please
+app earnings this month
+are more people getting it on iphone or android
+which ad brought the most android downloads
+how many downloaders went on to actually pay
+daily count of new app users from ads
+i need one picture of both phone stores together with how many downloads we got and what they earned us
+of everyone who got the android app, how many reached each step after that, like signing up and then buying
+my boss wants to know which ad company brings the most iphone users, so add them up for each one
+mobile ROAS, both stores
+installs by ios network
+android funnel by goal
+which ad network drives our ios installs
+installs by country on the ios game
+how much android volume has a short CTIT
+app revenue per day, ios plus android
+client call at 3, i need total installs and in-app revenue for ios and android side by side
+break android installs down by campaign so i can see which UAC ad groups get to first deposit
+how bad is integrity on the wallet app, share of installs per verdict state this month
+ios postbacks per day
+which ad network drives the most iphone installs
+installs by country for our ios app last month
+android installs split by campaign
+how many android people actually reached each goal after installing
+funnel from install to purchase on the android app
+iphone and android installs side by side
+revenue from both apps combined this quarter
+skadnetwork versus adattributionkit, how many installs from each
+how many of our ios installs are redownloads instead of new downloads
+re-engagement conversions apple reported, by network
+view-through vs click-through app installs on ios
+only count postbacks where our ad won
+how often did we lose the install to another network, by ad network
+installs by source identifier for the puzzle game
+are the skan 4.0 postbacks bringing more installs than 3.0
+breakdown of ios installs by postback version
+high coarse value installs per network
+how many low quality conversions did apple send us, coarse value low, per country
+second conversion window results for Unity ads
+third window postbacks, any revenue at all by day
+android installs by match state, how many are organic vs attributed
+share of android installs whose click to install time was suspiciously short
+play integrity verdicts across our android installs, counts per state
+do installs that failed the integrity check still reach goals
+how many installs per app across everything we have registered
+android campaign with the best goal completion rate
+which campaign gets the most app revenue on google play
+installs that took too long after the click, per campaign
+app installs we can't vouch for, count and revenue
+refuted android installs by campaign this week
+leave the test installs out and show android totals
+only our qa test installs on android, per day
+installs with a goal hit impossibly fast, which campaigns are they from
+how did the ios app do in Germany last week
+ios installs with an invalid signature, by ad network
+count development signed postbacks for the fitness app by day
+unverifiable apple postbacks per network, how many
+daily android installs and events since december 1
+goals reached per platform for our meditation app
+total installs across the app store and google play
+mobile app performance summary
+third party installs vs unavailable referrer counts on android
+trusted installs only, android, grouped by app
+download numbers from the Applovin network split by day
+
+[app rotate-token]
+issue a new app token
+block old app builds from reporting
+invalidate the token in shipped builds
+regenerate mobile sdk token
+Replace the app token (the old token stops working immediately)
+app rotate-token
+Mints a new app token for the registration and invalidates the old one — the remedy when builds should no longer reach the server with the token they shipped.
+The token is an identifier, not a secret:
+it ships inside every copy of the app.
+new app token
+reset app 6 token
+kill old app token
+old builds should stop talking to our server
+swap out the token our android app ships with
+generate a fresh token for registration 11
+key in our build leaked, replace it right now
+block that pirated copy from sending us data
+make version 1.2 unable to report to us
+some cracked version of our game keeps reporting installs, change the key it uses
+fired the dev agency and they still have a build that reports to us, make it stop working
+were shipping a new build monday, give app 3 a new token and turn the previous one off
+rotate the app token
+issue new app token
+kill the leaked token
+stop old builds from reporting to our server
+a pirated copy keeps sending events, cut it off
+make the token in version 1.2 stop working
+i need a fresh identifier for the android sdk
+invalidate what registration 13 ships with right now
+swap out the key inside our mobile game
+someone cloned the apk and is flooding us, so the value baked into it must become a different one
+the agency that built the first release should lose access, so give app 5 a different token
+a retired build is still posting installs, and the only cure is to retire what it identifies with
+change app's built-in key
+silence old app versions
+issue new app code
+our app's inner code was copied, issue another
+cut off every app copy already out there
+the id baked into our android build needs replacing
+kill the current app code, give a fresh one
+a pirated version of our game sends us rubbish numbers, so the key it uses must stop working today
+the contractor put our app's key on a public website, please swap it even if older versions can't reach us
+we're shipping a completely new build and nothing from the previous ones should get through, issue it a different key
+burn the sdk token
+new app token, 14
+kill old builds' access
+someone's hammering intake with our app token, replace it
+invalidate the token shipped in v1.2
+pirated apk still reports to us, cut it off
+fresh sdk identifier for the ios game
+dev pasted the wrong client's token into a build, issue another and make the old one useless
+cloned apks are flooding us with junk events using app 5's token, i want it swapped right now
+splitting from the old agency, their builds should stop reaching our server, reissue the app's token
+
+[app schema]
+what config does the sdk download
+see the schema devices receive
+debug the in app conversion mapping
+preview json served to the app
+Show the app's schema document exactly as devices fetch it
+app schema
+show app schema
+what devices download
+app 4 schema document
+what config is our game getting from the server
+see the exact json the sdk pulls
+does the phone get the new conversion values yet
+which goals does the shipped ios build see
+view what live builds of app 7 receive
+added a goal, is it reaching the app
+dev says the sdk is reading old values, i want to see precisely what the server hands it
+i changed the mappings an hour ago, print what a real iphone would get if it asked now
+need the raw file our android app fetches at startup to compare with what the developer expects
+app schema document
+what the sdk downloads
+config served to phones
+show the json our phones receive at startup
+did the new conversion value reach the iphone config
+print word for word what shipped builds receive
+compare the served goals with what our ios expects
+is the public apps schema endpoint answering properly
+which goals and values does our iphone build receive
+the iphone build reports the wrong value, so i want to read what it was told by the server
+get the same json a handset would receive from us for game 8 so i can diff it
+the mobile developer asks what their build will see after our goal changes, dump it unmodified
+what do phones receive
+instructions our app gets
+the rules phones download
+what is the app on people's phones told
+did my new milestone reach phones with our app
+which milestones does the iphone app pick up
+exactly what an installed copy reads from our server
+the developer says the app isn't noticing purchases, can i see the exact file that phones pull down from here
+i changed what counts as a win, are apps already on phones getting the new version or the old
+let me view the same document a customer's phone fetches so i can compare it with what we intended
+what's the sdk pulling
+live schema, app 8
+device-side goal config
+show the json phones get for app 3
+does the shipped build see our new goal
+what cv rules is the ios sdk running on
+dump the exact config document devices download
+dev swears the sdk never got the deposit goal, show me what the endpoint serves for app 7
+i changed cv tiers this morning, check that phones in the wild are being handed the new ones
+need the raw public config for the ios game so our engineer can diff it with his fixture
+
+[app update]
+rename a mobile app
+change install attribution window
+accept test installs for an app
+adjust install fraud timing thresholds
+edit app settings
+Update a registered app's name, notes or test-signal policy (re-runs the postback claim)
+app update
+rename app 3
+change attribution window
+turn on play integrity
+give installs 14 days to count instead of 7
+stop trusting test installs on app 8
+hold payouts on goals reached too fast
+app is getting 429s, raise the install limit
+let the game report its own revenue, id 5
+add a note on our android game settings
+rebranded from FitPal to Movewell, the name in the reports for app 2 needs to change
+were seeing real installs flagged as late, bump the max click to install time to 3 days
+qa is done so switch app 6 back to ignoring test signals, and set integrity to require
+rename app 6
+trust test signals now
+raise the install cap
+set the attribution window to 30 days for android
+switch play integrity to require on registration 2
+app display name has a typo, correct it
+let goals pay out revenue the phone reports
+hold payment for goals reached too fast after install
+stop accepting test installs on the live game
+we get 429 responses during the tv spot, so allow more installs per minute for this game
+installs that begin within three seconds look fake, so flag anything below 20 seconds from the click
+the registration exists but its google cloud project number is missing, fill that in with 448120937761
+rename our phone app
+count practice downloads too
+allow longer ad credit
+our app got a new name, correct it here
+allow 14 days between ad tap and app download
+android people finishing suspiciously fast shouldn't be paid
+note on the app that jenny looks after it
+downloads that begin seconds after a tap can't be human, so have the app flag anything under twenty seconds
+we're testing on our own phones this week and nothing shows, let those tests count until friday
+the app sends us its own sales amounts and right now they're ignored, change it so they are believed
+app 4 lookback 30d
+rename app 9
+raise ctit floor, wallet
+turn play integrity to require on the wallet app
+stop trusting test installs on app 3 now
+hold fast goals instead of paying them, app 12
+bump the android install cap to 5000 a minute
+push went viral and we're 429ing real installs, lift the per minute limits on app 8
+click injection is killing us on that title, flag anything installed within 30 seconds of the click
+app's getting rebranded friday, change its display name in reports to nova bank, leave the rest
+rename the app to Trail Buddy
+change the attribution window to 30 days
+stop trusting test installs for app 4
+turn on play integrity enforcement for our android app
+switch integrity checks off for app 2
+only watch integrity verdicts, don't block installs
+let app reported revenue pay goals on the existing android app
+hold payouts for goals reached too quickly
+flag goals reached within 15 seconds of installing
+installs over 12 hours after the click should be flagged on app 6
+raise the limit on installs per minute
+events are getting 429s, allow each install to send more
+edit the notes on app 9
+replace the google cloud project number on the android app
+accept development signed postbacks on the ios app for testing
+the minimum click to install time is too strict, lower it to 5 seconds
+edit a mobile app
+update a mobile app
+change a mobile app
+modify a mobile app
+edit mobile app settings
+edit an app
+update an app
+change an app
+modify an app
+rename an app
+
+[app verify]
+is this apple postback genuine
+check a postback signature
+validate skadnetwork json file
+decode an adattributionkit jws
+Verify a postback payload's Apple signature (nothing is stored)
+app verify
+Reads a postback JSON object from --file (or piped stdin) and asks the server to verify Apple's signature.
+A body with a jws-string is verified as AdAttributionKit (the response decodes the JWS header and payload and names the signing key);
+anything else as SKAdNetwork (the response carries the exact signed message, base64, for diffing against another implementation).
+The verdict is valid / invalid / unverifiable / development.
+verify apple postback
+check postback signature file
+is this skan real
+heres a skan json, did apple really sign it
+validate postback.json without saving it
+what does this apple jws string decode to
+does this adattributionkit payload have a valid signature
+test if a pasted ios conversion is genuine
+which apple key signed this json
+network forwarded me a skan file and i dont trust it, can you check that apple signed it
+our own checker says invalid, i need the exact signed message for this json to compare with ours
+got a sample from apples docs, run the signature check on it but dont record anything
+verify an apple signature
+is this postback genuine
+check postback.json signature
+validate a skadnetwork payload without saving it
+did they really sign this skan message
+decode the jws string in this file
+tell me which key signed the adattributionkit json
+pipe skan json in and get valid or invalid
+i suspect this skan json was tampered with
+a partner forwarded a skan body by email and i want proof it is genuine before using it
+my own implementation rejects this message, so show me the exact signed bytes for comparison
+the developer has a sample json from xcode, see if it counts as development signed
+is this really apple's
+is apple's message genuine
+forged apple note?
+is this apple download report someone forwarded authentic
+test this file that claims to be apple's
+don't save it, just say if apple signed
+does the seal on this iphone report hold up
+our ad partner sent a json they say came from apple and i don't believe them, can you prove it
+my developer built his own checker for apple's messages and wants to compare against yours, using the file sample.json
+i pasted an apple message below, was it tampered with, and keep it out of our numbers
+validate apple jws
+check skan signature
+got a postback json, did apple really sign it
+network forwarded this payload, real or forged?
+run postback.json through signature check, don't save it
+which apple key signed this jws string
+partner's relaying skan callbacks to us, i want one body checked against apple's key before we trust them
+my own signature code disagrees, show the exact signed message you build from this skadnetwork json
+piping a raw AdAttributionKit body in, tell me valid, invalid or development, nothing should hit the db

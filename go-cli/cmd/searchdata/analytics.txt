@@ -1,0 +1,85 @@
+[analytics]
+performance by country or device
+compare results before and after date
+which traffic source performs best
+did revenue change since a date
+stats split by keyword
+Query performance stats grouped by campaign, traffic source, country, etc. (shorthand for report breakdown)
+analytics
+Stats grouped by one dimension:
+With --split-at, compare before and after a date:
+each value's totals on both sides, the change, and the daily rate on each side, so two windows of different lengths compare fairly.
+A side ending in the last 30 days may still be collecting sales, so its conversions and revenue read low;
+the answer says so.
+analytics by campaign
+shorthand way to pull conversions and cost split by city for only my Google Ads account
+compare each campaign before and after November 3rd
+what changed by country since I raised bids on the 10th
+before vs after the redesign on 5 May, per landing page
+which keywords lost the most sales after October 15
+did mobile drop off after the 1st compared with before
+traffic sources before and after we switched agencies on 2026-09-12
+which offers gained the most revenue since Black Friday versus the weeks before
+daily clicks per source, before the 20th versus after
+who gained and who lost conversions since the price change on March 8, by campaign
+sales per day by state before and after the tv ad on 14 June
+split the last 60 days at 1 December and compare countries
+what fell after the site migration, by browser
+Safari conversions before and after 18 September
+which referring sites stopped sending clicks after the algorithm update on August 22
+change in revenue per ad account since we paused brand on the 6th
+before and after stats for each operating system, cut at 2 November
+percent change in clicks by city either side of July 4
+utm campaigns: revenue before the 9th against revenue after
+which ISPs grew the most since 25 October
+did the new headline on Oct 12 shift sales between my text ads
+per-day conversions by publisher, before and after the commission bump on the 1st
+revenue fell around the 17th, which country is behind it
+biggest drop in leads by lander since last Tuesday's edit, 8 December
+c1 placements before and after I cut the blacklist on 11/30
+redirector rules, before vs after I changed the weights on the 21st
+compare the categories either side of April 15
+
+[report breakdown | analytics]
+stats by country
+performance per traffic source
+which countries made me money this month
+query stats grouped by device last 7 days
+profit for each keyword on campaign 12
+quick breakdown of clicks and sales by browser
+did things improve per campaign after December 5
+revenue and roi per landing page, last 14 days
+I changed bids on the 10th, compare each traffic source before and after so I can see what moved
+want a table with one row per ad account showing clicks, cost and profit over the last 30 days
+campaign results last week
+before/after september 1
+did profit improve after the 12th, per lander
+which browsers convert best this month
+keyword results for campaign 12, top 50
+each campaign's daily rate either side of black friday
+how is each ad account doing lately
+quick numbers per traffic source, past 72 hours
+we raised bids on november 20 and i need every campaign's results on both sides of that date, per day
+the user asked which cities bring in sales on mobile, so group last month's phone traffic by city
+an offer's payout dropped mid-month, so show me by traffic source what changed between the days before and after
+which country buys most
+phones or computers, better?
+best ad this month
+which words do people type before they buy
+is one offer losing while the others win
+visits and sales for each city last week
+do iphone people buy more than android people
+i changed my prices on november 10, for each place i advertise did things get better or worse since
+i have six ads going and want a simple table of how many came, bought and what i made
+my page works for some browsers and maybe not others, can you put sales next to each browser
+ROI by geo
+EPC per lander
+best isp this week
+clicks and sales per browser, last 30 days
+which cities convert on campaign 12
+keyword performance, last 14 days, mobile only
+cost and profit by ad account, last month
+raised payout on dec 5, compare each campaign before and after that date per day
+sorting out a whitelist, give me placements by c1 with spend, conversions and ROI for thismonth
+affiliate manager wants carriers ranked by revenue for the sweeps offer so he can negotiate a cap
+

@@ -1,0 +1,56 @@
+[whoami]
+which account is my key for
+what can my api key do
+am i logged in
+test my api key
+check my key permissions
+Show the user, roles and scopes the configured API key acts as
+whoami
+Asks the server who the configured key belongs to:
+its user id and username, the user's roles, and the key's scopes (`*` is full access;
+`read`, `campaigns:write` and the like narrow it).
+Fails with exit 2 when the server refuses the key.
+who am i
+my key's permissions
+my api access level
+which person is this connection logged in as
+do i have full access or read only
+does my token let me edit campaigns
+what role does the connected account have
+check whose key i'm using on staging
+am i an admin on this thing
+getting a 403 when i try to delete stuff, what permissions do i actually have
+i have like four keys lying around and don't know whose is configured here, tell me the username
+starting a session as an agent, first tell me which account and scopes i'm acting with
+which user am i?
+my api key's permissions
+do i have full access or read only?
+what am i allowed to do with these credentials?
+check whose account the cli is acting as
+which scopes does the staging profile's key carry?
+am i connected as admin or campaign manager?
+can these credentials see customer lifetime value data?
+i was given credentials with no explanation, so before writing anything find out which person they stand for
+a command was refused for lack of rights, so look at the roles and scopes that my key has
+several profiles exist here, and i want to be sure that the active credentials belong to the client, not us
+which user am i
+what may i do
+am i admin here
+whose login is this key using
+why can't i delete things, do i lack permission
+is this the read-only key or the full one
+which account is my assistant acting as
+somebody gave me a key and i have no clue whose it is or what it lets me do
+i keep getting told no when i save, so let me check what rights the login i'm using has
+i have a work key and a private key on this laptop and forgot which person i'm connected as
+whose key is this
+key read-only?
+my token's permissions
+am I on the client's account or ours
+why do I get 403s, check this key's scopes
+does this token reach customer LTV
+is the CI key admin or campaign manager
+got five API keys floating about and don't know whose this one is, tell me the user behind it
+before the script writes payouts I want to be sure the configured key has write rights on campaigns
+juggling profiles all day, confirm what user and roles staging is acting as so I don't edit prod
+
