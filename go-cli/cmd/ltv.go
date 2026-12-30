@@ -16,11 +16,19 @@ import (
 var ltvCmd = &cobra.Command{
 	Use:   "ltv",
 	Short: "Customer lifetime value — realized LTV, per-customer detail, product/acquisition breakdowns, MRR/churn, and predictive LTV",
-	Long: "Customer lifetime value: the reads (summary, customers, breakdown, cohorts, mrr, predict, abm,\n" +
-		"engagement, subscriptions, companies, products) and the writes the API offers — customer and\n" +
+	Long: "Customer lifetime value: the reads (summary, customers, breakdown, cohorts, mrr, predict, payback,\n" +
+		"abm, engagement, subscriptions, companies, products) and the writes the API offers — customer and\n" +
 		"company records (`ltv customer`, `ltv company`), revenue, engagement events, subscriptions and\n" +
 		"products pushed from other systems, custom fields, outbound webhooks and integrations.\n\n" +
-		"LTV writes cannot be staged: under --staged they are refused before anything is sent.",
+		"LTV writes cannot be staged: under --staged they are refused before anything is sent.\n\n" +
+		"Each part asks a scope of the key and a permission of its user's role, as the LTV pages do:\n" +
+		"customer LTV reads require ltv:read and campaign data; payback requires reports:read and campaign data;\n" +
+		"webhooks and integrations, to read, also require API integrations;\n" +
+		"customer, company and product writes ltv:write and Setup; revenue, events and subscriptions\n" +
+		"sent in ltv:write and campaign data; fields, webhooks and integrations, to write, ltv:write\n" +
+		"and API integrations. `p202 whoami` shows which parts this key may use (`ltv`).\n\n" +
+		"`ltv curves` (retention and lifetime value by cohort) answers counts and money, never a customer,\n" +
+		"so it asks reports:read and campaign data, as the reports do.",
 }
 
 // Values the LTV endpoints accept: MysqlLtvRepository's breakdowns(),
@@ -170,6 +178,10 @@ func addLtvTimeFilters(cmd *cobra.Command) {
 // ltvGet is the shape of every plain LTV read: validated params, one GET,
 // the response rendered.
 func ltvGet(path string, params map[string]string) error {
+	return ltvGetWith(path, params, render)
+}
+
+func ltvGetWith(path string, params map[string]string, display func([]byte) error) error {
 	c, err := api.NewFromConfig()
 	if err != nil {
 		return err
@@ -178,7 +190,24 @@ func ltvGet(path string, params map[string]string) error {
 	if err != nil {
 		return ltvFilterError(err)
 	}
-	render(data)
+	return display(data)
+}
+
+// ltvGetPage is ltvGet for a read that pages with --limit and --offset and answers no pagination: under a table it
+// says when rows remain (notePagedRows).
+func ltvGetPage(cmd *cobra.Command, path string, params map[string]string) error {
+	c, err := api.NewFromConfig()
+	if err != nil {
+		return err
+	}
+	data, err := c.Get(path, params)
+	if err != nil {
+		return ltvFilterError(err)
+	}
+	if err := render(data); err != nil {
+		return err
+	}
+	notePagedRows(cmd, data)
 	return nil
 }
 
@@ -266,8 +295,7 @@ var ltvCustomersCmd = &cobra.Command{
 			if err != nil {
 				return ltvFilterError(err)
 			}
-			render(data)
-			return nil
+			return render(data)
 		}
 		rows, err := fetchAllRowsPaged(c, "ltv/customers", params, ltvMaxPage)
 		if err != nil {
@@ -280,14 +308,17 @@ var ltvCustomersCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("encoding %d customers: %w", len(rows), err)
 		}
-		render(encoded)
-		return nil
+		return render(encoded)
 	},
 }
 
 var ltvBreakdownCmd = &cobra.Command{
 	Use:   "breakdown",
 	Short: "LTV by acquisition source (campaign, ppc_account, landing_page) or by product",
+	Long: `Customers, revenue, LTV and, for an acquisition source, its spend, CAC and LTV:CAC.
+
+Spend is what the ad platform billed for the clicks the spend ledger has, and their CPC otherwise,
+as in the reports; spend_ledger in the JSON answer says how far the spend data reaches.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		params, err := collectLtvParams(cmd)
 		if err != nil {
@@ -296,7 +327,7 @@ var ltvBreakdownCmd = &cobra.Command{
 		if v := getStringFlagOrDefault(cmd, "ltv", "by"); v != "" {
 			params["by"] = v
 		}
-		return ltvGet("ltv/breakdown", params)
+		return ltvGetPage(cmd, "ltv/breakdown", params)
 	},
 }
 
@@ -350,7 +381,7 @@ var ltvProductsCmd = &cobra.Command{
 		if err := collectLtvPaging(cmd, params); err != nil {
 			return err
 		}
-		return ltvGet("ltv/products", params)
+		return ltvGetPage(cmd, "ltv/products", params)
 	},
 }
 
@@ -359,18 +390,26 @@ var ltvAbmCmd = &cobra.Command{
 	Short: "ABM account view — companies ranked by engagement with scores, depth metrics, revenue and MRR",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		params := map[string]string{}
-		if err := collectLtvPaging(cmd, params); err != nil {
+		company := getStringFlagOrDefault(cmd, "ltv", "company")
+		path := "ltv/abm"
+		if company != "" {
+			// One company's detail is not paged, and the server refuses
+			// limit and offset there rather than ignore them.
+			for _, f := range []string{"limit", "offset"} {
+				if cmd.Flags().Changed(f) {
+					return validationError("--%s pages the company list; it does nothing with --company", f).
+						WithHint("Drop --company to page the ranked list, or drop --%s to show %q.", f, company)
+				}
+			}
+			params["name"] = company
+			path = "ltv/abm/company"
+		} else if err := collectLtvPaging(cmd, params); err != nil {
 			return err
 		}
 		if v := getStringFlagOrDefault(cmd, "ltv", "days"); v != "" {
 			params["days"] = v
 		}
-		path := "ltv/abm"
-		if company := getStringFlagOrDefault(cmd, "ltv", "company"); company != "" {
-			params["name"] = company
-			path = "ltv/abm/company"
-		}
-		return ltvGet(path, params)
+		return ltvGetPage(cmd, path, params)
 	},
 }
 
@@ -391,13 +430,29 @@ var ltvEngagementCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(engagement)
-		nextOffer, err := c.Get(fmt.Sprintf("ltv/customers/%s/next-offer", args[0]), nil)
+		// Both answers are in hand before anything is printed: a failure of
+		// the second leaves stdout empty, as every failure does.
+		nextOffer, err := c.Get(fmt.Sprintf("ltv/customers/%s/next-offer", args[0]), offerPoolParams(cmd))
 		if err != nil {
 			return err
 		}
-		render(nextOffer)
-		return nil
+		if jsonOutput || ndjsonOutput {
+			// One document, each answer whole under its own key.
+			combined, err := json.Marshal(map[string]json.RawMessage{"engagement": engagement, "next_offer": nextOffer})
+			if err != nil {
+				return (&CLIError{
+					Category: "server",
+					Message:  fmt.Sprintf("the server's engagement or next-offer answer is not JSON: %v", err),
+					ExitCode: ExitServer,
+					Cause:    err,
+				}).WithHint("Check the server with `p202 system health`.")
+			}
+			return render(combined)
+		}
+		if err := render(engagement); err != nil {
+			return err
+		}
+		return render(nextOffer)
 	},
 }
 

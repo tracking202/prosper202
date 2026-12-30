@@ -51,8 +51,7 @@ var appIntegrityStatusCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -129,14 +128,13 @@ var appIntegrityCredentialSetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
 var appIntegrityCredentialClearCmd = &cobra.Command{
 	Use:   "clear <registration-id>",
-	Short: "Delete the service account (refused while the mode is observe or require, or installs still wait for a verdict)",
+	Short: "Delete the service account (refused while the mode is observe or require, or a verdict is pending)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := registrationArg(args[0]); err != nil {
@@ -164,7 +162,7 @@ var appIntegrityCredentialClearCmd = &cobra.Command{
 		data, err := c.DeleteReturning("apps/" + args[0] + "/integrity-credential")
 		if err != nil {
 			var apiErr *api.APIError
-			if errors.As(err, &apiErr) && apiErr.Status == 409 {
+			if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				// Two refusals share the status; the message says which. The
 				// hint covers both so an agent never has to parse it.
 				return withHint(err, "%s", "If the mode is observe or require, switch Play Integrity off first (`p202 app update "+args[0]+" --integrity-mode off`). "+
@@ -173,8 +171,7 @@ var appIntegrityCredentialClearCmd = &cobra.Command{
 			}
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 

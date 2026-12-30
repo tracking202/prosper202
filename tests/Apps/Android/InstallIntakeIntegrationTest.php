@@ -5,7 +5,12 @@ declare(strict_types=1);
 namespace Tests\Apps\Android;
 
 use Api\V3\Apps\Android\PendingClickSettler;
+use Api\V3\Controllers\PacingController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickDeletion;
+use Prosper202\Click\ClickDeletionRefused;
+use Prosper202\Click\ClickRetention;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalDefinition;
 use Prosper202\Goals\GoalScope;
@@ -68,8 +73,8 @@ final class InstallIntakeIntegrationTest extends TestCase
 
             return true;
         });
-        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0], $outbox->sendDue(10));
-        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0], $outbox->sendDue(10));
+        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $outbox->sendDue(10));
+        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $outbox->sendDue(10));
         self::assertSame([$out[0]['url']], $this->sent);
     }
 
@@ -91,6 +96,29 @@ final class InstallIntakeIntegrationTest extends TestCase
         self::assertSame(1, self::rows('202_app_installs'));
         self::assertCount(1, self::ledger(100));
         self::assertCount(1, self::outbox());
+    }
+
+    public function testPacingDistinguishesDefaultedZeroFromAConfiguredZeroInstall(): void
+    {
+        self::fixture('UPDATE 202_aff_campaigns SET aff_campaign_payout = 0, aff_campaign_foreign_payout = 0
+            WHERE user_id = 1 AND aff_campaign_id = 30');
+        $pacing = static fn (): array => (new PacingController(self::$db, 1, null, self::CLICK_TIME + 86400))
+            ->pacing(['aff_campaign_id' => '30'])['data'];
+
+        $this->click(100);
+        self::assertSame(200, $this->install(self::body(self::U1, 'p202=' . self::tokenFor(100)))['status']);
+        self::assertSame(['lead' => 1, 'payout' => '0.00000'], self::clickValue(100));
+        self::assertNull($pacing()['so_far']['revenue']);
+
+        $installGoal = $this->goals->ensureBuiltinInstallGoal(1, 5, 1);
+        $this->goals->attach(1, 30, $installGoal, 0, true, 1);
+        $this->click(101);
+        self::assertSame(200, $this->install(self::body(self::U2, 'p202=' . self::tokenFor(101)))['status']);
+        self::assertSame(['lead' => 1, 'payout' => '0.00000'], self::clickValue(101));
+        $observed = $pacing();
+        self::assertSame(2.0, $observed['so_far']['conversions']);
+        self::assertSame(0.0, $observed['so_far']['revenue']);
+        self::assertNull($observed['forecast']['roas']);
     }
 
     public function testOnlyAnAcceptedEventExemptsAnUnvouchedInstallFromRetention(): void
@@ -523,6 +551,46 @@ final class InstallIntakeIntegrationTest extends TestCase
         self::assertCount(2, array_filter(self::outbox(), static fn (array $r): bool => $r['kind'] === 'reached'));
     }
 
+    public function testAndroidOrdinalShiftPreviewsOnlyAnnouncedOrdersAndKeepsInstallProtection(): void
+    {
+        self::fixture('UPDATE 202_app_registrations SET trust_client_revenue = 1 WHERE registration_id = 5');
+        $this->click(100);
+        $this->campaignGoal(30, [
+            'name' => 'Each purchase', 'trigger' => ['event' => 'purchase'], 'repeat' => ['mode' => 'each'],
+            'value' => ['type' => 'from_property', 'prop' => '$revenue'],
+        ]);
+        self::assertSame(200, $this->install(self::body(self::U1, 'p202=' . self::tokenFor(100)))['status']);
+        $at = self::CLICK_TIME + 100;
+        self::assertSame(200, $this->events(self::U1, [
+            ['event_id' => 'one', 'name' => 'purchase', 'occurred_at' => $at + 10, 'revenue' => 5],
+            ['event_id' => 'two', 'name' => 'purchase', 'occurred_at' => $at + 20, 'revenue' => 10],
+        ])['status']);
+
+        $conn = new Connection(self::$db);
+        $worker = new NotificationOutbox($conn, fn (): int => $this->clock, static fn (string $url): bool => true);
+        self::assertSame(2, $worker->sendDue(10)['sent']);
+        $announced = array_column(self::$db->query(
+            "SELECT conv_id FROM 202_notification_pending WHERE kind='reached' AND status='sent' ORDER BY conv_id"
+        )->fetch_all(MYSQLI_ASSOC), 'conv_id');
+        self::assertCount(2, $announced);
+        self::assertSame(200, $this->events(self::U1, [
+            ['event_id' => 'early', 'name' => 'purchase', 'occurred_at' => $at, 'revenue' => 1],
+        ])['status']);
+        self::assertSame(0, $worker->sendDue(10)['sent']);
+
+        $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+        $preview = $deletion->preview(1, [100]);
+        self::assertSame(count($announced), $preview['totals']['postbacks_may_have_been_sent']);
+        $before = self::outbox();
+        try {
+            $deletion->delete(1, [100]);
+            self::fail('click deletion accepted an attributed Android install');
+        } catch (ClickDeletionRefused $e) {
+            self::assertSame([100 => 1], $e->installsByClick);
+        }
+        self::assertSame($before, self::outbox(), 'the refusal leaves notification history intact');
+    }
+
     public function testAReplacedOutcomeIsAnnouncedOnce(): void
     {
         self::fixture('UPDATE 202_app_registrations SET trust_client_revenue = 1 WHERE registration_id = 5');
@@ -565,6 +633,6 @@ final class InstallIntakeIntegrationTest extends TestCase
             static fn (array $r): bool => str_contains($r['url'], 'Second') || $r['kind'] !== 'reached'
         )));
         self::assertSame(['reached:cancelled', 'reached:sent', 'reached:cancelled', 'correction:suppressed', 'reached:cancelled', 'correction:suppressed'], $kinds);
-        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0], (new NotificationOutbox(new Connection(self::$db), fn (): int => $this->clock, fn (string $u): bool => true))->sendDue(10));
+        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], (new NotificationOutbox(new Connection(self::$db), fn (): int => $this->clock, fn (string $u): bool => true))->sendDue(10));
     }
 }

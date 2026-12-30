@@ -31,6 +31,8 @@ final class LtvTables
             self::customerFields(),
             self::customerFieldValues(),
             self::revenueEvents(),
+            self::revenueReceipts(),
+            self::revenueReferenceRepairs(),
             self::products(),
             self::revenueLineItems(),
             self::subscriptions(),
@@ -38,11 +40,139 @@ final class LtvTables
             self::ltvWebhooks(),
             self::ltvWebhookDeliveries(),
             self::personalizationTokens(),
+            self::offerPools(),
+            self::offerExposures(),
+            self::offerTests(),
+            self::offerDecisions(),
             self::offerTransitions(),
             self::offerRecommendations(),
             self::engagementEvents(),
             self::companies(),
+            self::paybackLearning(),
         ];
+    }
+
+    /** An account publishes its entire cross-sell graph in a single atomic write. */
+    public static function offerPools(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::OFFER_POOLS,
+            "CREATE TABLE IF NOT EXISTS `202_offer_pools` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `revision` int(10) unsigned NOT NULL,
+                `policy` mediumtext NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** The approval pins all goal and offer versions. Pausing retains the original snapshot. */
+    public static function offerTests(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::OFFER_TESTS,
+            "CREATE TABLE IF NOT EXISTS `202_offer_tests` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `approval` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `pool` varchar(40) COLLATE utf8mb4_bin NOT NULL,
+                `campaign_id` mediumint(8) unsigned NOT NULL,
+                `experiment` varchar(72) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `revision` int unsigned NOT NULL,
+                `active` tinyint unsigned DEFAULT NULL,
+                `snapshot` mediumtext NOT NULL,
+                `published_at` int unsigned NOT NULL,
+                `recorded_count` bigint unsigned NOT NULL DEFAULT 0,
+                `paused_at` int unsigned DEFAULT NULL,
+                PRIMARY KEY (`user_id`,`approval`),
+                UNIQUE KEY `versioned` (`user_id`,`pool`,`campaign_id`,`revision`),
+                UNIQUE KEY `live_offer` (`user_id`,`pool`,`campaign_id`,`active`),
+                UNIQUE KEY `live_experiment` (`user_id`,`experiment`,`active`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        );
+    }
+
+    public static function offerDecisions(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::OFFER_DECISIONS,
+            "CREATE TABLE IF NOT EXISTS `202_offer_decisions` (
+                `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+                `decision` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `approval` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `assignment` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `customer_id` bigint unsigned NOT NULL,
+                `click_id` bigint unsigned NOT NULL,
+                `campaign_id` mediumint(8) unsigned NOT NULL,
+                `variant` varchar(191) COLLATE utf8mb4_bin NOT NULL,
+                `rendered` tinyint unsigned NOT NULL,
+                `shown_at` int unsigned NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `account_decision` (`user_id`,`decision`),
+                UNIQUE KEY `one_assignment` (`user_id`,`assignment`),
+                UNIQUE KEY `one_visit` (`user_id`,`click_id`,`campaign_id`),
+                KEY `click_retention` (`click_id`),
+                KEY `report` (`user_id`,`approval`,`id`),
+                KEY `enrolled` (`user_id`,`customer_id`,`approval`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** Individual deliveries for rolling windows. The lifetime totals cannot answer a window query. */
+    public static function offerExposures(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::OFFER_EXPOSURES,
+            "CREATE TABLE IF NOT EXISTS `202_offer_exposures` (
+                `exposure_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `customer_id` bigint(20) unsigned NOT NULL,
+                `pool` varchar(40) COLLATE utf8mb4_bin NOT NULL,
+                `campaign_id` mediumint(8) unsigned NOT NULL,
+                `shown_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`exposure_id`),
+                KEY `recent` (`user_id`,`customer_id`,`shown_at`),
+                KEY `retention` (`shown_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The payback model fitted from each account's own customers
+     * (Prosper202\Ltv\Payback\Learning\PaybackLearner): one row per account
+     * and currency, the fit as JSON with its backtests, refreshed by the
+     * hourly maintenance once a day and on demand, so a report reads it without fitting.
+     * status is 'fitted', 'failed' (message says why) or 'pending' (a first
+     * fit is running). tried_at is the last attempt, fitted or not, so an
+     * account whose fit keeps failing waits behind the others; failures
+     * counts the attempts that failed since the last fit, which the
+     * maintenance backs off by, and failure is the last one's reason.
+     * running_by and running_since name the fit running now, for the answer
+     * to a second one (the fit itself is held to one at a time by a lock).
+     */
+    public static function paybackLearning(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PAYBACK_LEARNING,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PAYBACK_LEARNING . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `currency` char(3) COLLATE utf8mb4_bin NOT NULL,
+                `model_version` smallint(5) unsigned NOT NULL,
+                `status` varchar(16) NOT NULL,
+                `message` varchar(500) DEFAULT NULL,
+                `fitted_at` int(10) unsigned NOT NULL,
+                `data_through` int(10) unsigned NOT NULL,
+                `tried_at` int(10) unsigned NOT NULL DEFAULT 0,
+                `failures` smallint(5) unsigned NOT NULL DEFAULT 0,
+                `failure` varchar(200) DEFAULT NULL,
+                `running_by` varchar(16) NOT NULL DEFAULT '',
+                `running_since` int(10) unsigned NOT NULL DEFAULT 0,
+                `fit_seconds` decimal(8,2) NOT NULL DEFAULT '0.00',
+                `model` mediumtext DEFAULT NULL,
+                PRIMARY KEY (`user_id`,`currency`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
     }
 
     /**
@@ -246,7 +376,8 @@ final class LtvTables
                 KEY `user_last_activity` (`user_id`,`last_activity_time`),
                 KEY `user_first_click` (`user_id`,`first_click_id`),
                 KEY `merged_into` (`merged_into_customer_id`),
-                KEY `user_company` (`user_id`,`company_id`)
+                KEY `user_company` (`user_id`,`company_id`),
+                KEY `user_company_string` (`user_id`,`company_id`,`merged_into_customer_id`,`company`(1))
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -361,8 +492,48 @@ final class LtvTables
                 UNIQUE KEY `uniq_conv` (`conv_id`),
                 UNIQUE KEY `uniq_user_idempotency` (`user_id`,`idempotency_key`),
                 KEY `user_customer_time` (`user_id`,`customer_id`,`occurred_at`),
+                KEY `user_transaction` (`user_id`,`transaction_id`(80)),
+                KEY `user_customer_event` (`user_id`,`customer_id`,`event_id`),
                 KEY `user_time` (`user_id`,`occurred_at`),
+                KEY `user_currency` (`user_id`,`currency`,`customer_id`),
                 KEY `subscription_lookup` (`subscription_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** A resumable approval journal. No names, email addresses, keys or raw exports. */
+    public static function revenueReceipts(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REVENUE_RECEIPTS,
+            "CREATE TABLE IF NOT EXISTS `202_revenue_receipts` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `batch_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `export_hash` char(64) NOT NULL,
+                `receipt` mediumtext NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`,`batch_hash`),
+                KEY `expires` (`updated_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** Each reference filled on a ledger event that lacked it, what it was checked against and why. */
+    public static function revenueReferenceRepairs(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REVENUE_REFERENCE_REPAIRS,
+            "CREATE TABLE IF NOT EXISTS `202_revenue_reference_repairs` (
+                `repair_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `event_id` bigint(20) unsigned NOT NULL,
+                `transaction_id` varchar(255) DEFAULT NULL,
+                `external_ref` varchar(255) DEFAULT NULL,
+                `verified` text NOT NULL,
+                `reason` varchar(255) NOT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`repair_id`),
+                KEY `user_event` (`user_id`,`event_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -448,13 +619,15 @@ final class LtvTables
                 `current_period_end` int(10) unsigned NOT NULL,
                 `grace_days` int(10) unsigned NOT NULL DEFAULT '3',
                 `canceled_at` int(10) unsigned DEFAULT NULL,
+                `status_before_cancel` enum('trialing','active','past_due','paused') DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
                 `updated_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`subscription_id`),
                 UNIQUE KEY `uniq_user_external_sub` (`user_id`,`external_sub_id`),
                 KEY `user_status` (`user_id`,`status`),
                 KEY `customer_lookup` (`customer_id`),
-                KEY `period_end_sweep` (`status`,`current_period_end`)
+                KEY `period_end_sweep` (`status`,`current_period_end`),
+                KEY `user_currency` (`user_id`,`currency`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -485,8 +658,11 @@ final class LtvTables
 
     /**
      * Outbound webhook endpoints. Payloads are signed HMAC-SHA256 with
-     * webhook_secret; URLs are validated against SSRF (https only, no
+     * webhook_secret (Prosper202\Webhooks\StandardWebhook, and the older
+     * X-P202-Signature); URLs are validated against SSRF (https only, no
      * private/loopback/link-local hosts) at registration and dispatch.
+     * previous_secret is the one a rotation replaced, which also signs every
+     * delivery until previous_secret_expires_at (1.9.81).
      */
     public static function ltvWebhooks(): SchemaDefinition
     {
@@ -497,9 +673,12 @@ final class LtvTables
                 `user_id` mediumint(8) unsigned NOT NULL,
                 `webhook_url` varchar(500) NOT NULL,
                 `webhook_secret` varchar(255) NOT NULL,
+                `previous_secret` varchar(255) DEFAULT NULL,
+                `previous_secret_expires_at` int(10) unsigned DEFAULT NULL,
                 `webhook_headers` text DEFAULT NULL,
                 `subscribed_events` varchar(500) NOT NULL DEFAULT '',
                 `status` enum('active','disabled','dead') NOT NULL DEFAULT 'active',
+                `extension_id` int(10) unsigned DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
                 `updated_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`webhook_id`),

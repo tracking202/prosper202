@@ -85,7 +85,7 @@ func TestMCPGoalCreateMakesASetupFunnel(t *testing.T) {
 		case r.URL.Path == "/api/versions":
 			_, _ = w.Write([]byte(`{"data":{"preferred":"v3","supported":["v3"]}}`))
 		case r.URL.Path == "/api/v3/capabilities":
-			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true},"cli":true,"principal":{"user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true},"cli":true,"principal":{"target_id":"` + fixtureTargetID + `","user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/goals":
 			raw, _ := io.ReadAll(r.Body)
 			var body map[string]interface{}
@@ -107,6 +107,7 @@ func TestMCPGoalCreateMakesASetupFunnel(t *testing.T) {
 	t.Cleanup(srv.Close)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 
 	ids := map[string]int{}

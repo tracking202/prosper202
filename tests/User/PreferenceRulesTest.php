@@ -112,6 +112,22 @@ final class PreferenceRulesTest extends TestCase
         self::assertSame('Key 2 is 5 characters long; a PayKickstart IPN secret key is 8 to 128.', $errors[$column]);
     }
 
+    /**
+     * hide_login hid nothing (the sign-in page has no signed-in user to read
+     * it from): refused, naming the install's setting that replaced it.
+     */
+    public function testHideLoginIsRefusedNamingTheInstallSetting(): void
+    {
+        [$clean, $errors] = self::validate(['user_pref_ad_settings' => 'hide_login', 'user_pref_limit' => '50']);
+        self::assertSame(['user_pref_limit' => 50], $clean);
+        self::assertSame(PreferenceRules::HIDE_LOGIN_RETIRED, $errors['user_pref_ad_settings'] ?? null);
+        self::assertStringContainsString('Account › Settings › Sign-in page ad', $errors['user_pref_ad_settings']);
+        self::assertStringContainsString('paid', $errors['user_pref_ad_settings']);
+        foreach (['show_all', 'hide_all'] as $kept) {
+            self::assertSame([['user_pref_ad_settings' => $kept], []], self::validate(['user_pref_ad_settings' => $kept]));
+        }
+    }
+
     /** @dataProvider refused */
     public function testAValueThePageWouldNotOfferIsRefused(string $column, mixed $value): void
     {

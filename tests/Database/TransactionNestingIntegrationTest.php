@@ -361,6 +361,22 @@ final class TransactionNestingIntegrationTest extends TestCase
         self::assertNull($named('p5d-install-3'));
     }
 
+    public function testAnInstallUnderAPathKeepsItsSiteAsTheTrackingDomain(): void
+    {
+        $conn = new Connection(self::db());
+        $domain = static fn (int $id): ?string
+            => self::value("SELECT user_tracking_domain FROM 202_users_pref WHERE user_id = $id");
+        $site = ['tracking_domain' => 'https://www.example.com'];
+
+        self::assertSame('', $domain(InstallAccount::create($conn, self::account('p5d-install-own'))));
+        $id = InstallAccount::create($conn, self::account('p5d-install-path') + $site);
+        self::assertSame('https://www.example.com', $domain($id));
+
+        self::q("UPDATE 202_users_pref SET user_tracking_domain = 'changed.example' WHERE user_id = $id");
+        self::assertSame($id, InstallAccount::create($conn, self::account('p5d-install-path') + $site));
+        self::assertSame('changed.example', $domain($id), 'an account that was there keeps what it has');
+    }
+
     public function testAnInstallFailureTheServerMayNotRepeatIsOfferedARetry(): void
     {
         $failed = static fn (int $errno): QueryException
@@ -375,7 +391,7 @@ final class TransactionNestingIntegrationTest extends TestCase
     {
         $class = \Tracking202\Setup\MobileAppsController::class;
         $controller = (new \ReflectionClass($class))->newInstanceWithoutConstructor();
-        (new \ReflectionProperty($class, 'db'))->setValue($controller, self::db());
+        (new \ReflectionProperty(\Tracking202\Setup\SetupController::class, 'db'))->setValue($controller, self::db());
         $inTransaction = new \ReflectionMethod($class, 'inTransaction');
 
         $inTransaction->invoke($controller, static fn () => self::q('INSERT INTO p202_nesting_probe SET n = 1'));

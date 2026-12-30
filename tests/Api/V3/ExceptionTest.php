@@ -56,6 +56,7 @@ final class ExceptionTest extends TestCase
         $this->assertSame('Validation failed', $arr['message']);
         $this->assertSame(422, $arr['status']);
         $this->assertSame($fieldErrors, $arr['field_errors']);
+        $this->assertSame('validation_failed', $arr['code']);
     }
 
     public function testValidationExceptionToArrayOmitsFieldErrorsWhenEmpty(): void
@@ -74,13 +75,6 @@ final class ExceptionTest extends TestCase
         $e = new ValidationException('Custom validation message');
 
         $this->assertSame('Custom validation message', $e->getMessage());
-    }
-
-    public function testValidationExceptionIsInstanceOfHttpException(): void
-    {
-        $e = new ValidationException();
-
-        $this->assertInstanceOf(HttpException::class, $e);
     }
 
     // ─── NotFoundException ──────────────────────────────────────────
@@ -105,13 +99,6 @@ final class ExceptionTest extends TestCase
         $e = new NotFoundException('User not found');
 
         $this->assertSame('User not found', $e->getMessage());
-    }
-
-    public function testNotFoundExceptionIsInstanceOfHttpException(): void
-    {
-        $e = new NotFoundException();
-
-        $this->assertInstanceOf(HttpException::class, $e);
     }
 
     public function testNotFoundExceptionAcceptsPreviousException(): void
@@ -152,13 +139,6 @@ final class ExceptionTest extends TestCase
         $this->assertSame('Deadlock found', $e->getPrevious()->getMessage());
     }
 
-    public function testDatabaseExceptionIsInstanceOfHttpException(): void
-    {
-        $e = new DatabaseException('anything');
-
-        $this->assertInstanceOf(HttpException::class, $e);
-    }
-
     // ─── ConflictException ──────────────────────────────────────────
 
     public function testConflictExceptionHas409Status(): void
@@ -181,13 +161,6 @@ final class ExceptionTest extends TestCase
         $e = new ConflictException('Username already exists');
 
         $this->assertSame('Username already exists', $e->getMessage());
-    }
-
-    public function testConflictExceptionIsInstanceOfHttpException(): void
-    {
-        $e = new ConflictException();
-
-        $this->assertInstanceOf(HttpException::class, $e);
     }
 
     public function testConflictExceptionAcceptsPreviousException(): void
@@ -222,13 +195,6 @@ final class ExceptionTest extends TestCase
         $e = new HttpException('Wrapped', 500, $prev);
 
         $this->assertSame($prev, $e->getPrevious());
-    }
-
-    public function testHttpExceptionIsRuntimeException(): void
-    {
-        $e = new HttpException('error');
-
-        $this->assertInstanceOf(\RuntimeException::class, $e);
     }
 
     public function testHttpExceptionGetHttpStatusReturnsCode(): void

@@ -187,8 +187,9 @@ click's tokens plus `[[payout]]` (this conversion's amount),
 `[[p202_goal]]` (`install`, or the goal's name) and `[[p202_goal_value]]`.
 
 `202-cronjobs/app-installs.php` sends what is due (the request path makes no
-external calls), retrying with backoff from a minute to six hours and
-marking a row `failed` after 8 attempts; a URL the sender refuses (an
+external calls), retrying with backoff from a minute to six hours, or for as long as the
+receiver's `Retry-After` asks (six hours at most), and marking a row `failed`
+after 21 attempts over about three days, or at once on a 410; a URL the sender refuses (an
 address that is not public, at the URL or at a redirect,
 [27-setup.md](27-setup.md#an-accounts-pixels--ppc-accountsidpixels)) is
 `failed` at once, with the reason. A traffic source hears about an

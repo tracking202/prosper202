@@ -6,18 +6,22 @@ namespace Prosper202\Click;
 
 use InvalidArgumentException;
 
-/** A purpose-scoped proof for a click allocated by the current request. */
+/** A purpose-scoped proof for a click the current request allocated, or matched to its page view. */
 final class PurLinkProof
 {
     public const EXIT = 'exit';
     public const PIXELS = 'pixels';
     /** A landing page's dcs.updateDataObj() changing the click's c1-c4 and keyword (PageUpdate). */
     public const UPDATE = 'update';
-    private const PURPOSES = [self::EXIT, self::PIXELS, self::UPDATE];
+    /** A landing page sending the ChatGPT Ads pixel's browser reference for the click (OpenAiBrowserRef). */
+    public const BROWSER_REF = 'browserref';
+    /** A landing page sending the visitor's consent choice for the click (Prosper202\Consent\ConsentIntake). */
+    public const CONSENT = 'consent';
+    private const PURPOSES = [self::EXIT, self::PIXELS, self::UPDATE, self::BROWSER_REF, self::CONSENT];
     public const MAX_LIFETIME = 30 * 24 * 60 * 60;
 
     private const DOMAIN = "prosper202-purlink-proof-v1\0";
-    private const SHAPE = '/\A(exit|pixels|update)\.([1-9][0-9]{0,18})\.([1-9][0-9]{0,18})\.'
+    private const SHAPE = '/\A(exit|pixels|update|browserref|consent)\.([1-9][0-9]{0,18})\.([1-9][0-9]{0,18})\.'
         . '([1-9][0-9]{0,18})\.([1-9][0-9]{0,18})\.([A-Za-z0-9_-]{43})\z/D';
 
     private function __construct()
@@ -25,7 +29,8 @@ final class PurLinkProof
     }
 
     /**
-     * Issue only for a click this request allocated, after its record commits.
+     * Issue only for a click this request allocated, after its record commits,
+     * or one it matched to this page of this account (RecordedClicks).
      * $landingPageId and $userId are internal IDs from the recording request.
      */
     public static function issue(
@@ -45,8 +50,8 @@ final class PurLinkProof
         ) {
             throw new InvalidArgumentException('Invalid PurLink proof fields');
         }
-        if (!RecordedClicks::has($clickId)) {
-            throw new InvalidArgumentException('A PurLink proof requires a click allocated by this request');
+        if (!RecordedClicks::has($clickId) && !RecordedClicks::isMatched($clickId, $landingPageId, $userId)) {
+            throw new InvalidArgumentException('A PurLink proof requires a click allocated by this request or matched to its page');
         }
 
         $payload = implode('.', [$purpose, $clickId, $landingPageId, $userId, $now + $lifetime]);

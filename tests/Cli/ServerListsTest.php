@@ -74,7 +74,7 @@ final class ServerListsTest extends TestCase
         );
         self::assertSame(
             self::refusedWith(fn () => self::reports()->breakdown(['breakdown' => 'no_such_dimension']), 'breakdown'),
-            ServerLists::breakdownDimensions(),
+            [...ServerLists::breakdownDimensions(), 'or var:<parameter> for a traffic source\'s custom variable'],
             'report:breakdown --breakdown'
         );
     }

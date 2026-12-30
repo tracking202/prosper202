@@ -13,12 +13,12 @@ use InvalidArgumentException;
  */
 final class UnitShards
 {
-    // Balance by measured PHPUnit time for 1.9.80. The API tests take
-    // about as long as the six groups on the first worker combined.
+    // Balanced by elapsed time in ten JUnit reports. Waste alone runs two
+    // large simulations, so separate it from the rest of Report.
     private const PREFIXES = [
-        ['Ltv', 'Click', 'Apps', 'Auth', 'Attribution', 'Config'],
-        ['Report', 'Setup', 'User', 'Http', 'License', 'Fraud'],
-        ['Api', 'Database'],
+        ['Report\\Waste', 'Ltv', 'Click', 'Apps'],
+        ['Report', 'Setup', 'User'],
+        ['Api', 'Stats', 'Http', 'Attribution'],
     ];
 
     /** Return a PHPUnit --filter pattern for a zero-based worker. */

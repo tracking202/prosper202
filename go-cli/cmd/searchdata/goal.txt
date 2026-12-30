@@ -1,0 +1,775 @@
+[goal campaign list]
+which campaigns pay for this goal
+where is this goal used
+compare goal payouts by campaign
+List the campaigns a goal is set on, paid or tracked
+goal campaign list
+campaigns using goal 12
+who pays goal 7
+where's demo booked used
+which offers have trial signup turned on
+is the purchase goal on campaign 316
+what campaigns count goal 9 but dont pay
+which of my offers pay for a booked call
+how many offers share our lead action
+payouts per campaign for goal 31
+about to change what counts as a booked demo and want to know which offers would feel it
+is newsletter signup only tracked or actually paid, and on which offers, need to see them all
+set up one signup action for a bunch of offers, did i miss any, show where its on
+campaigns using goal 14
+where goal 41 counts
+offers paying goal 9
+which offers pay when someone starts a trial
+does milestone 22 apply anywhere besides offer 310
+what each offer gives for a first deposit
+on which offers are signups only watched, not rewarded
+show each campaign that goal 31 is attached to
+before retiring milestone 25, see which offers use it
+the user asks which of their offers include the newsletter signup and how much each one gives for it
+i want to double check that milestone 17 was shared with all three spring offers
+someone gave the same action different payouts, show me the offers with what each one gives
+who's paying for signups
+promos counting this milestone
+where's milestone 12 used
+how many campaigns reward a free trial
+is newsletter signup counted anywhere besides spring sale
+which offers pay for milestone 30, which don't
+which campaigns rely on the first order milestone
+we made a milestone for booking a call and i can't tell which of our promotions have it switched on
+milestone 8 pays different amounts in different places, let me see each promotion that has it and how much
+i might stop counting video views, but which campaigns are still set up with that milestone
+who pays goal 12
+goal 7, which campaigns
+where's upsell goal used
+offers that count the deposit goal
+is goal 20 live on anything
+goal 33, who pays it versus only tracks it
+if i touch goal 15 whose payouts move
+about to archive the second-sale goal, give me every offer that has it switched on first
+advertiser asks where the FTD event pays out, show the campaigns it's attached to with payouts
+we share one funnel step across twenty offers, check none got missed on goal 9
+list campaign goals
+show all campaign goals
+show my campaign goals
+what campaign goals do i have
+which campaign goals are there
+all my campaign goals
+
+[goal campaign remove]
+stop paying for a goal
+take a goal off a campaign
+detach goal from an offer
+stop counting signups on a campaign
+Stop a campaign paying for or counting a goal (all: stop counting on every campaign)
+goal campaign remove
+Removes the goal from the campaign:
+a campaign's own goal stays there, tracked, and any other goal stops counting there (outcomes already recorded are kept).
+`all` in place of the campaign id stops an account goal counting on every campaign;
+the campaigns set on it one by one stay.
+unlink goal from campaign
+stop paying goal 12
+take goal off campaign
+the solar offer shouldnt pay for signups anymore
+stop counting add to cart on campaign 77
+quit counting goal 20 across every campaign
+detach the free trial from the keto offer
+goal 8 doesnt belong on campaign 15, remove it
+pull newsletter signups off the pet insurance offer
+advertiser stopped paying for leads on one offer but the others still pay, so take leads off just offer 58
+i shared demo booked with the wrong offer, undo it there but keep it everywhere else
+app opens are counting on every offer and its messing up my numbers, stop that everywhere at once
+detach goal 12
+unshare goal from campaign
+stop paying for signups
+offer 205 should no longer include the trial milestone
+take milestone 8 off every offer at once
+quit crediting demo requests on the winter offer
+unlink the shared milestone from offer 77 only
+preview taking goal 19 away from campaign 140
+the advertiser dropped lead payouts, so end them there
+the milestone itself stays, but offer 318 must not earn anything when somebody reaches it
+an account-wide milestone is inflating all our offers, so switch it off across the board
+we shared the deposit milestone with the wrong offer, undo that without archiving it
+no paying signups here
+don't count trials here
+stop counting milestone 5
+the winter offer shouldn't reward newsletter joins any longer
+campaign 44 should no longer count the signup milestone
+quit counting video views on all of our promotions
+unhook the demo booking milestone from the dentist campaign
+we keep giving four dollars per signup on the gym promotion and that deal ended, make it stop
+the milestone itself is fine and other campaigns need it, i just don't want it counting on campaign 27 now
+what changes if the app opened milestone no longer counts on the travel promotion, show me before you do it
+unhook goal from campaign
+campaign 88, unpay upsell
+goal 20 off everywhere
+take the quiz-complete goal off offer 51
+advertiser dropped second sale payouts, detach it from 207
+goal 9 shouldn't count on that campaign any more
+stop counting the account goal across all offers
+IO amendment says no more payment on registrations for campaign 130, detach that goal but keep it for others
+somebody attached the casino FTD goal to a nutra offer, pull it off there only
+we count newsletter signups on every campaign and it inflates CR, end that account wide, history stays
+remove a campaign goal
+delete a campaign goal
+take a campaign goal off
+
+[goal campaign set]
+share a goal across campaigns
+funnel goal shared by campaigns
+account-wide goal
+Make a campaign count and pay for any goal, or change its payout (all: every campaign)
+goal campaign set
+Shares a goal with a campaign:
+the campaign's clicks reach it from now on.
+Any goal of the account can be shared, another campaign's own included, so a funnel's goals are defined once and set on each campaign that feeds it.
+The campaign pays the goal's own value unless --payout says otherwise;
+--not-payable counts it there without paying.
+share goal with campaign
+reuse goal on campaign
+change goal payout campaign
+the vpn offer should pay $4 per trial signup
+count our existing purchase action on every offer
+campaign 22 should use campaign 9s signup goal too
+track goal 17 on campaign 63 but dont pay
+booked calls should pay 6.50 on the roofing offer
+campaign 35 back to the goals normal value
+already have booked calls set up, i want the new facebook offer to pay 25 dollars for them
+make our account wide lead action count everywhere from now on, even offers i havent made yet
+let the loan offer count trial signups but dont tell the traffic source when somebody does one
+pay 5, goal 12
+goal 30, every campaign
+make offer 412 honour the trial milestone too
+raise what offer 98 gives per lead to 6.50
+watch milestone 16 there without rewarding it
+reuse the first-deposit milestone on the new offer
+clear the custom payout and use the goal's value
+do not tell facebook when offer 60 gets signups
+the advertiser gives more for signups on the german offer, so put 7.25 on that milestone there
+i defined the funnel once and now want the same purchase milestone on every offer, future ones included
+milestone 24 belongs to another offer, let offer 501 earn from it as well at its normal value
+pay signups here too
+reward trials elsewhere too
+raise this campaign's payout
+use our signup milestone on campaign 31 also
+make every promotion count newsletter joins from now on
+campaign 12 should count phone calls without paying
+plumber promo should give 9 per quote request
+one promotion has a booked demo milestone and i want the new spring one to use that very milestone
+the partner agreed to pay us more for each trial on campaign 60, make it 7.50 instead
+don't tell facebook when people reach the free quiz milestone on campaign 19, but still count it
+pay goal 12, 314
+track upsell on 88
+enable goal 20 everywhere
+pay 35 for FTD on campaign 207
+count add-to-cart on 51, zero payout
+reuse the step two goal on the clone campaign
+raise campaign 130's payout for deposit goal to 60
+network bumped us to 22 per qualified lead on offer 77, goal 9, make that the rate there
+want pageview goal 41 visible on campaign 19 for funnel data, don't pay it, don't ping the source
+same funnel feeds five campaigns, hook our existing trial goal up to 315 at its normal value
+
+[goal create]
+add a goal
+new conversion goal
+Create a goal for a campaign, an app registration or the account
+goal create
+Creates version 1 of a goal.
+Build the definition from the quick flags, or pass the whole JSON with --definition/--file.
+A campaign goal with a value is payable on its campaign straight away (--payout overrides the value there, --not-payable tracks it only).
+set up a goal
+new purchase goal
+track free trials
+pay $12 when someone books a demo, campaign 40
+i want to count people who add to cart
+add a goal for the 3rd purchase only
+make a milestone for users spending over $100 total
+set up level 10 reached on our android app
+count signups but dont pay for them
+advertiser now pays on deposit as well as signup so i need a second thing that counts on campaign 19
+want to know who comes back and buys within 7 days of the click, set that up for campaign 66
+new account wide goal called VIP that only hits after goals 3 and 4 are done, worth 30
+new goal
+add a trial goal
+define an account goal
+treat a signup as a success on offer 60
+pay 12 dollars when somebody finishes onboarding
+make a deposit milestone that needs at least $50
+reward the third purchase in our android game
+fire once a person's total spend passes 200
+track newsletter signups without paying for them
+the client wants us to record each booked demo as its own milestone worth 40 dollars
+for game number 5 i need something that fires on download and happens only once per person
+we track sales only, but the user also wants to know who reached checkout within seven days of the click
+count newsletter signups
+new milestone: third purchase
+i want trials tracked
+besides sales, start counting when people book calls
+make a win for spending over 100 altogether
+make a new milestone for finishing the app's tutorial
+new success: adding a card within 7 days
+i also care when somebody fills in the quote form, so start counting that, worth 3 dollars
+for campaign 25 we earn money when a trial turns into a paid plan, set up something that notices it
+nothing yet recognises people who come back and order again, make one and call it repeat buyer
+new FTD goal
+define qualified lead
+trial start event, $4
+i need a milestone for third purchase, campaign 60
+set up a goal when spend passes 100 total
+new in-app goal: level 10 within 7 days
+need a first deposit over 50 milestone, payable
+CPA deal has two steps, registration then deposit, define the deposit one so it only counts after reg
+advertiser only pays when plan equals pro, build that condition as its own event target on campaign 118
+want soft conversions like quiz finish recorded but not paid on offer 44, set one up
+track free trial signups as a goal
+pay $4 every time someone installs the app
+add a goal for when a customer spends more than $100 in total
+count newsletter signups on campaign 6 but don't pay for them
+new goal: third purchase
+define a milestone for finishing onboarding within 7 days of install
+set up a goal that fires on add_to_cart
+goal reached only after goal 12 is done
+make a purchase goal that uses the order's own value
+reward repeat purchases, up to 5 times
+goal for level 10 reached in my Android game
+account wide goal for demo booked
+new campaign goal worth $25, but don't notify the traffic source
+goal when plan equals pro and seats is above 5
+start counting deposits over $50 within 30 days of the click
+set up something that counts people reaching the checkout step after clicking, for campaign 13
+create a goal
+make a new goal
+i need another goal
+
+[goal delete]
+retire a goal
+get rid of an old goal
+drop conversion rule but keep history
+Archive a goal (its versions, outcomes and conversions are kept)
+goal delete
+remove goal 14
+archive old goals
+trash goal 41
+we dont care about newsletter signups anymore, remove it
+drop goals 21, 22 and 30
+retire demo booked but keep past conversions
+what would removing goal 9 affect, preview only
+set up the wrong action, take it out entirely
+stop using reached level 5 for good
+the trial offer ended so free trial signups should disappear from what we count, history can stay
+we have lead and qualified lead doing the same job, get rid of lead and leave the other
+cleaning up, these goals were only for testing 51,52,53, archive all with no confirmation
+archive goal 27
+retire the demo goal
+remove unused goals
+webinar signups no longer matter, put that milestone away
+get rid of milestones 4, 6 and 13 together
+dry run before the trial milestone is taken out
+this milestone should not exist any more
+drop the duplicate purchase milestone but keep its history
+throw out the success rule i created by accident
+the advertiser no longer pays for quizzes, so i want that milestone gone while old conversions stay
+nobody should be able to reach goal 45 from now on, on any campaign or app
+clear the leftover test goals from the account without being asked to confirm each one
+retire the quiz milestone
+stop measuring trials
+put away milestone 14
+nobody cares about video views, drop that measurement
+drop the milestone i made as a test yesterday
+we stopped offering demos so drop that success marker
+clear away milestones 3, 4 and 9 together
+the free sample milestone isn't used on any promotion, remove it but keep the history of who reached it
+i created the same added to cart milestone twice, so scrap the one with number 52 and leave the other
+the intern set up a bunch of pointless success markers, take down number 71 after telling me what it affects
+archive goal 12
+retire the quiz goal
+bin goals 4, 6
+trial-start goal is obsolete, shelve it
+second-sale payouts are finished, delete goal 31
+dry run retiring goal 18
+get the old FTD goal out of my list
+advertiser switched to rev share, so that fixed deposit goal should be put away with history intact
+three junk goals from QA are cluttering the funnel, 51 52 53, bulk remove, no prompts
+goal 27 was built with the wrong owner, scrap it, i'll make another one later
+delete a goal
+remove a goal
+get rid of a goal
+delete goal 5
+erase a goal
+
+[goal evaluate]
+try goal rules on sample events
+simulate which goals would fire
+dry test goal logic from file
+Evaluate definitions against events without writing anything
+goal evaluate
+Sends {"goals", "subject", "events"} — the format of the evaluator vectors in tests/fixtures/app-sdk-contract/goals/ — and prints the outcomes the server's evaluator reaches.
+dry run goal events
+try fake events
+test sample events
+would these fake events count as a purchase
+run events.json through the goal logic without saving
+what conversions would this pretend list trigger
+simulate a buyers actions and show whats reached
+check outcomes for made up events, store nothing
+see if two $60 orders hit the $100 goal
+i have a json with goals and a few pretend events, tell me what would be reached without recording it
+the dev wants to compare his goal engine to the server, feed it our test vectors and print the outcomes
+before i go live i want to play out signup, trial, purchase in a file and see what fires
+simulate goals against events
+run events through evaluator
+would these events qualify
+feed sample events in and see which goals fire
+test milestone logic on a json file offline
+which outcomes would this list of purchases produce
+try the evaluator vectors from our sdk contract
+check that three deposits trigger the big-spender milestone
+dry test several definitions with made-up events
+i have a file holding goals, a subject and its events, tell me what the server would decide
+my own sdk decides milestones on the phone and i need the server's answer for the same input
+play a week of invented app activity through my draft milestones and show the results, storing nothing
+would these actions count
+try milestones on examples
+test with pretend purchases
+would an invented double buyer trigger the milestone
+which milestones would these made up actions reach
+run this example shopper against my success rules
+what would the pretend steps in story.json achieve
+would three small orders adding up to 100 set off the big spender rule, try it on this invented customer
+our programmer put sample visits and success rules in one file, show the outcome without touching real records
+someone signs up, waits ten days, then pays, play it through and tell me which rules they'd satisfy
+dry run goals, events.json
+would these events pay
+simulate a goal funnel
+run sample events through my goal logic, store nothing
+given these three deposits, does the threshold goal fire
+feed fake click events to our goal definitions
+goals plus events json, what outcomes come out
+advertiser sent a sample event stream, tell me which of our draft goals it would reach before we go live
+not sure the after-dependency works, replay reg then deposit in memory and show the results
+regression testing our goal json, pipe vector files in and print reached or not, no writes
+
+[goal get]
+see how one goal is defined
+how many times was goal reached
+check a single goal setup
+Get a goal: its current definition, the campaigns paying for it, its live outcome count
+goal get
+whats goal 12
+goal 30 definition
+goal 8 trigger
+what exactly makes a booked demo count
+how many people hit trial signup, number 5
+whats the value on trial signup, id 22
+does goal 41 have a time window on it
+open the purchase action and show its conditions
+which event name does goal 19 listen for
+i cant remember if repeat purchase pays once or every time, pull up its settings
+client asks what counts as a lead for them, its number 13, show me how its set up now
+conversions dropped and i think somebody changed what counts as a sale, let me see its current conditions and tally
+show goal 18
+details of one goal
+what triggers milestone 7
+how much is the trial milestone, id 26, worth
+which event name does milestone 40 listen for
+current definition of goal 11, as json
+how often has goal 35 been reached so far
+open the deposit milestone and read its conditions
+is milestone 21 limited to once per person
+i have to explain to the client what exactly qualifies as reaching milestone 52, so pull it up
+before editing the milestone with id 29 i want its present rule, value and window
+look up a single goal and tell me the campaigns that pay for it plus its running total
+open milestone 6
+how's "lead" defined
+one milestone's exact rule
+how is big spender defined right now
+how many people have reached milestone 17 so far
+what's the first order milestone worth on each promotion
+read out the settings of success marker 40
+we argue in the office about what a qualified customer means, so show me the definition saved for milestone 11
+what does a person have to do to count under milestone 28, and what do we get
+my report has a column named activated and i don't know what triggers it, open that milestone, 35
+goal 12 definition
+open goal 40
+goal 7's live count
+what event fires goal 33
+what's goal 15 worth and who pays it
+show the window and conditions on the deposit goal
+how many has goal 21 been hit in total
+buyer says FTD goal ignores small deposits, pull goal 18 so i can read its actual condition
+pasting this into the IO, i need the current terms of a single goal, id 26
+is goal 9 set to once or each, and what's the max repeats? just that goal
+show one goal
+look up a goal by id
+goal details
+details of goal 12
+open goal 7
+goal 1
+goal 4
+goal number 9
+open goal 3
+what is goal 17
+
+[goal list]
+show all my goals
+what counts as a conversion here
+see goals for one campaign
+find archived goals
+List goals (filter by owner)
+goal list
+goals we have
+all actions campaign 40
+account wide goals
+what are we counting as conversions right now
+which goals belong to our android app
+show me the archived goals too
+whats the id of the trial signup goal
+is anything set up for add to cart
+every action we track on campaign 118
+taking over a client and need to see all the things they count and pay for in here
+i know we made a booked call one at some point but not the number, show me everything we count
+how many goals does app registration 6 have, i thought there were five of them
+all our goals
+goals for campaign 150
+list archived goals too
+which milestones have we defined for the android app
+find the id of the checkout milestone
+are there any account-wide success rules
+what actions are we measuring besides sales
+show me every goal campaign 88 owns
+is there already a milestone for phone calls
+the user refers to a milestone by name, so let me see them all and pick out the number
+i want an overview of what this account treats as success, retired ones included
+app registration 7 supposedly has five funnel steps defined, bring up the whole set
+everything counting as success
+our milestones, all
+all wins being tracked
+what else besides sales are we measuring
+what counts as success for the bakery campaign
+show me all milestones including the retired ones
+give me the numbers of all our milestones
+i'm new and people keep mentioning activation and trial start, so let me see all the success markers set up
+does our phone app have any milestones of its own already, and if so what are they called
+i don't want to make a duplicate, so show me each success marker that somebody already made
+all funnel goals
+goals on campaign 88
+account-wide goals only
+which in-app events do we have defined, app 5
+show archived ones too, every goal ever
+what milestones did the last agency set up
+ids of every goal this offer owns, 207
+is there already a deposit goal somewhere or do i need to build one? show me them all
+scoping a new advertiser deal, what goals exist on the account that i could reuse
+sorting out naming, give me the complete goal roster across campaigns and apps, all pages
+list goals
+show all goals
+show my goals
+what goals do i have
+which goals are there
+all my goals
+get the goals out so i can check them
+print out the goals
+
+[goal outcomes]
+who reached this goal
+which clicks completed a goal
+see each goal completion
+installs that hit the milestone
+List a goal's live outcomes (each time a click or install reached it)
+goal outcomes
+who reached goal 12
+goal 7 hits
+trial signups list
+which clicks turned into a booked demo
+show each time goal 25 was reached
+did click 90412 hit purchase
+list the installs that got to level 10
+see everyone who finished the quiz one by one
+did install 3307 ever reach goal 29
+goal 9 says 14 reached and i want to see the actual clicks behind that number
+advertiser disputes the leads we counted, give me each individual one for goal 33 so i can compare
+need the click ids that made it to deposit, the first 200 is fine
+who reached goal 15
+goal 28 completions
+latest trial goal hits
+show each click that completed the signup step
+did click 55120 reach milestone 9
+which installs hit the level-five milestone
+every time the first-deposit milestone was achieved
+recent completions of goal 33, first fifty
+who actually finished onboarding, one row each
+the advertiser wants proof of each lead, so give me the individual times milestone 41 was met
+i need the ids of the android installs that got to the purchase step of milestone 12
+check whether install 7093 ever made it to the subscription milestone, number 37
+who reached signup milestone
+every milestone hit, listed
+who booked a demo
+exactly which people got to the second order milestone
+did visitor 88120 ever reach the trial milestone
+latest ones to complete milestone 13, one per line
+which phones reached level ten in our app
+it says 42 people became big spenders and i want to see those 42 separately with when it happened
+the client wants proof that these signups are real, list every time milestone 9 was achieved and by whom
+a person says they finished the quiz but got no reward, look whether their visit shows up under that milestone
+who hit goal 12
+FTDs on click 88123
+goal 7 hits, newest
+which clicks reached the deposit goal
+did install 5520 ever reach level 10, goal 14
+every time the upsell goal fired, row by row
+subids behind goal 31, need them for recon
+advertiser's count is 48 qualified leads, ours is 61, list each click that reached goal 9
+player on click 403311 says he deposited twice, check whether the repeat goal logged both
+need proof per install that goal 22 was hit, for the network's fraud team
+
+[goal reevaluate]
+apply new rules to old clicks
+recalculate past conversions after goal change
+backfill a changed goal
+preview goal change on history
+Re-evaluate past clicks or installs under a goal version (preview; --apply to apply)
+goal reevaluate
+Goals that wait on this one (their definition's after, directly or through another) are re-decided with it:
+listed in goals, each row names its goal_id.
+With --apply, does it, one subject per transaction.
+At most --limit subjects per call;
+pass the answer's next_after as --after to continue.
+recalculate goal 12
+redo past conversions goal
+reapply new rules retroactively
+i fixed what counts, now fix old clicks too
+recount last months signups under the new rules
+would old conversions change under goal 20 now
+rerun goal 16 on past installs and save it
+old clicks are still judged by our previous conditions
+apply goal 27 version 3 to what already happened
+minimum order was wrong for two weeks, i changed it but past sales are still counted the old way
+show me what would be retired or added if goal 14 were run again over old clicks, dont save yet
+did a preview of the recount and it looks right, now go ahead and rewrite the old results
+rescore old clicks
+reapply goal 14 retroactively
+preview goal backfill
+apply the new milestone conditions to earlier conversions
+i edited milestone 22, now fix the earlier results
+which conversions would change under version 3
+recount last month's signups with today's conditions
+continue rescoring milestone 8 from subject 90000 onward
+earlier visitors still use the previous threshold, correct them
+we lowered the deposit minimum yesterday and want earlier visitors judged by the new minimum as well
+show what would be retired or added if goal 31's latest version had been in force all along
+the milestone was wrong for two weeks, so go back and correct the conversions it recorded
+recount old visitors
+apply today's rule backwards
+judge last month again
+milestone fixed, now recount the earlier people too
+who'd gain or lose credit under the corrected definition
+go over past visitors using rule version 2
+redo the counting for everybody before the change
+we lowered big spender to 100 dollars and people from earlier this year should be counted by the new amount
+the trial milestone was set up badly for weeks, so go through old visits again and correct what was recorded
+just show me first how many past sales would change if older visits were judged by the current success rule
+rescore goal 12's clicks
+backfill goal 9
+apply new rules retroactively
+rerun last month's installs under goal version 3
+preview old clicks under the new goal definition
+deposit threshold was wrong all week, fix past conversions
+continue the goal rescoring after subject 48210
+advertiser agreed to backdate the 25 dollar minimum, run existing clicks through the edited goal and commit it
+i tightened goal 14, how many already paid conversions would get pulled back? don't write anything
+sdk events came in before goal 30 was corrected, go back over those installs and settle them properly
+
+[goal update]
+change what counts as a conversion
+edit the goal trigger event
+change what a goal is worth
+rename a goal
+Edit a goal (a new version; conversions keep the version that produced them)
+goal update
+Replaces the goal's definition with a new version.
+--definition/--file give the whole new definition;
+the quick flags change only their part of the current one.
+The same definition again is not a new version.
+tweak goal 12
+change goal value
+raise minimum order amount
+free trial value should be 15 now not 10
+only count purchases over $50 from now on
+the event name changed to checkout_done, fix goal 9
+repeat purchase should count every time not once
+goal 6 should stop counting 14 days after click
+rename goal 44 to Qualified Lead
+the lead one counts anyone but the advertiser only wants us visitors, add that condition to it
+take the time limit off repeat buyer, people come back months later and should still count
+demo booked should only happen after they finish the quiz, make it wait for that first
+edit goal 16
+make goal worth 9
+change the trigger event
+milestone 23 should need two purchases, not one
+rename the trial milestone to Paid Trial
+only accept the pro plan for milestone 32
+let people reach the reorder milestone more than once
+shorten the window on goal 5 to 3 days
+our app renamed the event, make milestone 38 follow
+the advertiser now pays 15 per booked call, so the existing milestone has to be worth that much
+milestone 44 fires on any purchase, but it should only accept orders of 30 dollars and up
+going forward i want this milestone to require number 10 first, without making a second one
+big spender becomes 150
+allow 14 days instead
+signup now worth five
+change what we mean by an active customer
+the milestone should need three visits, not just one
+let people earn the referral win more than once
+rename "lead" to "asked for a quote"
+we decided a trial only counts if it's the yearly plan, so tighten the existing milestone rather than making another
+a first order counts even if it's one cent, change milestone 20 to need at least ten dollars
+our website now says checkout_done instead of purchase, so change that milestone to look for the new word
+goal 12 worth $9
+extend goal 12's window
+deposit minimum to 50
+make goal 33 fire on the second purchase
+rename goal 8 to FTD verified
+goal 19 should count each time, max 5
+drop the attribution window from goal 27 altogether
+terms changed today, qualified lead now needs country in US,CA, edit goal 41's conditions going forward
+event got renamed by the client's dev, goal 16 should trigger on purchase_complete instead of purchase
+stop attaching a dollar value to the quiz goal, keep it tracked only, it already exists as 22
+raise the signup goal's value to 6.50
+make goal 12 count every time instead of once
+goal should trigger on checkout_complete instead of purchase
+only count the goal if it happens within 7 days of the install
+remove the time limit from the goal
+rename the goal to First Deposit
+goal is reached after 5 sessions, not 3
+reach the goal when total spend passes 100
+only count purchases over 20 dollars in the goal
+require the registration goal before the deposit goal
+take the goal's value from the order_total property
+cap the repeat goal at 10 times
+load the new goal definition from a json file
+the goal window should start at the click, 30 days long
+edit a goal
+update a goal
+change a goal
+modify a goal
+edit goal settings
+
+[goal update | goal campaign set]
+change what a goal is worth
+stop paying for the tutorial goal but still track it
+
+[goal validate]
+is my goal definition correct
+check goal json for mistakes
+lint a goal before saving
+Check a definition without saving it (answers the canonical form)
+goal validate
+validate goal definition
+check goal json
+is goal.json valid
+will this goal setup be accepted, dont save it
+does my where condition have the right syntax
+sanity check a goal before i create it
+is "revenue gte 50" a legal condition
+lint the trial signup json from the dev
+catch mistakes in my conversion conditions without creating anything
+my dev wrote trial signup up as json, i want to know its written right before we put it in
+i keep getting errors making a goal with a running sum, just tell me if these settings are allowed
+an agent drafted a repeat each and max 5 setup for purchases, would the server take it, save nothing
+check a goal definition
+lint my goal rule
+will the server accept these conditions, just asking
+test my milestone syntax before i create it
+see the canonical form of my definition
+does amount gte 50 parse as a condition
+tell me what is wrong with goal.json
+verify the draft milestone but do not store it
+i generated a milestone in code and want errors now, not after it has been created
+my milestone json keeps being refused, so point out the faulty field without storing anything in the account
+normalise this draft milestone json and hand it back so i can commit the clean form to git
+is my milestone valid
+check rule for mistakes
+any mistakes in definition
+look over my success rule before i save it
+will the system accept the milestone i typed
+don't create it, is the milestone wording allowed
+is "price over 50" a condition it understands
+i'm nervous about breaking something, so is the milestone i wrote in lead.json valid, without adding it
+the programmer sent me a definition for repeat buyers and i want to know if it has errors, nothing stored
+would a rule be accepted where spending reaches 500 within 30 days, i'm not ready to add it
+lint goal json
+is this definition legal
+check goal syntax
+will this goal config be accepted, don't create it
+catch typos in goal.json before i submit
+sum-gte with repeat each, allowed or not?
+canonical form of this goal definition please
+generating fifty goal files from a client sheet, need each one syntax checked with nothing saved
+does revenue gte 50 within 7 days parse as a proper condition? just check it, i'm still drafting
+my agent wrote a goal body and i don't trust it, have the server look it over without storing
+check my goal definition before i save it
+is this goal json valid
+does this rule make sense: third purchase within 30 days of install
+test the syntax of a goal without creating it
+validate goal.json
+would a goal for signup events worth $4 be accepted
+make sure my condition "amount gt 50" is written right
+dry check of a goal that repeats up to 5 times
+verify a goal reached when total revenue passes 100
+can a goal require another goal first? check mine
+see the cleaned up version of my goal definition
+lint this goal file
+check a goal triggered by the install itself, no payout
+is it ok to take the goal's value from an event property
+validate one that counts within 7 days of the click
+don't create anything, just tell me what's wrong with this goal
+
+[goal versions]
+history of goal changes
+see older goal definitions
+how did this goal change
+List every version of a goal
+goal versions
+goal 12 history
+old versions goal 7
+trial signup edits
+how was booked demo set up before the change
+how many times has goal 15 been changed
+what did version 2 of goal 30 look like
+when did the lead value go up
+see every past definition of the trial goal
+what did purchase used to require, show earlier rules
+numbers jumped in november and i think we edited what counts as a purchase, show me each revision
+i want to redo old clicks with an earlier definition of goal 11, which version numbers exist
+compare all the ways weve defined a qualified lead so far, oldest to newest
+history of goal 19
+goal 6 revisions
+past goal definitions
+how has the trial goal changed over time
+which rules did milestone 25 have in october
+what did this milestone look like before the edit
+how many times was milestone 13 modified
+compare old and new conditions of the deposit milestone
+show earlier payout values milestone 30 has had
+conversions from spring used another threshold, so i need every former definition of that milestone
+someone altered the lead milestone and results jumped, let me see each revision it went through
+i need a version number to rescore against, so bring up all the ones goal 47 has
+how's this milestone changed
+older definitions of "lead"
+history of milestone 9
+what did big spender mean before somebody edited it
+when was the trial rule changed and to what
+all past definitions of an active customer
+is this the third edit of the signup milestone
+sales from spring were counted under a different rule than now, show me every wording that milestone had
+someone altered what counts as a booking and won't admit it, let me see what it said before and after
+i'd like to go back to how we defined repeat buyer originally, show me all the past editions of it
+past edits, goal 33
+goal 9 changelog
+what were the old terms on the deposit goal
+how many times has goal 18 been changed
+which version had the 25 dollar minimum
+when did FTD goal go from 30 to 40
+advertiser disputes june payouts, show how goal 21 was defined back then and every revision since
+somebody keeps fiddling with the lead goal, list each revision so i can see what moved
+i want to rescore against an earlier definition, which version numbers does goal 14 have

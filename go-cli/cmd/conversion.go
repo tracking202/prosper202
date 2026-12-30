@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -49,11 +50,8 @@ var conversionListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		// Accept --aff-campaign-id (the name every other command uses); fall back
-		// to the legacy --campaign-id spelling.
+		// --campaign-id, the older spelling, is an alias of --aff-campaign-id.
 		if v, _ := cmd.Flags().GetString("aff_campaign_id"); v != "" {
-			params["campaign_id"] = v
-		} else if v, _ := cmd.Flags().GetString("campaign_id"); v != "" {
 			params["campaign_id"] = v
 		}
 		for _, f := range []string{"time_from", "time_to"} {
@@ -72,8 +70,7 @@ var conversionListCmd = &cobra.Command{
 			if err != nil {
 				return fmt.Errorf("encoding %d conversions: %w", len(rows), err)
 			}
-			render(encoded)
-			return nil
+			return render(encoded)
 		}
 
 		for _, f := range []string{"limit", "offset"} {
@@ -85,30 +82,26 @@ var conversionListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
-// conversionSources is what a ledger row's source can be
-// (ConversionSource in 202-config/Conversion/Ledger), in the server's order.
-var conversionSources = []string{"pixel", "postback", "universal_pixel", "api", "subid_upload", "revenue_upload",
-	"legacy_pixel", "clickbank", "paykickstart", "jvzoo", "shopify", "zaxaa", "app_install", "goal", "legacy_baseline"}
-
 // conversionMatchMethods is how a conversion's click can have been found
 // (MatchMethod in 202-config/Conversion/Ledger), in the server's order.
-var conversionMatchMethods = []string{"click_id", "ad_click_id", "cookie", "visitor_id", "same_ip", "unknown"}
+var conversionMatchMethods = []string{"click_id", "ad_click_id", "cookie", "visitor_id", "visitor_cookie", "same_ip", "unknown"}
 
 var conversionMatchMethodsCmd = &cobra.Command{
 	Use:   "match-methods",
 	Short: "Conversions by campaign and by how their click was found (click id, cookie, same IP)",
 	Long: "Counts each campaign's conversions by how the click they credit was found: click_id (the\n" +
-		"postback, pixel, API call or upload named it), ad_click_id (a global postback with no SubID\n" +
+		"postback, pixel, API call or upload named it), ad_click_id (a postback or pixel with no SubID\n" +
 		"sent back an ad click id, such as a gclid, that a click carries), cookie (a tracking cookie\n" +
-		"did), visitor_id (the landing-page script's visitor id), same_ip (nothing named a click: the\n" +
-		"latest click from the visitor's address, a guess) or unknown (recorded before 1.9.79). conversions excludes\n" +
+		"did), visitor_id (the landing-page script's visitor id), visitor_cookie (nothing named a click:\n" +
+		"inferred as the visitor's latest click from the p202vid cookie), same_ip (nothing named one: the\n" +
+		"latest click from the visitor's address, a guess) or unknown (recorded before 1.9.79). Both\n" +
+		"inferred ways stay on the campaign when the pixel names one. conversions excludes\n" +
 		"reversals, counted is how many count toward their click's value, and income is what those\n" +
-		"add up to. The window is the conversion time's; the table ends with every method's totals.\n\n" +
+		"add up to, any that cannot be added, as USD and EUR, listed apart. The window is the conversion time's; the table ends with every method's totals.\n\n" +
 		"  p202 conversion match-methods --period last30\n" +
 		"  p202 conversion list --match-method same_ip --aff-campaign-id 3",
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -136,17 +129,16 @@ var conversionMatchMethodsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		return renderConversionMatchMethods(data)
+		return renderConversionMatchMethods(cmd, data)
 	},
 }
 
 // renderConversionMatchMethods draws the breakdown: one line per campaign
 // and method, then every method's totals. JSON and NDJSON pass the API's
 // answer through, totals included.
-func renderConversionMatchMethods(data []byte) error {
+func renderConversionMatchMethods(cmd *cobra.Command, data []byte) error {
 	if jsonOutput || ndjsonOutput || quietOutput {
-		render(data)
-		return nil
+		return render(data)
 	}
 	var resp struct {
 		Data   []map[string]interface{} `json:"data"`
@@ -156,41 +148,42 @@ func renderConversionMatchMethods(data []byte) error {
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return fmt.Errorf("reading the match method breakdown: %w", err)
 	}
+	shown := func(of map[string]interface{}, fields ...string) map[string]interface{} {
+		row := map[string]interface{}{}
+		for _, f := range fields {
+			row[f] = of[f]
+		}
+		// A row paid in other currencies alone has income 0.
+		if others := of[summaryOtherCurrenciesField]; hasOtherMoney(others) {
+			row[summaryOtherCurrenciesField] = others
+		}
+		return row
+	}
 	rows := make([]map[string]interface{}, 0, len(resp.Data))
 	for _, r := range resp.Data {
-		rows = append(rows, map[string]interface{}{
-			"campaign_id":   r["campaign_id"],
-			"campaign_name": r["campaign_name"],
-			"match_method":  r["match_method"],
-			"conversions":   r["conversions"],
-			"counted":       r["counted"],
-			"income":        r["income"],
-		})
+		rows = append(rows, shown(r, "campaign_id", "campaign_name", "match_method", "conversions", "counted", "income"))
 	}
 	encoded, err := json.Marshal(map[string]interface{}{"data": rows, "masked": resp.Masked})
 	if err != nil {
 		return fmt.Errorf("encoding the match method breakdown: %w", err)
 	}
-	render(encoded)
+	if err := render(encoded); err != nil {
+		return err
+	}
+	noteTableMoney(cmd, data, encoded)
 	if csvOutput || len(rows) == 0 {
 		return nil
 	}
 	totals := make([]map[string]interface{}, 0, len(resp.Totals))
 	for _, t := range resp.Totals {
-		totals = append(totals, map[string]interface{}{
-			"match_method": t["match_method"],
-			"conversions":  t["conversions"],
-			"counted":      t["counted"],
-			"income":       t["income"],
-		})
+		totals = append(totals, shown(t, "match_method", "conversions", "counted", "income"))
 	}
 	encoded, err = json.Marshal(map[string]interface{}{"data": totals})
 	if err != nil {
 		return fmt.Errorf("encoding the match method totals: %w", err)
 	}
 	fmt.Println("\nTotals by match method:")
-	render(encoded)
-	return nil
+	return render(encoded)
 }
 
 var conversionGetCmd = &cobra.Command{
@@ -206,8 +199,7 @@ var conversionGetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -219,7 +211,9 @@ var conversionCreateCmd = &cobra.Command{
 		"--customer-id or --customer-ref (+ --customer-ref-type, --customer-crm) links it to an LTV\n" +
 		"customer; --item / --items-file add product line items to that customer's revenue event, so\n" +
 		"they need a customer: one named here, one already linked to the click, or the account's\n" +
-		"customer c-param. The server refuses items that find none, and records nothing.\n\n" +
+		"customer c-param. The server refuses items that find none, and records nothing.\n" +
+		"--hashed-email and --hashed-phone help an ad platform match the sale to the person who bought;\n" +
+		"they are sent only where the destination has user data on.\n\n" +
 		"  p202 conversion create --click-id 123 --payout 49 --transaction-id ORD-1 --customer-ref CUST-77 \\\n" +
 		"      --item '{\"sku\":\"PRO-1\",\"quantity\":1,\"unit_price\":49}'\n" +
 		"  p202 conversion create --click-id 123 --status reversed --transaction-id ORD-1",
@@ -245,6 +239,13 @@ var conversionCreateCmd = &cobra.Command{
 		} else if v, _ := cmd.Flags().GetString("conversion_payout"); v != "" {
 			body["payout"] = v
 		}
+		if cmd.Flags().Changed("currency") {
+			if _, hasPayout := body["payout"]; !hasPayout {
+				return validationError("--currency says what --payout is in, and no --payout was given").
+					WithHint("Add --payout, or drop --currency to record the campaign's payout.")
+			}
+			body["currency"], _ = cmd.Flags().GetString("currency")
+		}
 		if v, _ := cmd.Flags().GetString("transaction_id"); v != "" {
 			body["transaction_id"] = v
 		}
@@ -268,6 +269,24 @@ var conversionCreateCmd = &cobra.Command{
 			v, _ := cmd.Flags().GetString("reversal-id")
 			body["reversal_id"] = v
 		}
+		for flag, field := range conversionContactHashFlags {
+			if !cmd.Flags().Changed(flag) {
+				continue
+			}
+			if _, reversal := body["status"]; reversal {
+				return validationError("--%s goes with a sale, not a reversal", flag).
+					WithHint("Drop --%s: ad platforms match a refund by its sale.", flag)
+			}
+			hashes, _ := cmd.Flags().GetStringSlice(flag)
+			for _, h := range hashes {
+				if !sha256Hex.MatchString(h) {
+					// The value is not repeated: it may be the address itself.
+					return validationError("--%s takes a SHA-256 written as 64 hex characters", flag).
+						WithHint("Hash it first: trim and lower-case an email; write a phone as digits with its country code. For example: printf %%s jane@example.com | sha256sum")
+				}
+			}
+			body[field] = hashes
+		}
 		if err := conversionCustomer(cmd, body); err != nil {
 			return err
 		}
@@ -290,13 +309,21 @@ var conversionCreateCmd = &cobra.Command{
 		if err != nil {
 			return hintConversionCreateError(err)
 		}
-		render(data)
+		if err := render(data); err != nil {
+			return err
+		}
 		if n := conversionCreateNote(data); n != "" {
 			fmt.Fprintln(cmd.ErrOrStderr(), n)
 		}
 		return nil
 	},
 }
+
+// conversionContactHashFlags are the buyer's hashed contact details, and the
+// body field each one is.
+var conversionContactHashFlags = map[string]string{"hashed-email": "hashed_email", "hashed-phone": "hashed_phone"}
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 // hintConversionCreateError names the flags that supply a customer when the
 // server refuses line items or CRM fields because none resolved: the click is
@@ -391,12 +418,10 @@ func init() {
 	conversionListCmd.Flags().StringP("limit", "l", "", "Max results")
 	conversionListCmd.Flags().StringP("offset", "o", "", "Pagination offset")
 	conversionListCmd.Flags().Bool("all", false, "Fetch all rows across pages")
-	conversionListCmd.Flags().String("aff_campaign_id", "", "Filter by campaign ID")
-	conversionListCmd.Flags().String("campaign_id", "", "Legacy alias for --aff-campaign-id")
-	_ = conversionListCmd.Flags().MarkHidden("campaign_id")
+	conversionListCmd.Flags().String("aff_campaign_id", "", withIDSource("aff_campaign_id", "Filter by campaign ID"))
 	conversionListCmd.Flags().String("time_from", "", timeFromHelp)
 	conversionListCmd.Flags().String("time_to", "", timeToHelp)
-	conversionListCmd.Flags().String("click_id", "", "Only this click's conversions (see also `p202 click conversions <id>`)")
+	conversionListCmd.Flags().String("click_id", "", "Only this click's conversions (from `p202 click list`; see also `p202 click conversions <id>`)")
 	conversionListCmd.Flags().String("source", "", "Only conversions from this source")
 	enumFlag(conversionListCmd, "source", newEnum(conversionSources))
 	conversionListCmd.Flags().String("match_method", "", "Only conversions whose click was found this way (same_ip: a guess from the address)")
@@ -410,10 +435,13 @@ func init() {
 	emptyHint(conversionListCmd, "goal", "Omit --goal to list every goal's conversions, or pass a goal id from `p202 goal list`.")
 	emptyHint(conversionListCmd, "aff_campaign_id", "Omit --aff-campaign-id to list every campaign's conversions, or pass a campaign id from `p202 campaign list`.")
 
-	conversionCreateCmd.Flags().String("click_id", "", "Click ID (required)")
+	conversionCreateCmd.Flags().String("click_id", "", "Click ID (from `p202 click list`) (required)")
 	conversionCreateCmd.Flags().String("click_id_public", "", "Legacy alias for --click-id")
 	conversionCreateCmd.Flags().String("payout", "", "Payout amount")
 	conversionCreateCmd.Flags().String("conversion_payout", "", "Legacy alias for --payout")
+	conversionCreateCmd.Flags().String("currency", "", "Currency --payout is in, such as EUR (default: your account's)")
+	conversionCreateCmd.Flags().StringSlice("hashed-email", nil, "SHA-256 of the buyer's email, for the ad platforms you send sales to (up to 2)")
+	conversionCreateCmd.Flags().StringSlice("hashed-phone", nil, "SHA-256 of the buyer's phone number, likewise (up to 2)")
 	conversionCreateCmd.Flags().String("transaction_id", "", "Transaction ID for deduplication")
 	conversionCreateCmd.Flags().String("conv-time", "", "When it converted, unix seconds (default now)")
 	conversionCreateCmd.Flags().String("status", "", "Record a reversal of the click's conversion with this --transaction-id")

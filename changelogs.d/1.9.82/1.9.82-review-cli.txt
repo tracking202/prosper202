@@ -1,0 +1,17 @@
+-- Fixed: Go CLI: p202 spend sync run, ad-connection setup, destination test and ltv payback refit wait for the server's answer, up to 15 minutes. They gave up after 30 seconds, so a run that was still working was reported as a connection failure. When the answer is lost all the same, the hint now says what may have been done and how to see it: p202 spend sync list for a run (running it again adds nothing twice), p202 ad-connection get for a setup, and for destination test --real, whose event OpenAI counts, p202 destination deliveries --kind test and --check-sent-at rather than a second event. When the install itself had no answer from OpenAI to a real test event (a 503), the hint says to look in Ads Manager first.
+app: Fixed: p202 waits for a long spend sync, ad connection setup or real test event, and says how to check one whose answer was lost.
+
+-- Fixed: Go CLI: p202 attribution retry says "Nothing was run again" only when the server refused the request or was not reached. After a server error or a lost answer it says the work may have been run and to look at p202 attribution queue first. A refused key and a rate limit keep their own hints.
+app: Fixed: p202 attribution retry no longer says nothing was run when the work may have been.
+
+-- Fixed: Go CLI: p202 user apikey rotate always prints the new key once the server has made it. With --update-config, a config that could not be read or written ended the command without showing the key, which is shown only once. The key is now printed on stdout with config_updated false and the error, the command exits 5, and its hint says how to save the key. A profile that does not exist is refused before anything is replaced, a lost answer, or one that holds no new key (exit 4), says the key may have been replaced, and --quiet prints the new key instead of the user id.
+app: Fixed: p202 user apikey rotate always shows the new key, even when it could not be saved to the CLI's config.
+
+-- Fixed: Go CLI: an error about an address that could not be fetched leaves out what the address carries: its query (a postback's token or signature), its fragment, a sign-in and an API key. It covers p202 conversion simulate, tracker test and check, campaign check-urls --http and every API request.
+app: Fixed: p202 errors no longer print the postback token or an API key from the address they name.
+
+-- Fixed: Go CLI: when a p202 ad-campaign pause, activate, set-template or attach-events on an ad group or ad was not confirmed, the ad-campaign get command in its hint carries --level ad-groups or --level ads. Without it the command looked for a campaign.
+app: Fixed: The command p202 suggests after an unconfirmed ad group or ad change now opens that ad group or ad.
+
+-- Fixed: Go CLI: a table of p202 ad-campaign list says when more rows remain and names the --after for the next page, and the paging warning offers --all only where the command has it. p202 destination deliveries, goal outcomes and the ltv lists without --all now name the next --offset.
+app: Fixed: p202 lists say when more rows remain and name an option the command has to read them.

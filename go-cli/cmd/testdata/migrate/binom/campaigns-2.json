@@ -1,0 +1,28 @@
+{
+ "id": "101",
+ "name": "Hair MX direct",
+ "sources_id": "3",
+ "cpc": "0",
+ "is_cpm": "0",
+ "is_cpa": "0",
+ "auto_cpc": "1",
+ "status": "1",
+ "routing": {
+  "paths": [
+   {
+    "name": "Only",
+    "split": "1",
+    "status": 1,
+    "landings": [],
+    "offers": [
+     {
+      "type": "OFFER",
+      "split": "1",
+      "id_t": "8"
+     }
+    ]
+   }
+  ],
+  "rules": []
+ }
+}

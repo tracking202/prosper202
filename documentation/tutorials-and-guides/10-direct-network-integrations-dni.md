@@ -9,12 +9,12 @@ You can view a demo of DNI below:
 **Video:** [Prosper202 Pro: Direct Network Integration Demo](https://www.youtube.com/watch?v=IETTxHSbUrM&feature=youtu.be)
 
 You can also read our blog post on how to set up DNI if you're interested in promoting offers on Ad Communal and G4Offers. We've included a tutorial video as well as screenshots on our blog post for you to follow along here: 
-**http://prosper.tracking202.com/blog/tutorial-setting-up-dni-in-prosper202-pro**
+**https://prosper202.com/blog/tutorial-setting-up-dni-in-prosper202-pro**
 
 ## Other DNI Networks
 
 To see the current full list of DNI Networks available, please check out our section on **[DNI Networks](../partnering-with-us/02-dni-networks.md)**.
 
-If you'd like to see other networks of your choice do implement a DNI with Prosper202, we highly recommend you voice this to your network contacts and affiliate manager so that we can expedite the negotiation process and get this done for your convenience.
+If you'd like to see other networks of your choice do implement a DNI with Prosper202, we highly recommend you voice this to your network contacts and account manager so that we can expedite the negotiation process and get this done for your convenience.
 
 If you have any general questions about DNI, please feel free to reach out and ask.

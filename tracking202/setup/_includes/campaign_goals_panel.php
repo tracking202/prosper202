@@ -15,7 +15,8 @@ declare(strict_types=1);
  *
  * @var array<string, mixed> $goalPanel built by the page: campaign_id, self,
  *      token, goals (own, attached), form (values), errors, editing (bool),
- *      payout_mode
+ *      payout_mode, currency (the account's, which goals pay in), paid_in (the
+ *      campaign's when it is another, else null)
  */
 
 $gp = $goalPanel;
@@ -24,8 +25,11 @@ $ge = $gp['errors'];
 $gSelf = $gp['self'] . '?edit_aff_campaign_id=' . (int) $gp['campaign_id'];
 $ownGoals = $gp['goals']['own'];
 $paidCount = 0;
+[$signBefore, $signAfter] = p202_goal_currency_sign($gp['currency']);
+$goalCurrencyNote = $gp['paid_in'] === null ? ''
+	: 'In your account\'s currency (' . $gp['currency'] . '), not the campaign\'s (' . $gp['paid_in'] . ').';
 foreach (array_merge($ownGoals, $gp['goals']['attached']) as $g) {
-	if (p202_goal_summary($g, (int) $gp['campaign_id'])['paid'] && $g['archived_at'] === null) {
+	if (p202_goal_summary($g, (int) $gp['campaign_id'], $gp['currency'])['paid'] && $g['archived_at'] === null) {
 		$paidCount++;
 	}
 }
@@ -67,7 +71,7 @@ $gAdvancedSet = ($gv['goal_count'] !== '' && $gv['goal_count'] !== '1') || $gv['
 		<?php } else { ?>
 			<ul class="p202-list mb-3" id="goal-list">
 				<?php foreach ($ownGoals as $g) {
-					$sum = p202_goal_summary($g, (int) $gp['campaign_id']);
+					$sum = p202_goal_summary($g, (int) $gp['campaign_id'], $gp['currency']);
 					$archived = $g['archived_at'] !== null;
 					$fits = is_array($g['definition']) && p202_goal_form_fits($g['definition']); ?>
 					<li class="p202-list__item<?php echo (string) $g['goal_id'] === $gv['goal_id'] ? ' is-active' : ''; ?>" data-goal-id="<?php echo (int) $g['goal_id']; ?>">
@@ -99,7 +103,7 @@ $gAdvancedSet = ($gv['goal_count'] !== '' && $gv['goal_count'] !== '1') || $gv['
 					</li>
 				<?php } ?>
 				<?php foreach ($gp['goals']['attached'] as $g) {
-					$sum = p202_goal_summary($g, (int) $gp['campaign_id']); ?>
+					$sum = p202_goal_summary($g, (int) $gp['campaign_id'], $gp['currency']); ?>
 					<li class="p202-list__item" data-goal-id="<?php echo (int) $g['goal_id']; ?>">
 						<span class="p202-list__name"><?php echo p202_setup_e($g['name']); ?></span>
 						<?php if ($g['archived_at'] !== null) { ?>
@@ -149,9 +153,11 @@ $gAdvancedSet = ($gv['goal_count'] !== '' && $gv['goal_count'] !== '1') || $gv['
 			<div class="mb-3" data-p202-show-when="goal_value=fixed" data-p202-disable-hidden<?php echo $gv['goal_value'] === 'fixed' ? '' : ' hidden'; ?>>
 				<label class="form-label" for="goal_amount">Amount</label>
 				<div class="input-group">
-					<span class="input-group-text">$</span>
+					<?php if ($signBefore !== '') { ?><span class="input-group-text"><?php echo p202_setup_e($signBefore); ?></span><?php } ?>
 					<input type="text" inputmode="decimal" class="form-control<?php echo p202_setup_invalid($ge, 'goal_amount'); ?>" id="goal_amount" name="goal_amount" value="<?php echo p202_setup_e($gv['goal_amount']); ?>" placeholder="4.00">
+					<?php if ($signAfter !== '') { ?><span class="input-group-text"><?php echo p202_setup_e($signAfter); ?></span><?php } ?>
 				</div>
+				<?php if ($goalCurrencyNote !== '') { ?><div class="form-text"><?php echo p202_setup_e($goalCurrencyNote); ?></div><?php } ?>
 				<?php echo p202_setup_feedback($ge, 'goal_amount'); ?>
 			</div>
 
@@ -233,10 +239,11 @@ $gAdvancedSet = ($gv['goal_count'] !== '' && $gv['goal_count'] !== '1') || $gv['
 					<div class="mb-3">
 						<label class="form-label" for="goal_payout">Payout on this campaign</label>
 						<div class="input-group">
-							<span class="input-group-text">$</span>
+							<?php if ($signBefore !== '') { ?><span class="input-group-text"><?php echo p202_setup_e($signBefore); ?></span><?php } ?>
 							<input type="text" inputmode="decimal" class="form-control<?php echo p202_setup_invalid($ge, 'goal_payout'); ?>" id="goal_payout" name="goal_payout" value="<?php echo p202_setup_e($gv['goal_payout']); ?>" placeholder="the goal's worth">
+							<?php if ($signAfter !== '') { ?><span class="input-group-text"><?php echo p202_setup_e($signAfter); ?></span><?php } ?>
 						</div>
-						<div class="form-text">Empty by default: the goal pays its worth. An amount here pays that instead, even for a tracked goal.</div>
+						<div class="form-text">Empty by default: the goal pays its worth. An amount here pays that instead, even for a tracked goal.<?php echo $goalCurrencyNote !== '' ? ' ' . p202_setup_e($goalCurrencyNote) : ''; ?></div>
 						<?php echo p202_setup_feedback($ge, 'goal_payout'); ?>
 					</div>
 

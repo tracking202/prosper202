@@ -1,0 +1,98 @@
+{
+  "examples": {
+    "update": {
+      "change_id": "chg_0f3a9c21bb070f3a9c21bb07",
+      "status": "staged",
+      "method": "PUT",
+      "path": "/campaigns/42",
+      "payload": {
+        "aff_campaign_payout": "9.50"
+      },
+      "resource_area": "campaigns",
+      "summary": "PUT /campaigns/42",
+      "preview": null,
+      "created_at": "2026-12-23T10:00:00+00:00",
+      "created_at_epoch": 1798020000,
+      "created_by": 5,
+      "expires_at_epoch": 1798106400,
+      "applied_at": null,
+      "applied_by": null,
+      "discarded_at": null,
+      "discarded_by": null,
+      "last_error": null,
+      "expired": false
+    },
+    "external_action": {
+      "change_id": "chg_0f3a9c21bb070f3a9c21bb07",
+      "status": "staged",
+      "method": "POST",
+      "path": "/ad-connections/3/campaigns/cmp_7/pause",
+      "payload": [],
+      "resource_area": "ad-connections",
+      "summary": "POST /ad-connections/3/campaigns/cmp_7/pause",
+      "preview": null,
+      "created_at": "2026-12-23T10:00:00+00:00",
+      "created_at_epoch": 1798020000,
+      "created_by": 5,
+      "expires_at_epoch": 1798106400,
+      "applied_at": null,
+      "applied_by": null,
+      "discarded_at": null,
+      "discarded_by": null,
+      "last_error": null,
+      "expired": false
+    }
+  },
+  "refused": [
+    {
+      "name": "own_id",
+      "from": "update",
+      "set": {
+        "/change_id": "chg_1"
+      },
+      "at": "/change_id",
+      "keyword": "pattern",
+      "because": "the server issues the id"
+    },
+    {
+      "name": "read",
+      "from": "update",
+      "set": {
+        "/method": "GET"
+      },
+      "at": "/method",
+      "keyword": "enum",
+      "because": "only a write is staged"
+    },
+    {
+      "name": "approved",
+      "from": "update",
+      "set": {
+        "/status": "approved"
+      },
+      "at": "/status",
+      "keyword": "enum",
+      "because": "an applied change is \"applied\""
+    },
+    {
+      "name": "key_digest",
+      "from": "update",
+      "set": {
+        "/staged_by_key_ref": "abc"
+      },
+      "at": "/staged_by_key_ref",
+      "keyword": "additionalProperties",
+      "because": "readers see the user, not the key"
+    },
+    {
+      "name": "no_expiry",
+      "from": "update",
+      "remove": [
+        "/expires_at_epoch"
+      ],
+      "at": "/expires_at_epoch",
+      "keyword": "required",
+      "because": "every proposal expires"
+    }
+  ]
+}

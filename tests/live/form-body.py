@@ -5,7 +5,8 @@
 
 MARKER is the name of a field that only the wanted form carries (for example
 update_profile), or name=value when several forms carry the field and the
-value tells them apart (delete_user_id=42). The form containing it is found and bounded, and its own
+value tells them apart (delete_user_id=42), or several of these joined by
+' && ' when only one form carries them all. The form containing it is found and bounded, and its own
 fields are serialized: hidden, text-like and password inputs with their value,
 checked checkboxes and radios, the selected option of each select (or the
 first, as a browser does), textareas. Disabled fields and buttons are left
@@ -119,7 +120,8 @@ def main():
     parser = Forms()
     with open(page, encoding='utf-8', errors='replace') as handle:
         parser.feed(handle.read())
-    matching = [form for form in parser.forms if marker in form[1]]
+    wanted = set(marker.split(' && '))
+    matching = [form for form in parser.forms if wanted <= form[1]]
     if not matching:
         print('no form on the page carries a field named ' + marker, file=sys.stderr)
         return 2

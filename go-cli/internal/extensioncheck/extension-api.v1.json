@@ -1,0 +1,284 @@
+{
+  "extension_api": "1.0",
+  "core_api": "v3",
+  "slots": {
+    "navigation.extensions": [
+      1
+    ],
+    "dashboard.widgets": [
+      1
+    ],
+    "campaign.sidebar": [
+      1
+    ],
+    "reporting.tabs": [
+      1
+    ],
+    "customer.settings": [
+      1
+    ]
+  },
+  "permissions": [
+    "campaigns",
+    "aff-networks",
+    "ppc-networks",
+    "ppc-accounts",
+    "trackers",
+    "landing-pages",
+    "text-ads",
+    "forecast-events",
+    "clicks",
+    "conversions",
+    "reports",
+    "spend-ledger",
+    "ltv",
+    "rotators",
+    "attribution",
+    "apps",
+    "goals",
+    "events",
+    "destinations",
+    "ad-connections",
+    "maxx",
+    "learning"
+  ],
+  "requests_per_minute": {
+    "default": 60,
+    "most": 600
+  },
+  "events": {
+    "conversion.recorded": {
+      "permission": "conversions:read",
+      "data": {
+        "bridge_version": "1.0",
+        "install": {
+          "p202_version": "1.9.84",
+          "user_id": 1
+        },
+        "payload": {
+          "paid_order": false,
+          "idempotency_key": "9600:ORDER-1",
+          "click_id": 9600,
+          "transaction_id": "ORDER-1",
+          "conv_id": 81,
+          "campaign_id": 42,
+          "payout": 12.5,
+          "currency": "USD",
+          "conv_time": 1798020000,
+          "click_time": 1798016400,
+          "pixel_type": 0,
+          "ip": "203.0.113.7",
+          "consent_withheld": false
+        },
+        "ext": {}
+      }
+    },
+    "engagement.recorded": {
+      "permission": "ltv:read",
+      "data": {
+        "bridge_version": "1.0",
+        "install": {
+          "p202_version": "1.9.84",
+          "user_id": 1
+        },
+        "payload": {
+          "engagement_id": 31,
+          "customer_id": 7,
+          "event_name": "trial_started",
+          "source": "api",
+          "click_id": null,
+          "event_value": null,
+          "occurred_at": 1798020000
+        },
+        "ext": {}
+      }
+    },
+    "customer.updated": {
+      "permission": "ltv:read",
+      "data": {
+        "customer_id": 7
+      }
+    },
+    "revenue.recorded": {
+      "permission": "ltv:read",
+      "data": {
+        "event_id": 55,
+        "customer_id": 7,
+        "event_type": "purchase",
+        "amount": 49.5,
+        "currency": "USD"
+      }
+    },
+    "subscription.changed": {
+      "permission": "ltv:read",
+      "data": {
+        "subscription_id": 12,
+        "customer_id": 7,
+        "action": "upsert",
+        "status": "active",
+        "previous_status": null
+      }
+    },
+    "alert.conversions_stopped": {
+      "permission": "reports:read",
+      "data": {
+        "alert": "conversions_stopped",
+        "campaign_id": 42,
+        "campaign_name": "Spring Sale",
+        "message": "Spring Sale (campaign #42) has had no conversion for 11 hours.",
+        "last_conversion_at": 1797980400,
+        "seconds_without_conversion": 39600,
+        "usual_gap_seconds": 3600,
+        "clicks_since_last_conversion": 110,
+        "usual_clicks_per_converting_hour": 10.5,
+        "conversions_last_7_days": 21,
+        "converting_hours_last_7_days": 20,
+        "gap_multiple": 3,
+        "url": null,
+        "incident": "conversions_stopped:42:1797980400"
+      }
+    },
+    "alert.spend_without_conversions": {
+      "permission": "reports:read",
+      "data": {
+        "alert": "spend_without_conversions",
+        "campaign_id": 42,
+        "campaign_name": "Spring Sale",
+        "message": "Spring Sale (campaign #42) has cost USD 150.00 today and has no conversion.",
+        "day": "2026-12-23",
+        "timezone": "UTC",
+        "cost_today": 150.5,
+        "daily_cost_cap": 100,
+        "currency": "USD",
+        "clicks_today": 300,
+        "url": null,
+        "incident": "spend_without_conversions:42:1797984000"
+      }
+    },
+    "alert.postback_refusals_spiked": {
+      "permission": "reports:read",
+      "data": {
+        "alert": "postback_refusals_spiked",
+        "campaign_id": 0,
+        "campaign_name": "your postbacks",
+        "message": "30 postbacks were refused in the last hour.",
+        "refused_last_hour": 30,
+        "usual_refused_per_hour": 0.5,
+        "baseline_hours": 168,
+        "top_refusals": "signature_missing: 30",
+        "inbound_log_kept_per_account": 10000,
+        "url": null,
+        "incident": "postback_refusals_spiked:0:1798016400"
+      }
+    },
+    "alert.click_ids_missing": {
+      "permission": "reports:read",
+      "data": {
+        "alert": "click_ids_missing",
+        "campaign_id": 0,
+        "campaign_name": "your traffic sources",
+        "message": "Clicks from one traffic source came without a click id.",
+        "recent_hours": 24,
+        "baseline_days": 7,
+        "sources": "Example source: 0% of 200, usually 98%",
+        "url": null,
+        "incident": "click_ids_missing:0:1798016400"
+      }
+    },
+    "alert.link_down": {
+      "permission": "reports:read",
+      "data": {
+        "alert": "link_down",
+        "campaign_id": 0,
+        "campaign_name": "a link you send visitors to",
+        "message": "A link you send visitors to is not working: offer Spring Sale (campaign #42): offer.example.com answered HTTP 404, first seen 1 h ago. Pause their ads or change the link.",
+        "links": "[{\"kind\":\"offer\",\"id\":42,\"url_number\":1,\"campaign_id\":42,\"name\":\"offer Spring Sale (campaign #42)\",\"problem\":\"offer.example.com answered HTTP 404\",\"since\":1798016400}]",
+        "links_down": 1,
+        "rules_switched_off": 0,
+        "url": "https://track.example.com/tracking202/setup/check_links.php#watched-links",
+        "incident": "link_down:0:1798016400"
+      }
+    },
+    "alert.link_changed": {
+      "permission": "reports:read",
+      "data": {
+        "alert": "link_changed",
+        "campaign_id": 0,
+        "campaign_name": "a link you send visitors to",
+        "message": "A link you send visitors to changed: landing page Spring (#7) now goes lp.example.com → else.example.net (before: lp.example.com). Open it and see that it is still the page you are paying for.",
+        "links": "[{\"kind\":\"landing_page\",\"id\":7,\"url_number\":1,\"campaign_id\":0,\"name\":\"landing page Spring (#7)\",\"problem\":\"now goes lp.example.com → else.example.net (before: lp.example.com)\",\"since\":1798016400}]",
+        "links_changed": 1,
+        "url": "https://track.example.com/tracking202/setup/check_links.php#watched-links",
+        "incident": "link_changed:0:1798016400"
+      }
+    },
+    "alert.test": {
+      "permission": "reports:read",
+      "data": {
+        "alert": "test",
+        "campaign_id": 0,
+        "campaign_name": "your alerts reach you",
+        "message": "This is a test.",
+        "test": 1,
+        "url": null,
+        "incident": "test:0:1798020000"
+      }
+    }
+  },
+  "hooks": {
+    "extension.migrate": {
+      "path": "migrate_path",
+      "data": {
+        "extension": "com.example.analytics",
+        "installation_id": 3,
+        "direction": "upgrade",
+        "from_version": "1.0.0",
+        "to_version": "1.1.0"
+      }
+    },
+    "extension.uninstall": {
+      "path": "uninstall_path",
+      "data": {
+        "extension": "com.example.analytics",
+        "installation_id": 3,
+        "version": "1.0.0",
+        "on_uninstall": "delete"
+      }
+    }
+  },
+  "self": {
+    "id": "com.example.analytics",
+    "installation_id": 3,
+    "version": "1.0.0",
+    "account_id": 1,
+    "granted": [
+      "conversions:read"
+    ],
+    "events_sent": [
+      "conversion.recorded"
+    ],
+    "limits": {
+      "requests_per_minute": 60
+    },
+    "settings": {
+      "region": "eu"
+    },
+    "secrets": {
+      "token": "the partner's token"
+    }
+  },
+  "slot_token": {
+    "iss": "prosper202",
+    "aud": "com.example.analytics",
+    "iat": 1798020000,
+    "exp": 1798020120,
+    "installation_id": 3,
+    "account_id": 1,
+    "slot": "campaign.sidebar",
+    "slot_version": 1,
+    "context": {
+      "campaign_id": 42
+    },
+    "jti": "0123456789abcdef0123456789abcdef"
+  }
+}

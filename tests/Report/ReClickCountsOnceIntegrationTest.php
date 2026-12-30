@@ -137,10 +137,10 @@ final class ReClickCountsOnceIntegrationTest extends TestCase
         }
     }
 
-    /** @return array{clicks: int, leads: int, income: float, cost: float} */
+    /** @return array{clicks: int, leads: int, income: float, cost: float, others: array{}} */
     private static function figures(int $clicks, int $leads, float $income, float $cost): array
     {
-        return ['clicks' => $clicks, 'leads' => $leads, 'income' => $income, 'cost' => $cost];
+        return ['clicks' => $clicks, 'leads' => $leads, 'income' => $income, 'cost' => $cost, 'others' => []];
     }
 
     public function testTheRotatorBreakdownCountsTheClickOnceUnderTheRouteItHolds(): void

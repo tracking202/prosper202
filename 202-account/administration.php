@@ -6,8 +6,10 @@ include_once(str_repeat("../", 1) . '202-config/functions-api.php');
 include_once(str_repeat("../", 1) . '202-config/functions-utils.php');
 include_once(str_repeat("../", 1) . '202-config/functions-empty.php');
 require_once __DIR__ . '/../202-config/functions-account-ui.php';
+require_once __DIR__ . '/../202-config/functions-host-survey-ui.php';
 require_once __DIR__ . '/../202-config/functions-traffic-source-owners-ui.php';
 require_once __DIR__ . '/../202-config/functions-restore-notice-ui.php';
+require_once __DIR__ . '/../202-config/functions-backups-ui.php';
 
 AUTH::require_user();
 
@@ -38,13 +40,13 @@ if (!isset($userObj) || !$userObj->hasPermission('access_to_settings')) {
 }
 
 $slack = false;
-$mysql['user_own_id'] = $db->real_escape_string((string) $_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username, maxmind_isp, user_time_register, 2up.user_auto_database_optimization_days FROM 202_users AS 2u INNER JOIN 202_users_pref AS 2up ON (2up.user_id = 1) WHERE 2u.user_id = '" . $mysql['user_own_id'] . "'";
-$user_results = _mysqli_query($db, $user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql) ?? [];
+$queries = new \Prosper202\Database\PageQueries($db);
+$user_row = $queries->row(
+    'SELECT 2u.user_name AS username, maxmind_isp, user_time_register, 2up.user_auto_database_optimization_days, 2up.user_request_headers_days'
+    . ' FROM 202_users AS 2u LEFT JOIN 202_users_pref AS 2up ON (2up.user_id = 1) WHERE 2u.user_id = ?',
+    'i',
+    [(int) $_SESSION['user_own_id']]
+) ?? [];
 $username = $user_row['username'];
 $user_time_register = $user_row['user_time_register'];
 
@@ -58,6 +60,90 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 		p202_account_flash('bad', P202_ACCOUNT_TOKEN_REFUSED);
 		p202_account_redirect('202-account/administration.php');
 	}
+}
+
+// The stored values each settings form here shows (ShownSettings): its field
+// carries their version, and its save reads them again under the settings
+// lock of the row it writes and goes on only when they are what the page showed.
+$adminShownRows = [
+    'autocron' => ['auto_cron', (int) $_SESSION['user_id']],
+    'maxmind' => ['maxmind_isp', (int) $_SESSION['user_id']],
+    // User 1's row, where AutoOptimizeDatabase() reads it.
+    'auto_database_management' => ['user_auto_database_optimization_days', 1],
+    // User 1's row, where PruneRequestFlags() reads it.
+    'request_headers_days' => ['user_request_headers_days', 1],
+];
+// The saved egress proxy as its form shows it: the URL, and the stored
+// credentials only by digest.
+$egressShownValues = static fn (?\Prosper202\Http\StoredEgressProxy $saved): array => $saved === null
+    ? ['url' => null]
+    : ['url' => $saved->url, 'credentials' => $saved->credentialsFingerprint()];
+$adminShown = static function (string $form) use ($db, $queries, $adminShownRows, $egressShownValues): array {
+    if ($form === 'egress_proxy') {
+        return $egressShownValues(
+            (new \Prosper202\Http\EgressProxyStore(new \Prosper202\Database\Connection($db)))->read()
+        );
+    }
+    if ($form === 'sign_in_ad') {
+        return ['hide_ad' => (new \Prosper202\User\SignInPageAd(new \Prosper202\Database\Connection($db)))->hidden()];
+    }
+    if ($form === 'host_survey') {
+        $survey = (new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db)))->read();
+
+        return ['answer' => $survey['answer'], 'values' => $survey['values']?->toArray()];
+    }
+    if ($form === 'geoip') {
+        $refresh = new \Prosper202\GeoIp\RefreshStore(new \Prosper202\Database\Connection($db));
+
+        return ['credentials' => $refresh->read()->credentialsFingerprint()];
+    }
+    if ($form === 'backups') {
+        return p202_backups_shown(new \Prosper202\Backup\BackupStore(new \Prosper202\Database\Connection($db)));
+    }
+    [$column, $userId] = $adminShownRows[$form];
+    $row = $queries->row('SELECT ' . $column . ' FROM 202_users_pref WHERE user_id = ?', 'i', [$userId]);
+    return [$column => $row[$column] ?? null];
+};
+$adminRequireShown = static function (string $form, string $anchor) use ($db, $adminShown, $adminShownRows): void {
+    p202_account_require_shown(
+        $db,
+        $adminShownRows[$form][1] ?? 1,
+        $form,
+        static fn (): array => $adminShown($form),
+        '202-account/administration.php#' . $anchor
+    );
+};
+
+// The SQL that partitions the tables in one piece (Prosper202\Database\TablePartitions): the
+// operator runs it, nothing here does.
+if (($_GET['partitions'] ?? null) === 'sql') {
+    $partitionSql = \Prosper202\Database\TablePartitions::sql(
+        \Prosper202\Database\TablePartitions::read($db),
+        time()
+    );
+    if ($partitionSql === null) {
+        p202_account_flash('ok', 'There is nothing to partition here.');
+        p202_account_redirect('202-account/administration.php');
+    }
+    header('Content-Type: application/sql; charset=utf-8');
+    header('Content-Disposition: attachment; filename="prosper202-partitions.sql"');
+    header('Cache-Control: no-store');
+    echo $partitionSql;
+    exit;
+}
+
+// What support asks about this install, as a file to attach to a ticket (GET /system/diagnostics).
+if (($_GET['diagnostics'] ?? null) === 'json') {
+    $diagnostics = json_encode(
+        (new \Api\V3\Controllers\DiagnosticsController($db, (int) $_SESSION['user_own_id']))
+            ->bundle(is_string($mchost ?? null) ? $mchost : null)['data'],
+        JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+    );
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Disposition: attachment; filename="prosper202-diagnostics-' . gmdate('Y-m-d') . '.json"');
+    header('Cache-Control: no-store');
+    echo $diagnostics . "\n";
+    exit;
 }
 
 // A traffic source moved back or split from the panel:
@@ -80,6 +166,7 @@ if (isset($_POST['autocron'])) {
         p202_account_flash('bad', 'AutoCron is set On or Off, and the form sent neither, so nothing was changed.');
         p202_account_redirect('202-account/administration.php#autocron');
     }
+    $adminRequireShown('autocron', 'autocron');
     if ($turnOn) {
         $endpoint = 'register';
         // Whether this install has its own cron job: the last run a scheduler
@@ -88,21 +175,14 @@ if (isset($_POST['autocron'])) {
         // longer reads as "your own cron job ran".
         $unchecked = 'Whether your own cron job is running could not be checked just now,'
             . ' so AutoCron was not changed. Try again in a few minutes.';
-        $cron_sql = "SELECT last_execution_time FROM 202_cronjob_logs WHERE id = 1";
-        $cron_result = _mysqli_query($cron_sql);
-        if ($cron_result === false) {
+        try {
+            $cron_row = $queries->row('SELECT last_execution_time FROM 202_cronjob_logs WHERE id = 1');
+            $on_row = $queries->row('SELECT auto_cron FROM 202_users_pref WHERE user_id = ?', 'i', [(int) $_SESSION['user_id']]);
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('administration.php: the cron job\'s last run or the AutoCron setting was not read: ' . p202FailedQueryMessage(0, $failed->getMessage()));
             p202_account_flash('bad', $unchecked);
             p202_account_redirect('202-account/administration.php#autocron');
         }
-        $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-        $on_sql = "SELECT auto_cron FROM 202_users_pref WHERE user_id = '" . $mysql['user_id'] . "'";
-        $on_result = _mysqli_query($on_sql);
-        if ($on_result === false) {
-            p202_account_flash('bad', $unchecked);
-            p202_account_redirect('202-account/administration.php#autocron');
-        }
-        $cron_row = p202FetchRow($cron_result, $cron_sql);
-        $on_row = p202FetchRow($on_result, $on_sql);
         $lastRun = $cron_row === null ? null : (int) $cron_row['last_execution_time'];
         $alreadyOn = $on_row !== null && (string) $on_row['auto_cron'] === '1';
         // The record is advice: anyone can open the cron's address, so a run
@@ -120,23 +200,33 @@ if (isset($_POST['autocron'])) {
     // throws rather than register the server's own name
     // (p202StoredTrackingDomain()): said here, the setting left as it was,
     // as Personal Settings says it for the daily email.
+    // A deregister whose stored token is damaged or unreadable is not sent
+    // (AutoCronKeyUnreadable, its sentence), and the setting stays as it was.
     try {
-        $cron = callAutoCron($endpoint);
+        $autoCronUrl = autoCronUrl($endpoint);
     } catch (Throwable $e) {
         error_log('AutoCron ' . $endpoint . ' failed: ' . $e->getMessage());
         p202_account_flash('bad', 'This install\'s address could not be read just now, so AutoCron was not changed. Try again in a few minutes.');
         p202_account_redirect('202-account/administration.php#autocron');
     }
+    try {
+        $autoCronCall = autoCronClient()->call($endpoint, $autoCronUrl, time());
+    } catch (\Prosper202\Cron\AutoCronKeyUnreadable $e) {
+        p202_account_flash('bad', $e->getMessage());
+        p202_account_redirect('202-account/administration.php#autocron');
+    }
 
-    $refusal = \Prosper202\Cron\AutoCronAnswer::refusal($cron);
+    $refusal = \Prosper202\Cron\AutoCronAnswer::refusal($autoCronCall->answer);
     if ($refusal === null) {
-        $mysql['auto_cron'] = $turnOn ? '1' : '0';
-        $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-        $sql = "UPDATE 202_users_pref SET auto_cron = '" . $mysql['auto_cron'] . "' WHERE user_id = '" . $mysql['user_id'] . "'";
-        if (_mysqli_query($sql)) {
+        try {
+            $queries->write('UPDATE 202_users_pref SET auto_cron = ? WHERE user_id = ?', 'ii', [$turnOn ? 1 : 0, (int) $_SESSION['user_id']]);
             p202_account_flash('ok', $turnOn ? 'AutoCron is on.' : 'AutoCron is off.');
-        } else {
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('administration.php: the AutoCron setting was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
             p202_account_flash('bad', 'AutoCron answered, but the setting could not be saved here; try again.');
+        }
+        if ($autoCronCall->warning !== null) {
+            p202_account_flash('bad', $autoCronCall->warning);
         }
     } else {
         p202_account_flash('bad', $refusal);
@@ -153,37 +243,97 @@ if (isset($_POST['maxmind'])) {
         );
         p202_account_redirect('202-account/administration.php#maxmind');
     }
+    $adminRequireShown('maxmind', 'maxmind');
     if ($ispOn) {
         // Same resolution as getisp() in connect2.php: P202_GEO_DIR (persistent
         // volume on container deployments) or the in-docroot default.
         $geo_dir = getenv('P202_GEO_DIR') ?: substr(__DIR__, 0, -12) . '/202-config/geo';
         if (file_exists($geo_dir . '/GeoIP2-ISP.mmdb') || file_exists($geo_dir . '/GeoIPISP.dat')) {
-            $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-            $sql = "UPDATE 202_users_pref SET maxmind_isp='1' WHERE user_id='" . $mysql['user_id'] . "'";
-            if (_mysqli_query($sql)) {
-                if ($slack)
-                    $slack->push('maxmind_isp_changed', ['user' => $username, 'type' => 'Activated']);
-                p202_account_flash('ok', 'ISP and carrier lookup is on. Live traffic picks it up within five minutes.');
-            } else {
+            try {
+                $queries->write('UPDATE 202_users_pref SET maxmind_isp = 1 WHERE user_id = ?', 'i', [(int) $_SESSION['user_id']]);
+            } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+                error_log('administration.php: the ISP lookup setting was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
                 p202_account_flash('bad', 'ISP and carrier lookup could not be turned on; try again.');
+                p202_account_redirect('202-account/administration.php#maxmind');
             }
+            if ($slack)
+                $slack->push('maxmind_isp_changed', ['user' => $username, 'type' => 'Activated']);
+            p202_account_flash('ok', 'ISP and carrier lookup is on. Live traffic picks it up within five minutes.');
         } else {
             p202_account_flash('bad', "The ISP database file isn't there, so lookup stays off. Upload GeoIP2-ISP.mmdb (or legacy GeoIPISP.dat) to "
                 . (getenv('P202_GEO_DIR') ?: '/202-config/geo') . ', then turn it on.');
         }
     } else {
-        $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-        $sql = "UPDATE 202_users_pref SET maxmind_isp='0' WHERE user_id='" . $mysql['user_id'] . "'";
-        if (_mysqli_query($sql)) {
-            if ($slack)
-                $slack->push('maxmind_isp_changed', ['user' => $username, 'type' => 'Deactivated']);
-            p202_account_flash('ok', 'ISP and carrier lookup is off.');
-        } else {
+        try {
+            $queries->write('UPDATE 202_users_pref SET maxmind_isp = 0 WHERE user_id = ?', 'i', [(int) $_SESSION['user_id']]);
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('administration.php: the ISP lookup setting was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
             p202_account_flash('bad', 'ISP and carrier lookup could not be turned off; try again.');
+            p202_account_redirect('202-account/administration.php#maxmind');
         }
+        if ($slack)
+            $slack->push('maxmind_isp_changed', ['user' => $username, 'type' => 'Deactivated']);
+        p202_account_flash('ok', 'ISP and carrier lookup is off.');
     }
 
     p202_account_redirect('202-account/administration.php#maxmind');
+}
+
+// The sign-in page's ad, for the whole install (Prosper202\User\SignInPageAd):
+// only a licence the licence service last said is paid may hide it, so the
+// save asks the same record the page reads, and refuses when it is not paid.
+if (isset($_POST['sign_in_ad'])) {
+    $hideSignInAd = \Prosper202\Http\PostedSwitch::read($_POST['sign_in_ad'], 'hide', 'show');
+    if ($hideSignInAd === null) {
+        p202_account_flash('bad', 'The sign-in page ad is set Shown or Hidden, and the form sent neither, so nothing was changed.');
+        p202_account_redirect('202-account/administration.php#sign-in-ad');
+    }
+    $adminRequireShown('sign_in_ad', 'sign-in-ad');
+    if ($hideSignInAd && \Prosper202\License\PaidLicence::ofThisInstall($db) !== true) {
+        p202_account_flash('bad', 'Hiding the sign-in page ad needs a paid licence on this install, and this install\'s'
+            . ' licence is not known to be paid, so the ad stays.');
+        p202_account_redirect('202-account/administration.php#sign-in-ad');
+    }
+    try {
+        (new \Prosper202\User\SignInPageAd(new \Prosper202\Database\Connection($db)))
+            ->save($hideSignInAd, (int) ($_SESSION['user_id'] ?? 0), time());
+        p202_account_flash('ok', $hideSignInAd ? 'The sign-in page no longer shows its ad.' : 'The sign-in page shows its ad.');
+    } catch (\Throwable $failed) {
+        error_log('administration.php: the sign-in page ad setting could not be saved: ' . $failed->getMessage());
+        p202_account_flash('bad', 'The sign-in page ad setting could not be saved just now; nothing changed. Try again.');
+    }
+    p202_account_redirect('202-account/administration.php#sign-in-ad');
+}
+
+// The hosting survey's answer, for the whole install (Prosper202\HostSurvey\HostSurvey).
+if (isset($_POST['host_survey_save'])) {
+    $adminRequireShown('host_survey', 'host-survey');
+    try {
+        $surveyAnswer = p202_host_survey_posted($_POST, (new \Prosper202\HostSurvey\HostProbe())->values((string) $db->server_info), $surveyValues);
+    } catch (\Prosper202\HostSurvey\ValueRefused $refused) {
+        p202_account_flash('bad', 'The hosting details could not be read, so nothing was changed: ' . $refused->getMessage() . '.');
+        p202_account_redirect('202-account/administration.php#host-survey');
+    }
+    if ($surveyAnswer === null) {
+        p202_account_flash('bad', 'Choose Yes or No; nothing was changed.');
+        p202_account_redirect('202-account/administration.php#host-survey');
+    }
+    try {
+        $survey = new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db));
+        if ($surveyValues !== null) {
+            $survey->agree($surveyValues, (int) ($_SESSION['user_id'] ?? 0), time());
+            p202_account_flash('ok', $survey->read()['sent_at'] === null
+                ? 'Thank you. The daily cron job sends the values below, once.'
+                : 'Saved. This install has sent its values already, and sends them only once.');
+        } else {
+            $survey->decline((int) ($_SESSION['user_id'] ?? 0), time());
+            p202_account_flash('ok', 'Nothing about this server is sent.');
+        }
+    } catch (\Throwable $failed) {
+        error_log('administration.php: the hosting survey answer could not be saved: ' . $failed->getMessage());
+        p202_account_flash('bad', 'Your answer could not be saved just now; nothing changed. Try again.');
+    }
+    p202_account_redirect('202-account/administration.php#host-survey');
 }
 
 // The GeoIP database's refresh (Prosper202\GeoIp): the install's MaxMind
@@ -194,6 +344,7 @@ if (isset($_POST['geoip_action'])) {
     $geoipAction = (string) $_POST['geoip_action'];
     try {
         if ($geoipAction === 'save') {
+            $adminRequireShown('geoip', 'geoip');
             $account = trim((string) ($_POST['geoip_account_id'] ?? ''));
             $key = trim((string) ($_POST['geoip_license_key'] ?? ''));
             $stored = $geoipStore->read();
@@ -247,6 +398,133 @@ if (isset($_POST['geoip_action'])) {
         p202_account_flash('bad', 'The GeoIP refresh settings could not be read or recorded just now; the server log'
             . ' says why, and the panel below shows the database installed.');
         p202_account_redirect('202-account/administration.php#geoip');
+    }
+}
+
+// The database backups (functions-backups-ui.php).
+$backupErrors = [];
+if (isset($_POST['backup_action'])) {
+    $backupErrors = p202_backups_posted(
+        $db,
+        (int) ($_SESSION['user_id'] ?? 0),
+        $_POST,
+        static function () use ($adminRequireShown): void {
+            $adminRequireShown('backups', 'backups');
+        }
+    );
+    $fieldErrors += $backupErrors;
+}
+
+// The egress proxy (Prosper202\Http\EgressProxy): saved here for the
+// install, overridden by P202_EGRESS_PROXY in 202-config.php. The URL is
+// shown back; its user name and password never are (an empty box keeps the
+// stored ones). Test connection sends one guarded request through the proxy
+// typed in the form, or the constant's when it overrides, and saves nothing.
+$egressTest = null;
+if (isset($_POST['egress_action'])) {
+    $egressStore = new \Prosper202\Http\EgressProxyStore(new \Prosper202\Database\Connection($db));
+    $egressAction = (string) $_POST['egress_action'];
+    $egressBy = (int) ($_SESSION['user_id'] ?? 0);
+    try {
+        if ($egressAction === 'save' || $egressAction === 'test') {
+            if ($egressAction === 'save') {
+                // Test connection saves nothing, so only a save is held to the version.
+                $adminRequireShown('egress_proxy', 'egress-proxy');
+            }
+            $egressUrl = trim((string) ($_POST['egress_proxy_url'] ?? ''));
+            $egressUser = (string) ($_POST['egress_proxy_username'] ?? '');
+            $egressPassword = (string) ($_POST['egress_proxy_password'] ?? '');
+            $egressClear = ($_POST['egress_proxy_clear_credentials'] ?? null) === '1';
+            $egressStored = $egressStore->read();
+            $egressProxy = null;
+            if ($egressUrl === '') {
+                $fieldErrors['egress_proxy_url'] = 'Enter the proxy URL, such as http://proxy.example:3128, or use'
+                    . ' Remove the proxy to send directly.';
+            } elseif (str_contains($egressUrl, '@')) {
+                $fieldErrors['egress_proxy_url'] = 'Put the user name and password in their own boxes under Advanced,'
+                    . ' not in the URL.';
+            } else {
+                try {
+                    $egressProxy = \Prosper202\Http\EgressProxy::parse($egressUrl, 'The proxy URL');
+                } catch (\UnexpectedValueException $egressFailure) {
+                    $fieldErrors['egress_proxy_url'] = (string) preg_replace('/; nothing this server sends out.*$/', '.',
+                        $egressFailure->getMessage());
+                }
+            }
+            $userError = \Prosper202\Http\EgressProxyStore::credentialError($egressUser, 'user name', true);
+            $passwordError = \Prosper202\Http\EgressProxyStore::credentialError($egressPassword, 'password', false);
+            if ($userError !== null) {
+                $fieldErrors['egress_proxy_username'] = $userError;
+            }
+            if ($passwordError !== null) {
+                $fieldErrors['egress_proxy_password'] = $passwordError;
+            }
+            $typedCredentials = !$egressClear && ($egressUser !== '' || $egressPassword !== '');
+            if ($typedCredentials && $egressUser === '') {
+                $fieldErrors['egress_proxy_username'] = 'Enter the user name that goes with the password.';
+            }
+            if ($fieldErrors === [] && $egressProxy !== null) {
+                // The stored credentials go only to the proxy they were saved
+                // for: a new host or port without them typed again drops them,
+                // so no one can have this server hand them to another proxy.
+                $egressSameProxy = $egressStored !== null && $egressStored->url === $egressProxy->label();
+                $egressDropped = !$typedCredentials && !$egressClear && !$egressSameProxy
+                    && $egressStored !== null && $egressStored->credentialsStored();
+                $credentials = match (true) {
+                    $egressClear => ['', ''],
+                    $typedCredentials => [$egressUser, $egressPassword],
+                    $egressSameProxy => $egressStored->credentials(),
+                    default => ['', ''],
+                };
+                if ($egressAction === 'save') {
+                    $egressStore->save(
+                        (string) $egressProxy->label(),
+                        $typedCredentials ? $egressUser : null,
+                        $typedCredentials ? $egressPassword : null,
+                        $egressClear || $egressDropped,
+                        $egressBy,
+                        time()
+                    );
+                    p202_account_flash('ok', (defined(\Prosper202\Http\EgressProxy::CONSTANT)
+                        ? 'Saved. P202_EGRESS_PROXY in 202-config.php still overrides it: remove that line to use this one.'
+                        : 'Saved. Webhooks, postbacks, notices, syncs and calls to Tracking202 now go out through '
+                            . $egressProxy->label() . '.')
+                        . ($egressDropped ? ' The stored user name and password were for another proxy, so they were'
+                            . ' removed; type them again if this one needs them.' : ''));
+                    p202_account_redirect('202-account/administration.php#egress-proxy');
+                }
+                try {
+                    $testing = defined(\Prosper202\Http\EgressProxy::CONSTANT)
+                        ? \Prosper202\Http\EgressProxy::configured()
+                        : \Prosper202\Http\EgressProxy::fromStored(
+                            new \Prosper202\Http\StoredEgressProxy($egressProxy->label(), $credentials[0], $credentials[1], null)
+                        );
+                    $egressTest = $testing === null
+                        ? ['ok' => false, 'message' => 'P202_EGRESS_PROXY in 202-config.php is empty, so no proxy is in use.']
+                        : (new \Prosper202\Http\EgressProxyCheck())->run($testing);
+                    if ($testing !== null && $testing->source === \Prosper202\Http\EgressProxy::FROM_CONSTANT) {
+                        $egressTest['message'] = 'Tested P202_EGRESS_PROXY from 202-config.php, which overrides this form. '
+                            . $egressTest['message'];
+                    }
+                } catch (\UnexpectedValueException $egressFailure) {
+                    $egressTest = ['ok' => false, 'message' => $egressFailure->getMessage()];
+                }
+            }
+        } elseif ($egressAction === 'forget') {
+            $egressStore->forget($egressBy, time());
+            p202_account_flash('ok', defined(\Prosper202\Http\EgressProxy::CONSTANT)
+                ? 'The saved proxy was removed. P202_EGRESS_PROXY in 202-config.php is still in force.'
+                : 'The proxy was removed: requests go out directly again.');
+            p202_account_redirect('202-account/administration.php#egress-proxy');
+        } else {
+            p202_account_flash('bad', 'The egress proxy form sent an action this page does not know, so nothing was changed.');
+            p202_account_redirect('202-account/administration.php#egress-proxy');
+        }
+    } catch (\Throwable $egressFailure) {
+        error_log('administration.php: the egress proxy could not be read or written: ' . $egressFailure->getMessage());
+        p202_account_flash('bad', 'The egress proxy setting could not be read or saved just now; the server log says'
+            . ' why. Nothing was changed.');
+        p202_account_redirect('202-account/administration.php#egress-proxy');
     }
 }
 
@@ -307,21 +585,26 @@ if (isset($_POST['database_management'])) {
                 // (ClearOldClicks()); on another admin's row it deleted
                 // nothing. The id an earlier version stored is cleared in the
                 // same statement: this schedule replaces it.
-                $sql = "UPDATE 202_users_pref SET user_delete_data_before = '" . (int) $cutoff . "',"
-                    . " user_delete_data_clickid = NULL WHERE user_id = '1'";
-                if (_mysqli_query($db, $sql)) {
-                    if ($slack) {
-                        $slack->push('click_data_deleted', [
-                            'user' => $username,
-                            'date' => $eraseDate->format('Y-m-d'),
-                        ]);
-                    }
-                    p202_account_flash('ok', 'Click data from before ' . $day . ' is scheduled for deletion. '
-                        . 'The cron job removes it in batches.');
-                } else {
+                try {
+                    $queries->write(
+                        'UPDATE 202_users_pref SET user_delete_data_before = ?, user_delete_data_clickid = NULL WHERE user_id = 1',
+                        'i',
+                        [$cutoff]
+                    );
+                } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+                    error_log('administration.php: the click data deletion was not scheduled: ' . p202FailedQueryMessage(0, $failed->getMessage()));
                     p202_account_flash('bad', 'The deletion could not be scheduled; nothing will be removed. '
                         . 'Try again.');
+                    p202_account_redirect('202-account/administration.php#database');
                 }
+                if ($slack) {
+                    $slack->push('click_data_deleted', [
+                        'user' => $username,
+                        'date' => $eraseDate->format('Y-m-d'),
+                    ]);
+                }
+                p202_account_flash('ok', 'Click data from before ' . $day . ' is scheduled for deletion. '
+                    . 'The cron job removes it in batches.');
             } else {
                 p202_account_flash('info', 'There are no clicks from before ' . $day . ', so nothing is deleted.');
             }
@@ -338,11 +621,17 @@ if (isset($_POST['auto_database_management'])) {
 	if (!ctype_digit($postedDays) || (int) $postedDays > 36500) {
 		$fieldErrors['auto_database_management'] = 'Enter a whole number of days, or 0 to keep all click data.';
 	} else {
-		$mysql['auto_database_management'] = $db->real_escape_string((string) (int) $postedDays);
+        $adminRequireShown('auto_database_management', 'database');
 		// User 1's row, where AutoOptimizeDatabase() reads it (as
 		// PUT /api/v3/system/retention writes it).
-		$sql = "UPDATE 202_users_pref SET user_auto_database_optimization_days = '" . $mysql['auto_database_management'] . "' WHERE user_id = '1'";
-		if (!_mysqli_query($db, $sql)) {
+		try {
+			$queries->write('UPDATE 202_users_pref SET user_auto_database_optimization_days = ? WHERE user_id = 1', 'i', [(int) $postedDays]);
+			$daysSaved = true;
+		} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+			error_log('administration.php: the automatic deletion setting was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+			$daysSaved = false;
+		}
+		if (!$daysSaved) {
 			p202_account_flash('bad', 'The automatic deletion setting could not be saved; try again.');
 		} else {
 			p202_account_flash('ok', (int) $postedDays === 0
@@ -353,27 +642,44 @@ if (isset($_POST['auto_database_management'])) {
 	}
 }
 
+if (isset($_POST['request_headers_days'])) {
+    $postedHeaderDays = trim((string) $_POST['request_headers_days']);
+    $maxHeaderDays = \Prosper202\Click\RequestFlagsRetention::MAX_DAYS;
+    if (
+        preg_match('/^[1-9][0-9]{0,4}$/D', $postedHeaderDays) !== 1
+        || (int) $postedHeaderDays > $maxHeaderDays
+    ) {
+        $fieldErrors['request_headers_days'] = 'Enter a whole number of days from 1 to ' . $maxHeaderDays . '.';
+    } else {
+        $adminRequireShown('request_headers_days', 'database');
+        // User 1's row, where PruneRequestFlags() reads it (as
+        // PUT /api/v3/system/retention writes it).
+        try {
+            $queries->write('UPDATE 202_users_pref SET user_request_headers_days = ? WHERE user_id = 1', 'i', [(int) $postedHeaderDays]);
+            $headerDaysSaved = true;
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('administration.php: the request header setting was not saved: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+            $headerDaysSaved = false;
+        }
+        if (!$headerDaysSaved) {
+            p202_account_flash('bad', 'The request header setting could not be saved; try again.');
+        } else {
+            p202_account_flash('ok', 'Request headers are kept for ' . (int) $postedHeaderDays
+                . ' days from now on, or less when the click itself is deleted sooner.');
+            p202_account_redirect('202-account/administration.php#database');
+        }
+    }
+}
+
 // The last run a scheduler recorded: a cron job's or AutoCron's, never a
 // signed-in page's ping (Prosper202\Cron\CronRun).
-$cron_log_query = "SELECT last_execution_time FROM 202_cronjob_logs WHERE id = 1";
-$cron_log_result = _mysqli_query($db, $cron_log_query);
-if ($cron_log_result === false) {
-	// Not "never": a cron that ran would read the same.
-	record_mysql_error($db, $cron_log_query);
-}
-$cron_log_row = p202FetchRow($cron_log_result, $cron_log_query);
+$cron_log_row = $queries->row('SELECT last_execution_time FROM 202_cronjob_logs WHERE id = 1');
 $last_cron_ran = $cron_log_row !== null;
 $last_cron_job_execution_time = $cron_log_row === null
     ? 'never'
     : CronJobLastExecution('@' . $cron_log_row['last_execution_time']);
 
-$de_query = "SELECT count(*) as total, sum(processed) as done FROM 202_dataengine_job";
-$de_result = _mysqli_query($db, $de_query);
-if ($de_result === false) {
-	// Not "0 of 0": the report rebuild's progress is unknown, not done.
-	record_mysql_error($db, $de_query);
-}
-$de_row = p202FetchRow($de_result, $de_query);
+$de_row = $queries->row('SELECT count(*) AS total, sum(processed) AS done FROM 202_dataengine_job');
 
 if ($de_row && $de_row['total'] != 0) {
 	$de_total = $de_row['total'];
@@ -391,18 +697,9 @@ $d = floor($de_minutes / 1440);
 $h = floor(($de_minutes - $d * 1440) / 60);
 $m = $de_minutes - ($d * 1440) - ($h * 60);
 
-$click_sql = "SELECT `AUTO_INCREMENT`-1 as clicks FROM  INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '202_clicks_counter';";
-$click_row = memcache_mysql_fetch_assoc($click_sql);
-$clicks = $click_row['clicks'] ?? null;
+$clicks = \Prosper202\Click\ClicksRecorded::total(new \Prosper202\Database\Connection($db));
 
-$mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-$pref_sql = "SELECT * FROM 202_users_pref WHERE user_id='" . $mysql['user_id'] . "'";
-$pref_result = _mysqli_query($pref_sql);
-if ($pref_result === false) {
-    // Read as no row, the page would say AutoCron and MaxMind are off.
-    record_mysql_error($pref_sql);
-}
-$pref_row = p202FetchRow($pref_result, $pref_sql) ?? [];
+$pref_row = $queries->row('SELECT * FROM 202_users_pref WHERE user_id = ?', 'i', [(int) $_SESSION['user_id']]) ?? [];
 
 /** What a deletion by date keeps, said under the form (ClickRetention's rule). */
 const P202_ADMIN_RECLICK_KEPT = 'A click visited again on or after the day is kept whole.';
@@ -418,19 +715,10 @@ const P202_ADMIN_RECLICK_KEPT = 'A click visited again on or after the day is ke
  *
  * @return array{day: string, text: string}|null
  */
-function p202_admin_scheduled_deletion(): ?array
+function p202_admin_scheduled_deletion(\Prosper202\Database\PageQueries $queries): ?array
 {
-    global $db;
-
-    $result = _mysqli_query(
-        $db,
-        "SELECT user_delete_data_before, user_delete_data_clickid FROM 202_users_pref WHERE user_id = '1'"
-    );
-    $row = $result instanceof mysqli_result ? $result->fetch_assoc() : false;
     try {
-        if ($row === false) {
-            throw new \RuntimeException('the row could not be read: ' . $db->error);
-        }
+        $row = $queries->row('SELECT user_delete_data_before, user_delete_data_clickid FROM 202_users_pref WHERE user_id = 1');
         ['before' => $cutoff, 'marker' => $marker] = \Prosper202\Click\ClickRetention::scheduled($row ?? []);
     } catch (\Throwable $e) {
         error_log('administration.php: the scheduled deletion could not be read: ' . $e->getMessage());
@@ -445,12 +733,17 @@ function p202_admin_scheduled_deletion(): ?array
         ];
     }
     if ($marker !== null) {
-        $result = _mysqli_query(
-            $db,
-            'SELECT click_time FROM `202_clicks` WHERE click_id <= ' . (int) $marker . ' ORDER BY click_id DESC LIMIT 1'
-        );
-        $click = $result instanceof mysqli_result ? $result->fetch_assoc() : null;
-        if (!is_array($click)) {
+        try {
+            $click = $queries->row(
+                'SELECT click_time FROM 202_clicks WHERE click_id <= ? ORDER BY click_id DESC LIMIT 1',
+                'i',
+                [(int) $marker]
+            );
+        } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+            error_log('administration.php: the click the scheduled deletion names was not read: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+            $click = null;
+        }
+        if ($click === null) {
             return ['day' => '', 'text' => 'Currently set: clicks below click ' . (int) $marker . ' are deleted.'];
         }
         return [
@@ -463,21 +756,22 @@ function p202_admin_scheduled_deletion(): ?array
     return null;
 }
 
-function database_size()
+function database_size(\Prosper202\Database\PageQueries $queries)
 {
-	global $db;
 	define('GIG', 1000000000);
 	$MB = 1024 * 1024;
 	$GB = 1024 * 1024 * 1024;
 	$decimals = 2;
 
-	$sql = _mysqli_query($db, "SHOW TABLE STATUS");
-	if (!$sql) {
+	try {
+		$tables = $queries->rows('SHOW TABLE STATUS');
+	} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+		error_log('administration.php: the database\'s size was not read: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 		return 'unknown';
 	}
 
 	$size = 0;
-	while ($row = $sql->fetch_array(MYSQLI_ASSOC)) {
+	foreach ($tables as $row) {
 		$size += $row["Data_length"] + $row["Index_length"];
 	}
 
@@ -521,8 +815,11 @@ function CronJobLastExecution($datetime, $full = false)
 
 $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 $self = get_absolute_url() . '202-account/administration.php';
-$scheduledDeletion = p202_admin_scheduled_deletion();
+$scheduledDeletion = p202_admin_scheduled_deletion($queries);
 $autoDays = (string) ($_POST['auto_database_management'] ?? ($user_row['user_auto_database_optimization_days'] ?? '0'));
+$headerDays = (string) ($_POST['request_headers_days']
+    ?? $user_row['user_request_headers_days']
+    ?? \Prosper202\Click\RequestFlagsRetention::DEFAULT_DAYS);
 $autoCronOn = !empty($pref_row['auto_cron']);
 // After Settings left AutoCron off for a recent run, the owner may say that
 // run was not their cron job's (AutoCronSwitch::RAN_RECENTLY).
@@ -533,14 +830,28 @@ $autoCronAsksToConfirm = !$autoCronOn && ($_GET['autocron'] ?? null) === 'confir
         time()
     );
 $maxmindOn = !empty($pref_row['maxmind_isp']);
+// The sign-in page ad: what is saved, and whether the licence lets it count.
+try {
+    $signInAdHidden = (new \Prosper202\User\SignInPageAd(new \Prosper202\Database\Connection($db)))->hidden();
+} catch (\Throwable $failed) {
+    error_log('administration.php: the sign-in page ad setting could not be read: ' . $failed->getMessage());
+    $signInAdHidden = null;
+}
+$signInAdPaid = \Prosper202\License\PaidLicence::ofThisInstall($db);
+$hostSurvey = null;
+try {
+    $hostSurvey = (new \Prosper202\HostSurvey\HostSurvey(new \Prosper202\Database\Connection($db)))->read();
+} catch (\Throwable $surveyError) {
+    error_log('Settings: the hosting survey answer could not be read: ' . $surveyError->getMessage());
+}
 $geoDirShown = getenv('P202_GEO_DIR') ?: getTrackingDomain() . get_absolute_url() . '202-config/geo/';
 $geoipNow = time();
 $geoipDatabase = \Prosper202\GeoIp\CityDatabase::status(\Prosper202\GeoIp\CityDatabase::PATH, $geoipNow);
 try {
     $geoipState = (new \Prosper202\GeoIp\RefreshStore(new \Prosper202\Database\Connection($db)))->read();
-} catch (\Throwable $e) {
+} catch (\Throwable $geoipFailure) {
     // Not "no account stored": that would offer to set up what may be set up.
-    error_log('administration.php: the GeoIP refresh row could not be read: ' . $e->getMessage());
+    error_log('administration.php: the GeoIP refresh row could not be read: ' . $geoipFailure->getMessage());
     $geoipState = null;
 }
 $geoipPill = match ($geoipDatabase->state) {
@@ -577,11 +888,53 @@ $geoipAccountInvalid = p202_account_invalid($fieldErrors, 'geoip_account_id');
 $geoipKeyInvalid = p202_account_invalid($fieldErrors, 'geoip_license_key');
 $geoipForgetConfirm = 'Remove the MaxMind account ID and licence key? The installed database stays, and is no longer'
     . ' refreshed.';
+// The egress proxy panel: the setting in force and the saved one, which
+// differ when P202_EGRESS_PROXY overrides it. A value that does not read is
+// said, never shown as "none".
+$egressError = null;
+try {
+    $egressInForce = \Prosper202\Http\EgressProxy::configured();
+} catch (\UnexpectedValueException $egressFailure) {
+    $egressInForce = null;
+    $egressError = $egressFailure->getMessage();
+}
+try {
+    $egressSaved = (new \Prosper202\Http\EgressProxyStore(new \Prosper202\Database\Connection($db)))->read();
+    $egressSavedRead = true;
+} catch (\Throwable $egressFailure) {
+    error_log('administration.php: the egress proxy row could not be read: ' . $egressFailure->getMessage());
+    $egressSaved = null;
+    $egressSavedRead = false;
+}
+$egressOverridden = defined(\Prosper202\Http\EgressProxy::CONSTANT);
+$egressPill = match (true) {
+    $egressError !== null => '<span class="p202-pill p202-pill--bad">Not sending</span>',
+    $egressInForce !== null => '<span class="p202-pill p202-pill--good">On</span>',
+    default => '<span class="p202-pill p202-pill--warn">Off</span>',
+};
+$egressInForceText = match (true) {
+    $egressError !== null => 'unreadable: nothing is sent until it is fixed',
+    $egressInForce === null => 'none: requests go out directly',
+    default => $egressInForce->label() . ($egressInForce->source === \Prosper202\Http\EgressProxy::FROM_CONSTANT
+        ? ' (P202_EGRESS_PROXY in 202-config.php)' : ' (saved here)'),
+};
+$egressFormOpen = isset($fieldErrors['egress_proxy_username']) || isset($fieldErrors['egress_proxy_password']);
+$egressFormUrl = isset($_POST['egress_action']) ? trim((string) ($_POST['egress_proxy_url'] ?? '')) : ($egressSaved?->url ?? '');
+$egressCredentialsStored = $egressSaved?->credentialsStored() ?? false;
+$egressCredentialHint = $egressCredentialsStored ? 'stored; type a new one to replace it' : 'none';
+$egressForgetConfirm = 'Remove the saved proxy? Requests then go out directly'
+    . ($egressOverridden ? ', unless P202_EGRESS_PROXY in 202-config.php names one.' : '.');
 $yesNo = static fn (bool $on, string $yes = 'Yes', string $no = 'No'): string => $on
 	? '<span class="p202-pill p202-pill--good">' . $yes . '</span>'
 	: '<span class="p202-pill p202-pill--warn">' . $no . '</span>';
 
-$user_log_result = _mysqli_query("SELECT * FROM 202_users_log ORDER BY login_id DESC LIMIT 50");
+// Null when it could not be read, which the panel says.
+$signInLog = null;
+try {
+	$signInLog = $queries->rows('SELECT * FROM 202_users_log ORDER BY login_id DESC LIMIT 50');
+} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+	error_log('administration.php: the sign-in log was not read: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+}
 
 // Traffic sources another user's accounts name: a notice to whoever GET
 // /system/traffic-source-owners answers, and the panel when they open it.
@@ -591,8 +944,8 @@ $tsPanel = null;
 if ($tsReview && $tsOwners['controller'] !== null && $tsOwners['report'] !== null) {
     try {
         $tsPanel = p202_ts_owners_panel($tsOwners['report'], $tsOwners['controller'], $self);
-    } catch (\Throwable $e) {
-        error_log('Account › Settings: the traffic source owners panel could not be drawn: ' . $e->getMessage());
+    } catch (\Throwable $tsFailure) {
+        error_log('Account › Settings: the traffic source owners panel could not be drawn: ' . $tsFailure->getMessage());
         $tsOwners['error'] = 'Who may move each traffic source could not be checked just now; the server log says why.'
             . ' Reload the page to try again.';
     }
@@ -606,6 +959,13 @@ $tsSplitsColumn = ($tsPanel['splits'] ?? '') === '' ? '' : '<div class="col-12">
 
 // Clicks sent on unsaved while the database was out of reach (Prosper202\Click\UnsavedClickRedirects).
 $unsavedClicks = \Prosper202\Click\UnsavedClickRedirects::read(ROOT_PATH);
+// The tables a new install partitions that are in one piece here (Prosper202\Database\TablePartitions).
+$tablePartitions = null;
+try {
+    $tablePartitions = \Prosper202\Database\TablePartitions::read($db);
+} catch (\Throwable $partitionsError) {
+    error_log('Settings: the table partitions could not be read: ' . $partitionsError->getMessage());
+}
 $unsavedClicksCounted = static fn (array $read): string => number_format((int) $read['count']) . ' since '
     . gmdate('Y-m-d', (int) $read['first_at']) . ', the last ' . gmdate('Y-m-d H:i', (int) $read['last_at']) . ' UTC';
 $unsavedClicksText = match ($unsavedClicks['state']) {
@@ -622,6 +982,14 @@ $unsavedClicksAside = match ($unsavedClicks['state']) {
     default => 'Some',
 };
 
+// The installed version's notes, as GET /system/release-notes answers them.
+try {
+	$releaseNotes = (new \Api\V3\Controllers\AdministrationController($db, (int) $_SESSION['user_id']))->releaseNotes([])['data'];
+} catch (\RuntimeException $notesUnread) {
+	error_log('Settings: ' . $notesUnread->getMessage());
+	$releaseNotes = null;
+}
+
 template_top('Administration');
 ?>
 
@@ -629,7 +997,7 @@ template_top('Administration');
 	<div class="p202-page-header__icon"><i class="bi bi-gear"></i></div>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Settings</h1>
-		<p class="p202-page-header__desc">How this install is running, how long it keeps click data, and who has tried to sign in.</p>
+		<p class="p202-page-header__desc">How this install is running, how long it keeps click data, and who has tried to sign in. <a href="<?php echo $e(get_absolute_url()); ?>202-account/disclosure.php">What Prosper202 sends</a></p>
 	</div>
 </div>
 
@@ -646,15 +1014,28 @@ if ($tsOwners['error'] !== null) {
 }
 echo p202_postback_queue_notice($db, (int) ($_SESSION['user_own_id'] ?? $_SESSION['user_id'] ?? 0), get_absolute_url());
 echo p202_restore_notice(p202_restore_notices($db), $self, (string) ($_SESSION['token'] ?? ''));
+echo p202_backups_notice($db);
+echo p202_reclick_backfill_notice($db);
+echo p202_placeholder_secret_notice($db);
 $unsavedWarning = \Prosper202\Click\UnsavedClickRedirects::warning($unsavedClicks);
 if ($unsavedWarning !== null) {
     echo p202_flash('warn', $unsavedWarning);
+}
+$heldLicence = \Prosper202\License\InstallLicence::of($db)->state();
+$partitionsNotice = $tablePartitions === null ? null : \Prosper202\Database\TablePartitions::notice($tablePartitions);
+if ($partitionsNotice !== null) { ?>
+    <div class="alert alert-info p202-flash" role="status" id="table-partitions-notice"><i class="bi bi-info-circle"></i><div class="p202-flash__body"><?php echo $e($partitionsNotice); ?> <a href="<?php echo $e($self . '?partitions=sql'); ?>">Download the SQL</a>: its first lines say what it costs and how to run it.</div></div>
+<?php }
+// A proxy nobody listed in P202_TRUSTED_PROXIES (Prosper202\Http\UnlistedProxySighting).
+$proxyWarning = \Prosper202\Http\UnlistedProxySighting::warning(\Prosper202\Http\UnlistedProxySighting::read(ROOT_PATH));
+if ($proxyWarning !== null) {
+    echo p202_flash('warn', $proxyWarning);
 }
 ?>
 
 <div class="p202-tiles">
 	<div class="p202-tile"><div class="p202-tile__label">Clicks recorded</div><div class="p202-tile__value"><?php echo $clicks === null ? '–' : $e(number_format((float) $clicks)); ?></div><div class="p202-tile__sub">to date</div></div>
-	<div class="p202-tile"><div class="p202-tile__label">Database size</div><div class="p202-tile__value"><?php echo $e(database_size()); ?></div></div>
+	<div class="p202-tile"><div class="p202-tile__label">Database size</div><div class="p202-tile__value"><?php echo $e(database_size($queries)); ?></div></div>
 	<div class="p202-tile<?php echo $last_cron_ran ? '' : ' is-bad'; ?>"><div class="p202-tile__label">Cron job last ran</div><div class="p202-tile__value"><?php echo $e($last_cron_job_execution_time); ?></div><div class="p202-tile__sub">a cron job or AutoCron</div></div>
 	<div class="p202-tile"><div class="p202-tile__label">DataEngine conversion</div><div class="p202-tile__value"><?php echo $e($de_ratio); ?>%</div><div class="p202-tile__sub"><?php echo $e($de_done . ' of ' . $de_total . ' tasks · ' . "{$d}d {$h}h {$m}m" . ' left'); ?></div></div>
 </div>
@@ -669,15 +1050,44 @@ if ($unsavedWarning !== null) {
 			<div class="p202-panel__body">
 				<div class="p202-strip">
 					<div class="p202-strip__row"><span class="p202-strip__label">Prosper202</span><span class="p202-strip__value"><?php echo $e($version); ?></span></div>
+					<?php if ($heldLicence->standing !== \Prosper202\License\Entitlement\Standing::Unavailable) { ?>
+					<div class="p202-strip__row"><span class="p202-strip__label">Licence</span><span class="p202-strip__value"><?php echo $e(\Prosper202\License\Entitlement\LicenceView::of($heldLicence)['headline']); ?></span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e(get_absolute_url() . '202-account/licence.php'); ?>">Open</a></span></div>
+					<?php } ?>
 					<div class="p202-strip__row"><span class="p202-strip__label">PHP</span><span class="p202-strip__value"><?php echo $e(phpversion()); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">MySQL</span><span class="p202-strip__value"><?php echo $e(getMYSQLVersion($db)); ?></span></div>
+					<div class="p202-strip__row"><span class="p202-strip__label">Table partitions</span><span class="p202-strip__value"><?php echo $e(match ($tablePartitions['state'] ?? null) {
+                        \Prosper202\Database\TablePartitions::PARTITIONED
+                            => 'clicks and reports are partitioned by week',
+                        \Prosper202\Database\TablePartitions::UNPARTITIONED => count($tablePartitions['unpartitioned']) . ' large ' . (count($tablePartitions['unpartitioned']) === 1 ? 'table is' : 'tables are') . ' in one piece',
+                        \Prosper202\Database\TablePartitions::UNSUPPORTED => 'this server cannot partition; tracking works the same',
+                        default => 'could not be read just now; the server log says why',
+                    }); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">PHP safe mode</span><span class="p202-strip__value"><?php echo @ini_get('safe_mode') ? 'On: ask your host to turn it off' : 'Off'; ?></span><span class="p202-strip__aside"><?php echo $yesNo(!@ini_get('safe_mode'), 'Off', 'On'); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Memcache installed</span><span class="p202-strip__value">speeds up redirects</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheInstalled); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Memcache running</span><span class="p202-strip__value">check 202-config.php if installed but not running</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheWorking); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Clicks redirected unsaved</span><span class="p202-strip__value"><?php echo $e($unsavedClicksText); ?></span><span class="p202-strip__aside"><?php echo $yesNo($unsavedClicks['state'] === 'none', $unsavedClicksAside, $unsavedClicksAside); ?></span></div>
+					<div class="p202-strip__row"><span class="p202-strip__label">Trusted proxies</span><span class="p202-strip__value"><?php echo $e(\Prosper202\Http\TrustedProxies::summary()); ?></span></div>
+					<div class="p202-strip__row"><span class="p202-strip__label">Base path</span><span class="p202-strip__value"><?php echo $e(\Prosper202\Click\TrackingBaseUrl::pathSummary()); ?></span><?php if (\Prosper202\Click\TrackingBaseUrl::pathProblem() !== null) { ?><span class="p202-strip__aside"><?php echo $yesNo(false, 'Used', 'Not used'); ?></span><span class="p202-strip__note w-100 py-0"><?php echo $e(\Prosper202\Click\TrackingBaseUrl::pathProblem()); ?></span><?php } ?></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">BlazerCache</span><span class="p202-strip__value">redirects survive a MySQL outage; user agents parse faster</span><span class="p202-strip__aside"><?php echo $yesNo((bool) $memcacheWorking, 'Yes', 'Needs Memcache'); ?></span></div>
 					<div class="p202-strip__row"><span class="p202-strip__label">Keyword preference</span><span class="p202-strip__value">pick up the <?php echo $e(strtolower((string) ($pref_row['user_keyword_searched_or_bidded'] ?? ''))); ?> keyword</span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e(get_absolute_url() . '202-account/account.php#profile'); ?>">Change</a></span></div>
+					<div class="p202-strip__row" id="diagnostics"><span class="p202-strip__label">For support</span><span class="p202-strip__value">a file for your ticket</span><span class="p202-strip__aside"><a class="btn btn-secondary btn-sm" href="<?php echo $e($self . '?diagnostics=json'); ?>">Download diagnostics</a></span><span class="p202-strip__note w-100 py-0">Versions, PHP, cron, GeoIP and recent errors. No keys or passwords, and nothing about your visitors.</span></div>
 				</div>
+				<?php if ($releaseNotes === null) { ?>
+					<p class="form-text mt-3 mb-0" id="release-notes">The release notes on this install could not be read. The server's error log says why.</p>
+				<?php } elseif ($releaseNotes['releases'] === []) { ?>
+					<p class="form-text mt-3 mb-0" id="release-notes">This install has no release notes for <?php echo $e($releaseNotes['installed_version']); ?>.</p>
+				<?php } else { ?>
+					<details class="p202-disclosure mt-3" id="release-notes">
+						<summary>What's new in <?php echo $e($releaseNotes['installed_version']); ?> <span class="p202-disclosure__hint"><?php $noteCount = count($releaseNotes['releases'][0]['notes']); echo $e($noteCount . ($noteCount === 1 ? ' change' : ' changes')); ?></span></summary>
+						<div class="p202-disclosure__body p202-disclosure__body--scroll" tabindex="0" role="region" aria-label="Release notes">
+							<ul class="small mb-0">
+								<?php foreach ($releaseNotes['releases'][0]['notes'] as $note) { ?>
+									<li><?php echo $e($note); ?></li>
+								<?php } ?>
+							</ul>
+						</div>
+					</details>
+				<?php } ?>
 			</div>
 		</section>
 	</div>
@@ -706,6 +1116,9 @@ if ($unsavedWarning !== null) {
 			<div class="p202-panel__body">
 				<form method="post" action="<?php echo $e($self . '#database'); ?>">
 					<?php echo p202_account_token_field(); ?>
+                    <?php
+                    echo p202_account_shown_field('auto_database_management', $adminShown('auto_database_management'));
+                    ?>
 					<label class="form-label" for="auto_erase_clicks_date">Delete click data older than</label>
 					<div class="input-group">
 						<input type="number" class="form-control<?php echo p202_account_invalid($fieldErrors, 'auto_database_management'); ?>" id="auto_erase_clicks_date" name="auto_database_management" min="0" max="36500" step="1" value="<?php echo $e($autoDays); ?>">
@@ -716,9 +1129,30 @@ if ($unsavedWarning !== null) {
 					<?php echo p202_account_field_error($fieldErrors, 'auto_database_management'); ?>
 				</form>
 
-				<details class="p202-disclosure mt-3"<?php echo isset($fieldErrors['database_management']) ? ' open' : ''; ?>>
-					<summary>Advanced <span class="p202-disclosure__hint">delete click data before a date, once</span></summary>
+				<details class="p202-disclosure mt-3"<?php echo isset($fieldErrors['database_management']) || isset($fieldErrors['request_headers_days']) ? ' open' : ''; ?>>
+					<summary>Advanced <span class="p202-disclosure__hint">request headers, and deleting click data before a date</span></summary>
 					<div class="p202-disclosure__body">
+                        <form method="post" action="<?php echo $e($self . '#database'); ?>" class="mb-3">
+                            <?php echo p202_account_token_field(); ?>
+                            <?php echo p202_account_shown_field(
+                                'request_headers_days',
+                                $adminShown('request_headers_days')
+                            ); ?>
+                            <label class="form-label" for="request_headers_days">Keep request headers for</label>
+                            <div class="input-group">
+                                <input type="number" id="request_headers_days" name="request_headers_days"
+                                    class="form-control<?php
+                                        echo p202_account_invalid($fieldErrors, 'request_headers_days'); ?>"
+                                    min="1" max="<?php echo \Prosper202\Click\RequestFlagsRetention::MAX_DAYS; ?>"
+                                    step="1" required
+                                    value="<?php echo $e($headerDays); ?>">
+                                <span class="input-group-text">days</span>
+                                <button class="btn btn-primary" type="submit">Save</button>
+                            </div>
+                            <div class="form-text">What bot checks read from each click&rsquo;s request headers.
+                                Older ones are deleted each hour, and a click deleted sooner takes them with it.</div>
+                            <?php echo p202_account_field_error($fieldErrors, 'request_headers_days'); ?>
+                        </form>
 						<form method="post" action="<?php echo $e($self . '#database'); ?>" id="erase_clicks_form" data-p202-confirm="Are you sure you want to delete all your click data from before this date? Setup data (campaigns, trackers, landing pages) is kept. This cannot be undone.">
 							<?php echo p202_account_token_field(); ?>
 							<label class="form-label" for="erase_clicks_date">Delete click data from before</label>
@@ -744,6 +1178,7 @@ if ($unsavedWarning !== null) {
 			<div class="p202-panel__body">
 				<form method="post" action="<?php echo $e($self . '#autocron'); ?>">
 					<?php echo p202_account_token_field(); ?>
+                    <?php echo p202_account_shown_field('autocron', $adminShown('autocron')); ?>
 					<div class="d-flex gap-3 mb-2" role="radiogroup" aria-label="AutoCron">
 						<div class="form-check"><input class="form-check-input" type="radio" name="autocron" id="autocron_on" value="1"<?php echo $autoCronOn ? ' checked' : ''; ?>><label class="form-check-label" for="autocron_on">On</label></div>
 						<div class="form-check"><input class="form-check-input" type="radio" name="autocron" id="autocron_off" value="0"<?php echo $autoCronOn ? '' : ' checked'; ?>><label class="form-check-label" for="autocron_off">Off</label></div>
@@ -755,6 +1190,7 @@ if ($unsavedWarning !== null) {
                 <form method="post" action="<?php echo $e($self . '#autocron'); ?>" class="mt-3"
                     id="autocron_no_own_job_form">
                     <?php echo p202_account_token_field(); ?>
+                    <?php echo p202_account_shown_field('autocron', $adminShown('autocron')); ?>
                     <input type="hidden" name="autocron" value="1">
                     <input type="hidden" name="autocron_no_own_job" value="1">
                     <button class="btn btn-outline-secondary btn-sm" type="submit">
@@ -773,6 +1209,7 @@ if ($unsavedWarning !== null) {
 			<div class="p202-panel__body">
 				<form method="post" action="<?php echo $e($self . '#maxmind'); ?>">
 					<?php echo p202_account_token_field(); ?>
+                    <?php echo p202_account_shown_field('maxmind', $adminShown('maxmind')); ?>
 					<div class="d-flex gap-3 mb-2" role="radiogroup" aria-label="ISP and carrier lookup">
 						<div class="form-check"><input class="form-check-input" type="radio" name="maxmind" id="maxmind_on" value="true"<?php echo $maxmindOn ? ' checked' : ''; ?>><label class="form-check-label" for="maxmind_on">On</label></div>
 						<div class="form-check"><input class="form-check-input" type="radio" name="maxmind" id="maxmind_off" value="false"<?php echo $maxmindOn ? '' : ' checked'; ?>><label class="form-check-label" for="maxmind_off">Off</label></div>
@@ -782,7 +1219,164 @@ if ($unsavedWarning !== null) {
 				</form>
 			</div>
 		</section>
+
+		<section class="p202-panel mt-4" id="sign-in-ad">
+			<div class="p202-panel__head">
+				<h2 class="p202-panel__title">Sign-in page ad</h2>
+				<?php echo $yesNo(!($signInAdHidden === true && $signInAdPaid === true), 'Shown', 'Hidden'); ?>
+			</div>
+			<div class="p202-panel__body">
+				<?php if ($signInAdHidden === null) { ?>
+				<div class="form-text">The setting could not be read just now, so the sign-in page shows its ad. Reload to try again.</div>
+				<?php } else { ?>
+				<form method="post" action="<?php echo $e($self . '#sign-in-ad'); ?>">
+					<?php echo p202_account_token_field(); ?>
+                    <?php echo p202_account_shown_field('sign_in_ad', $adminShown('sign_in_ad')); ?>
+					<fieldset<?php echo $signInAdPaid === true ? '' : ' disabled'; ?>>
+					<div class="d-flex gap-3 mb-2" role="radiogroup" aria-label="Sign-in page ad">
+						<div class="form-check"><input class="form-check-input" type="radio" name="sign_in_ad" id="sign_in_ad_show" value="show"<?php echo $signInAdHidden ? '' : ' checked'; ?>><label class="form-check-label" for="sign_in_ad_show">Shown</label></div>
+						<div class="form-check"><input class="form-check-input" type="radio" name="sign_in_ad" id="sign_in_ad_hide" value="hide"<?php echo $signInAdHidden ? ' checked' : ''; ?>><label class="form-check-label" for="sign_in_ad_hide">Hidden</label></div>
+					</div>
+					<div class="form-text mb-2" id="sign-in-ad-note"><?php echo $e(match ($signInAdPaid) {
+						true => 'Hides the ad under the sign-in form for everyone who opens the sign-in page. Paid licences only.',
+						false => 'Hiding the sign-in page ad needs a paid licence; this install\'s licence is free, so the ad always shows.',
+						null => 'Hiding the sign-in page ad needs a paid licence, and this install\'s is not confirmed yet: sign out and in again to check it.',
+					}); ?></div>
+					<button class="btn btn-secondary btn-sm" type="submit">Save</button>
+					</fieldset>
+				</form>
+				<?php } ?>
+			</div>
+		</section>
+
+		<section class="p202-panel mt-4" id="host-survey">
+			<div class="p202-panel__head">
+				<h2 class="p202-panel__title">Hosting details</h2>
+				<?php echo match (true) {
+					$hostSurvey === null => '',
+					$hostSurvey['sent_at'] !== null => '<span class="p202-pill p202-pill--good">Sent</span>',
+					$hostSurvey['answer'] === 'yes' => '<span class="p202-pill p202-pill--good">To be sent</span>',
+					default => '<span class="p202-pill">Not shared</span>',
+				}; ?>
+			</div>
+			<div class="p202-panel__body">
+				<?php if ($hostSurvey === null) { ?>
+				<div class="form-text">Your answer could not be read just now. Reload to try again.</div>
+				<?php } else { ?>
+				<p class="form-text mt-0">Whether Tracking202 learns what this server runs, to decide which panels, databases and PHP versions to support first.</p>
+				<?php if ($hostSurvey['sent_at'] !== null) { ?>
+				<p class="form-text">Sent on <?php echo $e(gmdate('M j, Y', $hostSurvey['sent_at'])); ?>. An install sends its values once, so nothing more is sent whichever you choose.</p>
+				<?php } elseif ($hostSurvey['tries'] >= \Prosper202\HostSurvey\HostSurvey::TRIES) { ?>
+				<p class="form-text">Tracking202 could not be reached in <?php echo (int) $hostSurvey['tries']; ?> tries, so the values were not sent. Save Yes to try again.</p>
+				<?php } ?>
+				<form method="post" action="<?php echo $e($self . '#host-survey'); ?>">
+					<?php echo p202_account_token_field(); ?>
+					<?php echo p202_account_shown_field('host_survey', $adminShown('host_survey')); ?>
+					<input type="hidden" name="host_survey_save" value="1">
+					<?php echo p202_host_survey_fields((new \Prosper202\HostSurvey\HostProbe())->values((string) $db->server_info), $hostSurvey['answer'], $hostSurvey['values']?->toArray() ?? []); ?>
+					<button class="btn btn-secondary btn-sm mt-2" type="submit">Save</button>
+				</form>
+				<?php } ?>
+			</div>
+		</section>
 	</div>
+
+    <div class="col-12">
+        <section class="p202-panel" id="egress-proxy">
+            <div class="p202-panel__head">
+                <h2 class="p202-panel__title">Egress proxy</h2>
+                <?php echo $egressPill; ?>
+            </div>
+            <div class="p202-panel__body">
+                <p class="text-secondary">For a server that reaches the internet only through an HTTP proxy.
+                    Webhooks, postbacks, Slack and Telegram notices, syncs, conversion destinations, the GeoIP download and the
+                    calls to Tracking202 then go out through it. This server still looks up every host itself and
+                    checks the address; the proxy is asked to open a tunnel to that address, never to look up a
+                    name, so it must allow CONNECT to port 443 (and 80 for http postbacks).</p>
+                <div class="p202-strip mb-3">
+                    <div class="p202-strip__row">
+                        <?php echo $egressPill; ?>
+                        <span class="p202-strip__label">In use</span>
+                        <span class="p202-strip__value" id="egress-proxy-in-use"><?php echo $e($egressInForceText); ?></span>
+                    </div>
+                    <?php if ($egressOverridden) { ?>
+                        <div class="p202-strip__note">P202_EGRESS_PROXY in 202-config.php overrides what is saved
+                            here. Remove that line to use this setting.</div>
+                    <?php } ?>
+                </div>
+                <?php if ($egressError !== null) { ?>
+                    <?php echo p202_flash('bad', $egressError); ?>
+                <?php } ?>
+                <?php if ($egressTest !== null) { ?>
+                    <div id="egress-proxy-test"><?php echo p202_flash($egressTest['ok'] ? 'ok' : 'bad', $egressTest['message']); ?></div>
+                <?php } ?>
+                <?php if (!$egressSavedRead) { ?>
+                    <?php echo p202_flash('bad', 'The saved proxy could not be read just now; the server log says why.'
+                        . ' Reload the page to try again.'); ?>
+                <?php } else { ?>
+                    <form method="post" action="<?php echo $e($self . '#egress-proxy'); ?>">
+                        <?php echo p202_account_token_field(); ?>
+                        <?php echo p202_account_shown_field('egress_proxy', $egressShownValues($egressSaved)); ?>
+                        <label class="form-label" for="egress_proxy_url">Proxy URL</label>
+                        <input type="text" class="form-control<?php echo p202_account_invalid($fieldErrors, 'egress_proxy_url'); ?>"
+                            id="egress_proxy_url" name="egress_proxy_url" autocomplete="off" spellcheck="false"
+                            placeholder="http://proxy.example:3128" value="<?php echo $e($egressFormUrl); ?>">
+                        <?php echo p202_account_field_error($fieldErrors, 'egress_proxy_url'); ?>
+                        <div class="form-text">http:// or https://, the host and the port.</div>
+                        <details class="p202-disclosure mt-3"<?php echo $egressFormOpen ? ' open' : ''; ?>>
+                            <summary>Advanced <span class="p202-disclosure__hint">a user name and password for the proxy</span></summary>
+                            <div class="p202-disclosure__body">
+                                <div class="row g-3">
+                                    <div class="col-12 col-md-6">
+                                        <label class="form-label" for="egress_proxy_username">User name
+                                            <?php echo $egressCredentialsStored ? '<span class="p202-pill p202-pill--good">Stored</span>' : ''; ?></label>
+                                        <input type="text" class="form-control<?php echo p202_account_invalid($fieldErrors, 'egress_proxy_username'); ?>"
+                                            id="egress_proxy_username" name="egress_proxy_username" autocomplete="off"
+                                            spellcheck="false" placeholder="<?php echo $e($egressCredentialHint); ?>">
+                                        <?php echo p202_account_field_error($fieldErrors, 'egress_proxy_username'); ?>
+                                    </div>
+                                    <div class="col-12 col-md-6">
+                                        <label class="form-label" for="egress_proxy_password">Password
+                                            <?php echo $egressCredentialsStored ? '<span class="p202-pill p202-pill--good">Stored</span>' : ''; ?></label>
+                                        <input type="password" class="form-control<?php echo p202_account_invalid($fieldErrors, 'egress_proxy_password'); ?>"
+                                            id="egress_proxy_password" name="egress_proxy_password"
+                                            autocomplete="new-password" spellcheck="false"
+                                            placeholder="<?php echo $e($egressCredentialHint); ?>">
+                                        <?php echo p202_account_field_error($fieldErrors, 'egress_proxy_password'); ?>
+                                    </div>
+                                </div>
+                                <?php if ($egressCredentialsStored) { ?>
+                                    <div class="form-check mt-2">
+                                        <input class="form-check-input" type="checkbox" value="1"
+                                            id="egress_proxy_clear_credentials" name="egress_proxy_clear_credentials">
+                                        <label class="form-check-label" for="egress_proxy_clear_credentials">Remove the
+                                            stored user name and password</label>
+                                    </div>
+                                <?php } ?>
+                                <div class="form-text">Stored here and never shown again.</div>
+                            </div>
+                        </details>
+                        <div class="p202-toolbar mt-3">
+                            <button class="btn btn-primary btn-sm" type="submit" name="egress_action" value="save">Save</button>
+                            <button class="btn btn-secondary btn-sm" type="submit" name="egress_action" value="test">Test connection</button>
+                        </div>
+                    </form>
+                    <?php if ($egressSaved !== null) { ?>
+                        <form method="post" class="mt-2" action="<?php echo $e($self . '#egress-proxy'); ?>"
+                            data-p202-confirm="<?php echo $e($egressForgetConfirm); ?>">
+                            <?php echo p202_account_token_field(); ?>
+                            <input type="hidden" name="egress_action" value="forget">
+                            <button class="btn btn-outline-danger btn-sm" type="submit">Remove the proxy</button>
+                        </form>
+                    <?php } ?>
+                <?php } ?>
+            </div>
+        </section>
+    </div>
+
+    <div class="col-12">
+        <?php p202_backups_panel($db, $backupErrors, $_POST, $self); ?>
+    </div>
 
     <div class="col-12">
         <section class="p202-panel" id="geoip">
@@ -853,6 +1447,7 @@ if ($unsavedWarning !== null) {
                         <div class="p202-disclosure__body">
                             <form method="post" action="<?php echo $e($self . '#geoip'); ?>">
                                 <?php echo p202_account_token_field(); ?>
+                                <?php echo p202_account_shown_field('geoip', $adminShown('geoip')); ?>
                                 <input type="hidden" name="geoip_action" value="save">
                                 <div class="row g-3">
                                     <div class="col-12 col-md-5">
@@ -921,9 +1516,9 @@ if ($unsavedWarning !== null) {
 				<span class="p202-panel__sub">newest first</span>
 			</div>
 			<div class="p202-panel__body">
-				<?php if (!$user_log_result) { ?>
+				<?php if ($signInLog === null) { ?>
 					<?php echo p202_flash('bad', 'The sign-in log could not be read just now. Reload the page to see it.'); ?>
-				<?php } elseif ($user_log_result->num_rows === 0) { ?>
+				<?php } elseif ($signInLog === []) { ?>
 					<div class="p202-empty">
 						<i class="bi bi-shield-check p202-empty__icon"></i>
 						<strong class="p202-empty__title">No sign-in attempts yet</strong>
@@ -934,7 +1529,7 @@ if ($unsavedWarning !== null) {
 						<table class="table p202-table" id="sign-in-attempts">
 							<thead><tr><th>Time</th><th>Username</th><th>IP address</th><th>Attempt</th></tr></thead>
 							<tbody>
-								<?php while ($user_log_row = $user_log_result->fetch_assoc()) {
+								<?php foreach ($signInLog as $user_log_row) {
 									$ip = (string) $user_log_row['ip_address']; ?>
 									<tr>
 										<td class="text-nowrap"><?php echo $e(date('M d, y \a\t g:ia', (int) $user_log_row['login_time'])); ?></td>

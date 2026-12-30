@@ -36,30 +36,31 @@ final class RuleOrder
 
     /**
      * The ids of a redirector's active rules, in the order the redirects try
-     * them, read with the click path's cached list read (or $read).
+     * them, read with the click path's cached list read (or $read, handed the
+     * statement and the ids its placeholders take).
      *
      * Code served before the 1.9.79 upgrade has added position reads them in
      * id order, as 1.9.78 did, rather than failing the visitor's click: a
      * 1054 can only be that column, since the statement names no other
      * column the schema has ever lacked.
      *
-     * @param (callable(string): list<array<string, mixed>>)|null $read
+     * @param (callable(string, list<int>): list<array<string, mixed>>)|null $read
      * @return list<array<string, mixed>> rows of rule_id
      */
     public static function activeRules(\mysqli $db, int $rotatorId, ?callable $read = null): array
     {
         $sql = 'SELECT ru.id AS rule_id FROM 202_rotator_rules AS ru'
-            . ' WHERE ru.rotator_id = ' . $rotatorId . " AND ru.status = '1'";
+            . " WHERE ru.rotator_id = ? AND ru.status = '1'";
         $ordered = $sql . ' ' . self::orderBy('ru');
-        $read ??= static fn (string $sql): array => foreach_memcache_mysql_fetch_assoc($db, $sql);
+        $read ??= static fn (string $sql, array $ids): array => p202PreparedRows($db, $sql, $ids);
         try {
-            return $read($ordered);
+            return $read($ordered, [$rotatorId]);
         } catch (\Throwable $e) {
             if (!Connection::isMysqlError($e, 1054, 'Unknown column')) {
                 throw $e;
             }
 
-            return $read($sql);
+            return $read($sql, [$rotatorId]);
         }
     }
 }

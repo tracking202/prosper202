@@ -8,8 +8,12 @@ use Api\V3\Exception\DatabaseException;
 use Api\V3\Support\ServerStateStore;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\QueryInt;
+use Api\V3\Support\RequestFlag;
 use Prosper202\Click\ReClickBackfill;
+use Prosper202\Click\RepeatVisitBackfill;
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Database\TablePartitions;
 use Prosper202\Notifications\OutboxBacklog;
 
 class SystemController
@@ -63,7 +67,7 @@ class SystemController
             '202_clicks'             => 'Clicks',
             '202_conversion_logs'    => 'Conversions',
             '202_aff_campaigns'      => 'Campaigns',
-            '202_aff_networks'       => 'Affiliate Networks',
+            '202_aff_networks'       => 'Categories',
             '202_ppc_accounts'       => 'PPC Accounts',
             '202_trackers'           => 'Trackers',
             '202_landing_pages'      => 'Landing Pages',
@@ -124,6 +128,29 @@ class SystemController
                 'database_size_mb'    => round((int)$sizeRow['size'] / 1048576, 2),
             ],
         ];
+    }
+
+    /**
+     * The tables a new install partitions that are in one piece here, and,
+     * with sql=1, the SQL that partitions them (null when there is nothing to
+     * do). It is for the operator to run: no route does.
+     *
+     * @param array<string, mixed> $params
+     * @return array{data: array<string, mixed>}
+     */
+    public function partitions(array $params): array
+    {
+        $withSql = RequestFlag::param($params, 'sql', false);
+        try {
+            $read = TablePartitions::read($this->db);
+        } catch (QueryException | \mysqli_sql_exception $e) {
+            throw new DatabaseException('Partitions query failed: ' . $e->getMessage(), $e);
+        }
+
+        return ['data' => $read + [
+            'notice' => TablePartitions::notice($read),
+            'sql' => $withSql ? TablePartitions::sql($read, time()) : null,
+        ]];
     }
 
     public function cronStatus(): array
@@ -229,6 +256,9 @@ class SystemController
                 // How far the cron job has brought the clicks re-clicked
                 // before 1.9.79 to one visit each; null once it is done.
                 'reclick_backfill'   => (new ReClickBackfill(new Connection($this->db)))->progress(),
+                // How far it has worked out where the outcomes of the repeat
+                // visits before 1.9.82 count; null once it is done.
+                'repeat_visit_backfill' => (new RepeatVisitBackfill(new Connection($this->db)))->progress(),
             ],
         ];
     }

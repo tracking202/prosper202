@@ -12,7 +12,8 @@ use PHPUnit\Framework\TestCase;
  * [[random]] or [[referer]] alone, as most offer URLs do, is filled from the
  * click id and the request: off.php, lp.php, lpc.php, offrtr.php and rtr.php
  * call it on every redirect, and a read on each would be a query per click
- * for nothing. Run in a child process: the function's file is the click
+ * for nothing. (Whether the account's links carry a referral token is a read of
+ * one row by its key, in p202FillReferralToken(), which is stood in for here.) Run in a child process: the function's file is the click
  * path's bootstrap, so its body is lifted out and run beside stand-ins.
  */
 final class TrackerPlaceholdersReadTheClickOnlyWhenAskedTest extends TestCase
@@ -21,7 +22,7 @@ final class TrackerPlaceholdersReadTheClickOnlyWhenAskedTest extends TestCase
     private static function placeholders(string $url, string $clickId, string $answer = 'row'): array
     {
         $answer = self::runner($url, $clickId, $answer, '6');
-        unset($answer['read']);
+        unset($answer['read'], $answer['ids']);
 
         return $answer;
     }
@@ -48,8 +49,8 @@ final class TrackerPlaceholdersReadTheClickOnlyWhenAskedTest extends TestCase
     {
         $answer = self::runner('https://offer.example/go?cpc=[[cpc]]', '4215', 'row', '9');
 
-        self::assertStringContainsString("2c.click_id='4215'", (string) $answer['read']);
-        self::assertStringContainsString("AND 2c.user_id='9'", (string) $answer['read']);
+        self::assertMatchesRegularExpression('/2c\.click_id = \?\s+AND 2c\.user_id = \?/', (string) $answer['read']);
+        self::assertSame([4215, 4215, 9], $answer['ids']);
     }
 
     public function testAUrlAskingOnlyForWhatTheRequestHoldsReadsNothing(): void

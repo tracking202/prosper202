@@ -16,7 +16,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$error) {
 	$mysql['user_name'] = $db->real_escape_string((string)$_POST['user_name']);
 	$mysql['user_email'] = $db->real_escape_string((string)$_POST['user_email']);
 
-	$user_sql = "SELECT user_id FROM 202_users WHERE user_name='" . $mysql['user_name'] . "' AND user_email='" . $mysql['user_email'] . "'";
+	$user_sql = "SELECT user_id FROM 202_users WHERE user_name='" . $mysql['user_name'] . "' AND user_email='" . $mysql['user_email'] . "' AND user_deleted != 1";
 	$user_result = _mysqli_query($db, $user_sql);
     $user_row = null;
     if ($user_result === false) {
@@ -56,7 +56,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$error) {
 		// server-side but keep the generic success message (below) so the
 		// response is identical whether or not the account exists.
 		if ($update_result === false) {
-			prosper_log('lost-pass', 'Failed to store reset key for user_id ' . $mysql['user_id'] . ': ' . $db->error);
+			prosper_log('lost-pass', 'Failed to store reset key for user_id ' . $mysql['user_id'] . ': ' . p202FailedQueryMessage($db->errno, $db->error));
 		} else {
 		//now email the user the script to reset their email
 		//normalize recipient: strip CR/LF and require a valid address before use in headers/mail()

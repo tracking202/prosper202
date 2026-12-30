@@ -75,7 +75,8 @@ final class InboundLogIntegrationTest extends TestCase
     protected function setUp(): void
     {
         $db = self::requireScratch();
-        self::q('DELETE FROM 202_inbound_log');
+        // Not DELETE: while InnoDB purges deleted rows, a newest-first read can miss live ones.
+        self::q('TRUNCATE TABLE 202_inbound_log');
         foreach (['202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking', '202_clicks_record',
             '202_clicks_site', '202_click_latest_visits', '202_attribution_rollup_dirty_clicks', '202_dataengine'] as $table) {
             self::q("DELETE FROM $table WHERE click_id = " . self::CLICK);
@@ -83,6 +84,8 @@ final class InboundLogIntegrationTest extends TestCase
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = '
             . self::CLICK . ')');
         self::q('DELETE FROM 202_conversion_logs WHERE click_id = ' . self::CLICK);
+        self::q('DELETE FROM 202_provider_receipt_claims WHERE click_id = ' . self::CLICK);
+        self::q('DELETE FROM 202_provider_payment_aliases WHERE user_id = ' . self::ACCOUNT);
         (new MysqlClickRepository(new Connection($db)))->recordClick(new ClickRecord(
             clickId: self::CLICK,
             userId: self::ACCOUNT,
@@ -112,6 +115,8 @@ final class InboundLogIntegrationTest extends TestCase
             . self::CLICK . ')');
         self::q('DELETE FROM 202_conversion_logs WHERE click_id = ' . self::CLICK);
         $users = self::ACCOUNT . ', ' . self::OTHER;
+        self::q("DELETE FROM 202_provider_receipt_claims WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_provider_payment_aliases WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_aff_campaigns WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users_pref WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users WHERE user_id IN ($users)");
@@ -247,7 +252,7 @@ final class InboundLogIntegrationTest extends TestCase
     public function testTheControllerRefusesAFilterItDoesNotKnow(): void
     {
         $controller = new InboundLogController(self::requireScratch(), self::ACCOUNT, false);
-        foreach ([['endpoint' => 'stripe'], ['outcome' => 'Refused!'], ['since' => '1'], ['limit' => '0']] as $params) {
+        foreach ([['endpoint' => 'paypal'], ['outcome' => 'Refused!'], ['since' => '1'], ['limit' => '0']] as $params) {
             try {
                 $controller->list($params);
                 self::fail('refused: ' . json_encode($params));
@@ -397,6 +402,20 @@ final class InboundLogIntegrationTest extends TestCase
         $log = new InboundLog(self::requireScratch());
         self::assertTrue($log->append(new Entry('pb', 'GET', 200, 'recorded', '', self::ACCOUNT, self::CLICK, null, 'pat@contoso.example')));
         self::assertSame(Redactor::REDACTED, self::rows(self::ACCOUNT, false)[0]['transaction_id']);
+    }
+
+    /** Masked before it is cut to its column, so no part of an address is left at the cut. */
+    public function testAReasonIsKeptWithoutTheAddressesItQuotes(): void
+    {
+        $log = new InboundLog(self::requireScratch());
+        foreach (['subid is "pat@contoso.example", not a click id', 'subid is "abc-1", not a click id',
+            str_repeat('x', 490) . ' pat@contoso.example'] as $reason) {
+            self::assertTrue($log->append(new Entry('pb', 'GET', 400, 'malformed', $reason, self::ACCOUNT)));
+        }
+        $rows = self::requireScratch()->query('SELECT reason FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $rows);
+        self::assertSame(['subid is "[redacted]", not a click id', 'subid is "abc-1", not a click id',
+            str_repeat('x', 490) . ' [redacted'], array_column($rows->fetch_all(), 0));
     }
 
     public function testAPayKickstartNotificationKeepsNoLicenceKeyOrBuyerDetail(): void

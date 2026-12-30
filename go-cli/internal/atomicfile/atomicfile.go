@@ -10,10 +10,14 @@
 package atomicfile
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 )
+
+// ErrLockHeld indicates that another process owns the file lock.
+var ErrLockHeld = errors.New("file lock is already held")
 
 // Write creates data at path with the given permissions, atomically.
 //

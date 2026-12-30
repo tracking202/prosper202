@@ -1,0 +1,1 @@
+-- Fixed: A conversion pixel or postback that lost a deadlock on the click's Spy row was logged and answered as recorded, and the conversion was not stored. It is now recorded again.

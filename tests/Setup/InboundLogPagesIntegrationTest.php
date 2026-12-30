@@ -11,7 +11,6 @@ use Prosper202\Database\Connection;
 use Prosper202\InboundLog\Entry;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\InboundLog\Redactor;
-use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Tests\Support\ScratchDir;
 
 /**
@@ -146,9 +145,10 @@ final class InboundLogPagesIntegrationTest extends TestCase
         self::q("DELETE FROM 202_notification_pending WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_destination_deliveries WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_destinations WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_edge_deliveries WHERE delivery_id = 'page-1'");
         self::q("DELETE FROM 202_inbound_log WHERE user_id IN (0, $users)");
         self::q("DELETE FROM 202_postback_auth WHERE user_id IN ($users)");
-        self::q('UPDATE 202_users_pref SET ' . ShopifyWebhookSecret::COLUMN . " = '' WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_integration_secrets WHERE user_id IN ($users)");
     }
 
     private static function cleanUp(): void
@@ -250,10 +250,32 @@ final class InboundLogPagesIntegrationTest extends TestCase
             'a switched-off destination is not named');
     }
 
+    public function testAConversionTheEdgeAcceptedAndNothingRecordedIsShownWithItsRequest(): void
+    {
+        $refused = self::refusedPostback(['subid' => (string) self::CLICK, 'txid' => 'ORD-11']);
+        self::assertStringNotContainsString('undelivered', self::page(self::LOG), 'an install with no edge is shown nothing of one');
+
+        self::q("INSERT INTO 202_edge_deliveries SET delivery_id = 'page-1', inbound_id = $refused, accepted_at = " . self::ARRIVED);
+        self::refusedPostback(['subid' => (string) self::CLICK, 'txid' => 'ORD-12']);
+        $page = self::page(self::LOG);
+
+        self::assertSame(1, preg_match('~<section[^>]*id="undelivered">(.*?)</section>~s', $page, $section), 'its own panel');
+        self::assertStringContainsString('This account accepts only authenticated postbacks and pixels.', $section[1]);
+        self::assertSame(1, preg_match('~href="[^"]*(tracking202/setup/inbound_log\.php)\?before=(\d+)#(request-\d+)"~', $section[1], $link));
+        $there = self::page($link[1], [], self::USER, ['before' => $link[2]]);
+        self::assertSame(1, preg_match('~<table[^>]*id="inbound-log">.*?<td id="([^"]+)"~s', $there, $first));
+        self::assertSame([$link[3], "request-$refused"], [$first[1], $first[1]], 'the link opens the log at that request');
+
+        // Recorded from the log, it is no longer waiting for anyone.
+        self::decoded(self::page(self::LOG, ['inbound_id' => (string) $refused, 'token' => 'SESSION']));
+        self::assertCount(1, self::conversions());
+        self::assertStringNotContainsString('id="undelivered"', self::page(self::LOG));
+    }
+
     public function testASearchCoversOnlyWhatTheAccountMayRead(): void
     {
         // The account stores a Shopify secret, so it is shown the webhooks no secret verified, without their values.
-        self::q('UPDATE 202_users_pref SET ' . ShopifyWebhookSecret::COLUMN . " = 'demo-store-secret' WHERE user_id = " . self::USER);
+        \Tests\Support\StoredShopifySecret::set(self::requireScratch(), self::USER, 'demo-store-secret');
         (new InboundLog(self::requireScratch()))->append(new Entry('shopify', 'POST', 401, 'unverified', 'No stored secret verifies it.',
             0, null, null, '5550001234', ['order_id' => '5550001234']), self::ARRIVED);
         $own = self::refusedPostback(['subid' => (string) self::CLICK, 'txid' => '5550001234']);
@@ -304,6 +326,25 @@ final class InboundLogPagesIntegrationTest extends TestCase
 
         $list = self::page('tracking202/logs/index.php', [], self::USER, ['range' => 'alltime']);
         self::assertStringContainsString('inbound_log.php?click_id=' . self::CLICK . '">its inbound requests</a>', $list);
+    }
+
+    /** A conversion whose visitor refused consent says, on the page and in the download, that no ad platform was told. */
+    public function testConversionLogsSayWhichConversionsWereHeldBackForConsent(): void
+    {
+        p202RecordLegacyConversion(self::requireScratch(), self::CLICK, 2, \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            ['user_id' => self::USER, 'transaction_id' => 'ORD-ASKED', 'conv_time' => self::ARRIVED]);
+        $lines = self::csv();
+        self::assertSame('held_back_for_consent', end($lines[0]));
+        self::assertSame('no', array_combine($lines[0], $lines[1])['held_back_for_consent'], 'a consenting visitor');
+        self::assertStringNotContainsString('Held back for consent', self::page('tracking202/logs/index.php', [], self::USER, ['range' => 'alltime']));
+
+        self::q("UPDATE 202_conversion_logs SET consent_withheld = 1 WHERE transaction_id = 'ORD-ASKED' AND user_id = " . self::USER);
+        $lines = self::csv();
+        self::assertSame('yes', array_combine($lines[0], $lines[1])['held_back_for_consent']);
+        self::assertStringContainsString(
+            'Held back for consent: no ad platform, traffic source pixel or postback was told',
+            self::page('tracking202/logs/index.php', [], self::USER, ['range' => 'alltime'])
+        );
     }
 
     public function testADownloadLongerThanItsCapSaysSo(): void

@@ -29,7 +29,7 @@ android {
     lint {
         abortOnError = true
         warningsAsErrors = true
-        // Reported, not failed: another project's release must not break this build.
+        // Reported, not failed on, as in :integrity.
         informational += "GradleDependency"
     }
 

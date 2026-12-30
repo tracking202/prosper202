@@ -69,6 +69,9 @@ final class SpendSyncIntegrationTest extends TestCase
     /** @var (\Closure(array{start: int, end: int}): ?string)|null a page's body by its window, before $answers */
     private ?\Closure $pageFor = null;
 
+    /** @var (\Closure(array{start: int, end: int}): ?list<array<string, mixed>>)|null the conversion rows of a window (null: refused), before $conversionAnswers */
+    private ?\Closure $conversionsFor = null;
+
     public static function setUpBeforeClass(): void
     {
         $host = getenv('P202_TEST_DB_HOST');
@@ -131,6 +134,7 @@ final class SpendSyncIntegrationTest extends TestCase
         $this->marked = [];
         $this->accepted = [];
         $this->pageFor = null;
+        $this->conversionsFor = null;
     }
 
     private static function q(string $sql): void
@@ -143,7 +147,7 @@ final class SpendSyncIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         foreach ([self::USER, self::OTHER] as $u) {
-            foreach (['202_spend_ledger', '202_ad_spend_sync', '202_ad_platform_conversions', '202_dataengine', '202_ppc_networks', '202_users_pref', '202_users'] as $table) {
+            foreach (['202_ad_connections', '202_spend_ledger', '202_ad_spend_sync', '202_ad_platform_conversions', '202_dataengine', '202_ppc_networks', '202_users_pref', '202_users'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = $u");
             }
             self::q('DELETE FROM 202_ppc_network_variables WHERE ppc_variable_id IN (64401, 64402)');
@@ -152,7 +156,7 @@ final class SpendSyncIntegrationTest extends TestCase
         }
     }
 
-    private function sync(int $now = self::NOW, int $budget = SpendSync::PAGE_BUDGET): SpendSync
+    private function sync(int $now = self::NOW, int $budget = SpendSync::PAGE_BUDGET, ?\Closure $clock = null): SpendSync
     {
         $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.20'], '203.0.113.0/24');
         $transport = function (array $options): array {
@@ -162,6 +166,16 @@ final class SpendSyncIntegrationTest extends TestCase
             $this->urls[] = (string) $options[CURLOPT_URL];
             if (str_contains((string) $options[CURLOPT_URL], '/conversions/insights')) {
                 $this->bodies[] = (string) ($options[CURLOPT_POSTFIELDS] ?? '');
+                if ($this->conversionsFor !== null) {
+                    $rows = ($this->conversionsFor)(json_decode(json_decode($this->bodies[array_key_last($this->bodies)], true)['time_ranges'][0], true));
+                    if ($rows === null) {
+                        return ['status' => 400, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null,
+                            'body' => (string) file_get_contents(dirname(__DIR__, 2) . '/fixtures/openai-ads/error-invalid-request.json')];
+                    }
+
+                    return ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null,
+                        'body' => (string) json_encode(['object' => 'list', 'data' => $rows, 'count' => count($rows)])];
+                }
 
                 return (array_shift($this->conversionAnswers) ?? ['body' => '{"object":"list","data":[],"count":0}'])
                     + ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null, 'body' => ''];
@@ -177,7 +191,7 @@ final class SpendSyncIntegrationTest extends TestCase
         };
         $connections = $this->connections($this->live);
 
-        return new SpendSync(new Connection(self::$db), $connections, new InsightsClient(new AdvertiserApi(new WebhookSender($guard, $transport))), static fn (): int => $now, $budget);
+        return new SpendSync(new Connection(self::$db), $connections, new InsightsClient(new AdvertiserApi(new WebhookSender($guard, $transport))), $clock ?? static fn (): int => $now, $budget);
     }
 
     /** @param array<int, SpendConnection> $live */
@@ -557,12 +571,180 @@ final class SpendSyncIntegrationTest extends TestCase
         $this->sync()->setEnabled(self::USER, self::CONNECTION, true);
         $this->pages(self::NOW - self::NOW % 3600 - 7200);
         $this->conversionAnswers[] = ['status' => 400, 'body' => (string) file_get_contents(dirname(__DIR__, 2) . '/fixtures/openai-ads/error-invalid-request.json')];
-        self::assertSame(1, $this->sync()->runDue(self::NOW + 60)['synced']);
+        self::assertSame(['synced' => 0, 'incomplete' => 1, 'failed' => 0, 'rows' => 4], $this->sync()->runDue(self::NOW + 60));
         $state = $this->sync()->status(self::USER)[0];
         self::assertNull($state['last_error']);
         self::assertStringContainsString('conversions not read: OpenAI answered 400: time_ranges must not be in the future', (string) $state['last_note']);
+        self::assertFalse($state['complete'], 'OpenAI\'s conversions are still to be read');
+        self::assertNull($state['last_success_at']);
         self::assertCount(4, self::ledger());
+
+        // The next run reads them, and is complete.
+        self::assertSame(1, $this->sync(self::NOW + 3600)->runDue(self::NOW + 3700)['synced']);
+        self::assertTrue($this->sync()->status(self::USER)[0]['complete']);
     }
+
+    /** @return iterable<string, array{0: int}> */
+    public static function daysASaleTakes(): iterable
+    {
+        yield 'a sale the day after' => [1];
+        yield 'a sale six days after' => [6];
+        yield 'a sale twenty days after' => [20];
+    }
+
+    /**
+     * OpenAI dates a conversion by the ad's click, up to 30 days before the sale: however long the sale took, its
+     * count reaches the click's day beside Prosper202's.
+     *
+     * @dataProvider daysASaleTakes
+     */
+    public function testASaleDaysAfterItsClickReachesTheClicksDay(int $days): void
+    {
+        $hour = self::NOW - self::NOW % 86400 - 86400 + 36000;
+        $day = gmdate('Y-m-d', $hour);
+        $this->live = [self::CONNECTION => new SpendConnection(self::CONNECTION, self::USER, 'adacct_demo', 'USD', self::KEY, 'UTC')];
+        $this->sync()->setEnabled(self::USER, self::CONNECTION, true);
+        $this->pageFor = static fn (array $w): string => self::pageOf($hour, $w['start'] <= $hour && $hour < $w['end'] ? ['1'] : []);
+        $count = 1;
+        $this->conversionsFor = static fn (array $w): array => $w['start'] <= $hour && $hour < $w['end']
+            ? [['entity_id' => 'ad_501', 'date' => $day, 'conversions' => $count]] : [];
+        $stored = static fn (): int => (int) self::$db->query('SELECT conversions FROM 202_ad_platform_conversions WHERE user_id = ' . self::USER)->fetch_row()[0];
+
+        for ($now = self::NOW; $now < self::NOW + $days * 86400; $now += 6 * 3600) {
+            $this->sync($now)->runDue($now + 60);
+        }
+        self::assertSame(1, $stored());
+        $count = 3;
+        $this->conversionsFor = static fn (array $w): array => $w['start'] <= $hour && $hour < $w['end']
+            ? [['entity_id' => 'ad_501', 'date' => $day, 'conversions' => $count]] : [];
+        for ($end = $now + 86400; $now <= $end; $now += 6 * 3600) {
+            self::assertSame(1, $this->sync($now)->runDue($now + 60)['synced']);
+        }
+        self::assertSame(3, $stored());
+    }
+
+    /** Setup › Traffic Sources says what a run has still to read, and nothing once it is read. */
+    public function testTheTrafficSourcesCardSaysWhatIsStillToBeRead(): void
+    {
+        require_once dirname(__DIR__, 3) . '/202-config/functions-ui.php';
+        require_once dirname(__DIR__, 3) . '/tracking202/setup/_includes/setup_ui.php';
+        require_once dirname(__DIR__, 3) . '/tracking202/setup/_includes/spend_sync_card.php';
+        $account = ['ref' => 'adacct_demo', 'name' => 'Northwind Outfitters', 'currency' => 'USD', 'timezone' => 'UTC'];
+        $id = (int) (new \Prosper202\AdPlatforms\AdConnectionStore(new Connection(self::$db)))
+            ->create(self::USER, SpendSync::PLATFORM, null, $account, ['advertiser_api_key' => self::KEY], self::NOW)['connection_id'];
+        $this->live = [$id => new SpendConnection($id, self::USER, 'adacct_demo', 'USD', self::KEY, 'UTC')];
+        $this->sync()->setEnabled(self::USER, $id, true);
+        $this->pageFor = static fn (array $w): string => self::pageOf($w['start'], ['1']);
+        $this->conversionAnswers[] = ['status' => 400, 'body' => (string) file_get_contents(dirname(__DIR__, 2) . '/fixtures/openai-ads/error-invalid-request.json')];
+        $this->sync()->runDue(self::NOW + 60);
+        $card = p202_spend_sync_card(self::$db, self::USER, '/', 'token');
+        self::assertStringContainsString('Not complete yet: conversions not read: OpenAI answered 400', $card);
+
+        $this->sync(self::NOW + 3600)->runDue(self::NOW + 3700);
+        $card = p202_spend_sync_card(self::$db, self::USER, '/', 'token');
+        self::assertStringContainsString('Pulling spend hourly', $card);
+        self::assertStringNotContainsString('Not complete yet', $card);
+    }
+
+    /** The whole 30 days are asked for once a day; the runs between ask only for the trailing days. */
+    public function testTheThirtyDaysOfConversionsAreReadAgainOnceADay(): void
+    {
+        $this->live = [self::CONNECTION => new SpendConnection(self::CONNECTION, self::USER, 'adacct_demo', 'USD', self::KEY, 'UTC')];
+        $this->sync()->setEnabled(self::USER, self::CONNECTION, true);
+        $this->pageFor = static fn (array $w): string => self::pageOf($w['start'], ['1']);
+        $midnight = self::NOW - self::NOW % 86400 + 86400;
+        $asked = [];
+        foreach ([self::NOW, $midnight + 600, $midnight + 4200, $midnight + 7800, $midnight + 86400 + 600] as $now) {
+            $this->bodies = [];
+            $this->sync($now)->runDue($now + 60);
+            self::assertCount(1, $this->bodies, 'one request a run for a few ads');
+            $range = json_decode(json_decode($this->bodies[0], true)['time_ranges'][0], true);
+            $asked[] = intdiv($range['end'] - $range['start'], 86400);
+        }
+        self::assertSame([30, 30, 3, 3, 30], $asked);
+    }
+
+    /** A day's first run that breaks off before the conversions leaves the 30 days owed to the next. */
+    public function testADaysFirstRunThatFailsLeavesTheThirtyDaysToTheNext(): void
+    {
+        $this->live = [self::CONNECTION => new SpendConnection(self::CONNECTION, self::USER, 'adacct_demo', 'USD', self::KEY, 'UTC')];
+        $this->sync()->setEnabled(self::USER, self::CONNECTION, true);
+        $this->pageFor = static fn (array $w): string => self::pageOf($w['start'], ['1']);
+        $this->sync()->runDue(self::NOW + 60);
+        $first = self::NOW - self::NOW % 86400 + 86400 + 600;
+        $this->throwFor = self::KEY;
+        self::assertSame(1, $this->sync($first)->runDue($first + 60)['failed']);
+        $this->throwFor = null;
+
+        $this->bodies = [];
+        self::assertSame(1, $this->sync($first + 3600)->runDue($first + 3700)['synced']);
+        $range = json_decode(json_decode($this->bodies[0], true)['time_ranges'][0], true);
+        self::assertSame(30, intdiv($range['end'] - $range['start'], 86400));
+        self::assertNull(self::row()['conversions_from']);
+    }
+
+    /** @return iterable<string, array{0: bool, 1: string}> */
+    public static function whatStopsARun(): iterable
+    {
+        yield 'its page budget' => [true, 'stopped after 35 page(s), the most one run reads'];
+        yield 'its time limit' => [false, 'stopped at the run\'s time limit'];
+    }
+
+    /**
+     * An account with many ads reads their conversions in requests of at most 2000 rows and 500 ads, within the run's
+     * page budget and time limit: a run stopped among them is not complete, and the next goes on from the last day read.
+     *
+     * @dataProvider whatStopsARun
+     */
+    public function testManyAdsConversionsAreReadWithinTheRunsBudgetAndGoOnInTheNext(bool $byPages, string $why): void
+    {
+        $this->live = [self::CONNECTION => new SpendConnection(self::CONNECTION, self::USER, 'adacct_demo', 'USD', self::KEY, 'UTC')];
+        $this->sync()->setEnabled(self::USER, self::CONNECTION, true);
+        $ads = array_fill(0, 600, '1');
+        $this->pageFor = static fn (array $w): string => self::pageOf($w['start'], $w['end'] === self::NOW ? $ads : []);
+        $clock = self::NOW;
+        // 31 pages of spend, a day each, then the conversions.
+        $this->conversionsFor = static function (array $w) use (&$clock): array {
+            $clock += 20;
+
+            return [];
+        };
+        $sync = $this->sync(self::NOW, $byPages ? 35 : SpendSync::PAGE_BUDGET, static function () use (&$clock): int {
+            return $clock;
+        });
+        $run = function () use ($sync, $byPages, &$clock): array {
+            return $sync->run($this->live[self::CONNECTION], $byPages ? null : $clock + 70);
+        };
+
+        $result = $run();
+        self::assertFalse($result['complete']);
+        self::assertStringContainsString($why, (string) $result['note']);
+        self::assertStringContainsString('OpenAI\'s conversions are read through', (string) $result['note']);
+        $state = $this->sync()->status(self::USER)[0];
+        self::assertSame([false, null], [$state['complete'], $state['pending_from']], 'the spend was read, the conversions are not');
+        self::assertCount(4, $this->bodies);
+        $read = [];
+        for ($runs = 1; !$result['complete'] && $runs < 10; $runs++) {
+            $result = $run();
+        }
+        self::assertTrue($result['complete']);
+        self::assertNull(self::row()['conversions_from']);
+        foreach ($this->bodies as $body) {
+            $body = json_decode($body, true);
+            $range = json_decode($body['time_ranges'][0], true);
+            $span = intdiv($range['end'] - $range['start'], 86400);
+            self::assertLessThanOrEqual(500, count($body['entity_ids']));
+            self::assertLessThanOrEqual(2000, $span * count($body['entity_ids']));
+            for ($d = $range['start']; $d < $range['end']; $d += 86400) {
+                foreach ($body['entity_ids'] as $ad) {
+                    $read[$d][$ad] = true;
+                }
+            }
+        }
+        self::assertCount(30, $read, 'every whole day of the 30');
+        self::assertSame([600], array_values(array_unique(array_map('count', $read))), 'for every ad');
+    }
+
     /**
      * One page of $spends for ad_501.. at $hour, as OpenAI's JSON writes
      * them (a value given as a string is written raw: a JSON number).
@@ -811,6 +993,167 @@ final class SpendSyncIntegrationTest extends TestCase
         }
         self::assertSame(7, $run, 'read once, by the run that reaches now');
         self::assertSame($reach - $reach % 86400, json_decode(json_decode($this->bodies[0], true)['time_ranges'][0], true)['start']);
+    }
+
+    /** @return iterable<string, array{0: string, 1: int, 2: int}> the ad account's zone, how many ads, the run's time */
+    public static function zonesWhoseClocksChange(): iterable
+    {
+        // Cairo's 2026-04-24 starts at 01:00: midnight is skipped. Havana's 2026-11-01 has two midnights.
+        yield 'Cairo, whose change skips midnight' => ['Africa/Cairo', 500, 1778241600];
+        yield 'Cairo, eight days a request' => ['Africa/Cairo', 250, 1778241600];
+        yield 'Santiago, whose change skips midnight' => ['America/Santiago', 500, 1789560000];
+        yield 'Havana, whose change repeats midnight' => ['America/Havana', 500, 1794571200];
+        yield 'New York, whose change is at two' => ['America/New_York', 500, 1773921600];
+        yield 'UTC' => ['UTC', 500, 1778241600];
+    }
+
+    /**
+     * Each day of an account with many ads is read whole, in one request, in every time zone: OpenAI counts a day
+     * within the range asked for, and the count stored for a day is the last one read.
+     *
+     * @dataProvider zonesWhoseClocksChange
+     */
+    public function testEveryDayOfConversionsIsReadWholeWhateverTheZonesClockChange(string $zone, int $ads, int $now): void
+    {
+        $tz = new \DateTimeZone($zone);
+        $this->live = [self::CONNECTION => new SpendConnection(self::CONNECTION, self::USER, 'adacct_demo', 'USD', self::KEY, $zone)];
+        $this->sync($now)->setEnabled(self::USER, self::CONNECTION, true);
+        $spends = array_fill(0, $ads, '1');
+        $this->pageFor = static fn (array $w): string => self::pageOf($w['start'], $w['end'] === $now ? $spends : []);
+        // Three conversions a day of ad_501, by the clock: in its first half hour, at noon and in its last hour.
+        $made = [];
+        for ($hour = intdiv($now, 1800) * 1800 - 32 * 86400; $hour <= $now; $hour += 1800) {
+            $local = (new \DateTimeImmutable('@' . $hour))->setTimezone($tz);
+            $day = $local->format('Y-m-d');
+            $made[$day] ??= [$hour + 60];
+            if (in_array($local->format('H:i'), ['12:00', '23:00'], true) && count($made[$day]) < 3) {
+                $made[$day][] = $hour + 60;
+            }
+        }
+        $this->conversionsFor = static function (array $w) use ($made): array {
+            $rows = [];
+            foreach ($made as $day => $times) {
+                $n = count(array_filter($times, static fn (int $t): bool => $t >= $w['start'] && $t < $w['end']));
+                if ($n > 0) {
+                    $rows[] = ['entity_id' => 'ad_501', 'date' => $day, 'conversions' => $n];
+                }
+            }
+
+            return $rows;
+        };
+
+        self::assertSame(1, $this->sync($now)->runDue($now + 60)['synced']);
+
+        $stored = array_column(self::$db->query('SELECT day, conversions FROM 202_ad_platform_conversions WHERE user_id = ' . self::USER . ' ORDER BY day')->fetch_all(MYSQLI_ASSOC), 'conversions', 'day');
+        self::assertGreaterThanOrEqual(30, count($stored));
+        self::assertSame([], array_filter($stored, static fn (string|int $n): bool => (int) $n !== 3), 'the days not counted whole');
+        self::assertGreaterThan(1, count($this->bodies), 'in more than one request');
+        foreach ($this->bodies as $body) {
+            $range = json_decode(json_decode($body, true)['time_ranges'][0], true);
+            foreach (['start', 'end'] as $edge) {
+                $at = (new \DateTimeImmutable('@' . $range[$edge]))->setTimezone($tz);
+                self::assertNotSame($at->format('Y-m-d'), $at->setTimestamp($range[$edge] - 1)->format('Y-m-d'), "$edge is a day's first second");
+            }
+        }
+    }
+
+    /** @return iterable<string, array{0: int, 1: int, 2: string}> how many ads, the requests a run then makes, the days it cannot read */
+    public static function refusedStretches(): iterable
+    {
+        yield 'a few ads, all the days in one request' => [1, 2, '2026-10-11 to 2026-11-06'];
+        yield 'many ads, four days a request' => [500, 8, '2026-10-11 to 2026-10-14'];
+    }
+
+    /**
+     * Days OpenAI goes on refusing do not hold back the newer ones: those are read by every run, the refused stay
+     * owed and are said, and are read once OpenAI answers.
+     *
+     * @dataProvider refusedStretches
+     */
+    public function testDaysOpenAiRefusesDoNotHoldBackTheNewerOnes(int $ads, int $requests, string $days): void
+    {
+        $this->live = [self::CONNECTION => new SpendConnection(self::CONNECTION, self::USER, 'adacct_demo', 'USD', self::KEY, 'UTC')];
+        $this->sync()->setEnabled(self::USER, self::CONNECTION, true);
+        $spends = array_fill(0, $ads, '1');
+        $this->pageFor = static fn (array $w): string => self::pageOf($w['start'], $w['end'] % 3600 === self::NOW % 3600 && $w['end'] % 86400 !== 0 ? $spends : []);
+        $yesterday = self::NOW - self::NOW % 86400 - 86400;
+        $first = null;
+        $refusing = true;
+        $count = 1;
+        $this->conversionsFor = static function (array $w) use (&$first, &$refusing, &$count, $yesterday): ?array {
+            $first ??= $w['start'];
+            if ($refusing && $w['start'] === $first) {
+                return null;
+            }
+
+            return $w['end'] > $yesterday ? [['entity_id' => 'ad_501', 'date' => gmdate('Y-m-d', $yesterday), 'conversions' => $count]] : [];
+        };
+        $stored = static fn (): array => array_column(self::$db->query('SELECT conversions FROM 202_ad_platform_conversions WHERE user_id = ' . self::USER)->fetch_all(MYSQLI_ASSOC), 'conversions');
+        foreach ([1, 2] as $hour) {
+            $count = $hour;
+            $this->bodies = [];
+            $now = self::NOW + $hour * 3600;
+            self::assertSame(['synced' => 0, 'incomplete' => 1, 'failed' => 0], array_slice($this->sync($now)->runDue($now + 60), 0, 3));
+            self::assertCount($requests, $this->bodies);
+            self::assertEquals([$count], $stored(), 'yesterday is read');
+            self::assertSame(gmdate('Y-m-d', $first), gmdate('Y-m-d', (int) self::row()['conversions_from']), 'the refused days stay owed');
+            $state = $this->sync()->status(self::USER)[0];
+            self::assertFalse($state['complete']);
+            self::assertStringContainsString('conversions not read: OpenAI answered 400', (string) $state['last_note']);
+            self::assertStringContainsString($days, (string) $state['last_note']);
+        }
+
+        $refusing = false;
+        self::assertSame(1, $this->sync($now + 3600)->runDue($now + 3660)['synced']);
+        self::assertNull(self::row()['conversions_from']);
+    }
+
+    /** While OpenAI does not answer, the last days are asked for once more and the read ends there. */
+    public function testAnOutageAmongTheConversionsEndsTheReadAtTheSecondFailure(): void
+    {
+        $this->live = [self::CONNECTION => new SpendConnection(self::CONNECTION, self::USER, 'adacct_demo', 'USD', self::KEY, 'UTC')];
+        $this->sync()->setEnabled(self::USER, self::CONNECTION, true);
+        $spends = array_fill(0, 500, '1');
+        $this->pageFor = static fn (array $w): string => self::pageOf($w['start'], $w['end'] === self::NOW ? $spends : []);
+        $this->conversionAnswers = [['body' => '{"object":"list","data":[],"count":0}'], ['status' => 503, 'body' => ''], ['status' => 503, 'body' => '']];
+        self::assertSame(1, $this->sync()->runDue(self::NOW + 60)['incomplete']);
+        $ends = array_map(static fn (string $b): string => gmdate('Y-m-d', json_decode(json_decode($b, true)['time_ranges'][0], true)['end']), $this->bodies);
+        self::assertSame(['2026-10-15', '2026-10-19', '2026-11-10'], $ends);
+        self::assertSame((string) gmmktime(0, 0, 0, 10, 15, 2026), self::row()['conversions_from']);
+        self::assertStringContainsString('2026-10-15 to 2026-10-18, and 1 more', (string) $this->sync()->status(self::USER)[0]['last_note']);
+    }
+
+    /** A run the server ends among the conversions keeps the days it read: the next goes on from there. */
+    public function testARunEndedAmongTheConversionsKeepsTheDaysItRead(): void
+    {
+        $this->live = [self::CONNECTION => new SpendConnection(self::CONNECTION, self::USER, 'adacct_demo', 'USD', self::KEY, 'UTC')];
+        $this->sync()->setEnabled(self::USER, self::CONNECTION, true);
+        $spends = array_fill(0, 500, '1');
+        $this->pageFor = static fn (array $w): string => self::pageOf($w['start'], $w['end'] === self::NOW ? $spends : []);
+        $ended = false;
+        $this->conversionsFor = function (array $w) use (&$ended): array {
+            if (!$ended && count($this->bodies) === 3) {
+                $ended = true;
+                throw new \RuntimeException('the server ended the run');
+            }
+
+            return [];
+        };
+        try {
+            $this->sync()->run($this->live[self::CONNECTION]);
+            self::fail('the run was not ended');
+        } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+            throw $e;
+        } catch (\RuntimeException $e) {
+            self::assertSame('the server ended the run', $e->getMessage());
+        }
+        self::assertFalse($this->sync()->status(self::USER)[0]['complete']);
+        $unread = json_decode(json_decode($this->bodies[2], true)['time_ranges'][0], true)['start'];
+
+        $this->bodies = [];
+        self::assertTrue($this->sync(self::NOW + 600)->run($this->live[self::CONNECTION])['complete']);
+        self::assertSame($unread, json_decode(json_decode($this->bodies[0], true)['time_ranges'][0], true)['start']);
+        self::assertCount(6, $this->bodies);
     }
 
     /** A run PHP or the server ends part-way keeps the days it read: they are recorded as it goes. */

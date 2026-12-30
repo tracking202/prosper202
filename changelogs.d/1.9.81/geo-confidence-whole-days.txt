@@ -1,0 +1,2 @@
+-- Fixed: Geo Confidence read how much sales vary from day to day (model.dispersion) from pieces of days: a day was split by the region of its clicks, in no fixed order, so a country's range and chances could change from one load to the next with the same clicks. It now reads whole days.
+app: Fixed: Geo Confidence gives the same answer each time it is loaded with the same clicks.

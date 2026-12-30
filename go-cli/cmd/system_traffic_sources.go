@@ -250,7 +250,7 @@ var systemTrafficSourceOwnersCmd = &cobra.Command{
 
 var systemTrafficSourceOwnersShowCmd = &cobra.Command{
 	Use:   "show",
-	Short: "List the traffic sources other users' accounts name: who has each now, whose accounts name it, and what a repair would do",
+	Short: "List the traffic sources other users' accounts name: who has each, who names it, and what a repair would do",
 	Long: "One row per source: the user it is in now, each user whose traffic source accounts name it (with\n" +
 		"their accounts, clicks and conversions), repair_to (the user `repair` moves it to without\n" +
 		"--to-user-id; blank when ambiguous) and why it is ambiguous: owner_has_accounts (its own user has\n" +
@@ -279,8 +279,7 @@ var systemTrafficSourceOwnersShowCmd = &cobra.Command{
 			return err
 		}
 		if jsonOutput || ndjsonOutput {
-			render(data)
-			return nil
+			return render(data)
 		}
 		rows := make([]map[string]interface{}, 0, len(report.Data.Sources))
 		for _, e := range report.Data.Sources {
@@ -312,7 +311,9 @@ var systemTrafficSourceOwnersShowCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("encoding the report: %w", err)
 		}
-		render(encoded)
+		if err := render(encoded); err != nil {
+			return err
+		}
 		if note := report.Data.VariablesNote; note != nil && *note != "" {
 			fmt.Fprintln(os.Stderr, "Note: "+*note)
 		}
@@ -416,6 +417,9 @@ func runTsoRepair(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := c.BindTaskReads(); err != nil {
+		return err
+	}
 	_, report, err := readTsoReport(c)
 	if err != nil {
 		return err
@@ -489,7 +493,9 @@ func runTsoRepair(cmd *cobra.Command, args []string) error {
 		}
 		return systemMalformed("moving the traffic source", err)
 	}
-	render(data)
+	if err := render(data); err != nil {
+		return err
+	}
 	moved := answer.Data.Repaired[0]
 	output.Success("Moved traffic source %d (%q) from user %d to user %d. Its accounts' clicks are queued for the cron job's report rollup.",
 		moved.PpcNetworkID, moved.Name, moved.From, moved.To)
@@ -516,7 +522,9 @@ func runTsoRepairAll(cmd *cobra.Command, c *api.Client, report tsoReport, force 
 		if err != nil {
 			return fmt.Errorf("encoding the answer: %w", err)
 		}
-		render(encoded)
+		if err := render(encoded); err != nil {
+			return err
+		}
 		output.Success("No traffic source can be moved without naming its user (%d ambiguous). Nothing was sent.", len(skipped))
 		return nil
 	}
@@ -542,12 +550,20 @@ func runTsoRepairAll(cmd *cobra.Command, c *api.Client, report tsoReport, force 
 		if len(moved) == 0 {
 			return err
 		}
+		if api.IsTargetRefusal(err) {
+			return fmt.Errorf("moved traffic sources %s before stopping at %d, later sources not attempted: %w", strings.Join(moved, ", "), id, err)
+		}
 		return withHint(err, "Traffic source(s) %s were moved before traffic source %d failed, and nothing after it was tried. `p202 system traffic-source-owners show` lists what remains; running this again moves only that.",
 			strings.Join(moved, ", "), id)
 	}
 	for _, e := range shown {
 		data, err := c.Post("system/traffic-source-owners/repair", tsoRepairBody(e, 0))
 		if err != nil {
+			// A failed check can wrap the same HTTP status as a
+			// skippable row response. Stop before classifying row errors.
+			if api.IsTargetRefusal(err) {
+				return stopped(err, e.PpcNetworkID)
+			}
 			var apiErr *api.APIError
 			switch {
 			case errors.As(err, &apiErr) && apiErr.Status == 422:
@@ -584,7 +600,9 @@ func runTsoRepairAll(cmd *cobra.Command, c *api.Client, report tsoReport, force 
 	if err != nil {
 		return fmt.Errorf("encoding the answer: %w", err)
 	}
-	render(encoded)
+	if err := render(encoded); err != nil {
+		return err
+	}
 	output.Success("Moved %d traffic source(s); %d left as they are (skipped lists why).", len(repaired), len(skipped))
 	return nil
 }
@@ -637,6 +655,9 @@ func runTsoSplit(cmd *cobra.Command, args []string) error {
 
 	c, err := api.NewFromConfig()
 	if err != nil {
+		return err
+	}
+	if err := c.BindTaskReads(); err != nil {
 		return err
 	}
 	_, report, err := readTsoReport(c)
@@ -699,7 +720,9 @@ func runTsoSplit(cmd *cobra.Command, args []string) error {
 		}
 		return systemMalformed("splitting the traffic source", err)
 	}
-	render(data)
+	if err := render(data); err != nil {
+		return err
+	}
 	copies := make([]string, 0, len(answer.Data.Copies))
 	for _, cp := range answer.Data.Copies {
 		copies = append(copies, fmt.Sprintf("user %d's %d account(s) now name traffic source %d", cp.UserID, len(cp.AccountIDs), cp.PpcNetworkID))
@@ -730,7 +753,7 @@ var systemTrafficSourceOwnersSplitCmd = &cobra.Command{
 
 func init() {
 	systemTrafficSourceOwnersSplitCmd.Flags().BoolP("force", "f", false, "Split it without asking")
-	systemTrafficSourceOwnersRepairCmd.Flags().String("to-user-id", "", "Move it to this user, one whose traffic source accounts name it")
+	systemTrafficSourceOwnersRepairCmd.Flags().String("to-user-id", "", "Move it to this user (from `p202 user list`), one whose traffic source accounts name it")
 	systemTrafficSourceOwnersRepairCmd.Flags().Bool("all", false, "Move every source the report names a user for")
 	systemTrafficSourceOwnersRepairCmd.Flags().BoolP("force", "f", false, "Move it without asking")
 	systemTrafficSourceOwnersCmd.AddCommand(systemTrafficSourceOwnersShowCmd, systemTrafficSourceOwnersRepairCmd, systemTrafficSourceOwnersSplitCmd)

@@ -23,7 +23,7 @@ var changeCmd = &cobra.Command{
 
 var changeListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List staged changes (yours; --all for every user's, admin only)",
+	Short: "List staged changes (yours; --all: every user's, admin only)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
 		if err != nil {
@@ -40,14 +40,13 @@ var changeListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
 var changeShowCmd = &cobra.Command{
 	Use:   "show <change_id>",
-	Short: "Show one staged change, including its payload and preview",
+	Short: "Show one staged change with its payload and preview",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
@@ -58,14 +57,13 @@ var changeShowCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
 var changeApplyCmd = &cobra.Command{
 	Use:   "apply <change_id>",
-	Short: "Apply a staged change (performs the recorded write)",
+	Short: "Apply a staged change (makes the recorded write)",
 	Long: "Apply a staged change. This performs the recorded write, re-validated on the\n" +
 		"server against current state and this key's authorization — a propose-only\n" +
 		"(`stage`-scoped) key cannot apply; the applier needs the write scope for the\n" +
@@ -81,6 +79,9 @@ var changeApplyCmd = &cobra.Command{
 		force, _ := cmd.Flags().GetBool("force")
 		if !force {
 			// Show what is being approved before asking.
+			if err := c.BindTaskReads(); err != nil {
+				return err
+			}
 			data, err := c.Get("staged-changes/"+args[0], nil)
 			if err != nil {
 				return err
@@ -107,8 +108,7 @@ var changeApplyCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -125,8 +125,7 @@ var changeDiscardCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 

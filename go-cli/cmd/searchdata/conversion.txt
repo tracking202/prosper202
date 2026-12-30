@@ -1,0 +1,1870 @@
+[conversion create]
+add a conversion by hand
+record a sale manually
+log a conversion for a click
+Create a conversion
+conversion create
+Records a conversion on a click.
+--status reversed records a reversal of the click's earlier conversion with the same --transaction-id instead (--reversal-id is the network's id for it).
+--customer-id or --customer-ref (+ --customer-ref-type, --customer-crm) links it to an LTV customer;
+--item / --items-file add product line items to that customer's revenue event, so they need a customer:
+one named here, one already linked to the click, or the account's customer c-param.
+The server refuses items that find none, and records nothing.
+add missing sale
+log a phone order
+record one lead manually
+the pixel missed a sale, add it by hand
+credit click 88213 with a $35 payout
+customer paid cash, how do i put that in
+enter a chargeback on order TX-5521 for click 4410
+post a single conversion with line items attached
+manually give subid 10442 a sale from yesterday noon
+network paid me for one lead that never showed up, i want to key it in myself on click 77120
+got an order by phone from someone who clicked my ad, add it with their customer id and 2 products
+buyer on click 3098 got refunded by the network, mark the original transaction ORD-88 as reversed so revenue goes down
+log one sale manually
+add missing signup
+record single chargeback
+credit click 88213 with a $62 purchase
+buyer phoned in, attach that order to their click
+post a new conversion for subid 40917
+need to enter one lead by hand, payout 14.50
+void order TX-5519 on its click as a reversal
+write a sale with two SKUs onto this click
+the advertiser confirmed one lead over email and it never tracked, so I must add it to its click myself
+register a purchase on click 7702 tied to customer CUST-310 so their lifetime value includes it, with the product lines
+my integration should save a sale from our checkout code, and a retry must not make it count twice
+write down one sale
+someone paid by phone
+log a missed purchase
+a customer paid cash, how do i count it
+my site never noticed this order, type it in
+visitor 88213 bought something, put it on record
+tell the system that person handed over $49
+a lady rang me up after seeing the ad and paid 120, i want that to show as a sale
+one buyer slipped through and nothing got noted, can i just put that single order in myself
+the guy who came from my ad bought two mugs and a hat, note the sale and what he bought
+hand-key a sale
+log $62, click 88140
+manual chargeback entry, TX-9917
+buyer paid by phone, credit it to subid 40551
+post a $35 CPL against click 71923 by hand
+advertiser clawed back order 5512, book the reversal
+one lead missing, add it with txid LD-7730
+network confirmed a deposit by email but no S2S ever fired, so write the single payout onto click 60218
+need that sale on file with two SKUs and the buyer's merchant id attached so it counts toward their LTV
+offline close from the call center: subid 991204, $480, order CC-311, happened yesterday 16:00, push it through
+manually add a sale to click 88213
+record a conversion for subid 40517
+log a lead worth $22 on this click
+a sale didn't track, add it by hand
+reverse the sale on click 5120, transaction TX-9
+customer cancelled, mark the click's order as reversed
+add order ORD-311 to the click that brought it
+credit click 7734 with $60
+missing conversion from yesterday, enter it with yesterday's time
+add a sale with line items to click 19002
+second purchase on the same click, new transaction id
+tie this sale to click 6611 and customer CUST-9
+postback never fired for one order, enter it myself
+put a $0 signup on click 30188
+network clawed back a commission, record it against the click
+someone bought by phone after clicking our ad, I have the click id, count it as a sale
+add a conversion
+new conversion
+set up a conversion
+make a new conversion
+i need another conversion
+add a sale
+new sale
+create a sale
+set up a sale
+make a new sale
+i need another sale
+
+[conversion delete]
+remove a bad sale
+erase a duplicate lead
+get rid of test conversions
+bulk remove recorded sales
+Delete a conversion
+conversion delete
+remove one bad sale
+delete conversion 5512
+wipe test conversions 81,82,83
+i triggered that sale myself, get rid of it
+there's a duplicate lead i want gone
+take conversion 9071 off the books
+what happens if i delete conversion 340, preview only
+erase a fake order from the log
+drop these three conversion ids, no prompts
+same order got counted twice and roas looks too good, how do i kill the extra one by its id
+my dev left a bunch of test purchases in there, i have the conversion ids and want them all removed
+advertiser scrubbed lead 20418 so i need it out of my numbers completely, not just marked as refunded
+remove duplicate sale
+drop conversion 5521
+erase test lead record
+get rid of conversions 71, 72 and 90
+that sale was a QA order, take it out
+what would go away if I removed conversion 1408?
+wipe one bogus lead by its id
+bulk remove these conversion ids without a prompt
+one recorded sale is fake and has to disappear
+I fired a test order last night and its row still counts, please remove that one record from the logs
+the user confirmed conversion ids 330 through 334 are junk, so delete them but preview the cascade first
+we ended up with the same purchase stored twice and I want the second entry gone for good
+erase a fake sale
+that order never happened
+remove my test purchase
+i bought from myself to try it, scrap that
+one sale is in there twice, bin the extra
+how do i throw out sale number 5512
+get rid of a purchase i entered wrong
+my nephew was playing with the checkout and now there is a pretend sale making my profit look too good
+i typed in an order for the wrong person yesterday and just want that one entry gone
+these three sales, 40, 41 and 42, are junk from when we were setting up, wipe them
+kill conv 5521
+remove convs 31,32,33
+trash duplicate lead 9043
+QA lead slipped through, wipe conv id 7718
+dry run on removing conversion 1204 first
+double-fired pixel, drop the second one, id 6630
+take conversions 880 through 884 off the books
+my own test purchase is inflating EPC on the keto offer, get rid of that one conversion record, 41877
+advertiser scrubbed a single lead, id 2093, so strike it from our ledger without touching the click
+bulk remove these conv ids with no prompt, it's running in a script: 501, 502, 509, 517
+remove a conversion
+get rid of a conversion
+delete conversion 5
+erase a conversion
+delete a sale
+remove a sale
+get rid of a sale
+delete sale 5
+erase a sale
+
+[conversion delete-subids]
+Update Delete Subids
+Delete the conversions of a list of subids, one per line
+conversion delete-subids
+The reverse of mark-subids:
+every live conversion of each subid's click is cleared through the ledger (soft-deleted, its revenue voided, the click's value recomputed), so the click is no longer a lead;
+the click itself stays.
+A subid of another account is left alone.
+It reads the list first (--dry-run stops there), says how many conversions it would clear, and asks (--force skips).
+Lines are answered cleared (would_clear), not_found, not_a_subid or duplicate_in_list, with the file's line numbers.
+Running it twice is safe.
+Needs a role with access_to_update_section AND delete_individual_subids, and a key with conversions:write.
+To clear a whole campaign, use reset-subids.
+un-convert these clicks
+bulk remove subid sales
+clear leads from list
+txt of scrubbed click ids, remove their sales
+network rejected 200 leads, take them out by subid
+oops marked the wrong subids as converted, reverse it
+these click ids shouldn't count as leads anymore
+dry run clearing conversions for the subids in scrubbed.txt
+delete sales for a pasted list of sub ids
+maxbounty sent me a list of invalid subids and i need every one of them to stop counting as sales
+i uploaded a list of converted click ids by accident, how do i undo it using that same file
+keep the clicks but strip whatever conversions they have, i've got the click ids one per line in a file
+unconvert these subids
+bulk scrub subids
+network rejected 60 leads, here are their click ids
+strip the sales off every id in rejected.txt
+these clicks should stop counting as leads
+file of bad ids, undo their sales, keep clicks
+dry run clearing the leads for a subid file
+take back everything I marked for this subid list
+MaxBounty scrubbed a batch and sent the click ids one per line, so those clicks must go back to unconverted
+I pushed the wrong id file as converted and now need to reverse exactly those lines, leaving other clicks alone
+given a text file of click ids, void the revenue on each and tell me which ones were not found
+unsell these visitors
+buyers list was wrong
+un-sale these ids
+my file of people never paid, uncount them
+these 60 visitors should not be marked as buyers
+these listed ones were fraud, strip their sales
+turn everyone in this text file back into non-buyers
+every order on this sheet of visitor numbers was rejected, so wipe those sales but keep the visits
+i pasted the wrong list and now ordinary visitors look like customers, reverse just those numbers
+before anything is removed show me what would happen if i cancelled the sales for every number in bad.txt
+scrub list, unconvert these
+un-lead subids from file
+pull scrubbed.txt subids' leads
+advertiser rejected 340 leads, strip them by subid
+flip these click ids back to non-converting
+got a txt of fraud subids, void their payouts
+preview what removing leads for this subid list does
+network sent the monthly scrub as one click id per line, zero out the conversions on every one of them
+marked the wrong batch as converted this morning, same text file, now I need those clicks back to no lead
+piping 1200 rejected sub ids from stdin, tell me per line which got cleared and which weren't found
+
+[conversion get]
+look up one sale by id
+details of a single conversion
+inspect a specific lead record
+Get a conversion by ID
+conversion get
+show conversion 6620
+look up one sale
+details for conversion 118
+pull up the record for conversion id 9034
+what payout got saved on lead 771
+when exactly did sale 40312 come in
+open a single lead by its number
+which click did sale number 2256 come from
+check the transaction id on sale 1509
+client is asking about one specific order, i have conversion id 3387 and want to see everything on it
+i need the full json for just conversion 60021 so my script can compare the amount with the network's
+something looks off with conversion 915, let me see its status, amount and time without scrolling the whole log
+show conversion 9034
+one sale's details
+fetch lead by id
+what is stored on conversion 2217?
+open the record for that single sale
+look up one conversion using its id
+I have a conversion number and need its payout
+read back the lead I just wrote, id 615
+which click does sale number 4480 belong to?
+the user pasted a conversion id from a report and I need everything saved for that one entry
+before I touch conversion 12077 I should read its amount, transaction id and time as they are now
+after creating the record I want to confirm the server kept the right payout for that one id
+open sale 7731
+what is order 204
+details of one sale
+tell me everything about purchase number 918
+i have a sale's number, what happened there
+when did sale 3360 come in, how much
+pull up that single $75 purchase, it's number 1207
+my boss is pointing at one particular sale, number 662, and asking how much it was and when it happened
+sale id 15 looks odd to me and i want to see just that one up close
+i only care about a single purchase, record 4408, and which visitor it belonged to
+open conv 77120
+conversion 8834 details
+payout on conversion 6071?
+what txid does conversion 4410 carry
+which click did conv 90233 land on
+pull the full row for conversion number 1518
+was conversion 3307 pixel or postback sourced
+AM is disputing one lead, conv id 12894, need its timestamp, amount and transaction id in front of me
+script holds a conversion id from the create call, read that single record back to confirm it stuck
+show me everything stored on conversion 65002 before I decide whether it's a dupe
+show one conversion
+look up a conversion by id
+conversion details
+details of conversion 12
+open conversion 7
+show one sale
+look up a sale by id
+sale details
+details of sale 12
+open sale 7
+
+[conversion import]
+upload network sales report
+load offline sales from csv
+backfill missing conversions from a spreadsheet
+match payouts to subids in bulk
+Record a network's conversion export (CSV or JSON) against its clicks, safely re-runnable
+conversion import
+Columns (auto-detected from the header, case and punctuation ignored;
+subid, sub_id, aff_sub, sub1, click_id, clickid, s2 (--subid-column) payout optional:
+payout, commission, amount, revenue (--payout-column);
+$ and thousands separators (1,234.50) are dropped, a decimal comma (12,50) is refused;
+absent = the campaign's default payout transaction id optional:
+transaction_id, order_id, txid (--txid-column) time optional:
+date, time, conversion_date, created_at (--time-column);
+unix seconds or ms, or 2026-02-03[ 14:05[:00]] in --timezone (default UTC), RFC 3339, or any Go layout given with --time-format;
+absent = now More than one candidate header for a column is refused:
+name the one to use.
+The subid is read as the postback (gpb.php) reads it:
+the click id, digits only, no leading zero.
+Rows are marked invalid (with the reason) or duplicate_in_file (the same click and transaction id as an earlier row;
+without a transaction id a click converts once, as the postback does).
+A negative payout with a transaction id reverses that sale;
+negative rows are sent after the sales, so a newest-first report reverses the right one.
+--dry-run shows that plan without contacting the server;
+add --check-clicks to also read each click's conversions (GET /clicks/{id}/conversions, read-only, once per click).
+Without --dry-run the clicks are always read first, then you confirm (--force skips;
+--staged records proposals instead), then each ready row is sent as POST /conversions with an Idempotency-Key derived from its click, transaction id, payout and time.
+created, duplicate (the click already has it:
+not sent), click_not_found, failed (with the server's message), staged, invalid, duplicate_in_file (ready in a dry run).
+Re-running the same file is safe:
+recorded rows come back as duplicate.
+Exit 5 if any row failed or conflicts;
+re-running the same command then sends only the rows not yet recorded.
+import network csv
+load clickbank sales file
+bulk add conversions, json
+csv of leads with order ids, load it
+network export has dates and txids, bring it in
+rerun a network sales file without making doubles
+load a sales csv written in new york time
+preview loading leads.csv and flag dupes and unknown clicks
+column is called aff_sub2, load the sales export anyway
+postbacks were down all weekend, i downloaded the sales with transaction ids and need them added at the right times
+i pull a json array of orders from everflow every night and want to push it in without creating doubles
+the cj export has weird headers, order_ref and comm_usd, how do i say which is the txid and payout
+load network's sales csv
+ingest partner json export
+backfill missed conversions file
+Impact's file has order ids and dates, load it
+postbacks were down, load Friday's sales from a csv
+read a JSON array of sales onto their clicks
+csv with columns aff_sub, commission and txid, record each
+import the spreadsheet of leads with New York timestamps
+show the import plan for awin-march.csv before writing
+CJ gave us a file with transaction ids and sale times and it must be safe to run again tomorrow
+tracking broke for two days, so I want to catch up from the network's file without doubling what already landed
+the date column looks like 03/14/2026 09:22, so I need to pass its layout while loading these sales
+load their sales spreadsheet
+sales file from partner
+bring in old orders
+they emailed a list of my orders, now what
+got an excel-type file of orders and dates
+put last month's orders from this file into here
+can the same sales file go in twice safely
+the company i promote lets me download each order with its date and number, i want them in here
+dates are written american style in the sales file and each order must land on the right day
+i have a json list of orders with amounts, and each one should become a sale in here
+ingest network conversion csv
+backfill everflow leads export
+load CJ conversions file
+postback was down 6 hours, load the network's export
+csv has aff_sub, payout, txid and dates, ingest
+dry run this conversions file and flag dead subids
+json dump of conversions from Impact, record them all
+export times are EST and the subid header is called tid2, bring those conversions in with original timestamps
+want to rerun the same conversion export nightly without doubling anything up, keyed on the network's transaction id
+S2S died Friday, I have the affiliate network's line-by-line lead file with txids, fill the gap from it
+
+[conversion inbound-log]
+postback log
+refused postbacks
+why a postback failed
+conversions not showing
+ipn log
+rejected pixel
+inbound requests
+Setup Inbound Log
+Postbacks, pixels and payment notifications received, and why each was refused
+conversion inbound-log
+Lists the postbacks, pixels and IPN/INS payment notifications the install answered, newest first:
+when, which endpoint, the HTTP status the sender got, the outcome (recorded, duplicate, unknown_click, unverified, ...) and why.
+--outcome refused shows only the ones that recorded nothing.
+Signatures, keys and visitor details are never kept.
+An admin's key also lists the requests no account could be found for.
+The newest 5,000 per account are kept (Setup › Inbound Log).
+--search finds the requests for one subid (click id), conversion id or transaction id, given whole.
+why postback refused
+postbacks received today
+did my postback arrive
+network swears they fired it but no sale
+see what jvzoo sent us and what we answered
+search incoming pings for order GX-7719
+list rejected pixel hits and the reason
+is anything coming in from shopify at all
+last 20 requests that recorded nothing
+affiliate manager says the postback went through at 3pm but nothing showed up, what did my server get
+find every incoming call for click id 55190 and whether it was a duplicate or an unknown click
+sales stopped this morning, show me what the networks have been sending and which ones got turned away
+rejected postbacks list
+why was postback refused
+incoming pixel hits
+did the network's callback for ORD-7718 ever arrive?
+sales fired at CPAlead but nothing shows up here
+show jvzoo notifications we received lately
+which server calls came in with an unknown click?
+find the raw request that mentioned subid 55102
+see every ping that recorded nothing, with the reason
+the affiliate manager swears they sent the callback, so show me what hit us and what status they got
+no sales since noon and I want to know whether requests are arriving and being turned away or never coming
+page back through older webhook and pixel requests for the clickbank endpoint, starting before the last id I saw
+my sale message vanished
+did they contact us
+why was it rejected
+partner swears they told us about the sale
+messages from the shop arrive but nothing gets counted
+was order ORD-7719 ever reported to us
+see what other companies have been sending us
+they say they notified my site about three orders today but i see nothing, what arrived and why ignore it
+i'd like to look at everything that got turned away this week and the reason each one was turned away
+my clickbank sales stopped showing on tuesday and i want to know if their messages are reaching me at all
+rejected S2S hits
+postback fires log
+why'd the postback bounce
+network swears they fired, did we receive anything
+trace txid AFX-22019 through incoming postbacks
+last 20 clickbank INS calls we answered
+which pixel hits came back unknown_click today
+AM says they're getting a 4xx off our gpb endpoint, show me what hit us and the refusal reason
+network counts 212 leads and we have 190, let me see incoming pings that recorded nothing
+was that jvzoo IPN a duplicate or did it fail verification, check what the server answered
+
+[conversion inbound-log record]
+record a refused postback
+recover a lost conversion
+replay a postback
+record it now
+Record a refused postback or pixel from the log
+conversion inbound-log record
+Records what a refused postback or pixel (pb, gpb, px, gpx, upx) would have recorded, from the request the log kept:
+the same click, amount and transaction id, dated when it arrived, or its event, handed to the click's goals.
+For a request refused for its token or signature, or by an error on the server;
+Running it twice records once:
+the second run answers already_recorded with the same conversion.
+Needs a role that may open Setup and Update.
+recover a refused postback
+accept refused postback 4417
+replay rejected pixel
+that postback was real, count it anyway
+turn the rejected request into an actual sale
+bad token blocked a good lead, let it in
+save the sale from inbound log entry 902
+refused because of a server error, record it now
+can i rescue a postback that got turned away
+rotated my token and forgot to tell the network, one of their calls got bounced and i want it counted
+inbound id 31877 says can_record yes, go ahead and book the conversion it was carrying with its original time
+found the rejected call in the log and it's legit, don't want to retype the amount and click by hand
+replay refused postback
+save rejected callback 3391
+accept a dropped pixel
+turn that refused request into a real sale
+request 8812 was denied for its token, honour it
+the log says can_record, so record it now
+recover the lead from a callback that errored here
+push one blocked callback through as a conversion
+that rejected ping was legitimate, make it count
+a genuine sale was turned away because the network used our old token, and I want that logged request honoured
+our database hiccuped while a postback came in, so take the kept request and store the sale it carried
+I found the denied row and its id, and next I must register the sale it would have made
+accept that rejected sale
+count the bounced one
+let number 311 in
+that turned away message was genuine, let it through
+we refused a real order, count it now
+the message we threw out should become a sale
+the blocked notice 8842 was fine, honour it
+our password setting was wrong so a good sale got turned down, count that same message after all
+the server hiccuped when a partner reported an order, please rescue that one from what was saved
+this refused entry says it can still be saved, so turn it into the sale it was
+replay refused postback 5190
+accept bounced pixel 712
+salvage rejected ping 3308
+token was wrong, count that refused hit anyway
+turn inbound entry 9921 into a real conversion
+that denied S2S was legit, book it now
+push logged request 448 through as a sale
+network fired with the stale token during our rotation, entry 6075 in the log says can_record, so make it count
+server errored on a good postback at 3am, take what the log kept under id 1187 and record it
+don't want to key it by hand, just redo refused inbound hit 20340 with its original amount and time
+
+[conversion list]
+conversion log
+conversion history
+recent conversions
+individual conversions
+every conversion
+Conversion Logs
+List conversions
+conversion list
+show my sales
+all conversions this week
+leads since dec 1
+every sale on campaign 14 last month
+which orders came in through the pixel
+list sales that were matched by same ip only
+show me the last 50 leads with amounts
+all purchases between oct 1 and oct 15
+only the leads that came from subid uploads
+i want to go through every single clickbank order this month line by line to match it with my payout
+give me each individual lead for the keto campaign with transaction ids, not a total, i need all pages
+trying to reconcile with the advertiser, can i get a full log of sales that came by postback since november
+show recent sales
+yesterday's leads
+list pixel conversions
+all conversions for campaign 12 since October 1
+which sales came in through clickbank this week?
+pull every lead, not just the first page
+rows matched only by ip address, individually
+give me the individual orders behind that total
+latest 20 sales with their payouts and times
+the user wants a row for each purchase between June 3 and June 9, not one summed figure
+find all the entries that reached our trial goal on campaign 31, across every page of results
+I am hunting for a sale and only know roughly when it happened, so let me browse that afternoon's entries
+who bought stuff
+show me every sale
+orders since monday
+i want to scroll through all my purchases
+which sales came from the garden shed offer
+did anybody buy anything over the weekend
+give me the full rundown of orders from october
+i'm sitting down with my accountant and need to see each individual sale from last month, one after another
+a few sales were typed in by hand, can i see only the ones that came that way
+just want to look down the page at each purchase that visitor 90112 made, not totals
+all leads last week
+campaign 14's converted rows
+postback convs only, October
+dump conversion rows for the nutra campaign this month
+which leads came from clickbank since the 1st
+full conversion ledger, every page, no cap
+line-by-line sales with txids for reconciling
+network invoice doesn't match, give me each individual conversion on campaign 27 between Nov 1 and Nov 30
+need the rows matched only by same ip, not the counts, to eyeball which sales are shaky
+show all outcomes that goal 6 produced, any version, most recent 200, one row per conversion
+show my recent sales
+list every conversion from december 1 to december 7
+which conversions came in by postback
+sales recorded by the pixel, not the api
+conversions that were matched by a guess on ip address
+conversions matched by cookie rather than by click id
+clickbank sales log
+shopify orders that got tracked
+paykickstart, jvzoo and zaxaa sales that came in
+individual leads for campaign 18
+conversions we uploaded by subid
+revenue upload rows as conversions
+app installs that counted as conversions
+conversions matched by the ad platform's own click id
+show all conversions
+show my conversions
+what conversions do i have
+which conversions are there
+all my conversions
+list sales
+show all sales
+what sales do i have
+which sales are there
+all my sales
+
+[conversion list | click conversions]
+all conversions tied to click 90417
+
+[conversion list | goal outcomes]
+everyone who reached goal 5
+
+[conversion mark-subids]
+Update Update Subids
+Mark clicks converted from a list of subids, one per line
+conversion mark-subids
+Records each subid's click as converted, at its campaign's payout, through the conversion ledger (source subid_upload) — once per click:
+a click that is already a lead is answered already_converted and nothing is added, so running the same list twice is safe.
+The file holds one subid (a click id) per line;
+- reads the list from piped stdin.
+Every line is answered with its file line number:
+marked (would_mark with --dry-run), already_converted, not_found (no click of this account), not_a_subid, or duplicate_in_list.
+A long list is sent 1,000 lines a request;
+when one fails, the lines before it stand and running the command again marks the rest.
+Needs a role with access_to_update_section and a key with conversions:write.
+mark subids as sold
+update subids
+paste converted click ids
+network only gave me subids that converted
+text file of click ids, count as leads
+no amounts, just subids, use the campaign payout
+flag these 300 clicks as converted from a file
+check which subids in list.txt would get marked first
+rep sent winning subids, put them in
+no postback on this network, every friday they email me the sub ids that sold, how do i enter them
+pipe a list of click ids from another script and have each one count as a lead at default payout
+some of these ids might already be leads, can i run the whole list again without doubling anything
+flag subids as converted
+mark leads from txt
+these 200 click ids all turned into customers
+network only gave me subids, no amounts, count them
+set each id in approved.txt as a lead
+bulk confirm these buyers at the campaign's normal payout
+check which click ids in my list already converted
+pipe a list of winning subids in from stdin
+the advertiser sent nothing but a column of subids that bought, so register one sale each at the default payout
+I have a plain text file with approved click ids and want every one of them turned into a lead
+do a dry pass over approved ids first, telling me line by line which would become leads
+these visitors all bought
+flag them as buyers
+tick off paying visitors
+i only have visitor numbers of paying people
+turn this plain list of ids into sales
+got numbers but no prices, count them sold
+everyone in winners.txt signed up, say so
+i have a text file with one number per line and those people became customers, how do i enter that
+there are no amounts in my list, just who purchased, so use the usual price for each of them
+want to paste in forty visitor numbers so they stop looking like people who left without buying
+mark txt subids converted
+flag these clicks leads
+bulk-convert click ids
+got approved subids only, no amounts, credit default payout
+paste of 80 sub ids, set each to converted
+offer has no postback, upload winning subids by hand
+check which subids in leads.txt would get marked
+advertiser emails a list of converting sub ids each Friday, no payout column, turn them into leads at default payout
+rerunning yesterday's subid list with 30 new ones on the bottom, only the new clicks should become conversions
+pipe a one-per-line file of click ids that turned into deposits and count each at the offer's rate
+
+[conversion match-methods]
+how conversions were matched
+conversions matched by ip
+guessed conversions
+cookie conversions
+conversions without a subid
+Conversions by campaign and by how their click was found (click id, cookie, same IP)
+conversion match-methods
+Counts each campaign's conversions by how the click they credit was found:
+the latest click from the visitor's address, a guess) or unknown (recorded before 1.9.79).
+conversions excludes reversals, counted is how many count toward their click's value, and income is what those add up to.
+The window is the conversion time's;
+the table ends with every method's totals.
+how are sales matched
+match method by campaign
+how many same-ip guesses
+are sales tied to real click ids or guessed
+share of sales found by cookie vs click id
+which campaign relies most on ip address guessing
+how trustworthy is the sale-to-click link per offer
+last30 counts by how conversions got credited
+gclid matched sales vs cookie matched sales
+i'm worried orders are being pinned to the wrong visitor, how many were just guessed from the address
+before i trust campaign 3 i want to know what portion of sales had an actual subid versus a cookie
+since we switched to the new pixel did fewer sales get credited by guessing, show counts per campaign this month
+how sales got matched
+cookie versus click id
+ip guessed sales share
+how many leads were only guesses from the address?
+can we trust the matching behind last month's sales?
+share of purchases tied by gclid, per offer
+count sales by the way we located their click
+is campaign 19 leaning on same-ip matches?
+matching quality breakdown for the last 90 days
+I suspect lots of our sales were pinned on whoever last visited from that address, so count them
+before we tighten the tracking setup, tell me per campaign how many orders carried a real click id
+the client doubts our numbers, so split income by whether the visitor was identified by id, cookie or guess
+are my sales guesses
+how sure are matches
+which sales are certain
+how does it know which visitor made each sale
+am i crediting sales to the wrong people
+how many sales were pinned by internet address
+is it guessing who bought for the vitamin offer
+some sales get tied to a visitor only because they share a connection, how much of mine is that
+before i trust these numbers show me, offer by offer, what linked each sale to a visit
+phones block cookies, so is the tool making things up or did my sales have solid proof
+cookie vs subid match
+% of convs guessed
+ip-matched conversions by campaign
+which campaigns lean on same-IP matching for credit
+how solid is our click matching, last 30
+count of sales tied by gclid instead of subid
+share of convs found by cookie, per offer
+before I trust ROAS on these, how many conversions had a real click id versus a guess off the address
+advertiser keeps dropping the sub id, tell me per campaign how sales are getting tied back to clicks
+want totals split by click id, ad click id, cookie, visitor id and unknown, for last month
+
+[conversion offline-export]
+offline conversions csv
+google ads offline conversions
+upload conversions to google ads
+gclid upload
+microsoft ads offline conversions
+msclkid upload
+bing offline conversions
+scheduled conversion upload
+Setup Offline Conversions
+Conversions as Google Ads' or Microsoft Advertising's offline conversion import CSV
+conversion offline-export
+Writes the account's conversions as an ad platform's offline conversion import file, for Google Ads (--format google:
+Data Manager, gclid, gbraid and wbraid;
+the Uploads template, gclid) or Microsoft Advertising (--format microsoft:
+--conversion-name names every line).
+--summary says how many conversions the file holds and why each other one is left out.
+A schedule that fetches the file by itself is a fetch URL made on that Setup page.
+google ads offline csv
+msclkid conversion file
+gclid upload sheet
+get my sales into google ads for smart bidding
+file of conversions microsoft advertising can import
+export last 7 days of sales for bing upload
+why are sales missing from the google upload file
+make the google uploads template named Purchase
+csv with gclids and sale values for campaign 12
+my google rep wants me to feed back real purchases so it can optimize, what file do i give them
+save the bing import to a file, last two weeks only, every line should use the goal name Paid Signup
+eu traffic so the google file needs ad user data and personalization consent set to granted on every row
+gclid conversions file
+export sales for bing
+google ads upload csv
+make the file Google wants for offline sales
+Microsoft msclkid file for the last 7 days
+why are some sales missing from the Google upload?
+csv to feed our leads back into Data Manager
+label every line "Qualified Lead" in Google's upload file
+write the ad platform's import file to google-sales.csv
+smart bidding needs our real sales, so produce a sheet Google Ads accepts, with click identifiers and values
+summarise how many sales would make it into the Microsoft import and the reason each of the others was dropped
+our privacy banner collects ad consent, so the Google spreadsheet must carry granted for user data on every line
+buyers file for google
+sales file for google
+bing upload of sales
+google can't see my orders, make them a file
+an upload so google learns from real buyers
+make microsoft ads' spreadsheet with my sales
+why does the google upload file miss sales
+my google ads person needs a file of actual purchases to upload so ads reach better people
+get me the last two weeks of sales in whatever layout microsoft's ad site wants when you hand it results
+google keeps saying i have zero sales though people do buy, so i want to hand them a list myself
+gclid conversions csv
+msclkid file for bing
+offline sales for google
+feed Smart Bidding our backend sales via upload file
+Microsoft Ads offline goals file, past 7 days
+gbraid and wbraid conversions, Data Manager layout
+tCPA campaign is blind to our real revenue, spit out the csv I can load into Google Ads' offline conversions
+client wants every line under the conversion action named Qualified Lead, consent granted, last 30 days, saved to disk
+how many conversions would go in the bing import and what's the reason each other one got dropped
+
+[conversion pixel]
+conversion pixel
+thank you page pixel
+tracking pixel
+Print the conversion pixel for your thank-you page (Setup > Postback / Pixel)
+Prints the pixel Setup > Postback / Pixel shows, to put on the conversion or thank-you page:
+--type simple an image pixel (gpx.php):
+one click tracked at a time (default) --type advanced the same with cid (--campaign):
+several clicks at once --type universal the universal smart pixel (upx.php), which also fires your traffic sources' pixels:
+a JavaScript tag with a fallback for browsers without JavaScript, or a plain iframe with --iframe
+Stdout is the pixel alone, under --quiet too:
+the image or iframe tag on one line, or the universal JavaScript tag as the page writes it (a <script> block and its <noscript> fallback, over several lines);
+--json prints every pixel and postback the page shows.
+Needs a role with access_to_setup_section.
+thank you page code
+universal pixel iframe
+get conversion pixel
+what do i paste on my order confirmation page
+image tag that fires when someone buys
+tracking snippet for after checkout
+smart pixel that also fires my facebook one
+advertiser wants an image pixel with their {aff_sub} macro
+pixel for campaign 22 with a $40 amount
+built my own funnel and need the bit of html that goes on the success page so sales get counted
+the advertiser can't do server to server, only html on their final page, what do i send them
+does the javascript version work without js, give me the universal one to put on the receipt page over https
+thank you page snippet
+image pixel html
+universal smart pixel tag
+what do I paste on the order confirmation page?
+give me the iframe version of the smart pixel
+html tag that fires when someone finishes checkout
+need the advanced image tag for campaign 8
+client can only add browser code, no server calls
+javascript that also triggers our ad platforms' pixels
+the advertiser lets us place a tag on their success page, so print the markup with their {aff_sub} macro
+I am editing the receipt template and want the tracking image that reports a sale worth 25 dollars
+we track several clicks per visitor, so hand me the confirmation screen tag that names the campaign
+code for thank-you page
+snippet after someone buys
+invisible image for checkout
+what goes on the page people see after paying
+my web guy wants code that notices purchases
+make the page after checkout report the sale
+give me the bit of html that counts signups
+some hidden code goes on my order confirmed page, i was told, so where do i get it
+my shop builder won't allow scripts, only a frame, so i need that kind of sale-counting code
+i'd like one piece of code on the order complete page that also lets facebook know somebody purchased
+thank-you page pixel
+gpx image tag please
+iframe pixel for advertiser
+advertiser can't do S2S, give me something browser-side
+smart pixel that also fires my source pixels
+html tag for the order confirmation page, campaign 9
+img tag with cake's subid and payout macros
+client's dev needs a snippet to drop on the confirmation page so sales register, javascript with noscript fallback
+running three offers at once in one browser session, need the cid version of the page tag for campaign 31
+postbacks aren't supported by this merchant, so what one-line code goes on their success page over https
+
+[conversion postback-auth get]
+postback token
+secure postbacks
+fake conversions
+forged postbacks
+sign postbacks
+rotate postback token
+require token
+Show the mode, the postback token, the signing secret, and how to sign a postback
+conversion postback-auth get
+Needs a role with access_to_api_integrations:
+it hands out the signing secret.
+show postback token
+postback signing secret
+current postback security mode
+where's the secret my server needs to sign postbacks
+am i on token mode or wide open
+how to sign incoming sale calls, what parameters
+what token are my networks supposed to send
+when does the previous network token stop working
+look up the key used to secure incoming conversions
+my developer is writing the server that reports sales back and needs the secret plus how the signature is built
+i just want to check whether fake postbacks can get through today, what's the setting on right now
+lost the token we gave to the affiliate network last year, need to see what it is without changing it
+reveal signing secret
+current callback security mode
+how do I compute the signature on a postback?
+which token are our networks supposed to send?
+must callbacks carry a secret at the moment?
+when does the previously replaced postback token stop working?
+I need the HMAC key for signing server calls
+read the present authentication settings for incoming callbacks
+our backend will sign its own server calls, so I need the shared secret and the parameters it covers
+the advertiser's developer is asking which token value to append, and I should read it from the install
+before changing anything I want to see whether we accept every pixel or insist on a token
+what's my secret code
+password partners must send
+see the sale-report key
+what key must partners include when reporting sales
+where's the secret for proving messages are genuine
+is my sale reporting locked or open to anyone
+how does their developer sign the messages to us
+a technical person at the shop wants our shared secret and instructions so their sale messages can be proven real
+i forgot whether we demand a password on incoming sale reports and what that password currently is, just show me
+i want to read our current code to a partner over the phone, not change it
+current s2s token?
+which postback mode now
+advertiser wants our secret to sign their calls
+is our gpb locked down or open right now
+how do they compute the signature on a postback
+when does the old rotated token stop working
+dev on the network side is asking for the shared secret and exact HMAC params, where do I read those
+is this account taking unsigned pings, and what token should our postbacks be carrying today
+writing a relay that fires postbacks for us, need the credentials and signing recipe, not changing anything
+
+[conversion postback-auth readiness]
+which networks send no token
+safe to require the postback token
+postbacks without a token
+who would be refused
+Who a stricter mode would refuse: the last 7 days' postbacks and pixels by what each carried
+conversion postback-auth readiness
+It reads the inbound log:
+safe_to_require_token is true only when every request seen carried the token or a signature;
+it is null, not true, when none arrived or some could not be read.
+covers_since says how far back the log reaches when that is under 7 days.
+safe to require token?
+who sends no token
+postback lockdown check
+who breaks if i turn on postback security
+any pixels still coming in without the token
+if i go strict will i lose sales
+senders from the past week with a wrong token
+which senders still need the url with token
+postbacks signed vs token only this week
+i want to block fake conversions but not kill real ones, tell me who isn't sending credentials yet
+before i flip to signed only, show what each of my networks has been attaching to its calls lately
+gave clickdealer and maxbounty the links with the token on monday, are any calls still arriving without it
+untokened postback senders
+who breaks under strict
+which networks still send callbacks without our token?
+would turning on token mode block anyone's sales?
+count last week's pixels that carried no credentials
+check our networks are ready before enforcing signatures
+which senders must I update before we lock down?
+did anything in the past 7 days arrive unsigned?
+I want to lock the callback endpoint down, but first tell me which partners would start getting refused
+we handed out new URLs on Monday, so look again at whether every incoming request now carries the token
+run the pre-flight check on incoming callbacks and tell me the campaigns whose traffic would be rejected
+safe to lock down?
+who would get blocked
+anyone sending without passwords
+which partners break if i demand a password
+have all my partners started using the code yet
+will i lose sales if i tighten security now
+check nobody breaks before i require the secret
+i'm nervous about the strict setting because one company may still report sales the old way
+two weeks ago i asked everybody to add our code to their messages and want to know who hasn't bothered
+before i start refusing unsigned sale reports, look at the past week and say if it would hurt
+who breaks requiring tokens
+safe to enforce tokens?
+senders still firing unsigned
+which networks haven't swapped to the tokenized URL
+will we lose convs if we lock postbacks down
+count of tokenless postbacks in the last week
+list endpoints still pinging us with no credentials
+before I flip on enforcement I want to know which campaigns' pings would start getting bounced
+swapped URLs at six networks, now confirm every one is actually sending the token before we go strict
+one stale token is costing us, which sender carried a wrong one over the past 7 days
+
+[conversion postback-auth rotate]
+postback token leaked
+get a new postback secret
+swap the pixel token without downtime
+change the postback signing key
+Replace the postback token or the signing secret; the old one keeps working for --grace-hours
+conversion postback-auth rotate
+Makes a new --credential (token, the default, or signing_secret).
+The old one keeps working for --grace-hours (default 168, a week;
+at most 720) while your networks or signing servers move to the new one;
+0 stops it at once, for one that leaked.
+One an earlier rotation kept working is dropped.
+Needs a role with access_to_api_integrations.
+change postback token
+new signing secret
+old contractor knows our postback token, swap it now
+replace the token, old one good 48 hours
+kill the current postback secret immediately
+generate a fresh token for my networks to use
+new postback key with a two week overlap
+roll the signing secret, zero grace
+someone posted our postback link in public slack, i need a different token and the old one dead right away
+yearly security cleanup, want a new token but networks need about 10 days to update their side
+our signing server got hacked last night, give me another signing secret and stop accepting the one it had
+new postback token
+roll signing secret
+kill the old callback token right now
+fresh token, old one valid for 48 hours
+somebody posted our postback url publicly, replace its token
+regenerate the HMAC secret used for server callbacks
+swap the callback credential with a month of overlap
+quarterly security policy says change the postback secret
+a former contractor knows the value our networks append, so make a different one and refuse the old one immediately
+give our partners a week to move over while I generate another token for incoming sale notifications
+the callback signing key ended up in a git commit, so generate a new one with no grace period
+our code leaked
+new secret for partners
+swap the reporting password
+an ex-employee knows our sale reporting code, change it
+i posted the secret publicly, kill it now
+fresh code please, old one lasts three days
+change the shared password without cutting partners off
+someone may be faking sales with the code we hand out, so replace it and stop the old immediately
+same shared secret for a year now, i'd like a new one but give everybody a fortnight to move
+the developer who set up our signing key left on bad terms and i want that key replaced
+new s2s secret, now
+cycle the signing secret
+swap the postback token, old one good 48 hours
+ex-contractor has our postback token, burn it today
+issue a fresh token but give networks a week
+regenerate the hmac secret our servers sign with
+affiliate posted our tokenized postback in a public chat, replace the token and cut the old one off immediately
+quarterly key hygiene: new signing secret, keep both valid for 30 days while the relay team redeploys
+someone's faking leads with our token, need another one minted and zero grace on the current
+
+[conversion postback-auth set]
+require a token on postbacks
+block fake conversions
+stop unsigned pixels being accepted
+turn off postback security check
+Choose what postbacks and pixels must carry: --mode off, token or signed
+conversion postback-auth set
+--mode token refuses every postback and pixel of your account that carries neither the token nor a signature (a Shopify order webhook keeps its own signature check):
+--mode signed accepts only a signature keyed with the signing secret:
+the token alone is refused, and so is a pixel a browser loads, since it cannot sign.
+--mode off accepts every request for your account, a stale or wrong token included.
+Needs a role with access_to_api_integrations.
+require postback token
+turn off postback auth
+signed postbacks only
+block fake conversions from random people
+reject any pixel that doesn't carry the token
+go back to accepting every incoming sale call
+make my networks sign everything they send
+only let my networks post sales, no strangers
+switch postback mode to token
+somebody is spamming my postback url with made up sales, i want anything without the secret refused from now on
+turning on the strict setting broke my small networks, put it back so everything gets accepted like before
+readiness came back clean so go ahead and start refusing calls that have no token on them
+turn off token check
+only signed postbacks
+reject callbacks that carry no token or signature
+stop fake sales from forged pixel hits
+enforce signatures on every incoming server call
+go back to accepting any postback for now
+switch incoming callback protection to token mode
+someone is spoofing conversions, make the endpoint demand proof
+all our networks already use the new URLs, so start refusing any sale notification that lacks the token
+strict signing broke a partner, so relax the requirement to just the token until they fix their code
+the readiness check came back clean and the next step is to actually enforce credentials on postbacks and pixels
+stop fake sale reports
+demand a password first
+let anyone report again
+strangers could invent sales, only accept our code
+be stricter about who can report a sale
+drop the password check, my partner can't comply
+only trust messages that are cryptographically signed
+someone sent made-up purchases to my site and from now on nothing should count unless it carries our secret
+i locked things down yesterday and all my sales vanished, please go back to accepting everybody like before
+everyone has the code now, so start refusing any sale report that arrives without it
+enforce postback tokens
+turn postback auth off
+stop accepting bare pings with no token
+fake leads coming in, make every pixel carry credentials
+drop back to open mode, networks can't handle tokens
+bounce any conversion ping that isn't HMAC signed
+all networks have the new URLs, so flip the account to refusing anything without the token
+our own relay signs everything, so reject token-only calls and browser pixels from here on
+broke two networks by going strict last night, relax it so every postback gets through again
+
+[conversion postback-url]
+postback url
+s2s postback
+server to server postback
+Setup Postback/Pixel
+Print the server-to-server postback URL to give the network or advertiser that reports your conversions (Setup > Postback / Pixel)
+conversion postback-url
+Prints the postback URL Setup > Postback / Pixel shows:
+gpb.php on this install's tracking domain, which the network calls with the conversion's sub id (and amount).
+--subid the network's sub id macro, e.g.
+{aff_sub} (HasOffers), #s2# (Cake) --amount a number or the network's payout macro, e.g.
+empty pays the campaign's payout --campaign <id> the advanced postback, which also carries cid
+Stdout is the URL alone, under --quiet too;
+--json prints every pixel and postback the page shows.
+If the network only supports sid, change ?subid= to ?sid=.
+Needs a role with access_to_setup_section.
+postback link please
+s2s link for network
+what's my postback
+what link does my network call for sales
+hasoffers postback with aff_sub and payout filled in
+server to server link for the cake network
+where should the advertiser ping when a sale happens
+postback for campaign 9 that includes the campaign id
+global postback field in everflow, what goes there
+just joined a new network and their form asks for a server callback address to tell me about leads
+my rep needs the callback url with {payout} for the amount and {aff_sub} for the id, can you print it
+advertiser refuses to put html on their page but can call a link from their backend, give me that link
+s2s callback link
+url for affiliate network
+postback link for hasoffers
+what link do I give Everflow to report sales?
+build the server callback with {payout} and {aff_sub} macros
+where should the advertiser send conversion notifications?
+https server-to-server address for campaign 44
+Cake uses #s2#, make our callback url for it
+which url goes in the network's postback field?
+the network asked for a global callback to tell us about each sale, and I need the string to paste
+their platform fills [=SID=] with the sub id, so print our server endpoint with that placeholder in it
+I am onboarding a new offer and the affiliate manager wants the link their server should ping when someone buys
+address partners should call
+sales link for partners
+where should they report
+the affiliate company wants my url, which one
+how does the shop's computer tell mine someone bought
+the form says server callback, what goes there
+can't touch their checkout, how will they notify me
+they won't put any code on their site but say they can ping a web address when someone buys
+my cake network wants a web address from me that has their #s2# thing in it
+support says send us your link and we will hit it with the payout for each order
+s2s url for MaxBounty
+gpb link, cake macros
+callback URL for advertiser
+AM wants our global postback, what do I send
+postback with {aff_sub} and {payout} filled in
+server to server link for campaign 22 with cid
+where should the network ping when a lead lands
+onboarding a HasOffers network this afternoon, need the string to paste in their postback field with their macros
+offer converts by server call, no page access, so what address do I hand their integration guy
+give me the https callback with a flat $18 amount, the network can't pass dynamic payout
+
+[conversion reset-subids]
+Update Reset Campaign Subids
+Clear every conversion of a category or one of its campaigns
+conversion reset-subids
+Clears every conversion of the category (--aff-network-id), or of one campaign in it (--aff-campaign-id), so a report uploaded by mistake can be uploaded again:
+each converted click is cleared through the ledger and the data engine rebuilds the hours.
+It counts the clicks first (--dry-run stops there) and asks (--force skips).
+Running it again is safe:
+it clears what is left.
+Needs a role with access_to_update_section and a key with conversions:write.
+reset campaign subids
+wipe a category's conversions
+clear campaign's sales
+zero out all leads on campaign 18
+zero one offer's sales but keep the clicks
+remove every sale under my maxbounty category
+how many leads would clear for category 4
+wrong report on a whole campaign, clear it
+strip all conversions from the sweepstakes offers
+messed up payouts on this whole offer, want to clear every conversion then load the correct report again
+everything in the insurance category was tested with fake leads, can i get rid of those sales in one go
+need campaign 31 back to zero sales but i still want the traffic and the cost data to stay there
+wipe campaign's leads
+reset category conversions
+clear all campaign sales
+start campaign 23's conversion count over from zero
+remove every sale under category 5, keep the clicks
+undo all leads in the ClickDealer category
+how many converted clicks would a campaign reset touch?
+uploaded the wrong report, blank that offer's conversions
+make everything in this campaign unconverted again
+the whole offer was credited by mistake, so I need all of its sales cleared before loading the right file
+we were testing on campaign 9 all week and want every lead it holds gone while its traffic history stays
+clear conversions across an entire network grouping, not a list of ids, and count the clicks before doing it
+wipe this offer's sales
+start the offer over
+empty all its orders
+every sale under the diet offer is wrong, clear
+blank out this offer's sales, i loaded wrong numbers
+zero out purchases for the whole dating group
+forget every sale for offer 12, keep visitors
+i messed up one offer's sales so badly that i want them all gone before trying the report again
+all the orders in my insurance group came from a bad file, take the whole group back to no sales
+how many visitors would lose their sale if i cleared everything for the mattress offer, just tell me first
+clear campaign 44's leads
+wipe category 3 convs
+zero out offer's conversions
+uploaded wrong report, clear all leads on that offer
+start campaign 18 fresh on conversions but keep clicks
+unconvert everything under the sweepstakes category
+how many clicks would lose leads, category 7
+someone marked the entire dating vertical converted by accident, take every conversion off that category in one go
+soft launch data is junk, strip all conversions from campaign 12 in category 2, clicks and cost stay put
+need the whole network's conversions blanked so I can reupload the corrected month, count first then go
+clear the conversions of one campaign so i can upload them again
+start the subid upload over for this category
+
+[conversion saved-postback apply-mode]
+require the token on every saved postback
+apply the postback setting to all postbacks
+Apply the account's mode to saved postbacks not set individually
+conversion saved-postback apply-mode
+The ones that were are listed under left_alone and keep theirs;
+name them with --override-ids to make them follow the account too.
+apply mode to saved postbacks
+apply the account mode to every saved postback
+put my account's postback mode on all the saved ones
+make all saved postbacks follow the account
+push the account's setting out to each network's postback
+see which saved postbacks would change before i apply the account mode
+which postbacks were left alone when the account mode was applied
+make saved postbacks 3 and 5 follow the account again
+override the postbacks that were set individually
+i switched the account to token, now every network's own postback should require it too
+roll the account's token rule out to all my saved postbacks
+bring every saved postback in line with the account
+sync the saved postbacks with the account's mode
+the account is on signed now, apply that to the saved postbacks as well
+dry run of putting the account mode on my saved postbacks
+apply our security setting to each network's saved postback in one go
+all the per network postbacks should use the same mode as the account
+accept the account's mode everywhere, even on postbacks somebody set by hand
+i changed what the whole account requires and the saved postbacks still have the old mode
+set every saved postback back to whatever the account says
+apply the account mode to saved postbacks
+Puts the account's mode on every saved postback that was not set individually.
+--dry-run shows the same lists and changes nothing.
+make all saved postbacks follow the account setting
+bring saved postbacks in line with the account mode
+push the account's postback mode to every saved postback
+require a token on all saved postbacks at once
+set every saved postback to the same mode as the account
+saved postbacks still use the old mode, update them all
+i made the account strict, now do the same for every network's postback
+which saved postbacks would change if i applied the account mode
+roll the account postback setting out to all networks
+all networks' postbacks should match my account again
+override the individually set postbacks with the account's mode
+same security setting on every saved postback
+sync saved postback modes with the account
+copy the account's postback mode onto postbacks 3 and 5 too
+apply the stricter postback mode everywhere
+
+[conversion saved-postback create]
+separate postback for each network
+a postback of its own for one network
+save a postback
+per network postback token
+named postback
+Save a postback for one network, with its own URL and token
+conversion saved-postback create
+Makes the postback with an id, a token and a signing secret of its own.
+Without --mode, or with --mode account, it takes your account's mode;
+create a saved postback
+add a postback for maxbounty
+new saved postback for a network
+give clickdealer its own postback token
+make a separate postback for our in-house server that must be signed
+one postback per network so i can cut one off without the others
+i just joined a new network and want a postback only they use
+add another named postback
+set up a postback just for one partner
+each network should get its own secret, make one for this one
+save a second postback with its own signing secret
+create a postback called MaxBounty EU
+i don't want all my networks sharing one token, make a new postback for this network
+register a new network's postback with token mode on
+start a dedicated postback for the shop's server
+new per partner postback, signed only
+make one more saved postback and have it follow the account's mode
+separate postback per network
+a postback for one network
+new saved postback
+--mode off, token or signed sets it individually, and then apply-mode leaves it alone.
+A saved postback's URLs carry its own id (p202_postback) and token, so one network's can be replaced, required or stopped without touching the others.
+add a saved postback
+save a postback for maxbounty
+make a postback just for one network
+give each network its own token
+own postback token for every network
+separate token for this partner
+set up a dedicated postback for impact
+new postback for our own server, signed requests only
+add a postback called clickbank eu
+create postback with its own secret
+i don't want all networks sharing one token, make one for cj alone
+a new network joined, save them a postback of their own
+one postback per network so i can cut one off later
+make another postback that only the uk partner uses
+register a new network postback that must send its token
+save one more postback, no checks on it
+split the shared postback token, partner by partner
+isolate a network with its own postback credentials
+new postback with a different token from the account's
+connect a second network with its own postback id
+name a postback after the network and save it
+
+[conversion saved-postback delete]
+Delete a saved postback: requests that name it are refused
+conversion saved-postback delete
+Erases its token and signing secret.
+Requests that name it are refused, whatever your account's setting is, so move the network to another URL first.
+Conversions it recorded stay.
+delete a saved postback
+remove saved postback 4
+delete one network's postback
+get rid of the postback i made for maxbounty
+we left that network, remove its saved postback
+erase a saved postback and its token
+delete saved postbacks 3 and 5
+drop the postback of a network we no longer work with
+remove the named postback for our old server
+this network is gone, delete the postback we saved for it
+trash the test postback i saved
+delete the saved postback and refuse whatever still calls it
+i made the same postback twice, delete one of the saved ones
+revoke a network's own postback for good
+remove a partner's postback without touching the others
+wipe saved postback 7
+the partnership ended, so take their postback away
+delete a per network postback
+delete saved postback 3
+remove a saved postback
+get rid of the maxbounty postback
+remove saved postbacks 4 and 5
+drop the postback of a network we left
+delete the postback i saved for clickbank
+erase one network's postback
+throw away an unused saved postback
+we stopped working with that network, remove its postback
+cut one network off by deleting its postback
+bulk delete saved postbacks
+delete the test postback i saved
+take the old partner's saved postback out
+remove postback number 8
+this network is fraud, kill its own postback for good
+wipe the saved postback for awin
+clean up saved postbacks nobody calls
+delete the duplicate postback for impact
+trash saved postback 6
+revoke a network's postback
+
+[conversion saved-postback get]
+Show a saved postback, its token and signing secret
+conversion saved-postback get
+show saved postback 3
+get a saved postback
+open one saved postback
+what token does the maxbounty postback have
+show one network's postback token
+look up the signing secret of a saved postback
+what mode is saved postback 4 on
+look at saved postback 9
+details of the postback i saved for clickdealer
+which token did we give this one network
+read the secret of our in-house server's postback
+does this saved postback follow the account or have its own mode
+i need the token of a single network's postback, not the account's
+see everything about saved postback 12
+view a network's own postback settings
+the network asks for the token of its own postback again
+show me what postback 6 requires
+when does the old token of saved postback 3 stop working
+check the name and mode of one saved postback
+saved postback details
+token of one saved postback
+signing secret for the maxbounty postback
+look up postback 5
+what token does cj's own postback use
+open saved postback 7
+get the secret for the in-house server postback
+view one postback's credentials
+read postback 12's token back to me
+the partner lost their secret, show it again for their saved postback
+is postback 6 set individually or following the account
+details of the postback i made for impact
+which token belongs to saved postback 2
+pull up a single saved postback
+i need the token and secret that go with the postback we saved for the german network
+show me the clickbank postback's own settings
+one saved postback, everything about it
+
+[conversion saved-postback list]
+which postbacks are saved
+list my postbacks
+List your saved postbacks and what each requires
+conversion saved-postback list
+list saved postbacks
+show all saved postbacks
+show my saved postbacks
+view the saved postbacks
+what saved postbacks are there
+our saved postbacks
+which networks have a postback of their own
+all my per network postbacks
+what are the ids of my saved postbacks
+which saved postbacks need a token and which are open
+overview of the postbacks we made, one per network
+how many saved postbacks do i have
+show every named postback with its mode
+i need the id of the postback for maxbounty
+list the networks that have their own postback token
+see all the postbacks i set up for partners
+which saved postbacks follow the account's mode
+the postbacks saved on this account
+find a saved postback by its name
+do we have a separate postback for clickdealer already
+saved postbacks
+show saved postbacks
+list saved postback
+all my postbacks
+every network's own postback
+what does each saved postback require
+postback ids
+find the id of maxbounty's postback
+which of my postbacks still accept anything
+names of all postbacks i saved
+what postbacks have i set up so far
+saved postbacks with their modes
+do i already have a separate postback for clickbank
+overview of network postbacks and their security setting
+how many saved postbacks are there
+i set up one postback for every network last month, list them so i can see which are strict
+which postbacks follow the account setting and which were set on their own
+look through the postbacks we made for partners
+postback list by network
+give me the postback numbers so i can edit one
+see every saved postback on this account
+table of saved postbacks, name and mode
+
+[conversion saved-postback readiness]
+Who a stricter mode of a saved postback would refuse
+conversion saved-postback readiness
+The same report as postback-auth readiness, of the requests whose URL names this postback.
+safe_to_require_token is null, not true, when none arrived.
+is saved postback 3 ready for token mode
+who would be refused if this saved postback went strict
+can i require the token on one network's postback safely
+check one saved postback before i make it stricter
+is this network sending its own token yet
+did the network of saved postback 4 switch to the new url
+would signed mode on this saved postback lose sales
+readiness of a saved postback
+does every request to maxbounty's postback carry the token
+has the partner started using the postback i saved for them
+test whether one network's postback is safe to lock down
+look at what a single saved postback received this week and how much came without a token
+before i set postback 6 to signed, tell me what it would turn away
+would requiring the token on the clickdealer postback turn any sale away
+one saved postback's requests by what they carried
+how many calls to this saved postback had a stale token
+saved postback readiness
+is saved postback 3 ready for a token
+can i require a token on postback 5
+would saved postback 2 refuse anyone if it were stricter
+check one network's postback before making it strict
+does maxbounty's own postback send its token yet
+who breaks if saved postback 4 goes signed
+is the clickbank postback already carrying the token
+has the partner switched to their new saved url
+readiness of a single saved postback
+before i tighten postback 7, what has it been receiving
+safe to lock down one saved postback
+requests to saved postback 6 without a token
+is that network's postback safe to turn strict
+which calls to this saved postback would be turned away
+test whether one saved postback could be signed only
+what has impact's postback carried this week
+
+[conversion saved-postback rotate]
+one network's postback token leaked
+new token for one network
+Replace a saved postback's token or signing secret
+conversion saved-postback rotate
+Makes a new --credential (token, the default, or signing_secret) for this postback only.
+No other postback, nor your account's own token, changes.
+rotate a saved postback's token
+rotate the token of saved postback 3
+rotate saved postback 5
+new signing secret for one saved postback
+replace the token of maxbounty's postback only
+a single network leaked its token, give that one a new one
+change one partner's postback token without touching the others
+swap the secret of our in-house server's saved postback
+regenerate the token for one saved postback, old one good for two days
+the old token of postback 4 must stop working right now
+roll the signing secret of saved postback 6
+this network posted its postback url in public, replace only its token
+renew a saved postback's credentials
+give clickdealer a fresh token and keep everyone else's
+one affiliate network was hacked, change just their postback secret with no grace
+new token for one postback
+one network's token leaked
+rotate saved postback 3
+new secret for a saved postback
+replace the token of saved postback 5
+maxbounty's token leaked, change only that one
+one partner posted their postback link in a forum, swap its token
+change a single network's postback token, leave the others
+regenerate the signing secret for the in-house server postback
+fresh token for saved postback 2, old one dead now
+roll one saved postback's credentials
+give clickbank a new token but keep the rest working
+renew the secret on postback 4 with two days of overlap
+saved postback token compromised
+new token for just the cj postback
+swap the secret of the postback we saved for awin
+reset one network's token
+
+[conversion saved-postback update]
+Rename a saved postback or change what it requires
+conversion saved-postback update
+--mode off, token or signed sets this postback individually;
+--mode account makes it take your account's mode again.
+Its id, token and signing secret stay, so its URLs keep working.
+rename a saved postback
+update saved postback 3
+change the mode of one saved postback
+require the token on just one network's postback
+set saved postback 4 to signed
+change the name of the maxbounty postback
+make this one postback accept anything for now
+edit a saved postback
+turn the token check off for one network only
+let one network's postback follow the account's mode again
+only the postback of this partner should need a signature
+switch saved postback 6 to token mode
+one network cannot send a token, so relax only its postback
+give the saved postback a clearer name
+i want stricter rules on a single network's postback and not on the rest
+call saved postback 2 MaxBounty EU instead
+Look at the readiness report before a stricter mode.
+edit saved postback 3
+change saved postback mode
+update a saved postback
+require a token on one saved postback
+make postback 5 signed only
+let one network's postback through without a token
+rename postback 3 to maxbounty eu
+turn off the token check for just the cake postback
+make only that network's postback strict
+put saved postback 4 back on the account setting
+change what a saved postback must carry
+wrong name on a saved postback, fix it
+only clickdealer can't send a token, loosen its own postback
+tighten security for a single network's postback
+switch one postback from token to signed
+set postback 9 to follow the account
+saved postback needs a new name
+modify the postback we saved for awin
+stop checking signatures on saved postback 2
+
+[conversion shopify-refunds close]
+dismiss a shopify refund
+ignore refund with no money back
+clear a pending shopify refund unrecorded
+Close a listed Shopify refund with nothing recorded
+conversion shopify-refunds close
+Removes the refund from the list without a reversal, for a refund that returned no money.
+Its amount stays counted in the sale, and the refund is not recorded if Shopify settles it later.
+dismiss shopify refund 9100442
+ignore pending return 9100061
+close shopify refund
+money back never paid out, take it off list
+it was only a restock, no money went back
+clear pending return 9100077 without touching revenue
+stop showing me this stale shopify refund
+customer cancelled the return, sale should stay whole
+drop a shopify refund with no reversal
+shopify shows a refund on order 1092 but zero dollars were returned, get it gone and leave the sale alone
+one shopify refund has been waiting for weeks and i know the money never moved, get rid of it
+gave store credit instead of cash so the order's still good, drop that pending return and don't subtract anything
+dismiss pending refund
+ignore store return
+return paid nothing
+take entry 9100442 off the pending returns list
+that Shopify return was zero, just clear it
+stop showing a return we won't deduct
+mark a stale return handled, sale stays whole
+drop returned order 9100387 without reversing anything
+restock-only return, so close its refund entry
+the store logged a return that never paid anyone back, so remove it from the waiting list
+support says the buyer cancelled the return, and I should discard the listed refund while leaving revenue alone
+an old refused refund keeps showing up and we decided to leave that order's amount as it is
+ignore this refund
+dismiss refund 9100044
+no money went back
+that shopify return was store credit, drop the reminder
+that refund never paid out, unlist it
+leave the sale whole and drop this refund
+nothing went to the buyer, clear this refund entry
+she kept the item in the end, so make the waiting shopify refund vanish without lowering my sale
+one refund stuck there never moved a cent, i want it off without touching my income
+the return was cancelled by the shop, so please mark refund 77120 as finished with no money taken off
+dismiss refund 9100442
+drop refund, zero returned
+exchange only, close refund
+refund 8800125 moved no cash, take it off pending
+store credit only on 7741200, stop listing that refund
+get refund 9023311 out of the queue, record nothing
+void refund stuck on pending, just clear it
+restock with no money back, so refund 9155002 should leave the open list and the sale stays whole
+Shopify refund 8010077 will never settle, get it off the outstanding list and don't reverse any revenue
+CS created refund 6600931 by mistake and cancelled it, mark it done here without a reversal, no prompt
+
+[conversion shopify-refunds list]
+shopify refunds waiting
+pending shopify refund
+refund not recorded
+refused shopify refund
+record a shopify refund
+refunds still counted as revenue
+List the Shopify refunds still counted in a sale, oldest first
+conversion shopify-refunds list
+Lists the account's Shopify refunds that are not recorded while their order's sale is:
+A waiting refund older than a day is marked stale.
+returns still pending
+refunds not subtracted yet
+unprocessed store returns
+which shopify refunds are still inflating my revenue
+any returned orders still counted as sales
+stuck returns from my store
+refunds shopify hasn't settled yet
+money given back but still in my numbers
+store refunds older than a day, not settled
+i refunded a few store orders last week but revenue in the tracker didn't drop, which ones are waiting
+before i send the client their report, check for any store returns that haven't been taken out yet
+json of the shopify refunds that were refused or are still waiting, with the click each order belongs to
+pending shopify refunds
+stuck store refunds
+refunds not deducted
+which shop returns are still counted as revenue?
+are any store returns waiting to settle?
+see refused refunds from our shop with their amounts
+money returned to buyers that our sales still include
+what refunds has Shopify not confirmed yet?
+oldest unsettled returns from the online store
+store revenue looks too high here, so check whether some orders were refunded and we have not taken them off
+I need the refund ids and the clicks they belong to before I can settle any of them by hand
+show me what is stale among the shop's returns, meaning still waiting after more than a day
+any refunds not counted
+shopify returns still stuck
+which refunds are waiting
+i refunded people but my profit didn't drop
+are there returned orders still showing as full sales
+which shopify refunds have we not subtracted yet
+see every return hanging around unfinished in my store
+my shop shows four people got money back last week yet sales here look untouched, what is outstanding
+i think my earnings look too high because money i gave back isn't taken off, show me those cases
+have any of the returns from my shopify store been sitting there for days without being dealt with
+unsettled shopify refunds
+refunds inflating store ROAS
+pending store refunds
+which Shopify returns haven't hit our revenue yet
+stale refunds waiting on settlement, oldest at top
+what refunds did we refuse to book, Shopify only
+returns still sitting inside counted sales
+ROAS looks fat on the DTC store, show me any refunds that aren't netted off their orders
+month close: need every outstanding Shopify refund with the amount and which clicks the order sits on
+are there refunds stuck because the gateway never confirmed, and how much money is that
+
+[conversion shopify-refunds record]
+subtract shopify refund from revenue
+book a pending shopify refund
+log money returned to shopify buyer
+deduct a partial refund from sale
+Record a listed Shopify refund as a reversal of its order's sale
+conversion shopify-refunds record
+Takes --amount back from the sale of the refund's order, at most what is left of it, and closes the refund.
+The amount is in its sale's currency (amount_currency in the list:
+the account's unless the sale was recorded before a currency change);
+for a refund Shopify states in another currency (other_currency), convert it yourself and pass --currency with amount_currency.
+An order recorded on more than one click needs --click-id (the list shows the clicks).
+Recorded once under the refund's id:
+running it again, or Shopify settling the refund later, records nothing more.
+apply shopify refund 9100315
+subtract a store return
+book pending return, $18
+take 24.99 off the order for refund 9100208
+count this stuck store refund against revenue now
+cash went back to buyer, reduce that sale
+part of the money went back, only 10 bucks
+returned order has two clicks, deduct from 4821
+refund was in cad, enter it in usd
+shopify never confirmed refund 9100550 but my bank shows the $60 left, so deduct it from that order
+list shows a refused refund, i know the customer got 35 euros back so make the revenue match
+half the store order was returned but it still shows full price in reports, take 42.50 back off it
+apply shopify refund
+deduct store return
+subtract refund 9100555
+take $18.40 back from that store order
+book the listed store refund against its sale
+partial return of 12 euros, lower the order's revenue
+this refund never settled by itself, enter its amount
+count refund 9100610 as a reversal on click 6203
+shop paid the buyer back, reduce our earnings
+a customer sent back one of two items, and the pending return should now come off the sale
+the store gave the money back in CAD while the sale is in USD, so I converted it to enter
+the order sits on two clicks, so take its waiting 30 dollar return off the first of them
+subtract refund 9100023
+knock $20 off, refunded
+apply the pending refund
+buyer got 15 back on shopify, lower the sale
+this waiting return did go through, deduct it
+refund 6620 was in pounds, deduct the dollar amount
+make the stuck shopify refund count against its sale
+the customer got 34.99 back but the sale still shows full price, so use the listed refund to lower it
+one order was split over two visitors and i need the returned money taken from the right one
+shopify never said it was final, but i know the money left my account, so please count that refund now
+book refund 9100233, $40
+net shopify refund 8812
+reverse $15.75, refund 7702001
+customer got $29 back, net refund 9340118 against revenue
+gateway settled 8450019 manually, post its $64.90 reversal
+split order, hit click 5510 with refund 9001822's $20
+euro refund 7118850, I converted it, deduct 31.20 usd
+waiting refund 9276004 did pay out per Stripe, so knock $118 off that order's revenue
+partial return on a two-click order, refund 8300561, charge the $22.50 against click 77019 only
+Shopify never flagged it settled but finance sees the cash gone, subtract refund 6990412 at full $75
+
+[conversion simulate]
+test my postback end to end
+send a fake click and sale
+is conversion tracking working
+check subid passes through offer link
+Prove the click -> subid -> postback -> conversion loop works for a tracker
+conversion simulate
+The subid is read from the field the campaign's offer URL puts [[subid]] in (clickref for Awin, aff_sub for TUNE, /pubref:
+for Partnerize, ...), and an offer URL without [[subid]] fails, as does a redirect that more than one rotated offer URL fits with a different id.
+For a redirector, a landing page, or a campaign the key cannot read, nothing says which field is [[subid]]:
+name it with --subid-field (the refusal lists the networks' usual SubID fields that carry a number).
+It is refused under --staged:
+the click and the postback are recorded at once.
+test my postback setup
+fake a test sale
+end-to-end tracking test
+make sure sales will track before i spend money
+send a dummy click and conversion through link 57
+does the subid make it all the way back
+is my offer passing the click id along
+pretend sale through tracker 12 with a $5 payout
+verify the loop works, id comes back in clickref
+launching an offer tonight and want proof that a click turns into a counted sale before ads go on
+i put the subid in the offer link but not sure it's right, can you run one through and check
+partnerize puts the id in /pubref: so check that a click on tracker 40 comes back and gets recorded
+test postback loop
+fake conversion through tracker
+will sales really get recorded for tracker 17?
+check the whole chain before I launch the ads
+send a pretend click and sale through my link
+does our subid survive the round trip with Awin?
+verify callback handling on a tracker with payout 5
+prove a conversion lands before we tell the network
+the new offer is set up and I want to be sure a sale gets counted before spending money
+the redirect carries the click id in an odd field, so run the full loop reading it from clickref
+I just built a tracking link and want a trial sale fired through it to see the callback accepted
+pretend someone bought
+try a dummy sale
+will sales be noticed
+is everything hooked up before i spend money
+act like someone clicking my ad and buying
+would a purchase from link 31 get counted
+let me see one sale work before launch
+no buyers yet, so can it fake one from start to finish and tell me whether my setup worked
+before i sign with the company i want proof that a click followed by a sale lands here
+do a dry practice run with my new link where somebody clicks, orders for $30, and it gets noticed
+test conversion, tracker 61
+s2s smoke test
+fake click, check postback
+does tracker 19 fire end to end before spend
+dummy lead through link 305 at $25 payout
+prove our tracking loop before I scale budget
+test click to conv, subid sits in clickref
+launching tomorrow at 5k a day, run one synthetic click and lead through tracker 88 so I know it's wired
+Awin offer, want proof the sub id survives the redirect and comes back on a postback, using tracker 140
+new instance, before I give networks our URL, send a made-up conversion through a link and see it accepted
+
+[conversion undo-upload]
+undo a revenue upload
+undo an upload
+undo a conversion import
+take back a revenue report
+remove an uploaded report
+delete an upload batch
+Undo a revenue upload by its batch id
+conversion undo-upload
+Reversals of those rows stop netting, and their postbacks are cancelled or retracted, as a conversion's delete does.
+The undo is previewed on the server first (--dry-run stops there:
+it lists the rows and each click's value before and after), then you confirm (--force skips).
+Running it again deletes only what is left of the batch.
+Needs a role with access_to_update_section and a key with conversions:write.
+undo revenue upload 14
+roll back last report
+cancel batch 206
+uploaded the wrong commission file, take it back
+revert that csv i loaded this morning
+get the old payouts back after a bad upload
+show what reversing batch 33 would change
+remove everything that one revenue report added
+wrong month's report went in, put values back
+i loaded october's commissions twice under different names, need the second batch gone and the click values restored
+my va uploaded a file with the wrong currency and now profit is crazy, reverse just that one upload please
+batch 78 overwrote good numbers from the earlier report, how do i get back to how it was before
+roll back revenue upload
+revert batch 27
+undo wrong payout file
+yesterday's commission upload was the wrong month, reverse it
+put clicks back to their values before batch 14
+preview what reversing upload 63 would change
+I loaded that payout report by mistake, revert it
+remove everything that one uploaded report recorded
+cancel an earnings report using its batch number
+the accountant found errors, so back out the batch we loaded on Tuesday and restore the old amounts
+an uploaded earnings sheet inflated our numbers, and I have the batch id, so reverse exactly that one
+list each row and the before and after click values if I were to reverse the last uploaded report
+oops, wrong earnings file
+reverse yesterday's upload
+take back batch 14
+sent the wrong month's report, put things back
+make it as if i never uploaded that file
+that commission sheet wrecked my totals, pull it out
+can i go back to before file number 8
+i dragged in january's earnings instead of february's and every number is off, how do i back out
+the report i put in this morning overwrote good amounts, and i want the older amounts to return
+show me what would change if i cancelled the revenue file i loaded an hour ago, don't do it yet
+roll back batch 57
+revert revenue upload 112
+bad report uploaded, undo
+wrong month's commissions got loaded, reverse batch 83
+what clicks change if I back out upload 64
+take back yesterday's revenue csv, batch id 201
+payout doubled after the report load, unwind batch 9
+intern pushed the gross instead of net commission file, batch 45, put every click back to its previous value
+restore the numbers from before upload 130 went in, preview first because finance already pulled a report
+need one specific revenue batch removed, 77, nothing else on those campaigns touched
+
+[conversion upload-revenue]
+commission report
+network revenue csv
+Update Upload Revenue Reports
+Record a network's revenue report, a CSV of subid and commission
+conversion upload-revenue
+Records each line of the report as a conversion of a new upload batch on its subid's click (source revenue_upload), at the line's commission.
+Columns are read from the header when it names them plainly (subid:
+sub id, click id, t202…, aff_sub, sid;
+commission, payout, revenue, amount, earning, sale, income);
+name others with --subid-column/--amount-column (a header, or a 0-based column number).
+The report is read on the server first (--dry-run stops there), then you confirm (--force skips).
+Lines not recorded are listed with the reason, the first 1,000 of them, and every skipped line is counted by reason.
+Unlike `conversion import`, this is the UI's upload:
+one batch, values replacing earlier uploads, no transaction ids.
+Needs a role with access_to_update_section and a key with conversions:write.
+At most 8 MB.
+upload commission report
+load revenue csv
+overwrite payouts from report
+file of subid and earnings, put it in
+corrected commissions came in, replace the old amounts
+true up my revenue with the advertiser's monthly report
+load earnings, subid column 0, commission column 3
+check the earnings file on the server before saving
+report repeats a subid, sum its commission lines
+payouts vary by sale and the network gives me a month end spreadsheet with sub id and what i earned
+they revised last week's numbers and sent a new sheet, override what i already loaded for those clicks
+amazon report where each click has a different commission, load it as one batch and call it Nov Final
+load network payouts sheet
+correct sale amounts csv
+apply actual commissions per subid from this csv
+ShareASale statement has sid and earnings, use those amounts
+overwrite last month's estimated payouts with the final figures
+send in an earnings sheet, commission in column 3
+corrected earnings file should replace the old one
+two columns, subid and commission, sum repeated lines
+the network pays variable commissions, so take their statement and set each click's value to what was really paid
+our earlier payout report had mistakes, and the fixed sheet should override what it set on those clicks
+check how the server reads this earnings csv first, with the sub id column named "Ref" and amounts under "Net"
+enter what they paid
+send in earnings report
+corrected commission sheet
+the network paid different amounts, load their figures
+my file says what each visitor earned me
+fix my income using the statement from the company
+their new report should replace the old amounts
+each month the company sends a sheet of what each visitor earned, make my income match it
+the amounts i got first were estimates and now i hold the final commission file, so overwrite them with that
+my earnings file calls the money column "net eur" and it needs reading from there for each visitor
+true up payouts, csv
+network earnings csv in
+final approved commissions per subid, overwrite the estimates
+corrected revenue report, should replace last week's numbers
+csv is sid and earnings, load real revenue
+dry run partner's commission sheet, columns 0 and 4
+tiered payouts mean our flat rate is off, push the network's actual per-subid earnings over the top
+AM sent the month-end report with commission per click id, adjust each click's income to match it
+want this earnings csv in as one batch I can back out later if the network revises again
+
+[conversion uploads]
+revenue uploads
+upload batch ids
+past revenue reports
+Revenue uploads by batch id, newest first
+conversion uploads
+Lists the account's revenue uploads (`conversion upload-revenue`, the UI's Upload Revenue Reports), newest first:
+the batch id, the file name, when it was uploaded, how many lines it recorded and skipped, and when it was last undone (undone_at, undone_rows).
+Page with --before <next_before>.
+Needs a role with access_to_update_section.
+past revenue uploads
+revenue reports i loaded
+find upload batch id
+list of commission files uploaded so far
+did somebody already upload the november report
+how many lines got skipped in each revenue file
+when was my last earnings file loaded
+history of revenue report uploads, last 10
+which revenue batches were undone and when
+need to undo a report i loaded tuesday but don't know its batch number, where do i see them
+my assistant uploads network payouts weekly, show what files went in and how many rows each one recorded
+before i load this sheet again, check if a file with the same name was already put in this month
+uploaded report history
+which commission reports have we already loaded?
+when was the november payouts file uploaded?
+earlier report batches and their skipped line counts
+has anyone undone one of our revenue batches?
+was awin-oct.csv ever put in?
+see the last 10 payout files we sent in
+I have to reverse a report someone loaded last week but do not know its batch number, so list them
+before loading this month's statement, make sure a colleague has not already done it by looking at previous files
+go further back through the batches of earnings sheets, starting before batch 40, to find the September one
+files i already uploaded
+past earnings files
+find the batch number
+did my commission report from friday go in
+did i already load march's payout sheet
+what income files have been put in before
+how many rows got skipped in my report
+i need the number of the file i put in last week so that i can cancel it afterwards
+my partner says she already loaded this month's payment sheet, is there a history where i can see that
+looking for a record of every payout report we ever fed in, with dates and whether any were taken back
+October report's batch id
+who loaded commissions when
+which earnings files have gone in so far
+find the batch number of cj_november.csv
+how many lines got skipped on recent revenue files
+has the ClickBank sheet already been uploaded this month
+need the id of the commission report from last Tuesday before I roll it back, show recent loads
+two people on the desk upload network reports, let me see the history so we don't double up
+show older report batches, before 40, with recorded and skipped counts and any that were undone

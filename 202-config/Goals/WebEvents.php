@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace Prosper202\Goals;
 
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\SentAmount;
 use Prosper202\Database\Connection;
-use Prosper202\Identity\IdentityGraph;
 use Prosper202\Identity\IdentityKeys;
 use Prosper202\Identity\IdentitySignal;
+use Prosper202\Identity\RequestSignals;
 use Prosper202\Identity\SignalType;
 
 /**
@@ -43,6 +44,7 @@ final class WebEvents
     public const MAX_TX_IN_ID = 124;
 
     private const EVENT_ID = '/^[\x21-\x3F\x41-\x7E][\x21-\x7E]{0,127}$/D';
+    public const MAX_BROWSER_BODY = 16384;
     private const AMOUNT = '/^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,5})?$/D';
     private const LPID = '/^[0-9a-f]{32}$/D';
     /** How far back a page's visitor id names a click: the pixel IP fallback's window. */
@@ -123,8 +125,9 @@ final class WebEvents
         }
 
         $revenue = null;
-        if (array_key_exists('amount', $get) && $get['amount'] !== '') {
-            $revenue = self::number($get['amount']);
+        $amount = SentAmount::of($get['amount'] ?? null);
+        if ($amount->value !== null || $amount->refusal !== null) {
+            $revenue = self::parseRevenue($amount->value);
             if ($revenue === null) {
                 $errors['amount'] = 'must be a decimal number with at most 5 decimal places';
             }
@@ -193,8 +196,8 @@ final class WebEvents
         return '@txh:' . hash('sha256', $tx);
     }
 
-    /** A decimal amount from a query string as a JSON-like number, or null. */
-    private static function number(mixed $raw): int|float|null
+    /** A decimal amount (SentAmount) as a JSON-like number, or null. */
+    public static function parseRevenue(mixed $raw): int|float|null
     {
         if (!is_string($raw) || preg_match(self::AMOUNT, $raw) !== 1) {
             return null;
@@ -250,14 +253,50 @@ final class WebEvents
     /**
      * Whether a hit a goal took, but that wrote no outcome, is still the
      * plain conversion: on a campaign that chose no goals, a newly accepted
-     * event that changed nothing (a count not yet met, a goal it waits for).
+     * event that changed nothing (a count not yet met, a goal it waits for),
+     * or a retry of one whose plain conversion was not written: the event is
+     * committed first, so a failure between the two leaves it to the retry.
      *
+     * @param GoalSubject $subject whose event it is, with its click and campaign
      * @param array{accepted: list<string>, outcomes_written: int, outcomes_retired: int} $result
      */
-    public function takenEventLeftNoOutcome(int $userId, int $campaignId, int $at, array $result): bool
+    public function takenEventLeftNoOutcome(int $userId, GoalSubject $subject, int $at, GoalEvent $event, array $result): bool
     {
-        return $result['accepted'] !== [] && $result['outcomes_written'] === 0 && $result['outcomes_retired'] === 0
-            && !$this->campaignChoseGoals($userId, $campaignId, $at);
+        return $result['outcomes_written'] === 0 && $result['outcomes_retired'] === 0
+            && !$this->campaignChoseGoals($userId, (int) $subject->campaignId, $at)
+            && ($result['accepted'] !== [] || $this->plainConversionIsMissing($userId, $subject, $event));
+    }
+
+    /**
+     * Whether a stored event was left to the plain conversion and has none: no
+     * goal ever reached an outcome with it, its campaign had chosen no goals
+     * when it arrived, and the click holds no plain row for it. A deleted row
+     * is one: a retry does not bring it back.
+     */
+    private function plainConversionIsMissing(int $userId, GoalSubject $subject, GoalEvent $event): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT e.received_at FROM 202_goal_events AS e WHERE e.subject_type = ? AND e.subject_id = ? AND e.event_id = ? AND e.user_id = ?'
+            . ' AND NOT EXISTS (SELECT 1 FROM 202_goal_outcomes AS o WHERE o.user_id = e.user_id AND o.subject_type = e.subject_type AND o.subject_id = e.subject_id'
+            . ' AND o.event_id = e.event_id)'
+        );
+        $this->conn->bind($stmt, 'sisi', [$subject->type, $subject->id, $event->eventId, $userId]);
+        $stored = $this->conn->fetchOne($stmt);
+        if ($stored === null || $this->campaignChoseGoals($userId, (int) $subject->campaignId, (int) $stored['received_at'])) {
+            return false;
+        }
+
+        // A plain row carries the request's transaction id, or without one the event's name.
+        $transactionId = trim((string) $event->transactionId);
+        $stmt = $this->conn->prepareWrite(
+            'SELECT conv_id FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND campaign_id = ? AND source <> ? AND reverses_conv_id IS NULL'
+            . ' AND click_payout >= 0 AND '
+            . ($transactionId !== '' ? 'transaction_id = ?' : "COALESCE(transaction_id, '') = '' AND event_name = ?") . ' LIMIT 1'
+        );
+        $this->conn->bind($stmt, 'iiiss', [(int) $subject->clickId, $userId, (int) $subject->campaignId,
+            \Prosper202\Conversion\Ledger\ConversionSource::GOAL->value, $transactionId !== '' ? $transactionId : $event->name]);
+
+        return $this->conn->fetchOne($stmt) === null;
     }
 
     /**
@@ -364,28 +403,29 @@ final class WebEvents
         // sends visitors to several, so any of the account's campaigns.
         $campaignId = (int) $page['landing_page_type'] === 0 ? (int) $page['aff_campaign_id'] : 0;
 
-        $hash = IdentityGraph::hash((new IdentityKeys($this->conn))->forUser($userId)['hash'], new IdentitySignal(SignalType::LANDING_PAGE, $lpid));
+        $hashes = (new IdentityKeys($this->conn))->hashes($userId, new IdentitySignal(SignalType::LANDING_PAGE, $lpid));
+        $hashes = [$hashes[0], $hashes[1] ?? $hashes[0]];
 
         $quarantine = $this->conn->prepareRead(
-            'SELECT quarantined_at FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ? LIMIT 1'
+            'SELECT MAX(quarantined_at) AS quarantined_at FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash IN (?, ?)'
         );
-        $this->conn->bind($quarantine, 'iss', [$userId, SignalType::LANDING_PAGE->value, $hash]);
+        $this->conn->bind($quarantine, 'isss', [$userId, SignalType::LANDING_PAGE->value, ...$hashes]);
         $signal = $this->conn->fetchOne($quarantine);
         if ($signal !== null && $signal['quarantined_at'] !== null) {
             return null;
         }
 
-        $params = [SignalType::LANDING_PAGE->value, $hash, $userId, $now - self::VISITOR_LOOKBACK];
+        $params = [SignalType::LANDING_PAGE->value, ...$hashes, $userId, $now - self::VISITOR_LOOKBACK];
         if ($campaignId > 0) {
             $params[] = $campaignId;
         }
-        $types = 'ssii' . ($campaignId > 0 ? 'i' : '');
+        $types = 'sssii' . ($campaignId > 0 ? 'i' : '');
         $campaign = $campaignId > 0 ? ' AND c.aff_campaign_id = ?' : '';
         try {
             $stmt = $this->conn->prepareRead(
                 'SELECT c.click_id, c.aff_campaign_id FROM 202_identity_observations AS o
                 JOIN 202_clicks AS c ON c.click_id = o.click_id
-                WHERE o.signal_type = ? AND o.signal_hash = ? AND c.user_id = ? AND c.click_time >= ?
+                WHERE o.signal_type = ? AND o.signal_hash IN (?, ?) AND c.user_id = ? AND c.click_time >= ?
                   AND ' . LatestVisit::isLatest('c') . $campaign
                 . ' ORDER BY c.click_time DESC, c.click_id DESC LIMIT 1'
             );
@@ -403,13 +443,38 @@ final class WebEvents
             $stmt = $this->conn->prepareRead(
                 'SELECT c.click_id, c.aff_campaign_id FROM 202_identity_observations AS o
                 JOIN 202_clicks AS c ON c.click_id = o.click_id
-                WHERE o.signal_type = ? AND o.signal_hash = ? AND c.user_id = ? AND c.click_time >= ?' . $campaign
+                WHERE o.signal_type = ? AND o.signal_hash IN (?, ?) AND c.user_id = ? AND c.click_time >= ?' . $campaign
                 . ' ORDER BY c.click_time DESC, c.click_id DESC LIMIT 1'
             );
             $this->conn->bind($stmt, $types, $params);
             $row = $this->conn->fetchOne($stmt);
         }
 
-        return $row === null ? null : ['user_id' => $userId, 'click_id' => (int) $row['click_id'], 'campaign_id' => (int) $row['aff_campaign_id']];
+        if ($row === null) {
+            return null;
+        }
+        // A page loaded before capture was disabled can still send a beacon.
+        // Check the selected click on the writer. Filtering before LIMIT would
+        // silently reassign an advanced-page event to a different campaign.
+        $matched = (int) $row['aff_campaign_id'];
+        if (!$this->allowsVisitorCapture($userId, $matched)) {
+            return null;
+        }
+
+        return ['user_id' => $userId, 'click_id' => (int) $row['click_id'], 'campaign_id' => $matched];
+    }
+
+    /** Check the current campaign, retaining a shared lock during browser ingestion. */
+    public function allowsVisitorCapture(int $userId, int $campaign, bool $lock = false): bool
+    {
+        if ($campaign === 0) {
+            return true; // No campaign setting for a bare URL.
+        }
+        $setting = $this->conn->prepareWrite(
+            'SELECT identity_signals FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_id = ?'
+            . ($lock ? ' LOCK IN SHARE MODE' : '')
+        );
+        $this->conn->bind($setting, 'ii', [$userId, $campaign]);
+        return RequestSignals::campaignAllows($this->conn->fetchOne($setting)['identity_signals'] ?? '0');
     }
 }

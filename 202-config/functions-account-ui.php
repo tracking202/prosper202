@@ -59,14 +59,17 @@ function p202_check_typed_key(string $key): ?string
 
 /**
  * Record the licence service's answer for a key a form confirmed, so the
- * grace period knows it (ShellAccessCache::recordLicence()); none records
+ * grace period knows it (ShellAccessCache::recordTypedKey()); none records
  * nothing.
  *
  * @param array{valid: bool, paid: ?bool}|null $licence
  */
 function p202_record_key_answer(string $key, ?array $licence): void
 {
-    \Prosper202\License\ShellAccessCache::recordLicence(
+    if (($licence['valid'] ?? false) === true) {
+        \Prosper202\License\InstallLicence::askSoon();
+    }
+    \Prosper202\License\ShellAccessCache::recordTypedKey(
         \Prosper202\License\MysqlLicenceAnswerStore::ofThisInstall(),
         trim($key),
         $licence
@@ -117,7 +120,7 @@ function p202_status_body(int $status, string $message): string
  */
 function p202_check_clickserver_key(string $key): ?string
 {
-    return $key === '' ? null : p202_clickserver_key_error(clickserver_api_key_validate($key));
+    return $key === '' ? null : p202_clickserver_key_error(clickserver_api_key_validate());
 }
 
 /** The account page's customer key form: p202_customer_key_error() for the key itself. */
@@ -139,12 +142,78 @@ function p202_account_token_field(): string
         . htmlspecialchars((string) ($_SESSION['token'] ?? ''), ENT_QUOTES, 'UTF-8') . '">';
 }
 
+/** The sentence a settings save gets when the page showed values that have changed since. */
+const P202_ACCOUNT_SHOWN_STALE = 'These settings were changed in another window or session after this page'
+    . ' opened, so nothing was saved. The page now shows what is saved: make your change again.';
+
+/**
+ * The hidden field a settings form carries: the version of the values it
+ * shows (Prosper202\User\ShownSettings). $values are exactly what
+ * p202_account_require_shown()'s $read answers for the same form.
+ *
+ * @param array<array-key, mixed> $values
+ */
+function p202_account_shown_field(string $form, array $values): string
+{
+    return \Prosper202\User\ShownSettings::field($form, $values);
+}
+
+/**
+ * The guard in front of a settings save: hold the account's settings lock for
+ * the rest of the request, read the form's values again under it, and go on
+ * only when they are the values the page showed. Otherwise nothing is saved:
+ * the page is reloaded at $reloadTo with a flash saying why.
+ *
+ * Answers the values read under the lock. A save that changes part of a
+ * stored value (a key added to a list) builds on these, never on a read made
+ * before the lock, which another save may have overtaken.
+ *
+ * @param callable(): array<array-key, mixed> $read
+ * @return array<array-key, mixed>
+ */
+function p202_account_require_shown(
+    \mysqli $db,
+    int $userId,
+    string $form,
+    callable $read,
+    string $reloadTo,
+    string $stale = P202_ACCOUNT_SHOWN_STALE
+): array {
+    try {
+        \Prosper202\User\ShownSettings::hold($db, $userId);
+    } catch (\Prosper202\User\SettingsSaveBusy $busy) {
+        error_log('202-account: ' . $busy->getMessage());
+        p202_account_flash(
+            'bad',
+            'Another save of these settings is still running, so nothing was saved. Try again in a moment.'
+        );
+        p202_account_redirect($reloadTo);
+    } catch (\Throwable $failed) {
+        error_log('202-account: the settings lock for ' . $form . ' could not be taken: ' . $failed->getMessage());
+        p202_account_flash('bad', 'Your settings could not be saved just now; nothing changed. Try again.');
+        p202_account_redirect($reloadTo);
+    }
+    try {
+        $current = $read();
+    } catch (\Throwable $failed) {
+        error_log('202-account: the settings of ' . $form . ' could not be read again: ' . $failed->getMessage());
+        p202_account_flash('bad', 'Your settings could not be saved just now; nothing changed. Try again.');
+        p202_account_redirect($reloadTo);
+    }
+    if (!\Prosper202\User\ShownSettings::isCurrent($form, $current, $_POST)) {
+        p202_account_flash('warn', $stale);
+        p202_account_redirect($reloadTo);
+    }
+
+    return $current;
+}
+
 /**
  * Queue a flash for the next page this session renders.
  *
  * @param 'ok'|'bad'|'warn'|'info' $kind p202_flash()'s vocabulary
  */
-function p202_account_flash(string $kind, string $text): void
+function p202_account_flash(string $kind, string $text, ?array $link = null): void
 {
     if (session_status() !== PHP_SESSION_ACTIVE) {
         // A flash that cannot be stored would be a write the person is never
@@ -156,7 +225,7 @@ function p202_account_flash(string $kind, string $text): void
     if (!is_array($queued)) {
         $queued = [];
     }
-    $queued[] = ['kind' => $kind, 'text' => $text];
+    $queued[] = ['kind' => $kind, 'text' => $text, 'link' => $link];
     $_SESSION['p202_account_flash'] = $queued;
 }
 
@@ -175,7 +244,7 @@ function p202_account_take_flashes(): array
     $flashes = [];
     foreach ($queued as $flash) {
         if (is_array($flash) && isset($flash['kind'], $flash['text'])) {
-            $flashes[] = ['kind' => (string) $flash['kind'], 'text' => (string) $flash['text']];
+            $flashes[] = ['kind' => (string) $flash['kind'], 'text' => (string) $flash['text'], 'link' => $flash['link'] ?? null];
         }
     }
     return $flashes;
@@ -199,13 +268,13 @@ function p202_account_redirect(string $path): never
  * fragment names: a redirect to "page.php#section" scrolls past the top of
  * the page, where they render.
  *
- * @param list<array{kind: string, text: string}> $extra
+ * @param list<array{kind: string, text: string, link?: array{href: string, text: string}|null}> $extra
  */
 function p202_account_render_flashes(array $extra = []): string
 {
     $html = '';
     foreach (array_merge(p202_account_take_flashes(), $extra) as $flash) {
-        $html .= p202_flash($flash['kind'], $flash['text']);
+        $html .= p202_flash($flash['kind'], $flash['text'], $flash['link'] ?? null);
     }
     return $html === '' ? '' : '<div data-p202-flashes>' . $html . '</div>';
 }
@@ -251,6 +320,19 @@ function p202_account_sign_in_attempt_pill(mixed $stored): string
 }
 
 /**
+ * Make the user's 202_users_pref row if there is none (inside the caller's
+ * transaction, when there is one). A user made outside the install, Account > Users and the API
+ * can have no row, and an UPDATE of it then stored nothing while the page
+ * said the setting was saved (J3AW). Every column but the key has a default.
+ */
+function p202_account_ensure_preferences_row(\Prosper202\Database\Connection $conn, int $userId): void
+{
+    $stmt = $conn->prepareWrite('INSERT IGNORE INTO `202_users_pref` (`user_id`) VALUES (?)');
+    $conn->bind($stmt, 'i', [$userId]);
+    $conn->executeUpdate($stmt);
+}
+
+/**
  * Save the profile form: the account row and the preferences row, in one
  * transaction.
  *
@@ -284,7 +366,41 @@ function p202_account_save_profile(\Prosper202\Database\Connection $conn, int $u
         $conn->bind($stmt, 'ssi', [$email, $timezone, $userId]);
         $conn->executeUpdate($stmt);
 
+        p202_account_ensure_preferences_row($conn, $userId);
         $stmt = $conn->prepareWrite('UPDATE `202_users_pref` SET ' . implode(', ', $assignments) . ' WHERE `user_id` = ?');
+        $conn->bind($stmt, $types . 'i', [...array_values($prefSet), $userId]);
+        $conn->executeUpdate($stmt);
+    });
+}
+
+/**
+ * Save preferences-row columns alone, in one transaction with the row made
+ * first when the account has none. Connection throws on a failed prepare,
+ * bind or execute, and nothing is saved then.
+ *
+ * @param array<string, string|int> $prefSet 202_users_pref column => value,
+ *   each already held to PreferenceRules
+ * @throws Throwable when nothing was saved
+ */
+function p202_account_save_preferences(\Prosper202\Database\Connection $conn, int $userId, array $prefSet): void
+{
+    if ($prefSet === []) {
+        throw new InvalidArgumentException('p202_account_save_preferences(): no preferences to save');
+    }
+    $assignments = [];
+    $types = '';
+    foreach ($prefSet as $column => $value) {
+        if (preg_match('/^[a-z_0-9]+$/', (string) $column) !== 1) {
+            throw new InvalidArgumentException("p202_account_save_preferences(): '$column' is not a column name");
+        }
+        $assignments[] = '`' . $column . '` = ?';
+        $types .= is_int($value) ? 'i' : 's';
+    }
+    $conn->transaction(static function () use ($conn, $userId, $prefSet, $assignments, $types): void {
+        p202_account_ensure_preferences_row($conn, $userId);
+        $stmt = $conn->prepareWrite(
+            'UPDATE `202_users_pref` SET ' . implode(', ', $assignments) . ' WHERE `user_id` = ?'
+        );
         $conn->bind($stmt, $types . 'i', [...array_values($prefSet), $userId]);
         $conn->executeUpdate($stmt);
     });
@@ -315,6 +431,7 @@ function p202_account_save_currency(\Prosper202\Database\Connection $conn, int $
     // same two steps (Prosper202\User\CurrencyChange).
     $updates = \Prosper202\User\CurrencyChange::plan($conn, $userId, $currency, $storedCurrency, $rate);
     $conn->transaction(static function () use ($conn, $userId, $currency, $storedCurrency, $updates): void {
+        p202_account_ensure_preferences_row($conn, $userId);
         $stmt = $conn->prepareWrite('UPDATE `202_users_pref` SET `user_account_currency` = ? WHERE `user_id` = ?');
         $conn->bind($stmt, 'si', [$currency, $userId]);
         $conn->executeUpdate($stmt);
@@ -352,11 +469,13 @@ function p202_account_save_currency(\Prosper202\Database\Connection $conn, int $
  * @param array<string, string|int|null> $userSet  202_users column => value; the
  *   column names are the caller's own literals, never the request's
  * @param (callable(int): mixed)|null $onCreate  run with the new user's id, for a create only
+ * @param int|null $actorUserId  the signed-in account saving it, granted the user when the
+ *   role is Publisher (PublisherCredit::grantWithRole())
  * @return int the user's id
  * @throws DomainException when the edited user is not there any more
  * @throws Throwable when nothing was saved
  */
-function p202_account_save_user(\Prosper202\Database\Connection $conn, ?int $editUserId, array $userSet, int $roleId, ?callable $onCreate = null): int
+function p202_account_save_user(\Prosper202\Database\Connection $conn, ?int $editUserId, array $userSet, int $roleId, ?callable $onCreate = null, ?int $actorUserId = null): int
 {
     if ($userSet === []) {
         throw new InvalidArgumentException('p202_account_save_user(): nothing to save');
@@ -374,7 +493,8 @@ function p202_account_save_user(\Prosper202\Database\Connection $conn, ?int $edi
     $revokes = array_key_exists('user_pass', $userSet) || (array_key_exists('user_active', $userSet)
         && !\Prosper202\User\UserStanding::isActive($userSet['user_active']));
 
-    return $conn->transaction(static function () use ($conn, $editUserId, $assignments, $types, $values, $roleId, $onCreate, $revokes): int {
+    return $conn->transaction(static function () use ($conn, $editUserId, $assignments, $types, $values, $roleId, $onCreate, $revokes, $actorUserId): int {
+        $roleHeld = false;
         if ($editUserId !== null) {
             $stmt = $conn->prepareWrite('SELECT `user_id` FROM `202_users` WHERE `user_id` = ? AND `user_deleted` != 1 FOR UPDATE');
             $conn->bind($stmt, 'i', [$editUserId]);
@@ -388,6 +508,11 @@ function p202_account_save_user(\Prosper202\Database\Connection $conn, ?int $edi
             if ($revokes) {
                 \Prosper202\User\RememberMeKeys::revokeAll($conn, $userId);
                 \Prosper202\User\SessionGeneration::bump($conn, $userId);
+            }
+            if ($actorUserId !== null) {
+                $stmt = $conn->prepareWrite('SELECT 1 AS `held` FROM `202_user_role` WHERE `user_id` = ? AND `role_id` = ? LIMIT 1');
+                $conn->bind($stmt, 'ii', [$userId, $roleId]);
+                $roleHeld = $conn->fetchOne($stmt) !== null;
             }
             $stmt = $conn->prepareWrite('DELETE FROM `202_user_role` WHERE `user_id` = ?');
             $conn->bind($stmt, 'i', [$userId]);
@@ -413,6 +538,10 @@ function p202_account_save_user(\Prosper202\Database\Connection $conn, ?int $edi
         $stmt = $conn->prepareWrite('INSERT INTO `202_user_role` (`user_id`, `role_id`) VALUES (?, ?)');
         $conn->bind($stmt, 'ii', [$userId, $roleId]);
         $conn->executeInsert($stmt);
+        // Only a role newly given grants: a revoked grant stays gone when the user is edited.
+        if ($actorUserId !== null && !$roleHeld) {
+            (new \Prosper202\Click\PublisherCredit($conn))->grantWithRole($actorUserId, $userId, $roleId, time());
+        }
         if ($editUserId === null && $onCreate !== null) {
             $onCreate($userId);
         }
@@ -440,7 +569,8 @@ function p202_account_save_user(\Prosper202\Database\Connection $conn, ?int $edi
  * @return list<array<string, mixed>>  ref, prefix, created_at, scope (null
  *   when the install has no scope column), label, watcher_token for an AI
  *   connection's key (null otherwise), and the key's last use and ending
- *   (use_recorded false, and each null, before the upgrade adds the columns)
+ *   (use_recorded false, and each null, before the upgrade adds the columns),
+ *   and device_name for a key an app signed in for (null otherwise)
  * @throws Throwable when the keys cannot be read
  */
 function p202_account_api_keys(mysqli $db, int $userId): array
@@ -451,7 +581,7 @@ function p202_account_api_keys(mysqli $db, int $userId): array
     $conn = new \Prosper202\Database\Connection($db);
     $columns = \Prosper202\User\ApiKeyStore::columns($db) . ', created_at'
         . ($hasScope ? ', scope' : '') . ($hasLabel ? ', label' : '')
-        . \Prosper202\User\ApiKeyStore::useColumns($db);
+        . \Prosper202\User\ApiKeyStore::useColumns($db) . \Prosper202\User\ApiKeyStore::deviceColumn($db);
     $hasUse = \Api\V3\Auth::apiKeyUseColumnsExist($db);
     $stmt = $conn->prepareRead('SELECT ' . $columns
         . ' FROM 202_api_keys WHERE user_id = ?' . \Prosper202\User\ApiKeyStore::listedCondition($db, time())
@@ -474,6 +604,7 @@ function p202_account_api_keys(mysqli $db, int $userId): array
             'last_used_api' => isset($row['last_used_api']) ? (string) $row['last_used_api'] : null,
             'last_used_client' => isset($row['last_used_client']) ? (string) $row['last_used_client'] : null,
             'ends_at' => isset($row['ends_at']) ? (int) $row['ends_at'] : null,
+            'device_name' => isset($row['device_name']) ? (string) $row['device_name'] : null,
         ];
     }
     return $keys;
@@ -482,7 +613,8 @@ function p202_account_api_keys(mysqli $db, int $userId): array
 /**
  * What a key's row says of its last use and its ending, as text, and whether
  * Replace is offered: not before the upgrade adds the columns, not for a key
- * already replaced, and not for an AI app's key (its app connects again).
+ * already replaced, and not for an AI app's or a signed-in device's key (its
+ * app connects or signs in again).
  * The client is the request's own User-Agent, so it is shown as its words.
  *
  * @param array<string, mixed> $key one of p202_account_api_keys()
@@ -516,17 +648,103 @@ function p202_account_key_use(array $key, int $now): array
         'ending' => $ending,
         'ended' => $ended,
         'replaceable' => $key['ends_at'] === null
+            && !isset($key['device_name'])
             && !\Api\V3\Support\AiConnect::isConnectionLabel($key['label'] ?? null),
     ];
 }
 
-/** The IPQualityScore card's description on Account › API integrations. */
-function p202_ipqs_card_desc(): string
+/**
+ * What a key may do, in words, and its pill's tone: the same reading
+ * api/v3/Auth.php applies.
+ *
+ * @return array{0: string, 1: string}
+ */
+function p202_account_key_scope(mixed $raw): array
 {
-    return 'Score your clicks for fraud. A few minutes after a click arrives, IPQualityScore scores its visitor’s'
-        . ' IP address, and a click scoring ' . \Prosper202\Fraud\IpqsScoring::FRAUD_THRESHOLD . ' or more (out'
-        . ' of 100) is filtered out of your reports: Visitors shows it as "Filtered: fraud score", and its Not fraud'
-        . ' button counts it again and always counts that address from then on.';
+    $scopes = \Api\V3\Auth::parseScopes((string) ($raw ?? ''));
+    if (in_array('*', $scopes, true)) {
+        return ['full access', ''];
+    }
+    if (in_array(\Api\V3\Auth::MALFORMED_SCOPE, $scopes, true)) {
+        return ['scope unreadable · refused everywhere', ' p202-pill--bad'];
+    }
+    return [implode(', ', $scopes), ' p202-pill--accent'];
+}
+
+/**
+ * Revokes the key of $userId's that a page names by its ref
+ * (ApiKeyStore::ref(), never the key), and says how it went as flashes. An
+ * AI connection is its key, so this ends one the same way. True when a key
+ * was removed. Whether $revokedBy may revoke $userId's keys is the page's to
+ * have asked; $whose names the user when it is another's.
+ */
+function p202_account_revoke_key(mysqli $db, int $userId, mixed $ref, int $revokedBy, ?string $whose = null): bool
+{
+    $missing = 'That API key was not found on this account; nothing was revoked.';
+    if (!is_string($ref) || !\Prosper202\User\ApiKeyStore::isRef($ref)) {
+        p202_account_flash('warn', $missing);
+        return false;
+    }
+    // An AI connection's watchers end first; best effort, the key goes either way.
+    $watchersEnded = (new \Api\V3\Support\AiWatchers())->stopBeforeDelete($db, $userId, null, $ref);
+    try {
+        $revoked = \Prosper202\User\RevokedKeys::revoke($db, $userId, \Prosper202\User\ApiKeyStore::matchRef($db, $ref), $revokedBy, time());
+    } catch (\Prosper202\Database\Exceptions\QueryException | \Api\V3\AuthException | \mysqli_sql_exception $failed) {
+        error_log('An API key could not be revoked: ' . $failed->getMessage());
+        p202_account_flash('bad', 'The API key could not be revoked. It still works; try again.');
+        return false;
+    }
+    if ($revoked === null) {
+        p202_account_flash('warn', $missing);
+        return false;
+    }
+    p202_account_flash('ok', ($whose === null ? 'API key revoked.' : 'API key of ' . $whose . ' revoked.') . ' Anything still using it is refused from now on.');
+    if (!$revoked['kept']) {
+        p202_account_flash('warn', 'What it did could not be kept, so Key activity no longer shows it.');
+    }
+    $waiting = p202_account_waiting_proposals($revoked['waiting']);
+    if ($waiting !== null) {
+        p202_account_flash('warn', $waiting, ['href' => get_absolute_url() . \Prosper202\Proposals\ProposalNotices::PAGE, 'text' => 'Open Proposed changes']);
+    }
+    if (!$watchersEnded) {
+        p202_account_flash('warn', 'Tracking202\'s MCP server did not confirm that this key\'s watchers stopped;'
+            . ' without the key they can read nothing more.');
+    }
+    return true;
+}
+
+/** What is said of a revoked key's proposals that still wait; null for none. $waiting is null when they could not be read. */
+function p202_account_waiting_proposals(?int $waiting): ?string
+{
+    return match ($waiting) {
+        0 => null,
+        null => 'Whether any of its proposals still wait could not be read.',
+        1 => '1 of its proposals still waits for an answer.',
+        default => number_format($waiting) . ' of its proposals still wait for an answer.',
+    };
+}
+
+/**
+ * How a key's row ends it: a signed-in device's reads "Sign out this device…".
+ * Both post remove_rest_api_key, which deletes the key.
+ *
+ * @param array<string, mixed> $key one of p202_account_api_keys()
+ * @return array{button: string, confirm: string}
+ */
+function p202_account_key_ending_words(array $key): array
+{
+    if (isset($key['device_name'])) {
+        return [
+            'button' => 'Sign out this device…',
+            'confirm' => 'Sign out ' . (string) $key['device_name'] . '? The app there is refused from its next request'
+                . ' and has to sign in again. A key that app made for something else is not removed: check this list for it.',
+        ];
+    }
+    return [
+        'button' => 'Revoke…',
+        'confirm' => 'Revoke this API key? Anything still using it is refused from the next request.'
+            . ' Your other keys keep working.',
+    ];
 }
 
 /**

@@ -1,0 +1,146 @@
+[sync]
+copy setup to another install
+push campaigns from staging to production
+Sync entities from one profile to another
+sync
+sync staging to production
+copy everything between servers
+push setup to profile
+copy my campaigns from the old install over
+make server b match server a
+transfer all entities from "us" to "eu" profile
+overwrite whatever's different on the target install
+bring my backup tracker up to date with main
+move my whole setup over to another prosper202
+new vps is ready and i want the offers, sources and landing pages from the old tracker put on it
+see what would be copied from staging to live without really doing it, then i'll run it
+sending setup from client1 to client2, dont stop if a few records fail, just keep going
+copy campaigns between installs
+mirror one tracker
+push our setup from old server to new
+make the backup install match the main one
+bring everything from profile east into west
+overwrite target records that differ from the source
+i changed offers on staging, carry them to live
+duplicate all trackers and sources onto a second install
+the client bought his own server and wants the same campaigns, sources and pages there, so transfer them from ours
+do a trial run of moving the setup from profile agency to profile acme, and list what would be written
+some records will fail validation on the other install, but carry on with the rest while copying main to eu
+copy it all across
+make both installs match
+send my setup across
+copy my test machine's setup to live
+what would copying to the new server change
+bring the backup tracker in line with main
+push my products and links from laptop to live
+i have two copies of this program and want everything from the first to appear in the second
+we got a better server and i don't want to type in all of my offers again, carry them across
+the second machine has older versions of some offers, overwrite those with what's on the main one
+push staging to prod
+mirror boxA to boxB
+clone setup across installs
+copy campaigns, sources from US tracker to EU
+prod wins, overwrite whatever differs on the backup box
+replicate setup to client's server, skip rows that error
+dry run moving everything from dev over to live
+opened a second tracker for a client, want our offers, landers and sources carried across from the main one
+failover box is a month behind, bring it level with the primary and force the mismatched records
+migrating hosts this weekend, get all entities from oldbox into newbox and show the plan before writing
+
+[sync history]
+past copies between two installs
+log of previous server syncs
+when did we last copy servers
+Show sync history between profiles
+sync history
+past syncs
+last sync when
+what happened in previous copies between staging and prod
+all the past copy runs, us to eu
+did last night's copy from staging actually run
+show me earlier syncs between these two profiles
+how often has the main server been copied over
+log of past sync runs with their results
+my colleague says he pushed the setup over last thursday, is there any record of that run
+trying to work out when those campaigns landed on the backup install, show the previous runs for that pair
+some records on prod got overwritten this month and i want to look back over every sync we did
+previous install copies
+sync runs staging production
+show earlier copy jobs, main install to backup
+did last night's transfer to the live server finish?
+how often has profile a been copied to b?
+look back at previous syncs from main to eu
+which past transfers to the eu install had failures?
+record of what was pushed to production, and when
+an offer is missing on the second install, so go through the earlier transfers there to see when they ran
+the user claims somebody copied staging over production last week, and i want to find that run in past ones
+for our change report, gather all transfers that were carried out from the agency profile to the client's profile
+when servers last copied
+past transfers between servers
+past server copying runs
+how often have we copied from test to live
+earlier times the two servers were matched up
+was anything carried across while i was away
+which copies failed before this one
+my partner says he moved the setup to the new server in november, is there any record of that happening
+something on the live server got overwritten, so show me each time things were carried over from the other one
+i forgot whether i already sent my changes across or only planned to, look back at the previous runs
+past staging-prod pushes
+last sync between boxes
+previous replication runs
+past transfers between the two trackers last week
+did Friday's push to the EU install go through
+log of earlier copies from main to backup
+how many times have we mirrored agency to client
+records doubled up on the EU box, look up each earlier run between both profiles and its outcome
+handover doc needs dates of every push we made from dev to live since the summer
+backup box looks odd, I want the record of prior runs from primary to it before I run another
+
+[sync status]
+are my two installs in step
+check drift between servers
+Show sync status and drift summary between profiles
+sync status
+servers out of sync?
+drift between profiles
+is my backup tracker still matching the main one
+how far apart are staging and prod
+summary of how much differs from us to eu
+are the two installs in step right now
+do i need another sync or are we good
+check whether production has drifted from the staging setup
+we changed a bunch of payouts on the main server, how out of date is the second install now
+i don't need every single difference, just a quick count of what's drifted between client1 and client2
+is the copy from old server to new server complete, or are there still things not carried over
+are installs in sync?
+sync status staging production
+has the second server fallen behind the first?
+how many records differ between main and backup?
+is anything waiting to be copied over to live?
+summarize how far staging has drifted from production
+does the eu install still match the us one?
+quick check that both trackers hold the same setup
+before launching on the new server, tell me in short whether its campaigns still correspond with the old one
+we copied the setup a month ago and people kept editing, so summarize how out of step they are
+i should decide if another transfer is worthwhile, so start with the current gap between profile home and profile client
+are both servers same
+second server falling behind
+how different are they
+has the backup fallen behind the main one
+do both trackers still agree with each other
+did the live one drift since we last copied
+quick summary of what the second server is missing
+i changed a few offers this week, does the other install still match or need bringing up to date
+nothing should be copied yet, i only want to hear whether the two are in step and by how much
+we keep a spare server for emergencies and i need to know if it's current enough to rely on
+both boxes in step?
+staging drift from prod
+is backup tracker behind
+summary of what's out of line, US vs EU
+did the client install fall behind our master
+any mismatches since the last push to live
+how far has dev wandered from prod
+about to flip DNS to the failover tracker, tell me whether it's level with the primary right now
+two buyers edit offers on different installs, I need a quick read on whether the two have diverged
+weekly ops check: one line on whether the client's box still matches ours and when it was last brought up
+

@@ -77,6 +77,7 @@ final class GoalDefinition
         public readonly string $name,
         public readonly bool $triggerInstall,
         public readonly ?string $triggerEvent,
+        public readonly bool $serverOnly,
         public readonly array $where,
         public readonly string $thresholdKind,
         public readonly int $count,
@@ -130,6 +131,7 @@ final class GoalDefinition
         // trigger
         $triggerInstall = false;
         $triggerEvent = null;
+        $serverOnly = false;
         $where = [];
         if (!array_key_exists('trigger', $raw)) {
             $e['trigger'] = 'is required: {"event": "<name>"} or {"install": true}';
@@ -145,7 +147,13 @@ final class GoalDefinition
                 }
                 $triggerInstall = true;
             } else {
-                self::unknownKeys($t, ['event', 'where'], 'trigger', $e);
+                self::unknownKeys($t, ['event', 'where', 'server_only'], 'trigger', $e);
+                if (array_key_exists('server_only', $t)) {
+                    if (!is_bool($t['server_only'])) {
+                        $e['trigger.server_only'] = 'must be true or false';
+                    }
+                    $serverOnly = $t['server_only'] === true;
+                }
                 if (!array_key_exists('event', $t)) {
                     $e['trigger.event'] = 'is required unless the trigger is {"install": true}';
                 } elseif (!is_string($t['event']) || preg_match(self::EVENT_NAME, $t['event']) !== 1) {
@@ -346,6 +354,7 @@ final class GoalDefinition
             $name,
             $triggerInstall,
             $triggerEvent,
+            $serverOnly,
             $where,
             $thresholdKind,
             $count,
@@ -394,6 +403,9 @@ final class GoalDefinition
         $trigger = $this->triggerInstall
             ? ['install' => true]
             : ['event' => $this->triggerEvent, 'where' => $this->where];
+        if ($this->serverOnly) {
+            $trigger['server_only'] = true;
+        }
         $threshold = $this->thresholdKind === 'count'
             ? ['count' => $this->count]
             : ['sum' => ['prop' => $this->sumProp, 'gte' => self::formatUnits($this->sumGteUnits)]];
@@ -432,7 +444,7 @@ final class GoalDefinition
      */
     public function isPlainEvent(): bool
     {
-        return !$this->triggerInstall
+        return !$this->triggerInstall && !$this->serverOnly
             && $this->where === []
             && $this->thresholdKind === 'count' && $this->count === 1
             && $this->after === []

@@ -27,6 +27,8 @@ final class RotatorRuleTypesServedIntegrationTest extends TestCase
     private const ROTATOR = 7311;
     /** No rules, a URL default that takes the click id. */
     private const URL_DEFAULT = 7312;
+    /** One keyword rule and the default, both the auto-monetizer earlier versions offered. */
+    private const MONETIZER = 7313;
     private const TRACKER = 7331;
     private const PUBLIC = 100000;
 
@@ -56,7 +58,10 @@ final class RotatorRuleTypesServedIntegrationTest extends TestCase
             [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log,
                 '-S', "127.0.0.1:$port", '-t', dirname(__DIR__, 2)],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
-            $pipes
+            $pipes,
+            null,
+            // Visitors stand in through X-Forwarded-For from this machine (TrustedProxies).
+            ['P202_TRUSTED_PROXIES' => '127.0.0.1'] + getenv()
         );
         self::$base = "http://127.0.0.1:$port";
         for ($i = 0; $i < 50; $i++) {
@@ -106,14 +111,15 @@ final class RotatorRuleTypesServedIntegrationTest extends TestCase
         self::q('INSERT INTO 202_users_pref SET user_id = ' . self::OWNER
             . ", user_pref_privacy = 'disabled', user_keyword_searched_or_bidded = 'bidded'");
         $rotators = [
-            self::ROTATOR => ['rule types', 'https://default.example/'],
-            self::URL_DEFAULT => ['url default', 'https://default.example/?s=[[subid]]'],
+            self::ROTATOR => ['rule types', 'https://default.example/', null],
+            self::URL_DEFAULT => ['url default', 'https://default.example/?s=[[subid]]', null],
+            self::MONETIZER => ['monetizer', null, 'true'],
         ];
-        foreach ($rotators as $id => [$name, $url]) {
+        foreach ($rotators as $id => [$name, $url, $monetizer]) {
             self::row('202_rotators', [
                 'id' => $id, 'public_id' => $id + self::PUBLIC, 'user_id' => self::OWNER,
                 'name' => $name, 'default_url' => $url, 'default_campaign' => null,
-                'default_lp' => null,
+                'default_lp' => null, 'auto_monetizer' => $monetizer,
             ]);
             self::row('202_trackers', [
                 'tracker_id' => self::trackerOf($id), 'user_id' => self::OWNER,
@@ -122,6 +128,13 @@ final class RotatorRuleTypesServedIntegrationTest extends TestCase
                 'rotator_id' => $id, 'click_cloaking' => 0, 'tracker_time' => time(),
             ]);
         }
+        self::row('202_rotator_rules', [
+            'id' => 7360, 'rotator_id' => self::MONETIZER, 'rule_name' => 'monetizer rule', 'status' => 1, 'position' => 1,
+        ]);
+        self::row('202_rotator_rules_criteria', [
+            'rotator_id' => self::MONETIZER, 'rule_id' => 7360, 'type' => 'c1', 'statement' => 'is', 'value' => 'spring',
+        ]);
+        self::row('202_rotator_rules_redirects', ['rule_id' => 7360, 'auto_monetizer' => 'true', 'weight' => '0', 'name' => '']);
         // Another account's click stored these first, in other casing: the lookup is shared and case-insensitive.
         self::q("INSERT INTO 202_utm_source SET utm_source = 'R7FX-Cased'");
         self::q("INSERT INTO 202_keywords SET keyword = 'R7FX Cased KW'");
@@ -290,6 +303,30 @@ final class RotatorRuleTypesServedIntegrationTest extends TestCase
         [$status, $headers] = self::get($offer, $ip, 'https://lp.example/landing', 'tracking202subid=' . $click);
         self::assertSame(302, $status, $headers . $this->serverLog());
         self::assertSame($host . '?s=' . $click, self::location($headers), 'the landing page\'s offer link');
+    }
+
+    /**
+     * A redirector kept from a version that offered the auto-monetizer still
+     * sends its visitors somewhere, by a rule and by the default.
+     *
+     * @return iterable<string, array{string, string}> link query, address
+     */
+    public static function monetizerVisits(): iterable
+    {
+        yield 'a rule' => ['&c1=spring', '198.51.100.33'];
+        yield 'the default' => ['&c1=autumn', '198.51.100.34'];
+    }
+
+    /** @dataProvider monetizerVisits */
+    public function testAnAutoMonetizerRedirectorSendsItsVisitorOn(string $query, string $ip): void
+    {
+        [$status, $headers] = self::get('/tracking202/redirect/rtr.php?t202id=' . (self::trackerOf(self::MONETIZER) + self::PUBLIC) . $query, $ip);
+        self::assertSame(302, $status, $headers . $this->serverLog());
+        self::assertStringStartsWith('http://prosper202.com', self::location($headers), $headers);
+
+        $offer = '/tracking202/redirect/offrtr.php?rpi=' . (self::MONETIZER + self::PUBLIC);
+        [, $headers] = self::get($offer, $ip, 'https://lp.example/landing', 'tracking202subid=' . $this->lastClick());
+        self::assertSame('http://prosper202.com', self::location($headers), 'the landing page\'s offer link agrees');
     }
 
     private function lastClick(): int

@@ -24,7 +24,7 @@ final class DestinationStore
     public const SECRET_NAME = 'destination_credential';
     public const MAX_PER_ACCOUNT = 25;
     /** The settings every type takes. */
-    public const COMMON_SETTINGS = ['campaign_ids', 'send_user_data', 'consent'];
+    public const COMMON_SETTINGS = ['campaign_ids', 'send_user_data', 'consent', 'ip_address', RefundRate::SETTING];
     private const MAX_CAMPAIGNS = 500;
     private const AAD = 'p202-destination-credential-v1|';
     private const COLUMNS = 'destination_id, user_id, type, name, enabled, settings, credentials, created_at, updated_at';
@@ -49,6 +49,9 @@ final class DestinationStore
             Ga4Destination::TYPE => new Ga4Destination(),
             GoogleAdsDestination::TYPE => new GoogleAdsDestination(),
             OpenAiAdsDestination::TYPE => new OpenAiAdsDestination(),
+            MetaCapiDestination::TYPE => new MetaCapiDestination(),
+            TikTokEventsDestination::TYPE => new TikTokEventsDestination(),
+            LinkedInCapiDestination::TYPE => new LinkedInCapiDestination(),
         ];
     }
 
@@ -84,6 +87,7 @@ final class DestinationStore
         $adapter = $this->type($type);
         $name = self::name($name);
         [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $credentials);
+        $settings = self::strategySince($adapter, null, $settings, $now);
         $id = $this->atomically(function () use ($userId, $type, $name, $settings, $credentials, $now): int {
             $count = $this->conn->prepareWrite('SELECT COUNT(*) AS n FROM `' . TableRegistry::DESTINATIONS . '` WHERE user_id = ? AND deleted_at IS NULL FOR UPDATE');
             $this->conn->bind($count, 'i', [$userId]);
@@ -119,15 +123,19 @@ final class DestinationStore
      * Change what $patch names: name, enabled, settings (replaced whole) and
      * credentials (replaced whole; with $keepUnnamedCredentials, a credential
      * the patch leaves out keeps its stored value, as a form whose blank
-     * secret means "keep" needs). Null when the account has no such destination.
+     * secret means "keep" needs; with $keepUnnamedSettings, the same of a
+     * setting). A setting kept as stored is not asked again whether the
+     * campaigns and traffic source account it names are the account's: they
+     * were when it was stored, and one deleted since does not stand in the
+     * way of a new key. Null when the account has no such destination.
      *
      * @param array<string, mixed> $patch
      * @return array<string, mixed>|null
      */
-    public function update(int $userId, int $destinationId, array $patch, int $now, bool $keepUnnamedCredentials = false): ?array
+    public function update(int $userId, int $destinationId, array $patch, int $now, bool $keepUnnamedCredentials = false, bool $keepUnnamedSettings = false): ?array
     {
         // Read and written under one row lock, so two concurrent changes cannot lose one (CLAUDE.md #36).
-        $updated = $this->atomically(function () use ($userId, $destinationId, $patch, $now, $keepUnnamedCredentials): bool {
+        $updated = $this->atomically(function () use ($userId, $destinationId, $patch, $now, $keepUnnamedCredentials, $keepUnnamedSettings): bool {
             $lock = $this->conn->prepareWrite('SELECT ' . self::COLUMNS . ' FROM `' . TableRegistry::DESTINATIONS . '` WHERE destination_id = ? AND user_id = ? AND deleted_at IS NULL LIMIT 1 FOR UPDATE');
             $this->conn->bind($lock, 'ii', [$destinationId, $userId]);
             $row = $this->conn->fetchOne($lock);
@@ -147,17 +155,30 @@ final class DestinationStore
             }
             $storedJson = (string) $row['settings'];
             $credentials = null;
-            if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
+            if (array_key_exists('optimize', $patch)) {
+                // The strategy alone (setStrategy()): the stored settings, read under this lock, keep the rest.
+                if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch) || ($patch['optimize'] !== null && !is_array($patch['optimize']))) {
+                    throw new DestinationInputException('optimize', 'optimize is an object, set apart from settings and credentials.');
+                }
+                self::checkStrategySnapshot(self::storedSettings($storedJson), $patch);
+                $storedJson = self::json($this->withStrategy($userId, $row, $patch['optimize'], $now));
+            } elseif (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
                 // A null is refused below, never read as "keep" (CLAUDE.md #4).
-                $settings = array_key_exists('settings', $patch)
-                    ? $patch['settings']
-                    : self::storedSettings($storedJson);
+                $held = self::storedSettings($storedJson);
+                $settings = array_key_exists('settings', $patch) ? $patch['settings'] : $held;
                 if (array_key_exists('credentials', $patch) && !is_array($patch['credentials'])) {
                     throw new DestinationInputException('credentials', 'credentials must be an object; leave it out to keep the stored ones.');
                 }
                 $given = $patch['credentials'] ?? null;
                 if (!is_array($settings) || ($given !== null && !is_array($given))) {
                     throw new DestinationInputException(is_array($settings) ? 'credentials' : 'settings', 'settings and credentials must be objects.');
+                }
+                $kept = [];
+                if (!array_key_exists('settings', $patch)) {
+                    $kept = array_keys($held);
+                } elseif ($keepUnnamedSettings) {
+                    $kept = array_keys(array_diff_key($held, $settings));
+                    $settings += $held;
                 }
                 $adapter = $this->type((string) $row['type']);
                 // The key is read (and minted, as writeCredentials() would) outside the forgiving decode, so a
@@ -168,7 +189,8 @@ final class DestinationStore
                 if ($given !== null && $keepUnnamedCredentials) {
                     $given += array_intersect_key($stored, array_flip($adapter->credentialKeys()));
                 }
-                [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $given);
+                [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $given, $kept);
+                $settings = self::strategySince($adapter, $held, $settings, $now);
                 $storedJson = self::json($settings);
                 if ($credentials !== null && $adapter instanceof AuthorisedDestination && $stored !== []) {
                     // Typed credentials never carry the grant; it stays while it is the same client's.
@@ -182,7 +204,7 @@ final class DestinationStore
             if ($credentials !== null) {
                 $this->writeCredentials($userId, $destinationId, $credentials);
             }
-            if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
+            if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch) || array_key_exists('optimize', $patch)) {
                 // Conversions waiting for the operator to mend the destination go out with the next run.
                 $this->releaseWaiting($userId, $destinationId, $now);
             }
@@ -191,6 +213,105 @@ final class DestinationStore
         });
 
         return $updated ? $this->get($userId, $destinationId) : null;
+    }
+
+    /**
+     * Set a ChatGPT Ads destination's optimization strategy ($optimize, as
+     * StrategySettings::validate() takes it; null takes it off) and keep its
+     * other settings as stored, read under the update's row lock. Null when
+     * the account has no such destination.
+     *
+     * @param array<string, mixed>|null $optimize
+     * @param array<string, mixed> $guard Optional original strategy, including explicit absence.
+     * @return array<string, mixed>|null
+     */
+    public function setStrategy(int $userId, int $destinationId, ?array $optimize, int $now, array $guard = []): ?array
+    {
+        $patch = ['optimize' => $optimize] + array_intersect_key($guard, ['expected_optimize' => true]);
+
+        return $this->update($userId, $destinationId, $patch, $now);
+    }
+
+    /**
+     * The strategy setStrategy() would store, checked as it checks it,
+     * without writing: the dry run's answer. Null when the account has no
+     * such destination.
+     *
+     * @param array<string, mixed>|null $optimize
+     * @param array<string, mixed> $guard Optional original strategy, including explicit absence.
+     * @return array{optimize: array<string, mixed>|null}|null
+     */
+    public function strategyPreview(int $userId, int $destinationId, ?array $optimize, int $now, array $guard = []): ?array
+    {
+        $row = $this->row($userId, $destinationId);
+        if ($row === null) {
+            return null;
+        }
+        self::checkStrategySnapshot(self::storedSettings((string) $row['settings']), $guard);
+        $settings = $this->withStrategy($userId, $row, $optimize, $now);
+
+        return ['optimize' => is_array($settings['optimize'] ?? null) ? $settings['optimize'] : null];
+    }
+
+    /**
+     * A read followed by a full replacement must still refer to the same
+     * strategy. Compare under the write lock on apply, even after a preview.
+     *
+     * @param array<string, mixed> $settings
+     * @param array<string, mixed> $guard
+     */
+    private static function checkStrategySnapshot(array $settings, array $guard): void
+    {
+        if (!array_key_exists('expected_optimize', $guard)) {
+            return;
+        }
+        $expected = $guard['expected_optimize'];
+        $current = $settings['optimize'] ?? null;
+        // JSON object order can change on a round trip through a CLI map.
+        if (is_array($expected) && is_array($current)) {
+            ksort($expected);
+            ksort($current);
+        }
+        if ($expected !== $current) {
+            throw new DestinationInputException(
+                'expected_optimize',
+                'The saved strategy differs from the original. Read it again and submit a new change.'
+            );
+        }
+    }
+
+    /**
+     * The row's stored settings with $optimize in place of its strategy. A
+     * strategy that ends off keeps the rest as stored, unchecked: turning it
+     * off must not fail on a campaign deleted since the settings were saved.
+     * One that ends on is checked with every other setting, as a save is.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, mixed>|null $optimize
+     * @return array<string, mixed>
+     */
+    private function withStrategy(int $userId, array $row, ?array $optimize, int $now): array
+    {
+        $adapter = $this->type((string) $row['type']);
+        if (!$adapter instanceof OpenAiAdsDestination) {
+            throw new DestinationInputException('optimize', 'The optimization strategy is for a ChatGPT Ads destination; this one sends to ' . (string) $row['type'] . '.');
+        }
+        $stored = self::storedSettings((string) $row['settings']);
+        $settings = $stored;
+        unset($settings['optimize']);
+        if ($optimize !== null) {
+            $settings['optimize'] = $optimize;
+        }
+        $overrides = is_array($stored['event_types'] ?? null) ? array_values($stored['event_types']) : [];
+        $types = array_values(array_unique(array_filter([$stored['event_type'] ?? null, ...$overrides], 'is_string')));
+        $next = OpenAiStrategy\StrategySettings::validate($optimize, $types);
+        if ($next !== null && $next['enabled'] === true) {
+            [$settings] = $this->settings($userId, $adapter, $settings, null);
+        } elseif ($next !== null) {
+            $settings['optimize'] = $next;
+        }
+
+        return self::strategySince($adapter, $stored, $settings, $now);
     }
 
     /** Soft delete; what it had queued and not sent is cancelled. Whether there was one. */
@@ -238,13 +359,23 @@ final class DestinationStore
         });
     }
 
-    /** The destination's waiting conversions made due now (one still too recent for its platform just waits again, uncounted). */
+    /** The destination's waiting conversions and corrections made due now (one still too recent for its platform just waits again, uncounted). */
     private function releaseWaiting(int $userId, int $destinationId, int $now): void
     {
         $due = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` SET next_attempt_at = ? WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind = 'conversion' AND next_attempt_at > ?");
+            . "` SET next_attempt_at = ? WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind IN ('conversion', 'correction') AND next_attempt_at > ?");
         $this->conn->bind($due, 'iiii', [$now, $destinationId, $userId, $now]);
         $this->conn->executeUpdate($due);
+    }
+
+    /** How many conversions the destination has still to send; what is sent is read from its settings then. */
+    public function queued(int $userId, int $destinationId): int
+    {
+        $stmt = $this->conn->prepareWrite('SELECT COUNT(*) AS n FROM `' . TableRegistry::DESTINATION_DELIVERIES
+            . "` WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind = 'conversion'");
+        $this->conn->bind($stmt, 'ii', [$destinationId, $userId]);
+
+        return (int) ($this->conn->fetchOne($stmt)['n'] ?? 0);
     }
 
     /** The key OAuth states are signed with: derived from the credential key, never the key itself. */
@@ -296,6 +427,23 @@ final class DestinationStore
         return $ids;
     }
 
+    /**
+     * The campaigns read settings name; empty for every campaign.
+     *
+     * @param array<string, mixed> $settings
+     * @return list<int>
+     * @throws DestinationInputException for a list that cannot be read, which is not "every campaign"
+     */
+    public static function campaignsOf(array $settings): array
+    {
+        $ids = $settings['campaign_ids'] ?? null;
+        if (!is_array($ids)) {
+            throw new DestinationInputException('settings.campaign_ids', 'This destination\'s campaign filter cannot be read; save its campaigns again.');
+        }
+
+        return array_values(array_filter($ids, 'is_int'));
+    }
+
     /** @return array<string, mixed> */
     private static function storedSettings(string $json): array
     {
@@ -306,13 +454,14 @@ final class DestinationStore
     }
 
     /**
-     * The framework's settings (campaign_ids, send_user_data, consent) and the type's.
+     * The framework's settings (campaign_ids, send_user_data, consent, ip_address, refund_rate) and the type's.
      *
      * @param array<string, mixed> $settings
      * @param array<string, mixed>|null $credentials
+     * @param list<int|string> $kept the settings that are as stored: whose the ids in them are is not asked again
      * @return array{0: array<string, mixed>, 1: array<string, mixed>|null}
      */
-    private function settings(int $userId, DestinationType $adapter, array $settings, ?array $credentials): array
+    private function settings(int $userId, DestinationType $adapter, array $settings, ?array $credentials, array $kept = []): array
     {
         // A key nobody reads is refused, not dropped (CLAUDE.md #4).
         foreach ([['settings', $settings, [...self::COMMON_SETTINGS, ...$adapter->settingKeys()]], ['credentials', $credentials ?? [], $adapter->credentialKeys()]] as [$what, $given, $known]) {
@@ -321,6 +470,12 @@ final class DestinationStore
                     throw new DestinationInputException($what . '.' . $key, $what . '.' . $key . ' is not a field this destination takes; it takes ' . implode(', ', $known) . '.');
                 }
             }
+        }
+        if ($adapter instanceof MetaCapiDestination && ($settings['action_source'] ?? '') === '') {
+            // Chosen from the account's sales, as Setup › Destinations' default is: a website event fails
+            // unsent for every sale that came by postback or API.
+            $settings['action_source'] = MetaCapiDestination::actionSourceFor($this->conn, $userId, ($settings['send_user_data'] ?? false) === true, time(),
+                is_array($settings['campaign_ids'] ?? null) ? $settings['campaign_ids'] : [])['action_source'];
         }
         [$own, $credentials] = $adapter->validate($settings, $credentials);
         $campaigns = array_key_exists('campaign_ids', $settings) ? $settings['campaign_ids'] : [];
@@ -334,14 +489,21 @@ final class DestinationStore
             }
             $ids[$id] = $id;
         }
-        $this->ownCampaigns($userId, array_values($ids), 'settings.campaign_ids');
         // A type's per-campaign mapping names campaigns too (Google Ads' conversion action, ChatGPT Ads' event type).
-        $this->ownCampaigns($userId, array_map('intval', array_keys((array) ($own['campaign_conversion_actions'] ?? []))), 'settings.campaign_conversion_actions');
-        $this->ownCampaigns($userId, array_map('intval', array_keys((array) ($own['event_types'] ?? []))), 'settings.event_types');
-        if (isset($own['ppc_account_id'])) {
+        foreach ([
+            'campaign_ids' => array_values($ids),
+            'campaign_conversion_actions' => array_map('intval', array_keys((array) ($own['campaign_conversion_actions'] ?? []))),
+            'event_types' => array_map('intval', array_keys((array) ($own['event_types'] ?? []))),
+        ] as $key => $named) {
+            if (!in_array($key, $kept, true)) {
+                $this->ownCampaigns($userId, $named, 'settings.' . $key);
+            }
+        }
+        if (isset($own['ppc_account_id']) && !in_array('ppc_account_id', $kept, true)) {
             $this->ownTrafficSource($userId, (int) $own['ppc_account_id']);
         }
-        $sendUserData = $settings['send_user_data'] ?? false;
+        // Absent takes the default; a null is refused, never read as one (CLAUDE.md #4).
+        $sendUserData = array_key_exists('send_user_data', $settings) ? $settings['send_user_data'] : false;
         if (!is_bool($sendUserData)) {
             throw new DestinationInputException('settings.send_user_data', 'send_user_data must be true or false.');
         }
@@ -358,11 +520,27 @@ final class DestinationStore
             }
         }
 
+        $ip = array_key_exists('ip_address', $settings) ? $settings['ip_address'] : VisitorIp::FULL;
+        if (!is_string($ip) || !in_array($ip, VisitorIp::VALUES, true)) {
+            throw new DestinationInputException('settings.ip_address', 'ip_address must be one of: ' . implode(', ', VisitorIp::VALUES) . '.');
+        }
+
+        // Absent, the account's learned rate (or the default) applies; a fixed one is kept only when given.
+        $refundRate = null;
+        if (array_key_exists(RefundRate::SETTING, $settings)) {
+            if ($adapter instanceof CorrectingDestination) {
+                throw new DestinationInputException('settings.' . RefundRate::SETTING, RefundRate::SETTING . ' is not a setting this destination takes: '
+                    . $adapter->platform() . ' takes each refund back, so its sales go at their value.');
+            }
+            $refundRate = RefundRate::parse($settings[RefundRate::SETTING]);
+        }
+
         return [$own + [
             'campaign_ids' => array_values($ids),
             'send_user_data' => $sendUserData,
             'consent' => array_filter($consent, static fn ($v): bool => $v !== null),
-        ], $credentials];
+        ] + ($ip === VisitorIp::FULL ? [] : ['ip_address' => $ip])
+          + ($refundRate === null ? [] : [RefundRate::SETTING => $refundRate]), $credentials];
     }
 
     /**
@@ -486,7 +664,7 @@ final class DestinationStore
     /**
      * The latest wait only the operator ends (SendResult::FOR_OPERATOR: not
      * connected, a token Google has not approved, a missing conversion
-     * action), while conversions are held by it; null when none is. Saving
+     * action), while conversions or corrections are held by it; null when none is. Saving
      * the destination or connecting it again makes them due, which ends it.
      *
      * @return array{reason: string, status_code: int|null, until: int}|null
@@ -495,7 +673,7 @@ final class DestinationStore
     {
         // status_next first: only rows waiting now are read, however long the log.
         $stmt = $this->conn->prepareRead('SELECT last_error, last_status_code, next_attempt_at FROM `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` WHERE status = 'pending' AND next_attempt_at > ? AND destination_id = ? AND user_id = ? AND kind = 'conversion' AND last_error LIKE ?
+            . "` WHERE status = 'pending' AND next_attempt_at > ? AND destination_id = ? AND user_id = ? AND kind IN ('conversion', 'correction') AND last_error LIKE ?
              ORDER BY delivery_id DESC LIMIT 1");
         $this->conn->bind($stmt, 'iiis', [$now, $destinationId, $userId, SendResult::FOR_OPERATOR . '%']);
         $row = $this->conn->fetchOne($stmt);
@@ -559,6 +737,29 @@ final class DestinationStore
         } catch (\JsonException | \RuntimeException) {
             return null;
         }
+    }
+
+    /**
+     * The ChatGPT Ads optimization strategy's `since`: kept while the
+     * strategy stays on, set when it is switched on (StrategySettings::withSince()).
+     *
+     * @param array<string, mixed>|null $stored
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed>
+     */
+    private static function strategySince(DestinationType $adapter, ?array $stored, array $settings, int $now): array
+    {
+        if (!$adapter instanceof OpenAiAdsDestination) {
+            return $settings;
+        }
+        $was = is_array($stored['optimize'] ?? null) ? $stored['optimize'] : null;
+        $next = OpenAiStrategy\StrategySettings::withSince($was, is_array($settings['optimize'] ?? null) ? $settings['optimize'] : null, $now);
+        unset($settings['optimize']);
+        if ($next !== null) {
+            $settings['optimize'] = $next;
+        }
+
+        return $settings;
     }
 
     /** @return array<string, mixed> */

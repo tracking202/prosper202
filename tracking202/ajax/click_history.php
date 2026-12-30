@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 /**
  * The click history: Visitors (a page of the window, POSTed with an offset)
- * and Spy (?spy=1: the last 24 hours; with since/since_id, only the clicks
- * newer than the newest one shown, as bare rows). Drawn on the v2 shell by
+ * and Spy (?spy=1: the last 24 hours; with since, only the clicks
+ * from the newest one shown's second on, as bare rows). Drawn on the v2 shell by
  * 202-js/p202-overview.js; the filters are the user's report preferences,
  * which the page applied from its URL. A row with conversions opens their
  * breakdown (click_conversions.php) in the modal drawn below the table. A
@@ -87,12 +87,8 @@ if ($isSpy) {
 	// Detect incremental mode before calling query() so we can skip
 	// the count query and LIMIT clause that are wasted for incremental
 	$since = null;
-	$since_id = null;
 	if (isset($_GET['since']) && is_numeric($_GET['since'])) {
 		$since = (int)$_GET['since'];
-	}
-	if (isset($_GET['since_id']) && is_numeric($_GET['since_id'])) {
-		$since_id = (int)$_GET['since_id'];
 	}
 	$incremental = ($since !== null);
 
@@ -102,10 +98,11 @@ if ($isSpy) {
     $spyCount = false;
 	$spyLimit = $incremental ? false : null;
 
-	if ($since !== null && $since_id !== null) {
-		$extra_where = 'AND (click_time > ' . $since . ' OR (click_time = ' . $since . ' AND 2c.click_id > ' . $since_id . '))';
-	} elseif ($since !== null) {
-		$extra_where = 'AND click_time > ' . $since;
+	if ($since !== null) {
+		// That second again: it may have gained clicks since, and their ids do
+		// not say so (an edge click's id is above every one the install
+		// allocates). The page skips the clicks it shows (p202-overview.js).
+		$extra_where = 'AND click_time >= ' . $since;
 	} else {
 		$extra_where = null;
 	}
@@ -139,29 +136,30 @@ if ($isSpy) {
 
 //run query — use read-only connection for spy view
 $click_sql = $query['click_sql'];
-$query_db = ($isSpy && $spyDb instanceof mysqli) ? $spyDb : $db;
-$click_result = $query_db->query($click_sql) or record_mysql_error($click_sql);
+$queries = new \Prosper202\Database\PageQueries(($isSpy && $spyDb instanceof mysqli) ? $spyDb : $db);
 
 // For incremental spy mode, output just the new rows and exit early. The
 // newest-click marker is a hidden row, so a table body parses it.
 if ($incremental) {
 	AUTH::set_timezone($_SESSION['user_timezone']);
-	$html = [];
 	$latestTime = (int)$since;
-	$latestId = (int)($since_id ?? 0);
-	while ($click_row = $click_result->fetch_array(MYSQLI_ASSOC)) {
-		$ct = (int)$click_row['click_time'];
-		$ci = (int)$click_row['click_id'];
-		if ($ct > $latestTime || ($ct === $latestTime && $ci > $latestId)) {
-			$latestTime = $ct;
-			$latestId = $ci;
+	// Unlimited, so drawn as it is read: the row's markup runs no statement.
+	$queries->connection->eachRow(
+		$queries->connection->prepareWrite($click_sql),
+		static function (array $row) use (&$latestTime, $userObj): void {
+			$html = [];
+			// As text, as PageQueries gives a row: the markup compares it with ''.
+			$click_row = array_map(static fn (mixed $value): ?string => $value === null ? null : (string) $value, $row);
+			$latestTime = max($latestTime, (int)$click_row['click_time']);
+			$tr_attrs = '';
+			include __DIR__ . '/click_history_row.php';
 		}
-		$tr_attrs = '';
-		include __DIR__ . '/click_history_row.php';
-	}
-	echo '<tr hidden data-p202-spy-latest data-time="' . $latestTime . '" data-id="' . $latestId . '"></tr>';
+	);
+	echo '<tr hidden data-p202-spy-latest data-time="' . $latestTime . '"></tr>';
 	exit;
 }
+
+$click_rows = $queries->rows($click_sql);
 
 //set the timezone for the user, to display dates in their timezone
 AUTH::set_timezone($_SESSION['user_timezone']);
@@ -176,7 +174,7 @@ if ($askedReason !== null) {
 	$empty['title'] = 'No clicks filtered for this reason match these filters';
 }
 
-if ($click_result->num_rows == 0) {
+if ($click_rows === []) {
 	echo '<div class="p202-empty">'
 		. '<i class="bi ' . $empty['icon'] . ' p202-empty__icon"></i>'
 		. '<strong class="p202-empty__title">' . htmlspecialchars($empty['title'], ENT_QUOTES, 'UTF-8') . '</strong>'
@@ -218,17 +216,11 @@ if (!$isSpy) {
 		<tbody>
 			<?php
 			$spyLatestTime = 0; // the newest click shown, for Spy's next poll
-			$spyLatestId = 0;
 			$html = [];
 
 			// Row rendering is shared with the incremental Spy path.
-			while ($click_row = $click_result->fetch_array(MYSQLI_ASSOC)) {
-				$ct = (int)$click_row['click_time'];
-				$ci = (int)$click_row['click_id'];
-				if ($ct > $spyLatestTime || ($ct === $spyLatestTime && $ci > $spyLatestId)) {
-					$spyLatestTime = $ct;
-					$spyLatestId = $ci;
-				}
+			foreach ($click_rows as $click_row) {
+				$spyLatestTime = max($spyLatestTime, (int)$click_row['click_time']);
 				$tr_attrs = '';
 				include __DIR__ . '/click_history_row.php';
 			}
@@ -248,7 +240,7 @@ if (!$isSpy) {
 	</div>
 </div>
 <?php if ($isSpy && $spyLatestTime > 0) { ?>
-	<div hidden data-p202-spy-latest data-time="<?php echo $spyLatestTime; ?>" data-id="<?php echo $spyLatestId; ?>"></div>
+	<div hidden data-p202-spy-latest data-time="<?php echo $spyLatestTime; ?>"></div>
 <?php } ?>
 <?php
 // Server-side pages: the table holds one page of the window, so it is not

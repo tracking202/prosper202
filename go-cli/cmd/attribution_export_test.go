@@ -26,7 +26,7 @@ func TestAttributionExportCommandsValidateBeforeTheyConnect(t *testing.T) {
 		hint    string
 	}{
 		{"create by an unknown dimension", []string{"attribution", "export", "create", "--group-by", "planet"}, `--group-by must be one of: campaign, traffic_source, landing_page, keyword, c1, c2, c3, c4, country, device, day; got "planet"`, ""},
-		{"create with a model name", []string{"attribution", "export", "create", "--model", "linear"}, `invalid --model "linear"`, "p202 attribution model list"},
+		{"create with a model name", []string{"attribution", "export", "create", "--model", "Our model"}, `invalid --model "Our model"`, "p202 attribution model list"},
 		{"create comparing a model with itself", []string{"attribution", "export", "create", "--model", "2", "--compare-model", "2"}, "--compare-model must differ from --model", ""},
 		{"create with a period and a range", []string{"attribution", "export", "create", "--period", "last7", "--time-to", "5"}, "--period and --time-from/--time-to are exclusive", "--period last30"},
 		{"create with a date for run-at", []string{"attribution", "export", "create", "--run-at", "tomorrow"}, `invalid --run-at "tomorrow": unix time in seconds`, "date -d"},

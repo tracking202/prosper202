@@ -38,7 +38,7 @@ p202ApplyOwnerPrivacy($aff_campaign_row['user_id'] ?? null);
 p202RequirePostbackAuth($db, $aff_campaign_row['user_id'] ?? null, 'pb');
 
 // An exact positive integer, or nothing: "123.9" must not become click 123.
-$click_id = p202ParseClickId($_GET['subid'] ?? null);
+$click_id = p202ParseSubid($_GET['subid'] ?? null);
 // A PurLink SubID must name this postback's campaign. The signed
 // click-offer-mac form records on its offer, routing the click there in the
 // same transaction, so one that beats the browser's click-out report (or
@@ -58,17 +58,44 @@ if ($pbSignedSubid !== null) {
         $click_id = $pbLegacy['click_id'];
     }
 }
+// The subid named the click, unless p202ClickByAdClickId() finds it below.
+$matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
 if ($click_id === null) {
-	p202RespondJsonError(404, 'Missing or malformed subid');
+    // No SubID at all (empty, or the network's unfilled macro): the one click
+    // carrying an ad click id sent back, as gpb.php finds it. One a listed
+    // parameter found must be of this campaign's account, and either way the
+    // click is held to the campaign below, as a SubID's is.
+    $pbAdClick = p202ClickByAdClickId($db, $_GET, 'pb');
+    $pbOwner = (int) $aff_campaign_row['user_id'];
+    if ($pbAdClick === null) {
+        p202RespondJsonError(404, 'Missing or malformed subid');
+    }
+    if ($pbAdClick['owners'] !== null && !in_array($pbOwner, $pbAdClick['owners'], true)) {
+        p202RespondJsonError(404, 'Unknown subid for this campaign');
+    }
+    $click_id = $pbAdClick['click_id'];
+    $matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::AD_CLICK_ID;
 }
+if ($pbSignedSubid === null && ($pbLegacy ?? null) === null) {
+    // The click and how it was found (its subid, or an ad click id sent back),
+    // kept so a refused request can be recorded from the log.
+    \Prosper202\InboundLog\RequestLog::current()?->matched($click_id, $matchedBy);
+}
+
+// What the request proved is kept with what it records, whatever the account's mode.
+$confirmedBy = p202PostbackConfirmedBy($db, $aff_campaign_row['user_id'] ?? null, 'pb');
 
 // An event (plan §2.2), on a click of this campaign: stored and evaluated
 // by the campaign's goals. A campaign without goals records its plain
 // conversion below, as always, with the event's name kept on the row.
 try {
 	$webEvent = $pbSignedSubid !== null
-		? p202RecordPurLinkWebEvent($db, (string) $pbRawSubid, $pbSignedSubid['key'], $_GET)
-		: p202RecordWebEvent($db, $click_id, $_GET, \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, ['campaign_id' => (int) $aff_campaign_row['aff_campaign_id'], 'browser' => false]);
+		? p202RecordPurLinkWebEvent($db, (string) $pbRawSubid, $pbSignedSubid['key'], $_GET, $confirmedBy)
+        : p202RecordWebEvent($db, $click_id, $_GET, $matchedBy, [
+            'campaign_id' => (int) $aff_campaign_row['aff_campaign_id'],
+            'browser' => false,
+            'confirmed_by' => $confirmedBy,
+        ]);
 } catch (\Throwable $webEventError) {
 	error_log('pb: event recording failed for click ' . $click_id . ': ' . $webEventError->getMessage());
 	p202RespondJsonError(500, 'Failed to record event');
@@ -85,12 +112,14 @@ try {
     // credits the click's latest visit.
 	// status=reversed with the transaction id of an earlier conversion
 	// records a reversal row that nets against it (see p202ExtractReversal).
-	// The subid named the click (MatchMethod::CLICK_ID).
-	$outcome = p202RecordLegacyConversion($db, $click_id, 2, \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, [
+    // The subid named the click (MatchMethod::CLICK_ID), or an ad click id
+    // did (AD_CLICK_ID), which may find any account's click: the campaign
+    // check holds it to the campaign's account too (p202ClickVisitedCampaign()).
+    $outcome = p202RecordLegacyConversion($db, $click_id, 2, $matchedBy, [
 		'campaign_id'    => (int) $aff_campaign_row['aff_campaign_id'],
 		'transaction_id' => p202ExtractTransactionId($_GET),
 		'ip'             => p202StoredVisitorIp(),
-		'user_agent'     => (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''),
+		'user_agent'     => p202StoredUserAgent(),
 		'source'         => \Prosper202\Conversion\Ledger\ConversionSource::LEGACY_PIXEL->value,
 		'event_name'     => $webEvent['event_name'] ?? null,
 		// A signed SubID records on its own offer, routed in the same transaction.
@@ -101,6 +130,9 @@ try {
 		'notify_traffic_source' => true,
         // The visitor's refusal, relayed: no destination is sent it.
         'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+        'confirmed_by' => $confirmedBy,
+        // An account that asks for it is answered once the postback is kept; it is recorded below.
+        'accept' => static fn (array $recording): ?int => p202AcceptPostback($db, 'pb', $recording, $_GET),
 	] + p202ExtractReversal($_GET));
 } catch (\Prosper202\Conversion\PurLinkCampaignChanged $campaignError) {
 	p202RespondJsonError(404, 'Unknown subid for this campaign');
@@ -108,6 +140,9 @@ try {
 	// Not a failure to retry: the same amount would be refused again (Y5N2).
     \Prosper202\InboundLog\RequestLog::current()?->refuse('amount_out_of_range', $amountError->getMessage(), 422);
 	p202RespondJsonError(422, $amountError->getMessage());
+} catch (\InvalidArgumentException | \Prosper202\Ltv\LtvInputException $valueError) {
+	// An amount, order number or customer that cannot be read: sent again, it would be refused again.
+	p202RespondJsonError(422, $valueError->getMessage());
 } catch (\Prosper202\Conversion\Ledger\ReversalException $reversalError) {
 	// Said to the sender in its own words: which transaction, and for a
 	// second reversal of one sale, the reversal already on file.
@@ -120,6 +155,10 @@ try {
 	// unrecorded conversion as accepted and drop it for good.
 	error_log('pb: conversion recording failed for click ' . $click_id . ': ' . $conversionError->getMessage());
 	p202RespondJsonError(500, 'Failed to record conversion');
+}
+if ($outcome['reason'] === 'queued') {
+	p202WorkPostbacksAfterAnswer($db, ...$outcome['receipt']);
+	exit;
 }
 if ($outcome['recorded'] || $outcome['duplicate']) {
 	p202LinkConversionIdentity($db, $click_id, $_GET);

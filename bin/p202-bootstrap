@@ -1,0 +1,197 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * p202-bootstrap - unpack a checked Prosper202 release where there is nothing
+ * yet. This one file needs PHP 8.3 with zip, and nothing else of Prosper202's.
+ *
+ *   php p202-bootstrap --zip=prosper202-1.9.83.zip --sha256=HEX --target=/var/www/track
+ *
+ * --sha256 is the digest GitHub shows beside the zip on the release page. It
+ * proves the zip is the one published there and arrived whole; it is not a
+ * signature. --signature-file=FILE checks the release key's Ed25519 signature
+ * as well, once releases carry one. One of the two is required, and nothing
+ * is unpacked before it holds. Then: php TARGET/bin/p202-install install.
+ */
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
+/** Prosper202\Update\ReleaseSignature::PUBLIC_KEY; ReleaseBootstrapTest holds the two together. */
+const P202_RELEASE_PUBLIC_KEY = 'PLACEHOLDER-SET-THE-RELEASE-PUBLIC-KEY';
+const P202_ZIP_DIRECTORY = 'prosper202/';
+
+function p202_bootstrap_stop(string $message, string $hint, int $status = 1): never
+{
+    fwrite(STDERR, "Error [release]: {$message}\nHint: {$hint}\n");
+    exit($status);
+}
+
+/** Why the file may not be installed, or null. */
+function p202_bootstrap_problem(string $zip, ?string $sha256, ?string $signature): ?string
+{
+    if ($sha256 !== null) {
+        if (preg_match('/\A[0-9a-f]{64}\z/', $sha256) !== 1) {
+            return '--sha256 is not 64 lowercase hexadecimal characters.';
+        }
+        $actual = hash_file('sha256', $zip);
+        if ($actual === false || !hash_equals($sha256, $actual)) {
+            return 'The zip is not the release that was named: its SHA-256 differs.';
+        }
+    }
+    if ($signature !== null) {
+        $key = base64_decode(P202_RELEASE_PUBLIC_KEY, true);
+        $made = base64_decode(trim($signature), true);
+        if (!function_exists('sodium_crypto_sign_verify_detached')) {
+            return 'This PHP has no sodium extension, so the signature cannot be checked.';
+        }
+        if ($key === false || strlen($key) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES) {
+            return 'Releases are not signed yet: this script holds no release key to check a signature with.';
+        }
+        $content = file_get_contents($zip);
+        if (
+            $made === false || strlen($made) !== SODIUM_CRYPTO_SIGN_BYTES || $content === false || $content === ''
+            || !sodium_crypto_sign_verify_detached($made, $content, $key)
+        ) {
+            return 'The zip is not signed by the release key.';
+        }
+    }
+
+    return null;
+}
+
+/** The place under the target an entry goes, '' for the release's own directory, null for one that may not be. */
+function p202_bootstrap_place(string $entry): ?string
+{
+    if (!str_starts_with($entry, P202_ZIP_DIRECTORY)) {
+        return null;
+    }
+    $path = rtrim(substr($entry, strlen(P202_ZIP_DIRECTORY)), '/');
+    if ($path === '') {
+        return '';
+    }
+    foreach (explode('/', $path) as $part) {
+        if ($part === '' || $part === '.' || $part === '..' || strpbrk($part, "\\\0") !== false) {
+            return null;
+        }
+    }
+
+    return $path;
+}
+
+/** Removes what this run made at $path: the staging directory it created under a random name. */
+function p202_bootstrap_remove(string $staging): void
+{
+    if (preg_match('#/\.p202-[0-9a-f]{16}\z#', $staging) !== 1 || !is_dir($staging) || is_link($staging)) {
+        return;
+    }
+    $files = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($staging, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($files as $file) {
+        $file->isDir() && !$file->isLink() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+    }
+    rmdir($staging);
+}
+
+function p202_bootstrap_unpack(string $zipFile, string $into): ?string
+{
+    $zip = new ZipArchive();
+    if ($zip->open($zipFile, ZipArchive::RDONLY) !== true) {
+        return 'The release could not be opened as a zip.';
+    }
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $entry = $zip->getNameIndex($i);
+        $place = $entry === false ? null : p202_bootstrap_place($entry);
+        if ($place === null) {
+            return 'The zip holds a path that is not a Prosper202 release\'s: ' . json_encode($entry);
+        }
+        $path = $place === '' ? $into : "{$into}/{$place}";
+        $directory = str_ends_with($entry, '/') ? $path : dirname($path);
+        if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
+            return "{$directory} could not be made.";
+        }
+        if ($directory === $path) {
+            continue;
+        }
+        $content = $zip->getFromIndex($i);
+        if ($content === false || file_put_contents($path, $content) !== strlen($content)) {
+            return "{$place} could not be unpacked; check the free disk space.";
+        }
+        if (!chmod($path, str_starts_with($place, 'bin/') ? 0755 : 0644)) {
+            return "{$place} could not be given its mode.";
+        }
+    }
+    $zip->close();
+
+    return is_file("{$into}/202-config/version.php") && is_file("{$into}/vendor/autoload.php") && is_file("{$into}/bin/p202-install")
+        ? null
+        : 'The zip is not a complete Prosper202 release with this installer in it.';
+}
+
+$given = [];
+foreach (array_slice($argv, 1) as $argument) {
+    if (preg_match('/\A--(zip|sha256|signature-file|target)=(.+)\z/s', $argument, $m) !== 1 || isset($given[$m[1]])) {
+        p202_bootstrap_stop(
+            "'{$argument}' is not an option, or is given twice.",
+            'php p202-bootstrap --zip=FILE --sha256=HEX [--signature-file=FILE] --target=DIRECTORY',
+            2
+        );
+    }
+    $given[$m[1]] = $m[2];
+}
+if (!isset($given['zip'], $given['target']) || (!isset($given['sha256']) && !isset($given['signature-file']))) {
+    p202_bootstrap_stop(
+        '--zip, --target and --sha256 (or --signature-file) are needed.',
+        'The SHA-256 is beside the zip on https://github.com/tracking202/prosper202/releases.',
+        2
+    );
+}
+if (!class_exists(ZipArchive::class)) {
+    p202_bootstrap_stop('This PHP has no zip extension.', 'Install php-zip, or unpack the zip yourself after checking it.');
+}
+$target = rtrim($given['target'], '/');
+$parent = dirname($target);
+if (!str_starts_with($target, '/') || !is_dir($parent)) {
+    p202_bootstrap_stop('--target is not a full path in a directory that exists.', "Make {$parent} first.");
+}
+$isEmpty = is_dir($target) && !is_link($target) && array_diff((array) scandir($target), ['.', '..']) === [];
+if ((file_exists($target) || is_link($target)) && !$isEmpty) {
+    p202_bootstrap_stop(
+        "{$target} exists and is not empty, so nothing was unpacked.",
+        'An install there is upgraded with bin/p202-install upgrade; for a new one name another directory.'
+    );
+}
+$signature = isset($given['signature-file']) ? @file_get_contents($given['signature-file']) : null;
+if ($signature === false) {
+    p202_bootstrap_stop('The signature file could not be read.', 'Check --signature-file.');
+}
+
+ini_set('memory_limit', '1G');
+$staging = $parent . '/.p202-' . bin2hex(random_bytes(8));
+if (!@mkdir($staging, 0700)) {
+    p202_bootstrap_stop("This user may not write in {$parent}.", 'Run this as a user who may.');
+}
+// The copy only this user can change is what is checked and unpacked.
+$copy = $staging . '/release.zip';
+$files = $staging . '/files';
+$problem = @copy($given['zip'], $copy) && mkdir($files, 0755) ? null : 'The zip could not be read, or not copied.';
+$problem ??= p202_bootstrap_problem($copy, $given['sha256'] ?? null, $signature);
+$problem ??= p202_bootstrap_unpack($copy, $files);
+// Until bin/p202-install writes 202-config.php, the setup wizard would let any visitor set the site up as theirs.
+if ($problem === null && file_put_contents("{$files}/202-config/terminal-install", "Unpacked by p202-bootstrap.\n") === false) {
+    $problem = 'The setup wizard could not be closed for this copy; check the free disk space.';
+}
+if ($problem === null && !(($isEmpty ? rmdir($target) : true) && rename($files, $target))) {
+    $problem = "The release could not be put at {$target}.";
+}
+p202_bootstrap_remove($staging);
+if ($problem !== null) {
+    p202_bootstrap_stop($problem . ' Nothing was installed.', 'Download the zip again from the release page and compare its SHA-256.');
+}
+echo "Unpacked at {$target}.\nNext: php {$target}/bin/p202-install install   (php {$target}/bin/p202-install help lists its options)\n";

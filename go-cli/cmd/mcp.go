@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"p202/internal/api"
+	"p202/internal/output"
 
 	"github.com/spf13/cobra"
 )
@@ -31,8 +32,11 @@ var mcpCmd = &cobra.Command{
 	Long: "Runs an MCP (Model Context Protocol) server on stdin/stdout. An AI app starts it\n" +
 		"and calls its tools, each of which runs one p202 command against your install with\n" +
 		"the profile that is active when the server starts (or --profile).\n\n" +
-		"  claude mcp add prosper202 -- p202 mcp --read-only    (recommended to start)\n" +
+		"`p202 mcp install --client <app>` writes the setup into the app for you\n" +
+		"(claude-desktop, claude-code, cursor, codex), staged unless --access says\n" +
+		"otherwise, and `p202 mcp uninstall --client <app>` takes it out. By hand:\n\n" +
 		"  claude mcp add prosper202 -- p202 --staged mcp       (writes become proposals)\n" +
+		"  claude mcp add prosper202 -- p202 mcp --read-only    (reads only)\n" +
 		"  claude mcp add prosper202 -- p202 mcp\n\n" +
 		"Without --read-only or --staged, a write tool (deletes included) runs as soon as\n" +
 		"the AI app's approval prompt is answered: the app's prompt replaces the CLI's own\n" +
@@ -85,7 +89,7 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	spec, ok := findMCPSpec(args[0])
 	if !ok {
 		return validationError("there is no MCP tool %q", args[0]).
-			WithHint("`p202 mcp tools` lists the tools.")
+			WithHint("Check get_more_tools and `p202 mcp tools --deferred`. If absent, use a listed command on the authorized CLI profile with the same task target.")
 	}
 	if mcpReadOnly && !spec.readOnly() {
 		return validationError("%s changes data, and this server is read-only", spec.Name).
@@ -150,12 +154,27 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	// Root's persistent flags keep what this invocation parsed (nothing
 	// resets them between the two runs), so --profile and --staged carry
 	// over; TestMCPCallCarriesProfileAndStaged holds that.
+	run, err := spec.command(rootCmd)
+	if err != nil {
+		return err
+	}
+	output.SetJSONFilter(func(answer []byte) []byte { return newVisitorFence(spec.Name, run).apply(answer) })
+	defer output.SetJSONFilter(nil)
 	rootCmd.SetArgs(argv)
-	err = rootCmd.Execute()
+	api.ForgetLastAnswer()
+	if err = flagAliasConflict(rootCmd, argv); err == nil {
+		err = rootCmd.Execute()
+	}
 	if api.AnswerTooManyValues(err) {
 		// Whatever the command wrapped it in, it is this refusal, with how
 		// to ask for less and what the tool takes.
-		return &CLIError{Category: "validation", Message: err.Error(), ExitCode: ExitValidation, Hint: mcpAskForLess(spec), Cause: err}
+		refusal := &CLIError{Category: "validation", Message: err.Error(), ExitCode: ExitValidation, Hint: mcpAskForLess(spec), Cause: err}
+		// A failed preflight stops a bound batch. Preserve both the
+		// target recovery step and confirmation that no write was sent.
+		if api.IsTargetRefusal(err) && !api.ChangeSent() {
+			return targetBatchStop{refusal, refusal.Hint}
+		}
+		return refusal
 	}
 	if refusal, ok := api.ScopeRefusalOf(err); ok && mcpHostedRun {
 		// The hosted server's key is the connection's, whatever the install

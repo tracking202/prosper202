@@ -41,7 +41,11 @@ final class ReportViewReadersTest extends TestCase
         // The opt-in JSON report API (TRACKING202_JSON_ARCHITECTURE_ENABLED): no page
         // draws a view and hands it there; it answers for the stored filters,
         // which is what an API caller asks it for.
-        'tracking202/ajax/report_dispatch.php'];
+        'tracking202/ajax/report_dispatch.php',
+        // Reads the privacy columns out of the whole row, as connect2.php does:
+        // naming 1.9.83's would fail the read before the upgrade has run.
+        // Held to naming no report column below.
+        '202-config/Http/PrivacySetting.php'];
 
     private string $root;
 
@@ -102,6 +106,10 @@ final class ReportViewReadersTest extends TestCase
             $checked[] = $file;
             $applies = preg_match_all('/\bReportView::apply\(/', $source);
             self::assertGreaterThanOrEqual($reads, $applies, "$file reads the report filters from 202_users_pref $reads time(s) but passes a row through ReportView::apply() $applies time(s); a read around the view draws another tab's filters");
+        }
+        $privacy = (string) file_get_contents($this->root . '/202-config/Http/PrivacySetting.php');
+        foreach (ReportView::COLUMNS as $column) {
+            self::assertStringNotContainsString($column, $privacy, 'the privacy reader reads no report filter');
         }
         // The scan must find the readers it exists for, or it proves nothing.
         foreach (['202-config/functions-tracking202.php', '202-config/class-dataengine.php', '202-config/functions-report-prefs.php', 'tracking202/ajax/account_overview.php', 'tracking202/overview/group_overview_download.php', 'tracking202/Report/ReportPrefsStore.php', 'tracking202/analyze/keywords_download.php'] as $reader) {

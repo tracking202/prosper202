@@ -1,0 +1,216 @@
+[skill check]
+check a skill file
+validate skill.md
+Check a SKILL.md you wrote or changed against the skill format
+skill check
+Sends the file's text to the server, which answers ok and the problems it found (the name's form and its folder, the description's length, unknown fields, the body's length).
+Given a folder, it checks the SKILL.md inside it and that the name matches the folder's;
+given a file, the name is checked against --folder when it is set.
+Problems exit 1 with each one listed.
+validate my SKILL.md
+is this skill valid
+lint my claude playbook
+i edited the audit playbook, is it still valid
+check the description length in my skill file
+does my skill's name match its folder
+find mistakes in the claude playbook i wrote
+test skills/ad-review before i share it
+will claude accept this SKILL.md as is
+wrote my own instructions file for claude on reviewing campaigns, is the format right before i use it
+claude isn't picking up the playbook i customized, i suspect a bad header field, scan the file for problems
+the file is going into a folder named weekly-audit later, see if it's ok with that name
+validate playbook front matter
+lint assistant instructions file
+does my edited playbook follow the format?
+look for problems in the playbook I wrote
+is the description in my assistant instructions too long?
+verify the skill's name matches its folder "weekly-cuts"
+why won't Claude load the skill I customised?
+test a hand-written Claude playbook before sharing it
+I rewrote one of the shipped playbooks for our agency and want mistakes pointed out before anyone uses it
+our build pipeline should fail when a skill's front matter has unknown fields or a bad name
+I just finished writing a skill for the assistant, so tell me what in the file breaks the rules
+is my skill valid
+check my instruction file
+any skill file errors
+i edited the ai's instructions, did i break something
+look over the skill file i wrote for mistakes
+is the description in my skill file too long
+i wrote a page of instructions for claude for the first time and don't know whether the layout is allowed
+claude ignores the instructions file i changed, so tell me if something in the file is badly formed
+i copied an instruction file and tweaked it for my shop, is it valid before i put it in place
+lint my SKILL.md
+validate edited skill file
+is this skill well-formed
+I rewrote the waste audit skill, any format errors
+will Claude accept this skill folder as written
+description too long on my custom skill?
+check name matches folder on our launch-qa skill
+wrote an in-house skill for creative testing, tell me what breaks the spec before I ship it to the team
+CI step: exit nonzero if any SKILL.md we modified is malformed or has fields that aren't allowed
+tweaked the tone of the bid skill, make sure the frontmatter and length still pass
+
+[skill install]
+media buyer skills
+install skills for claude
+claude code skills
+ad account audit skill
+weekly performance review
+search terms cleanup
+creative fatigue check
+AI Skills
+Write the skills into Claude Code's skills folder
+skill install
+Writes <folder>/<skill>/SKILL.md for each skill named, or for every skill.
+The folder is ~/.claude/skills (personal), .claude/skills here with --project, or --dir.
+A SKILL.md that is already there with other text is left alone unless --force is given;
+nothing is written until every skill has been read and checked.
+For claude.ai, download the ZIPs from My Account › AI Skills instead.
+install skills
+add playbooks to claude
+install weekly review skill
+teach claude code how to do media buying
+put the prosper202 playbooks in this project only
+overwrite my old skill files with new ones
+set up ai skills with a $45 cpa
+write the skill files into ~/work/skills instead
+load claude with store playbooks, aiming for 300% roas
+i want claude code to know how to read my reports the right way, copy those instructions onto my machine
+my target went from 40 to 60 dollars, write the skill files again and replace what's there
+our conversion is a booked call and weeks start sunday, get the playbooks into claude set up like that
+add skills to claude
+install all skills
+put skills in repo
+teach Claude Code how to manage our ads
+write the skill files into .claude/skills for this project
+put Claude's playbooks on disk, target cpa 25
+overwrite my old skill files with the new versions
+copy the wasted spend skill into my Claude folder
+write the playbooks for a store aiming at 300%
+the user wants Claude Code to know our weekly routines, so place the instruction files where it looks
+the whole team should get the same assistant playbooks, so write them into the shared repository, not my home folder
+our sales arrive up to ten days late, so write the playbooks to disk with that taken into account
+teach claude about ads
+put know-how in claude
+give claude your lessons
+make claude code act like an experienced ad person
+put the ready-made ad guides on my computer
+add those guides just to this one project folder
+add claude's ad lessons for an online shop
+claude code gives me vague advice, so put your expert ad instructions where it can learn from them
+i run a dentist office that wants bookings under $60, set up claude's instructions on this machine with that goal
+the ad guides claude has on my laptop are old, so overwrite them with the current ones
+load Claude Code playbooks
+add media buying skills
+skills into this repo
+put audit skills in .claude for the whole team
+overwrite my old skill files with current ones
+write skill files for lead gen, 45 CPA target
+drop the skill files in /opt/agents/skills
+want Claude Code to audit accounts the way we do, store business at 3x, conversions can land 7 days late
+new buyer's machine has none of the tracker's Claude playbooks, get every one of them set up there
+only need the wasted spend one on disk for this project, not in my home folder
+
+[skill list]
+what playbooks can my assistant use
+available ai assistant instructions
+browse media buying skills for ai
+List the skills, with the settings they would be written for
+skill list
+list ai skills
+available skills
+prosper202 skills for claude
+what ai playbooks ship with this
+what target cpa would the skills be written with
+show every skill and the settings it assumes
+is there a claude playbook for finding wasted spend
+what ready made instructions exist for my ai
+names of the ai playbooks i could add
+i heard this comes with playbooks for claude, before i put any on my computer what ones are there
+i run a saas app, what would the skills use as my conversion name and currency, show them all
+want to pick only the few playbooks that fit us, give me the whole lineup with a short summary
+which skills exist
+available ai skills
+skills for lead gen
+what playbooks do you have for Claude?
+names of the playbooks I could install
+is there a skill about budget pacing?
+see all playbooks as set for a saas
+what ready-made assistant instructions ship with this product?
+overview of skills and the target each would use
+the user wants to know what the assistant could be taught to do here before picking any of them
+I only want one or two of the shipped playbooks, so give me the full set with short summaries first
+check which currency, week start and goal the playbooks would be filled in with for this account
+what lessons are there
+which ai guides exist
+topics claude can learn
+what ad know-how do you offer for claude
+are there ready instructions about worn out ads
+how many instruction sets for ai helpers exist
+what goal are the ai guides written around now
+before i add any ad guides to claude i want to see their names and what each is about
+i sell software by subscription, so which of the ai guides would there be and what settings would they assume
+a friend said this comes with a bunch of instruction sheets for ai assistants, can i see which ones
+what skills ship here
+available claude playbooks
+skill names, saas settings
+which AI playbooks come with the tracker
+is there a skill for creative fatigue or budget
+what target and currency would the skills assume
+menu of Claude skills before I pick any
+don't want to put anything on disk yet, first tell me which ones exist and what each covers
+if I say app business with a 6 dollar CPI target, what are the skills on offer set to
+client asks what our AI can be taught to do for media buying, give me the names
+
+[skill show]
+read one ai playbook
+save a skill file for assistant
+instructions for weekly ad review skill
+print skill markdown to paste
+Show one skill's SKILL.md, written for your settings
+skill show
+Answers the skill's summary, the settings it was written for and its SKILL.md (skill_md).
+--markdown prints the SKILL.md alone, to save or paste.
+print one skill
+skill as markdown
+what does the audit playbook tell claude
+let me read a playbook before adding it
+show one SKILL.md with a 35 euro cpa target
+copy paste version of a single ai playbook
+view the weekly review skill for a lead business
+what's inside the skill about scaling winners
+i use chatgpt not claude, i just want the text of one playbook to paste into my own prompt
+curious how one of these skills would read if my conversions come in 7 days late, print that one only
+my partner wants to see what instructions we'd be giving the ai, open a single one of those files
+read skill's text
+skill markdown to paste
+what does the account review playbook tell Claude?
+let me read a single playbook before installing
+raw markdown of the search terms skill
+preview the ad fatigue playbook, 40 euro target
+output one SKILL.md so I can save it elsewhere
+read a playbook as worded for app businesses
+my assistant has no skills folder, so I will paste the contents of a single playbook into it
+the user is cautious and would like to read the exact instructions in the weekly report playbook first
+give me the text of just one playbook, filled in with roas 3 and weeks starting on Sunday
+read one ai guide
+print the budget lesson
+one skill's full text
+let me see the wasted money guide's actual text
+give me one ad guide's text to paste
+open the instructions claude would follow for weekly reviews
+show one guide as if i sold phone apps
+what exactly do you tell claude about spotting bad ads, let me read that one top to bottom
+my chatbot isn't claude code, so give me the plain text of a single guide to copy over
+i'd like to read the guide on testing pages with my own $30 per sale goal filled in
+read the bid skill
+print waste skill markdown
+preview one skill's text
+what does the account review skill tell Claude
+paste-ready version of the budget skill for claude.ai
+let me read the tracking audit playbook, 40 CPA
+view the pacing skill written for a store
+before I let an agent follow it, I want to read the full instructions in the wasted ad spend skill
+output only the raw md for the creative fatigue one, EUR, trials as conversions, so I can fork it
+how does the geo skill's wording change with a 5 day conversion lag, show me that file
+

@@ -18,29 +18,30 @@ use Prosper202\Setup\FacebookPixelAssistantSettings;
  *
  * Nothing is answered unless the visitor may be sent a third-party pixel,
  * which sets cookies (mayTrack(): the privacy setting in force, the page's
- * consent and the campaign's identity capture), the page's assistant is
+ * consent and the campaign's identity capture), no request of the click
+ * refused consent where that is kept (ConsentRefusal: the tracking
+ * template's hit a parallel-tracking page takes its click from, an earlier
+ * visit), the page's assistant is
  * on, and the click's traffic source (the account's own) has a "Bot202
  * Facebook Pixel Assistant" pixel holding a Meta Pixel ID. With dynamic EPV on, the
  * outbound click carries the source's earnings per outbound click over
- * the last seven days.
+ * the last seven days, which the cron job works out (FacebookPixelValues).
  *
  * The click is already recorded when this runs, so a failed read is logged
  * and answers nothing rather than failing the page's script.
  */
 final class FacebookPixelAssistantScript
 {
-    /** The days dynamic EPV looks back over, as in paid 1.9.56. */
-    public const EPV_DAYS = 7;
+    /**
+     * How old, in seconds, a value the cron job stored may be and still be
+     * sent: by then it misses a day of the seven it speaks for.
+     */
+    public const VALUE_KEPT = 86400;
 
     private function __construct()
     {
     }
 
-    /**
-     * @param \Closure(string, \Closure(): mixed): mixed|null $cache reads the
-     *        EPV through a cache: called with a key and the read, answers the
-     *        read's value (record_simple.php passes memcache). Null reads it.
-     */
     public static function forClick(
         Connection $conn,
         int $userId,
@@ -48,15 +49,14 @@ final class FacebookPixelAssistantScript
         int $ppcAccountId,
         int $clickId,
         bool $mayTrack,
-        ?\Closure $cache = null,
         ?int $now = null
     ): string {
         if (!$mayTrack || $userId <= 0 || $landingPageId <= 0 || $ppcAccountId <= 0) {
             return '';
         }
         try {
-            $settings = self::config($conn, $userId, $landingPageId, $ppcAccountId, $clickId, $cache, $now ?? time());
-            if ($settings === null) {
+            $settings = self::config($conn, $userId, $landingPageId, $ppcAccountId, $clickId, $now ?? time());
+            if ($settings === null || self::clickRefused($conn, $clickId)) {
                 return '';
             }
             $json = json_encode(
@@ -87,24 +87,29 @@ final class FacebookPixelAssistantScript
     }
 
     /**
-     * The click path's memcache (getCache()/setCache()) as forClick()'s
-     * $cache, for an hour, under the install and version's namespace.
-     *
-     * @return \Closure(string, \Closure(): mixed): mixed
+     * Whether a request of the click refused consent (ConsentRefusal), read
+     * only for a page that would send events. On the write connection: the
+     * refusal may be this request's own write, and a lagging replica would
+     * answer "none". Before the 1.9.80 upgrade adds the table no refusal
+     * could be kept, and the page's own consent (mayTrack()) is all there
+     * is. Any other failure is the caller's, which answers nothing
+     * (OpenAiPixelScript asks the same).
      */
-    public static function bootstrapCache(): \Closure
+    public static function clickRefused(Connection $conn, int $clickId): bool
     {
-        return static function (string $key, \Closure $read): mixed {
-            $key = md5(\Prosper202\Repository\LookupRepositoryFactory::cacheNamespace() . "\0" . $key);
-            $hit = \getCache($key);
-            if (is_string($hit)) {
-                return $hit;
+        try {
+            $stmt = $conn->prepareWrite('SELECT ' . \Prosper202\Identity\ConsentRefusal::standsSql('?') . ' AS refused');
+            $conn->bind($stmt, 'i', [$clickId]);
+            $row = $conn->fetchOne($stmt);
+        } catch (\Throwable $e) {
+            if (\Prosper202\Conversion\Ledger\ConsentWithheld::storageMissing($e)) {
+                return false;
             }
-            $value = $read();
-            \setCache($key, $value, 3600);
+            throw $e;
+        }
 
-            return $value;
-        };
+        // Anything but a 0 is a refusal (CLAUDE.md #11).
+        return (string) ($row['refused'] ?? '1') !== '0';
     }
 
     /** @return array<string, string|float>|null */
@@ -114,7 +119,6 @@ final class FacebookPixelAssistantScript
         int $landingPageId,
         int $ppcAccountId,
         int $clickId,
-        ?\Closure $cache,
         int $now
     ): ?array {
         // A simple page of the user's, with its campaign when that is the user's.
@@ -157,7 +161,7 @@ final class FacebookPixelAssistantScript
         if ($event !== null) {
             $config['clickEvent'] = $event[0];
             if (self::number($page['b202_fbpa_dynamic_epv'] ?? null) === 1) {
-                $config += self::dynamicEpv($conn, $userId, $ppcAccountId, $cache, $now);
+                $config += self::storedValue($conn, $userId, $ppcAccountId, $now);
             }
         }
 
@@ -188,41 +192,41 @@ final class FacebookPixelAssistantScript
     }
 
     /**
-     * The value and currency an outbound click carries: income over outbound
-     * clicks for the source since the start of the hour seven days ago (whole
-     * hours, so a cached answer is shared within the hour). None when there
-     * is nothing to divide or the account's currency is not a currency code.
+     * The value and currency an outbound click carries: the source's row of
+     * FacebookPixelValues, which the cron job works out each hour. None when
+     * there is no row yet, when the job found no one amount to send, when
+     * the row is older than VALUE_KEPT, or when the account's currency has
+     * changed since.
      *
      * @return array{value?: float, currency?: string}
      */
-    private static function dynamicEpv(Connection $conn, int $userId, int $ppcAccountId, ?\Closure $cache, int $now): array
+    private static function storedValue(Connection $conn, int $userId, int $ppcAccountId, int $now): array
     {
-        $since = (intdiv($now, 3600) - self::EPV_DAYS * 24) * 3600;
-        $read = static function () use ($conn, $userId, $ppcAccountId, $since): string {
+        try {
             $stmt = $conn->prepareRead(
-                'SELECT SUM(income) AS income, SUM(click_out) AS click_out
-                   FROM 202_dataengine
-                  WHERE user_id = ? AND click_time >= ? AND ppc_account_id = ?'
+                'SELECT v.epv, v.currency, v.worked_out_at, up.user_account_currency
+                   FROM 202_bot202_facebook_pixel_values AS v
+                   JOIN 202_users_pref AS up ON up.user_id = v.user_id
+                  WHERE v.ppc_account_id = ? AND v.user_id = ?
+                  LIMIT 1'
             );
-            $conn->bind($stmt, 'iii', [$userId, $since, $ppcAccountId]);
-            $row = $conn->fetchOne($stmt) ?? [];
-            $out = is_numeric($row['click_out'] ?? null) ? (float) $row['click_out'] : 0.0;
-            $income = is_numeric($row['income'] ?? null) ? (float) $row['income'] : 0.0;
-
-            return $out > 0 ? number_format($income / $out, 2, '.', '') : '0.00';
-        };
-        $epv = $cache === null ? $read() : $cache('p202-fbpa-epv-' . $userId . '-' . $ppcAccountId . '-' . $since, $read);
-        if (!is_string($epv) || !is_numeric($epv) || (float) $epv <= 0) {
-            return [];
+            $conn->bind($stmt, 'ii', [$ppcAccountId, $userId]);
+            $row = $conn->fetchOne($stmt);
+        } catch (\Throwable $e) {
+            // Before the 1.9.83 upgrade adds the table: the page's events go out without a value.
+            $missing = Connection::isMysqlError($e, 1146, '');
+            if ($missing && str_contains($e->getMessage(), '202_bot202_facebook_pixel_values')) {
+                return [];
+            }
+            throw $e;
         }
-
-        $stmt = $conn->prepareRead('SELECT user_account_currency FROM 202_users_pref WHERE user_id = ?');
-        $conn->bind($stmt, 'i', [$userId]);
-        // No preferences row is no known currency: no value, rather than a guessed USD.
-        $currency = self::text($conn->fetchOne($stmt)['user_account_currency'] ?? null);
-        if (preg_match('/^[A-Z]{3}$/D', $currency) !== 1) {
-            error_log('p202 Bot202 Facebook Pixel Assistant: user ' . $userId . '\'s currency is unknown or not a currency code; no value sent');
-
+        $epv = $row['epv'] ?? null;
+        $currency = self::text($row['currency'] ?? null);
+        if (
+            $row === null || !is_numeric($epv) || (float) $epv <= 0 || $currency === ''
+            || $currency !== self::text($row['user_account_currency'] ?? null)
+            || self::number($row['worked_out_at'] ?? null) < $now - self::VALUE_KEPT
+        ) {
             return [];
         }
 

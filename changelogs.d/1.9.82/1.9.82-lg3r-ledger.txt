@@ -1,0 +1,2 @@
+-- New: Page customer payment history, find a transaction and review a billing export before recording missing payments and refunds. Resume an approved batch by receipt through the API, CLI or local MCP.
+app: New: Check a customer ledger and resume approved billing imports by receipt.

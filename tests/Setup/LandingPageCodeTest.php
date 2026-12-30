@@ -54,6 +54,32 @@ final class LandingPageCodeTest extends TestCase
         self::assertSame($served['outbound_javascript'], LandingPageCode::simpleOutboundJavascript(self::BASE, '611'));
     }
 
+    /** @return iterable<string, array{string|null, string}> the outbound cookie, where the page sends the visitor */
+    public static function outboundCookies(): iterable
+    {
+        $own = 'https://track.example/tracking202/redirect/pci.php?pci=51234&lpip=611';
+        $resolved = self::BASE . 'tracking202/redirect/lp.php?lpip=611&pci=51234';
+        yield 'this page\'s' => [$own, $own];
+        yield 'another page\'s, seen last' => [$own . '2', $resolved];
+        yield 'one naming no page' => ['https://track.example/tracking202/redirect/pci.php?pci=611', $resolved];
+        yield 'none' => [null, $resolved];
+    }
+
+    /** @dataProvider outboundCookies */
+    public function testThePhpRedirectPageFollowsItsOwnPagesCookieOnly(?string $cookie, string $expected): void
+    {
+        $code = LandingPageCode::simpleOutboundPhp(self::BASE, '611', 'https://example.com/lp-a', self::NOW);
+        $code = str_replace("header('location: '.\$tracking202outbound);", 'return $tracking202outbound;', $code, $replaced);
+        self::assertSame(1, $replaced);
+        $before = $_COOKIE;
+        $_COOKIE = array_filter(['tracking202outbound' => $cookie, 'tracking202pci' => '51234'], 'is_string');
+        try {
+            self::assertSame($expected, eval('?>' . $code));
+        } finally {
+            $_COOKIE = $before;
+        }
+    }
+
     public function testAnAdvancedPageGetsThePagesCodeForEachOffer(): void
     {
         $served = self::served()['advanced'];

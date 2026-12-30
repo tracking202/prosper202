@@ -69,8 +69,8 @@ lets the outbox grow, and the backlog is processed once it is fixed.
 | `202_attribution_pending` | The outbox (conversion schema): `reason`, `enqueue_seq`, and the worker's `attempts`, `last_error`, `retry_at` |
 | `202_attribution_audit` | Model changes |
 | `202_attribution_exports` | Export jobs (the pipeline arrives with the rebuilt dashboard) |
-| `202_attribution_rollup` | The report rollup: `(user, part, dimension, model, grain, bucket, key)` → sums; hours and UTC days; no names (looked up when read) |
-| `202_attribution_rollup_state` | Per account: `built_through_hour` (every hour below it is summed) and the default the effective rows were summed under |
+| `202_attribution_rollup` | The report rollup: `(user, part, dimension, model, grain, bucket, key, currency)` → sums; `currency` is the ledger's own text (`''` not recorded, `?` summed before 1.9.82 named it); hours and UTC days; no names (looked up when read) |
+| `202_attribution_rollup_state` | Per account: `built_through_hour` (every hour below it is summed) the default the effective rows were summed under, and `unlabelled_currency`, what the `?` rows are in (NULL until the worker has read it from the ledger; until then they are used only for an account with one currency) |
 | `202_attribution_rollup_overrides` | The per-campaign model overrides the effective rows were summed under |
 | `202_attribution_rollup_dirty` | Hour ranges whose sums are stale; a report computes them exactly |
 | `202_attribution_rollup_dirty_clicks` | Clicks rewritten after the fact, until the rollup turns them into hours; the account's reports are exact meanwhile |

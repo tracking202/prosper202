@@ -20,16 +20,17 @@ final class OfflineFile
     }
 
     /**
+     * @param (callable(string): bool)|null $mayBeEuropean EuropeanVisitor::forMany() by default
      * @return array{0: resource, 1: ExportSummary} the file, positioned at its end, and what it holds
      */
-    public static function write(Connection $conn, int $userId, ExportOptions $options): array
+    public static function write(Connection $conn, int $userId, ExportOptions $options, ?callable $mayBeEuropean = null): array
     {
         $handle = fopen('php://temp/maxmemory:2097152', 'w+b');
         if ($handle === false) {
             throw new \RuntimeException('could not open a temporary stream for the offline conversion file');
         }
         try {
-            $summary = (new OfflineExport($conn))->write($userId, $options, $handle);
+            $summary = (new OfflineExport($conn, $mayBeEuropean))->write($userId, $options, $handle);
         } catch (\Throwable $e) {
             fclose($handle);
             throw $e;

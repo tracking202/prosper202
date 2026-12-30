@@ -1,0 +1,3 @@
+-- Fixed: Shared benchmarks validate successful read and privacy responses before caching or reusing them, so malformed responses can recover on the next request instead of remaining cached for a day.
+app: Fixed: Shared benchmarks recover immediately when the service corrects a malformed response.
+-- Changed: Shared benchmarks integration fixtures match native contribution SHA-256 acknowledgements without receipts and scoped deletion receipts; actual-backend regressions cover replacement, published reads, authentication fallback, and recovery after lost acknowledgements.

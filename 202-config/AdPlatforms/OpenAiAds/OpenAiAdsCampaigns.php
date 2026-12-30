@@ -211,7 +211,11 @@ final class OpenAiAdsCampaigns
         // OpenAI replaces the list: only a list it answered means what the campaign has. A missing or unreadable
         // one is not "none", or the write would remove the campaign's own (CLAUDE.md #4).
         if (!is_array($had)) {
-            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'OpenAI\'s answer for ' . $campaignId . ' has no readable list of its conversion event settings, so they cannot be added to: nothing was sent.');
+            throw new AdPlatformUnavailable(
+                AdPlatformUnavailable::UNREADABLE,
+                'OpenAI\'s answer for ' . $campaignId . ' has no readable list of its conversion event settings, so they cannot be added to: nothing was sent.',
+                nothingDone: true
+            );
         }
         $merged = array_values(array_unique([...$had, ...$ids]));
         $change = ['conversion_event_setting_ids' => ['from' => $had, 'to' => $merged]];
@@ -463,7 +467,8 @@ final class OpenAiAdsCampaigns
     }
 
     /**
-     * An answer's JSON, or the refusal that says why there is none.
+     * An answer's JSON, or the refusal that says why there is none. For a read, or a write written() knows was not
+     * applied, so nothing was changed.
      *
      * @throws AdPlatformUnavailable when OpenAI was not reached or is limiting requests: nothing about the request
      * @return array<string, mixed>
@@ -477,7 +482,7 @@ final class OpenAiAdsCampaigns
         if ($answer->kind === AdvertiserAnswer::RATE_LIMITED || $answer->kind === AdvertiserAnswer::UNAVAILABLE) {
             $reason = $answer->kind === AdvertiserAnswer::RATE_LIMITED ? AdPlatformUnavailable::RATE_LIMITED : AdPlatformUnavailable::UNREACHABLE;
 
-            throw new AdPlatformUnavailable($reason, $said);
+            throw new AdPlatformUnavailable($reason, $said, nothingDone: true);
         }
         [$field, $why] = match ($answer->kind) {
             AdvertiserAnswer::KEY_REFUSED => ['api_key', ' OpenAI refused the stored Advertiser API key: replace it with p202 ad-connection update --api-key-file.'],

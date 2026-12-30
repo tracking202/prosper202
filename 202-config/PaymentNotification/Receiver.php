@@ -9,6 +9,7 @@ use Prosper202\Database\SchemaVersion;
 use Prosper202\InboundLog\Entry;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\InboundLog\Redactor;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\Shopify\SettlementCoordinator;
 use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 
@@ -32,8 +33,16 @@ final class Receiver
     ) {
     }
 
+    /** @var list<int> the accounts whose stored secret verified the request, for the log line */
+    private array $verifiedFor = [];
+
+    /** @var array{type: ?string, receipt: ?string} what the adapter read of a verified request it refused */
+    private array $refused = ['type' => null, 'receipt' => null];
+
     public function receive(InboundRequest $request): Outcome
     {
+        $this->verifiedFor = [];
+        $this->refused = ['type' => null, 'receipt' => null];
         [$outcome, $notification] = $this->decide($request);
         $logFields = [];
         if ($this->provider instanceof NotesHowItReadTheRequest) {
@@ -57,9 +66,13 @@ final class Receiver
                     . ' Send it again once it has run.');
             }
         }
+        if ($outcome->accountId === null && count($this->verifiedFor) === 1) {
+            // One that names no click, or none of the account's: its account finds it in its own inbound log.
+            $outcome = new Outcome($outcome->kind, $outcome->message, $outcome->conversionId, $this->verifiedFor[0]);
+        }
         error_log($this->logLine($request, $outcome, $notification));
         try {
-            $endpoint = strtolower($this->provider->name());
+            $endpoint = $this->provider->source()->value;
             ($this->inboundLog ?? new InboundLog($this->db))->append(new Entry(
                 $endpoint,
                 $request->method !== '' ? $request->method : 'GET',
@@ -69,7 +82,7 @@ final class Receiver
                 $outcome->accountId ?? 0,
                 $notification?->clickId,
                 $outcome->conversionId,
-                $notification?->transactionId,
+                $notification?->transactionId ?? $this->refused['receipt'],
                 ($this->provider instanceof ShopifyAdapter ? ShopifyAdapter::logged($request) : [])
                     + $logFields + Redactor::fields($request->fields, $endpoint),
             ));
@@ -101,11 +114,11 @@ final class Receiver
         try {
             $secrets = $this->provider->storedSecrets(new Connection($this->db));
         } catch (\Throwable $e) {
-            error_log($name . ' notification: the stored secret keys could not be read: ' . $e->getMessage());
+            error_log($name . ' notification: the stored secrets could not be read: ' . $e->getMessage());
 
             return [new Outcome(
                 OutcomeKind::FAILED,
-                'The stored secret keys could not be read just now; nothing was recorded. Send it again.'
+                'The stored secrets could not be read just now; nothing was recorded. Send it again.'
             ), null];
         }
         $verification = null;
@@ -115,12 +128,29 @@ final class Receiver
                 return [new Outcome(
                     OutcomeKind::UNVERIFIED,
                     'The notification\'s ' . $this->provider->signatureField() . ' does not verify with any '
-                    . $name . ' secret key stored in'
+                    . (
+                        Registry::ofSource($this->provider->source())?->secret?->label
+                        ?? $name
+                        . ' secret'
+                    ) . ' stored in'
                     . ' Prosper202 (Account > API integrations > ' . $name . '); nothing was recorded.'
+                ), null];
+            }
+            $this->verifiedFor = $verification->accounts();
+            if (ProviderReceiptSchema::needsRepair($this->db)) {
+                return [new Outcome(
+                    OutcomeKind::UPGRADE_PENDING,
+                    'Payment receipt storage needs an upgrade. Open 202-config/upgrade.php while signed in, '
+                        . 'then send the notification again.',
+                    null,
+                    count($this->verifiedFor) === 1 ? $this->verifiedFor[0] : null
                 ), null];
             }
             $notification = $this->provider->parse($request);
         } catch (Refusal $refusal) {
+            if ($verification !== null) {
+                $this->refused = $this->provider->refusedReading($request);
+            }
             // A verified request is its account's, so the inbound log can show it there.
             $accounts = $verification?->accounts() ?? [];
             $refused = $refusal->outcome;
@@ -139,6 +169,15 @@ final class Receiver
 
         $sale = null;
         try {
+            if ($this->provider instanceof KeepsPaymentReferences) {
+                // Kept before the sale, so a refund sent right after it finds them; kept again unchanged by a retry.
+                (new PaymentReferences(new Connection($this->db)))->keep(
+                    $verification->accounts(),
+                    $this->provider->source(),
+                    $this->provider->paymentReferences(),
+                    time()
+                );
+            }
             if ($this->provider instanceof ShopifyAdapter && $this->provider->settlement() !== null) {
                 $outcome = (new SettlementCoordinator($this->db, $this->provider))
                     ->accept($this->provider->settlement(), $verification, $request);
@@ -150,7 +189,7 @@ final class Receiver
                     && in_array($outcome->kind, [OutcomeKind::RECORDED, OutcomeKind::DUPLICATE, OutcomeKind::CONFLICT], true)) {
                     $sale = $outcome;
                     $outcome = (new SettlementCoordinator($this->db, $this->provider))
-                        ->afterSale($sale, $notification->transactionId, $request);
+                        ->afterSale($sale, $notification->transactionId, $request, $verification->accounts());
                 }
                 $outcome = $this->keepRefusedShopifyRefund($outcome);
             }
@@ -204,8 +243,13 @@ final class Receiver
 
     /**
      * What the log keeps of a notification: the outcome and the values the
-     * adapter read, never a secret or the buyer's details. A request that
-     * did not verify is named by the address it came from.
+     * adapter read, never a secret or the buyer's details, nor an address
+     * sent as one of them (Redactor). A request that did not verify is named
+     * by the address it came from; one the adapter refused, by that and the
+     * type and receipt it could read. One that more
+     * than one account's stored secret verifies names them all: the
+     * click's owner among them is the one credited (K4SH), and the
+     * operator sees which accounts store the key.
      */
     private function logLine(InboundRequest $request, Outcome $outcome, ?Notification $notification): string
     {
@@ -214,13 +258,22 @@ final class Receiver
             $line .= ' from ' . ($request->peerAddress !== '' ? $request->peerAddress : 'an unknown address');
         }
         $line .= ': ' . $outcome->kind->value . ' (' . $this->status($outcome) . ')';
+        if (count($this->verifiedFor) > 1) {
+            $line .= ', verified by the stored secret of accounts ' . implode(', ', $this->verifiedFor);
+        }
+        if ($this->refused['type'] !== null) {
+            $line .= ', ' . Redactor::sentence($this->refused['type']);
+        }
+        if ($this->refused['receipt'] !== null) {
+            $line .= ', transaction ' . Redactor::scalar($this->refused['receipt']);
+        }
         if ($notification !== null) {
-            $parts = [$notification->event . ' (' . $notification->kind->value . ')'];
+            $parts = [Redactor::sentence($notification->event) . ' (' . $notification->kind->value . ')'];
             if ($notification->clickId !== null) {
                 $parts[] = 'click ' . $notification->clickId;
             }
             if ($notification->transactionId !== null) {
-                $parts[] = 'transaction ' . $notification->transactionId;
+                $parts[] = 'transaction ' . Redactor::scalar($notification->transactionId);
             }
             if ($outcome->accountId !== null) {
                 $parts[] = 'account ' . $outcome->accountId;
@@ -231,6 +284,6 @@ final class Receiver
             $line .= ', ' . implode(', ', $parts);
         }
 
-        return $line . ': ' . $outcome->message;
+        return $line . ': ' . Redactor::sentence($outcome->message);
     }
 }

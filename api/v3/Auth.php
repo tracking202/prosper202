@@ -28,7 +28,8 @@ final readonly class Auth
         private array $scopes = ['*'],
         /** The key's ledger reference (SourceRef::apiKey()): a digest, never the key. */
         private string $apiKeyRef = '',
-        private bool $aiConnection = false
+        private bool $aiConnection = false,
+        private ?\Prosper202\Extension\CallingExtension $extension = null
     )
     {
     }
@@ -90,13 +91,23 @@ final readonly class Auth
             throw new AuthException(\Prosper202\User\ApiKeyStore::endedMessage($endedAt), 401);
         }
 
+        // An extension's key works only while the extension is active.
+        $extension = null;
+        if (($row['extension_id'] ?? null) !== null) {
+            $extension = \Prosper202\Extension\CallingExtension::of($db, (int)$row['user_id'], (int)$row['extension_id']);
+            if ($extension === null) {
+                throw new AuthException('The extension this API key belongs to is not active. Its owner can see why in My Account › Extensions.', 401);
+            }
+        }
+
         $scopes = self::parseScopes((string)($row['scope'] ?? ''));
         $auth = self::loadRoles(
             (int)$row['user_id'],
             $db,
             $scopes,
             \Prosper202\Conversion\Ledger\SourceRef::apiKey($apiKey),
-            Support\AiConnect::isConnectionLabel(isset($row['label']) ? (string) $row['label'] : null)
+            Support\AiConnect::isConnectionLabel(isset($row['label']) ? (string) $row['label'] : null),
+            $extension
         );
         // A use is a request that got through: recorded last.
         $headers = array_change_key_case($headers, CASE_LOWER);
@@ -179,7 +190,8 @@ final readonly class Auth
         \mysqli $db,
         array $scopes = ['*'],
         string $apiKeyRef = '',
-        bool $aiConnection = false
+        bool $aiConnection = false,
+        ?\Prosper202\Extension\CallingExtension $extension = null
     ): self {
         $roles = [];
         $stmt = $db->prepare(
@@ -208,7 +220,13 @@ final readonly class Auth
         }
         $stmt->close();
 
-        return new self($userId, $roles, $scopes, $apiKeyRef, $aiConnection);
+        return new self($userId, $roles, $scopes, $apiKeyRef, $aiConnection, $extension);
+    }
+
+    /** The extension whose key authenticated the request, or null for anyone else. */
+    public function extension(): ?\Prosper202\Extension\CallingExtension
+    {
+        return $this->extension;
     }
 
     public function userId(): int
@@ -264,6 +282,7 @@ final readonly class Auth
         'conversions',
         'reports',
         'spend-ledger',
+        'privacy',
         'ltv',
         'rotators',
         'attribution',
@@ -271,17 +290,27 @@ final readonly class Auth
         'goals',
         'events',
         'destinations',
+        'deliveries',
+        'integrations',
         'ad-connections',
+        'maxx',
+        'learning',
+        'referral',
         'users',
         'system',
         'sync',
         'staged-changes',
+        'agent-guard',
+        'setup',
+        'dashboard',
+        'extensions',
+        'audit',
     ];
 
     /**
      * Map a request path to the scope area that governs it, or null for paths
      * exempt from scope checks (discovery metadata and the pre-auth
-     * endpoints). `changes` and `audit` routes fall under `sync`.
+     * endpoints). `changes` and `audit/sync-jobs` routes fall under `sync`.
      */
     public static function scopeAreaForPath(string $path): ?string
     {
@@ -290,7 +319,7 @@ final readonly class Auth
         }
         $segments = explode('/', ltrim($path, '/'));
         $first = $segments[0] ?? '';
-        if ($first === 'changes' || $first === 'audit') {
+        if ($first === 'changes' || ($first === 'audit' && ($segments[1] ?? '') === 'sync-jobs')) {
             return 'sync';
         }
         return in_array($first, self::KNOWN_SCOPE_AREAS, true) ? $first : null;
@@ -309,6 +338,14 @@ final readonly class Auth
         $first = $segments[0] ?? '';
         if ($first === '' || $first === 'capabilities' || $first === 'versions') {
             // Clients probe these to discover what they may do.
+            return true;
+        }
+        if ($first === 'me' && count($segments) === 1) {
+            // Who the caller is and what it may do: any valid key reads it.
+            return true;
+        }
+        if ($first === 'extensions' && ($segments[1] ?? '') === 'self' && count($segments) === 2) {
+            // An extension reading its own record; its handler refuses any other key.
             return true;
         }
         if ($first === 'system' && ($segments[1] ?? '') === 'health') {
@@ -507,6 +544,22 @@ final readonly class Auth
     }
 
     /**
+     * requireMayManageUser()'s rule over many users at once: the condition,
+     * on a query's 202_users u, for the users it would pass.
+     * '0' for a caller who is no admin.
+     */
+    public function mayManageUsersSql(\mysqli $db): string
+    {
+        if (!$this->isAdmin()) {
+            return '0';
+        }
+
+        return '(' . ($this->userId === self::SUPER_USER_ID ? '1' : 'u.user_id <> ' . self::SUPER_USER_ID)
+            . ($this->hasPermission($db, self::MANAGE_ADMINS) ? '' : ' AND NOT EXISTS (SELECT 1 FROM 202_user_role held WHERE held.user_id = u.user_id'
+                . ' AND held.role_id IN (' . self::ROLE_SUPER_USER . ', ' . self::ROLE_ADMIN . '))') . ')';
+    }
+
+    /**
      * Personal settings — the preferences, the API keys, the account's time
      * zone: for your own account, the permission Personal Settings asks
      * (account.php shows a user without it only their email and password);
@@ -605,6 +658,44 @@ final readonly class Auth
         $stmt->close();
 
         return $granted;
+    }
+
+    /**
+     * Every legacy role permission this key's user holds, sorted: what
+     * hasPermission() answers true for, in one read. Same failure rule: a
+     * lookup that fails is a 500, never an empty list.
+     *
+     * @return list<string>
+     */
+    public function permissions(\mysqli $db): array
+    {
+        $stmt = $db->prepare(
+            'SELECT DISTINCT p.permission_description FROM 202_user_role ur
+             JOIN 202_role_permission rp ON rp.role_id = ur.role_id
+             JOIN 202_permissions p ON p.permission_id = rp.permission_id
+             WHERE ur.user_id = ?'
+        );
+        if (!$stmt) {
+            throw new AuthException('Authorization unavailable', 500);
+        }
+        self::bind($stmt, 'i', $this->userId);
+        if (!self::execute($stmt)) {
+            $stmt->close();
+            throw new AuthException('Authorization unavailable', 500);
+        }
+        $result = $stmt->get_result();
+        if ($result === false) {
+            $stmt->close();
+            throw new AuthException('Authorization unavailable', 500);
+        }
+        $permissions = [];
+        while ($row = $result->fetch_row()) {
+            $permissions[] = (string) $row[0];
+        }
+        $stmt->close();
+        sort($permissions, SORT_STRING);
+
+        return $permissions;
     }
 
     /**
@@ -711,6 +802,35 @@ final readonly class Auth
         $cache ??= new \WeakMap();
         if (!isset($cache[$db])) {
             $cache[$db] = self::probeApiKeyColumn($db, "SHOW COLUMNS FROM 202_api_keys LIKE 'ends_at'");
+        }
+        return $cache[$db];
+    }
+
+    /**
+     * Whether 202_api_keys has device_name, set on a key an app signed in for
+     * (AppSignIn, 1.9.82). Cached and failing as apiKeyLabelColumnExists() does.
+     */
+    public static function apiKeyDeviceColumnExists(\mysqli $db): bool
+    {
+        static $cache = null;
+        $cache ??= new \WeakMap();
+        if (!isset($cache[$db])) {
+            $cache[$db] = self::probeApiKeyColumn($db, "SHOW COLUMNS FROM 202_api_keys LIKE 'device_name'");
+        }
+        return $cache[$db];
+    }
+
+    /**
+     * Whether 202_api_keys has connect_install, the address an AI connection
+     * was approved at (1.9.81). Cached and failing as
+     * apiKeyLabelColumnExists() does.
+     */
+    public static function apiKeyConnectInstallColumnExists(\mysqli $db): bool
+    {
+        static $cache = null;
+        $cache ??= new \WeakMap();
+        if (!isset($cache[$db])) {
+            $cache[$db] = self::probeApiKeyColumn($db, "SHOW COLUMNS FROM 202_api_keys LIKE 'connect_install'");
         }
         return $cache[$db];
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Alerts;
 
+use Prosper202\Attention\Dismissals;
 use Prosper202\Database\Connection;
 
 /**
@@ -20,8 +21,7 @@ final class MysqlAlertStore
     public function settings(int $userId): AlertSettings
     {
         $stmt = $this->conn->prepareRead(
-            'SELECT user_id, enabled, notify_slack, notify_email, notify_webhook, gap_multiple,'
-            . ' min_conversions, daily_cost_cap FROM 202_alert_settings WHERE user_id = ? LIMIT 1'
+            'SELECT s.* FROM 202_alert_settings AS s WHERE s.user_id = ? LIMIT 1'
         );
         $this->conn->bind($stmt, 'i', [$userId]);
         $row = $this->conn->fetchOne($stmt);
@@ -34,14 +34,16 @@ final class MysqlAlertStore
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_alert_settings'
             . ' (user_id, enabled, notify_slack, notify_email, notify_webhook, gap_multiple, min_conversions,'
-            . ' daily_cost_cap, updated_at)'
-            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            . ' daily_cost_cap, updated_at, check_links, open_offer_links, switch_off_dead_rules, notify_telegram)'
+            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             . ' ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), notify_slack = VALUES(notify_slack),'
             . ' notify_email = VALUES(notify_email), notify_webhook = VALUES(notify_webhook),'
             . ' gap_multiple = VALUES(gap_multiple), min_conversions = VALUES(min_conversions),'
-            . ' daily_cost_cap = VALUES(daily_cost_cap), updated_at = VALUES(updated_at)'
+            . ' daily_cost_cap = VALUES(daily_cost_cap), updated_at = VALUES(updated_at),'
+            . ' check_links = VALUES(check_links), open_offer_links = VALUES(open_offer_links),'
+            . ' switch_off_dead_rules = VALUES(switch_off_dead_rules), notify_telegram = VALUES(notify_telegram)'
         );
-        $this->conn->bind($stmt, 'iiiiiiisi', [
+        $this->conn->bind($stmt, 'iiiiiiisiiiii', [
             $userId,
             $settings->enabled ? 1 : 0,
             $settings->notifySlack ? 1 : 0,
@@ -51,6 +53,10 @@ final class MysqlAlertStore
             $settings->minConversions,
             $settings->dailyCostCap,
             time(),
+            $settings->checkLinks ? 1 : 0,
+            $settings->openOfferLinks ? 1 : 0,
+            $settings->switchOffDeadRules ? 1 : 0,
+            $settings->notifyTelegram ? 1 : 0,
         ]);
         $this->conn->executeUpdate($stmt);
     }
@@ -67,8 +73,7 @@ final class MysqlAlertStore
     public function enabledAccounts(array &$unreadable = []): array
     {
         $stmt = $this->conn->prepareRead(
-            'SELECT u.user_id, s.user_id AS settings_row, s.enabled, s.notify_slack, s.notify_email,'
-            . ' s.notify_webhook, s.gap_multiple, s.min_conversions, s.daily_cost_cap'
+            'SELECT s.*, u.user_id, s.user_id AS settings_row'
             . ' FROM 202_users u LEFT JOIN 202_alert_settings s ON s.user_id = u.user_id'
             . ' WHERE u.user_active = 1 AND u.user_deleted = 0 AND (s.user_id IS NULL OR s.enabled <> 0)'
             . ' ORDER BY u.user_id'
@@ -211,6 +216,32 @@ final class MysqlAlertStore
         return max(1, (int) ($row['alerted_at'] ?? $now) + $every - $now);
     }
 
+    /**
+     * Records that a detector's condition opened for $subjectId (a traffic
+     * source for ClickIdsMissingDetector) at $key, under its own $kind so it
+     * is never read as an incident sent. Kept until closeWatch().
+     */
+    public function openWatch(int $userId, int $subjectId, string $kind, int $key, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'INSERT INTO 202_alert_state (user_id, aff_campaign_id, alert_kind, incident_key, alerted_at, delivered, attempts)'
+            . ' VALUES (?, ?, ?, ?, ?, 0, 0)'
+            . ' ON DUPLICATE KEY UPDATE incident_key = VALUES(incident_key), alerted_at = VALUES(alerted_at)'
+        );
+        $this->conn->bind($stmt, 'iisii', [$userId, $subjectId, $kind, $key, $now]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** Removes openWatch()'s record: the condition no longer holds. */
+    public function closeWatch(int $userId, int $subjectId, string $kind): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'DELETE FROM 202_alert_state WHERE user_id = ? AND aff_campaign_id = ? AND alert_kind = ?'
+        );
+        $this->conn->bind($stmt, 'iis', [$userId, $subjectId, $kind]);
+        $this->conn->executeUpdate($stmt);
+    }
+
     public static function incidentId(Alert $alert): string
     {
         return $alert->kind->stateKey() . ':' . $alert->campaignId;
@@ -240,6 +271,10 @@ final class MysqlAlertStore
         ]);
         $this->conn->executeUpdate($stmt);
     }
+
+    /** What the settings card lists, and GET /users/{id}/alerts unless asked for more. */
+    public const LISTED_DAYS = 30;
+    public const LISTED = 20;
 
     public const NOT_TRIED = 0;
     public const SENT = 1;
@@ -306,7 +341,8 @@ final class MysqlAlertStore
     public function logDelivery(Alert $alert, array $result, int $attempts): void
     {
         $notes = [];
-        foreach ($result['failed'] + $result['skipped'] as $channel => $why) {
+        // Nowhere set up to send it to is worth saying only of an alert nothing took.
+        foreach ($result['failed'] + ($result['taken'] === [] ? $result['skipped'] : []) as $channel => $why) {
             $notes[] = AlertNotifier::CHANNEL_NAMES[$channel] . ': ' . $why;
         }
         $delivery = $result['taken'] !== [] ? self::SENT : ($result['failed'] !== [] ? self::FAILED : self::NOWHERE);
@@ -328,38 +364,78 @@ final class MysqlAlertStore
     }
 
     /**
-     * The account's alerts last seen at or after $since, the latest first.
+     * The account's alerts last seen at or after $since, the latest first,
+     * each with when it was dismissed (Prosper202\Attention\Dismissals), or
+     * without the dismissed ones.
      *
-     * @return list<array{kind: ?AlertKind, campaign_id: int, message: string, first_seen_at: int,
-     *     last_seen_at: int, delivery: int, attempts: int, sent_by: list<string>, delivery_note: string,
+     * @return list<array{alert_id: int, kind: ?AlertKind, kind_key: string, campaign_id: int, message: string,
+     *     first_seen_at: int, last_seen_at: int, delivery: int, attempts: int, sent_by: list<string>,
+     *     delivery_note: string, dismissed_at: ?int,
      *     actions: list<array{action: string, connection_id: int, campaign_id: string}>}>
      */
-    public function recent(int $userId, int $since, int $limit): array
+    public function recent(int $userId, int $since, int $limit, bool $withDismissed = true): array
     {
         $stmt = $this->conn->prepareRead(
-            'SELECT aff_campaign_id, alert_kind, message, first_seen_at, last_seen_at, delivery, attempts, sent_by,'
-            . ' delivery_note, actions FROM 202_alert_log WHERE user_id = ? AND last_seen_at >= ?'
-            . ' ORDER BY last_seen_at DESC, alert_id DESC LIMIT ?'
+            self::LOGGED . ' WHERE l.user_id = ? AND l.last_seen_at >= ?'
+            . ($withDismissed ? '' : ' AND d.alerted_at IS NULL')
+            . ' ORDER BY l.last_seen_at DESC, l.alert_id DESC LIMIT ?'
         );
         $this->conn->bind($stmt, 'iii', [$userId, $since, $limit]);
-        $alerts = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
-            // A kind this code does not know (a later version's) is still an alert to show.
-            $alerts[] = [
-                'kind' => AlertKind::tryFrom('alert.' . $row['alert_kind']),
-                'campaign_id' => (int) $row['aff_campaign_id'],
-                'message' => (string) $row['message'],
-                'first_seen_at' => (int) $row['first_seen_at'],
-                'last_seen_at' => (int) $row['last_seen_at'],
-                'delivery' => (int) $row['delivery'],
-                'attempts' => (int) $row['attempts'],
-                'sent_by' => $row['sent_by'] === '' ? [] : explode(',', (string) $row['sent_by']),
-                'delivery_note' => (string) ($row['delivery_note'] ?? ''),
-                'actions' => self::storedActions($row['actions'] ?? null),
-            ];
-        }
 
-        return $alerts;
+        return array_map(self::alertOf(...), $this->conn->fetchAll($stmt));
+    }
+
+    /**
+     * One of the account's alerts, as recent() answers it; null when it has none by that id.
+     *
+     * @return ?array{alert_id: int, kind: ?AlertKind, kind_key: string, campaign_id: int, message: string,
+     *     first_seen_at: int, last_seen_at: int, delivery: int, attempts: int, sent_by: list<string>,
+     *     delivery_note: string, dismissed_at: ?int,
+     *     actions: list<array{action: string, connection_id: int, campaign_id: string}>}
+     */
+    public function find(int $userId, int $alertId): ?array
+    {
+        $stmt = $this->conn->prepareRead(self::LOGGED . ' WHERE l.user_id = ? AND l.alert_id = ? LIMIT 1');
+        $this->conn->bind($stmt, 'ii', [$userId, $alertId]);
+        $row = $this->conn->fetchOne($stmt);
+
+        return $row === null ? null : self::alertOf($row);
+    }
+
+    /** The account's log with each alert's dismissal: one of its kind and campaign, of that alert or a later one. */
+    private const LOGGED = 'SELECT l.alert_id, l.aff_campaign_id, l.alert_kind, l.message, l.first_seen_at,'
+        . ' l.last_seen_at, l.delivery, l.attempts, l.sent_by, l.delivery_note, l.actions,'
+        . ' d.alerted_at AS dismissed_at'
+        . ' FROM 202_alert_log l LEFT JOIN 202_alert_state d ON d.user_id = l.user_id'
+        . ' AND d.aff_campaign_id = l.aff_campaign_id'
+        . " AND d.alert_kind = CONCAT('" . Dismissals::KIND_PREFIX . "', l.alert_kind)"
+        . ' AND d.incident_key >= l.alert_id';
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array{alert_id: int, kind: ?AlertKind, kind_key: string, campaign_id: int, message: string,
+     *     first_seen_at: int, last_seen_at: int, delivery: int, attempts: int, sent_by: list<string>,
+     *     delivery_note: string, dismissed_at: ?int,
+     *     actions: list<array{action: string, connection_id: int, campaign_id: string}>}
+     */
+    private static function alertOf(array $row): array
+    {
+        return [
+            'alert_id' => (int) $row['alert_id'],
+            // A kind this code does not know (a later version's) is still an alert to show.
+            'kind' => AlertKind::tryFrom('alert.' . $row['alert_kind']),
+            'kind_key' => (string) $row['alert_kind'],
+            'campaign_id' => (int) $row['aff_campaign_id'],
+            'message' => (string) $row['message'],
+            'first_seen_at' => (int) $row['first_seen_at'],
+            'last_seen_at' => (int) $row['last_seen_at'],
+            'delivery' => (int) $row['delivery'],
+            'attempts' => (int) $row['attempts'],
+            'sent_by' => $row['sent_by'] === '' ? [] : explode(',', (string) $row['sent_by']),
+            'delivery_note' => (string) ($row['delivery_note'] ?? ''),
+            'dismissed_at' => $row['dismissed_at'] === null ? null : (int) $row['dismissed_at'],
+            'actions' => self::storedActions($row['actions'] ?? null),
+        ];
     }
 
     /** Removes the account's alerts last seen before $before. */
@@ -388,6 +464,10 @@ final class MysqlAlertStore
                 self::int($row, 'gap_multiple', $userId),
                 self::int($row, 'min_conversions', $userId),
                 is_string($cap) ? $cap : '',
+                self::addedSwitch($row, 'check_links', $userId, true),
+                self::addedSwitch($row, 'open_offer_links', $userId, false),
+                self::addedSwitch($row, 'switch_off_dead_rules', $userId, false),
+                self::addedSwitch($row, 'notify_telegram', $userId, true),
             );
         } catch (\InvalidArgumentException $e) {
             throw new \UnexpectedValueException(
@@ -396,6 +476,17 @@ final class MysqlAlertStore
                 $e
             );
         }
+    }
+
+    /**
+     * A switch the 1.9.84 upgrade adds: its default while an install runs this
+     * version's code on tables not upgraded yet.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function addedSwitch(array $row, string $column, int $userId, bool $default): bool
+    {
+        return array_key_exists($column, $row) ? self::switch($row, $column, $userId) : $default;
     }
 
     /** @param array<string, mixed> $row */

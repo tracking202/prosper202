@@ -1,0 +1,5 @@
+-- New: An install a partner company hosts renews its signed licence by itself from that company's service and reads its list of withdrawn licences, instead of waiting for the company to send the next one. It asks only when it holds a licence of its own from a listed partner, never a private address, and a failed or bad answer changes nothing.
+-- Fixed: When a licence request was refused, the list of withdrawn licences was not read, so a withdrawn licence kept working until it ran out.
+-- Fixed: A list of withdrawn licences that does not verify was reported as up to date and asked for a day later. It is reported as refused and asked for again within the hour.
+-- Fixed: A newer signed licence that had already run out or been withdrawn could replace one that still worked.
+-- Fixed: The one-click upgrade's download address and the ClickServer key check's address carried your API key, and web servers keep addresses in their logs. Neither sends a key now.

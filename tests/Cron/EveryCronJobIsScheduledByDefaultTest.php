@@ -105,6 +105,8 @@ final class EveryCronJobIsScheduledByDefaultTest extends TestCase
         'dej.php' => 'data-engine summary fetched on demand',
         'process_dataengine_job.php' => 'included by DataEngine (class-dataengine.php), not scheduled',
         'health.php' => 'an authenticated status endpoint, not a job',
+        'autocron-proof.php' => 'the AutoCron service\'s callback while this install switches AutoCron on or off,'
+            . ' not a job',
     ];
 
     public function testEveryDefaultSchedulerRunsTheMinutelyCron(): void

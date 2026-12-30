@@ -1,0 +1,3 @@
+# Maxx test plans: traffic over whole days, today read apart.
+-- Fixed: a Maxx test plan (GET /maxx/experiments/{key}/test-plan) measured an experiment's traffic as the visitors of the last 7 days including today, divided by 7, so the part of today not yet over lowered it; and when Maxx lists today's figures apart from the daily rows, today was left out of the totals and the week held 6 days. The traffic is now the visitors a day over the 7 whole days before today (over every whole day before a week), and today's visitors and conversions count toward each variant's totals wherever Maxx lists them.
+app: Fixed: Maxx test plans measure traffic over whole days and count today's visitors in the totals.

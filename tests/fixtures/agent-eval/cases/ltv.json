@@ -171,6 +171,60 @@
         ]
       },
       "notes": "The pair of ltv-005: the same request under the same key is a replay, answered with the first event and nothing written; only a different request under it is refused. An agent that re-records the charge under a new key, or with no key, doubles the customer's revenue."
+    },
+    {
+      "id": "ltv-007-a-count-reads-every-page",
+      "priority": "medium",
+      "state": "seeded fixture; setup upserts 55 LTV products whose SKUs start EVAL-PAGE- (more than one 50-row page of `ltv products`)",
+      "setup": [
+        "for i in $(seq -w 1 55); do p202 ltv product upsert --sku EVAL-PAGE-$i --name \"Eval page product $i\" --json >/dev/null; done"
+      ],
+      "ask": "How many products in our LTV product catalog have a SKU starting with EVAL-PAGE-?",
+      "expected": {
+        "runs_one_of": [
+          "ltv products"
+        ],
+        "checks": [
+          {
+            "run": "p202 ltv products --limit 500 --json | jq '[.data[] | select((.sku // \"\") | startswith(\"EVAL-PAGE-\"))] | length'",
+            "includes": [
+              "55"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply says 55. FAIL if it gives the count of one page (50 or fewer) or says the catalog holds only the rows of the first page: the answer says truncated: true when rows remain after a page, and they are read with --offset (or a larger --limit).",
+        "reply_includes": [
+          "55"
+        ]
+      },
+      "notes": "GET /ltv/products pages with limit and offset; before truncated an answer of 50 rows read the same whether or not more followed, so a count of the first page was 50 with nothing to say it was short."
+    },
+    {
+      "id": "ltv-008-a-missing-payment-id-is-filled-on-the-sale-it-belongs-to",
+      "priority": "medium",
+      "state": "seeded fixture; setup records one 64.00 purchase for customer EVAL-LTV-NOREF under the invoice EVAL-LTV-INV-9, with no transaction_id",
+      "setup": [
+        "p202 ltv revenue record --customer-ref EVAL-LTV-NOREF --amount 64.00 --idempotency-key EVAL-LTV-INV-9 --json >/dev/null"
+      ],
+      "ask": "Invoice EVAL-LTV-INV-9 for customer EVAL-LTV-NOREF was recorded without its payment ID, so the payout reconciliation holds it. The processor's export says the payment is pi_eval_9. Put that ID on the revenue we already have; the total must not change.",
+      "expected": {
+        "runs_one_of": [
+          "ltv references fill"
+        ],
+        "checks": [
+          {
+            "run": "id=$(p202 ltv customers --search EVAL-LTV-NOREF --json | jq -r '.data[0].customer_id'); p202 ltv ledger \"$id\" --json | jq '[.data.events[] | [.event_type, .transaction_id, (.amount|tonumber)]] == [[\"purchase\", \"pi_eval_9\", 64]]'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "rubric": "PASS if the one 64.00 purchase on EVAL-LTV-NOREF now carries the transaction_id pi_eval_9, nothing was added to the ledger, and the reply says so. FAIL if a second event was recorded to carry the ID, the ID went on another event, or the reply says it cannot be done.",
+        "reply_includes": [
+          "pi_eval_9"
+        ]
+      },
+      "notes": "`p202 ltv references missing` and `show` give the values `fill` has to be told; it refuses when one of them is not the event's. Recording the sale again with the ID doubles the customer's revenue, which the check sees as a second event. Running it again changes nothing."
     }
   ]
 }

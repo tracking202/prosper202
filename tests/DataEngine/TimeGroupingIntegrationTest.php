@@ -100,6 +100,9 @@ final class TimeGroupingIntegrationTest extends TestCase
         // bootstrap, which runs inside this method.
         $GLOBALS['dbname'] = $dbName;
         $GLOBALS['dbhost'] = getenv('P202_TEST_DB_HOST') ?: '127.0.0.1';
+        if (getenv('P202_TEST_DB_PORT')) {
+            $GLOBALS['dbhost'] .= ':' . (int) getenv('P202_TEST_DB_PORT');
+        }
         $GLOBALS['dbhostro'] = $GLOBALS['dbhost'];
         $GLOBALS['dbuser'] = getenv('P202_TEST_DB_USER') ?: 'root';
         $GLOBALS['dbpass'] = getenv('P202_TEST_DB_PASS') ?: '';

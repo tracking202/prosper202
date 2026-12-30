@@ -57,6 +57,11 @@ class MessagingService
     /** Events per /track call. */
     public const BATCH_SIZE = 100;
 
+    /** How long a delivered page view is kept (pruneDeliveredPageViews()). */
+    public const PAGE_VIEW_DAYS = 30;
+
+    private const PRUNE_BATCH = 5000;
+
     private const MAX_PUSH_ATTEMPTS = 5;
 
     private mysqli $db;
@@ -145,7 +150,7 @@ class MessagingService
      * @return array{install_hash: string, api_key: string, user_id: int, user_email: string, user_name: string, registered_at: int}|null
      * @throws \Prosper202\Database\Exceptions\QueryException
      */
-    public static function identityFor(mysqli $db, int $userId): ?array
+    public static function identityFor(mysqli $db, int $userId, bool $allowInstallKey = true): ?array
     {
         $conn = new Connection($db);
         $stmt = $conn->prepareRead(
@@ -162,7 +167,7 @@ class MessagingService
 
         $installHash = trim((string) $row['install_hash']);
         $apiKey = trim((string) ($row['p202_customer_api_key'] ?? ''));
-        if ($apiKey === '' && $installHash !== '') {
+        if ($allowInstallKey && $apiKey === '' && $installHash !== '') {
             $apiKey = self::installApiKey($conn, $installHash);
         }
 
@@ -546,12 +551,32 @@ class MessagingService
         if ($row === null || $row['last_sync'] === null) {
             return 0;
         }
-        $last = strtotime((string) $row['last_sync']);
-        if ($last === false) {
-            return 0;
-        }
+        $elapsed = time() - self::storedTime((string) $row['last_sync']);
 
-        return max(0, $throttle - (time() - $last));
+        // A last delivery in the future is one an earlier version stored in
+        // its own zone, or a clock set back: it holds nothing back.
+        return $elapsed < 0 ? 0 : max(0, $throttle - $elapsed);
+    }
+
+    /**
+     * Now, as every time in the messaging tables is stored: in UTC, since
+     * the cron runs in GMT and a page in its user's zone.
+     */
+    private static function utcNow(): string
+    {
+        return gmdate('Y-m-d H:i:s');
+    }
+
+    /**
+     * The instant a stored time names. Versions before 1.9.82 stored the
+     * writer's own zone, which the row does not say; those are read as UTC
+     * too, and are off by that zone's offset.
+     */
+    private static function storedTime(string $stored): int
+    {
+        $time = strtotime($stored . ' UTC');
+
+        return $time === false ? 0 : $time;
     }
 
     // ---------------------------------------------------------------------
@@ -600,7 +625,7 @@ class MessagingService
             throw new \RuntimeException('MessagingService: failed to encode attributes: ' . json_last_error_msg());
         }
 
-        $now  = date('Y-m-d H:i:s');
+        $now  = self::utcNow();
         $version = $this->captureFence['version'];
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_messaging_attributes (user_id, data, dirty, updated_at, consent_version)
@@ -649,7 +674,7 @@ class MessagingService
         }
 
         $token = $this->generateToken();
-        $now   = date('Y-m-d H:i:s');
+        $now   = self::utcNow();
         $version = $this->captureFence['version'];
         $stmt  = $this->conn->prepareWrite(
             "INSERT INTO 202_messaging_events
@@ -700,7 +725,9 @@ class MessagingService
                 '_consent_version' => (int) $row['consent_version'],
                 'name'             => (string) $row['event_name'],
                 'metadata'         => $metadata,
-                'occurred_at'      => (string) $row['occurred_at'],
+                // Says it is UTC (the portal reads a bare time in its own
+                // zone), and is never in the future (see storedTime()).
+                'occurred_at'      => gmdate('Y-m-d\TH:i:s\Z', min(time(), self::storedTime((string) $row['occurred_at']))),
                 'client_token'     => (string) $row['client_token'],
                 'tier'             => (string) $row['tier'],
             ];
@@ -801,12 +828,12 @@ class MessagingService
     }
 
     /**
-     * Whether this event was recorded at or after $since (Y-m-d H:i:s), with
+     * Whether this event was recorded at or after $since (Unix time), with
      * exactly this metadata when given.
      *
      * @param array<string,mixed>|null $metadata
      */
-    public function hasEventSince(string $name, string $since, ?array $metadata = null): bool
+    public function hasEventSince(string $name, int $since, ?array $metadata = null): bool
     {
         // Metadata is compared in PHP, decoded, so no JSON cast is involved. A
         // failed read is not "already recorded": it is logged and answers false.
@@ -814,7 +841,7 @@ class MessagingService
             $stmt = $this->conn->prepareRead(
                 'SELECT metadata FROM 202_messaging_events WHERE user_id = ? AND event_name = ? AND occurred_at >= ?'
             );
-            $this->conn->bind($stmt, 'iss', [$this->userId, $name, $since]);
+            $this->conn->bind($stmt, 'iss', [$this->userId, $name, gmdate('Y-m-d H:i:s', $since)]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
                 if ($metadata === null) {
                     return true;
@@ -854,6 +881,38 @@ class MessagingService
             }
         }
         return $ok;
+    }
+
+    /**
+     * Delete the page views delivered over PAGE_VIEW_DAYS ago, for every user,
+     * whatever their consent is now; at most $maxRows a call. A row not
+     * delivered stays: it is the queue's, or a denial's to purge.
+     *
+     * @return int rows deleted
+     * @throws \Prosper202\Database\Exceptions\QueryException
+     */
+    public static function pruneDeliveredPageViews(mysqli $db, int $now, int $maxRows = 50000): int
+    {
+        $conn = new Connection($db);
+        $before = gmdate('Y-m-d H:i:s', $now - self::PAGE_VIEW_DAYS * 86400);
+        $deleted = 0;
+        foreach ($conn->fetchAll($conn->prepareRead('SELECT user_id FROM 202_users ORDER BY user_id')) as $user) {
+            do {
+                $batch = min(self::PRUNE_BATCH, $maxRows - $deleted);
+                if ($batch <= 0) {
+                    return $deleted;
+                }
+                $stmt = $conn->prepareWrite(
+                    "DELETE FROM 202_messaging_events WHERE user_id = ? AND event_name = 'page_viewed'
+                        AND occurred_at < ? AND delivery_status = 'sent' LIMIT ?"
+                );
+                $conn->bind($stmt, 'isi', [(int) $user['user_id'], $before, $batch]);
+                $gone = $conn->executeUpdate($stmt);
+                $deleted += $gone;
+            } while ($gone === $batch);
+        }
+
+        return $deleted;
     }
 
     private function incrementEventAttempts(int $eventId): void
@@ -953,7 +1012,7 @@ class MessagingService
 
     private function markSyncStart(): void
     {
-        $now  = date('Y-m-d H:i:s');
+        $now  = self::utcNow();
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_messaging_sync (user_id, last_sync) VALUES (?, ?)
              ON DUPLICATE KEY UPDATE last_sync = VALUES(last_sync)'
@@ -964,7 +1023,7 @@ class MessagingService
 
     private function recordSyncSuccess(): void
     {
-        $now  = date('Y-m-d H:i:s');
+        $now  = self::utcNow();
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_messaging_sync (user_id, last_sync, last_success, error_count, last_error)
              VALUES (?, ?, ?, 0, NULL)

@@ -27,6 +27,8 @@ final class ClickBotEntryPointsTest extends TestCase
     private const LIBRARIES = [
         '202-config/click/',
         '202-config/connect2.php',
+        // p202-install's test click: no visitor to judge, and undone in its own transaction.
+        '202-config/install/recordingcheck.php',
     ];
 
     /** A click's id comes from allocateClickId(); recordClick() writes a click that has one. */
@@ -97,6 +99,16 @@ final class ClickBotEntryPointsTest extends TestCase
             $parses[1][0],
             $asks[1],
             "$path: the verdict judges a different agent from the one get_device_info() parsed"
+        );
+    }
+
+    /** Each click is marked with its AI agent, from the device already parsed for the verdict. @dataProvider entryPoints */
+    public function testTheEntryPointMarksTheClicksAgent(string $path): void
+    {
+        self::assertSame(
+            1,
+            preg_match_all('/\\\\Prosper202\\\\Click\\\\ClickAgent::forRequest\(\$db, [^;]+?, \$device_id\)\s*\);/', self::code($path)),
+            "$path: the click's record is built without its agent"
         );
     }
 

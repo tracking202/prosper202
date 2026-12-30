@@ -57,6 +57,35 @@ func TestClickConversionsWarnsWhenTheRowsDoNotAddUpToTheClick(t *testing.T) {
 	}
 }
 
+func TestClickConversionsNamesTheClickARepeatVisitsOutcomesCountOn(t *testing.T) {
+	const own = `"rows":2,"counted_rows":1`
+	for _, tc := range []struct{ name, fields, want string }{
+		{"the repeat visit", `,"outcomes_moved_to":4,"outcomes_moved_from":[]`,
+			"It is a repeat visit: --show real reports count its outcomes on the visitor's real click, 4."},
+		{"the real click", `,"outcomes_moved_to":null,"outcomes_moved_from":[8,9]`,
+			"--show real reports also count on it the outcomes of its visitor's repeat visits: 8, 9."},
+		{"any other click", `,"outcomes_moved_to":null,"outcomes_moved_from":[]`, ""},
+		{"a server before 1.9.82", "", ""},
+	} {
+		body := strings.Replace(clickBreakdownJSON, own, own+tc.fields, 1)
+		if (body == clickBreakdownJSON) != (tc.fields == "") {
+			t.Fatalf("%s: the fixture was not changed", tc.name)
+		}
+		goalServer(t, 200, body)
+		out, _, err := executeCommand("click", "conversions", "7")
+		if err != nil {
+			t.Fatalf("%s: click conversions: %v", tc.name, err)
+		}
+		if tc.want == "" {
+			if strings.Contains(out, "--show real") {
+				t.Errorf("%s says nothing of moved outcomes:\n%s", tc.name, out)
+			}
+		} else if !strings.Contains(out, tc.want) {
+			t.Errorf("%s: output should contain %q:\n%s", tc.name, tc.want, out)
+		}
+	}
+}
+
 func TestClickConversionsAndConversionFiltersRefuseBadValuesBeforeAnyRequest(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	cases := []struct {

@@ -34,8 +34,18 @@ final class ClickTables
             self::clicksTotal(),
             self::clickLatestVisits(),
             self::clickConsentRefusals(),
+            self::clickConsentStates(),
+            self::ipRetention(),
+            self::clickOpenAiRefs(),
+            self::clickRequestFlags(),
+            self::clickAgents(),
+            self::consentRecords(),
+            self::consentNotices(),
             self::reClickBackfill(),
             self::clicksFilterReason(),
+            self::repeatVisitOutcomes(),
+            self::repeatVisitSuperseded(),
+            self::repeatVisitBackfill(),
             self::clicksPublisher(),
             self::clicksAdIds(),
         ];
@@ -296,6 +306,172 @@ final class ClickTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CLICK_CONSENT_REFUSALS . "` (
                 `click_id` bigint(20) unsigned NOT NULL,
                 `refused_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`click_id`),
+                KEY `refused_at` (`refused_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What a click's visitor had answered about consent, from 1.9.83 on
+     * (Prosper202\Consent\ConsentState): 'granted', or 'pending' for one the
+     * account asks first who had not answered. No row: no answer, and none
+     * was needed. A refusal is 202_click_consent_refusals' and wins over a
+     * row here. Deleted with the click (ClickRetention).
+     */
+    public static function clickConsentStates(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CLICK_CONSENT_STATES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CLICK_CONSENT_STATES . "` (
+                `click_id` bigint(20) unsigned NOT NULL,
+                `state` varchar(8) NOT NULL,
+                `answered_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`click_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * How far each account's address window has shortened its clicks'
+     * addresses: every click before through_time is done
+     * (Prosper202\Privacy\AccountRetention, 1.9.83).
+     */
+    public static function ipRetention(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::IP_RETENTION,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::IP_RETENTION . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `through_time` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Each consent choice a visitor made on a landing page, from 1.9.81 on
+     * (Prosper202\Consent\ConsentIntake): which click it was made on, the
+     * answer (granted, refused, withdrawn), where it came from (the built-in
+     * banner, the page's own call, an IAB TCF or Google Consent Mode tool)
+     * and, for the banner, the notice the visitor was shown
+     * (202_consent_notices). It is the operator's record that consent was
+     * given (GDPR art. 7(1)), so it holds no address or identifier beyond
+     * the click's id. Deleted with the click (ClickRetention); read by
+     * Personal settings' counts by (user_id, created_at).
+     */
+    public static function consentRecords(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CONSENT_RECORDS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CONSENT_RECORDS . "` (
+                `consent_record_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `click_id` bigint(20) unsigned NOT NULL,
+                `landing_page_id` mediumint(8) unsigned NOT NULL,
+                `choice` varchar(16) NOT NULL,
+                `source` varchar(16) NOT NULL,
+                `notice_hash` char(64) DEFAULT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`consent_record_id`),
+                KEY `click_id` (`click_id`),
+                KEY `user_created` (`user_id`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The wording of each consent notice an account's banner showed, by its
+     * hash (Prosper202\Consent\BannerSettings::noticeHash()), kept so a
+     * record in 202_consent_records shows what the visitor agreed to after
+     * the wording changes. Written once, when the first choice is recorded
+     * under that wording.
+     */
+    public static function consentNotices(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CONSENT_NOTICES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CONSENT_NOTICES . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `notice_hash` char(64) COLLATE utf8mb4_bin NOT NULL,
+                `notice` text NOT NULL,
+                `first_seen` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`, `notice_hash`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The ChatGPT Ads pixel's browser reference (its __obref cookie) for a
+     * click whose landing page loads the pixel (Prosper202\Click\
+     * OpenAiBrowserRef): one row per click, from 1.9.81 on, written by
+     * MysqlClickRepository from the page's request and removed when the
+     * visitor withdraws consent there, and deleted with the click
+     * (ClickRetention). The ChatGPT Ads destination sends it as user.obref.
+     * click_id is 202_clicks.click_id's type.
+     */
+    public static function clickOpenAiRefs(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CLICK_OPENAI_REFS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CLICK_OPENAI_REFS . "` (
+                `click_id` bigint(20) unsigned NOT NULL,
+                `obref` varchar(255) COLLATE utf8mb4_bin NOT NULL,
+                `recorded_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`click_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The request headers bot checks read, for a click from 1.9.81 on
+     * (Prosper202\Click\RequestHeaderFlags): one row per click, written by
+     * MysqlClickRepository, deleted with the click (ClickRetention) or, sooner,
+     * once recorded_at (the click's time) is older than user 1's
+     * user_request_headers_days (RequestFlagsRetention). Codes, bits and an
+     * app's package name only: no raw header is kept. A click a tracking
+     * template's hit recorded keeps that request's row, under its own entry;
+     * a landing page's script that takes a click already recorded, and any
+     * writer that passes no flags, writes none, so no row is "not taken or
+     * expired", not "no headers".
+     */
+    public static function clickRequestFlags(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CLICK_REQUEST_FLAGS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CLICK_REQUEST_FLAGS . "` (
+                `click_id` bigint(20) unsigned NOT NULL,
+                `entry` tinyint(3) unsigned NOT NULL,
+                `http_version` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `fetch_dest` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `fetch_mode` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `fetch_site` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `ch_platform` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `chrome_major` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `flags` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `requested_with` varchar(128) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `recorded_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`click_id`),
+                KEY `recorded_at` (`recorded_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The AI agent a click came from (Prosper202\Click\ClickAgent), for a
+     * click from 1.9.82 on: agent_id is AgentCatalog's, proof 1 when only the
+     * request says so and 2 when it came from an address the agent's operator
+     * publishes. One row per such click and none for any other, written by
+     * MysqlClickRepository and deleted with the click (ClickRetention).
+     */
+    public static function clickAgents(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CLICK_AGENTS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CLICK_AGENTS . "` (
+                `click_id` bigint(20) unsigned NOT NULL,
+                `agent_id` tinyint(3) unsigned NOT NULL,
+                `proof` tinyint(3) unsigned NOT NULL,
                 PRIMARY KEY (`click_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
@@ -304,7 +480,8 @@ final class ClickTables
     /**
      * The 1.9.79 re-click backfill's walk (Prosper202\Click\ReClickBackfill):
      * one row for the installation, written by the upgrade, or none on an
-     * install that never had re-clicks written before 1.9.79.
+     * install that never had re-clicks written before 1.9.79. stopped_at came
+     * in 1.9.81, reconciled by that rung.
      */
     public static function reClickBackfill(): SchemaDefinition
     {
@@ -324,6 +501,7 @@ final class ClickTables
                 `failing_since` int(10) unsigned DEFAULT NULL,
                 `skipped_clicks` bigint(20) unsigned NOT NULL DEFAULT '0',
                 `last_skipped_click_id` bigint(20) unsigned DEFAULT NULL,
+                `stopped_at` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`backfill_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
@@ -346,6 +524,80 @@ final class ClickTables
                 `filter_reason` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 `entry_id` int(10) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`click_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What a show=real or show=filtered report reads differently from
+     * 202_dataengine: one row for each repeat visit that has a conversion or
+     * goal outcome, naming the click it counts on, and one for each real
+     * click such outcomes were moved to, with its value once they are
+     * combined. Derived by Prosper202\Click\RepeatVisitOutcomes, read by
+     * Prosper202\DataEngine\ShowRows, deleted with the click.
+     */
+    public static function repeatVisitOutcomes(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REPEAT_VISIT_OUTCOMES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REPEAT_VISIT_OUTCOMES . "` (
+                `click_id` bigint(20) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `campaign_id` mediumint(8) unsigned NOT NULL DEFAULT '0',
+                `click_time` int(10) unsigned NOT NULL,
+                `counted_click_id` bigint(20) unsigned NOT NULL,
+                `is_repeat` tinyint(1) unsigned NOT NULL,
+                `has_outcomes` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `leads` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `income` decimal(35,5) NOT NULL DEFAULT '0.00000',
+                `cost_moved` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `cost_added` decimal(29,5) NOT NULL DEFAULT '0.00000',
+                PRIMARY KEY (`click_id`),
+                KEY `counted_click_id` (`counted_click_id`),
+                KEY `user_click_time` (`user_id`,`click_time`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The conversions that count on the click they were recorded on and not
+     * in a show=real report, because another conversion replaces them there
+     * once a repeat visit's outcomes are combined with the real click's
+     * (Prosper202\Click\RepeatVisitOutcomes). click_id is the click counted on.
+     */
+    public static function repeatVisitSuperseded(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REPEAT_VISIT_SUPERSEDED,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REPEAT_VISIT_SUPERSEDED . "` (
+                `conv_id` int(11) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `click_id` bigint(20) unsigned NOT NULL,
+                `superseded_by` int(11) unsigned DEFAULT NULL,
+                PRIMARY KEY (`conv_id`),
+                KEY `click_id` (`click_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * How far the cron job has worked out 202_repeat_visit_outcomes for the
+     * repeat visits recorded before 1.9.82 (Prosper202\Click\RepeatVisitBackfill):
+     * one row for the installation, written by the upgrade, or none on an
+     * install that had no filtered click to look at.
+     */
+    public static function repeatVisitBackfill(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REPEAT_VISIT_BACKFILL,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REPEAT_VISIT_BACKFILL . "` (
+                `backfill_id` tinyint(3) unsigned NOT NULL,
+                `next_click_id` bigint(20) unsigned NOT NULL DEFAULT '0',
+                `through_click_id` bigint(20) unsigned NOT NULL,
+                `started_at` int(10) unsigned NOT NULL,
+                `finished_at` int(10) unsigned DEFAULT NULL,
+                `worked_out_clicks` bigint(20) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`backfill_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

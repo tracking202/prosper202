@@ -65,6 +65,4 @@ try {
     $fail(get_class($e) . ': ' . $e->getMessage());
 }
 
-echo 'attribution-exports: ' . $report['completed'] . ' completed, ' . $report['failed'] . ' failed, '
-    . $report['retrying'] . ' to retry, ' . $report['lost'] . ' taken by another run or deleted while running, '
-    . $report['reclaimed'] . ' reclaimed from a stopped run' . "\n";
+echo 'attribution-exports: ' . ExportRunner::summary($report) . "\n";

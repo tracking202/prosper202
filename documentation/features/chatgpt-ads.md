@@ -94,6 +94,9 @@ connection):
    destination over makes `order_created`). A setting already on the pixel is found rather than made
    again, and a new destination sends the first type picked. Each step says
    what it did.
+   To move to another pixel later, run setup again with the pixel id, its
+   source id and its Conversions API key under Advanced: the destination sends
+   to that pixel from then on, conversions still waiting included.
    Where OpenAI has pixel or key creation switched off for your account, setup
    says so: make them in Ads Manager and give them under Advanced.
 3. Test the destination. *Send test* sends a made-up event that OpenAI checks
@@ -161,14 +164,60 @@ The delivery log on the destination shows each conversion sent, withheld or
 failed, with the reason, and *resend* sends failed ones again after you fix the
 cause.
 
-## 4. If your pixel is also on the page
+## 4. Put OpenAI's pixel on your landing page
 
-If the ChatGPT Ads pixel on your site reports the same sale, give the pixel's
-event the event type the destination sends (`order_created` unless you picked
-another; for a `custom` type, its custom event name), and as its `event_id` the id Prosper202 sends (the
-conversion's transaction id, else `P202-<conversion id>`; a conversion that
-replaced another, as a newer revenue upload does, goes under the first one's id). Otherwise OpenAI
-counts the sale twice.
+The pixel lets OpenAI tie a conversion to the browser that saw the ad, even
+when the click's `oppref` is gone. Prosper202 loads it for you on a simple
+landing page and fires its conversion event; you set two things.
+
+1. On **Setup › Traffic Sources**, open your ChatGPT Ads account's
+   **Advanced** section and add a pixel of the type **ChatGPT Ads Pixel**.
+   Its code is your pixel id from Ads Manager › Conversions (`px_4821`);
+   OpenAI's base code or its image tag pasted whole works too, and only the
+   id is kept.
+2. On **Setup › Landing Pages**, open the page's **ChatGPT Ads pixel**
+   section and switch it on. It can't be switched on for an advanced landing
+   page.
+
+What then happens:
+
+- **On the page.** For a visit from that traffic source, the landing page
+  code loads OpenAI's pixel under your pixel id, on the terms the Bot202
+  Facebook Pixel Assistant loads on: the privacy setting in force, a visitor
+  who refused consent (`p202_consent`) and the campaign's identity capture
+  hold it back, and consent withdrawn on the page turns it off. A visit
+  from any other source, or with the switch off, loads nothing of OpenAI's.
+- **The browser reference.** Once the pixel sets its `__obref` cookie, the
+  page sends it to your Prosper202, which keeps it with the click, and a
+  ChatGPT Ads destination sends it as `user.obref` with hashed email and
+  phone ([what is sent](destinations.md#privacy-and-personal-data)). When
+  the visitor withdraws consent on the page, the pixel is told and the kept
+  reference is removed.
+- **The conversion.** When a conversion is recorded in the browser (a pixel
+  on your thank-you page), the traffic source's ChatGPT Ads Pixel fires
+  OpenAI's event under the event type the destination sends for that
+  campaign (`order_created` without one) and the id it sends (the
+  conversion's transaction id, else `P202-<conversion id>`), with the
+  click's `oppref` and the payout. OpenAI counts the pixel's event and the
+  destination's once. A postback-recorded conversion fires no browser pixel.
+- **A rotator** that sends the visit to your own landing page passes the
+  ad's `oppref` on to the page while the pixel is on there.
+- **A Content-Security-Policy** on the page must allow OpenAI's hosts:
+  `script-src https://bzrcdn.openai.com`,
+  `connect-src https://bzr.openai.com https://bzrcdn.openai.com` and
+  `img-src https://bzr.openai.com`, plus your Prosper202 domain in
+  `connect-src`.
+
+**If you placed OpenAI's pixel on the page yourself**, give its conversion
+event the event type the destination sends (`order_created` unless you
+picked another; for a `custom` type, its custom event name), and as its
+`event_id` the id Prosper202 sends (the conversion's transaction id, else
+`P202-<conversion id>`; a conversion that replaced another, as a newer
+revenue upload does, goes under the first one's id). Otherwise OpenAI counts
+the sale twice. Don't load it twice: with the switch on, remove your own.
+
+The page can also ask these visitors a short question and match its wording to
+the ad ([A question and matching wording for AI ad visitors](ai-ad-visitors.md)).
 
 ## 5. Make cost what OpenAI billed
 
@@ -180,8 +229,9 @@ billed per ad per hour into the spend ledger; the first runs read back about
 30 days. After a rate limit or a refused key it waits longer before trying
 again (doubling from an hour to a day, or as long as OpenAI asks, up to a week), and the card says why. Without a cron job it still runs once an hour while someone is signed
 in and loading pages; a cron job or AutoCron keeps it going when nobody is on
-the site. `p202 spend sync run` runs it now, once the sync is turned on. The card shows the last run, how far the spend reaches, and
-any error.
+the site. `p202 spend sync run` runs it now, once the sync is turned on. The card shows the last run, how far the spend reaches, what
+is still to be read, and any error. OpenAI's own conversion counts are read with it: a sale counts on the day of
+its click, so once a day the last 30 days are read again.
 
 Reports then cost each click that carries an ad at its share of that ad's
 spend for the hour, and say how far the spend data reaches. A click whose ad
@@ -205,6 +255,33 @@ p202 spend conversions --period last7 # OpenAI's conversions beside yours
 ([Spend ledger API](../api/29-spend-ledger.md),
 [Cost from the spend ledger](../api/11-reports.md#cost-from-the-spend-ledger))
 
+## Free visits from ChatGPT
+
+ChatGPT also links to sites in its ordinary answers, and those visits cost you
+nothing. Both kinds show as `chatgpt.com` under Analyze › Referers, so the
+table **From ChatGPT** below it counts them apart. A visit is read by the first
+of these that fits it:
+
+| The click | Counts as |
+| --- | --- |
+| carries `oppref`, the click id OpenAI adds to every ad's link | ChatGPT Ads |
+| has `utm_source` naming ChatGPT or OpenAI and a paid `utm_medium` (`paid…`, `cpc`, `cpm`, `cpa`, `ppc`, `ad`, `ads`), as the tracking template sets them | ChatGPT Ads |
+| has `utm_source=chatgpt.com`, which ChatGPT puts on links in its answers | Unpaid |
+| came on a link of your ChatGPT Ads traffic source | ChatGPT Ads |
+| was referred by chatgpt.com, or has a `utm_source` naming ChatGPT or OpenAI | Unpaid |
+
+It is worked out from what each click already holds, so past clicks are split
+too. Clicks recorded before 1.9.80 have no `oppref`: an ad's click from then
+counts as unpaid unless the tracking template or your ChatGPT Ads link shows
+what it was. A visit whose browser sent no referring site and whose link says
+nothing of ChatGPT is in neither row.
+
+```bash
+p202 report breakdown --breakdown chatgpt --period last30          # the two, side by side
+p202 report breakdown --breakdown campaign --chatgpt unpaid        # what the free visits earned, by campaign
+p202 click list --chatgpt paid                                     # the ads' clicks one by one
+```
+
 ## 6. Run the campaigns
 
 **Setup › Destinations › ChatGPT Ads › campaigns** lists the campaigns as
@@ -222,6 +299,69 @@ carry a `campaign_id` that looks like OpenAI's (the tracking template was pasted
 traffic source account linked to the ad connection. The alert on Home
 then has a pause button for each: it shows what pausing changes, and pauses
 only when you confirm.
+
+## 7. Choose what OpenAI learns from (optimization strategy)
+
+OpenAI's bidding learns from the conversions you send it. By default every
+sale goes as it happens, including a returning customer's, a small order and
+one refunded the next day. The **optimization strategy** is an option on the
+ChatGPT Ads destination that sends only the sales you would pay to get again:
+
+- **Wait before deciding.** A sale is held for 3 days (0 to 6: OpenAI refuses
+  events more than 7 days old) and then sent, or not.
+- **Refunds.** A sale refunded or charged back past 50% (you can change it)
+  during the wait does not count.
+- **New customers only** (on by default). A customer's later sales do not
+  count; a sale whose customer is unknown is counted as new, and the preview
+  says how many there were.
+- **Minimum value or profit**, if you set one. It is in the account's currency,
+  so a sale recorded in another currency does not count while a minimum is set.
+- **Value sent**: revenue, or profit (revenue less refunds, times the margin
+  you give, else the campaign's, then the account's).
+
+A sale that does not count goes as the custom event `p202_sale` (OpenAI can
+report it but does not bid on it), or is not sent at all if you pick
+*withhold*. The strategy needs a standard event type as the goal, since OpenAI
+cannot bid on a custom event. The destination sends these sales after the
+wait. The browser conversion pixel does not also send them.
+
+Turn it on under **Setup › Destinations › ChatGPT Ads**, or:
+
+```bash
+p202 destination set-strategy 3 --on --dry-run     # what it would have sent from the last 30 days' sales
+p202 destination set-strategy 3 --on
+p202 destination set-strategy 3 --value profit --margin-pct 35 --min-value 20
+```
+
+`p202 destination strategy 3` reads it against your own data, on or off, and
+changes nothing:
+
+- **preview**: of the last 30 days' sales, how many would go as the goal, how
+  many would not and why (refunded, returning customer, below the minimum).
+- **target**: a target cost per goal event from your breakeven and what a
+  customer is worth, with a low and high range. With fewer than 30 goal events
+  it says how many more it needs and suggests no number; it never guesses.
+- **ad_groups**: spend, clicks, sales and cost per goal event for each ad group,
+  with a verdict (making money, losing, warning, not sure yet) and the spend it
+  would take to know. OpenAI does not say which context hint matched, so keep
+  one theme of hints to an ad group if you want to know which theme works.
+- **goal_counts** shows the goal events Prosper202 sent for the destination
+  and the goal conversions OpenAI reported. OpenAI counts by the date of the
+  ad's click and uses its own attribution window. Without a campaign filter,
+  a gap of more than about a quarter is worth checking. With `--campaign-id`,
+  OpenAI's count covers that campaign, Prosper202's count still covers the
+  whole destination, and the report gives no delivery-gap warning.
+- **attribution**: last click beside a multi-touch model for each traffic source.
+  Source cost uses each click's share of billed spend for its ad and hour,
+  falling back to the click's CPC. When the window includes spend ledger rows,
+  `attribution.spend_ledger` shows how far billing data reaches, the account
+  currency, any rows excluded for currency and unallocated spend across the
+  account.
+
+To theme an ad group, add `p202_theme=<theme>` to its template with
+`p202 ad-campaign set-template <connection> <adgrp_…> --level ad-groups`.
+The landing page can read `p202_theme` to match its headline and wording to
+the theme of the ad that brought the visitor.
 
 ## Without an Advertiser API key
 
@@ -246,9 +386,9 @@ and on a money-loss alert), and the template push.
 
 An AI assistant connected through `p202 mcp` can check the connected ad
 account, read the destination's delivery log and send it a test event, list,
-pause and activate campaigns, and read spend and the spend sync's status. Ask
-for a pause or an activate as a dry run first: it changes the campaign at
-OpenAI at once. Connecting the ad account, running setup and sending a real
+pause and activate campaigns, read spend and the spend sync's status, and read and
+change the optimization strategy. Ask for each change as a dry run first: a pause or an activate changes the
+campaign at OpenAI at once. Connecting the ad account, running setup and sending a real
 test event are done on the page or with the CLI commands above. Of the ad account tools, the
 hosted Prosper202 connector offers the campaign tools and the connection list
 only.

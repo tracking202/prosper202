@@ -1,0 +1,2 @@
+-- New: The Go CLI and MCP check the installation and account before every agent write. Confirm whoami and keep its task_target with the plan. A changed connection stops the write, and the API checks the same destination again before making a change.
+app: New: Agent writes check the intended installation and account again after a reconnect.

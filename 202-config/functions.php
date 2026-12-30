@@ -1,5 +1,26 @@
 <?php
 
+// The pages that load this file without connect.php (the setup wizard,
+// setup.php, index.php's PHP check, 202-Mobile/) call into the PSR-4 classes
+// through it (info_top()'s wallpaper fetch is Http\FixedHostRoute's), so the
+// autoloader is loaded here (FunctionsLoadsItsOwnClassesTest). Under
+// connect.php it is loaded already and this require_once does nothing.
+$p202FunctionsAutoload = dirname(__DIR__) . '/vendor/autoload.php';
+if (!is_file($p202FunctionsAutoload)) {
+    if (PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg') {
+        fwrite(STDERR, 'Prosper202: vendor/autoload.php is missing: run `composer install --no-dev` in '
+            . dirname(__DIR__) . '.' . PHP_EOL);
+        exit(1);
+    }
+    http_response_code(500);
+    die('<h2>Prosper202: dependencies are missing</h2>'
+        . '<p>The <code>vendor/</code> folder was not found, so required libraries cannot be loaded. '
+        . 'Upload the official release zip, which bundles <code>vendor/</code>, or run '
+        . '<code>composer install --no-dev</code> in the Prosper202 directory.</p>');
+}
+require_once $p202FunctionsAutoload;
+unset($p202FunctionsAutoload);
+
 include_once(__DIR__ . '/functions-upgrade.php');
 // The functions the click path's bootstrap shares (_mysqli_query(),
 // ipAddress(), get_absolute_url()).
@@ -86,15 +107,14 @@ function is_installed(): bool
 
 function upgrade_needed(): bool
 {
+    $stored = PROSPER202::prosper202_version();
+    if ($stored != PROSPER202::php_version()) {
+        return true;
+    }
+    $db = DB::getInstance()->getConnection();
 
-	// Call static methods
-	$mysql_version = PROSPER202::prosper202_version();
-	$php_version = PROSPER202::php_version();
-	if ($mysql_version != $php_version) {
-		return true;
-	} else {
-		return false;
-	}
+    return \Prosper202\Database\PrereleaseRepair::needed($db, (string) $stored)
+        || \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db);
 }
 
 // info_top() and info_bottom(), the standalone shell: 202-config/functions-standalone-ui.php (U7).
@@ -148,7 +168,7 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		}
 	}
 
-	function resolve_update_target_path(string $basePath, string $entryName, bool $isDirectory = false)
+	function resolve_update_target_path(string $basePath, string $entryName, bool $isDirectory = false, bool $create = true)
 	{
 		$normalizedEntry = str_replace('\\', '/', $entryName);
 		$normalizedEntry = ltrim($normalizedEntry, '/');
@@ -173,8 +193,12 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		$targetPath = $basePath . '/' . $normalizedEntry;
 		$targetDirectory = $isDirectory ? $targetPath : dirname($targetPath);
 
-		if (!is_dir($targetDirectory) && !@mkdir($targetDirectory, 0755, true)) {
+		if ($create && !is_dir($targetDirectory) && !@mkdir($targetDirectory, 0755, true)) {
 			return false;
+		}
+		// Asked without creating: what is there already is what must resolve inside.
+		while (!$create && !file_exists($targetDirectory) && !is_link($targetDirectory)) {
+			$targetDirectory = dirname($targetDirectory);
 		}
 
 		$resolvedBasePath = rtrim($basePath, DIRECTORY_SEPARATOR);
@@ -201,12 +225,14 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 	 *
 	 * One implementation for the three places an update writes files
 	 * (auto-upgrade.php, auto-upgrade-premium.php, and the auto-update
-	 * here): the first had none of the realpath and symlink checks, and the
+	 * here), which write them through Prosper202\Update\ReleaseFiles: the
+	 * first had none of the realpath and symlink checks, and the
 	 * other two checked a symlink only when the file existed (#165, #173).
+	 * $create false asks without making the file's directory.
 	 */
-	function resolve_update_write_path(string $basePath, string $entryName)
+	function resolve_update_write_path(string $basePath, string $entryName, bool $create = true)
 	{
-		$candidate = resolve_update_target_path($basePath, $entryName);
+		$candidate = resolve_update_target_path($basePath, $entryName, false, $create);
 		if ($candidate === false || is_link($candidate)) {
 			return false;
 		}
@@ -271,7 +297,7 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		global $version;
 		$log = ''; // Initialize log variable to store update errors
 
-		$rssData = getData('https://my.tracking202.com/api/v2/premium-p202/version');
+		$rssData = getData('https://my.prosper202.com/api/v2/premium-p202/version');
 		$rss = null;
 		if ($rssData !== false && !empty($rssData)) {
 			$rss = json_decode((string) $rssData);
@@ -359,7 +385,11 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 								$FilesUpdated = false;
 
 								if (temp_exists()) {
-									$downloadUpdate = @file_put_contents(__DIR__ . '/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
+									// Held until this returns: past the files and the database step.
+									$claim = \Prosper202\Update\ReleaseFiles::claim(dirname(__DIR__));
+									$log .= $claim['problem'] ?? '';
+									$downloadUpdate = $claim['problem'] === null
+										&& @file_put_contents(__DIR__ . '/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
 									$zipFile = __DIR__ . '/temp/prosper202_' . $latest_version . '.zip';
 									$versionProblem = $downloadUpdate
 										? \Prosper202\Update\ReleaseSignature::versionProblem($zipFile, (string) $latest_version, (string) $version)
@@ -369,55 +399,22 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 										return true;
 									}
 									if ($downloadUpdate) {
+                                // Nobody is here to say to go on without a backup, so a failed one stops it.
+                                $backupOf = DB::getInstance()->getConnection();
+                                $backup = \Prosper202\Backup\UpgradeBackup::take($backupOf, false);
+                                if (!$backup->goOn) {
+                                    $_SESSION['upgrade_error_log'] = $log . 'Auto update not installed: '
+                                        . $backup->log;
+                                    return true;
+                                }
 										$zip = new ZipArchive();
 										$zipResult = $zip->open($zipFile);
 
 										if ($zipResult === TRUE) {
-											$basePath = realpath(dirname(__DIR__));
-											if ($basePath === false) {
-												$log .= 'Unable to resolve update destination path. ';
-												$zip->close();
-												return true;
-											}
-
-											for ($i = 0; $i < $zip->numFiles; $i++) {
-												$thisFileName = $zip->getNameIndex($i);
-												if ($thisFileName === false) {
-													$log .= 'Failed to read entry name at index ' . $i . '. ';
-													continue;
-												}
-
-												if (str_ends_with($thisFileName, '/')) {
-													$targetDirectory = resolve_update_target_path($basePath, $thisFileName, true);
-													if ($targetDirectory === false) {
-														$log .= 'Skipped invalid update directory path: ' . $thisFileName . '. ';
-													}
-												} else {
-													$contents = $zip->getFromIndex($i);
-													if ($contents === false) {
-														$log .= 'Failed to read update file contents: ' . $thisFileName . '. ';
-														continue;
-													}
-													$file_ext = pathinfo($thisFileName, PATHINFO_EXTENSION);
-													// Confined, and never through a symlink.
-													$targetFile = resolve_update_write_path($basePath, $thisFileName);
-													if ($targetFile === false) {
-														$log .= 'Skipped unsafe update file path: ' . $thisFileName . '. ';
-														continue;
-													}
-
-													if ($updateThis = @fopen($targetFile, 'wb')) {
-														fwrite($updateThis, $contents);
-							                            	fclose($updateThis);
-														unset($contents);
-													} else {
-														$log .= "Can't update file:" . $thisFileName . "! Operation aborted";
-													}
-												}
-											}
-
-												$zip->close();
-												$FilesUpdated = true;
+											$zip->close();
+											$files = \Prosper202\Update\ReleaseFiles::install($zipFile, dirname(__DIR__));
+											$FilesUpdated = $files['installed'];
+											$log .= $files['problem'] ?? '';
 											}
 										}
 									} else {
@@ -581,39 +578,6 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		return $value;
 	}
 
-	function getAdsFromS3($user, $key)
-	{
-		$ch = curl_init();
-		\Prosper202\Http\OutboundTimeouts::apply($ch);
-		curl_setopt($ch, CURLOPT_URL, 'https://my.tracking202.com/api/v2/premium-p202/get-ads/' . $user . '/' . $key);
-		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-		$results = curl_exec($ch);
-		curl_close($ch);
-		return json_decode($results, true);
-	}
-
-	function deleteAdFromS3($user, $key, $ad)
-	{
-
-		$fields = [
-			'ad' => $ad
-		];
-
-		$fields = http_build_query($fields);
-
-		$ch = curl_init();
-		\Prosper202\Http\OutboundTimeouts::apply($ch);
-		curl_setopt($ch, CURLOPT_URL, 'https://my.tracking202.com/api/v2/premium-p202/delete-ad/' . $user . '/' . $key);
-		curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-		curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-		curl_setopt($ch, CURLOPT_POST, true);
-		curl_setopt($ch, CURLOPT_POSTFIELDS, $fields);
-		$results = curl_exec($ch);
-		curl_close($ch);
-		echo $results;
-	}
-
 	function getMYSQLVersion($db)
 	{
 		$mysql_version = mysqli_get_server_info($db);
@@ -657,19 +621,18 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		$fields = http_build_query($fields);
 
 		$ch = curl_init();
-		curl_setopt($ch, CURLOPT_URL, 'https://my.tracking202.com/api/ads/wallpapers/extern');
-		curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-		curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-		curl_setopt($ch, CURLOPT_POST, true);
-		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
-		curl_setopt($ch, CURLOPT_TIMEOUT, 5);
-		$result = curl_exec($ch);
+		$result = \Prosper202\Http\FixedHostRoute::exec($ch, [
+			CURLOPT_URL => 'https://my.prosper202.com/api/ads/wallpapers/extern',
+			CURLOPT_SSL_VERIFYPEER => true,
+			CURLOPT_SSL_VERIFYHOST => 2,
+			CURLOPT_RETURNTRANSFER => true,
+			CURLOPT_POST => true,
+		] + \Prosper202\Http\OutboundTimeouts::options(5, 3));
 		curl_close($ch);
 
 		$fallback = [
 			'wallpaperImg' => 'https://tracking202-static.s3.amazonaws.com/wallpaper202.jpg',
-			'wallpaperUrl' => 'https://prosper.tracking202.com/apps/?utm_source=p202profb'
+			'wallpaperUrl' => 'https://prosper202.com/apps/?utm_source=p202profb'
 		];
 
 		if (!is_string($result) || $result === '' || strlen($result) > 2000) {

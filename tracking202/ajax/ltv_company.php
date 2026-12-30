@@ -21,7 +21,6 @@ AUTH::set_timezone($_SESSION['user_timezone']);
 $userId = (int) $_SESSION['user_id'];
 
 require_once __DIR__ . '/ltv_ui.php';
-$money = p202_ltv_money(...);
 $esc = p202_ltv_esc(...);
 $when = p202_ltv_when(...);
 
@@ -94,8 +93,8 @@ try {
                         <td class="num"><?php echo p202_ltv_pill($score . '/100', $score >= 70 ? 'green' : ($score >= 40 ? 'blue' : 'gray')); ?></td>
                         <td class="num"><?php echo number_format((int) ($contact['engagements'] ?? 0)); ?></td>
                         <td class="num"><?php echo number_format((int) ($contact['order_count'] ?? 0)); ?></td>
-                        <td class="num fw-bold">$<?php echo $money($contact['total_revenue'] ?? 0); ?></td>
-                        <td class="num">$<?php echo $money($contact['mrr'] ?? 0); ?></td>
+                        <?php echo p202_ltv_sum_cell($contact, 'total_revenue', 'num fw-bold'); ?>
+                        <?php echo p202_ltv_sum_cell($contact, 'mrr'); ?>
                         <td><?php echo $when($contact['last_activity_time'] ?? 0); ?></td>
                     </tr>
                 <?php } ?>

@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+# Prosper202 on Render. The claim link is in the prosper202 service's log.
+services:
+  - type: web
+    name: prosper202
+    runtime: image
+    image:
+      url: ghcr.io/tracking202/prosper202:@VERSION@
+    plan: 1c-2g
+    healthCheckPath: /health/
+    disk:
+      name: prosper202-state
+      mountPath: /var/lib/prosper202
+      sizeGB: 5
+    envVars:
+      - key: PORT
+        value: "80"
+      - key: APP_ENV
+        value: production
+      - key: P202_DISABLE_AUTO_UPGRADE
+        value: "1"
+      - key: P202_ONE_CONTAINER
+        value: "1"
+      - key: P202_DB_WAIT
+        value: "300"
+      - key: P202_SERVER_STATE_DIR
+        value: /var/lib/prosper202/api-v3-state
+      - key: P202_GEO_DIR
+        value: /var/lib/prosper202/geo
+      - key: P202_EXPORT_DIR
+        value: /var/lib/prosper202/exports
+      - key: P202_TRUSTED_PROXIES
+        value: cloudflare,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7
+      - key: MYSQL_DATABASE
+        value: prosper202
+      - key: MYSQL_ROOT_PASSWORD
+        fromService:
+          type: pserv
+          name: prosper202-db
+          envVarKey: MYSQL_ROOT_PASSWORD
+      - key: DB_HOST
+        fromService:
+          type: pserv
+          name: prosper202-db
+          property: host
+      - key: MC_HOST
+        fromService:
+          type: pserv
+          name: prosper202-cache
+          property: host
+
+  - type: pserv
+    name: prosper202-db
+    runtime: image
+    image:
+      url: docker.io/library/mysql:8.0
+    plan: 1c-2g
+    dockerCommand: docker-entrypoint.sh mysqld --max-connections=400 --skip-log-bin
+    disk:
+      name: prosper202-mysql
+      mountPath: /var/lib/mysql
+      sizeGB: 10
+    envVars:
+      - key: MYSQL_DATABASE
+        value: prosper202
+      - key: MYSQL_ROOT_PASSWORD
+        generateValue: true
+
+  - type: pserv
+    name: prosper202-cache
+    runtime: image
+    image:
+      url: docker.io/library/memcached:1.6-alpine
+    plan: 0.5c-512mb

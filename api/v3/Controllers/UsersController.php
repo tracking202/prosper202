@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\ErrorCode;
 use Api\V3\Exception\ConflictException;
 use Api\V3\HttpException;
 use Api\V3\Exception\DatabaseException;
@@ -11,15 +12,23 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\NothingToUpdateException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\ListQuery;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Http\PrivacySetting;
+use Prosper202\Http\PrivacyRules;
+use Prosper202\Integrations\AccountSecret;
+use Prosper202\Integrations\Registry;
+use Prosper202\Integrations\SecretStorage;
 use Prosper202\Report\AccountZone;
 use Prosper202\User\ApiKeyStore;
 use Prosper202\User\CurrencyChange;
 use Prosper202\User\ExchangeRates;
 use Prosper202\User\PreferenceRules;
+use Prosper202\User\RevokedKeys;
 use Prosper202\User\ServedPreferences;
+use Prosper202\Security\IntegrationSecretStore;
 
 class UsersController
 {
@@ -98,13 +107,59 @@ class UsersController
     {
     }
 
-    public function list(): array
+    /** What the user list may be filtered by, as Controller::list() reads filters. */
+    private const array LIST_FIELDS = [
+        'user_id'       => ['type' => 'i'],
+        'user_name'     => ['type' => 's'],
+        'user_email'    => ['type' => 's'],
+        'user_timezone' => ['type' => 's'],
+        'user_active'   => ['type' => 'i'],
+    ];
+
+    /** What `sort=` may name, each its own column. */
+    private const array LIST_SORTS = [
+        'user_id' => 'user_id', 'user_name' => 'user_name', 'user_fname' => 'user_fname',
+        'user_lname' => 'user_lname', 'user_email' => 'user_email', 'user_time_register' => 'user_time_register',
+    ];
+
+    /**
+     * Every user, or those the request narrows to: `filter[...]`, `q`
+     * (the user name, first or last name or email contains it), and
+     * `sort` / `sort_dir`.
+     *
+     * @param array<string, mixed> $params
+     */
+    public function list(array $params = []): array
     {
+        $where = ['user_deleted = 0'];
+        $binds = [];
+        $types = '';
+        foreach (ListQuery::filters($params, self::LIST_FIELDS) as $field => $values) {
+            [$sql, $filterBinds, $filterTypes] = ListQuery::anyOf($field, $values, self::LIST_FIELDS[$field]['type']);
+            $where[] = $sql;
+            array_push($binds, ...$filterBinds);
+            $types .= $filterTypes;
+        }
+        $search = ListQuery::searchPattern($params);
+        if ($search !== null) {
+            [$sql, $searchBinds, $searchTypes] = ListQuery::searchCondition(
+                ['user_name', 'user_fname', 'user_lname', 'user_email'],
+                $search
+            );
+            $where[] = $sql;
+            array_push($binds, ...$searchBinds);
+            $types .= $searchTypes;
+        }
+        $orderBy = ListQuery::orderBy($params, self::LIST_SORTS, 'user_id') ?? 'user_id ASC';
+
         $stmt = $this->prepare(
             'SELECT user_id, user_fname, user_lname, user_name, user_email, user_timezone, user_active, user_deleted, user_time_register,
                 user_public_publisher_id
-            FROM 202_users WHERE user_deleted = 0 ORDER BY user_id ASC'
+            FROM 202_users WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . $orderBy
         );
+        if ($types !== '') {
+            $this->bind($stmt, $types, ...$binds);
+        }
         $this->execute($stmt, 'List query failed');
         $result = $this->resultOf($stmt, 'List query failed');
         $rows = [];
@@ -378,7 +433,7 @@ class UsersController
             if ($v === '') {
                 $errors['user_name'] = 'Required';
             } elseif ($this->takenByAnother('user_name', $v, $selfId)) {
-                throw new ConflictException('Username already exists');
+                throw (new ConflictException('Username already exists'))->coded(ErrorCode::NAME_TAKEN);
             } else {
                 $out['user_name'] = ['s', $v];
             }
@@ -415,10 +470,16 @@ class UsersController
         return $out;
     }
 
-    /** Whether an account other than $selfId holds $value in $column (user_name or user_email). */
+    /**
+     * Whether an account other than $selfId holds $value in $column (user_name or
+     * user_email). A removed user's email is free again; their name is not
+     * (`user_name` is a UNIQUE key).
+     */
     private function takenByAnother(string $column, string $value, ?int $selfId): bool
     {
-        $stmt = $this->prepare("SELECT user_id FROM 202_users WHERE $column = ? AND user_id <> ? LIMIT 1");
+        $stmt = $this->prepare($column === 'user_email'
+            ? 'SELECT user_id FROM 202_users WHERE user_email = ? AND user_id <> ? AND user_deleted <> 1 LIMIT 1'
+            : 'SELECT user_id FROM 202_users WHERE user_name = ? AND user_id <> ? LIMIT 1');
         $self = $selfId ?? 0;
         $this->bind($stmt, 'si', $value, $self);
         $this->execute($stmt, 'Lookup failed');
@@ -540,7 +601,8 @@ class UsersController
         throw new ValidationException('role_id is required', ['role_id' => 'Must be a positive whole number']);
     }
 
-    public function assignRole(int $userId, array $payload): array
+    /** @param int|null $actorUserId the account assigning it, granted the user when the role is Publisher */
+    public function assignRole(int $userId, array $payload, ?int $actorUserId = null): array
     {
         \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['role_id'], 'a role assignment');
         $roleId = self::roleIdFrom($payload);
@@ -558,10 +620,18 @@ class UsersController
             throw new ValidationException('Unknown role_id', ['role_id' => 'Role does not exist']);
         }
 
-        $stmt = $this->prepare('INSERT IGNORE INTO 202_user_role (user_id, role_id) VALUES (?, ?)');
-        $this->bind($stmt, 'ii', $userId, $roleId);
-        $this->execute($stmt, 'Failed to assign role');
-        $stmt->close();
+        $this->transaction(function () use ($userId, $roleId, $actorUserId): void {
+            $stmt = $this->prepare('INSERT IGNORE INTO 202_user_role (user_id, role_id) VALUES (?, ?)');
+            $this->bind($stmt, 'ii', $userId, $roleId);
+            $this->execute($stmt, 'Failed to assign role');
+            $inserted = $stmt->affected_rows > 0;
+            $stmt->close();
+            // Only a role newly given grants: a revoked grant stays gone when the role is assigned again.
+            if ($actorUserId !== null && $inserted) {
+                (new \Prosper202\Click\PublisherCredit(new Connection($this->db)))
+                    ->grantWithRole($actorUserId, $userId, $roleId, time());
+            }
+        });
 
         return $this->get($userId);
     }
@@ -587,7 +657,8 @@ class UsersController
         // label came with 1.9.78; the files can land before its upgrade runs.
         $hasLabelColumn = \Api\V3\Auth::apiKeyLabelColumnExists($this->db);
         $columns = 'user_id, ' . ApiKeyStore::columns($this->db) . ($hasScopeColumn ? ', scope' : '')
-            . ($hasLabelColumn ? ', label' : '') . ', created_at' . ApiKeyStore::useColumns($this->db);
+            . ($hasLabelColumn ? ', label' : '') . ', created_at' . ApiKeyStore::useColumns($this->db)
+            . ApiKeyStore::deviceColumn($this->db);
         $stmt = $this->prepare("SELECT $columns FROM 202_api_keys WHERE user_id = ?"
             . ApiKeyStore::listedCondition($this->db, time()));
         $this->bind($stmt, 'i', $userId);
@@ -602,8 +673,9 @@ class UsersController
     }
 
     /**
-     * A key row as the API shows it: its prefix and a mask in api_key, and
-     * no hash or watcher token.
+     * A key row as the API shows it: its prefix and a mask in api_key, its
+     * ref, which names it where the key itself is not known, and no watcher
+     * token.
      *
      * @param array<string, mixed> $row read with ApiKeyStore::columns()
      * @return array<string, mixed>
@@ -612,6 +684,7 @@ class UsersController
     {
         $prefix = ApiKeyStore::prefixOf($row);
         $view = $row;
+        $view['ref'] = $prefix === '' ? null : ApiKeyStore::ref($row);
         unset($view['key_hash'], $view['key_prefix'], $view['watcher_token']);
         $view['api_key'] = $prefix === '' ? '' : ApiKeyStore::masked($prefix);
         if ($withScope) {
@@ -653,13 +726,15 @@ class UsersController
     {
         return [
             'linking_key' => $linkKey,
+            'key_encoding' => 'hex: decode the 64 characters to 32 bytes and sign with those',
             'algorithm' => 'HMAC-SHA256',
             'signs' => '<cust_type>:<cust>, e.g. custom:12345 or email_sha256:<lower-case hex digest>; cust_type defaults to custom',
             'parameter' => 'cust_sig (lower-case hex)',
         ];
     }
 
-    private function requireUser(int $userId): void
+    /** A user who is there: not removed (GET /users/{id}'s 404 for the rest). */
+    public function requireUser(int $userId): void
     {
         $stmt = $this->prepare('SELECT user_id FROM 202_users WHERE user_id = ? AND user_deleted = 0 LIMIT 1');
         $this->bind($stmt, 'i', $userId);
@@ -874,19 +949,48 @@ class UsersController
         ]];
     }
 
-    public function deleteApiKey(int $userId, string $apiKey): void
+    /**
+     * What finds the key to delete: the key itself, or its ref. Both can be
+     * 64 hex characters, so the route says which it was given.
+     *
+     * @return array{0: string, 1: string, 2: list<string>}
+     */
+    private function matchToDelete(string $keyOrRef, bool $byRef): array
     {
+        if (!$byRef) {
+            return ApiKeyStore::matchKey($this->db, $keyOrRef);
+        }
+        if (!ApiKeyStore::isRef($keyOrRef)) {
+            throw new ValidationException('Invalid API key ref', [
+                'ref' => 'Must be the ref GET /users/{id}/api-keys answers for the key: 64 lower-case hex characters.',
+            ]);
+        }
+        return ApiKeyStore::matchRef($this->db, $keyOrRef);
+    }
+
+    /**
+     * @param string $keyOrRef the key itself, or its ref when $byRef
+     * @param int $revokedBy the user who asked
+     */
+    public function deleteApiKey(int $userId, string $keyOrRef, int $revokedBy, bool $byRef = false): void
+    {
+        $match = $this->matchToDelete($keyOrRef, $byRef);
         // An AI connection's watchers end first; best effort, the key goes either way.
-        if (!(new \Api\V3\Support\AiWatchers())->stopBeforeDelete($this->db, $userId, $apiKey)) {
+        $watchersStopped = (new \Api\V3\Support\AiWatchers())->stopBeforeDelete(
+            $this->db,
+            $userId,
+            $byRef ? null : $keyOrRef,
+            $byRef ? $keyOrRef : null
+        );
+        if (!$watchersStopped) {
             error_log('p202: API key delete: the MCP server did not confirm that the key\'s watchers stopped');
         }
-        [$keyMatch, $keyTypes, $keyValues] = ApiKeyStore::matchKey($this->db, $apiKey);
-        $stmt = $this->prepare('DELETE FROM 202_api_keys WHERE user_id = ? AND ' . $keyMatch);
-        $this->bind($stmt, 'i' . $keyTypes, $userId, ...$keyValues);
-        $this->execute($stmt, 'Failed to delete API key');
-        $affected = $stmt->affected_rows;
-        $stmt->close();
-        if ($affected === 0) {
+        try {
+            $revoked = RevokedKeys::revoke($this->db, $userId, $match, $revokedBy, time());
+        } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+            throw new DatabaseException('Failed to delete API key', $e);
+        }
+        if ($revoked === null) {
             // Callers only ever see masked keys after creation; a mismatched
             // value deleting zero rows must surface as an error — reporting
             // 204 here would tell the caller a live credential was revoked.
@@ -899,10 +1003,11 @@ class UsersController
      * preview is masked like listApiKeys() — the full value never leaves
      * creation.
      */
-    public function deleteApiKeyPreview(int $userId, string $apiKey): array
+    public function deleteApiKeyPreview(int $userId, string $keyOrRef, bool $byRef = false): array
     {
-        [$keyMatch, $keyTypes, $keyValues] = ApiKeyStore::matchKey($this->db, $apiKey);
+        [$keyMatch, $keyTypes, $keyValues] = $this->matchToDelete($keyOrRef, $byRef);
         $stmt = $this->prepare('SELECT user_id, ' . ApiKeyStore::columns($this->db)
+            . (\Api\V3\Auth::apiKeyLabelColumnExists($this->db) ? ', label' : '')
             . ', created_at FROM 202_api_keys WHERE user_id = ? AND ' . $keyMatch . ' LIMIT 1');
         $this->bind($stmt, 'i' . $keyTypes, $userId, ...$keyValues);
         $this->execute($stmt, 'Query failed');
@@ -958,7 +1063,26 @@ class UsersController
     /** The row as it is served: a secret only as whether one is stored (ServedPreferences). */
     public function getPreferences(int $userId): array
     {
-        return ['data' => ServedPreferences::serve($this->preferencesRow($userId))];
+        return ['data' => $this->servedPreferences($this->preferencesRow($userId), $userId)];
+    }
+
+    /**
+     * ServedPreferences::serve(), with the secrets kept in the sealed store
+     * answered as the row's columns are: only
+     * whether one is stored, read without opening it.
+     *
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private function servedPreferences(array $row, int $userId): array
+    {
+        $served = ServedPreferences::serve(PrivacyRules::effective($row));
+        $store = new IntegrationSecretStore(new Connection($this->db));
+        foreach (ServedPreferences::sealed() as $name) {
+            $served[$name] = ['stored' => $store->marker($userId, $name, time()) !== null];
+        }
+
+        return $served;
     }
 
     /** @return array<string, mixed> the row as stored, secrets included: never served */
@@ -1049,6 +1173,92 @@ class UsersController
     }
 
     /**
+     * What update() would store, nothing written, for a body without a password.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(int $id, array $payload, ?int $actorUserId): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, [...self::PROFILE_FIELDS, 'user_pass', 'current_password', ...self::READ_ONLY], 'a user');
+        $stored = $this->get($id)['data'];
+        \Api\V3\Support\PayloadKeys::refuse(\Api\V3\Support\PayloadKeys::changedReadOnly($payload, self::READ_ONLY, $stored));
+        $planned = array_map(static fn (array $field): mixed => $field[1], $this->profileFields($payload, $id));
+        if ($planned === []) {
+            throw new ValidationException('No fields to update');
+        }
+        if ($actorUserId === $id && isset($planned['user_email']) && $planned['user_email'] !== (string) ($stored['user_email'] ?? '')) {
+            $this->requireCurrentPassword($id, $payload['current_password'] ?? null, 'email');
+        }
+
+        return $planned;
+    }
+
+    /**
+     * What updatePreferences() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function plannedPreferences(int $userId, array $payload, callable $ltvSettingsGate): array
+    {
+        self::refuseUnknownPreferences($payload);
+
+        return $this->preferenceWrites($payload, $this->servedPreferences($this->preferencesRow($userId), $userId), $ltvSettingsGate);
+    }
+
+    /**
+     * PreferenceRules::validate() refuses them too; refused here first,
+     * before anything is read, like every other body.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private static function refuseUnknownPreferences(array $payload): void
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown(
+            $payload,
+            array_values(array_unique([...PreferenceRules::columns(), ...ServedPreferences::columns()])),
+            'the preferences this endpoint writes or GET answers'
+        );
+    }
+
+    /**
+     * The preferences a body changes, each as its column stores it.
+     *
+     * @param array<string, mixed> $payload
+     * @param array<string, mixed> $served
+     * @return array<string, mixed>
+     */
+    private function preferenceWrites(array $payload, array $served, ?callable $ltvSettingsGate): array
+    {
+        [$writes, $echoErrors] = ServedPreferences::withoutEchoes($payload, $served);
+        // Asked of a value that would change, so a GET body sent back whole
+        // still passes for a role LTV › Settings refuses.
+        foreach (\Api\V3\Support\LtvAccess::PREFERENCES as $key) {
+            if (
+                array_key_exists($key, $writes)
+                && !\Api\V3\Support\PayloadKeys::same($writes[$key], $served[$key] ?? null)
+            ) {
+                if ($ltvSettingsGate === null) {
+                    throw new \LogicException('A change to the LTV › Settings preferences needs its permission check');
+                }
+                $ltvSettingsGate();
+                break;
+            }
+        }
+        [$clean, $errors] = PreferenceRules::validate($writes, self::SUPPORTED_CURRENCIES);
+        $errors += $echoErrors;
+        if ($errors !== []) {
+            throw new ValidationException('Validation failed', $errors);
+        }
+        if ($clean === []) {
+            throw new NothingToUpdateException('No valid fields to update: every key holds what GET answers for it');
+        }
+
+        return $clean;
+    }
+
+    /**
      * Write preferences, each held to the rule of the page that owns it
      * (Prosper202\User\PreferenceRules). A key that is not a preference this
      * endpoint writes is refused by name rather than dropped, unless GET
@@ -1061,7 +1271,8 @@ class UsersController
      *   new currency (Personal settings does; the API used to relabel them);
      *   the rates are fetched first, and the currency, the payouts and every
      *   other preference in the request land in one transaction;
-     * - changing `cb_key` resets `cb_verified`, as Integrations does;
+     * - changing a secret its integration's test verifies (`cb_key`) resets
+     *   the flag (`cb_verified`), as Integrations does;
      * - `chart_time_range` is the Overview chart's resolution, which lives in
      *   202_charts — the column of that name in 202_users_pref is read by
      *   nothing, so writing it changed nothing.
@@ -1074,33 +1285,32 @@ class UsersController
      *   (from currency, to currency, amount) => the exchange service's
      *   answer, the amount in the new account currency; null asks the live
      *   service
+     * @param (callable(): void)|null $ltvSettingsGate refuses a caller who may
+     *   not change LTV › Settings (LtvAccess's settings_write); a change to one
+     *   of its values without a gate is refused, never let through
      */
-    public function updatePreferences(int $userId, array $payload, ?callable $rate = null): array
+    public function updatePreferences(
+        int $userId,
+        array $payload,
+        ?callable $rate = null,
+        ?callable $ltvSettingsGate = null,
+        ?int $actorUserId = null
+    ): array
     {
-        // PreferenceRules::validate() refuses them too; refused here first,
-        // before anything is read, like every other body.
-        \Api\V3\Support\PayloadKeys::refuseUnknown(
-            $payload,
-            array_values(array_unique([...PreferenceRules::columns(), ...ServedPreferences::columns()])),
-            'the preferences this endpoint writes or GET answers'
-        );
+        self::refuseUnknownPreferences($payload);
         $current = $this->preferencesRow($userId);
         if ($payload === []) {
             throw new ValidationException('No valid fields to update');
         }
-        [$writes, $echoErrors] = ServedPreferences::withoutEchoes($payload, ServedPreferences::serve($current));
-        [$clean, $errors] = PreferenceRules::validate($writes, self::SUPPORTED_CURRENCIES);
-        $errors += $echoErrors;
-        if ($errors !== []) {
-            throw new ValidationException('Validation failed', $errors);
-        }
-        if ($clean === []) {
-            throw new NothingToUpdateException('No valid fields to update: every key holds what GET answers for it');
-        }
+        $served = $this->servedPreferences($current, $userId);
+        $clean = $this->preferenceWrites($payload, $served, $ltvSettingsGate);
 
         $conn = new Connection($this->db);
         $chartRange = $clean['chart_time_range'] ?? null;
         unset($clean['chart_time_range']);
+        // Not columns: the sealed store's, written in the same transaction ("" removes one).
+        $sealed = array_intersect_key($clean, Registry::secrets(SecretStorage::SEALED));
+        $clean = array_diff_key($clean, $sealed);
 
         $currencyUpdates = [];
         // The live service, unless a caller passed its own: the rate refresh
@@ -1125,12 +1335,22 @@ class UsersController
                 );
             }
         }
-        if (array_key_exists('cb_key', $clean) && $clean['cb_key'] !== (string) ($current['cb_key'] ?? '')) {
-            $clean['cb_verified'] = 0;
+        foreach (array_intersect_key(Registry::secrets(SecretStorage::COLUMN), $clean) as $name => $secret) {
+            if ($secret->verifiedColumn !== null && $clean[$name] !== (string) ($current[$name] ?? '')) {
+                $clean[$secret->verifiedColumn] = 0;
+            }
         }
 
         $storedCurrency = (string) ($current['user_account_currency'] ?? '');
-        $conn->transaction(function () use ($conn, $userId, $clean, $chartRange, $currencyUpdates, $storedCurrency): void {
+        $conn->transaction(function () use ($conn, $userId, $clean, $chartRange, $currencyUpdates, $storedCurrency, $sealed, $actorUserId): void {
+            foreach ($sealed as $name => $value) {
+                (new AccountSecret($conn, $userId, Registry::secrets()[$name]))->save((string) $value, $actorUserId, 'api');
+            }
+            try {
+                $clean = PrivacySetting::withChangedColumns($conn, $userId, $clean);
+            } catch (\InvalidArgumentException $e) {
+                throw new ValidationException('Validation failed', ['user_pref_privacy' => $e->getMessage()]);
+            }
             if ($clean !== []) {
                 $sets = [];
                 $types = '';
@@ -1184,6 +1404,7 @@ class UsersController
                 'earlier_conversions' => 'Conversions already recorded keep the currency each was recorded in (' . $previous
                     . ' until now), unconverted; new ones are recorded in '
                     . $clean['user_account_currency'] . '. Report answers list a period\'s revenue in other currencies under other_currencies.',
+                'saved_bid_amounts' => 'Saved Target Bids order values and per-customer costs were cleared. Enter those amounts in the new currency if needed.',
             ];
         }
 

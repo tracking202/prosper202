@@ -1,0 +1,2 @@
+-- Fixed: The review of a proposed change says when a split test starts over: a new address of a campaign or landing page that a redirector rule sends visitors to, or a rule whose criteria, destinations or weights change. Before, the person approving it was not told. `p202 system partitions` and `p202 system edge refusals` count as reads in the discovery eval.
+app: Fixed: A proposed change now says when approving it starts a split test over.

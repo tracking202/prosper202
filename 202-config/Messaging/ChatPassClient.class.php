@@ -29,7 +29,7 @@ final class ChatPassClient
 
     public function __construct(?string $url = null)
     {
-        $url = trim($url ?? (defined('CHAT_PASS_URL') ? (string) CHAT_PASS_URL : 'https://my.tracking202.com/api/v3/chat/pass'));
+        $url = trim($url ?? (defined('CHAT_PASS_URL') ? (string) CHAT_PASS_URL : 'https://my.prosper202.com/api/v3/chat/pass'));
         $transport = MessagingClient::transportOptions($url);
         if ($transport === null) {
             throw new \RuntimeException('CHAT_PASS_URL must be an https:// URL (http:// is allowed only for loopback); refusing to send credentials in cleartext.');
@@ -145,12 +145,14 @@ final class ChatPassClient
                 'Content-Type: application/json',
             ],
         ];
-        if (!curl_setopt_array($ch, $options)) {
+        try {
+            \Prosper202\Http\CurlOptions::set($ch, $options);
+        } catch (\Prosper202\Http\CurlOptionRefused $e) {
             curl_close($ch);
-            throw new \RuntimeException('curl rejected the request options');
+            throw new \RuntimeException($e->getMessage(), 0, $e);
         }
 
-        $response = curl_exec($ch);
+        $response = \Prosper202\Http\FixedHostRoute::exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $error = curl_error($ch);
         curl_close($ch);

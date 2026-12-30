@@ -1,0 +1,2 @@
+-- Changed: An edge follows the separate privacy switches. Its configuration names the cookie and consent switches and how long the visitor cookie may last, beside `privacy`, now the strictest of the three. Clicks it sends are stored under each switch, a refusal takes the visitor's earlier clicks back as it does on the install's own links, and a link that needs a signed referral token, or an account that reads every visitor's consent cookies, is left to the install to answer.
+app: Changed: Clicks from an edge follow your separate privacy switches.

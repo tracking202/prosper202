@@ -45,6 +45,8 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
     private const PAGE = '202-account/api-integrations.php';
     private const NOT_FOUND = 'That network was not found; nothing was changed.';
     private const NOT_YOURS = 'That DNI network is not one of yours, or it was removed.';
+    /** The runner's session secret for ShownSettings, so a version can be made here. */
+    private const SHOWN_SECRET = 'a0b1c2d3e4f5061728394a5b6c7d8e9fa0b1c2d3e4f5061728394a5b6c7d8e9f';
 
     /** @var array<string, string> the account's integration secrets as seeded; ipqs_api_key is left unsaved */
     private const SECRETS = [
@@ -157,7 +159,7 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
      * What a page printed, run as $user, with the hosted service unreachable.
      *
      * @param array<string, string> $get
-     * @param array<string, string> $post a POST's fields, when it is one
+     * @param array<string, mixed> $post a POST's fields, when it is one
      */
     private static function page(string $page, array $get = [], array $post = [], int $user = self::USER): string
     {
@@ -168,6 +170,9 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
             'P202_TEST_SESSION_DIR' => self::$sessions,
             'P202_TEST_GET' => (string) json_encode((object) $get),
             'P202_TEST_POST' => (string) json_encode((object) $post),
+            'P202_TEST_SHOWN_SECRET' => self::SHOWN_SECRET,
+            // A settings form posts the version of what it showed: open the page first, as a browser does.
+            'P202_TEST_OPEN_FIRST' => $post === [] ? '' : (string) json_encode((object) $get),
             'https_proxy' => $closed, 'HTTPS_PROXY' => $closed, 'http_proxy' => $closed, 'HTTP_PROXY' => $closed,
             'all_proxy' => '', 'ALL_PROXY' => '', 'no_proxy' => '', 'NO_PROXY' => '',
         ] + getenv();
@@ -243,6 +248,46 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertStringContainsString(self::NOT_YOURS, $typo, 'an id read exactly: `12abc` is not network 12');
     }
 
+    /**
+     * The offer browser reads the network id exactly: anything but the whole
+     * number is refused before a row is read. Setting up an offer
+     * on a network with no campaign category answers 409 before anything is
+     * sent to the service, so the answer says which row was read.
+     */
+    public function testTheOfferBrowserReadsTheNetworkIdExactly(): void
+    {
+        $page = 'tracking202/ajax/dni_get_offers.php';
+        $setup = static fn (string $dni): string => self::page($page, ['dni' => $dni, 'offer_id' => '5', 'setup_offer' => '1'], ['token' => 'SESSION']);
+        $noCategory = 'This network has no campaign category yet.';
+        $unread = 'That network id could not be read.';
+
+        // The offer browser is on Setup › Campaigns.
+        $grant = "permission_description = 'access_to_setup_section'";
+        $found = self::$db->query("SELECT permission_id FROM 202_permissions WHERE $grant");
+        $permission = $found instanceof \mysqli_result ? ($found->fetch_row()[0] ?? null) : null;
+        if ($permission === null) {
+            $permission = self::insert("INSERT INTO 202_permissions SET $grant");
+            self::$addedPermissions[] = $permission;
+        }
+        self::row('202_role_permission', ['role_id' => self::ROLE, 'permission_id' => (int) $permission]);
+        try {
+            $own = $setup((string) self::USER);
+            self::assertStringContainsString($noCategory, $own, 'the account\'s own network is read');
+            self::assertStringNotContainsString($unread, $own);
+
+            foreach ([self::USER . 'abc', ' ' . self::USER, '0' . self::USER, self::USER . '.0', '-' . self::USER] as $typo) {
+                $out = $setup($typo);
+                self::assertStringContainsString($unread, $out, "`$typo` is refused");
+                self::assertStringNotContainsString($noCategory, $out, "`$typo` is not network " . self::USER);
+            }
+            $offer = self::page($page, ['dni' => self::USER . 'abc', 'get_offer' => '1', 'offer_id' => '5']);
+            self::assertStringContainsString($unread, $offer, 'a read of an offer is refused the same');
+            self::assertNoKey($offer, 'the offer browser');
+        } finally {
+            self::q('DELETE FROM 202_role_permission WHERE role_id = ' . self::ROLE . ' AND permission_id = ' . (int) $permission);
+        }
+    }
+
     /** @return array<string, string> an edit's fields, the key left empty to keep the saved one */
     private static function edit(int $id, string $network): array
     {
@@ -257,13 +302,21 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
     public function testAnEditThatKeepsTheKeyKeepsOnlyTheAccountsOwn(): void
     {
         $theirs = self::stored(self::OTHER);
-        $out = self::page(self::PAGE, [], self::edit(self::OTHER, 'their'));
+        $out = self::page(self::PAGE, ['edit_dni_network' => (string) self::OTHER], self::edit(self::OTHER, 'their'));
         self::assertStringContainsString(self::NOT_FOUND, $out, 'another account\'s key is not kept for this one');
         self::assertSame($theirs, self::stored(self::OTHER));
         self::assertNoKey($out, 'the refused edit');
 
         $mine = self::stored(self::USER);
-        $out = self::page(self::PAGE, [], self::edit(self::USER, 'their'));
+        // The hosted service is unreachable here, so the page renders no network form to post from:
+        // the edit carries the version of the network as the edit form shows it.
+        $_SESSION['p202_shown_secret'] = self::SHOWN_SECRET;
+        $shown = \Prosper202\User\ShownSettings::version('dni_network', [
+            'network' => DniNetworks::oneFor(self::requireScratch(), self::USER, self::USER),
+        ]);
+        unset($_SESSION['p202_shown_secret']);
+        $edit = self::edit(self::USER, 'their') + ['p202_shown' => ['dni_network' => $shown]];
+        $out = self::page(self::PAGE, ['edit_dni_network' => (string) self::USER], $edit);
         $different = 'A different network needs its own API key: paste it to save the change.';
         self::assertStringContainsString($different, $out, 'a saved key is not sent to another network');
         self::assertSame($mine, self::stored(self::USER));
@@ -303,20 +356,29 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
     {
         $set = ["cb_verified = 1", "ipqs_api_key = ''"];
         foreach (self::SECRETS as $column => $value) {
-            $set[] = "$column = '" . self::$db->real_escape_string($value) . "'";
+            if ($column !== 'shopify_webhook_secret') {
+                $set[] = "$column = '" . self::$db->real_escape_string($value) . "'";
+            }
         }
         self::q('UPDATE 202_users_pref SET ' . implode(', ', $set) . ' WHERE user_id = ' . self::USER);
+        // The Shopify secret is in the sealed store, not a column.
+        self::q('DELETE FROM 202_integration_secrets WHERE user_id = ' . self::USER);
+        self::q('DELETE FROM 202_integration_secret_events WHERE user_id = ' . self::USER);
+        \Tests\Support\StoredShopifySecret::set(self::$db, self::USER, self::SECRETS['shopify_webhook_secret']);
     }
 
     /** @return array<string, string> the account's integration columns as stored */
     private static function secrets(): array
     {
         $found = self::$db->query('SELECT cb_key, cb_verified, zaxaa_api_signature, user_slack_incoming_webhook,'
-            . ' jvzoo_ipn_secret_key, ipqs_api_key, paykickstart_ipn_secret_keys, shopify_webhook_secret'
+            . ' jvzoo_ipn_secret_key, ipqs_api_key, paykickstart_ipn_secret_keys'
             . ' FROM 202_users_pref WHERE user_id = ' . self::USER);
         self::assertInstanceOf(\mysqli_result::class, $found, (string) self::$db->error);
         $row = $found->fetch_assoc();
         self::assertIsArray($row);
+        $row['shopify_webhook_secret'] = \Tests\Support\StoredShopifySecret::of(self::$db, self::USER);
+        $row['shopify_sealed'] = (string) self::$db->query('SELECT sealed FROM 202_integration_secrets WHERE user_id = '
+            . self::USER)->fetch_row()[0];
 
         return array_map('strval', $row);
     }
@@ -341,6 +403,19 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         return ['token' => 'SESSION', $flag => '1', $field => $value];
     }
 
+    /** Saving replaces the whole list, so a card with a saved one says to paste them all. */
+    public function testACardThatTakesSeveralSecretsCountsThemAndSaysTheyAreReplacedTogether(): void
+    {
+        $says = 'Saving replaces every saved one: paste them all.';
+        self::assertStringNotContainsString($says, self::page(self::PAGE), 'nothing saved, nothing replaced');
+        $two = ['whsec_PageTestSigningSecret0001', 'whsec_PageTestSigningSecret0002'];
+        \Tests\Support\StoredShopifySecret::set(self::$db, self::USER, implode("\n", $two), 'stripe_webhook_secrets');
+        $out = self::page(self::PAGE);
+        self::assertNoSecret($out, 'the Stripe card', ...$two);
+        self::assertMatchesRegularExpression('~signing secret:</span>\s*<span data-saved-secret>2 saved<~', $out);
+        self::assertSame(1, substr_count($out, $says));
+    }
+
     public function testNoIntegrationSecretReachesThePage(): void
     {
         $out = self::page(self::PAGE);
@@ -351,7 +426,7 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertStringContainsString('Saved, ends in SH01', $out, 'the Shopify webhook secret');
         self::assertStringNotContainsString('-short', $out, 'a short key shows no ending');
         self::assertMatchesRegularExpression('~Zaxaa API signature:</span>\s*<span data-saved-secret>Saved<~', $out);
-        self::assertMatchesRegularExpression('~IPQS API key:</span>\s*<span data-saved-secret>Not saved<~', $out);
+        self::assertMatchesRegularExpression('~IPQualityScore API key:</span>\s*<span data-saved-secret>Not saved<~', $out);
         $neverSent = 'Visitors from the EU, the EEA, the UK and Switzerland, and visitors whose country is unknown,'
             . ' are never sent and are not scored.';
         self::assertStringContainsString($neverSent, $out, 'the IPQS card says who is never sent');
@@ -364,6 +439,88 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertSame(0, preg_match('~name="(?:' . $fields . ')"[^>]*value="[^"]~', $out), 'no field is filled in');
         self::assertStringContainsString('New ClickBank secret key', $out, 'a saved one is replaced, not shown');
         self::assertMatchesRegularExpression('~name="ipqs_api_key" required~', $out, 'one not saved is asked for');
+    }
+
+    /**
+     * ZG15: the Telegram card shows the chat and never the token, keeps what
+     * is saved when a new bot cannot be tried, and removes it.
+     */
+    public function testTheTelegramCardShowsTheChatAndRemovesTheBot(): void
+    {
+        $token = '123456789:AAsecretTokenPart_-secretTokenPart1';
+        $store = new \Prosper202\Security\IntegrationSecretStore(new \Prosper202\Database\Connection(self::requireScratch()));
+        $name = \Prosper202\Notifications\TelegramBot::NAME;
+        $card = static function (string $out): string {
+            self::assertSame(
+                1,
+                preg_match('~<section class="p202-panel h-100" id="telegram">.*?</section>~s', $out, $m)
+            );
+
+            return $m[0];
+        };
+        $post = static fn (string $action, string $token = '', string $chat = ''): array =>
+            ['token' => 'SESSION', 'telegram_action' => $action, 'telegram_token' => $token, 'telegram_chat' => $chat];
+        $none = $card(self::page(self::PAGE));
+        self::assertStringContainsString('Not connected', $none);
+        self::assertStringNotContainsString('value="remove"', $none);
+
+        $store->put(self::USER, $name, $token . ' -1001234567890', 0, self::USER, 'page', time());
+        try {
+            $saved = self::page(self::PAGE);
+            self::assertStringContainsString('<span data-telegram-chat>-1001234567890</span>', $card($saved));
+            self::assertStringNotContainsString('secretTokenPart', $saved);
+
+            foreach (
+                [
+                'a token that is none' => [$post('save', 'xoxb-mistyped-secret'), 'This is not a bot&#039;s token.'],
+                'a chat that is none' => [$post('save', '', 'my group'), 'A chat ID is a whole number'],
+                'no answer from Telegram' => [
+                    $post('save', '987654321:AAotherTokenPart_-otherTokenPart12', '7'),
+                    'so nothing was saved: ',
+                ],
+                ] as $what => [$posted, $why]
+            ) {
+                $out = self::page(self::PAGE, [], $posted);
+                self::assertStringContainsString($why, $card($out), $what);
+                self::assertStringNotContainsString('mistyped-secret', $out);
+                self::assertStringNotContainsString('TokenPart', $out);
+                self::assertSame($token . ' -1001234567890', $store->open(self::USER, $name, time())?->current, $what);
+            }
+
+            self::assertRedirected(self::page(self::PAGE, [], $post('remove')), 'removed');
+            self::assertNull($store->open(self::USER, $name, time()));
+            self::assertStringContainsString('Not connected', $card(self::page(self::PAGE)));
+        } finally {
+            self::q('DELETE FROM 202_integration_secrets WHERE user_id = ' . self::USER . " AND secret_name = '$name'");
+        }
+    }
+
+    /** The JVZoo card's postback URL is the account's own, and an account that takes only signed postbacks is told it is refused. */
+    public function testTheJvzooCardShowsTheAffiliatePostbackUrl(): void
+    {
+        $shown = static function (): array {
+            $out = self::page(self::PAGE);
+            self::assertSame(1, preg_match('~<details[^>]*data-jvzoo-s2s>.*?</details>~s', $out, $card));
+            self::assertSame(1, preg_match('~data-p202-copy="([^"]+gpb\.php[^"]+)"~', $card[0], $url), $card[0]);
+
+            return [$card[0], html_entity_decode($url[1])];
+        };
+        [$card, $url] = $shown();
+        $store = new \Prosper202\Conversion\PostbackAuth\PostbackAuthStore(new \Prosper202\Database\Connection(self::requireScratch()));
+        $token = (string) $store->ensureCredentials(self::USER, time())->token;
+        self::assertSame(32, strlen($token));
+        $root = substr($url, 0, (int) strpos($url, 'gpb.php'));
+        self::assertMatchesRegularExpression('~^https?://[^/]+/(?:.*/)?tracking202/static/$~', $root);
+        self::assertSame(\Prosper202\Setup\PostbackCode::jvzooAffiliate($root, $token), $url);
+        self::assertStringContainsString('Use this or the Affiliate IPN URL for a product, not both.', $card);
+        self::assertStringNotContainsString('data-jvzoo-s2s-refused', $card);
+
+        self::q("UPDATE 202_postback_auth SET auth_mode = 'signed' WHERE user_id = " . self::USER);
+        try {
+            self::assertStringContainsString('data-jvzoo-s2s-refused', $shown()[0]);
+        } finally {
+            self::q('DELETE FROM 202_postback_auth WHERE user_id = ' . self::USER);
+        }
     }
 
     public function testAnEmptyFieldKeepsEachSavedSecret(): void
@@ -385,7 +542,7 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         }
 
         $out = self::page(self::PAGE, [], self::save('change_ipqs_api_key', 'ipqs_api_key', ''));
-        $empty = 'The IPQualityScore API Key can&#039;t be empty!';
+        $empty = 'IPQualityScore API key can&#039;t be empty!';
         self::assertStringContainsString($empty, $out, 'nothing saved, nothing kept');
         self::assertNoSecret($out, 'the refused save');
     }
@@ -431,7 +588,70 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
             $new = self::save('change_shopify_webhook_secret', 'shopify_webhook_secret', ' it-shopify-rotated-secret-SH02 ');
             self::assertRedirected(self::page(self::PAGE, [], $new), 'a new Shopify secret is saved');
             self::assertSame('it-shopify-rotated-secret-SH02', self::secrets()['shopify_webhook_secret'], 'trimmed');
+            self::assertStringNotContainsString('SH02', self::secrets()['shopify_sealed'], 'sealed at rest');
+            $store = new \Prosper202\Security\IntegrationSecretStore(new \Prosper202\Database\Connection(self::$db));
+            self::assertSame(['it-shopify-rotated-secret-SH02'], $store->open(self::USER, 'shopify_webhook_secret', time())?->accepted(),
+                'replaced with no overlap: the old one stops');
+
+            // Kept verifying for the overlap when asked; a value that is not on or off is refused.
+            $odd = $new + ['shopify_keep_old' => 'yes'];
+            $odd['shopify_webhook_secret'] = 'it-shopify-rotated-secret-SH03';
+            self::assertStringContainsString('arrived as something other than on or off', self::page(self::PAGE, [], $odd));
+            self::assertSame('it-shopify-rotated-secret-SH02', self::secrets()['shopify_webhook_secret']);
+            $kept = ['shopify_keep_old' => '1', 'shopify_webhook_secret' => 'it-shopify-rotated-secret-SH03'] + $new;
+            self::assertRedirected(self::page(self::PAGE, [], $kept), 'rotated with the overlap');
+            self::assertSame(['it-shopify-rotated-secret-SH03', 'it-shopify-rotated-secret-SH02'],
+                $store->open(self::USER, 'shopify_webhook_secret', time())?->accepted());
+            $page = self::page(self::PAGE);
+            self::assertStringContainsString('The secret it replaced keeps verifying until', $page);
+            self::assertStringContainsString('Saved, ends in SH03', $page);
+            self::assertNoSecret($page, 'the rotated card', 'it-shopify-rotated-secret-SH02', 'it-shopify-rotated-secret-SH03');
+            self::assertSame(['set', 'replaced', 'rotated'], array_column(self::$db->query('SELECT action FROM 202_integration_secret_events'
+                . ' WHERE user_id = ' . self::USER . " AND secret_name = 'shopify_webhook_secret' ORDER BY event_id")->fetch_all(MYSQLI_ASSOC), 'action'));
+
+            // One sealed under a key the server does not have is said so, never shown as none or as a hint.
+            self::q("UPDATE 202_integration_secrets SET key_id = 'external:00000000deadbeef' WHERE user_id = " . self::USER);
+            $page = self::page(self::PAGE);
+            self::assertStringContainsString('Secret unreadable', $page);
+            self::assertStringContainsString('Could not be read (the server', $page);
+            self::assertStringNotContainsString('ends in SH03', $page);
         } finally {
+            self::seedSecrets();
+        }
+    }
+
+    /** A Shopify save from a page that showed an older sealed secret than the store's saves nothing (ShownSettings). */
+    public function testAShopifySaveOverANewerSecretIsRefused(): void
+    {
+        $store = new \Prosper202\Security\IntegrationSecretStore(new \Prosper202\Database\Connection(self::requireScratch()));
+        try {
+            $_SESSION['p202_shown_secret'] = self::SHOWN_SECRET;
+            $shown = \Prosper202\User\ShownSettings::version('shopify', [
+                'version' => $store->version(self::USER, 'shopify_webhook_secret'),
+            ]);
+            unset($_SESSION['p202_shown_secret']);
+            // Saved from another session after this page opened: the same value again still moves the version.
+            $store->put(self::USER, 'shopify_webhook_secret', self::SECRETS['shopify_webhook_secret'], 0, self::USER, 'page', time());
+
+            $stale = self::save('change_shopify_webhook_secret', 'shopify_webhook_secret', 'it-shopify-stale-tab-SH09')
+                + ['p202_shown' => ['shopify' => $shown]];
+            // The refusal is the guard's own: its flash, queued in the session the save ran in.
+            $staleFlashes = static fn (): int => count(array_filter(
+                glob(self::$sessions . '/sess_*') ?: [],
+                static fn (string $f): bool => str_contains((string) file_get_contents($f), 'changed in another window or session after this page')
+            ));
+            $before = $staleFlashes();
+            $out = self::page(self::PAGE, [], $stale);
+            self::assertStringNotContainsString('it-shopify-stale-tab', $out);
+            self::assertSame(self::SECRETS['shopify_webhook_secret'], self::secrets()['shopify_webhook_secret'],
+                'the newer secret is kept');
+            self::assertSame($before + 1, $staleFlashes(), 'refused as a save over a newer version');
+
+            $fresh = self::save('change_shopify_webhook_secret', 'shopify_webhook_secret', 'it-shopify-fresh-tab-SH10');
+            self::assertRedirected(self::page(self::PAGE, [], $fresh), 'a save from the page as it is now is made');
+            self::assertSame('it-shopify-fresh-tab-SH10', self::secrets()['shopify_webhook_secret']);
+        } finally {
+            unset($_SESSION['p202_shown_secret']);
             self::seedSecrets();
         }
     }

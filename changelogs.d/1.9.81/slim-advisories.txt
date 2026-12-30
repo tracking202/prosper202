@@ -1,0 +1,1 @@
+-- Fixed: composer.lock takes slim/slim 3.13.5 (was 3.13.0) and slim/psr7 1.9.0 (was 1.8.0), which fix the ten security advisories published against them since November 2026 (XML and nested-upload denial of service, cookie, header, host and method-override handling). No Prosper202 code uses either package; they ship with the release.

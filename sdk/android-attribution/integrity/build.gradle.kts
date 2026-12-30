@@ -35,7 +35,9 @@ android {
     lint {
         abortOnError = true
         warningsAsErrors = true
-        // Reported, not failed: another project's release must not break this build.
+        // Reported, not failed on: it is about what Google published today, not
+        // about this code, and a newer release can raise the floor of the apps
+        // that use the module (integrity 1.7.0 asks for minSdk 24).
         informational += "GradleDependency"
     }
 
@@ -47,7 +49,8 @@ android {
 
 dependencies {
     api(project(":core"))
-    // The standard request (StandardIntegrityManager). 1.7.0 needs Android 7.0 (API 24), above this SDK's minSdk.
+    // The standard request (StandardIntegrityManager). 1.6.0 is the last release for
+    // Android 6: 1.7.0's manifest declares minSdkVersion 24.
     implementation("com.google.android.play:integrity:1.6.0")
 
     testImplementation(kotlin("test"))

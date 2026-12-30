@@ -2,12 +2,21 @@
 
 declare(strict_types=1);
 
+use Prosper202\Conversion\BotHold;
+use Prosper202\Destinations\Capi\PayloadCheck;
+use Prosper202\Destinations\ConversionsApiDestination;
 use Prosper202\Destinations\DestinationForm;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\GoogleAdsDestination;
+use Prosper202\Destinations\LinkedInCapiDestination;
+use Prosper202\Destinations\MetaCapiDestination;
 use Prosper202\Destinations\OpenAiAdsDestination;
+use Prosper202\Destinations\OpenAiStrategy\StrategySettings;
+use Prosper202\Destinations\RefundRate;
+use Prosper202\Destinations\TikTokEventsDestination;
+use Prosper202\Destinations\VisitorIp;
 
 /**
  * Setup › Destinations' per-destination panels: what its conversions came to,
@@ -34,15 +43,15 @@ function p202_destination_privacy_sentence(string $setting): string
 {
     return match ($setting) {
         'all' => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor, so no conversion is sent whatever is stated here.',
-        'disabled' => 'Your privacy setting is ' . p202_destination_privacy_name($setting) . ', so a visitor who may be in the EEA or UK is sent only when both signals are Granted.',
-        default => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor who may be in the EEA or UK, whatever is stated here. They are sent only with the setting Disabled and both signals Granted.',
+        'disabled' => 'Your privacy setting is ' . p202_destination_privacy_name($setting) . ', so a visitor who may be in the EEA or UK is sent only with their own yes, recorded on your landing page by your consent tool or a p202.consent() call (the built-in banner does not ask under this setting). What you state here is sent for everyone else.',
+        default => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor who may be in the EEA or UK, whatever is stated here. They are sent only with the setting Disabled and their own yes, recorded on your landing page.',
     };
 }
 
 /** The link to where the privacy setting is changed. */
 function p202_destination_privacy_link(string $base): string
 {
-    return '<a href="' . p202_setup_e($base) . '202-account/account.php#user_pref_privacy">Personal settings › Advanced › GDPR &amp; privacy</a>'
+    return '<a href="' . p202_setup_e($base) . '202-account/account.php#user_pref_privacy">Personal settings › Advanced › GDPR &amp; privacy</a>, Ask for consent first'
         . ' (the stricter of your setting and the install owner\'s applies)';
 }
 
@@ -61,8 +70,282 @@ function p202_destination_openai_privacy_sentence(string $setting): string
 {
     return $setting === 'all'
         ? 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor, so nothing is sent.'
-        : 'A visitor who may be in the EEA or UK is never sent: OpenAI has no field that states their consent'
+        : 'A visitor who may be in the EEA, the UK or Switzerland is never sent: OpenAI has no field that states their consent'
             . ' to measurement.';
+}
+
+/** What the privacy setting does to Meta, TikTok and LinkedIn, which take no consent signal. */
+function p202_destination_capi_privacy_sentence(string $setting): string
+{
+    return $setting === 'all'
+        ? 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor, so nothing is sent.'
+        : 'A visitor who refused consent, or who may be in the EEA, the UK or Switzerland, is never sent: these platforms have no field that states consent.';
+}
+
+/** The ip_address setting's choices, in words. @return array<string, string> */
+function p202_destination_ip_choices(): array
+{
+    return [
+        VisitorIp::FULL => 'Sent as recorded',
+        VisitorIp::TRUNCATED => 'Network only (IPv4 /24, IPv6 /48)',
+        VisitorIp::NONE => 'Not sent',
+    ];
+}
+
+/**
+ * What a test fire's forecast (DestinationQueue::forecast()) says of the
+ * account's recent sales under the destination's settings: a warning when
+ * any would fail and an error when half or more would, naming the commonest
+ * failure's cause, since a made-up conversion
+ * passing says nothing of the real ones. Empty without one.
+ *
+ * @param array<string, mixed>|null $forecast
+ */
+function p202_destination_forecast_flash(?array $forecast): string
+{
+    if ($forecast === null || !isset($forecast['checked'], $forecast['sales'])) {
+        return '';
+    }
+    $days = (int) ($forecast['days'] ?? DestinationQueue::FORECAST_DAYS);
+    if ((int) $forecast['sales'] === 0) {
+        return p202_flash('info', 'No sales in the last ' . $days . ' days to check these settings against; look at the delivery log after the first real ones.');
+    }
+    $checked = (int) $forecast['checked'];
+    $of = $checked === (int) $forecast['sales'] ? 'Of your ' . number_format($checked) . ' sales of the last ' . $days . ' days'
+        : 'Of your latest ' . number_format($checked) . ' sales (of ' . number_format((int) $forecast['sales']) . ' in the last ' . $days . ' days)';
+    $fail = (int) ($forecast['would_fail'] ?? 0);
+    $held = (int) ($forecast['withheld'] ?? 0);
+    $text = $of . ', ' . number_format((int) ($forecast['would_send'] ?? 0)) . ' would be sent with these settings, '
+        . number_format($fail) . ' would fail unsent and ' . number_format($held) . ' would be held back.';
+    $first = null;
+    foreach ((array) ($forecast['reasons'] ?? []) as $reason) {
+        if (($reason['status'] ?? '') === 'failed') {
+            $first = $reason;
+            break;
+        }
+    }
+    if ($fail > 0 && is_array($first)) {
+        $cause = rtrim((string) preg_replace('/\A(?:not sent|withheld): /', '', (string) $first['reason']), '.');
+
+        return p202_flash($fail * 2 >= $checked ? 'bad' : 'warn', $text . ' The commonest cause (' . number_format((int) $first['n']) . '): ' . $cause . '.');
+    }
+
+    return p202_flash('info', $text);
+}
+
+/**
+ * What each conversions API type's forms show: the id that names where its
+ * events go, where the token is found, and its choices.
+ *
+ * @return array{title: string, sub: string, name: string, id: array{0: string, 1: string, 2: string}, token: string, selects: array<string, array{0: string, 1: array<string, string>, 2: string}>, test_code: bool}
+ */
+function p202_destination_capi_spec(string $type): array
+{
+    $same = static fn (array $values): array => array_combine($values, $values);
+
+    return match ($type) {
+        MetaCapiDestination::TYPE => [
+            'title' => 'Add Meta', 'sub' => 'Conversions API', 'name' => 'Meta pixel',
+            'id' => ['pixel_id', 'Pixel ID', 'Events Manager › Data sources › your pixel: the number under its name.'],
+            'token' => 'Events Manager › your pixel › Settings › Conversions API › Generate access token.',
+            'selects' => [
+                'event_name' => ['Event name', $same(MetaCapiDestination::EVENT_NAMES), 'The standard event the conversion goes as; Purchase matches a Meta Pixel purchase image of the same sale.'],
+                'action_source' => ['Action source', ['' => 'Pick from my sales'] + $same(['website', ...array_values(array_diff(PayloadCheck::META_ACTION, ['website']))]),
+                    'A website event needs the visitor\'s browser and the page, which only a sale a pixel in their browser reported has, with hashed user data on: Meta refuses every other sale as a website event. Pick from my sales chooses website only when hashed user data is on and nearly all of the last 30 days\' sales of the campaigns it sends came from such a pixel, else system_generated. The test fire says how many of your recent sales the saved settings would fail.'],
+            ],
+            'test_code' => true,
+        ],
+        TikTokEventsDestination::TYPE => [
+            'title' => 'Add TikTok', 'sub' => 'Events API', 'name' => 'TikTok pixel',
+            'id' => ['event_source_id', 'Pixel code', 'TikTok Events Manager › your web pixel: its code. For offline or CRM events, the event set id, with the event source under Advanced.'],
+            'token' => 'TikTok Events Manager › your pixel or event set › Settings › Generate access token.',
+            'selects' => [
+                'event_name' => ['Event name', $same(['Purchase', ...array_values(array_diff(PayloadCheck::TIKTOK_STANDARD, ['Purchase']))]), 'The standard event the conversion goes as.'],
+                'event_source' => ['Event source', $same(TikTokEventsDestination::EVENT_SOURCES), 'web sends to a pixel; offline and crm to an event set made for them.'],
+            ],
+            'test_code' => true,
+        ],
+        default => [
+            'title' => 'Add LinkedIn', 'sub' => 'Conversions API', 'name' => 'LinkedIn conversion',
+            'id' => ['conversion_rule_id', 'Conversion ID', 'Campaign Manager › Conversions › your conversion (method Conversions API): its id, digits.'],
+            'token' => 'An OAuth token of your LinkedIn app with the rw_conversions scope.',
+            'selects' => [],
+            'test_code' => false,
+        ],
+    };
+}
+
+/**
+ * The add form of one conversions API destination: name, id, access token
+ * and hashed user data shown; event, test code and IP address under Advanced.
+ *
+ * @param array<string, mixed> $errors the form's own
+ * @param array<string, mixed>|null $posted the form as it was refused, to show again
+ */
+function p202_destination_capi_form(string $type, array $errors, ?array $posted, string $self, string $token, string $privacy): string
+{
+    $spec = p202_destination_capi_spec($type);
+    $action = 'create_' . $type;
+    $prefix = 'capi_' . $type . '_';
+    $value = static fn (string $key, string $default = ''): string => $posted !== null && is_string($posted[$key] ?? null) ? $posted[$key] : $default;
+    [$idKey, $idLabel, $idHelp] = $spec['id'];
+    $input = static function (string $name, string $key, string $label, string $type, string $shown, string $help, string $placeholder = '') use ($prefix, $errors): string {
+        return '<div class="mb-3"><label class="form-label" for="' . $prefix . $name . '">' . p202_setup_e($label) . '</label>'
+            . '<input type="' . $type . '" class="form-control' . p202_setup_invalid($errors, $key) . '" id="' . $prefix . $name . '" name="' . $name . '" value="' . p202_setup_e($shown) . '" placeholder="' . p202_setup_e($placeholder) . '">'
+            . p202_setup_feedback($errors, $key)
+            . ($help !== '' ? '<div class="form-text">' . p202_setup_e($help) . '</div>' : '') . '</div>';
+    };
+    $select = static function (string $name, string $key, string $label, array $choices, string $selected, string $help) use ($prefix, $errors): string {
+        return '<div class="mb-3"><label class="form-label" for="' . $prefix . $name . '">' . p202_setup_e($label) . '</label>'
+            . '<select class="form-select' . p202_setup_invalid($errors, $key) . '" id="' . $prefix . $name . '" name="' . $name . '">' . p202_setup_options($choices, $selected) . '</select>'
+            . p202_setup_feedback($errors, $key)
+            . ($help !== '' ? '<div class="form-text">' . p202_setup_e($help) . '</div>' : '') . '</div>';
+    };
+    $advancedKeys = ['settings.ip_address', 'settings.test_event_code', ...array_map(static fn (string $k): string => 'settings.' . $k, array_keys($spec['selects']))];
+    ob_start(); ?>
+        <form class="p202-panel mt-4" id="add-<?php echo p202_setup_e($type); ?>" method="post" action="<?php echo p202_setup_e($self); ?>#add-<?php echo p202_setup_e($type); ?>" autocomplete="off">
+            <?php echo p202_setup_token_field($token); ?>
+            <input type="hidden" name="action" value="<?php echo p202_setup_e($action); ?>">
+            <div class="p202-panel__head">
+                <h2 class="p202-panel__title"><?php echo p202_setup_e($spec['title']); ?></h2>
+                <span class="p202-panel__sub"><?php echo p202_setup_e($spec['sub']); ?></span>
+            </div>
+            <div class="p202-panel__body">
+                <?php echo $input('name', 'name', 'Name', 'text', $value('name'), '', $spec['name']);
+                echo $input($idKey, 'settings.' . $idKey, $idLabel, 'text', $value($idKey), $idHelp);
+                echo $input('access_token', 'credentials.access_token', 'Access token', 'password', '', $spec['token'] . ' Stored encrypted, never shown again.'); ?>
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="<?php echo $prefix; ?>send_user_data" name="send_user_data" value="1"<?php echo $value('send_user_data') === '1' ? ' checked' : ''; ?>>
+                    <label class="form-check-label" for="<?php echo $prefix; ?>send_user_data">Send hashed email and phone, the visitor's IP address<?php echo $type === LinkedInCapiDestination::TYPE ? '' : ' and browser'; ?></label>
+                </div>
+                <div class="form-text mb-3">Each event is checked before it goes; one the platform would reject fails unsent, with the reason in its log. <?php echo p202_setup_e(p202_destination_capi_privacy_sentence($privacy)); ?></div>
+                <details class="p202-disclosure mb-3" data-p202-remember="setup-destinations-<?php echo p202_setup_e($type); ?>"<?php echo array_intersect_key($errors, array_flip($advancedKeys)) !== [] ? ' open' : ''; ?>>
+                    <summary>Advanced <span class="p202-disclosure__hint"><?php echo $spec['test_code'] ? 'event, test event code, ' : ''; ?>how much of the IP address goes</span></summary>
+                    <div class="p202-disclosure__body">
+                        <?php foreach ($spec['selects'] as $key => [$label, $choices, $help]) {
+                            echo $select($key, 'settings.' . $key, $label, $choices, $value($key, (string) array_key_first($choices)), $help);
+                        }
+                        if ($spec['test_code']) {
+                            echo $input('test_event_code', 'settings.test_event_code', 'Test event code', 'text', $value('test_event_code'), 'From the test events tool. Only the test fire goes under it, kept out of your reports; real sales always go as real events.');
+                        }
+                        echo $select('ip_address', 'settings.ip_address', 'Visitor\'s IP address', p202_destination_ip_choices(), $value('ip_address', VisitorIp::FULL), 'Sent only with hashed user data on. Network only cuts it before it leaves this server; a network names no visitor, so it never counts as the identifier a platform requires.'); ?>
+                    </div>
+                </details>
+                <div class="p202-form-actions">
+                    <button type="submit" class="btn btn-primary">Add destination</button>
+                </div>
+            </div>
+        </form>
+    <?php return (string) ob_get_clean();
+}
+
+/**
+ * Check a payload: a conversions API request body someone sends themselves,
+ * read by PayloadCheck. Reads only; nothing is stored or sent.
+ *
+ * @param array<string, mixed>|null $report PayloadCheck::report()'s answer
+ * @param array<string, mixed> $errors
+ */
+function p202_destination_payload_panel(?array $report, string $payload, array $errors, string $self, string $token): string
+{
+    $kind = ['rejected' => 'bad', 'warnings' => 'warn', 'ok' => 'ok'];
+    ob_start(); ?>
+        <form class="p202-panel mt-4" id="check-payload" method="post" action="<?php echo p202_setup_e($self); ?>#check-payload" autocomplete="off">
+            <?php echo p202_setup_token_field($token); ?>
+            <input type="hidden" name="action" value="payload_check">
+            <div class="p202-panel__head">
+                <h2 class="p202-panel__title">Check a payload</h2>
+                <span class="p202-panel__sub">Meta, TikTok, Google, LinkedIn</span>
+            </div>
+            <div class="p202-panel__body">
+                <div class="mb-3">
+                    <label class="form-label" for="payload_check_payload">Request body</label>
+                    <textarea class="form-control font-monospace<?php echo p202_setup_invalid($errors, 'payload'); ?>" id="payload_check_payload" name="payload" rows="6" placeholder="{&quot;data&quot;: [{&quot;event_name&quot;: &quot;Purchase&quot;, …}]}"><?php echo p202_setup_e($payload); ?></textarea>
+                    <?php echo p202_setup_feedback($errors, 'payload'); ?>
+                    <div class="form-text">The body you send a conversions API yourself, or the curl command. It is read here and kept nowhere; nothing goes to the platform.</div>
+                </div>
+                <?php if ($report !== null) {
+                    echo p202_flash($kind[$report['verdict']] ?? 'info', (string) $report['message']); ?>
+                <?php if ($report['findings'] !== []) { ?>
+                <ul class="mb-3">
+                    <?php foreach ($report['findings'] as $finding) { ?>
+                    <li><strong><?php echo $finding['severity'] === 'bad' ? 'Rejected' : 'Warning'; ?></strong> <code><?php echo p202_setup_e($finding['where']); ?></code> <?php echo p202_setup_e($finding['message']); ?></li>
+                    <?php } ?>
+                </ul>
+                <?php } ?>
+                <?php } ?>
+                <div class="p202-form-actions">
+                    <button type="submit" class="btn btn-secondary">Check</button>
+                </div>
+            </div>
+        </form>
+    <?php return (string) ob_get_clean();
+}
+
+/**
+ * Which clean-up gives this hash: HashMatch on an email or phone number.
+ * Reads only; nothing is stored or sent.
+ *
+ * @param array<string, mixed>|null $match HashMatch::match()'s answer
+ * @param array<string, mixed>|null $posted
+ * @param array<string, mixed> $errors
+ */
+function p202_destination_hash_panel(?array $match, ?array $posted, array $errors, string $self, string $token): string
+{
+    $value = static fn (string $key): string => $posted !== null && is_string($posted[$key] ?? null) ? $posted[$key] : '';
+    ob_start(); ?>
+        <form class="p202-panel mt-4" id="hash-match" method="post" action="<?php echo p202_setup_e($self); ?>#hash-match" autocomplete="off">
+            <?php echo p202_setup_token_field($token); ?>
+            <input type="hidden" name="action" value="hash_match">
+            <div class="p202-panel__head">
+                <h2 class="p202-panel__title">Which clean-up gives this hash</h2>
+            </div>
+            <div class="p202-panel__body">
+                <div class="mb-3">
+                    <label class="form-label" for="hash_match_value">Email or phone number</label>
+                    <input type="text" class="form-control<?php echo p202_setup_invalid($errors, 'value'); ?>" id="hash_match_value" name="value" value="<?php echo p202_setup_e($value('value')); ?>">
+                    <?php echo p202_setup_feedback($errors, 'value'); ?>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="hash_match_hash">SHA-256 hash</label>
+                    <input type="text" class="form-control font-monospace<?php echo p202_setup_invalid($errors, 'hash'); ?>" id="hash_match_hash" name="hash" value="<?php echo p202_setup_e($value('hash')); ?>">
+                    <?php echo p202_setup_feedback($errors, 'hash'); ?>
+                    <div class="form-text">Leave it empty to list each platform's version and its hash.</div>
+                </div>
+                <details class="p202-disclosure mb-3" data-p202-remember="setup-destinations-hash-match"<?php echo isset($errors['calling_code']) ? ' open' : ''; ?>>
+                    <summary>Advanced <span class="p202-disclosure__hint">calling code for a phone number written without one</span></summary>
+                    <div class="p202-disclosure__body">
+                        <div class="mb-3">
+                            <label class="form-label" for="hash_match_calling_code">Calling code</label>
+                            <input type="text" class="form-control<?php echo p202_setup_invalid($errors, 'calling_code'); ?>" id="hash_match_calling_code" name="calling_code" value="<?php echo p202_setup_e($value('calling_code')); ?>" placeholder="1">
+                            <?php echo p202_setup_feedback($errors, 'calling_code'); ?>
+                        </div>
+                    </div>
+                </details>
+                <?php if ($match !== null) {
+                    if ($match['message'] !== '') {
+                        echo p202_flash(['match' => 'ok', 'no_cleanup' => 'warn', 'no_match' => 'bad', 'not_a_hash' => 'bad', 'unreadable' => 'bad'][$match['verdict']] ?? 'info', (string) $match['message']);
+                    }
+                    if ($match['candidates'] !== []) { ?>
+                <div class="p202-table-wrap mb-3">
+                    <table class="table p202-table">
+                        <thead><tr><th>Used by</th><th>Cleaned up</th><th>SHA-256</th></tr></thead>
+                        <tbody>
+                            <?php foreach ($match['candidates'] as $row) { ?>
+                            <tr><td><?php echo p202_setup_e($row['used_by']) . ($row['match'] ? ' (yours)' : ''); ?></td><td><code><?php echo p202_setup_e($row['value']); ?></code></td><td><code><?php echo p202_setup_e($row['sha256']); ?></code></td></tr>
+                            <?php } ?>
+                        </tbody>
+                    </table>
+                </div>
+                    <?php }
+                } ?>
+                <div class="form-text mb-3">Read here and kept nowhere; nothing goes to a platform.</div>
+                <div class="p202-form-actions">
+                    <button type="submit" class="btn btn-secondary">Compare</button>
+                </div>
+            </div>
+        </form>
+    <?php return (string) ob_get_clean();
 }
 
 /**
@@ -91,11 +374,11 @@ function p202_destination_privacy_note(string $setting, array $settings, string 
     if ($setting === 'all') {
         $text = 'Nothing is sent: your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor.';
     } elseif (!$takesConsent) {
-        $text = 'Visitors who may be in the EEA or UK are withheld: this platform has no field that states their'
+        $text = 'Visitors who may be in the EEA, the UK or Switzerland are withheld: this platform has no field that states their'
             . ' consent to measurement.';
     } elseif ($setting !== 'disabled' && p202_destination_consent_granted($settings)) {
         $text = 'Both consent signals are Granted, but visitors who may be in the EEA or UK are still withheld: your privacy setting ('
-            . p202_destination_privacy_name($setting) . ') holds them back. They are sent only with the setting Disabled.';
+            . p202_destination_privacy_name($setting) . ') holds them back. They are sent only with the setting Disabled and their own recorded yes.';
     } else {
         return '';
     }
@@ -193,6 +476,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
     $id = (int) $d['destination_id'];
     $isAds = $d['type'] === GoogleAdsDestination::TYPE;
     $isOai = $d['type'] === OpenAiAdsDestination::TYPE;
+    $isCapi = in_array($d['type'], [MetaCapiDestination::TYPE, TikTokEventsDestination::TYPE, LinkedInCapiDestination::TYPE], true);
     $settings = (array) $d['settings'];
     $consent = (array) ($settings['consent'] ?? []);
     $text = static fn (string $key, string $stored): string => p202_setup_e($posted === null ? $stored : (is_string($posted[$key] ?? null) ? $posted[$key] : ''));
@@ -229,7 +513,8 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
     $shown = ['name', 'settings.measurement_id', 'settings.event_name', 'settings.client_id_source', 'settings.user_id_source', 'settings.params', 'credentials.api_secret',
         'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'settings.campaign_conversion_actions', 'credentials.developer_token',
         'credentials.oauth_client_id', 'credentials.oauth_client_secret', 'settings.campaign_ids', 'settings.consent.ad_user_data', 'settings.consent.ad_personalization',
-        'settings.pixel_id', 'settings.event_type', 'settings.custom_event_name', 'settings.event_types', 'settings.scope', 'settings.ppc_account_id', 'credentials.conversions_api_key'];
+        'settings.pixel_id', 'settings.event_type', 'settings.custom_event_name', 'settings.event_types', 'settings.scope', 'settings.ppc_account_id', 'credentials.conversions_api_key',
+        'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'settings.' . RefundRate::SETTING, 'credentials.access_token'];
     $oaiTypes = array_keys(OpenAiAdsDestination::EVENT_TYPES);
     $keep = 'Leave blank to keep the stored one.';
     ob_start(); ?>
@@ -272,7 +557,29 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     </select>
                     <?php echo p202_setup_feedback($errors, 'settings.ppc_account_id'); ?>
                 </div>
-                <?php } elseif ($isAds) {
+                <?php echo p202_destination_strategy_fields($id, $settings, $posted, $errors); ?>
+                <?php } elseif ($isCapi) {
+                    $spec = p202_destination_capi_spec((string) $d['type']);
+                    [$idKey, $idLabel, $idHelp] = $spec['id'];
+                    echo $field($idKey, 'settings.' . $idKey, $idLabel, $text($idKey, $stored($idKey)), $idHelp);
+                    echo $field('access_token', 'credentials.access_token', 'Access token', '', $keep . ' Stored encrypted, never shown.', 'password');
+                    foreach ($spec['selects'] as $key => [$label, $choices, $help]) {
+                        $current = $stored($key) !== '' ? $stored($key) : (string) array_key_first($choices);
+                        // A stored value the form no longer lists is still offered, selected (CLAUDE.md #4).
+                        $choices[$current] ??= $current; ?>
+                <div class="mb-3">
+                    <label class="form-label" for="e<?php echo $id . '_' . $key; ?>"><?php echo p202_setup_e($label); ?></label>
+                    <select class="form-select<?php echo p202_setup_invalid($errors, 'settings.' . $key); ?>" id="e<?php echo $id . '_' . $key; ?>" name="<?php echo $key; ?>">
+                        <?php echo p202_setup_options($choices, $choice($key, $current)); ?>
+                    </select>
+                    <?php echo p202_setup_feedback($errors, 'settings.' . $key); ?>
+                    <div class="form-text"><?php echo p202_setup_e($help); ?></div>
+                </div>
+                    <?php }
+                    if ($spec['test_code']) {
+                        echo $field('test_event_code', 'settings.test_event_code', 'Test event code', $text('test_event_code', $stored('test_event_code')), 'Only the test fire goes under it, kept out of your reports; real sales always go as real events.');
+                    }
+                } elseif ($isAds) {
                     echo $field('customer_id', 'settings.customer_id', 'Customer ID', $text('customer_id', $stored('customer_id')), 'The Google Ads account the conversions go to.', 'text', '123-456-7890');
                     echo $field('login_customer_id', 'settings.login_customer_id', 'Manager account ID (optional)', $text('login_customer_id', $stored('login_customer_id')), 'Only when your access to that account is through a manager account.');
                     echo $field('conversion_action', 'settings.conversion_action', 'Conversion action ID', $text('conversion_action', $stored('conversion_action')), 'Goals › Conversions › your action: the number after ctId= in its address.');
@@ -281,7 +588,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     echo $field('api_secret', 'credentials.api_secret', 'API secret', '', $keep . ' Stored encrypted, never shown.', 'password');
                     echo $field('event_name', 'settings.event_name', 'Event name', $text('event_name', $stored('event_name')));
                 } ?>
-                <?php if (!$isAds && !$isOai) { ?>
+                <?php if (!$isAds && !$isOai && !$isCapi) { ?>
                 <div class="row g-3 mb-3">
                     <div class="col-12 col-sm-6">
                         <label class="form-label" for="e<?php echo $id; ?>_client_id_source">GA client id</label>
@@ -299,6 +606,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     </div>
                 </div>
                 <?php } ?>
+                <?php if (!$isCapi) { ?>
                 <div class="mb-3">
                     <span class="form-label d-block"><?php echo $isAds ? 'Conversion action per campaign' : ($isOai ? 'Event type per campaign' : 'Event parameters'); ?></span>
                     <?php foreach ($rows as $n => [$first, $second]) { ?>
@@ -337,8 +645,9 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                         ? 'A campaign listed here is sent as its own event type; every other campaign uses the type above. Set a row to Not set to remove it. Save to get more rows.'
                         : ($isAds
                         ? 'A campaign listed here uploads to its own action; every other campaign uses the action above. Clear a row\'s action to remove it. Save to get more rows.'
-                        : 'Each parameter is sent with the click field you pick (value, currency and transaction_id are always sent). Set a row to Not sent to remove it. Save to get more rows.'); ?></div>
+                        : 'Each parameter is sent with the click field you pick (value, currency and transaction_id are always sent). A value that looks like an email address or a phone number is left out, since Google Analytics takes neither; the log names the parameter. Set a row to Not sent to remove it. Save to get more rows.'); ?></div>
                 </div>
+                <?php } ?>
                 <div class="mb-3">
                     <span class="form-label d-block">Campaigns</span>
                     <div class="form-check mb-2">
@@ -355,9 +664,31 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                 </div>
                 <div class="form-check mb-3">
                     <input class="form-check-input" type="checkbox" id="e<?php echo $id; ?>_send_user_data" name="send_user_data" value="1"<?php echo $checked($posted === null ? !empty($settings['send_user_data']) : ($posted['send_user_data'] ?? '') === '1'); ?>>
-                    <label class="form-check-label" for="e<?php echo $id; ?>_send_user_data">Send hashed email and phone<?php echo $isOai ? ', and the visitor\'s IP address' : ''; ?></label>
+                    <label class="form-check-label" for="e<?php echo $id; ?>_send_user_data">Send hashed email and phone<?php echo $isOai ? ', and the visitor\'s IP address' : ($isCapi ? ', the visitor\'s IP address' . ($d['type'] === LinkedInCapiDestination::TYPE ? '' : ' and browser') : ''); ?></label>
                 </div>
-                <?php if (!$isOai) { ?>
+                <?php if ($isOai || $isCapi) {
+                    $ip = VisitorIp::setting($settings); ?>
+                <div class="mb-3">
+                    <label class="form-label" for="e<?php echo $id; ?>_ip_address">Visitor's IP address</label>
+                    <select class="form-select<?php echo p202_setup_invalid($errors, 'settings.ip_address'); ?>" id="e<?php echo $id; ?>_ip_address" name="ip_address">
+                        <?php echo p202_setup_options(p202_destination_ip_choices(), $choice('ip_address', $ip)); ?>
+                    </select>
+                    <?php echo p202_setup_feedback($errors, 'settings.ip_address'); ?>
+                    <div class="form-text">Sent only with hashed user data on. Network only cuts it before it leaves this server; a network names no visitor, so it never counts as the identifier a platform requires.</div>
+                </div>
+                    <?php
+                    $rate = $settings[RefundRate::SETTING] ?? null;
+                    echo $field(
+                        'refund_rate_percent',
+                        'settings.' . RefundRate::SETTING,
+                        'Expected refunds (%)',
+                        $text('refund_rate_percent', is_int($rate) || is_float($rate) ? DestinationForm::refundPercent($rate) : ''),
+                        'This platform takes no refund back, so each sale goes at its value less this share, and a sale refunded in full before it goes is not sent. Blank learns it from your own refunds, and uses none until they predict better than none.',
+                        'text',
+                        'Learned from your refunds'
+                    );
+                } ?>
+                <?php if (!$isOai && !$isCapi) { ?>
                 <div class="row g-3 mb-2">
                     <?php foreach (['ad_user_data' => 'Ad User Data', 'ad_personalization' => 'Ad Personalization'] as $key => $label) { ?>
                     <div class="col-12 col-sm-6">
@@ -370,7 +701,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     <?php } ?>
                 </div>
                 <?php } ?>
-                <div class="form-text mb-3"><?php echo p202_setup_e($isOai ? p202_destination_openai_privacy_sentence('') : $privacy); ?> Change it in <?php echo p202_destination_privacy_link($base); ?>.</div>
+                <div class="form-text mb-3"><?php echo p202_setup_e($isOai ? p202_destination_openai_privacy_sentence('') : ($isCapi ? p202_destination_capi_privacy_sentence('') : $privacy)); ?> Change it in <?php echo p202_destination_privacy_link($base); ?>.</div>
                 <?php if ($isAds) {
                     echo $field('developer_token', 'credentials.developer_token', 'Developer token', '', $keep, 'password');
                     echo $field('oauth_client_id', 'credentials.oauth_client_id', 'OAuth client ID', '', $keep . ' A different client needs Connect Google Ads again.');
@@ -387,8 +718,153 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
 }
 
 /**
+ * The ChatGPT Ads optimization strategy's fields in a destination's edit
+ * form: the stored strategy (or the defaults), or what was posted when the
+ * save was refused.
+ *
+ * @param array<string, mixed> $settings
+ * @param array<string, mixed>|null $posted
+ * @param array<string, string> $errors
+ */
+function p202_destination_strategy_fields(int $id, array $settings, ?array $posted, array $errors): string
+{
+    $stored = array_merge(StrategySettings::defaults(), is_array($settings['optimize'] ?? null) ? $settings['optimize'] : []);
+    $shown = static function (string $key) use ($stored, $posted): string {
+        if ($posted !== null) {
+            return is_string($posted['opt_' . $key] ?? null) ? $posted['opt_' . $key] : '';
+        }
+        $v = $stored[$key] ?? null;
+
+        return is_bool($v) ? ($v ? '1' : '') : (is_scalar($v) ? (string) $v : '');
+    };
+    $on = static fn (string $key): string => $shown($key) === '1' ? ' checked' : '';
+    $input = static function (string $key, string $label, string $help, string $placeholder = '') use ($id, $errors, $shown): string {
+        $name = 'opt_' . $key;
+
+        return '<div class="col-12 col-sm-6"><label class="form-label" for="e' . $id . '_' . $name . '">' . p202_setup_e($label) . '</label>'
+            . '<input type="text" inputmode="decimal" class="form-control' . p202_setup_invalid($errors, 'settings.optimize.' . $key) . '" id="e' . $id . '_' . $name . '" name="' . $name . '" value="' . p202_setup_e($shown($key)) . '" placeholder="' . p202_setup_e($placeholder) . '">'
+            . p202_setup_feedback($errors, 'settings.optimize.' . $key)
+            . '<div class="form-text">' . p202_setup_e($help) . '</div></div>';
+    };
+    $select = static function (string $key, string $label, array $choices) use ($id, $shown): string {
+        $current = $shown($key);
+        // A stored value the form does not list is still offered, selected (CLAUDE.md #4).
+        $choices[$current] ??= $current;
+
+        return '<div class="col-12 col-sm-6"><label class="form-label" for="e' . $id . '_opt_' . $key . '">' . p202_setup_e($label) . '</label>'
+            . '<select class="form-select" id="e' . $id . '_opt_' . $key . '" name="opt_' . $key . '">' . p202_setup_options($choices, $current) . '</select></div>';
+    };
+    ob_start(); ?>
+                <div class="mb-3">
+                    <input type="hidden" name="opt_present" value="1">
+                    <span class="form-label d-block">Optimization strategy</span>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="e<?php echo $id; ?>_opt_enabled" name="opt_enabled" value="1"<?php echo $on('enabled'); ?>>
+                        <label class="form-check-label" for="e<?php echo $id; ?>_opt_enabled">Send OpenAI only the sales worth paying for again</label>
+                    </div>
+                    <div class="form-text mb-2">Off by default. A sale waits, then goes as the event type above only if it meets the refund limit and the other rules below; the rest go as the custom event <?php echo StrategySettings::OTHER_EVENT; ?>, which OpenAI reports but does not bid on. Preview it before you switch it on.</div>
+                    <div class="row g-3 mb-2">
+                        <?php echo $input('hold_days', 'Wait (days)', 'From 0 to 6: OpenAI refuses events more than 7 days old.', (string) StrategySettings::DEFAULT_HOLD_DAYS);
+                        echo $input('max_refund_pct', 'Refund limit (%)', 'A sale refunded by this percentage or more during the wait does not count.', (string) StrategySettings::DEFAULT_MAX_REFUND_PCT); ?>
+                    </div>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="e<?php echo $id; ?>_opt_new_customers_only" name="opt_new_customers_only" value="1"<?php echo $on('new_customers_only'); ?>>
+                        <label class="form-check-label" for="e<?php echo $id; ?>_opt_new_customers_only">New customers only</label>
+                    </div>
+                    <details class="p202-disclosure mb-2">
+                        <summary>Advanced <span class="p202-disclosure__hint">minimums, value sent, sales that do not count</span></summary>
+                        <div class="p202-disclosure__body">
+                            <div class="row g-3 mb-2">
+                                <?php echo $input('min_value', 'Minimum order value', 'Both minimums use the account currency. When either is set, sales in other currencies do not qualify.');
+                                echo $input('min_profit', 'Minimum profit', 'Optional. Profit is revenue less refunds, multiplied by the margin.');
+                                echo $select('value', 'Value sent', ['revenue' => 'Revenue', 'profit' => 'Profit']);
+                                echo $input('margin_pct', 'Margin (%)', 'For profit; blank uses the campaign\'s, then the account\'s.');
+                                echo $select('others', 'Sales that do not count', ['custom' => 'Send as ' . StrategySettings::OTHER_EVENT, 'withhold' => 'Do not send']); ?>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+    <?php return (string) ob_get_clean();
+}
+
+/**
+ * What the strategy would have done with recent sales (StrategyRead's
+ * preview and target), as flashes.
+ *
+ * @param array<string, mixed> $read
+ */
+function p202_destination_strategy_flash(array $read): string
+{
+    if (isset($read['strategy_unavailable'])) {
+        return p202_flash('info', (string) $read['strategy_unavailable']);
+    }
+    $p = (array) ($read['preview'] ?? []);
+    if (!isset($p['checked'], $p['goal'], $p['excluded'])) {
+        return '';
+    }
+    $days = (int) ($p['days'] ?? 30);
+    $as = ($read['on'] ?? false) === true ? 'With the strategy as it is' : 'If the strategy were switched on with these settings';
+    if ((int) $p['checked'] === 0) {
+        return p202_flash('info', $as . ': no sales this destination takes in the last ' . $days . ' days, so there is nothing to preview yet.')
+            . p202_destination_strategy_targets($read);
+    }
+    $amount = static function (array $sums): string {
+        $parts = [];
+        foreach ($sums as $currency => $text) {
+            $parts[] = $text . ' ' . $currency;
+        }
+
+        return $parts === [] ? '' : ' (' . implode(', ', $parts) . ')';
+    };
+    $text = $as . ', of ' . number_format((int) $p['checked']) . ' sales of the last ' . $days . ' days, '
+        . number_format((int) $p['goal']['n']) . ' would go as the goal' . $amount((array) ($p['goal']['amount'] ?? [])) . ' and '
+        . number_format((int) $p['excluded']['n']) . ' would not count' . $amount((array) ($p['excluded']['net'] ?? [])) . '.';
+    $why = [];
+    foreach ((array) ($p['excluded']['reasons'] ?? []) as $r) {
+        $why[] = number_format((int) ($r['n'] ?? 0)) . ' ' . (string) ($r['words'] ?? $r['code'] ?? '');
+    }
+    if ($why !== []) {
+        $text .= ' Not counted: ' . implode('; ', $why) . '.';
+    }
+    if ((int) ($p['not_sent']['n'] ?? 0) > 0) {
+        $text .= ' ' . number_format((int) $p['not_sent']['n']) . ' would not be sent for other reasons (the delivery log says which).';
+    }
+    $out = p202_flash('info', $text);
+    foreach ((array) ($p['notes'] ?? []) as $note) {
+        $out .= p202_flash('warn', (string) $note);
+    }
+    return $out . p202_destination_strategy_targets($read);
+}
+
+/**
+ * The target uses a longer window than the preview and can stand on its own.
+ *
+ * @param array<string, mixed> $read
+ */
+function p202_destination_strategy_targets(array $read): string
+{
+    $out = '';
+    foreach ((array) ($read['target'] ?? []) as $t) {
+        if (!is_array($t)) {
+            continue;
+        }
+        $type = (string) ($t['event_type'] ?? '');
+        $notes = implode(' ', array_map('strval', (array) ($t['notes'] ?? [])));
+        if (is_string($t['suggested'] ?? null)) {
+            $range = is_array($t['value'] ?? null) ? ' Each is worth ' . $t['value']['low'] . ' to ' . $t['value']['high'] . ' in profit (80% range).' : '';
+            $out .= p202_flash('info', 'Target cost per ' . $type . ':' . $range . ' ' . $notes);
+        } elseif (is_string($t['reason'] ?? null)) {
+            $out .= p202_flash('info', 'Target cost per ' . $type . ': not suggested yet. ' . $t['reason'] . ($notes !== '' ? ' ' . $notes : ''));
+        }
+    }
+
+    return $out;
+}
+
+/**
  * A destination's delivery log, a page at a time, with a send-again button on
- * each failed or withheld row.
+ * each failed or withheld row that can be retried; on one held back because
+ * its click looks like a bot the button says the sale is real (BotHold).
  *
  * @param array<string, mixed> $d
  * @param list<array<string, mixed>> $rows one more than $perPage when a next page exists
@@ -426,12 +902,14 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                     <thead><tr><th>When</th><th>Conversion</th><th>Status</th><th class="num">Tries</th><th>Last answer</th><th></th></tr></thead>
                     <tbody>
                         <?php foreach ($rows as $row) {
+                            $unconfirmedRefund = $row['kind'] === DestinationQueue::KIND_CORRECTION
+                                && str_starts_with((string) ($row['last_error'] ?? ''), Ga4Destination::REFUND_UNCONFIRMED);
                             $conversion = match (true) {
                                 $row['conv_id'] === null => 'test',
                                 $row['click_id'] !== null => '<a href="' . p202_setup_e($base) . 'tracking202/logs/?click_id=' . (int) $row['click_id']
                                     . '" title="This click\'s conversions in Conversion Logs">' . (int) $row['conv_id'] . '</a>',
                                 default => (string) (int) $row['conv_id'],
-                            }; ?>
+                            } . ($row['kind'] === DestinationQueue::KIND_CORRECTION ? ' <span class="text-body-secondary">correction</span>' : ''); ?>
                         <tr>
                             <td><?php echo p202_setup_e($when((int) $row['created_at'])); ?></td>
                             <td><?php echo $conversion; ?></td>
@@ -439,11 +917,19 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                             <td class="num"><?php echo (int) $row['attempts']; ?></td>
                             <td><?php echo p202_setup_e(trim(($row['last_status_code'] !== null ? $row['last_status_code'] . ' ' : '') . (string) ($row['last_error'] ?? ''))); ?></td>
                             <td>
-                                <?php if ($row['kind'] === DestinationQueue::KIND_CONVERSION && in_array($row['status'], DestinationQueue::RESENDABLE, true)) { ?>
+                                <?php if ($unconfirmedRefund) { ?>
+                                <span class="text-body-secondary">Check the original GA4 stream before making a manual correction.</span>
+                                <code>php bin/reconcile-ga4-refund.php <?php echo (int) $row['user_id']; ?> <?php echo (int) $row['delivery_id']; ?> show</code>
+                                <?php } elseif (in_array($row['kind'], DestinationQueue::SENT_KINDS, true) && in_array($row['status'], DestinationQueue::RESENDABLE, true)) { ?>
                                 <form method="post" action="<?php echo $link($status, $page); ?>">
                                     <?php echo p202_setup_token_field($token); ?>
                                     <input type="hidden" name="action" value="resend"><input type="hidden" name="destination_id" value="<?php echo $id; ?>"><input type="hidden" name="delivery_id" value="<?php echo (int) $row['delivery_id']; ?>">
+                                    <?php if ($row['kind'] === DestinationQueue::KIND_CONVERSION && $row['status'] === 'withheld' && str_starts_with((string) $row['last_error'], BotHold::HELD)) { ?>
+                                    <input type="hidden" name="real_sale" value="1">
+                                    <button type="submit" class="btn btn-sm btn-outline-secondary" title="You know this sale is real, although its click looks like a bot: send it. Offline conversion files take it from now on too.">real sale, send it</button>
+                                    <?php } else { ?>
                                     <button type="submit" class="btn btn-sm btn-outline-secondary">send again</button>
+                                    <?php } ?>
                                 </form>
                                 <?php } ?>
                             </td>

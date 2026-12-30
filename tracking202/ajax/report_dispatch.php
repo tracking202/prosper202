@@ -56,11 +56,14 @@ try {
     $request->applyLegacyGlobals();
 
     $time = grab_timeframe();
-    $from = $db->real_escape_string((string) $time['from']);
-    $to = $db->real_escape_string((string) $time['to']);
+    $from = (string) (int) $time['from'];
+    $to = (string) (int) $time['to'];
 
-    $userId = $db->real_escape_string((string) $_SESSION['user_id']);
-    $userSql = "SELECT
+    // No silent fallback: a failed read taken for no row would default $cpv to false and
+    // cost the entire report as CPC for a CPV user — wrong numbers rather than an error.
+    // The Throwable handler below turns its QueryException into a clean JSON 500.
+    $userRow = (new \Prosper202\Database\PageQueries($db))->row(
+        'SELECT
                     user_cpc_or_cpv,
                     user_pref_aff_network_id,
                     user_pref_aff_campaign_id,
@@ -68,16 +71,10 @@ try {
                     user_pref_method_of_promotion,
                     user_pref_landing_page_id
                 FROM 202_users_pref
-                WHERE user_id=" . $userId;
-    $userResult = _mysqli_query($userSql);
-    if (!$userResult instanceof mysqli_result) {
-        // No silent fallback: swallowing this would default $cpv to false and cost the
-        // entire report as CPC for a CPV user — wrong numbers rather than an error.
-        // The Throwable handler below turns this into a clean JSON 500.
-        throw new RuntimeException('Failed to read user pricing preferences.');
-    }
-
-    $userRow = $userResult->fetch_assoc() ?? [];
+                WHERE user_id = ?',
+        'i',
+        [(int) $_SESSION['user_id']]
+    ) ?? [];
     $cpv = (($userRow['user_cpc_or_cpv'] ?? '') === 'cpv');
 
     $dataEngine = new DataEngine();

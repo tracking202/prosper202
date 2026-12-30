@@ -1,0 +1,77 @@
+# Requests no p202 command does. Never put these in searchdata/.
+customers likely to leave
+retention of app users after day 7
+which prompts or topics are my ChatGPT ads showing against
+Create a new ad inside an existing ChatGPT ad group with a title, body and link.
+email me when a campaign loses more than $100 in a day
+ping slack when sales dry up
+List the configured alert rules so I can avoid creating a duplicate.
+Review the log of who changed what in the last 24 hours.
+undo the edit I just made
+is there a newer release
+reports look stale, rebuild them
+visitors who left the landing page without clicking through
+Save the current report's filters and columns under a name for later use.
+walk me through setting everything up the first time
+custom domain for my tracking links
+Build a lookalike audience on Meta from our best buyers.
+design a banner image for my new campaign
+write five facebook headlines for my offer
+see which ads my competitors are running
+Launch a new search campaign in Google Ads with three ad groups.
+pause my Meta ad set
+raise my TikTok bid
+build me a landing page from scratch
+host my landing page
+send a newsletter to all customers
+invoice my client for last month's ad management
+pay my affiliate network balance
+request an early payout from the offer network
+find new offers with high payouts in the finance niche
+Get monthly search volume and suggested keywords for a local plumbing business.
+check where I rank on google for my brand
+get my disapproved ad reviewed again
+buy more ad credits with my card
+record a heatmap of where people click on the page
+watch session replays of visitors
+call back a lead by phone
+Send an SMS with a discount code to customers who have not bought in sixty days.
+schedule posts on Instagram
+register a domain name for the new brand
+renew the SSL certificate on my server
+restart nginx
+translate my landing page into Spanish
+check my landing page's loading speed
+write a privacy policy for my site
+file sales tax for my store
+print shipping labels for today's orders
+how many units are left in the warehouse
+book a flight to Denver next Thursday
+what's the weather like in Lisbon
+convert 40 pounds to kilograms
+play some jazz
+remind me to call mom at six
+Resize a folder of photographs to 800 pixels wide.
+translate good morning into Japanese
+Summarise the attached PDF contract in five bullet points.
+open a pull request on GitHub
+find a dentist near me with weekend hours
+recipe for banana bread
+Compile the Rust project and run its unit tests.
+turn off the living room lights
+who won the football last night
+create a calendar invite for Friday's standup
+split this video into two clips
+what is the capital of Mongolia
+Generate a random 16 character password.
+kill the process using port 3000
+order more printer paper
+draft a resignation letter
+price of Apple stock right now
+Delete every local git branch that is already merged into main.
+remove the background from a picture
+how do I fix a flat bike tire
+convert a Word document to markdown
+solve x squared minus 5x plus 6
+unsubscribe me from junk mail
+track my parcel from UPS

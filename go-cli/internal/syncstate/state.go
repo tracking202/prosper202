@@ -135,9 +135,9 @@ func AcquireLock(source, target string) (func(), error) {
 	}
 	path := LockPath(source, target)
 
-	file, err := acquireLockFile(path)
+	file, err := atomicfile.TryLock(path)
 	if err != nil {
-		if errors.Is(err, ErrLockHeld) {
+		if errors.Is(err, atomicfile.ErrLockHeld) {
 			holder := readLockHolder(path)
 			if holder.pid > 0 {
 				return nil, fmt.Errorf("%w for %s -> %s by pid %d (since %s); wait for it to finish",
@@ -152,11 +152,11 @@ func AcquireLock(source, target string) (func(), error) {
 	// file survives across runs, so a shorter pid line must not leave a previous
 	// holder's trailing bytes behind.
 	if err := writeLockHolder(file); err != nil {
-		releaseLockFile(file)
+		atomicfile.Unlock(file)
 		return nil, fmt.Errorf("writing lock file: %w", err)
 	}
 
-	return func() { releaseLockFile(file) }, nil
+	return func() { atomicfile.Unlock(file) }, nil
 }
 
 func writeLockHolder(file *os.File) error {

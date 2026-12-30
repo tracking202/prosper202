@@ -98,6 +98,8 @@ final class ClickRecordBuilderTest extends TestCase
         self::assertTrue($click->recordsCampaignRows);
         self::assertNull($click->rotator);
         self::assertNull($click->identity);
+        self::assertNull($click->requestFlags);
+        self::assertNull($click->agent);
     }
 
     /** Every key the builder reads is one FIELDS lists, so the test above covers each. */
@@ -109,7 +111,7 @@ final class ClickRecordBuilderTest extends TestCase
         );
         $listed = array_column(self::FIELDS, 0);
         self::assertSame(
-            ['clickId', 'recordsCampaignRows', 'rotator', 'identity'],
+            ['clickId', 'recordsCampaignRows', 'rotator', 'identity', 'requestFlags', 'agent'],
             array_values(array_diff($properties, $listed))
         );
     }

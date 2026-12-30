@@ -267,6 +267,12 @@ final class LicenceCheckClaimTest extends TestCase
         yield 'a path that starts with system' => ['GET', '/systematic', false];
         yield 'campaigns' => ['GET', '/campaigns', false];
         yield 'info write' => ['POST', '/system/info', false];
+        yield 'licence' => ['GET', '/system/licence', true];
+        yield 'install a licence' => ['POST', '/system/licence', true];
+        yield 'renew the licence' => ['POST', '/system/licence/renew', true];
+        yield 'licence, another verb' => ['PUT', '/system/licence', false];
+        yield 'renew read' => ['GET', '/system/licence/renew', false];
+        yield 'below the licence' => ['POST', '/system/licence/x', false];
         yield 'health prefix' => ['GET', '/system/healthx', false];
         yield 'capabilities below' => ['GET', '/capabilities/x', false];
         yield 'info below' => ['GET', '/system/info/x', false];

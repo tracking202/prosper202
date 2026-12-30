@@ -262,6 +262,8 @@ function p202_report_prefs_from_query(array $query, array $names, array $groups 
                     $columns[$field['column']] = !empty($field['null_when_empty']) ? null : '';
                     break;
                 }
+                // A subid copied from a network's report may be this install's referral token.
+                $value = $name === 'subid' ? (string) (\Prosper202\Click\ClickRef::plain($value) ?? $value) : $value;
                 if (preg_match('/^[1-9]\d{0,18}$/', $value) !== 1 || (strlen($value) === 19 && strcmp($value, (string) PHP_INT_MAX) > 0) || (int) $value > $field['max']) {
                     $errors[$name] = $field['label'] . " '" . $value . "' is not one this report can filter by.";
                     break;
@@ -347,8 +349,9 @@ function p202_report_prefs_values(array $row): array
  * One prepared UPDATE naming only the given columns, through Connection, so
  * a failed prepare, bind or execute throws a QueryException: a report that
  * silently kept the old filters would draw a report the page does not
- * describe. The column names come from p202_report_pref_fields() and the
- * window's three, never from the request, and anything else is refused.
+ * describe. The column names come from p202_report_pref_fields(), the
+ * window's three and the classic calendar's user_pref_adv, never from the
+ * request, and anything else is refused.
  *
  * @param array<string, string|null> $columns
  */
@@ -357,7 +360,7 @@ function p202_report_prefs_save(\Prosper202\Database\Connection $conn, int $user
     if ($columns === []) {
         return;
     }
-    $known = ['user_pref_time_predefined', 'user_pref_time_from', 'user_pref_time_to'];
+    $known = ['user_pref_adv', 'user_pref_time_predefined', 'user_pref_time_from', 'user_pref_time_to'];
     foreach (p202_report_pref_fields() as $field) {
         $known[] = $field['column'];
     }

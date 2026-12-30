@@ -35,7 +35,9 @@ Control (for whoever drives it):
                                         pixel list) answer 404 "Not found", as for an account
                                         without the feature
   POST /control/account                 {"id": "adacct_999"}: the key now reaches that ad account, until the reset
-  GET  /control/requests                every request seen, in order (keys masked)
+  POST /control/slow                    {"path": "/v1/...", "seconds": 2}: a POST to that path waits that long before
+                                        it is looked at, and others go on meanwhile, until the reset
+  GET  /control/requests                every request seen, in order (keys masked), and how many are waiting now
   POST /control/answer                  {"status": 503, "body": "...", "retry_after": "120"}: every /v1 request answers
                                         that status and raw body (an outage, a rate limit, a refusal, an answer it
                                         does not document), with that Retry-After header when given, until the reset;
@@ -105,6 +107,8 @@ class State:
         self.pixels, self.event_settings, self.api_keys = [], [], []
         self.idempotent, self.requests, self.disabled, self.events = {}, [], set(), []
         self.forced = None
+        self.slow = None
+        self.waiting = 0
         self.counter = 900
 
 
@@ -225,6 +229,12 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         query = parse_qs(url.query)
         path = url.path
+        if method == 'POST' and STATE.slow is not None and STATE.slow['path'] == path:
+            with STATE.lock:
+                STATE.waiting += 1
+            time.sleep(STATE.slow['seconds'])
+            with STATE.lock:
+                STATE.waiting -= 1
         with STATE.lock:
             if path.startswith('/control/'):
                 return self.control(method, path)
@@ -385,8 +395,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(400, {'error': {'message': 'retry_after is a string (seconds or an HTTP-date)'}})
             STATE.forced = {'status': body['status'], 'body': body['body'], 'retry_after': body.get('retry_after'), 'path': body.get('path')}
             return self.answer(200, STATE.forced)
+        if path == '/control/slow' and method == 'POST':
+            body = self.body() or {}
+            if not isinstance(body.get('path'), str) or not isinstance(body.get('seconds'), (int, float)):
+                return self.answer(400, {'error': {'message': 'path (a string) and seconds (a number) are required'}})
+            STATE.slow = {'path': body['path'], 'seconds': body['seconds']}
+            return self.answer(200, STATE.slow)
         if path == '/control/requests' and method == 'GET':
-            return self.answer(200, {'requests': STATE.requests})
+            return self.answer(200, {'requests': STATE.requests, 'waiting': STATE.waiting})
         return self.answer(404, {'error': {'message': 'no such control'}})
 
 

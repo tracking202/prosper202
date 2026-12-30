@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  *
  * Held by reading each script's tokens: the withdrawal is called once; it is
  * the first statement of the block `if ($<x>ParallelClick !== null) {`, and
- * is `$clickIdentity->withdrawIfWithheld($conn, $click_id,
+ * is `$clickIdentity->withdrawIfWithheld($conn, (int) $mysql['user_id'], $click_id,
  * $<x>ParallelClick->clickTime);` and nothing more; and the statement
  * directly after it is the script's first `$clickIdentity->attach(`
  * (CLAUDE.md #21, #22).
@@ -41,7 +41,7 @@ final class LandingPagesWithdrawWithheldConsentTest extends TestCase
     public function testTheScanRefusesEachWayTheCallCanGo(): void
     {
         $if = 'if ($pc !== null) {';
-        $withdraw = ' $clickIdentity->withdrawIfWithheld($conn, $click_id, $pc->clickTime);';
+        $withdraw = ' $clickIdentity->withdrawIfWithheld($conn, (int) $mysql[\'user_id\'], $click_id, $pc->clickTime);';
         $attach = ' $clickIdentity->attach($conn, 1, $click_id, $pc->clickTime);';
         $control = '<?php ' . $if . $withdraw . $attach . ' }';
         self::assertSame([], self::problems($control, '$pc'), 'the positive control');
@@ -108,11 +108,11 @@ final class LandingPagesWithdrawWithheldConsentTest extends TestCase
         if ($run($call - 7, 7) !== 'if(' . $found . '!==null){') {
             return ['the withdrawal is not the first statement of the block if (' . $found . ' !== null) {'];
         }
-        if ($run($call, 13) !== '$clickIdentity->withdrawIfWithheld($conn,$click_id,' . $found . '->clickTime);') {
-            return ['the statement is not $clickIdentity->withdrawIfWithheld($conn, $click_id, ' . $found
-                . '->clickTime); and nothing more'];
+        $expected = '$clickIdentity->withdrawIfWithheld($conn,(int)$mysql[\'user_id\'],$click_id,' . $found . '->clickTime);';
+        if ($run($call, 19) !== $expected) {
+            return ['the statement is not ' . $expected . ' and nothing more'];
         }
-        if ($attaches === [] || $attaches[0] !== $call + 13) {
+        if ($attaches === [] || $attaches[0] !== $call + 19) {
             return ['the script\'s first $clickIdentity->attach() is not the statement directly after the withdrawal'];
         }
 

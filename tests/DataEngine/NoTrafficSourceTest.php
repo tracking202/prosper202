@@ -41,6 +41,7 @@ final class NoTrafficSourceTest extends TestCase
         'tracking202/Report/ReportPrefsStore.php' => 'offers the sentinel in the filter form\'s list',
         'api/v3/Controller.php' => 'MEDIUMINT UNSIGNED\'s range, not the sentinel',
         'api/v3/Controllers/TrafficSourceOwnersController.php' => 'MEDIUMINT UNSIGNED\'s range, for an id',
+        'api/v3/Support/BotClickAnswer.php' => 'asks only whether a filter names the sentinel, to say a review request covers every traffic source; builds no SQL from it',
     ];
 
     public function testTheConditionCountsBothNones(): void

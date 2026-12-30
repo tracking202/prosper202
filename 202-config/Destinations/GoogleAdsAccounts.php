@@ -20,8 +20,8 @@ use Prosper202\Attribution\WebhookSender;
  *   click uploads (type UPLOAD_CLICKS), the only kind GoogleAdsDestination
  *   can send to.
  *
- * Both go through WebhookSender::read(), so the requests are pinned and
- * bounded as every other outbound call. Nothing is stored here: what the
+ * Both go through GoogleAdsApi, so the requests are pinned and bounded as
+ * every other outbound call. Nothing is stored here: what the
  * operator picks is saved as the destination's ordinary settings.
  *
  * @phpstan-type Account array{customer_id: string, login_customer_id: ?string, name: string, currency: string, via: ?string}
@@ -45,16 +45,14 @@ final class GoogleAdsAccounts
         . ' conversion_action.owner_customer FROM conversion_action'
         . " WHERE conversion_action.status = 'ENABLED' LIMIT " . (self::MAX_ROWS + 1);
 
-    private GoogleAdsOAuth $oauth;
-    /** @var array<string, string> access tokens minted by this object, by client and grant */
-    private array $tokens = [];
+    private GoogleAdsApi $api;
     /** @var (callable(): float) */
     private $clock;
 
     /** @param (callable(): float)|null $clock seconds, for the budget */
-    public function __construct(private ?WebhookSender $sender = null, ?GoogleAdsOAuth $oauth = null, ?callable $clock = null)
+    public function __construct(?WebhookSender $sender = null, ?GoogleAdsOAuth $oauth = null, ?callable $clock = null)
     {
-        $this->oauth = $oauth ?? new GoogleAdsOAuth($sender);
+        $this->api = new GoogleAdsApi($sender, $oauth);
         $this->clock = $clock ?? static fn (): float => microtime(true);
     }
 
@@ -68,11 +66,11 @@ final class GoogleAdsAccounts
     public function accounts(#[\SensitiveParameter] array $credentials): array
     {
         $none = ['accounts' => [], 'notes' => [], 'error' => null];
-        $token = $this->accessToken($credentials);
+        $token = $this->api->accessToken($credentials);
         if ($token['error'] !== null) {
             return ['error' => $token['error']] + $none;
         }
-        $listed = $this->call('GET', 'customers:listAccessibleCustomers', null, $credentials, $token['token'], null);
+        $listed = $this->api->call('GET', 'customers:listAccessibleCustomers', null, $credentials, $token['token'], null);
         if ($listed['error'] !== null) {
             return ['error' => 'Google Ads did not list your accounts: ' . $listed['error']] + $none;
         }
@@ -99,7 +97,7 @@ final class GoogleAdsAccounts
                 $notes[] = 'Reading the accounts took too long, so some are not listed. Reload to try again.';
                 break;
             }
-            $read = $this->search($root, $root, self::ACCOUNTS_QUERY, $credentials, $token['token']);
+            $read = $this->api->search($root, $root, self::ACCOUNTS_QUERY, $credentials, $token['token']);
             if ($read['error'] !== null) {
                 // An account the user can no longer open (cancelled, suspended) fails alone.
                 $firstError ??= $read['error'];
@@ -164,11 +162,11 @@ final class GoogleAdsAccounts
         if (preg_match('/\A[0-9]{10}\z/D', $customerId) !== 1 || ($loginCustomerId !== null && preg_match('/\A[0-9]{10}\z/D', $loginCustomerId) !== 1)) {
             return ['error' => 'The account\'s customer ID is not 10 digits.'] + $none;
         }
-        $token = $this->accessToken($credentials);
+        $token = $this->api->accessToken($credentials);
         if ($token['error'] !== null) {
             return ['error' => $token['error']] + $none;
         }
-        $read = $this->search($customerId, $loginCustomerId, self::ACTIONS_QUERY, $credentials, $token['token']);
+        $read = $this->api->search($customerId, $loginCustomerId, self::ACTIONS_QUERY, $credentials, $token['token']);
         if ($read['error'] !== null) {
             return ['error' => 'Google Ads did not list the conversion actions of ' . self::dashed($customerId) . ': ' . $read['error']] + $none;
         }
@@ -210,123 +208,6 @@ final class GoogleAdsAccounts
         return preg_match('/\A[0-9]{10}\z/D', $customerId) === 1
             ? substr($customerId, 0, 3) . '-' . substr($customerId, 3, 3) . '-' . substr($customerId, 6)
             : $customerId;
-    }
-
-    /**
-     * @param array<string, mixed> $credentials
-     * @return array{rows: list<array<string, mixed>>, error: ?string}
-     */
-    private function search(string $customerId, ?string $loginCustomerId, string $query, #[\SensitiveParameter] array $credentials, #[\SensitiveParameter] string $token): array
-    {
-        $answer = $this->call(
-            'POST',
-            'customers/' . $customerId . '/googleAds:search',
-            json_encode(['query' => $query], JSON_THROW_ON_ERROR),
-            $credentials,
-            $token,
-            $loginCustomerId
-        );
-        if ($answer['error'] !== null) {
-            return ['rows' => [], 'error' => $answer['error']];
-        }
-        $rows = [];
-        foreach ((array) ($answer['json']['results'] ?? []) as $row) {
-            if (is_array($row)) {
-                $rows[] = $row;
-            }
-        }
-
-        return ['rows' => $rows, 'error' => null];
-    }
-
-    /**
-     * One Google Ads API request. `error` is null only for a 2xx whose body
-     * is a JSON object.
-     *
-     * @param array<string, mixed> $credentials
-     * @return array{json: array<string, mixed>, error: ?string}
-     */
-    private function call(string $method, string $path, ?string $body, #[\SensitiveParameter] array $credentials, #[\SensitiveParameter] string $token, ?string $loginCustomerId): array
-    {
-        $secrets = [$credentials['developer_token'] ?? null, $credentials['oauth_client_secret'] ?? null, $credentials[AuthorisedDestination::GRANT] ?? null, $token];
-        $failed = static fn (string $why): array => ['json' => [], 'error' => GoogleAdsOAuth::redact($why, $secrets)];
-        $headers = ['Authorization: Bearer ' . $token, 'developer-token: ' . (string) ($credentials['developer_token'] ?? ''), 'User-Agent: Prosper202-Destinations/1'];
-        if ($body !== null) {
-            $headers[] = 'Content-Type: application/json';
-        }
-        if ($loginCustomerId !== null) {
-            $headers[] = 'login-customer-id: ' . $loginCustomerId;
-        }
-        $this->sender ??= new WebhookSender();
-        $sent = $this->sender->read(
-            'https://' . GoogleAdsDestination::HOST . '/' . GoogleAdsDestination::API_VERSION . '/' . $path,
-            $method === 'GET' ? null : (string) $body,
-            $headers,
-            [443]
-        );
-        if ($sent['refused'] !== null) {
-            return $failed('not sent: ' . $sent['refused']);
-        }
-        if ($sent['strayed'] !== null) {
-            return $failed('not sent: the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned']);
-        }
-        if ($sent['status'] === 0) {
-            return $failed('no answer from Google Ads: ' . ($sent['error'] ?? 'the request failed') . '. Try again in a minute');
-        }
-        if ($sent['status'] < 200 || $sent['status'] >= 300) {
-            $text = GoogleAdsDestination::failureText($sent['body']);
-
-            // Google's own failure or its rate limit is not the operator's to mend.
-            $later = $sent['status'] >= 500 || $sent['status'] === 429 ? '. Try again in a minute' : '';
-
-            return $failed('Google Ads answered ' . $sent['status'] . ($text !== '' ? ': ' . $text : '') . $later);
-        }
-        if ($sent['error'] !== null) {
-            return $failed('Google Ads\' answer was cut off (' . $sent['error'] . ')');
-        }
-        try {
-            $json = json_decode($sent['body'], true, 32, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            $json = null;
-        }
-        // A list is never read from an answer that is not Google's JSON (CLAUDE.md #4).
-        if (!is_array($json) || ($json !== [] && array_is_list($json))) {
-            return $failed('Google Ads answered ' . $sent['status'] . ' with something that is not its JSON');
-        }
-
-        return ['json' => $json, 'error' => null];
-    }
-
-    /**
-     * @param array<string, mixed> $credentials
-     * @return array{token: string, error: ?string}
-     */
-    private function accessToken(#[\SensitiveParameter] array $credentials): array
-    {
-        $grant = $credentials[AuthorisedDestination::GRANT] ?? null;
-        if (!is_string($grant) || $grant === '') {
-            return ['token' => '', 'error' => 'Google Ads is not connected yet; press Connect Google Ads.'];
-        }
-        $key = hash('sha256', (string) ($credentials['oauth_client_id'] ?? '') . "\0" . $grant);
-        if (isset($this->tokens[$key])) {
-            return ['token' => $this->tokens[$key], 'error' => null];
-        }
-        $answer = $this->oauth->token([
-            'grant_type' => 'refresh_token',
-            'client_id' => (string) ($credentials['oauth_client_id'] ?? ''),
-            'client_secret' => (string) ($credentials['oauth_client_secret'] ?? ''),
-            'refresh_token' => $grant,
-        ]);
-        $token = $answer['json']['access_token'] ?? null;
-        if ($answer['error'] === null && is_string($token) && $token !== '') {
-            return ['token' => $this->tokens[$key] = $token, 'error' => null];
-        }
-        $error = GoogleAdsOAuth::redact($answer['error'] ?? 'Google\'s token endpoint gave no access token', [$credentials['oauth_client_secret'] ?? null, $grant]);
-        $fix = ($answer['json']['error'] ?? '') === 'invalid_grant'
-            ? ' The Google authorisation was revoked or expired: connect Google Ads again.'
-            : '';
-
-        return ['token' => '', 'error' => rtrim($error, '. ') . '.' . $fix];
     }
 
     private static function digits(mixed $value): ?string

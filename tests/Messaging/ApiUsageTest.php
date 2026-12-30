@@ -110,7 +110,7 @@ final class ApiUsageTest extends TestCase
         $this->assertStringContainsString("'ai_connector_connected'", file_get_contents($root . 'api/v3/Support/AiConnect.php'));
         $this->assertMatchesRegularExpression("/'click_filter_changed', \\[[^\\]]*\\], 'analytics'/", file_get_contents($root . '202-config/functions-click-filter-ui.php'));
         $integrations = file_get_contents($root . '202-account/api-integrations.php');
-        $this->assertSame(3, substr_count($integrations, "Analytics::event('integration_configured'"));
+        $this->assertSame(4, substr_count($integrations, "Analytics::event('integration_configured'"));
         $this->assertStringContainsString("eventFor(\$analyticsDb, \$userId, 'ltv_integration_connected'", file_get_contents($root . '202-config/Ltv/MysqlIntegrationRepository.php'));
     }
 }

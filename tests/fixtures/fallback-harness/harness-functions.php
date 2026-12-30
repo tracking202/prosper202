@@ -39,6 +39,13 @@ function memcache_mysql_fetch_assoc($db, $sql)
     return $p202Harness['row'];
 }
 
+function p202PreparedRow($db, $sql, $ids, $minutes = null): ?array
+{
+    global $p202Harness;
+
+    return $p202Harness['row'];
+}
+
 // The script's first write after the refresh ends the run.
 function record_mysql_error(...$args)
 {
@@ -52,6 +59,12 @@ function p202IsSpeculativeRequest(): bool
 
 function p202DeclineSpeculativeRequest(): void
 {
+}
+
+// dl.php's first question after its refresh: the run ends there.
+function p202ClickPublisher($db, $ownerUserId, $query): ?array
+{
+    exit;
 }
 
 function rotateTrackerUrl($db, $row)
@@ -78,10 +91,22 @@ function p202NoStore(): void
 {
 }
 
+/** What it was asked, for the run's result: its answer is RefusalSetsNoClickCookieServedIntegrationTest's. */
+function p202ForgetClickCookiesIfRefused(int|string $clickId, int|string $campaignId, array $request): void
+{
+    $GLOBALS['p202HarnessForgot'][] = [$clickId, $request];
+}
+
 // dl.php and off.php put the link owner's privacy setting in force before
 // they store an address or set a cookie; nothing here does either.
 function p202ApplyOwnerPrivacy($ownerId): void
 {
+}
+
+// Nobody refuses here, so off.php goes on to the lookup below.
+function p202MayGuessClickByAddress(array $get): bool
+{
+    return true;
 }
 
 // The address off.php looks a cookie-less visitor's last click up by. Empty:
@@ -94,9 +119,9 @@ function p202StoredVisitorIp(): string
 
 // Whether the address above is stored masked, which LastClickFromAddress is
 // told; the address is empty, so the answer changes nothing here.
-function trackingEnabled(): bool
+function p202AddressMasked(): bool
 {
-    return true;
+    return false;
 }
 
 // connect2.php's click-cookie reader, as it is: the cookie or its -legacy twin.

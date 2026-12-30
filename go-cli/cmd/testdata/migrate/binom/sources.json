@@ -1,0 +1,20 @@
+[
+ {
+  "id": "3",
+  "name": "PopAds",
+  "status": "1",
+  "postback_url": "https://popads.example/cv?id={externalid}",
+  "e_name": "external_id",
+  "e_value": "[IMPRESSIONID]",
+  "c_name": "cost",
+  "c_value": "[BID]",
+  "tokens_list": [
+   {
+    "name": "Website",
+    "field": "site",
+    "val": "[WEBSITEID]",
+    "type": 1
+   }
+  ]
+ }
+]

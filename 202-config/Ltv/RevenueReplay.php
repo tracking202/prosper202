@@ -21,6 +21,8 @@ namespace Prosper202\Ltv;
  *    value its absence always means (so "left out" is compared too):
  *    event_type (purchase), amount, external_ref and transaction_id (none),
  *    the customer it names, and items (none) -- each stored exactly as sent;
+ *    A reference RevenueReferenceRepair filled later is not held against a
+ *    request that leaves it out;
  *  - compared only when stated: currency and occurred_at, whose absence means
  *    the account's currency and the time of the request, which a retry
  *    cannot be held to;
@@ -77,6 +79,12 @@ final class RevenueReplay
         }
         foreach (['external_ref', 'transaction_id'] as $reference) {
             if (array_key_exists($reference, $sent) && $sent[$reference] !== $event[$reference]) {
+                if (
+                    $sent[$reference] === null
+                    && $this->customers->referenceWasFilled($userId, $event['event_id'], $reference)
+                ) {
+                    continue; // the original request, from before the event had one
+                }
                 $differences[$reference] = self::recordedSent(
                     self::quoted($event[$reference]),
                     self::quoted(is_string($sent[$reference]) ? $sent[$reference] : null)

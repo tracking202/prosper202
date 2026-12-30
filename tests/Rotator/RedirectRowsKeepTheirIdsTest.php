@@ -86,9 +86,6 @@ final class RedirectRowsKeepTheirIdsTest extends TestCase
         '202-config/Click/ClickRetention.php' => [
             'DELETE FROM `…` USING JSON_TABLE(?, \'$[*]\' COLUMNS (click_id' => 'the click tables',
         ],
-        '202-config/Crud/MysqlCrudRepository.php' => [
-            'DELETE FROM … WHERE … = ? AND … = ?' => 'the setup table its TableConfig names, none a rule table',
-        ],
         '202-config/DataEngine/ClickRollupSql.php' => [
             'DELETE de FROM 202_clicks AS 2c STRAIGHT_JOIN' => 'deleteEarlierVisits(): the rollup table its caller'
                 . ' names',

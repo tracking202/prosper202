@@ -16,7 +16,7 @@ use Tests\Support\DeviceRepositoryStandIn;
  * The "Spider" signal reaches ClickBotDetector through
  * PLATFORMS::get_device_info(), from the ua-parser result it already computed
  * and caches per user agent. This runs the real PLATFORMS class, extracted
- * from connect2.php (which cannot be included in a test), against a stub
+ * from functions-click-visitor.php (which cannot be included in a test), against a stub
  * cache and an in-memory device repository, in its own process so the stubs
  * cannot collide with the real ones another test loads.
  *
@@ -38,11 +38,11 @@ final class DeviceInfoCarriesUaFamilyTest extends TestCase
         require_once $root . '/202-config/DeviceDetect.php';
 
         require_once __DIR__ . '/../Config/fixtures/lift-function.php';
-        $connect2 = $root . '/202-config/connect2.php';
+        $visitor = $root . '/202-config/functions-click-visitor.php';
         self::assertMatchesRegularExpression(
             '/^class PLATFORMS$/m',
-            (string) file_get_contents($connect2),
-            'class PLATFORMS not found in connect2.php'
+            (string) file_get_contents($visitor),
+            'class PLATFORMS not found in functions-click-visitor.php'
         );
 
         // Stubs for what PLATFORMS calls: setCache records what it was given.
@@ -50,7 +50,7 @@ final class DeviceInfoCarriesUaFamilyTest extends TestCase
             function systemHash(): string { return 'test'; }
             function setCache($key, $value, $exp = null) { $GLOBALS['cacheWrites'][$key] = $value; return true; }
             PHP);
-        eval('use UAParser\Parser; ' . lift_class($connect2, 'PLATFORMS'));
+        eval('use UAParser\Parser; ' . lift_class($visitor, 'PLATFORMS'));
         self::$devices = new InMemoryDeviceRepository();
         self::$db = DeviceRepositoryStandIn::connectionFor(self::$devices);
 

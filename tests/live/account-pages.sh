@@ -106,6 +106,7 @@ OWNER=$(Q "SELECT user_id FROM 202_users WHERE user_name='$P202_USER'")
 
 # What the pass changes, so it can be put back.
 ORIG_PREFS=$(Q "SELECT CONCAT_WS('|', u.user_timezone, p.user_daily_email, p.user_keyword_searched_or_bidded, p.user_pref_dynamic_bid, p.user_pref_referer_data, p.user_pref_privacy, p.user_pref_cloak_referer, p.user_pref_ad_settings, IFNULL(p.user_tracking_domain,''), p.user_account_currency, IFNULL(p.ipqs_api_key,''), p.user_auto_database_optimization_days, IFNULL(p.user_delete_data_clickid,'NULL'), IFNULL(p.user_delete_data_before,'NULL')) FROM 202_users u JOIN 202_users_pref p USING (user_id) WHERE u.user_id=$OWNER")
+ORIG_PRIVACY=$(Q "SELECT CONCAT_WS(', ', CONCAT('user_pref_privacy_masking=', QUOTE(user_pref_privacy_masking)), CONCAT('user_pref_privacy_cookies=', QUOTE(user_pref_privacy_cookies)), CONCAT('user_pref_privacy_consent=', QUOTE(user_pref_privacy_consent))) FROM 202_users_pref WHERE user_id=$OWNER")
 ORIG_HASH=$(Q "SELECT user_pass FROM 202_users WHERE user_id=$OWNER")
 ORIG_SAME_IP=$(Q "SELECT user_pref_same_ip_fallback FROM 202_users_pref WHERE user_id=$OWNER")
 printf '    owner=%s prefs=%s\n' "$OWNER" "$ORIG_PREFS"
@@ -113,8 +114,8 @@ printf '    owner=%s prefs=%s\n' "$OWNER" "$ORIG_PREFS"
 # ─────────────────────────────────────────────────────────────────────
 say "every Account page renders on the v2 shell, with no PHP noise"
 for page in 202-account/ 202-account/account.php 202-account/user-management.php \
-            202-account/api-integrations.php 202-account/administration.php 202-account/help.php \
-            "202-account/docs.php?doc=ui-standard" 202-account/vip-perks.php 202-account/clickservers.php \
+            202-account/api-integrations.php 202-account/administration.php 202-account/licence.php 202-account/help.php \
+            "202-account/docs.php?doc=ui-standard" "202-account/docs.php?doc=privacy-policy" 202-account/vip-perks.php \
             202-account/disable-safe-mode.php 202-account/api-key-required.php 202-account/app-key-required.php \
             202-account/auto-upgrade.php 202-account/auto-upgrade-premium.php; do
   f="$OUT/render-$(echo "$page" | tr '/?=' '___').html"
@@ -150,7 +151,7 @@ eq "$(Q "SELECT user_timezone FROM 202_users WHERE user_id=$OWNER")" "$(echo "$O
 say "preferences: a value the form never offers is refused by name"
 get "202-account/account.php" "$OUT/account.html"
 submit "$OUT/account.html" update_profile "202-account/account.php" "$OUT/p-tz.html" \
-  user_timezone=Mars/Olympus_Mons user_pref_privacy=everyone user_pref_same_ip_fallback=maybe
+  user_timezone=Mars/Olympus_Mons user_pref_privacy_cookies=everyone user_pref_same_ip_fallback=maybe
 msgs "$OUT/p-tz.html"
 has "$OUT/p-tz.html" 'Choose a time zone from the list.' "an unknown time zone is refused"
 has "$OUT/p-tz.html" 'You must select your privacy setting.' "an unknown privacy value is refused"
@@ -165,13 +166,15 @@ get "202-account/account.php" "$OUT/account.html"
 hasnt "$OUT/account.html" 'user_daily_email' "Personal Settings has no daily email report setting"
 submit "$OUT/account.html" update_profile "202-account/account.php" "$OUT/p-ok.html" \
   user_timezone=Europe/London user_daily_email=09 user_keyword_searched_or_bidded=bidded \
-  user_bid=1 user_referer=t202ref user_pref_privacy=eu cloak_referer=never \
-  user_pref_ad_settings=hide_login user_tracking_domain=track.example.test user_pref_same_ip_fallback=1
+  user_bid=1 user_referer=t202ref cloak_referer=never \
+  user_pref_privacy_masking=eu user_pref_privacy_cookies=disabled user_pref_privacy_consent=eu \
+  user_pref_ad_settings=hide_all user_tracking_domain=track.example.test user_pref_same_ip_fallback=1
 msgs "$OUT/p-ok.html"
 eq "$FIRST_STATUS" "303" "a saved profile redirects (post-redirect-get)"
 has "$OUT/p-ok.html" 'Your settings are saved.' "and says it saved"
 eq "$(Q "SELECT CONCAT_WS('|', u.user_timezone, p.user_keyword_searched_or_bidded, p.user_pref_dynamic_bid, p.user_pref_referer_data, p.user_pref_privacy, p.user_pref_cloak_referer, p.user_pref_ad_settings, p.user_tracking_domain) FROM 202_users u JOIN 202_users_pref p USING (user_id) WHERE u.user_id=$OWNER")" \
-  "Europe/London|bidded|1|t202ref|eu|never|hide_login|track.example.test" "all eight preferences stored"
+  "Europe/London|bidded|1|t202ref|eu|never|hide_all|track.example.test" "all eight preferences stored"
+eq "$(Q "SELECT CONCAT_WS('|', user_pref_privacy_masking, user_pref_privacy_cookies, user_pref_privacy_consent) FROM 202_users_pref WHERE user_id=$OWNER")" "eu|disabled|eu" "and each privacy switch as chosen, the strictest above"
 eq "$(Q "SELECT p.user_daily_email FROM 202_users_pref p WHERE p.user_id=$OWNER")" "$(echo "$ORIG_PREFS" | cut -d'|' -f2)" "and the posted daily email hour is not"
 eq "$(Q "SELECT user_pref_same_ip_fallback FROM 202_users_pref WHERE user_id=$OWNER")" "1" "and IP matching, turned on"
 get "202-account/account.php" "$OUT/account2.html"
@@ -260,11 +263,11 @@ API_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $NE
 eq "$API_CODE" "200" "the new key authenticates against the v3 API"
 
 get "202-account/account.php" "$OUT/account.html"
-submit "$OUT/account.html" "api_key_ref=$REF" "202-account/account.php" "$OUT/r-bad.html" token=forged
+submit "$OUT/account.html" "remove_rest_api_key && api_key_ref=$REF" "202-account/account.php" "$OUT/r-bad.html" token=forged
 has "$OUT/r-bad.html" "$REFUSED" "a revoke with a bad token is refused"
 eq "$(Q "SELECT COUNT(*) FROM 202_api_keys WHERE key_hash='$REF'")" "1" "the key survives it"
 get "202-account/account.php" "$OUT/account.html"
-submit "$OUT/account.html" "api_key_ref=$REF" "202-account/account.php" "$OUT/r-ok.html"
+submit "$OUT/account.html" "remove_rest_api_key && api_key_ref=$REF" "202-account/account.php" "$OUT/r-ok.html"
 msgs "$OUT/r-ok.html"
 has "$OUT/r-ok.html" 'API key revoked.' "revoking says so"
 eq "$(Q "SELECT COUNT(*) FROM 202_api_keys WHERE key_hash='$REF'")" "0" "the key is gone"
@@ -460,7 +463,7 @@ mysql_q "$DB" -e "UPDATE 202_users_pref SET ipqs_api_key='' WHERE user_id=$OWNER
 get "202-account/api-integrations.php" "$OUT/ai.html"
 submit "$OUT/ai.html" change_ipqs_api_key "202-account/api-integrations.php" "$OUT/ai-empty.html" ipqs_api_key=
 msgs "$OUT/ai-empty.html"
-has "$OUT/ai-empty.html" "The IPQualityScore API Key can&#039;t be empty!" "an empty key is refused under the field when none is saved"
+has "$OUT/ai-empty.html" "IPQualityScore API key can&#039;t be empty!" "an empty key is refused under the field when none is saved"
 get "202-account/api-integrations.php" "$OUT/ai.html"
 submit "$OUT/ai.html" change_ipqs_api_key "202-account/api-integrations.php" "$OUT/ai-ok.html" ipqs_api_key=u6-ipqs-key-0001
 has "$OUT/ai-ok.html" 'Your IPQualityScore API key was saved.' "a key saves"
@@ -532,16 +535,37 @@ msgs "$OUT/ad-early.html"
 has "$OUT/ad-early.html" 'There are no clicks from before Jan 1, 2000, so nothing is deleted.' "a day before every click schedules nothing, and says so"
 eq "$(Q "SELECT CONCAT_WS('|', IFNULL(user_delete_data_clickid,'NULL'), IFNULL(user_delete_data_before,'NULL')) FROM 202_users_pref WHERE user_id=$OWNER")" "$(echo "$ORIG_PREFS" | cut -d'|' -f13-14)" "nothing written"
 
+say "settings: the diagnostics file downloads, and holds no key or visitor's address"
+mysql_q "$DB" -e "INSERT INTO 202_mysql_errors SET mysql_error_text='Duplicate entry \\'u6diag@example.com\\' for key \\'uk\\'', mysql_error_sql='UPDATE 202_users SET user_email = \\'u6diag@example.com\\' WHERE user_id = 987654', user_id=$OWNER, ip_id=0, site_id=0, mysql_error_time=UNIX_TIMESTAMP()"
+get "202-account/administration.php" "$OUT/ad.html"
+has "$OUT/ad.html" '?diagnostics=json">Download diagnostics</a>' "the page links it"
+CODE=$(curl -sS -b "$JAR" -c "$JAR" -D "$OUT/diag.head" -o "$OUT/diag.json" -w '%{http_code} %{content_type}' "$BASE/202-account/administration.php?diagnostics=json")
+eq "$CODE" "200 application/json; charset=utf-8" "it answers as JSON"
+if grep -qiE '^content-disposition: attachment; filename="prosper202-diagnostics-[0-9-]{10}\.json"' "$OUT/diag.head"; then ok "as a file to save"; else bad "as a file to save"; fi
+READ=$(python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+e = [x for x in d['database_errors'] if x['message'] == \"Duplicate entry ? for key 'uk'\"]
+print(d['could_not_read'], bool(d['php']['version']), e[0]['statement'] if e else 'no such error')" "$OUT/diag.json")
+eq "$READ" "[] True UPDATE 202_users SET user_email = ? WHERE user_id = ?" "every part is read, and the error has no values"
+hasnt "$OUT/diag.json" 'u6diag@example.com' "no address from the error"
+LEAKED=0
+while read -r KEY; do if [ -n "$KEY" ] && grep -qF -- "$KEY" "$OUT/diag.json"; then LEAKED=$((LEAKED+1)); fi; done < <(Q "SELECT api_key FROM 202_api_keys")
+eq "$LEAKED" "0" "no API key of this install"
+mysql_q "$DB" -e "DELETE FROM 202_mysql_errors WHERE mysql_error_sql LIKE '%u6diag@example.com%'"
+
 say "settings: the page asks for access_to_settings, as the menu does"
 ROLE=$(Q "SELECT role_id FROM 202_user_role WHERE user_id=$OWNER")
 PERM=$(Q "SELECT permission_id FROM 202_permissions WHERE permission_description='access_to_settings'")
 mysql_q "$DB" -e "DELETE FROM 202_role_permission WHERE role_id=$ROLE AND permission_id=$PERM"
 CODE=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/202-account/administration.php")
+DIAG=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/202-account/administration.php?diagnostics=json")
 mysql_q "$DB" -e "INSERT IGNORE INTO 202_role_permission (role_id, permission_id) VALUES ($ROLE, $PERM)"
 case "$CODE" in
   "302 "*202-account/) ok "without it the page redirects home ($CODE)" ;;
   *) bad "without access_to_settings: $CODE" ;;
 esac
+eq "$DIAG" "$CODE" "and so does the diagnostics file"
 CODE=$(curl -sS -b "$JAR" -c "$JAR" -o "$OUT/ad-back.html" -w '%{http_code}' "$BASE/202-account/administration.php")
 eq "$CODE" "200" "with it back, the page answers"
 
@@ -556,24 +580,12 @@ for page in auto-upgrade.php auto-upgrade-premium.php; do
 done
 mysql_q "$DB" -e "INSERT IGNORE INTO 202_role_permission (role_id, permission_id) VALUES ($ROLE, $PERM)"
 
-say "the ClickServer switch asks for the permission, and uses this account's own key"
-get "202-account/api-integrations.php" "$OUT/ai.html"
-TOK=$(python3 "$HERE/form-body.py" "$OUT/ai.html" change_ipqs_api_key | tr '&' '\n' | grep '^token=' | cut -d= -f2-)
-CS="$BASE/202-config/clickserver_api_management.php"
-CODE=$(curl -sS -b "$JAR" -c "$JAR" -o "$OUT/cs-tok.txt" -w '%{http_code}' --data "clickserver_id=victim.example&method=deactivate&token=forged" "$CS")
-eq "$CODE" "403" "a forged token: 403"
-CSPERM=$(Q "SELECT permission_id FROM 202_permissions WHERE permission_description='access_to_clickservers'")
-mysql_q "$DB" -e "DELETE FROM 202_role_permission WHERE role_id=$ROLE AND permission_id=$CSPERM"
-CODE=$(curl -sS -b "$JAR" -c "$JAR" -o "$OUT/cs-perm.txt" -w '%{http_code}' --data "clickserver_id=victim.example&method=deactivate&token=$TOK" "$CS")
-mysql_q "$DB" -e "INSERT IGNORE INTO 202_role_permission (role_id, permission_id) VALUES ($ROLE, $CSPERM)"
-eq "$CODE" "403" "without access_to_clickservers: 403"
-has "$OUT/cs-perm.txt" 'You do not have access to ClickServers.' "with the refusal's sentence"
-CSKEY=$(Q "SELECT IFNULL(clickserver_api_key,'') FROM 202_users WHERE user_id=$OWNER")
-mysql_q "$DB" -e "UPDATE 202_users SET clickserver_api_key='' WHERE user_id=$OWNER"
-CODE=$(curl -sS -b "$JAR" -c "$JAR" -o "$OUT/cs-key.txt" -w '%{http_code}' --data "clickserver_id=victim.example&method=deactivate&token=$TOK&api_key=$(printf 'someone-elses-key' | base64)" "$CS")
-mysql_q "$DB" -e "UPDATE 202_users SET clickserver_api_key='$CSKEY' WHERE user_id=$OWNER"
-eq "$CODE" "409" "with no key of its own, a posted key is not used: 409"
-has "$OUT/cs-key.txt" 'There is no ClickServer API key on file for this account.' "and it says so"
+say "the ClickServers page is gone, and a copy an upgrade left behind is replaced"
+CODE=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/202-account/clickservers.php")
+eq "$CODE" "302 $BASE/202-account/" "the page leads to the account"
+CODE=$(curl -sS -b "$JAR" -c "$JAR" -o "$OUT/cs.txt" -w '%{http_code}' --data "clickserver_id=victim.example&method=deactivate" "$BASE/202-config/clickserver_api_management.php")
+eq "$CODE" "410" "its switch answers 410"
+eq "$(wc -c < "$OUT/cs.txt" | tr -d ' ')" "0" "and nothing else"
 
 # ─────────────────────────────────────────────────────────────────────
 say "VIP Perks: a bad token is refused before anything leaves this install"
@@ -598,7 +610,7 @@ say "put the account back"
 # user_delete_data_before, are only asserted unchanged above (the pass never
 # schedules a deletion), so there is nothing to put back.
 IFS='|' read -r TZ DE KW BID REF PRIV CLOAK ADS DOM CUR IPQS DAYS _ _ <<< "$ORIG_PREFS"
-mysql_q "$DB" -e "UPDATE 202_users SET user_timezone='$TZ' WHERE user_id=$OWNER; UPDATE 202_users_pref SET user_daily_email='$DE', user_keyword_searched_or_bidded='$KW', user_pref_dynamic_bid='$BID', user_pref_referer_data='$REF', user_pref_privacy='$PRIV', user_pref_cloak_referer='$CLOAK', user_pref_ad_settings='$ADS', user_tracking_domain='$DOM', user_account_currency='$CUR', ipqs_api_key='$IPQS', user_auto_database_optimization_days='$DAYS' WHERE user_id=$OWNER"
+mysql_q "$DB" -e "UPDATE 202_users SET user_timezone='$TZ' WHERE user_id=$OWNER; UPDATE 202_users_pref SET user_daily_email='$DE', user_keyword_searched_or_bidded='$KW', user_pref_dynamic_bid='$BID', user_pref_referer_data='$REF', user_pref_privacy='$PRIV', user_pref_cloak_referer='$CLOAK', user_pref_ad_settings='$ADS', user_tracking_domain='$DOM', user_account_currency='$CUR', ipqs_api_key='$IPQS', user_auto_database_optimization_days='$DAYS', $ORIG_PRIVACY WHERE user_id=$OWNER"
 mysql_q "$DB" -e "UPDATE 202_users_pref SET user_pref_same_ip_fallback='$ORIG_SAME_IP' WHERE user_id=$OWNER"
 drop_probe_users
 J3=$(mktemp)

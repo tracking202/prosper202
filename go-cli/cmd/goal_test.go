@@ -69,6 +69,22 @@ func TestGoalCreateBuildsTheDefinitionFromTheQuickFlags(t *testing.T) {
 	}
 }
 
+// The create answer names the new goal goal_id; --quiet prints it alone, so
+// a setup script can pass it to the next goal's --after.
+func TestGoalCreateQuietPrintsTheNewGoalsId(t *testing.T) {
+	goalServer(t, 201, `{"data":{"goal_id":12,"scope":"campaign","scope_id":316,"name":"Sign-up","current_version":1,`+
+		`"campaigns":[{"campaign_id":316,"goal_id":12,"payable":true}],"live_outcomes":0,"user_id":1}}`)
+
+	stdout, _, err := executeCommand("goal", "create", "--campaign-id", "316", "--name", "Sign-up",
+		"--event", "signup", "-q")
+	if err != nil {
+		t.Fatalf("goal create -q: %v", err)
+	}
+	if stdout != "12\n" {
+		t.Errorf("goal create -q printed %q, want the goal's id alone: \"12\\n\"", stdout)
+	}
+}
+
 func TestGoalCreateRefusesBadInputBeforeAnyRequest(t *testing.T) {
 	// No server configured at all: every one of these must fail on the
 	// flags, as a validation error with a next step, not on the config.
@@ -334,5 +350,24 @@ func TestGoalPurLinkSubjectCanBeListedAndReevaluated(t *testing.T) {
 	}
 	if got := (*seen)[2]; got.Method != "POST" || got.Body["subject_type"] != "purlink" || got.Body["after"] != float64(19) {
 		t.Errorf("apply request = %+v", got)
+	}
+}
+
+func TestGoalUpdatePreservesServerOnlyOnTriggerEdits(t *testing.T) {
+	for _, change := range [][]string{{"--event", "paid"}, {"--where", "sku eq B"}, {"--name", "Renewal"}} {
+		t.Run(change[0]+change[1], func(t *testing.T) {
+			_, seen := goalServer(t, 200, `{"data":{"goal_id":5,"definition":{"name":"Sale","trigger":{"event":"buy","server_only":true,"where":[]},"value":{"type":"fixed","amount":5}}}}`)
+			if _, _, err := executeCommand(append([]string{"goal", "update", "5"}, change...)...); err != nil {
+				t.Fatal(err)
+			}
+			if len(*seen) != 2 || (*seen)[1].Method != "PUT" {
+				t.Fatalf("expected one read and update, got %+v", *seen)
+			}
+			def := (*seen)[1].Body["definition"].(map[string]interface{})
+			trigger := def["trigger"].(map[string]interface{})
+			if trigger["server_only"] != true {
+				t.Errorf("removed server_only from %v", trigger)
+			}
+		})
 	}
 }

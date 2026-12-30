@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Conversion\Ledger;
 
+use Prosper202\Integrations\Registry;
+
 /**
  * What produced a ledger row. The one list; the API, the breakdown and the
  * reports all read it from here.
@@ -22,6 +24,8 @@ enum ConversionSource: string
     case JVZOO = 'jvzoo';
     case SHOPIFY = 'shopify';
     case ZAXAA = 'zaxaa';
+    case STRIPE = 'stripe';
+    case DIGISTORE24 = 'digistore24';
     case APP_INSTALL = 'app_install';
     case GOAL = 'goal';
     case LEGACY_BASELINE = 'legacy_baseline';
@@ -42,6 +46,17 @@ enum ConversionSource: string
         };
     }
 
+    /**
+     * A payment platform whose notifications name its own sales
+     * (ProviderAdapter::source()). Two platforms' transaction ids are
+     * separate namespaces, so one platform's sale is never another's
+     * duplicate (TransactionSale).
+     */
+    public function isPaymentProvider(): bool
+    {
+        return Registry::ofSource($this) !== null;
+    }
+
     /** A short human label for the breakdown and the reports. */
     public function label(): string
     {
@@ -53,14 +68,10 @@ enum ConversionSource: string
             self::SUBID_UPLOAD => 'Subid upload',
             self::REVENUE_UPLOAD => 'Revenue upload',
             self::LEGACY_PIXEL => 'Campaign pixel',
-            self::CLICKBANK => 'ClickBank',
-            self::PAYKICKSTART => 'PayKickstart',
-            self::JVZOO => 'JVZoo',
-            self::SHOPIFY => 'Shopify',
-            self::ZAXAA => 'Zaxaa',
             self::APP_INSTALL => 'App install',
             self::GOAL => 'Goal',
             self::LEGACY_BASELINE => 'Value before the ledger',
+            default => Registry::get($this->value)->name,
         };
     }
 }

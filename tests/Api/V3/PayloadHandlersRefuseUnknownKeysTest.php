@@ -39,6 +39,10 @@ use PHPUnit\Framework\TestCase;
  * check is that the parent call is made. That is weaker than the rule for
  * the others, and it is the one place the base's check is the guard.
  *
+ * A handler may hand its body to another method of its own class instead, when
+ * that method's own first use of $payload is such a check: a write and the
+ * plan of it (planned*()) share one reader.
+ *
  * A handler that cannot start with a check is listed in EXEMPT with why, and
  * with text its body must still contain, so an exemption that stops being
  * true fails here rather than going on excusing a handler.
@@ -75,8 +79,25 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
         ],
     ];
 
+    /**
+     * Calls in index.php that take the body and are not handlers: the fully
+     * qualified callee => [why, text index.php must contain].
+     */
+    private const NOT_HANDLERS = [
+        '\\Api\\V3\\Support\\CategoryAliases::body' => [
+            'Renames the category keys to the stored names before routing, and returns the body for the '
+            . 'route\'s handler, which refuses its unknown keys.',
+            '$payload = \\Api\\V3\\Support\\CategoryAliases::body($path, $payload);',
+        ],
+        '\\Api\\V3\\Support\\SignedConversion::record' => [
+            'Checks the signature over the body as sent and hands it to ConversionsController::create(), '
+            . 'which refuses its unknown keys (SignedConversionServedIntegrationTest).',
+            'if ($path === \\Api\\V3\\Support\\SignedConversion::PATH) {',
+        ],
+    ];
+
     /** The base's own handlers and the subclass overrides held to "calls the parent". */
-    private const PARENT_ROUTED = ['create', 'update'];
+    private const PARENT_ROUTED = ['create', 'update', 'planned'];
 
     private static function root(): string
     {
@@ -87,6 +108,12 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
      * @return array<string, array{file: string, class: string, method: string, crudSubclass: bool, body: list<array{0:int|string,1:string,2:int}|string>, line: int, imports: array<string, string>}>
      */
     private static function handlers(): array
+    {
+        return array_filter(self::methods(), static fn (array $method): bool => $method['public']);
+    }
+
+    /** @return array<string, array<string, mixed>> as handlers(), the methods that are not public included */
+    private static function methods(): array
     {
         $files = glob(self::root() . '/api/v3/Controllers/*.php') ?: [];
         $files[] = self::root() . '/api/v3/Controller.php';
@@ -143,10 +170,11 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
                     continue; // abstract
                 }
                 $bodyClose = self::matching($tokens, $bodyOpen);
-                if ($public && $takesPayload) {
+                if ($takesPayload) {
                     $handlers[$class . '::' . $name] = [
                         'file' => substr($file, strlen(self::root()) + 1),
                         'class' => $class,
+                        'public' => $public,
                         'method' => $name,
                         'crudSubclass' => $crudSubclass,
                         'body' => array_slice($tokens, $bodyOpen, $bodyClose - $bodyOpen + 1),
@@ -165,6 +193,7 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
     public function testEveryHandlerThatTakesABodyRefusesTheKeysItDoesNotRead(): void
     {
         $handlers = self::handlers();
+        $methods = self::methods();
         self::assertGreaterThan(50, count($handlers), 'the scan found the handlers (a reader that finds none proves nothing)');
 
         $failures = [];
@@ -174,7 +203,7 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
             }
             $problem = $handler['crudSubclass'] && in_array($handler['method'], self::PARENT_ROUTED, true)
                 ? self::parentProblem($handler)
-                : self::firstUseProblem($handler);
+                : self::firstUseProblem($handler, $methods);
             if ($problem !== null) {
                 $failures[] = "$id ({$handler['file']}:{$handler['line']}): $problem";
             }
@@ -192,8 +221,10 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
         foreach (self::handlers() as $handler) {
             $handlerNames[$handler['method']] = true;
         }
-        $tokens = token_get_all((string) file_get_contents(self::root() . '/api/v3/index.php'));
+        $index = (string) file_get_contents(self::root() . '/api/v3/index.php');
+        $tokens = token_get_all($index);
         $called = [];
+        $notHandlers = [];
         $count = count($tokens);
         for ($i = 0; $i < $count; $i++) {
             if (!is_array($tokens[$i]) || !in_array($tokens[$i][0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON], true)) {
@@ -215,11 +246,27 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
                 } elseif (in_array($tokens[$k], [')', ']', '}'], true)) {
                     $depth--;
                 } elseif ($depth === 1 && is_array($tokens[$k]) && $tokens[$k][0] === T_VARIABLE && $tokens[$k][1] === '$payload') {
-                    $called[$tokens[$n][1]] = (int) $tokens[$n][2];
+                    $callee = self::prev($tokens, $i);
+                    $qualified = $tokens[$i][0] === T_DOUBLE_COLON && $callee !== null && is_array($tokens[$callee])
+                        ? $tokens[$callee][1] . '::' . $tokens[$n][1]
+                        : null;
+                    if ($qualified !== null && isset(self::NOT_HANDLERS[$qualified])) {
+                        $notHandlers[$qualified] = true;
+                    } else {
+                        $called[$tokens[$n][1]] = (int) $tokens[$n][2];
+                    }
                 }
             }
         }
         self::assertGreaterThan(40, count($called), 'the scan found index.php\'s handler calls');
+        foreach (self::NOT_HANDLERS as $callee => [$why, $needle]) {
+            self::assertArrayHasKey(
+                $callee,
+                $notHandlers,
+                "NOT_HANDLERS names $callee, which index.php no longer hands the body to; remove it"
+            );
+            self::assertStringContainsString($needle, $index, "$callee is not a handler because: $why");
+        }
 
         $missing = [];
         foreach ($called as $method => $line) {
@@ -231,6 +278,29 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
             . 'takes a parameter named $payload, so the handler test above does not read them. Name the body parameter $payload.');
     }
 
+    public function testABodyIsHandedOnOnlyToAMethodThatChecksIt(): void
+    {
+        $method = static fn (string $name, string $body): array => [
+            'class' => 'C', 'method' => $name, 'imports' => ['PayloadKeys' => 'Api\\V3\\Support\\PayloadKeys'],
+            'body' => array_slice(token_get_all('<?php {' . $body . '}'), 1),
+        ];
+        $methods = [
+            'C::checks' => $method('checks', 'PayloadKeys::refuseUnknown($payload, [], "x"); return $payload;'),
+            'C::reads' => $method('reads', '$a = $payload["a"]; PayloadKeys::refuseUnknown($payload, [], "x");'),
+        ];
+        $problem = static fn (string $body): ?string => self::firstUseProblem($method('h', $body), $methods);
+        foreach (['$a = $this->checks($id, $payload);', '[$a, $b] = self::checks($payload);', 'self::checks($payload);'] as $good) {
+            self::assertNull($problem($good), $good);
+        }
+        foreach ([
+            '$a = $this->reads($payload);', '$a = $this->other($payload);', '$a = $that->checks($payload);', '$a = $this->checks($payload["a"]);',
+            '$a = $this->checks([$payload]);', 'if ($id) { $a = $this->checks($payload); }', '$a = $id ? $this->checks($payload) : null;',
+            '$a = $id && $this->checks($payload);', '$b = $payload; $a = $this->checks($payload);', '$a = f($this->checks($payload));',
+        ] as $bad) {
+            self::assertNotNull($problem($bad), $bad);
+        }
+    }
+
     public function testTheExemptionsStillDescribeTheCode(): void
     {
         $handlers = self::handlers();
@@ -240,10 +310,37 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
         }
     }
 
+    /** The method of the same class that the first `$payload` is an argument of, itself starting with a check. */
+    private static function handsOnTo(array $handler, int $first, array $methods): ?int
+    {
+        $body = $handler['body'];
+        $depth = 0;
+        for ($open = $first - 1; $open >= 0; $open--) {
+            if (in_array($body[$open], [')', ']', '}'], true)) {
+                $depth++;
+            } elseif (in_array($body[$open], ['(', '[', '{', ';'], true) && $depth-- === 0) {
+                break;
+            }
+        }
+        if ($open < 0 || $body[$open] !== '(' || !in_array($body[self::next($body, $first)], [',', ')'], true)
+            || !in_array($body[self::prev($body, $first)], [',', '('], true)) {
+            return null;
+        }
+        $name = self::prev($body, $open);
+        $op = $name === null ? null : self::prev($body, $name);
+        $target = $op === null ? null : self::prev($body, $op);
+        if ($target === null || !is_array($body[$name]) || !in_array(self::text([$body[$target], $body[$op]]), ['$this->', 'self::'], true)) {
+            return null;
+        }
+        $to = $methods[$handler['class'] . '::' . $body[$name][1]] ?? null;
+
+        return $to !== null && $to['method'] !== $handler['method'] && self::firstUseProblem($to, $methods) === null ? $target : null;
+    }
+
     /**
      * @param array{body: list<array{0:int|string,1:string,2:int}|string>, imports: array<string, string>, method: string} $handler
      */
-    private static function firstUseProblem(array $handler): ?string
+    private static function firstUseProblem(array $handler, array $methods): ?string
     {
         $body = $handler['body'];
         $first = null;
@@ -255,6 +352,11 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
         }
         if ($first === null) {
             return 'never reads $payload, so nothing checks its keys';
+        }
+
+        $target = self::handsOnTo($handler, $first, $methods);
+        if ($target !== null) {
+            return self::ownStatementProblem($body, $first, $target);
         }
 
         // The tokens before it: `(` and the callee.
@@ -285,10 +387,20 @@ final class PayloadHandlersRefuseUnknownKeysTest extends TestCase
             return 'the first use of $payload (line ' . $body[$first][2] . ') is passed to ' . self::text(array_slice($body, $target, $first - $target)) . '…, not to PayloadKeys::refuseUnknown() or $this->validatePayload()';
         }
 
-        // A statement of its own, directly in the method body.
+        return self::ownStatementProblem($body, $first, $target);
+    }
+
+    /** A statement of its own, directly in the method body: null when the call at $target is one. */
+    private static function ownStatementProblem(array $body, int $first, int $target): ?string
+    {
         $before = self::prev($body, $target);
         if ($before !== null && $body[$before] === '=') {
             $var = self::prev($body, $before);
+            if ($var !== null && $body[$var] === ']') {
+                while ($var > 0 && $body[$var] !== '[') {
+                    $var--;
+                }
+            }
             $before = $var === null ? null : self::prev($body, $var);
         }
         if ($before === null || !in_array($body[$before], [';', '{', '}'], true)) {

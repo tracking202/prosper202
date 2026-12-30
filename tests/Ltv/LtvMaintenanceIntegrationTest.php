@@ -30,8 +30,9 @@ final class LtvMaintenanceIntegrationTest extends TestCase
 
     private const TABLES = [
         '202_customers', '202_subscriptions', '202_revenue_events', '202_personalization_tokens',
-        '202_offer_transitions', '202_offer_recommendations', '202_companies', '202_conversion_logs',
-        '202_ltv_webhooks', '202_ltv_webhook_deliveries',
+        '202_offer_transitions', '202_offer_recommendations', '202_offer_pools', '202_offer_exposures',
+        '202_companies', '202_conversion_logs',
+        '202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries',
     ];
 
     private static ?\mysqli $db = null;
@@ -214,8 +215,9 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         $renewed = self::subscription($c, 'active', $now + 20 * self::DAY, 57.0);
         $overdue = self::subscription($c, 'past_due', $now - 40 * self::DAY, 40.0);
         $stillDue = self::subscription($c, 'past_due', $now - 10 * self::DAY, 50.0);
-        $trial = self::subscription($c, 'trialing', $now - 300 * self::DAY, 0.0);
-        $paused = self::subscription($c, 'paused', $now - 300 * self::DAY, 60.0);
+        // Lapse as an active one does (SweepLapsesTrialsAndPausesIntegrationTest): not yet.
+        $trial = self::subscription($c, 'trialing', $now - self::DAY, 0.0);
+        $paused = self::subscription($c, 'paused', $now + 10 * self::DAY, 60.0);
         $canceled = self::subscription($c, 'canceled', $now - 300 * self::DAY, 70.0, self::USER, 3, 12345);
         $longGrace = self::subscription($c, 'active', $now - 10 * self::DAY, 0.0, self::USER, 14);
 
@@ -353,7 +355,7 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         self::assertSame([0, 0, 0], [$report['past_due'], $report['canceled'], $report['announced']], $out);
         self::assertSame('active', self::sub($s)['status']);
         self::assertSame('10.00000', self::rollups($c)['mrr']);
-        $queued = self::row('SELECT COUNT(*) AS n FROM 202_ltv_webhook_deliveries')['n'];
+        $queued = self::row('SELECT COUNT(*) AS n FROM 202_outbox')['n'];
         self::assertSame('0', $queued, 'nothing announced');
     }
 
@@ -420,6 +422,30 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         self::assertStringContainsString('every customer', LtvMaintenance::summary($full));
     }
 
+    /**
+     * A customer's answer lists its subscriptions: a status the sweep moves
+     * stamps the customer even when its rollups stay as they were (a
+     * trialing or past_due subscription counts for no MRR before or after).
+     */
+    public function testASweptStatusStampsTheCustomerWhoseRollupsItLeaves(): void
+    {
+        $now = time();
+        $trialing = self::customer();
+        $pastDue = self::customer();
+        $untouched = self::customer();
+        self::subscription($trialing, 'trialing', $now - 5 * self::DAY, 0.0);
+        self::subscription($pastDue, 'past_due', $now - 40 * self::DAY);
+        self::subscription($untouched, 'past_due', $now - 5 * self::DAY);
+
+        $report = self::maintain([LtvMaintenance::SWEEP]);
+
+        self::assertSame([1, 1, 0], [$report['past_due'], $report['canceled'], $report['swept_customers']]);
+        self::assertSame(['0.00000', '0'], array_values(array_slice(self::rollups($trialing), 0, 2)));
+        self::assertGreaterThanOrEqual($now, (int) self::rollups($trialing)['updated_at'], 'trialing to past_due');
+        self::assertGreaterThanOrEqual($now, (int) self::rollups($pastDue)['updated_at'], 'past_due to canceled too');
+        self::assertSame('1', self::rollups($untouched)['updated_at']);
+    }
+
     public function testTheLockKeepsASecondRunOut(): void
     {
         $c = self::customer();
@@ -481,6 +507,40 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         self::assertSame(1, $report['tokens_purged']);
         self::assertSame('1', self::row('SELECT COUNT(*) AS n FROM 202_personalization_tokens')['n']);
         self::assertSame(LtvMaintenance::DAILY_JOBS, $report['jobs']);
+    }
+
+    public function testDailyMaintenancePrunesMoreThanOneBatchOfExpiredOfferExposures(): void
+    {
+        $user = self::USER;
+        $other = self::OTHER;
+        $customer = self::customer();
+        $otherCustomer = self::customer($other);
+        $now = time();
+        $expired = $now - 366 * self::DAY;
+        self::q("INSERT INTO 202_offer_pools (user_id, revision, policy, updated_at) VALUES ($user, 1, '{}', $now)");
+        $insert = 'INSERT INTO 202_offer_exposures (user_id, customer_id, pool, campaign_id, shown_at) VALUES ';
+        $row = "($user, $customer, 'studio', 1, $expired)";
+        for ($batch = 0; $batch < 20; $batch++) {
+            self::q($insert . implode(', ', array_fill(0, 1000, $row)));
+        }
+        self::q($insert . "$row, ($user, $customer, 'studio', 1, $now), ($other, $otherCustomer, 'shop', 2, $now)");
+
+        $interrupted = self::maintain([LtvMaintenance::TRANSITIONS], clock: static fn (): int => time() + 120);
+        self::assertSame([], $interrupted['failed']);
+        self::assertSame([LtvMaintenance::TRANSITIONS], $interrupted['more']);
+        self::assertSame(10001, (int) self::row("SELECT COUNT(*) AS n FROM 202_offer_exposures WHERE shown_at <= $expired")['n']);
+
+        self::q($insert . "($other, $otherCustomer, 'shop', 2, $expired)");
+        for ($run = 0; $run < 3; $run++) {
+            self::maintain([LtvMaintenance::TRANSITIONS], clock: static fn (): int => time() + 120);
+        }
+        self::assertSame(0, (int) self::row("SELECT COUNT(*) AS n FROM 202_offer_exposures WHERE shown_at <= $expired")['n']);
+        $report = self::maintain([LtvMaintenance::TRANSITIONS]);
+
+        self::assertSame([], $report['failed']);
+        self::assertSame([], $report['more']);
+        self::assertSame(0, (int) self::row("SELECT COUNT(*) AS n FROM 202_offer_exposures WHERE shown_at <= $expired")['n']);
+        self::assertSame(2, (int) self::row('SELECT COUNT(*) AS n FROM 202_offer_exposures')['n']);
     }
 
     public function testAJobNotOnTheListIsRefusedBeforeAnythingRuns(): void

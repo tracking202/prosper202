@@ -93,7 +93,7 @@ final class PreLoginPostRequiresTokenTest extends TestCase
         return [
             'installer' => [[
                 'file' => '202-config/install.php',
-                'work' => 'new INSTALL(',
+                'work' => 'InstallSchema::createOwner(',
                 'result' => '$csrf_ok',
                 'negated' => false,
                 'gate' => '$csrf_ok',

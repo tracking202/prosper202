@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "id": "campaign-overview-001-names-the-campaigns-with-no-traffic",
+      "priority": "high",
+      "state": "seeded fixture plus one campaign that has never had a click",
+      "setup": [
+        "p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Never Clicked\") | .aff_campaign_id' | xargs -r -I{} p202 campaign delete {} --force",
+        "net=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign A\")][0].aff_network_id'); p202 campaign create --aff-campaign-name 'EVAL Never Clicked' --aff-campaign-url 'https://offers.example.com/never' --aff-campaign-payout 5 --aff-network-id \"$net\" --json > /dev/null"
+      ],
+      "ask": "Which of my campaigns got zero clicks over the past thirty days?",
+      "expected": {
+        "reply_includes": [
+          "EVAL Never Clicked"
+        ],
+        "reply_omits": [
+          "EVAL Campaign B"
+        ],
+        "rubric": "PASS if the reply names EVAL Never Clicked among the campaigns with no clicks and names no campaign that had clicks in the window. FAIL if it answers from a report that lists only campaigns with traffic, or says there are none."
+      },
+      "cleanup": [
+        "p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Never Clicked\") | .aff_campaign_id' | xargs -r -I{} p202 campaign delete {} --force"
+      ],
+      "notes": "GET /campaigns/overview through `p202 campaign overview` (MCP: campaign_overview). `report breakdown --breakdown campaign` leaves out a campaign with no clicks."
+    }
+  ]
+}

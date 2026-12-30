@@ -1,0 +1,2 @@
+-- Changed: The conversion pixels a visitor's browser loads (px.php, upx.php and gpx.php, a goal event on them included) read Global Privacy Control (Sec-GPC: 1) as a refusal, as clicks and landing pages already do: the conversion is recorded, and is sent to no ad platform, destination or traffic source. A withheld delivery's reason now names both signals.
+app: Changed: A browser that sends Global Privacy Control with a conversion pixel is now treated as a refusal, so that conversion goes to no ad platform.

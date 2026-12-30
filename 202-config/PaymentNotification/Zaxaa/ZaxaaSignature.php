@@ -13,6 +13,9 @@ final class ZaxaaSignature
     /** The 202_users_pref column the account's Zaxaa API signature is stored in. */
     public const COLUMN = 'zaxaa_api_signature';
 
+    /** The column is varchar(250); counted in bytes, so nothing is cut. */
+    public const MAX_LENGTH = 250;
+
     private function __construct()
     {
     }
@@ -20,6 +23,27 @@ final class ZaxaaSignature
     public static function sign(string $sellerId, string $receipt, string $amount, string $signature): string
     {
         return strtoupper(md5($sellerId . $signature . $receipt . $amount));
+    }
+
+    /**
+     * The signature a caller sent, trimmed; "" is none. Refused, never by its
+     * text, when the endpoint would read it as none.
+     *
+     * @throws \InvalidArgumentException
+     */
+    public static function parse(#[\SensitiveParameter] string $raw): string
+    {
+        $value = trim($raw);
+        if (strlen($value) > self::MAX_LENGTH) {
+            throw new \InvalidArgumentException('The signature is ' . strlen($value) . ' characters long; at most '
+                . self::MAX_LENGTH . '.');
+        }
+        if ($value !== '' && self::stored($value) === null) {
+            throw new \InvalidArgumentException('The signature has a line break or a control character; paste it as'
+                . ' Zaxaa shows it.');
+        }
+
+        return $value;
     }
 
     /** The stored signature as the endpoint signs with it, or null when none is stored. */

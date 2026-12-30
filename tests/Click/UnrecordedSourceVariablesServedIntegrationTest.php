@@ -407,6 +407,19 @@ final class UnrecordedSourceVariablesServedIntegrationTest extends TestCase
             $beforeNoValue = count($said->calls);
             $note->note(self::OWNER, self::SECOND_STRAY_ACCOUNT, ['retired' => 'old']);
             $noValueCalls = array_slice($said->calls, $beforeNoValue);
+            // Its source is in memcache, as every setup read of a click is:
+            // the next click with no value asks the database for nothing.
+            $cached = new UnrecordedSourceVariables(
+                ClickPathReads::cached($conn, new RecordingRowCache(), 'test'),
+                $conn,
+                $said,
+                'test'
+            );
+            $queries = static fn (): int => (int) $db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetch_row()[1];
+            $cached->note(self::OWNER, self::SECOND_STRAY_ACCOUNT, []);
+            $before = $queries();
+            $cached->note(self::OWNER, self::SECOND_STRAY_ACCOUNT, []);
+            $readForNoValue = $queries() - $before;
             $kept = $rows();
             // Told the source is the account's own, nothing is asked: no line, no row.
             \Prosper202\Repository\LookupRepositoryFactory::noteUnrecordedVariables(
@@ -446,6 +459,7 @@ final class UnrecordedSourceVariablesServedIntegrationTest extends TestCase
         self::assertSame(['said' => '0'], $ownCalls[1][2]);
         self::assertSame([['get', $ownCalls[0][1]]], $ownAgain, 'the account\'s next click reads only the cache');
         self::assertSame(['get'], array_column($noValueCalls, 0), 'a click with no value keeps nothing');
+        self::assertSame(0, $readForNoValue, 'and reads nothing once its source is cached');
         self::assertSame(1, substr_count($failed, 'whether that was already said this hour could not be read or kept'));
         self::assertSame(1, substr_count($failed, "\n"), $failed);
         self::assertStringNotContainsString(self::SECRET, $all . $failed);

@@ -121,7 +121,11 @@ func TestServerSidePathsStopOnARefusedProfileURL(t *testing.T) {
 				if fields, _ := env["field_errors"].(map[string]string); fields[field] == "" {
 					t.Errorf("the envelope does not carry the server's %s: %v", field, env["field_errors"])
 				}
+				if id, _ := env["request_id"].(string); id == "" {
+					t.Error("the envelope does not say the request's id")
+				}
 				delete(env, "command")
+				delete(env, "request_id") // each run's own
 				if first == nil {
 					first = env
 				} else if !reflect.DeepEqual(env, first) {
@@ -129,6 +133,44 @@ func TestServerSidePathsStopOnARefusedProfileURL(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// refusedWhenSent is the 422 POST /sync/plan answers when a URL is refused
+// only as the plan sends its request: here a target that redirects to
+// 127.0.0.3, as tests/live/sync-guard.sh sets up. Neither field_errors nor a
+// field to name, only the envelope's code, as a job's error_code carries it.
+const refusedWhenSent = `{"error":true,"message":"GET aff-networks from the sync target http://127.0.0.1:8282 answered 302, ` +
+	`a redirect to http://127.0.0.3:8281, which a sync does not follow: the profile's API key is sent only to the URL named. ` +
+	`Set the profile's url to the address it points to.","status":422,"code":"sync_url_refused"}`
+
+// A plan refused when it sent its request stops diff with the refusal and
+// its hint: diffing from this machine would call the URL the server refused.
+func TestDiffStopsOnAURLTheServerRefusedWhenItSentThePlan(t *testing.T) {
+	var reads int32
+	orchestrator := syncOrchestrator(t, 422, refusedWhenSent, "", &reads)
+	target := syncOrchestrator(t, 404, `{}`, "", &reads)
+	syncProfiles(t, orchestrator.URL, target.URL)
+
+	stdout, _, err := executeCommand("diff", "campaigns", "--from", "source", "--to", "target", "--json")
+	if err == nil {
+		t.Fatal("the refusal was not an error")
+	}
+	if n := atomic.LoadInt32(&reads); n != 0 {
+		t.Errorf("it diffed on this machine instead: %d list reads", n)
+	}
+	if strings.TrimSpace(stdout) != "" {
+		t.Errorf("stdout is not empty on a refusal: %q", stdout)
+	}
+	env, _ := errorEnvelope(err)["error"].(map[string]interface{})
+	if env["category"] != "validation" || env["exit_code"] != ExitValidation || env["http_status"] != 422 || env["api_code"] != "sync_url_refused" {
+		t.Errorf("category %v, exit %v, status %v, code %v; want validation, %d, 422, sync_url_refused", env["category"], env["exit_code"], env["http_status"], env["api_code"], ExitValidation)
+	}
+	if msg, _ := env["message"].(string); !strings.Contains(msg, "a redirect to http://127.0.0.3:8281") {
+		t.Errorf("the message does not carry the server's: %q", msg)
+	}
+	if hint, _ := env["hint"].(string); hint != syncJobErrorHint("sync_url_refused") {
+		t.Errorf("hint %q, want the one a job stopped as sync_url_refused gets", hint)
 	}
 }
 
@@ -256,11 +298,14 @@ func TestEveryPathThatSendsTheProfilesIsHeldToTheRefusal(t *testing.T) {
 // next step; one without a code keeps the general one.
 func TestSyncAJobStoppedByTheGuardOrACapSaysWhatToDo(t *testing.T) {
 	for code, want := range map[string]string{
-		"sync_url_refused":    "P202_WEBHOOK_ALLOW_NETWORKS",
-		"sync_url_unresolved": "does not resolve",
-		"sync_limit":          "system health",
-		"sync_key_unreadable": "queues a new job",
-		"":                    "found on the target by their natural key",
+		"sync_url_refused":     "P202_WEBHOOK_ALLOW_NETWORKS",
+		"sync_url_unresolved":  "does not resolve",
+		"sync_limit":           "system health",
+		"sync_key_unreadable":  "queues a new job",
+		"sync_record_unusable": "--skip-errors",
+		"sync_worker_lost":     "--dry-run to see what is left",
+		"sync_internal":        "error log",
+		"":                     "found on the target by their natural key",
 	} {
 		t.Run(code, func(t *testing.T) {
 			var reads int32

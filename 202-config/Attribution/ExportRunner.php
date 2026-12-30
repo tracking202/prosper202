@@ -6,11 +6,14 @@ namespace Prosper202\Attribution;
 
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Delivery\Outbox;
 
 /**
  * Runs due export jobs (plan §6.3 "Exports"): builds the breakdown the job
- * names, writes it as CSV to the export directory, and delivers it to the
- * job's webhook if it has one.
+ * names, writes it as CSV to the export directory, and, when the job has a
+ * webhook, queues the file's delivery in the transaction that completes the
+ * job. A run then sends what is due (ExportDeliveries), a third of its time
+ * at least.
  *
  * One job's problem stays that job's: a row naming a model that is gone or
  * inactive, a dimension the report does not have, or a range that makes no
@@ -19,13 +22,10 @@ use Prosper202\Database\Exceptions\QueryException;
  * like the attribution worker: the job it was on is left running and the
  * stale-run reclaim puts it back.
  *
- * Webhook delivery: a failure the receiver may recover from (no
- * connection, a timeout, 5xx, 408, 429) is retried with a doubling wait
- * (1 minute after the first run, 2 after the second, ...) until the job
- * has had MAX_ATTEMPTS runs in all — with 3, that is two retries; one it
- * cannot recover from (a refused destination, a redirect, another 4xx, a
- * body too large) fails the job at once. The file stays downloadable
- * either way.
+ * An export is run once. A job that already names a file (its run stopped
+ * after writing it, or before 1.9.82 its webhook had not taken it yet) is
+ * completed with that file: a receiver may have it already, and is sent the
+ * same one again under the same id, never another.
  *
  * Ownership. Every write that ends a run is conditional on the job still
  * being `running`. When it matches nothing — the job was reclaimed as
@@ -36,6 +36,7 @@ use Prosper202\Database\Exceptions\QueryException;
  */
 final class ExportRunner
 {
+    /** Runs a job is given when they stop without ending it. */
     public const MAX_ATTEMPTS = 3;
     /** A job running longer than this was abandoned by a runner that died. */
     public const STALE_AFTER = 900;
@@ -44,7 +45,7 @@ final class ExportRunner
 
     private ExportStore $store;
     private ExportFiles $files;
-    private WebhookSender $sender;
+    private ExportDeliveries $deliveries;
     /** @var callable(): int */
     private $clock;
 
@@ -53,23 +54,30 @@ final class ExportRunner
     {
         $this->store = new ExportStore($conn);
         $this->files = $files ?? new ExportFiles();
-        $this->sender = $sender ?? new WebhookSender();
         $this->clock = $clock ?? static fn (): int => time();
+        $this->deliveries = new ExportDeliveries($conn, $this->files, $sender ?? new WebhookSender(), $clock);
     }
 
     /**
-     * Run what is due, within a time budget.
+     * Run the jobs that are due, then send the files that are, within a time
+     * budget, which only a job begun in time may overrun. completed, failed
+     * and lost count jobs; delivered, undelivered and retrying their files'
+     * deliveries.
      *
-     * @return array{completed: int, failed: int, retrying: int, reclaimed: int}
+     * @return array{completed: int, failed: int, lost: int, reclaimed: int, delivered: int, undelivered: int, retrying: int}
      */
     public function run(int $timeBudgetSeconds = 50, int $batch = 20): array
     {
-        $report = ['completed' => 0, 'failed' => 0, 'retrying' => 0, 'lost' => 0, 'reclaimed' => 0];
-        $deadline = ($this->clock)() + max(1, $timeBudgetSeconds);
+        $report = ['completed' => 0, 'failed' => 0, 'lost' => 0, 'reclaimed' => 0];
+        $end = ($this->clock)() + max(1, $timeBudgetSeconds);
+        $forSending = intdiv($timeBudgetSeconds, 3);
+        $deadline = $end - $forSending;
+        // Between a deploy and its upgrade a file has no queue to be delivered from: its job waits.
+        $canDeliver = (new Outbox($this->conn))->isReady();
         $report['reclaimed'] = $this->store->reclaimStale(($this->clock)(), self::STALE_AFTER, self::MAX_ATTEMPTS);
 
         while (($this->clock)() < $deadline) {
-            $due = $this->store->due(($this->clock)(), $batch);
+            $due = $this->store->due(($this->clock)(), $batch, $canDeliver);
             if ($due === []) {
                 break;
             }
@@ -89,13 +97,22 @@ final class ExportRunner
             }
         }
 
-        return $report;
+        return $report + $this->deliveries->sendDue(max($forSending, $end - ($this->clock)()));
+    }
+
+    /** @param array<string, int> $report run()'s */
+    public static function summary(array $report): string
+    {
+        return $report['completed'] . ' completed, ' . $report['failed'] . ' failed, '
+            . $report['lost'] . ' taken by another run or deleted while running, '
+            . $report['reclaimed'] . ' reclaimed from a stopped run; files: ' . $report['delivered'] . ' delivered, '
+            . $report['retrying'] . ' to retry, ' . $report['undelivered'] . ' given up on';
     }
 
     /**
      * Run one job this runner has claimed.
      *
-     * @return 'completed'|'failed'|'retrying'|'lost'
+     * @return 'completed'|'failed'|'lost'
      */
     public function runClaimed(int $exportId): string
     {
@@ -104,13 +121,17 @@ final class ExportRunner
             return 'failed';
         }
         $now = ($this->clock)();
+        $written = (string) ($row['file_path'] ?? '');
+        if ($written !== '' && ((string) ($row['webhook_url'] ?? '') !== '' || $this->files->isThere($written))) {
+            return $this->finish($row);
+        }
 
         try {
             $body = $this->build($row);
         } catch (QueryException $e) {
             throw $e;
         } catch (\Throwable $e) {
-            return $this->ended($exportId, $this->store->fail($exportId, $e->getMessage(), null, $now), 'failed');
+            return $this->ended($exportId, $this->store->fail($exportId, $e->getMessage(), $now), 'failed');
         }
 
         try {
@@ -118,14 +139,14 @@ final class ExportRunner
         } catch (QueryException $e) {
             throw $e;
         } catch (\Throwable $e) {
-            return $this->ended($exportId, $this->store->fail($exportId, $e->getMessage(), null, ($this->clock)()), 'failed');
+            return $this->ended($exportId, $this->store->fail($exportId, $e->getMessage(), ($this->clock)()), 'failed');
         }
         try {
             $this->store->recordFile($exportId, $name, max(0, substr_count($body, "\n") - 1));
         } catch (QueryException $e) {
             // Whether the UPDATE landed is unknown (a connection lost after
             // the commit looks the same), so the file stays: if the row
-            // names it, the reclaimed run's retry replaces and removes it.
+            // names it, the run that reclaims the job completes with it.
             throw $e;
         } catch (\Throwable $e) {
             // The UPDATE matched no running job: no row names the file this
@@ -137,40 +158,32 @@ final class ExportRunner
 
             return $this->ended($exportId, false, 'failed');
         }
-        // A retry wrote a fresh file; the one before it is no longer named.
-        $previous = (string) ($row['file_path'] ?? '');
-        if ($previous !== '' && $previous !== $name && ExportFiles::isName($previous)) {
-            $this->files->remove($previous);
-        }
 
-        $url = (string) ($row['webhook_url'] ?? '');
-        if ($url === '') {
-            return $this->ended($exportId, $this->store->complete($exportId, null, ($this->clock)()), 'completed');
-        }
+        return $this->finish($row);
+    }
 
-        $attempt = (int) $row['attempts'];
-        $result = $this->sender->send($url, (string) $row['webhook_secret'], $body, $exportId, $attempt);
-        $now = ($this->clock)();
-        if ($result->delivered) {
-            return $this->ended($exportId, $this->store->complete($exportId, $result->status, $now), 'completed');
-        }
-        if ($result->retryable && $attempt < self::MAX_ATTEMPTS) {
-            $landed = $this->store->deferRetry(
-                $exportId,
-                (string) $result->error . ' The file is ready; delivery is tried again (attempt ' . ($attempt + 1) . ' of ' . self::MAX_ATTEMPTS . ').',
-                $result->status,
-                $now + 60 * (2 ** ($attempt - 1)),
-                $now
-            );
+    /**
+     * Complete a job whose file is written, and queue the file for its webhook.
+     *
+     * @param array<string, mixed> $row
+     * @return 'completed'|'lost'
+     */
+    private function finish(array $row): string
+    {
+        $exportId = (int) $row['export_id'];
+        $landed = $this->conn->transaction(function () use ($row, $exportId): bool {
+            $now = ($this->clock)();
+            if (!$this->store->complete($exportId, $now)) {
+                return false;
+            }
+            if ((string) ($row['webhook_url'] ?? '') !== '') {
+                ExportDeliveries::queue($this->conn, $row, $now);
+            }
 
-            return $this->ended($exportId, $landed, 'retrying');
-        }
+            return true;
+        });
 
-        return $this->ended(
-            $exportId,
-            $this->store->fail($exportId, (string) $result->error . ' The file is ready to download.', $result->status, $now),
-            'failed'
-        );
+        return $this->ended($exportId, $landed, 'completed');
     }
 
     /**
@@ -178,8 +191,8 @@ final class ExportRunner
      * the write matched no running job (another run reclaimed it, or it was
      * deleted while this run held it).
      *
-     * @param 'completed'|'failed'|'retrying' $outcome
-     * @return 'completed'|'failed'|'retrying'|'lost'
+     * @param 'completed'|'failed' $outcome
+     * @return 'completed'|'failed'|'lost'
      */
     private function ended(int $exportId, bool $landed, string $outcome): string
     {
@@ -197,6 +210,12 @@ final class ExportRunner
      * @param array<string, mixed> $row
      */
     private function build(array $row): string
+    {
+        return $this->conn->atOneMoment(fn (): string => $this->buildNow($row));
+    }
+
+    /** @param array<string, mixed> $row */
+    private function buildNow(array $row): string
     {
         $userId = (int) $row['user_id'];
         $groupBy = (string) $row['group_by'];

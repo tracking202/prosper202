@@ -35,10 +35,10 @@ class ShellAccessCache
     public const int GRACE_SECONDS = 30 * 86400;
 
     /**
-     * The questions a LicenceAnswerStore records an answer to. Only
-     * QUESTION_VALID is asked; QUESTION_PAID is the column the Go CLI's
-     * paid-licence gate used before 1.9.80, kept so the record's shape is
-     * unchanged and a future paid tier can use it.
+     * The questions a LicenceAnswerStore records an answer to. QUESTION_VALID
+     * is what this cache and every licence gate ask; QUESTION_PAID is kept
+     * in the record only (recordLicence()), for the paid-only Settings
+     * (PaidLicence), and never in this cache's files.
      */
     public const string QUESTION_VALID = 'valid';
     public const string QUESTION_PAID = 'paid';
@@ -126,11 +126,22 @@ class ShellAccessCache
      * Never checked, last answered no, or answered longer ago is not
      * licensed. Every licence gate asks this, so the rule can be replaced
      * here alone.
+     *
+     * $after is the time a signed licence this install holds settled the
+     * question up to, when it ran out or was withdrawn
+     * (LicenceState::settledUntil()): only a yes given after it counts.
      */
-    public static function validWithinGrace(?LicenceAnswerStore $answers, string $key, ?int $now = null): bool
-    {
+    public static function validWithinGrace(
+        ?LicenceAnswerStore $answers,
+        string $key,
+        ?int $now = null,
+        ?int $after = null
+    ): bool {
         if ($key === '') {
             return false;
+        }
+        if ($after !== null) {
+            return self::validAfter($answers, $key, $now ?? time(), $after);
         }
         if ($answers === null) {
             error_log(static::class . ': no licence answer record to read; the cached answer decides');
@@ -148,6 +159,18 @@ class ShellAccessCache
         [$yes, $at] = $last;
         $now ??= time();
         return $yes && $at <= $now && $now - $at <= self::GRACE_SECONDS;
+    }
+
+    /** validWithinGrace() on the durable record alone: this cache's files do not say what they answered after. */
+    private static function validAfter(?LicenceAnswerStore $answers, string $key, int $now, int $after): bool
+    {
+        try {
+            $last = $answers?->lastAnswer(hash('sha256', $key), static::licenceQuestion());
+        } catch (\Throwable $e) {
+            error_log(static::class . ': ' . $e->getMessage() . '; the signed licence decides');
+            return false;
+        }
+        return $last !== null && $last[0] && $last[1] > $after && $last[1] <= $now && $now - $last[1] <= self::GRACE_SECONDS;
     }
 
     /**
@@ -174,11 +197,12 @@ class ShellAccessCache
 
     /**
      * Record a licence answer from ClickServerKeyValidator: the key's
-     * validity, when the service confirmed it (confirmed()). Its 'paid' part
-     * is not recorded: a free licence admits as a paid one does. No answer,
-     * or one the service did not confirm, records nothing, so the grace
-     * period keeps reading the last confirmed one. Every path that hears
-     * from the service calls this (KeyEntryRecordsTheAnswerTest).
+     * validity, when the service confirmed it (confirmed()), and whether it
+     * is paid (a refusal is not), in the durable record only: a free licence
+     * admits as a paid one does, so this cache keeps validity alone. No
+     * answer, or one the service did not confirm, records nothing, so the
+     * grace period keeps reading the last confirmed one. Every path that
+     * hears from the service calls this (KeyEntryRecordsTheAnswerTest).
      *
      * @param array{valid: bool, paid: ?bool}|null $licence
      */
@@ -189,6 +213,37 @@ class ShellAccessCache
             return;
         }
         ShellAccessCache::recordAnswer($answers, $key, $licence['valid']);
+        if ($key === '' || $answers === null) {
+            return;
+        }
+        try {
+            $answers->saveAnswer(hash('sha256', $key), self::QUESTION_PAID, $licence['valid'] && $licence['paid'] === true, time());
+        } catch (\Throwable $e) {
+            error_log(static::class . ': ' . $e->getMessage() . '; whether the licence is paid was not recorded');
+        }
+    }
+
+    /**
+     * recordLicence() for a key typed into a form, one of which answers with
+     * nobody signed in: a refusal of a key the record does not hold leaves
+     * no row, so typing keys adds none (L7G2). It is still kept in this
+     * cache, where write() prunes it.
+     *
+     * @param array{valid: bool, paid: ?bool}|null $licence
+     */
+    public static function recordTypedKey(?LicenceAnswerStore $answers, string $key, ?array $licence): void
+    {
+        if ($answers !== null && $licence !== null && !$licence['valid']) {
+            try {
+                if ($answers->lastAnswer(hash('sha256', $key), self::QUESTION_VALID) === null) {
+                    ShellAccessCache::write($key, false);
+                    return;
+                }
+            } catch (\Throwable $e) {
+                error_log(static::class . ': ' . $e->getMessage());
+            }
+        }
+        self::recordLicence($answers, $key, $licence);
     }
 
     /**

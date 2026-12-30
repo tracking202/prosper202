@@ -9,7 +9,7 @@ use Tests\TestCase;
 /**
  * The in-app documentation viewer renders what the documents it serves use.
  *
- * `202-account/docs.php` serves four documents from `documentation/` through
+ * `202-account/docs.php` serves five documents from `documentation/` through
  * `markdownToHtml()`. The renderer it had handled headings, code, links,
  * emphasis and `-` lists, so the pipe tables and numbered lists in those
  * documents reached the reader as literal `|` characters and list numbers
@@ -25,6 +25,7 @@ final class MarkdownRendererTest extends TestCase
         'documentation/tutorials-and-guides/15-advanced-attribution-troubleshooting.md',
         'documentation/api/00-api-integrations.md',
         'documentation/features/ui-standard.md',
+        'documentation/features/privacy-policy.md',
     ];
 
     protected function setUp(): void
@@ -147,6 +148,38 @@ final class MarkdownRendererTest extends TestCase
         self::assertSame(0, preg_match_all('~<p>\s*[-*+]\s~', $html), 'a bullet reached the reader as text');
         self::assertSame(0, preg_match_all('~<p>[^<]{0,40}\|~', $html), 'a table row reached the reader as text');
         self::assertStringNotContainsString('```', $html);
+        self::assertLinksLead($html);
+    }
+
+    public function testThePrivacyPolicyGuidesLinksLead(): void
+    {
+        $root = dirname(__DIR__, 3);
+        $path = 'documentation/features/privacy-policy.md';
+        $html = markdownDocLinks(markdownToHtml((string) file_get_contents($root . '/' . $path)), $path);
+        self::assertLinksLead($html);
+
+        $links = [
+            'tracking202/setup/destinations.php' => ['p202_setup_e', ''],
+            '202-account/api-integrations.php' => ['$e', '#maxx-the-landing-page-optimizer'],
+        ];
+        foreach ($links as $page => [$escape, $section]) {
+            self::assertStringContainsString(
+                'href="<?php echo ' . $escape . '($base . \'202-account/docs.php?doc=privacy-policy' . $section . '\'); ?>"',
+                (string) file_get_contents($root . '/' . $page),
+                "$page links the guide"
+            );
+            self::assertStringContainsString($section === '' ? '<h1' : ' id="' . substr($section, 1) . '"', $html);
+        }
+        self::assertStringContainsString(
+            'markdownDocLinks(markdownToHtml($markdown_content), $allowed_docs[$doc])',
+            (string) file_get_contents($root . '/202-account/docs.php'),
+            'docs.php resolves the links of the document it serves'
+        );
+    }
+
+    private static function assertLinksLead(string $html): void
+    {
+        $root = dirname(__DIR__, 3);
         preg_match_all('~<a href="([^"]*)"~', $html, $links);
         self::assertNotSame([], $links[1]);
         foreach ($links[1] as $href) {

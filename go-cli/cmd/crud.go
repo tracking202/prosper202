@@ -62,7 +62,12 @@ func crudDateValue(f crudField, v string, update bool) (interface{}, error) {
 var forecastEventRecurrences = []string{"none", "monthly", "yearly", "custom"}
 
 type crudEntity struct {
-	Name          string
+	Name string
+	// Display is what the web UI calls one of them ("traffic source account"),
+	// where that is not Name with its hyphens as spaces.
+	Display string
+	// AliasNote says in the group's help what an older alias names.
+	AliasNote     string
 	Aliases       []string
 	Plural        string
 	Endpoint      string
@@ -85,6 +90,15 @@ type crudEntity struct {
 	// ListPage is the page `list` shows the same records as ("Setup ›
 	// Landing Pages"), said in its help so `p202 search` finds it by name.
 	ListPage string
+}
+
+// displayName is the entity as its help names it: the web UI's words, with
+// the command's own name after them when the two differ.
+func (e crudEntity) displayName() string {
+	if e.Display == "" {
+		return strings.ReplaceAll(e.Name, "-", " ")
+	}
+	return e.Display + " (" + e.Name + ")"
 }
 
 // resolvePublicID treats id as a public id and returns the matching internal id
@@ -168,7 +182,7 @@ func deleteArgsValidatorN(base int) cobra.PositionalArgs {
 
 // deleteDryRunFlagDesc is the shared help text for --dry-run on every delete
 // command, so the contract reads identically across the whole CLI.
-const deleteDryRunFlagDesc = "Preview what the delete would remove (record + cascade counts) without deleting"
+const deleteDryRunFlagDesc = "Preview what would be removed (record + cascade counts) without deleting"
 
 // registerDeleteFlags attaches the flag set every bulk-capable delete shares:
 // --force to skip the confirmation prompt, --ids for bulk deletes, and
@@ -196,23 +210,35 @@ func registerIdempotencyKeyFlag(cmd *cobra.Command) {
 	cmd.Flags().String("idempotency-key", "", "Retry-safe create: the server records the response under this key and replays it on a retry with the same key and payload instead of creating a duplicate")
 }
 
+// Include failures that preceded a batch stop in the final error. A
+// separate stderr print would make the JSON error envelope unreadable.
+func includeDeleteFailures(failures *strings.Builder, result *error) {
+	if failures.Len() > 0 && *result != nil {
+		*result = fmt.Errorf("%s%w", failures.String(), *result)
+	}
+}
+
 // renderDeletePreviews fetches the server's dry-run preview for each id and
 // renders them. Previews are read-only, so no confirmation is needed.
-func renderDeletePreviews(c *api.Client, endpoint string, ids []string) error {
+func renderDeletePreviews(c *api.Client, endpoint string, ids []string) (result error) {
 	if len(ids) == 1 {
 		data, err := c.DeletePreview(endpoint + "/" + ids[0])
 		if err != nil {
 			return withDryRunHint(err)
 		}
-		render(data)
-		return nil
+		return render(data)
 	}
 
 	previews := make([]interface{}, 0, len(ids))
+	var failures strings.Builder
+	defer includeDeleteFailures(&failures, &result)
 	failed := 0
 	for _, id := range ids {
 		data, err := c.DeletePreview(endpoint + "/" + id)
 		if err != nil {
+			if api.IsTargetRefusal(err) {
+				return fmt.Errorf("previewing %s/%s after %d previews, rest not attempted: %w", endpoint, id, len(previews), err)
+			}
 			if refused := licenceRefusal(err); refused != nil {
 				// Every remaining id would meet the same 402: stop, and report
 				// it as the licence refusal (exit 6, the licence hint).
@@ -220,13 +246,13 @@ func renderDeletePreviews(c *api.Client, endpoint string, ids []string) error {
 					endpoint, id, len(previews), len(ids), refused)
 			}
 			failed++
-			fmt.Fprintf(os.Stderr, "Failed to preview delete for %s: %v\n", id, withDryRunHint(err))
+			fmt.Fprintf(&failures, "Failed to preview delete for %s: %v\n", id, withDryRunHint(err))
 			continue
 		}
 		obj, perr := parseDataObject(data)
 		if perr != nil {
 			failed++
-			fmt.Fprintf(os.Stderr, "Failed to parse preview for %s: %v\n", id, perr)
+			fmt.Fprintf(&failures, "Failed to parse preview for %s: %v\n", id, perr)
 			continue
 		}
 		previews = append(previews, obj)
@@ -237,7 +263,9 @@ func renderDeletePreviews(c *api.Client, endpoint string, ids []string) error {
 		// would exit 0 having shown the user no previews at all.
 		return fmt.Errorf("encoding delete previews: %w", err)
 	}
-	render(encoded)
+	if err := render(encoded); err != nil {
+		return err
+	}
 	if failed > 0 {
 		return partialFailureError("failed to preview %d of %d deletes", failed, len(ids))
 	}
@@ -248,25 +276,25 @@ func renderDeletePreviews(c *api.Client, endpoint string, ids []string) error {
 // and renders the change envelopes. Staging is a proposal, not a deletion,
 // so no confirmation is asked; the delete happens when someone runs
 // `p202 change apply <change_id>`.
-func stageDeletes(c *api.Client, endpoint string, ids []string) error {
+func stageDeletes(c *api.Client, endpoint string, ids []string) (result error) {
 	if len(ids) == 1 {
 		data, err := c.DeleteReturning(endpoint + "/" + ids[0])
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	}
 
 	changes := make([]interface{}, 0, len(ids))
 	changeIDs := make([]string, 0, len(ids)) // named in a stop, which renders no envelopes
+	var failures strings.Builder
+	defer includeDeleteFailures(&failures, &result)
 	failed := 0
 	for _, id := range ids {
 		data, err := c.DeleteReturning(endpoint + "/" + id)
 		if err != nil {
-			if refused := licenceRefusal(err); refused != nil {
-				// Every remaining id would meet the same 402: stop with the
-				// licence refusal, naming the proposals already staged.
+			if refused := batchRefusal(err); refused != nil {
+				// Preserve the refusal and the proposals already staged.
 				staged := ""
 				if len(changeIDs) > 0 {
 					staged = " as " + strings.Join(changeIDs, ", ")
@@ -275,13 +303,13 @@ func stageDeletes(c *api.Client, endpoint string, ids []string) error {
 					endpoint, id, len(changes), len(ids), staged, refused)
 			}
 			failed++
-			fmt.Fprintf(os.Stderr, "Failed to stage delete for %s: %v\n", id, err)
+			fmt.Fprintf(&failures, "Failed to stage delete for %s: %v\n", id, err)
 			continue
 		}
 		obj, perr := parseDataObject(data)
 		if perr != nil {
 			failed++
-			fmt.Fprintf(os.Stderr, "Failed to parse staged change for %s: %v\n", id, perr)
+			fmt.Fprintf(&failures, "Failed to parse staged change for %s: %v\n", id, perr)
 			continue
 		}
 		changes = append(changes, obj)
@@ -295,7 +323,9 @@ func stageDeletes(c *api.Client, endpoint string, ids []string) error {
 		// them silently would strand the whole batch.
 		return fmt.Errorf("encoding staged changes: %w", err)
 	}
-	render(encoded)
+	if err := render(encoded); err != nil {
+		return err
+	}
 	if failed > 0 {
 		return partialFailureError("failed to stage %d of %d deletes", failed, len(ids))
 	}
@@ -380,7 +410,7 @@ func bulkOrSingleDelete(cmd *cobra.Command, endpoint, noun string) error {
 
 // runBulkOrSingleDelete deletes one id (from args) or many (--ids), honoring
 // --force. Prompts and cancellations go to stderr so piped stdout stays data.
-func runBulkOrSingleDelete(cmd *cobra.Command, args []string, spec deleteSpec) error {
+func runBulkOrSingleDelete(cmd *cobra.Command, args []string, spec deleteSpec) (result error) {
 	c, err := api.NewFromConfig()
 	if err != nil {
 		return err
@@ -414,30 +444,36 @@ func runBulkOrSingleDelete(cmd *cobra.Command, args []string, spec deleteSpec) e
 				return nil
 			}
 		}
-		deleted, failed := 0, 0
+		var deleted []string
+		var failures strings.Builder
+		defer includeDeleteFailures(&failures, &result)
+		failed := 0
 		for _, id := range ids {
 			if err := c.Delete(spec.endpoint + "/" + id); err != nil {
-				if refused := licenceRefusal(err); refused != nil {
-					// Every remaining id would meet the same 402: stop, and
-					// report it as the licence refusal (exit 6, the licence hint).
-					return fmt.Errorf("deleting %s %s%s (%d of %d deleted before it; the rest not attempted): %w",
-						spec.noun, id, spec.context, deleted, len(ids), refused)
+				if refused := batchRefusal(err); refused != nil {
+					completed := ""
+					if len(deleted) > 0 {
+						completed = " (" + strings.Join(deleted, ", ") + ")"
+					}
+					return fmt.Errorf("deleting %s %s%s (%d of %d deleted before it%s; the rest not attempted): %w",
+						spec.noun, id, spec.context, len(deleted), len(ids), completed, refused)
 				}
 				failed++
-				fmt.Fprintf(os.Stderr, "Failed to %s %s %s%s: %v\n", verb, spec.noun, id, spec.context, err)
+				fmt.Fprintf(&failures, "Failed to %s %s %s%s: %v\n", verb, spec.noun, id, spec.context, err)
 				if spec.explain != nil {
 					if hint := hintFor(spec.explained(err)); hint != "" {
-						fmt.Fprintf(os.Stderr, "  Hint: %s\n", hint)
+						fmt.Fprintf(&failures, "  Hint: %s\n", hint)
 					}
 				}
 				continue
 			}
-			deleted++
+			deleted = append(deleted, id)
 		}
-		output.Success("%s %d of %d %s%s.", capitalize(past), deleted, len(ids), spec.plural, spec.context)
+		summary := fmt.Sprintf("%s %d of %d %s%s.", capitalize(past), len(deleted), len(ids), spec.plural, spec.context)
 		if failed > 0 {
-			return partialFailureError("failed to %s %d %s", verb, failed, spec.plural)
+			return partialFailureError("%s failed to %s %d %s", summary, verb, failed, spec.plural)
 		}
+		output.Success("%s", summary)
 		return nil
 	}
 
@@ -529,6 +565,11 @@ var idSources = map[string]string{
 	"landing_page_id": "p202 landing-page list",
 	"text_ad_id":      "p202 text-ad list",
 	"rotator_id":      "p202 rotator list",
+	"click_id":        "p202 click list",
+	"registration_id": "p202 app list",
+	"goal_id":         "p202 goal list",
+	"model":           "p202 attribution model list",
+	"customer_id":     "p202 ltv customers",
 }
 
 // withIDSource adds the list command an id comes from to an id flag's help,
@@ -556,7 +597,7 @@ func crudCreateExample(entity crudEntity) string {
 		}
 		line += " --" + strings.ReplaceAll(f.Name, "_", "-") + " " + value
 	}
-	return line + " --json"
+	return line + " --json\n  (--json prints the whole new record, its id included; -q prints only the id)"
 }
 
 // crudUpdateExample changes one field; the others are left as they are.
@@ -570,7 +611,9 @@ func crudUpdateExample(entity crudEntity) string {
 		value = f.Enum[0]
 	}
 	return "  p202 " + entity.Name + " update <id from p202 " + entity.Name + " list> --" + strings.ReplaceAll(f.Name, "_", "-") + " " + value + " --json\n" +
-		"  (only the flags given are sent; the rest of the " + entity.Name + " is unchanged)"
+		"  (only the flags given are sent; the rest of the " + entity.Name + " is unchanged)\n" +
+		"  p202 --staged " + entity.Name + " update <id> --" + strings.ReplaceAll(f.Name, "_", "-") + " " + value + "\n" +
+		"  (proposes the change instead of making it; `p202 change apply <change id>` makes it)"
 }
 
 // requireCRUDFields refuses a create missing a field the controller
@@ -620,9 +663,9 @@ var landingPageTypes = []string{"0", "1"}
 var textAdTypes = []string{"0", "1"}
 
 // checkTextAdLink is Setup › Text Ads' rule: a campaign's ad names its
-// campaign, an advanced landing page's ad its page. The API takes 0 for
-// either link whatever the type, and Get Links never offers an ad that
-// names neither, so that ad was saved with a 201 and could not be used.
+// campaign, an advanced landing page's ad its page. Get Links never offers
+// an ad that names neither; the API refuses it too, and this names the flag
+// before anything is sent.
 func checkTextAdLink(value func(name string) (string, error)) error {
 	typ, err := value("text_ad_type")
 	if err != nil {
@@ -930,6 +973,9 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 		Aliases: entity.Aliases,
 		Short:   fmt.Sprintf("Manage %s", entity.Plural),
 	}
+	if entity.AliasNote != "" {
+		parentCmd.Long = parentCmd.Short + ".\n\n" + entity.AliasNote
+	}
 
 	// list
 	listCmd := &cobra.Command{
@@ -1035,8 +1081,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("encoding output: %w", err)
 				}
-				render(encoded)
-				return nil
+				return render(encoded)
 			}
 
 			if v, _ := cmd.Flags().GetString("page"); v != "" {
@@ -1069,17 +1114,17 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 				}
 				var parsed map[string]interface{}
 				resp := map[string]interface{}{"data": rows}
-				if err := json.Unmarshal(data, &parsed); err == nil {
-					if pg, ok := parsed["pagination"]; ok {
-						resp["pagination"] = pg
+				_ = json.Unmarshal(data, &parsed)
+				for _, key := range []string{"pagination", "truncated"} {
+					if v, ok := parsed[key]; ok {
+						resp[key] = v
 					}
 				}
 				if data, err = json.Marshal(resp); err != nil {
 					return fmt.Errorf("encoding output: %w", err)
 				}
 			}
-			render(data)
-			return nil
+			return render(data)
 		},
 	}
 	listCmd.Flags().String("page", "", "Page number")
@@ -1107,7 +1152,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 	// get
 	getCmd := &cobra.Command{
 		Use:   "get <id>",
-		Short: fmt.Sprintf("Get a %s by ID", entity.Name),
+		Short: fmt.Sprintf("Get a %s by ID", entity.displayName()),
 		Long:  getLongHelp(entity),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
@@ -1126,8 +1171,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			render(data)
-			return nil
+			return render(data)
 		},
 	}
 	if entity.PublicIDField != "" {
@@ -1137,7 +1181,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 	// create
 	createCmd := &cobra.Command{
 		Use:     "create",
-		Short:   fmt.Sprintf("Create a new %s", entity.Name),
+		Short:   fmt.Sprintf("Create a new %s", entity.displayName()),
 		Example: crudCreateExample(entity),
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
 			done := metrics.Timer("create", entity.Endpoint)
@@ -1172,8 +1216,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			render(data)
-			return nil
+			return render(data)
 		},
 	}
 	for _, f := range entity.Fields {
@@ -1191,7 +1234,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 	// update
 	updateCmd := &cobra.Command{
 		Use:     "update <id>",
-		Short:   fmt.Sprintf("Update a %s", entity.Name),
+		Short:   fmt.Sprintf("Update a %s", entity.displayName()),
 		Example: crudUpdateExample(entity),
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
@@ -1245,6 +1288,9 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 						if err != nil {
 							return "", err
 						}
+						if err := cl.BindTaskReads(); err != nil {
+							return "", err
+						}
 						data, err := cl.Get(entity.Endpoint+"/"+id, nil)
 						if err != nil {
 							return "", err
@@ -1271,8 +1317,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			render(data)
-			return nil
+			return render(data)
 		},
 	}
 	for _, f := range entity.Fields {
@@ -1292,8 +1337,11 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 	// delete
 	deleteCmd := &cobra.Command{
 		Use:   "delete <id>",
-		Short: fmt.Sprintf("Delete a %s", entity.Name),
-		Args:  deleteArgsValidator,
+		Short: fmt.Sprintf("Delete a %s", entity.displayName()),
+		Example: "  p202 " + entity.Name + " delete <id from p202 " + entity.Name + " list> --dry-run\n" +
+			"  p202 --staged " + entity.Name + " delete <id>\n" +
+			"  (proposes the delete instead of making it; `p202 change apply <change id>` makes it)",
+		Args: deleteArgsValidator,
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
 			done := metrics.Timer("delete", entity.Endpoint)
 			defer func() { done(retErr == nil, errString(retErr)) }()
@@ -1319,7 +1367,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 var crudEntities = []crudEntity{
 	{
 		Name:          "campaign",
-		Plural:        "campaigns (affiliate offers with URLs, payouts, and postback settings)",
+		Plural:        "campaigns (offers with URLs, payouts, and postback settings)",
 		Endpoint:      "campaigns",
 		IDField:       "aff_campaign_id",
 		PublicIDField: "aff_campaign_id_public",
@@ -1332,10 +1380,10 @@ var crudEntities = []crudEntity{
 			{Name: "aff_campaign_url_3", Desc: "Offer URL 3", Clearable: true},
 			{Name: "aff_campaign_url_4", Desc: "Offer URL 4", Clearable: true},
 			{Name: "aff_campaign_url_5", Desc: "Offer URL 5", Clearable: true},
-			{Name: "aff_campaign_payout", Desc: "Default payout", Required: true},
-			{Name: "aff_campaign_currency", Desc: "Currency code (e.g. USD)"},
-			{Name: "aff_campaign_foreign_payout", Desc: "Foreign currency payout"},
-			{Name: "aff_network_id", Desc: "Category (affiliate network) id, from `p202 aff-network list`", Required: true},
+			{Name: "aff_campaign_payout", Desc: "What a conversion pays by default: a number with up to 2 decimals (12.50), no currency sign, in the account's currency", Required: true},
+			{Name: "aff_campaign_currency", Desc: "The currency the campaign pays in (e.g. USD; default: the account's)"},
+			{Name: "aff_campaign_foreign_payout", Desc: "The payout in --aff-campaign-currency when that is not the account's; send --aff-campaign-payout too, in the account's currency (neither is converted). Default 0: paid in the account's currency"},
+			{Name: "aff_network_id", Desc: "Category id, from `p202 aff-network list`", Required: true},
 			{Name: "aff_campaign_cloaking", Desc: "Enable cloaking (1) or not (0)", Enum: binaryValues},
 			{Name: "aff_campaign_rotate", Desc: "Enable rotation (1) or not (0)", Enum: binaryValues},
 			{Name: "payout_mode", Desc: "How conversions set a click's value, replace (latest payout, default) or accumulate (sum)", Enum: []string{"replace", "accumulate"}},
@@ -1347,53 +1395,62 @@ var crudEntities = []crudEntity{
 			{
 				Name:     "aff_network_id",
 				QueryKey: "filter[aff_network_id]",
-				Desc:     "Filter by affiliate network ID",
+				Desc:     "Filter by category ID",
 				Aliases:  []string{"filter[aff_network_id]"},
 			},
 		},
 	},
 	{
 		Name:     "aff-network",
+		Display:  "category",
 		Aliases:  []string{"category"},
-		Plural:   "categories (affiliate networks)",
+		Plural:   "categories (groups of campaigns)",
 		Endpoint: "aff-networks",
 		Fields: []crudField{
-			{Name: "aff_network_name", Desc: "Network name", Required: true},
+			{Name: "aff_network_name", Desc: "Category name", Required: true},
 			{Name: "dni_network_id", Desc: "DNI network ID"},
 		},
 	},
 	{
-		Name:     "ppc-network",
+		Name:    "ppc-network",
+		Display: "traffic source",
+		AliasNote: "A traffic source is the network you buy from (Google Ads, Meta); its accounts are\n" +
+			"`p202 ppc-account`. The older alias `traffic-network` still names this command.\n" +
+			"`traffic-source` does not: it is an older alias of `p202 ppc-account`.",
 		Aliases:  []string{"traffic-network"},
-		Plural:   "traffic source networks (PPC networks)",
+		Plural:   "traffic sources (ppc-network)",
 		Endpoint: "ppc-networks",
 		Fields: []crudField{
-			{Name: "ppc_network_name", Desc: "Network name", Required: true},
+			{Name: "ppc_network_name", Desc: "Traffic source name", Required: true},
 		},
 	},
 	{
-		Name:     "ppc-account",
-		Aliases:  []string{"traffic-source"},
-		Plural:   "traffic sources (PPC accounts)",
+		Name:    "ppc-account",
+		Display: "traffic source account",
+		AliasNote: "A traffic source account is one account on a traffic source (`p202 ppc-network`).\n" +
+			"The older alias `traffic-source` still names this command, so scripts keep working;\n" +
+			"it lists accounts, not traffic sources.",
+		Aliases:  []string{"traffic-source-account", "traffic-source"},
+		Plural:   "traffic source accounts (ppc-account)",
 		Endpoint: "ppc-accounts",
 		Fields: []crudField{
-			{Name: "ppc_account_name", Desc: "Account name", Required: true},
-			{Name: "ppc_network_id", Desc: "PPC network ID", Required: true},
-			{Name: "ppc_account_default", Desc: "Set as default account (1) or not (0)", Enum: binaryValues},
+			{Name: "ppc_account_name", Desc: "Traffic source account name", Required: true},
+			{Name: "ppc_network_id", Desc: "Traffic source ID", Required: true},
+			{Name: "ppc_account_default", Desc: "Mark it the default account (1) or not (0, the default on create)", Enum: binaryValues},
 		},
 		ListParams: []crudField{
-			{Name: "ppc_network_id", QueryKey: "filter[ppc_network_id]", Desc: "Filter by PPC network ID"},
+			{Name: "ppc_network_id", QueryKey: "filter[ppc_network_id]", Desc: "Filter by traffic source ID"},
 		},
 	},
 	{
 		Name:          "tracker",
-		Plural:        "trackers (tracking links that tie a traffic source to a campaign and landing page)",
+		Plural:        "trackers (tracking links that tie a traffic source account to a campaign and landing page)",
 		Endpoint:      "trackers",
 		IDField:       "tracker_id",
 		PublicIDField: "tracker_id_public",
 		Fields: []crudField{
 			{Name: "aff_campaign_id", Desc: "Campaign ID (from `p202 campaign list`); 0 for a link to a redirector (--rotator-id) or an advanced landing page", Required: true},
-			{Name: "ppc_account_id", Desc: "PPC account ID"},
+			{Name: "ppc_account_id", Desc: "Traffic source account ID"},
 			{Name: "text_ad_id", Desc: "Text ad ID"},
 			{Name: "landing_page_id", Desc: "Landing page ID"},
 			{Name: "rotator_id", Desc: "Rotator ID"},
@@ -1404,7 +1461,7 @@ var crudEntities = []crudEntity{
 		},
 		ListParams: []crudField{
 			{Name: "aff_campaign_id", QueryKey: "filter[aff_campaign_id]", Desc: "Filter by campaign ID"},
-			{Name: "ppc_account_id", QueryKey: "filter[ppc_account_id]", Desc: "Filter by PPC account ID"},
+			{Name: "ppc_account_id", QueryKey: "filter[ppc_account_id]", Desc: "Filter by traffic source account ID"},
 			{Name: "landing_page_id", QueryKey: "filter[landing_page_id]", Desc: "Filter by landing page ID"},
 			{Name: "rotator_id", QueryKey: "filter[rotator_id]", Desc: "Filter by rotator ID"},
 		},
@@ -1490,11 +1547,17 @@ func init() {
 		case "landing-page":
 			cmd.AddCommand(newLandingPageCodeCmd(e))
 			cmd.AddCommand(newLandingPageCheckCmd(e))
+			cmd.AddCommand(newLandingPageSplitTestCmd(e))
+			cmd.AddCommand(newLandingPageSendToWinnerCmd(e))
+			cmd.AddCommand(newLandingPageTestPlanCmd(e))
+			cmd.AddCommand(newLandingPagePriceTestCmd(e))
 		case "ppc-network":
 			cmd.AddCommand(newPpcNetworkVariableCmd())
 			cmd.AddCommand(newPpcNetworkChatGptAdsCmd())
 		case "ppc-account":
 			cmd.AddCommand(newPpcAccountPixelCmd())
+		case "text-ad":
+			cmd.AddCommand(newTextAdCheckCopyCmd())
 		}
 		if e.Name == "tracker" {
 			trackerCmd = cmd
@@ -1507,46 +1570,9 @@ func init() {
 	}
 
 	if campaignCmd != nil {
-		cloneCmd := &cobra.Command{
-			Use:   "clone <id>",
-			Short: "Clone a campaign",
-			Args:  cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				c, err := api.NewFromConfig()
-				if err != nil {
-					return err
-				}
-
-				sourceData, err := c.Get("campaigns/"+args[0], nil)
-				if err != nil {
-					return err
-				}
-				sourceObj, err := parseDataObject(sourceData)
-				if err != nil {
-					return fmt.Errorf("failed to parse source campaign: %w", err)
-				}
-
-				payload := cloneMutableFields(sourceObj, campaignEntity.Fields)
-				overrideName, _ := cmd.Flags().GetString("name")
-				if overrideName != "" {
-					payload["aff_campaign_name"] = overrideName
-				} else if name, ok := payload["aff_campaign_name"].(string); ok && name != "" {
-					payload["aff_campaign_name"] = name + " (Clone)"
-				}
-
-				idemKey, _ := cmd.Flags().GetString("idempotency-key")
-				clonedData, err := c.PostIdempotent("campaigns", payload, idemKey)
-				if err != nil {
-					return err
-				}
-				render(clonedData)
-				return nil
-			},
-		}
-		cloneCmd.Flags().String("name", "", "Optional name override for the cloned campaign")
-		registerIdempotencyKeyFlag(cloneCmd)
-		campaignCmd.AddCommand(cloneCmd, newCampaignReplaceURLCmd())
+		campaignCmd.AddCommand(newCampaignCloneCmd(campaignEntity), newCampaignSetupCmd(), newCampaignTemplatesCmd(), newCampaignReplaceURLCmd())
 		campaignCmd.AddCommand(newCampaignCheckURLsCmd())
+		campaignCmd.AddCommand(newCampaignEconomicsCmd(), campaignOverviewCmd)
 	}
 
 	if trackerCmd != nil {
@@ -1576,14 +1602,20 @@ func init() {
 				if err != nil {
 					return err
 				}
-				render(data)
-				return nil
+				return render(data)
 			},
 		}
 		createWithURLCmd := &cobra.Command{
 			Use:   "create-with-url",
 			Short: "Create a tracker and return its tracking URL",
+			Long: "Creates a new tracker each time it runs, even for a campaign that already has one,\n" +
+				"and prints it with its tracking URL. For an existing tracker's link, find it with\n" +
+				"`p202 tracker list --aff-campaign-id <id>` and use `p202 tracker get-url <id>`.",
 			RunE: func(cmd *cobra.Command, args []string) error {
+				if cmd.Flags().Changed("items") {
+					raw, _ := cmd.Flags().GetString("items")
+					return runTrackerItemsCreate(cmd, trackerEntity, raw)
+				}
 				body := map[string]string{}
 				for _, f := range trackerEntity.Fields {
 					if v, _ := cmd.Flags().GetString(f.Name); v != "" {
@@ -1603,61 +1635,49 @@ func init() {
 				}
 
 				idemKey, _ := cmd.Flags().GetString("idempotency-key")
-				createdData, err := c.PostIdempotent("trackers", body, idemKey)
+				link, err := createTrackerLink(c, body, tokens, idemKey)
 				if err != nil {
 					return err
 				}
-				if changeID, staged := stagedChangeID(createdData); staged {
+				if link.staged != "" {
 					// The tracker is a proposal, so it has no tracking URL
 					// yet. Report the change instead of failing on a
 					// tracker_id that was never going to be there.
-					render(createdData)
+					if err := render(link.answer); err != nil {
+						return err
+					}
 					output.Success(
 						"Staged the tracker create as %s. Apply it with `p202 change apply %s`, "+
 							"then `p202 tracker get-url <id>` for the tracking URL.",
-						changeID, changeID)
+						link.staged, link.staged)
 					return nil
-				}
-				createdObj, err := parseDataObject(createdData)
-				if err != nil {
-					return fmt.Errorf("failed to parse tracker create response: %w", err)
-				}
-				trackerID, ok := extractIntField(createdObj, "tracker_id", "id")
-				if !ok {
-					return validationError("tracker create response did not include tracker_id").
-						WithHint("Run `p202 tracker create` and `p202 tracker get-url <id>` separately to see which step fails.")
-				}
-
-				urlData, err := c.Get(fmt.Sprintf("trackers/%d/url", trackerID), tokens)
-				if err != nil {
-					// The tracker exists now: running create-with-url again
-					// would make a second one.
-					return withHint(err, "The tracker was created (tracker_id %d); do not re-run create-with-url. Run `p202 tracker get-url %d` for its link.", trackerID, trackerID)
-				}
-				urlObj, err := parseDataObject(urlData)
-				if err != nil {
-					return fmt.Errorf("failed to parse tracker url response: %w", err)
 				}
 
 				out := map[string]interface{}{
-					"tracker":      createdObj,
-					"tracking_url": urlObj,
+					"tracker":      link.tracker,
+					"tracking_url": link.url,
 				}
 				encoded, err := json.Marshal(out)
 				if err != nil {
 					return fmt.Errorf("encoding output: %w", err)
 				}
-				render(encoded)
-				return nil
+				return render(encoded)
 			},
 		}
 		for _, f := range trackerEntity.Fields {
-			createWithURLCmd.Flags().String(f.Name, "", f.Desc)
+			desc := withIDSource(f.Name, f.Desc)
+			if f.Required {
+				desc += " (required) unless --items is given"
+			}
+			createWithURLCmd.Flags().String(f.Name, "", desc)
 			if f.Enum != nil {
 				enumFlag(createWithURLCmd, f.Name, newEnum(f.Enum))
 			}
 		}
 		registerIdempotencyKeyFlag(createWithURLCmd)
+		createWithURLCmd.Flags().String("items", "", itemsFlagUsage)
+		createWithURLCmd.Example = "  p202 tracker create-with-url --aff-campaign-id 3 --ppc-account-id 7\n" +
+			"  p202 tracker create-with-url --items '[{\"aff_campaign_id\": \"3\", \"ppc_account_id\": \"7\"}, {\"aff_campaign_id\": \"4\", \"ppc_account_id\": \"7\"}]'"
 		registerLinkTokenFlags(createWithURLCmd)
 		registerLinkTokenFlags(getURLCmd)
 
@@ -1703,8 +1723,7 @@ func init() {
 					return err
 				}
 				if len(trackers) == 0 {
-					render([]byte(`{"data":[]}`))
-					return nil
+					return render([]byte(`{"data":[]}`))
 				}
 
 				if concurrency > len(trackers) {
@@ -1828,7 +1847,9 @@ func init() {
 				if err != nil {
 					return fmt.Errorf("encoding tracker URLs: %w", err)
 				}
-				render(encoded)
+				if err := render(encoded); err != nil {
+					return err
+				}
 				if failed > 0 && refused != nil {
 					return partialFailureError("failed to fetch %d of %d tracker URLs, and %d were not fetched after a licence refusal: %v",
 						failed, len(trackers), notFetched, refused)
@@ -1839,14 +1860,15 @@ func init() {
 				return nil
 			},
 		}
-		bulkURLsCmd.Flags().String("aff_campaign_id", "", "Filter by campaign ID")
-		bulkURLsCmd.Flags().String("ppc_account_id", "", "Filter by PPC account ID")
-		bulkURLsCmd.Flags().String("landing_page_id", "", "Filter by landing page ID")
+		bulkURLsCmd.Flags().String("aff_campaign_id", "", withIDSource("aff_campaign_id", "Filter by campaign ID"))
+		bulkURLsCmd.Flags().String("ppc_account_id", "", withIDSource("ppc_account_id", "Filter by traffic source account ID"))
+		bulkURLsCmd.Flags().String("landing_page_id", "", withIDSource("landing_page_id", "Filter by landing page ID"))
 		bulkURLsCmd.Flags().StringP("limit", "l", "", "Max results")
 		bulkURLsCmd.Flags().StringP("offset", "o", "", "Pagination offset")
 		bulkURLsCmd.Flags().Int("concurrency", 5, "Number of concurrent URL fetches")
 		registerLinkTokenFlags(bulkURLsCmd)
 
-		trackerCmd.AddCommand(getURLCmd, createWithURLCmd, bulkURLsCmd)
+		trackerCmd.AddCommand(getURLCmd, createWithURLCmd, bulkURLsCmd, newTrackerCheckLinksCmd())
+		addTrackerItemsToUpdate(trackerCmd, trackerEntity)
 	}
 }

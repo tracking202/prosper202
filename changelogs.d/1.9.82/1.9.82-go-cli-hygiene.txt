@@ -1,0 +1,4 @@
+-- Fixed: Go CLI: `p202 eval run --only` can be given more than once. It kept only the last value, so `--only a --only b` ran case b alone and said nothing. Each use now adds its case ids, the comma form (`--only a,b`) works as before, and the two can be mixed; a value that names no case id is still refused.
+app: Fixed: p202 eval run --only can be repeated; it used to run only the last one's cases.
+
+-- Fixed: Go CLI: `p202 system cron --json` answers a summary it cannot encode as JSON as a server error (exit code 4) whose hint names `p202 system cron --raw --table`; it was a plain error with exit code 1 and the generic --help hint. `--ndjson` no longer leaves out a row it cannot encode: the command fails with exit code 4 and a hint naming --json, with nothing on stdout. No answer a server sends today reaches either.

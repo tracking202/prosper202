@@ -1,0 +1,2 @@
+-- Fixed: Go CLI: when the stored postback token or signing secret cannot be read and a new one is made, `p202 conversion postback-url` and `p202 conversion pixel` say on stderr that the ones your networks hold stopped working. `p202 conversion simulate` stops before its click, with exit code 5 and the command that prints the new URL; it posted with the new token and printed PASS. An account that asks for no token still gets its result, with the notice on stderr.
+app: Fixed: the p202 CLI says when your postback token was replaced and your networks need new URLs.

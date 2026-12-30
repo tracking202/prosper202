@@ -27,6 +27,7 @@ Usage: verify.sh [options]
   --since REF      compare against REF instead of the working tree, so a
                    change that is already committed still selects tiers
   --plan           print the tiers --changed would run, without running them
+                   (with --changed and --since in any order)
   --tier NAME      run one tier (repeatable)
   --list           list tier names
   -h, --help       this message
@@ -49,15 +50,18 @@ else
 fi
 cd "$ROOT" || { echo "cannot cd to repo root" >&2; exit 2; }
 
-MODE=run
+# Mode flags are read whole, so their order does not matter.
+PROBE=0
+CHANGED=0
+PLAN=0
 # Empty means "compare against the working tree"; --since sets a ref.
 DIFF_BASE=""
 SELECTED=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --probe)   MODE=probe ;;
-        --changed) MODE=changed ;;
+        --probe)   PROBE=1 ;;
+        --changed) CHANGED=1 ;;
         --since)
             shift
             [ $# -gt 0 ] || { echo "--since needs a ref" >&2; exit 2; }
@@ -65,7 +69,7 @@ while [ $# -gt 0 ]; do
             git rev-parse --verify --quiet "$DIFF_BASE^{commit}" >/dev/null \
                 || { echo "--since: no such commit: $DIFF_BASE" >&2; exit 2; }
             ;;
-        --plan)    MODE=plan ;;
+        --plan)    PLAN=1 ;;
         --list)    echo "$ALL_TIERS" | tr ' ' '\n'; exit 0 ;;
         --tier)
             shift
@@ -77,6 +81,18 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# --plan lists what --changed selects; --probe and --tier choose otherwise.
+if [ "$PROBE" = 1 ] && { [ "$CHANGED" = 1 ] || [ "$PLAN" = 1 ] || [ -n "$SELECTED" ]; }; then
+    echo "--probe reports the environment only; it does not combine with --changed, --plan or --tier" >&2; exit 2
+fi
+if [ -n "$SELECTED" ] && { [ "$CHANGED" = 1 ] || [ "$PLAN" = 1 ]; }; then
+    echo "--tier names the tiers to run; it does not combine with --changed or --plan, which select them from the diff" >&2; exit 2
+fi
+MODE=run
+[ "$PROBE" = 1 ] && MODE=probe
+[ "$CHANGED" = 1 ] && MODE=changed
+[ "$PLAN" = 1 ] && MODE=plan
 
 # A linked vendor/ resolves every class to the checkout it points at, so the
 # ladder would report on that tree, not this one. The ladder's own tests
@@ -527,8 +543,8 @@ phpunit_ran_nothing() {
 # not run it, and the tree is nowhere near clean (api/v3 alone carries a few
 # hundred findings), so a tier that fails on any finding would fail on every
 # touch of a legacy file and be switched off within the week. This one fails
-# only when a change makes a file worse than it was at HEAD; a brand-new file
-# has no HEAD and must be clean.
+# only when a change makes a file worse than it was at the base (--since REF,
+# else HEAD); a file new since the base must be clean.
 # Turns one phpcs run into "ERRORS WARNINGS", or "?" when phpcs did not
 # actually analyse the file. Neither the exit code nor the summary report
 # can carry that distinction, and both were tried:
@@ -572,27 +588,27 @@ phpcs_counts_file() {
     phpcs_counts_from_run "$rc" "$out"
 }
 
-# The HEAD path to ratchet $1 against. A path that exists at HEAD is its
-# own baseline. A path that does not may still be a rename: git's rename
-# detection covers a staged move (with or without edits), and an exact
-# content match against a deleted path covers an unstaged plain move. With
-# neither, the file is new and must be clean. The first version treated
-# every path absent from HEAD as new, so moving a legacy file failed the
-# ratchet on every finding it already had.
+# The path at the base (--since REF, else HEAD) to ratchet $1 against. A
+# path that exists at the base is its own baseline. A path that does not
+# may still be a rename: git's rename detection covers a staged move (with
+# or without edits), and an exact content match against a deleted path
+# covers an unstaged plain move. With neither, the file is new and must be
+# clean. The first version treated every path absent from HEAD as new, so
+# moving a legacy file failed the ratchet on every finding it already had.
 phpcs_baseline_path() {
-    local f="$1" old blob d
-    if git cat-file -e "HEAD:$f" 2>/dev/null; then
+    local f="$1" old blob d base="${DIFF_BASE:-HEAD}"
+    if git cat-file -e "$base:$f" 2>/dev/null; then
         echo "$f"
         return
     fi
-    old=$(git diff -M50 --name-status HEAD 2>/dev/null | awk -F'\t' -v f="$f" '$1 ~ /^R/ && $3 == f { print $2; exit }')
+    old=$(git diff -M50 --name-status "$base" 2>/dev/null | awk -F'\t' -v f="$f" '$1 ~ /^R/ && $3 == f { print $2; exit }')
     if [ -n "$old" ]; then
         echo "$old"
         return
     fi
     blob=$(git hash-object "$f" 2>/dev/null) || return 0
-    git diff --name-only --diff-filter=D HEAD 2>/dev/null | while IFS= read -r d; do
-        if [ "$(git rev-parse "HEAD:$d" 2>/dev/null)" = "$blob" ]; then
+    git diff --name-only --diff-filter=D "$base" 2>/dev/null | while IFS= read -r d; do
+        if [ "$(git rev-parse "$base:$d" 2>/dev/null)" = "$blob" ]; then
             echo "$d"
             break
         fi
@@ -602,7 +618,7 @@ phpcs_baseline_path() {
 phpcs_counts_at_head() {
     local out rc
     # shellcheck disable=SC2086
-    out=$( git show "HEAD:$1" 2>/dev/null | $PHPCS_CMD -d memory_limit=512M --standard=PSR12 --report=json --stdin-path="$1" - 2>&1 )
+    out=$( git show "${DIFF_BASE:-HEAD}:$1" 2>/dev/null | $PHPCS_CMD -d memory_limit=512M --standard=PSR12 --report=json --stdin-path="$1" - 2>&1 )
     rc=$?
     phpcs_counts_from_run "$rc" "$out"
 }
@@ -638,9 +654,9 @@ run_phpcs() {
         # `phpcs --standard=PSR12 .` fails on either, so a new file may not
         # introduce warnings any more than errors.
         if [ "$we" -gt "$he" ] || [ "$ww" -gt "$hw" ]; then
-            printf 'phpcs: %s: %s errors / %s warnings, was %s / %s at HEAD%s\n' "$f" "$we" "$ww" "$he" "$hw" "${base:+ ($base)}"
+            printf 'phpcs: %s: %s errors / %s warnings, was %s / %s at %s%s\n' "$f" "$we" "$ww" "$he" "$hw" "${DIFF_BASE:-HEAD}" "${base:+ ($base)}"
             if [ -z "$base" ]; then
-                printf 'phpcs: %s has no baseline at HEAD; if it is a renamed legacy file with edits, stage the rename (git add -A) so it can be matched\n' "$f"
+                printf 'phpcs: %s has no baseline at %s; if it is a renamed legacy file with edits, stage the rename (git add -A) so it can be matched\n' "$f" "${DIFF_BASE:-HEAD}"
             fi
             worse=$((worse + 1))
         elif [ "$we" -gt 0 ] || [ "$ww" -gt 0 ]; then

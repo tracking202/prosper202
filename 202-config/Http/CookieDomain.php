@@ -67,6 +67,27 @@ final class CookieDomain
         return $host === null ? '' : self::forHost($host);
     }
 
+    /**
+     * fromServer()'s Domain with $levels labels taken off its front: a cookie
+     * set on the host above is sent to this one, and only its own Domain
+     * removes it. Null once no dot is left (level 0 is fromServer()'s answer,
+     * '' included). A browser refuses one that is a public suffix.
+     *
+     * @param array<string, mixed> $server normally $_SERVER
+     */
+    public static function above(array $server, int $levels): ?string
+    {
+        $domain = self::fromServer($server);
+        for (; $levels > 0; $levels--) {
+            $domain = substr((string) strstr($domain, '.'), 1);
+            if (!str_contains($domain, '.')) {
+                return null;
+            }
+        }
+
+        return $domain;
+    }
+
     /** The Domain for a request to `$host` (a Host header value), or '' for none. */
     public static function forHost(string $host): string
     {

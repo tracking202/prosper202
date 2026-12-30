@@ -1,0 +1,2 @@
+-- Fixed: The header logo, the Special offers panel on Home and the TV202 page no longer send your Tracking202 API key to ads.tracking202.com or to the TV202 feed. Neither server used it, and a key in a URL can end up in server logs and browser history. The logo, the offers and the videos are unchanged, and the session no longer keeps a second copy of the key for these URLs.
+app: Fixed: The header logo, Special offers and TV202 no longer send your Tracking202 API key in their requests.

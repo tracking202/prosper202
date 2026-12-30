@@ -198,6 +198,9 @@ func applyGoalQuickFlags(cmd *cobra.Command, def map[string]interface{}) error {
 		trigger, _ := def["trigger"].(map[string]interface{})
 		next := map[string]interface{}{}
 		if trigger != nil {
+			if serverOnly, ok := trigger["server_only"]; ok {
+				next["server_only"] = serverOnly
+			}
 			if ev, ok := trigger["event"]; ok {
 				next["event"] = ev
 			}
@@ -535,8 +538,7 @@ var goalCreateCmd = &cobra.Command{
 		if err != nil {
 			return hintGoalError(err)
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -566,6 +568,9 @@ var goalUpdateCmd = &cobra.Command{
 			return err
 		}
 		if def == nil {
+			if err := c.BindTaskReads(); err != nil {
+				return err
+			}
 			current, err := c.Get("goals/"+args[0], nil)
 			if err != nil {
 				return err
@@ -588,8 +593,7 @@ var goalUpdateCmd = &cobra.Command{
 		if err != nil {
 			return hintGoalError(err)
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -615,8 +619,7 @@ var goalVersionsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -643,8 +646,7 @@ var goalOutcomesCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -664,8 +666,7 @@ var goalValidateCmd = &cobra.Command{
 		if err != nil {
 			return hintGoalError(err)
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -707,8 +708,7 @@ var goalEvaluateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(out)
-		return nil
+		return render(out)
 	},
 }
 
@@ -766,8 +766,7 @@ var goalReevaluateCmd = &cobra.Command{
 			}
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -796,8 +795,7 @@ var goalCampaignListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -830,8 +828,7 @@ var goalCampaignSetCmd = &cobra.Command{
 			if err != nil {
 				return hintGoalError(err)
 			}
-			render(data)
-			return nil
+			return render(data)
 		}
 		body := map[string]interface{}{}
 		if notPayable, _ := cmd.Flags().GetBool("not-payable"); notPayable {
@@ -851,8 +848,7 @@ var goalCampaignSetCmd = &cobra.Command{
 		if err != nil {
 			return hintGoalError(err)
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -907,8 +903,8 @@ var goalCampaignRemoveCmd = &cobra.Command{
 
 func init() {
 	registerPagedListFlags(goalListCmd)
-	goalListCmd.Flags().String("campaign-id", "", "Only this campaign's own goals")
-	goalListCmd.Flags().String("registration-id", "", "Only this app registration's goals")
+	goalListCmd.Flags().String("campaign-id", "", "Only this campaign's own goals (from `p202 campaign list`)")
+	goalListCmd.Flags().String("registration-id", "", "Only this app registration's goals (from `p202 app list`)")
 	goalListCmd.Flags().Bool("account", false, "Only the account's goals")
 	goalListCmd.Flags().Bool("include-archived", false, "Include archived goals")
 
@@ -931,7 +927,7 @@ func init() {
 
 	goalOutcomesCmd.Flags().String("subject-type", "", "Only this kind of subject")
 	enumFlag(goalOutcomesCmd, "subject-type", newEnum(goalSubjectTypes))
-	goalOutcomesCmd.Flags().String("subject-id", "", "Only this click (or install)")
+	goalOutcomesCmd.Flags().String("subject-id", "", "Only this click (from `p202 click list`) or install (from `p202 app install list <registration-id>`)")
 	goalOutcomesCmd.Flags().StringP("limit", "l", "", "Max results")
 	goalOutcomesCmd.Flags().StringP("offset", "o", "", "Pagination offset")
 

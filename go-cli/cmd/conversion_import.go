@@ -37,11 +37,13 @@ const (
 	importCreated         = "created"
 	importStaged          = "staged"
 	importFailed          = "failed"
+	importUnconfirmed     = "unconfirmed"
+	importNotAttempted    = "not_attempted"
 )
 
 // importStatusOrder is the order statuses are counted and summarised in.
 var importStatusOrder = []string{importCreated, importStaged, importReady, importDuplicate,
-	importConflict, importClickNotFound, importDuplicateInFile, importInvalid, importFailed}
+	importConflict, importClickNotFound, importDuplicateInFile, importInvalid, importFailed, importUnconfirmed, importNotAttempted}
 
 // conversionImportColumns keeps the key fields first in tables; --fields overrides.
 var conversionImportColumns = []string{"row", "subid", "click_id", "transaction_id", "payout", "conv_time",
@@ -241,7 +243,7 @@ func parseImportCSV(path string, data []byte) (*importTable, error) {
 		t.records = append(t.records, rec)
 	}
 	if len(t.records) == 0 {
-		return nil, validationError("%s has a header row but no conversions", path).
+		return nil, validationError("%s has a header row and no rows under it", path).
 			WithHint("Export the network's conversions for the period you need, then import that file.")
 	}
 	return t, nil
@@ -373,6 +375,67 @@ func parseImportClickID(subid string) (int64, bool) {
 		return 0, false
 	}
 	return id, true
+}
+
+// foreignReferrer stands for an install that has no referrer id: no token is its own.
+const foreignReferrer = "none"
+
+// parseImportSubid reads a subid the network returned: a bare click id, or this install's referral
+// token. referrer is the install's id, or "" when a dry run has not asked the server for it.
+func parseImportSubid(subid, referrer string) (int64, string) {
+	if id, ok := parseImportClickID(subid); ok {
+		return id, ""
+	}
+	from, click, ok := splitReferralToken(subid)
+	switch {
+	case !ok:
+		return 0, fmt.Sprintf("subid %q is not a Prosper202 click id (digits only, no leading zero)", subid)
+	case referrer != "" && from != referrer:
+		return 0, fmt.Sprintf("subid %q is another install's referral token", subid)
+	}
+	id, _ := parseImportClickID(click)
+	return id, ""
+}
+
+// importHasTokens: whether any subid is a referral token, whose referrer id the server must confirm.
+func importHasTokens(t *importTable, cols importColumns) bool {
+	return importHasTokensIn(t, cols[importSubidRole.key].index)
+}
+
+func importHasTokensIn(t *importTable, i int) bool {
+	for _, rec := range t.records {
+		if i >= 0 && i < len(rec.cells) {
+			if _, _, ok := splitReferralToken(strings.TrimSpace(rec.cells[i].value)); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// installReferrerID is the referrer id this install's tokens start with.
+func installReferrerID(c *api.Client) (string, error) {
+	data, err := c.Get("referral/key", nil)
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == 404 {
+		return foreignReferrer, nil // an install with no key, or a server from before tokens
+	}
+	if err != nil {
+		return "", withHint(fmt.Errorf("the file holds referral tokens, and this install's referrer id could not be read: %w", err),
+			"The key needs the `referral` scope (read) for a file with tokens. `p202 referral key` shows the id.")
+	}
+	var parsed struct {
+		Data struct {
+			Referrer string `json:"referrer"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return "", fmt.Errorf("could not read this install's referrer id: %w", err)
+	}
+	if parsed.Data.Referrer == "" {
+		return "", fmt.Errorf("this install's key document names no referrer")
+	}
+	return parsed.Data.Referrer, nil
 }
 
 var importAmountPattern = regexp.MustCompile(`^(-)?(\d+)(?:\.(\d+))?$`)
@@ -546,7 +609,7 @@ func conversionImportKey(r conversionImportRow) string {
 }
 
 // planConversionImport reads every record into a row: invalid, duplicate_in_file, or ready.
-func planConversionImport(t *importTable, cols importColumns, layout string, loc *time.Location) []conversionImportRow {
+func planConversionImport(t *importTable, cols importColumns, layout string, loc *time.Location, referrer string) []conversionImportRow {
 	rows := make([]conversionImportRow, 0, len(t.records))
 	firstTx := map[string]int{}   // click + transaction id (+ sign) -> row
 	firstClick := map[int64]int{} // click -> first ready row
@@ -566,13 +629,13 @@ func planConversionImport(t *importTable, cols importColumns, layout string, loc
 
 		sub, _ := cell(importSubidRole)
 		r.Subid = strings.TrimSpace(sub.value)
-		switch id, ok := parseImportClickID(r.Subid); {
+		switch id, why := parseImportSubid(r.Subid, referrer); {
 		case sub.bad != "":
 			reasons = append(reasons, "subid is "+sub.bad+", not a string or number")
 		case r.Subid == "":
 			reasons = append(reasons, "subid is empty")
-		case !ok:
-			reasons = append(reasons, fmt.Sprintf("subid %q is not a Prosper202 click id (digits only, no leading zero)", r.Subid))
+		case why != "":
+			reasons = append(reasons, why)
 		default:
 			r.ClickID = id
 		}
@@ -670,11 +733,11 @@ func isClickNotFound(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == 404 && strings.HasPrefix(strings.ToLower(apiErr.Message), "click not found")
 }
 
-// abortsImport reports errors that every later request would repeat (a refused key, no connection,
-// an install that refuses the CLI without an active licence, a rate limit until its window passes).
+// abortsImport stops a batch on a target refusal, even transient drift, or
+// a failure that every later request would repeat.
 func abortsImport(err error) bool {
 	cat := api.ErrorCategory(err)
-	return cat == "auth" || cat == "network" || cat == "licence" || cat == "rate_limited"
+	return api.IsTargetRefusal(err) || cat == "auth" || cat == "network" || cat == "licence" || cat == "rate_limited"
 }
 
 // oneLine flattens an error for a table cell.
@@ -864,9 +927,15 @@ func sendConversionImport(c *api.Client, rows []conversionImportRow, before map[
 			}
 			r.Status, r.Reason = importFailed, oneLine(err)
 			if abortsImport(err) {
+				if api.IsTargetWriteUnconfirmed(err) {
+					r.Status = importUnconfirmed
+				}
 				for j := range rows {
 					if rows[j].Status == importReady {
 						rows[j].Status = importFailed
+						if api.IsTargetRefusal(err) {
+							rows[j].Status = importNotAttempted
+						}
 						rows[j].Reason = fmt.Sprintf("not sent: the import stopped at row %d (%s error)", r.Row, api.ErrorCategory(err))
 					}
 				}
@@ -978,8 +1047,7 @@ func renderConversionImport(rows []conversionImportRow, meta map[string]interfac
 	if len(opts.Fields) == 0 {
 		opts.Fields = conversionImportColumns
 	}
-	output.RenderWith(data, opts)
-	return nil
+	return output.RenderWith(data, opts)
 }
 
 func describeImportColumns(cols importColumns) (string, map[string]interface{}) {
@@ -1031,9 +1099,42 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 		return validationError("--time-format was given but the file has no time column").
 			WithHint("Name the column with --time-column <header>, or drop --time-format.")
 	}
-	rows := planConversionImport(table, cols, layout, loc)
+	var c *api.Client
+	connect := func() error {
+		if c != nil {
+			return nil
+		}
+		if c, err = api.NewFromConfig(); err != nil {
+			return err
+		}
+		return c.BindTaskReads()
+	}
+	referrer := ""
+	if (!dryRun || checkClicks) && importHasTokens(table, cols) {
+		if err := connect(); err != nil {
+			return err
+		}
+		if referrer, err = installReferrerID(c); err != nil {
+			return err
+		}
+	}
+	rows := planConversionImport(table, cols, layout, loc, referrer)
 	colText, colMeta := describeImportColumns(cols)
-	output.Success("Columns: %s.", colText)
+	// Human progress stays immediate. Machine consumers must be able to
+	// decode all of stderr as one error, even after some rows succeeded.
+	progress := output.Success
+	if jsonOutput || ndjsonOutput || os.Getenv("P202_EXEC_CHILD") == "1" {
+		var notes strings.Builder
+		progress = func(format string, args ...interface{}) {
+			fmt.Fprintf(&notes, format+"\n", args...)
+		}
+		defer func() {
+			if retErr == nil {
+				fmt.Fprint(os.Stderr, notes.String())
+			}
+		}()
+	}
+	progress("Columns: %s.", colText)
 	meta := map[string]interface{}{"format": table.format, "columns": colMeta, "dry_run": dryRun}
 
 	summarize := func() map[string]int {
@@ -1059,7 +1160,7 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 			return err
 		}
 		total, without := importPayoutTotal(rows, importReady)
-		output.Success("Dry run: %d row(s): %s; the ready rows carry %s in payouts (%d at the campaign's default payout). Clicks were not checked (add --check-clicks) and nothing was written; drop --dry-run to import.",
+		progress("Dry run: %d row(s): %s; the ready rows carry %s in payouts (%d at the campaign's default payout). Clicks were not checked (add --check-clicks) and nothing was written; drop --dry-run to import.",
 			len(rows), describeImportCounts(counts), total, without)
 		return nil
 	}
@@ -1071,8 +1172,7 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 			WithHint("Run the same command with --dry-run to see every row's reason. If the subid column is the wrong one (it was %q), choose another with --subid-column <header>.", cols[importSubidRole.key].header)
 	}
 
-	c, err := api.NewFromConfig()
-	if err != nil {
+	if err := connect(); err != nil {
 		return err
 	}
 	before, err := checkImportClicks(c, rows)
@@ -1085,7 +1185,7 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 		if err := renderConversionImport(rows, meta); err != nil {
 			return err
 		}
-		output.Success("Dry run: %d row(s): %s. Nothing was written; drop --dry-run to import the ready rows.", len(rows), describeImportCounts(counts))
+		progress("Dry run: %d row(s): %s. Nothing was written; drop --dry-run to import the ready rows.", len(rows), describeImportCounts(counts))
 		if counts[importFailed] > 0 {
 			return partialFailureError("could not check the click of %d row(s)", counts[importFailed]).
 				WithHint("Rows with status failed carry the server's answer; fix it and re-run the dry run.")
@@ -1118,10 +1218,13 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 		return err
 	}
 	if counts[importStaged] > 0 {
-		output.Success("Staged %d conversion(s) of %d row(s) (%s); apply them with `p202 change apply <change_id>`.", counts[importStaged], len(rows), describeImportCounts(counts))
+		progress("Staged %d conversion(s) of %d row(s) (%s); apply them with `p202 change apply <change_id>`.", counts[importStaged], len(rows), describeImportCounts(counts))
 	} else {
 		total, _ := importPayoutTotal(rows, importCreated)
-		output.Success("Imported %d of %d row(s) (%s); %s recorded in payouts.", counts[importCreated], len(rows), describeImportCounts(counts), total)
+		progress("Imported %d of %d row(s) (%s); %s recorded in payouts.", counts[importCreated], len(rows), describeImportCounts(counts), total)
+	}
+	if api.IsTargetRefusal(stopErr) {
+		return fmt.Errorf("conversion import stopped at row %d (%s across %d data rows): %w", stoppedAt, describeImportCounts(counts), len(rows), stopErr)
 	}
 	if counts[importFailed] == 0 && counts[importConflict] == 0 {
 		return nil

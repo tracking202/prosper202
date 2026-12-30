@@ -1,0 +1,3 @@
+# 4V5H
+-- New: The `install-prosper202` agent skill, for Claude Code, Codex and ChatGPT, installs Prosper202 on a server from one sentence and connects it: a checked release, the installer, the account link handed to the owner, the p202 CLI and MCP server, and Meta conversions. It never asks for a password or key in the chat (documentation/installing-from-a-terminal.md, "Have your agent do it").
+app: New: An agent skill that installs and connects Prosper202 from one sentence.

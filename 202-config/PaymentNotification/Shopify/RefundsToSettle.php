@@ -8,6 +8,7 @@ use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
+use Prosper202\PaymentNotification\ProviderSaleLookup;
 use Prosper202\InboundLog\Entry;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\PaymentNotification\HeldNotifications;
@@ -227,7 +228,8 @@ final class RefundsToSettle
             $amount,
             null,
             $click,
-            $at > 0 ? $at : null
+            $at > 0 ? $at : null,
+            allowHistoricalDirect: count($clicks) > 1,
         );
         $outcome = (new Processor($this->db))->process(
             $notification,
@@ -353,21 +355,14 @@ final class RefundsToSettle
         if ($orderIds === []) {
             return [];
         }
-        $in = implode(', ', array_fill(0, count($orderIds), '?'));
-        $stmt = $this->conn->prepareWrite(
-            'SELECT DISTINCT transaction_id, click_id FROM 202_conversion_logs WHERE user_id = ? AND source = ?'
-            . ' AND reverses_conv_id IS NULL AND deleted = 0 AND transaction_id IN (' . $in . ')'
-            . ' ORDER BY click_id'
-        );
-        $this->conn->bind(
-            $stmt,
-            'is' . str_repeat('s', count($orderIds)),
-            [$account, ConversionSource::SHOPIFY->value, ...$orderIds]
-        );
         $clicks = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
-            $clicks[(string) $row['transaction_id']][] = (int) $row['click_id'];
+        foreach (ProviderSaleLookup::find($this->conn, ConversionSource::SHOPIFY, [$account], $orderIds) as $row) {
+            $clicks[(string) $row['transaction_id']][(int) $row['click_id']] = (int) $row['click_id'];
         }
+        foreach ($clicks as &$orderClicks) {
+            sort($orderClicks, SORT_NUMERIC);
+        }
+        unset($orderClicks);
 
         return $clicks;
     }
@@ -385,19 +380,8 @@ final class RefundsToSettle
         if ($orderIds === [] || !RowCurrency::columnsPresent($this->conn)) {
             return [];
         }
-        $in = implode(', ', array_fill(0, count($orderIds), '?'));
-        $stmt = $this->conn->prepareWrite(
-            'SELECT transaction_id, click_id, currency FROM 202_conversion_logs WHERE user_id = ? AND source = ?'
-            . ' AND reverses_conv_id IS NULL AND deleted = 0 AND transaction_id IN (' . $in . ')'
-            . ' ORDER BY conv_id'
-        );
-        $this->conn->bind(
-            $stmt,
-            'is' . str_repeat('s', count($orderIds)),
-            [$account, ConversionSource::SHOPIFY->value, ...$orderIds]
-        );
         $currencies = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
+        foreach (ProviderSaleLookup::find($this->conn, ConversionSource::SHOPIFY, [$account], $orderIds, withCurrency: true) as $row) {
             $currencies[(string) $row['transaction_id']][(int) $row['click_id']] ??= RowCurrency::read($row['currency'] ?? null);
         }
 

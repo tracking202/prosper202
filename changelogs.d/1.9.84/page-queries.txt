@@ -1,0 +1,3 @@
+-- Fixed: Get Links no longer puts a backslash into a link whose keyword or sub id holds a quote or a backslash.
+-- Fixed: Saving an API integrations network twice within a second no longer says that the network was not found.
+-- Changed: The account, setup and update pages now send every value to the database apart from the statement.

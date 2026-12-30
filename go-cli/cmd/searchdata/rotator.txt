@@ -1,0 +1,1106 @@
+[rotator check]
+find broken rotators
+validate redirector setup before deploy
+redirector rules with nothing in them
+Health-check rotators: flag missing defaults, ruleless rotators, empty rules
+rotator check
+Exits non-zero if any checked rotator has a configuration problem, so it can gate a deploy.
+check all my rotators
+any broken smart links
+rotator config problems
+which redirectors have no fallback set
+are any of my split links missing rules
+find traffic splitters that are set up wrong
+make sure no geo link sends people nowhere
+health check on redirector 5 before launch
+fail the deploy if any smart link is misconfigured
+i inherited like 15 redirectors, tell me which ones have holes in them like no default or empty rules
+black friday is coming and i want to be sure none of our routing links are half finished
+some visitors land on a blank page, could one of the geo splitters be missing its fallback destination
+rotator health check
+any broken redirectors
+find ruleless rotators
+do all our traffic splitters have a fallback set
+which redirectors would leave visitors nowhere
+validate the routing setup before we deploy
+is anything misconfigured in redirector 18
+which smart links have a branch with no conditions
+fail the build if routing is set up wrong
+i need a ci step that stops the release when a redirector lacks a fallback
+we edited lots of routing yesterday, scan it all for gaps before spend goes up again
+visitors reported a blank page after a smart link, look for missing defaults and empty rules
+any broken traffic splitters
+visitors falling through cracks?
+find badly configured redirects
+do any visitor sorting links have no destination
+make sure every sorting link has a fallback
+any of our visitor sorters empty or half finished
+sanity check everything that sends people to different pages
+i have links that send people to different places and worry i forgot something somewhere
+before we go live on monday, look over all the visitor sorting setups and tell me which ones have mistakes
+someone else built these traffic directing links and left, so go through them and point out whatever is incomplete
+lint our redirectors
+any rotators without fallback
+rotator sanity check
+are we leaking traffic on a broken geo split
+which redirectors have rules with nothing in them
+gate the deploy on rotator config being clean
+find rotators that send unmatched clicks nowhere
+intern built twelve geo splits last night, scan them all for missing fallbacks before i push budget
+clicks going to a blank page somewhere, go over the redirectors and flag any that are misconfigured
+wire this into CI, i want a nonzero exit when any traffic splitter has no default or no rules
+
+[rotator create]
+add a redirector
+new rotator
+Create a new redirector/rotator for rule-based traffic splitting
+rotator create
+create a rotator
+new traffic splitter
+add geo redirector
+i want one link that sends people different places
+set up a redirector called Nutra Worldwide
+make a new smart link, default to campaign 14
+need a splitter that falls back to our homepage
+start a fresh redirector defaulting to landing page 9
+one url but us and uk need different offers
+i have three offers and one ad, make me a thing that decides where each visitor goes
+building a new global link for push traffic, name it Push Tier2, everything goes to example.com/offers unless i say otherwise
+starting from scratch with geo routing, i need an empty redirector first then ill add countries to it
+new redirector
+create a geo rotator
+make a smart link
+make a splitter with campaign 40 as its fallback
+i want one link that routes people by country
+add a geo distributor named Nordic Sweeps
+start a fresh rotator that defaults to example.com/offer
+we need something that sends visitors to different offers
+open a blank smart link i can configure later
+the user wants phones and desktops going to different offers, so first i need the container for that
+there is no smart link for the travel vertical yet, open one that falls back to landing page 12
+for the spring push i need a brand new routing link whose leftover traffic lands on our homepage
+one link, many destinations
+make a visitor sorter
+new traffic splitting link
+germans and americans should land on different pages
+set up something directing people by who they are
+build me a new sorting link called weekend visitors
+start one with our homepage for everyone else
+i only have one ad but two shops, so make something in the middle that decides which shop someone sees
+nothing exists yet that sends phone users one way and computer users another, please make it, name it device sorter
+we'd like a fresh link that can point different people to different offers, with example.com/hello when nothing else fits
+new geo splitter
+spin up smartlink
+rotator, default campaign 12
+one link, many offers, make me one
+set up a redirector called LATAM sweeps
+need a traffic splitter falling back to lander 8
+new rotator dumping leftovers on example.com/backup
+buying worldwide pop traffic on one url, build the thing that will route it, default to campaign 77
+advertiser caps out by noon, i want a fresh redirector so i can put overflow rules on it later
+network only gives one destination url per account, start a rotator named push-tier3 for it
+add a rotator
+set up a rotator
+make a new rotator
+i need another rotator
+create a redirector
+set up a redirector
+make a new redirector
+i need another redirector
+rotate offers
+rotate between two offers
+rotate my offers evenly
+send visitors to different offers in turn
+i want to rotate landing pages
+
+[rotator criteria-values]
+how to spell country in rule
+allowed country names for redirect rules
+valid geo values for targeting rules
+List valid rotator criteria values (e.g. the exact country strings)
+rotator criteria-values
+Prints the value strings rules expect, so you never guess the `United States(US)` format.
+valid country strings
+how to write germany
+country names rules accept
+whats the exact spelling for south korea in rules
+which countries can i pick in a redirect rule
+is it uk or united kingdom for targeting
+list allowed geo values for the redirector
+search country values containing guinea
+what do i type for ivory coast
+my rule for the netherlands never matches, whats the exact text the system expects for it
+writing criteria json by hand and need the official country format so i dont guess it wrong
+give me every country value i can use when i set conditions on where traffic goes
+exact country names
+how is germany written
+what do i type for south korea in conditions
+list the country spellings the redirector accepts
+look up the rule string for ivory coast
+my country rule never matches, what spelling is expected
+search allowed criteria values containing united
+which text stands for the uk inside routing rules
+i am writing criteria json and must not guess the format for czechia, so show the accepted text
+the api rejects my geo condition, so give me the approved wording for every country
+before building a rule for the emirates i want to know precisely how that country has to be written
+spelling for south korea
+exact accepted country names
+uk or great britain
+my rule ignores holland, what name is right
+how does the sorter spell the united states
+see all the countries i'm allowed to pick from
+find the right way to write ivory coast
+i typed turkey into the visitor sorter and nobody matched, so tell me the precise wording it expects
+i want to send emirates people somewhere else but don't know how that country has to be written
+before i write any rules by country, give me the official names it understands so i don't make spelling mistakes
+country strings for rules
+how's UK spelled here
+valid geo values
+what exact text does a country rule want
+look up the redirector value for south korea
+is it czechia or czech republic in rule criteria
+my geo rule never matches, what spelling's expected
+scripting forty geo rules and i keep guessing the country format, print the accepted ones
+rule json bounced on cote d'ivoire, search the allowed values for anything with ivoire
+need the canonical country names the splitter accepts so i can map our ISO sheet onto them
+
+[rotator delete]
+remove a redirector
+get rid of a traffic splitter
+delete rotator with its rules
+Delete a redirector/rotator and all its routing rules
+rotator delete
+rotator 6 can go
+trash old splitters
+get rid of the summer geo link completely
+delete redirectors 3, 8 and 12 together
+smart link is dead, wipe it rules and all
+preview what deleting redirector 21 takes with it
+not splitting traffic on that link anymore, remove it
+no longer need the Nutra Worldwide smart link
+last guy left a bunch of test splitters around, ids 30 to 33, clear them all out
+if i kill redirector 17 how many rules go with it, just show me dont do it yet
+the whole routing link for the crypto offer has to go today, not only its rules, and skip the prompt
+delete rotator 23
+scrap the old redirector
+remove unused rotators
+get rid of smart link 6, conditions and all
+drop rotators 14, 15 and 19 together
+what else would vanish along with splitter 31
+the christmas smart link is over, throw it away
+erase that test splitter i made this morning
+take the whole nutra splitter out of the account
+nobody sends people through smart link 9 any more, so i want it gone entirely
+preview the cascade first, then wipe the duplicate splitter without a confirmation question
+the client left, so clear away every redirector that belonged to them, ids 44 through 47
+bin the visitor sorter
+scrap that sorting link
+remove traffic splitter 6
+no more splitting visitors, bin the whole thing
+throw away the old sorting link and everything inside
+three of these visitor sorters are leftovers, clear them
+kill the whole one named black friday sorter
+we went back to a single shop, remove the link that used to pick between the two of them
+i made a visitor sorter while learning and it's just clutter, delete it and all the rules inside
+what would vanish if i got rid of traffic sorter 14, if it's only its own rules go ahead
+kill rotator 14
+trash the LATAM splitter
+remove redirectors 5,6,7
+whole smartlink is dead, delete it with its rules
+what would deleting rotator 31 take out? preview
+old pop traffic redirector can go completely
+get rid of the entire geo splitter, no confirm
+media plan for that vertical is over, bin its redirector and every rule under it
+we moved to the network's own smartlink, so rotator 9 is redundant, take it off the account
+cleaning house: three abandoned redirectors from last year's sweeps push, bulk delete them
+delete a rotator
+remove a rotator
+get rid of a rotator
+delete rotator 5
+erase a rotator
+delete a redirector
+get rid of a redirector
+delete redirector 5
+erase a redirector
+
+[rotator get]
+show one redirector with its rules
+view routing rules of a rotator
+look up a single rotator
+Get a redirector/rotator and its routing rules by ID
+rotator get
+rotator 6 setup
+redirector 14 rules
+open splitter 9
+what conditions are on the Tier1 link
+where does redirector 11 send people by default
+need the rule ids for redirector 20
+look at how geo link 3 is set up
+which offers does split link 8 send to
+pull the full config of redirector 25 as json
+before i edit it, let me see every condition and destination on the push splitter, id 16
+what weights did i put on the two offers in smart link 5, i cant remember if its 70 30
+client asked how his link decides where people go, show me the setup for geo router 27
+show rotator 12
+rules on redirector 5
+one rotator's setup
+what is the fallback of smart link 30
+read the conditions inside the finance splitter
+give me branch ids and weights for splitter 8
+which offers does smart link 17 choose between
+print the current rules of rotator 21 as json
+open the splitter called Latam Mix, id 26
+before i edit anything i need the conditions of smart link 11 exactly as they are stored today
+i have to pass a rule id to the next step, so pull up rotator 34 and its rules
+someone asks how our tier two smart link, number 19, is configured, fetch that single one
+open visitor sorter 3
+show sorting link 9
+one splitter's rules
+how is the sorter named eu visitors set up
+read me the rules on traffic sorter 11
+where does sorter 5 send people who match nothing
+i need the rule numbers inside redirector 8
+my predecessor made a link that sends people to different shops, number 7, show how it's configured
+i can't remember which countries i put into the holiday sorter, show me that one with everything it contains
+before touching anything i'd like to read what sorter 21 currently says, its fallback page and all its conditions
+show rotator 8's rules
+open redirector 22
+rotator 5 as json
+what order are the rules in on rotator 17
+where's the fallback on redirector 3 pointing
+need rule ids and destination ids for rotator 40
+which geos does the nutra splitter have rules for
+about to edit the split, print the current setup of rotator 26 with weights and criteria
+buyer says france goes to the wrong offer, show me how redirector 11 is configured
+what weights are on each destination in rotator 19, i think someone left it 90/10
+show one rotator
+look up a rotator by id
+rotator details
+details of rotator 12
+open rotator 7
+show one redirector
+look up a redirector by id
+redirector details
+details of redirector 12
+open redirector 7
+rotator 3
+rotator number 2
+
+[rotator list]
+rotators
+split test offers
+redirect rules
+Setup Redirector
+List all redirectors/rotators
+rotator list
+all rotators
+my redirectors
+every traffic splitter
+which geo links do we have set up
+how many redirectors are in this account
+whats the id of the Push Tier2 splitter
+names of all my smart links please
+show me all the split links weve made
+do we have a geo link for latam already
+just got access to this install, what redirectors exist so i dont build the same one twice
+i forgot the number for our nutra splitter, bring up all of them and ill pick it out
+making a spreadsheet of our routing links, get me every single one not just the first page
+all redirectors
+list our rotators
+which smart links exist
+find the id of the gaming splitter
+how many traffic splitters does this account have
+show every redirector, across all pages of results
+is there already a rotator for sweepstakes
+names and ids of our routing links
+what redirectors did the previous team leave behind
+the user only knows the splitter's name, so i need the full set to find its number
+take stock of every geo router in the account before we decide which ones to merge
+i want an overview of the redirectors we own, not the rules inside any particular one
+all our visitor sorters
+which sorting links exist
+our traffic splitters' names
+how many visitor directing links did we make
+i can't find the sorter i built last month
+did anybody already build one of these for canada
+numbers and names of all the splitters
+i've just joined and was told we have links that send people to different places, which ones are there
+you're asking for the id of my visitor sorter but i only know its name, show me all of them
+we may have made the same traffic sorter twice, let me see them side by side to spot the duplicate
+all our smartlinks
+which redirectors exist
+rotator ids
+every traffic splitter on the account
+do we already have a rotator for tier 3
+how many geo redirectors are we running
+names and ids of all rotators, every page
+inherited this install, show me what link splitters the last guy built
+i forget the id of the sweeps redirector, print them all so i can find it
+building a link sheet for the media team, need the complete set of rotators we've got
+list rotators
+show all rotators
+show my rotators
+what rotators do i have
+which rotators are there
+all my rotators
+list redirectors
+show all redirectors
+show my redirectors
+what redirectors do i have
+which redirectors are there
+all my redirectors
+
+[rotator price-test]
+rotator price test
+which price wins in my rotator
+Read a rotator rule's split test as a price test: which price wins on revenue per visitor
+rotator price-test
+A rotator rule whose destinations each sell at their own price, read from the clicks by the destination each one went to, from GET /rotators/{id}/rules/{ruleId}/price-test.
+The price test verdict:
+which price wins on revenue per visitor.
+For each version the test sends visitors to:
+No call is made before the test has run a week and its prices have 30 buyers each between them:
+verdict.held names the call it leans to.
+plan gives the visitors each price needs to find a --mde difference in revenue per visitor (default 10%), and the days that takes.
+prices_differ says whether the versions sell at different prices at all.
+Without --prices the report shows observed average sales only.
+For a verdict, state fixed prices, one per version the test sends visitors to, in order.
+--segment judges the biggest groups of the test's clicks by that breakdown at the same prices, and says where the pick differs.
+Counts are real clicks (not filtered) unless --show says otherwise.
+Takes the window and the filters every report takes.
+Needs a key with read scope on reports.
+rotator price test results
+which price won redirector
+49 or 39 checkout
+split link has $29 and $39, which earns more
+does the expensive checkout in our splitter earn more
+redirector 7 rule 3, is the higher price better
+price experiment on the split link after refunds
+is $97 beating $67 in our traffic splitter
+offers at 19,29,39 on redirector 4, compare prices
+my splitter sends half to the $47 checkout and half to the $57 one, which should i keep
+fewer people buy on the $89 side of our smart link, does it still make more money per visitor
+each sale costs me 11 bucks to ship, so which price destination on redirector 15 actually wins
+rotator price winner
+redirector 9 winning price
+rule 14 price test
+39 or 49, which earns more, smart link 12
+three checkouts behind one smart link, pick the best
+is the expensive checkout still ahead after refunds
+revenue per visitor by destination in rule 22
+subtract 6 dollars per sale and compare the checkouts
+should we keep charging 27 on the smart link
+our smart link sends people to checkouts at 19, 29 and 35 dollars, which one makes the most money
+fewer people buy at the expensive destination but each pays more, so tell me who comes out ahead
+smart link 16 sends people to a 25 and a 35 dollar checkout, give a verdict at 90 percent confidence
+which offer price won
+rule 4, which price
+did cheaper shop win
+half get sorted to the pricier shop, worth it
+does the second destination's higher price lose money
+rule 6's two prices, which makes more per visitor
+after refunds, was the 49 dollar destination still better
+the traffic sorter sends some people to a 27 dollar page and others to 37, which should we keep
+rule 3 in our splitter offers the same course at three amounts, which brings in the most per person
+each sale costs us 6 to ship, so taking that off, which destination's price in sorter 12 is better
+$47 or $67 offer
+rotator RPV by price
+redirector pricing winner
+rotator 30, 39 or 59 earning more per visitor
+rotator 12 rule 3, which price point wins
+net of refunds, which price on the split wins
+cogs 11 a unit, best price on rotator 9?
+splitting traffic between three order pages at 27, 37 and 47 through the redirector, which makes most money
+higher ticket converts worse but pays more, settle it for rotator 21 rule 2 with refunds counted
+media buyer wants to keep 99 on the smartlink, what do we risk per visitor versus 79
+which price wins, $39 or $49, on redirector rule 4
+price test results for rotator 6
+are we making more per visitor at the higher price
+is $97 beating $67 on the redirector
+revenue per visitor by price point, rotator 2 rule 5
+verdict on the 19/29/39 price split in my rotator
+does the cheaper offer earn more once refunds come off
+price experiment on rotator 11 with a $12 cost per sale
+is the price winner different by country on that redirector rule
+price test by device, phones vs desktops, rotator 3
+does the best price change by traffic source in the redirector test
+how many more visitors does each price need in the rotator price split
+which pricing link should I keep in the redirector rule
+how sure are we that $59 is the better price, rule 8
+price comparison between the redirector's destinations at 99% confidence
+what do I lose if I go with the $25 page and I'm wrong, rotator 9
+redirector destinations sell at different prices, which one is best
+can I end the pricing test on rotator 7 yet
+buyers, refunds and net revenue at each price in the redirector split
+find a 5% difference in revenue per visitor between prices in rule 12, how long will it take
+rotator 5 price test, this month only
+raise the price or not, going by the redirector test
+does charging $5 more hurt us on the rotator split
+best price among iOS visitors vs Android on rotator rule 3
+price winner per ad account for redirector 14
+rotator 10: compare $14.99 with $17.99, real clicks only
+fewer people buy at $79 but do we still earn more, per the rotator rule
+half our redirector traffic sees a $129 checkout and half $99, which earns more per visitor
+
+[rotator rule-create]
+add a redirector rule
+add a rotator rule
+new redirect rule
+redirect visitors by ip address
+Add a routing rule to a redirector/rotator (criteria + redirect targets)
+rotator rule-create
+add rule to rotator
+also route canada elsewhere
+new geo rule
+germans go to campaign 44 on smart link 6
+add a 50 50 split rule to redirector 9
+new condition on the smart link for australia
+mobile visitors need their own offer on splitter 9
+make a paused rule for france on redirector 3
+route brazil traffic to the portuguese offer
+got a better payout for japan so on geo link 12 add something that sends them to campaign 81
+i want one more condition on the push splitter, uk visitors split between campaigns 5 and 6 evenly
+keep the rules i have and just add spain to redirector 18, going to campaign 27
+add a rule
+route us visitors elsewhere
+new country rule
+send french clicks on splitter 7 to campaign 210
+smart link 12 needs one more condition for tablets
+put a paused rule on the redirector for now
+canadian traffic should go to its own offer
+give brazil a 70/30 share under splitter 3
+make mobile safari users land on a different page
+the smart link has no handling for australia yet, so give it an extra branch leading to campaign 88
+i want an extra branch on splitter 25 that catches spanish visitors and shares them between two offers
+leave the existing conditions alone and append one that takes iphone users to the mobile offer
+send canadians somewhere else
+separate page for australians
+one more sorter condition
+people from france should reach the french shop
+in sorter 4, mexico now goes to offer 88
+add to the splitter: phone users, different page
+split british visitors half and half between two shops
+our visitor sorter already handles germany and spain, now i'd also like italy to go to the italian page
+i want an extra condition in sorting link 7 for swiss visitors, kept off until their page is finished
+too many indian visitors land on a shop that doesn't ship there, make the sorter send them to offer 52
+give DE a route
+add mobile-only rule
+new canada routing rule
+send brazil clicks to the sweeps offer, redirector 7
+extra 50/50 rule on rotator 16 for iphones
+UK's been whitelisted, give it its own route
+bolt an australia path onto rotator 23, paused
+new advertiser only takes tier 1 android, add that condition to the splitter with their offer behind it
+france is falling through to default and EPC is garbage, give it a rule to campaign 118
+just got a japan payout of 14 bucks, put a jp route on redirector 2, don't touch the others
+
+[rotator rule-delete]
+remove one rule from a redirector
+drop a geo redirect rule
+stop routing a country separately
+Delete a routing rule from a redirector/rotator
+rotator rule-delete
+delete rule 14
+remove the canada rule
+drop a redirect rule
+take the france routing off geo link 8
+stop sending italy somewhere else, remove that part
+get rid of rules 22 and 23 please
+the geo condition for mexico isnt needed, remove it
+drop the offer split but keep the smart link
+what happens if i remove rule 31, preview
+the australia offer got capped for good so take just that country off smart link 12
+i put the same country in twice on the tier 1 link, get rid of the second one only
+rule 40 on the push splitter was a test, take it out and leave the others alone
+delete rule 41
+drop the italy rule
+remove a routing rule
+splitter 5 should stop treating japan differently
+take rules 60 and 61 off redirector 13
+that tablet condition is obsolete, get it out
+preview removing one branch from the smart link
+erase the spain branch but keep the smart link
+the uk offer is gone, remove its branch
+the poland offer closed, so the condition that sends people there has to go from splitter 20
+only one of the smart link's branches is wrong, get rid of it and leave the others alone
+let polish visitors fall through to the default by taking away the condition that catches them
+stop treating canadians differently
+drop the france condition
+remove just rule 31
+spanish shop closed, remove that line in the sorter
+take out only the obsolete condition in sorter 4
+stop singling out phone users, delete that rule
+clear rules 12 and 15 from the traffic sorter
+visitors from japan get sent to a dead page by a rule nobody needs, delete only that
+the weekend promo is over, please get rid of the single condition that sent people there, not the whole sorter
+i accidentally added the same country condition twice in sorter 9, remove the second and keep the first
+drop the DE route
+kill routing rule 55
+remove france from splitter
+advertiser pulled canada, take that rule off rotator 4
+lose rules 12 and 13 on redirector 6
+that android route is dead, pull just that one
+preview deleting rule 91 from rotator 15
+offer in spain got paused for good, strip its rule so ES clicks fall to the default
+keep the rotator, only bin the tablet rule, it hasn't seen a click since march
+duplicate US rules on redirector 20, the second never fires, remove that one entry
+
+[rotator rule-update]
+edit a redirect rule
+turn a routing rule off
+change where a rule sends visitors
+switch on split testing for rule
+Update a routing rule on a redirector/rotator
+rotator rule-update
+edit rotator rule 9
+pause the uk rule
+change weights to 80/20
+turn rule 17 back on for redirector 4
+rename the tier 2 rule on redirector 10
+german visitors should go to campaign 52 instead now
+shift more traffic to offer b in the split
+add ireland to the existing uk condition
+rule 13 should match canada now not the us
+the spain offer is down for a day, pause just spain on smart link 7 and dont delete it
+offer a is winning so change the existing 50 50 on the push splitter to 90 10
+i want split testing on for rule 19 of redirector 2 and the conditions stay the same
+pause rule 52
+rename a routing rule
+change the rule's weights
+make the share in branch 18 sixty forty
+branch 33 should also match new zealand
+swap the offer that the mexico branch points to
+reactivate the paused branch on smart link 10
+turn split testing on for rule 27
+edit one condition's country from sweden to norway
+offer 115 is capped today, so the existing india branch has to send people to offer 118 instead
+version b is losing, so shift more visitors to version a inside branch 45 of splitter 6
+i need to switch a single branch of the smart link off for the weekend without losing it
+pause the germany condition
+correct rule 14's country
+rename that sorter rule
+change the uk condition to include ireland too
+switch on the paused rule for switzerland
+italians reach the old shop, repoint that rule
+rule 22 should send most to page one
+the condition for dutch visitors is right but the page it leads to has moved, so correct that existing rule
+turn off the rule for american visitors for a few days without losing it, our warehouse is empty
+the rule splits people fifty fifty between two shops and i'd rather have eighty twenty now, please adjust it
+pause rule 55
+rule 8 weights 70/30
+rule 12, include NZ
+switch off the canada route on rotator 4
+rename rule 31 to tier1 desktop
+turn splitting on for rule 9, redirector 3
+swap the offer behind the germany rule
+cap hit at the advertiser, set that one uk rule inactive till midnight, don't delete it
+variant b is losing, shift rule 77 on rotator 14 to 20 percent there and 80 on a
+rule 18 matches US only, advertiser opened canada too, widen its criteria and leave the rest
+
+[rotator set-rules]
+redirector rules
+rotator rules
+rule order
+reorder rules
+weighted split
+split traffic by weight
+add a redirector rule
+Replace a redirector's whole rule set, in the order the rules are tried, in one write
+rotator set-rules
+Sends every rule the redirector is to have to PUT /rotators/{id}/rules, which writes the set in one transaction, as Setup › Redirector saves it:
+all of it, or nothing.
+The redirects try the rules in the order given;
+the first active rule whose criteria all match sends the visitor.
+Each rule needs a rule_name, at least one criterion (value ALL matches everyone) and at least one destination;
+a rule with more than one destination needs a weight on each, since the redirects split its visitors by weight whatever splittest says.
+An empty set, [], removes every rule;
+an object may also carry the other fields `rotator get --json` shows under data, written with the set in one transaction (both from server 1.9.81).
+--dry-run answers the set as it would be stored and what would change, writing nothing.
+replace all redirector rules
+overwrite the rule set
+reorder redirect rules
+load all rules for redirector 5 from rules.json
+put us first and the catch all last
+clear every rule off redirector 13 but keep it
+save the whole routing setup in one shot
+dry run my new rule list on redirector 8
+eu matches before germany does, reorder my geo link
+i rewrote all the geo routing in a file, swap out whats on smart link 9 with it completely
+rebuilding the tier 1 link, i want these six countries in this sequence and nothing else left over
+half my routing changes went through last time and the rest didnt, i want all or nothing for splitter 22
+replace all rotator rules
+reorder redirector rules
+write whole rule set
+put the mobile condition ahead of the country one
+load routing.json into splitter 28 in one go
+overwrite everything smart link 4 does with this json
+rules must be tried in a different order
+clear all branches of splitter 15 at once
+swap the entire routing table, all or nothing
+i exported the branches, edited five of them and now want to send them all back together
+the catch-all sits first and swallows everyone, so the sequence in smart link 9 has to be changed
+dry run a complete new list of branches for splitter 36 before the campaign goes live
+swap all sorter conditions
+check phones before countries
+redo entire rule list
+wrong condition is tried first, reorder all of them
+it should have these five rules, nothing else
+remove every rule but keep the sorter itself
+load my file as sorter 6's complete new rules
+the everyone else condition sits at the top so nobody reaches the country ones, rearrange the lot in one go
+visitors mustn't hit a half changed setup, so exchange all the old conditions for these new ones together
+show me what would be different if sorter 10 had exactly the conditions in newrules.json, and don't save yet
+push whole rotator ruleset
+overwrite redirector 4's rules
+rules.json onto rotator 12
+replace every rule on the smartlink in one shot
+reorder the rules so US gets tried first
+wipe all rules but keep the rotator
+dry run this full rule set against redirector 30
+we keep the geo routing in git, deploy that file to rotator 6 as the complete set, atomically
+rule order is wrong and catch-all fires before the geos, send back the full list resequenced
+rebuilding the nutra splitter from a spreadsheet, twenty rules, all or nothing, old ones should go
+replace a rotator's rules
+replace all the rules of my rotator
+replace the rule set on the redirector
+swap the rotator's rules for new ones
+
+[rotator split-test]
+rotator split test results
+which destination is winning
+which offer is winning the split
+Read a rotator rule's split test: which destination is ahead, how sure, and how much longer it needs
+rotator split-test
+A rotator rule with two destinations or more picks one per click by weight.
+This reads that split test from the clicks (the destination each one went to), from GET /rotators/{id}/rules/{ruleId}/split-test.
+For each version, the chance it really converts best and the conversion rate given up by keeping it if it does not (expected loss);
+for each challenger, its lift over the control with a range, the chance it beats the control, and a sequential test that stays right however often the test is read;
+a sample ratio mismatch check (did traffic split as the weights say);
+how many more clicks and days would find the smallest difference worth finding;
+and, when the versions earned in one currency, revenue per click compared the same way.
+verdict.summary says it in one sentence.
+No call is made before the test has run a week and has 30 conversions a version between them, and the summary of a held call quotes no chance.
+A version is the clicks that reached it in the window;
+a version with weight 0 is listed and not compared.
+A conversion is a click that kept a sale (one refunded in full does not count).
+Counts are real clicks (not filtered) unless --show says otherwise.
+Takes the window and the filters every report takes (all time when no window is given);
+a landing page's test counts from when its variants or weights were last set (counted_from).
+--confidence is how sure a verdict must be (a percent, default 95);
+--mde the smallest difference worth finding (a percent of the control's rate, default 10);
+--control the version compared against (default the first).
+Needs a key with read scope on reports.
+which offer is ahead
+rule 5 test verdict
+is offer b really beating offer a yet
+rotating two offers, how sure are we
+did my 50 50 split actually split evenly
+when can i stop the split on redirector 14
+which of my rotated offers converts best
+is the difference between my two offers just luck
+ive been rotating two diet offers for ten days on smart link 11, is there a real winner yet
+rule 7 sends traffic three ways, compare them against the original at 90 percent confidence for last30
+my buddy says call the offer split now, are there enough conversions or do i keep it running longer
+rotator test winner
+which destination is ahead
+rule 19 split results
+is offer a really better than offer b
+how sure are we about the redirector's leading offer
+can we stop testing on smart link 14 yet
+did traffic divide the way the weights say
+compare both offers in branch 30, mobile clicks only
+chance that the second offer beats the first
+two offers share the visitors of one smart link and the user asks which converts better
+we have been rotating three funnels for two weeks, is the difference real or just luck
+how many more clicks does the running comparison on smart link 22 need before i can call it
+is shop two better
+which destination to keep
+stop splitting visitors yet?
+rule 5's two shops, who's selling more often
+is the difference between those two destinations just luck
+when will the sorter's two pages have a winner
+did visitors really get divided evenly by rule 8
+our traffic sorter sent half the people to each of two offers for a month, which one won
+the second destination looks ahead but i've been burned by jumping too early, how certain is it for rule 17
+sorter 3 shares visitors between three pages, which persuades the most people and is it safe to choose
+rotator 6 winning offer
+rotator a/b significance
+offer b lift, rotator
+is the 50/50 on the smartlink conclusive yet
+can i kill offer c on redirector 11
+did rotator 8 traffic really split 50/50
+95 percent sure yet on rule 12's challenger?
+running two advertisers head to head on the same geo in redirector 19, who converts better and how sure
+buyer wants to call the offer split after three days, how many more clicks does rotator 5 need
+network b pays the same but feels hotter, chance it beats the control on rule 22, mobile only
+which destination is winning in rotator 4
+split test results for redirector rule 7
+is version B really better in my redirector test
+how much longer should the rotator test run
+did traffic split evenly between the redirector's destinations
+which offer converts best in the 50/50 rotator split
+is the redirector result statistically significant
+winner of the redirector ab test
+can I stop the rotator split now
+lift of offer B over offer A, redirector 12
+chance the challenger beats the control on rule 3
+use destination 15 as the control and read the test
+how risky is it to pick the current leader in rotator 8
+rotator split at 90% confidence
+rule 2 weights are 70/30 but the clicks don't look like it
+how many more clicks before I can call the redirector test
+which link in the rule has the better conversion rate and how sure are we
+three-way offer split on rotator 5, who's ahead
+redirector test, mobile traffic only
+offer split results in the US on rotator 9
+is there any real difference between the two offers in rule 11
+smallest difference I care about is 20%, is the rotator test done
+revenue per click for each version in the redirector rule
+rotator experiment readout for this month
+A/B result, redirector 3 rule 1
+should I send everyone to the second destination now
+do the two redirect targets perform the same
+I'm splitting clicks between two networks' versions of one offer through a redirector, who's better
+
+[rotator stats]
+which redirect rule earns most
+rotator clicks and profit by rule
+how is my redirector performing
+revenue from unmatched rotator visitors
+Show a rotator's performance: its totals, each rule, and its default (clicks no rule matched)
+rotator stats
+The Overview's Rotator Breakdown for one rotator, from GET /rotators/{id}/stats:
+clicks, leads, income, cost, net, EPC, conversion rate and ROI for the rotator, for each of its rules (the rule the click matched), and for its default.
+The rules and the default add up to the totals;
+a rule since deleted that still has clicks in the window is listed with deleted:
+Takes the window and the filters every report takes.
+Needs a key with read scope on rotators and reports.
+rotator 6 performance
+splitter profit this month
+clicks per rule
+which country rule on tier 1 makes money
+how much traffic fell through with no match
+income and roi for the push splitter yesterday
+is the canada rule on redirector 4 losing money
+how did smart link 12 do yesterday on mobile
+clicks that didnt match any rule on redirector 7
+i spent a lot through the worldwide link this month, show me epc and profit for each geo rule
+too many visitors seem to hit the fallback on redirector 15, whats the split between rules and default
+need clicks leads cost and net on the tier 1 splitter for last30, real clicks only not the filtered
+rotator 10 performance
+redirector earnings last week
+how much did each branch of redirector 6 make
+what share of clicks fell through to the fallback
+which branch in the smart link loses money
+roi of splitter 24 this month, bots excluded
+epc for every branch on the travel smart link
+are people actually matching our new canada branch
+the user wants to know what the splitter earned over the last 30 days, branch by branch
+income and cost for the smart link as a whole, plus the visitors nothing matched
+i added a rule on friday and need its leads and conversion rate compared with the others
+visitor sorter's results
+sorter 4's earnings
+best earning sorter rule
+how many went through the traffic splitter last week
+are most visitors hitting the fallback, not my conditions
+did the germany condition bring sales this month
+profit and loss for sorting link 13 since january
+i built conditions for six countries and wonder which of them actually see any visitors and which ones make money
+a lot of people seem to match nothing in the sorter, how many yesterday and did they buy anything
+the visitor splitter costs me money each day, show what came in and went out, condition by condition
+rotator EPC by rule
+redirector 14 ROI
+smartlink numbers last week
+how much traffic hits the default on rotator 6
+which geo rule is making money in the splitter
+rotator 21 profit this month, per rule
+clicks and leads each route got yesterday, redirector 3
+thinking of cutting dead routes, give me spend, income and net for each rule on rotator 17
+too much is falling through to the catch-all i reckon, show the share per rule for 30 days
+client asks what the smartlink earned in october excluding bots, totals plus rule level
+how is my rotator doing
+performance of each redirector rule
+which rule in rotator 2 makes the most money
+clicks that matched no rule in my redirector
+rotator 9 conversion rate per rule last month
+profit from the split traffic redirector this week
+is the default destination getting too many visitors
+epc for each rule of the geo redirector
+rotator totals for yesterday
+did the mobile rule earn more than the desktop rule
+how much did we spend through the smart link rotator
+leads per rule since november 10
+roi by rule for the US/CA rotator
+the canada rule, is it getting any clicks at all
+results of rules I already deleted from rotator 5
+rotator income all time
+worst performing rule in this redirector
+real clicks only, results by rule for rotator 12
+how much traffic falls through to the default
+rule by rule net for tablet visitors
+stats for one redirector, last 90 days
+filtered clicks on rotator 3's rules
+compare rules in the weekend offers rotator on revenue
+how did the rotator convert for traffic from google
+redirector 7 numbers this year
+what share of the rotator's sales comes from rule 1
+rotator cost and revenue for german visitors
+is anything in my offer rotation losing money, by rule
+
+[rotator test]
+where would a german visitor go
+simulate redirect rules by country
+why did this geo not match
+preview geo routing
+Show where a rotator routes traffic per geo (local rule evaluation)
+rotator test
+by the code alone (US) or in the brackets that end it (United States(US)).
+--explain shows per-criteria pass/fail and marks a value that names no code, which never matches.
+where does germany go
+test redirector geos
+simulate visitors by country
+someone in india clicks geo link 5, lands where
+do us and uk land right on redirector 8
+why isnt my france rule matching
+what offer would a brazilian see on link 11
+dry run my geo rules for tier 1 countries
+explain why australians hit the default on redirector 3
+about to launch and cant travel to 5 countries, tell me which offer each would get from my smart link
+a buyer in poland says he got the wrong page, walk me through each condition for pl on link 14
+changed the geo rules this morning, just want to confirm japan and korea both end up at the right campaign
+simulate a uk visitor
+where would germans land
+rotator 7 geo check
+which offer does someone from japan get
+try us, ca and au against the redirector
+explain why french traffic misses the rule
+predict the destination per country without sending clicks
+does my brazil condition work the way i think
+walk a visitor from india through rotator 32
+i changed the country rules and want to confirm that swedes would be sent to the swedish page
+a visitor in spain says he saw the wrong offer, so evaluate the redirector for that country
+before going live, show me the page each of five countries would reach through splitter 13
+where do norwegians land
+pretend visitors, five countries
+japan reaching right page?
+which page does someone tapping in brazil get
+show me where spaniards would be sent
+why don't british people match my uk condition
+sorter 6: which page for canada and australia
+i wrote rules for a dozen countries, where does each one end up before real people come
+a customer in new zealand says she got the wrong shop, where does the sorter send people there and why
+without real visitors, tell me which destination someone from india and someone from egypt would get from sorter 15
+where does BR land
+simulate geos, rotator 6
+rotator 9: DE,FR,UK
+which offer would a canadian get from redirector 4
+dry run the geo routing before i send traffic
+why isn't my mexico rule matching, explain it
+US and AU hitting the right campaigns, rotator 13?
+rewrote the splitter rules, tell me where each tier 1 country ends up without burning real clicks
+india keeps landing on the fallback instead of its own offer, walk the criteria pass by pass
+compliance needs proof that restricted geos never reach the casino page, run IR,KP,SY through redirector 8
+
+[rotator test-plan]
+rotator test end date
+how long should the rotator test run
+Size a rotator test
+rotator test-plan
+A rotator rule with two destinations or more, sized from its own clicks, from GET /rotators/{id}/rules/{ruleId}/test-plan:
+the baseline is the destinations' conversion rate, the traffic their clicks of the last 7 days of the window, the weights the rule's own, the start its first click.
+--baseline, --visitors-per-day and --start replace what it measured;
+A test plan says how big a split test has to be before it starts:
+With --end it checks the power at that day (power_check);
+with clicks already in, how far along it is (progress, by the version furthest behind).
+The visitors are what the split test results need to call the lift at --confidence (default 95) with --power (default 80):
+their sequential test, read as often as you like, two-sided, challengers sharing the confidence (Bonferroni), no call before a week and 30 conversions a version (settings.rule).
+Over 4 weeks is status warn, over 8 bad:
+long tests drift with seasons and cookie loss.
+Takes the window and filters every report takes;
+counts are real clicks unless --show says otherwise.
+Needs a key with read scope on reports.
+redirector test duration
+traffic needed offer split
+how long should two offers run against each other
+how many clicks before my offer split means something
+can redirector 6 rule 2 finish by january 15
+offer split at 40 cents a click, total cost
+how small a lift can my offer split catch
+how far along is the split on redirector 9
+starting an offer a versus offer b split on redirector 4, how many visitors does each side need first
+my push splitter gets maybe 300 clicks a day, is that enough to compare offers at 80 percent power
+before i burn budget rotating three offers, when would i realistically get an answer at 5 percent better
+visitors needed per destination
+how long to test
+how many days must the redirector split run
+will rule 25 have enough traffic by 2027-01-31
+what lift can rotator 11 detect in two weeks
+plan the sample for three offers behind splitter 15
+price an experiment on splitter 8, $0.40 a visitor
+clicks each destination needs to spot a 15% gain
+before we split the smart link between two offers, work out how many people each one needs
+the client wants an end date for the test on rotator 29, estimate it from current traffic
+our redirector only gets 300 clicks a day, is that enough to tell the two offers apart
+how long splitting visitors
+enough visitors comparing shops?
+sorter comparison, two weeks?
+how many visitors must each destination get first
+comparing two shops through a sorter, for how long
+can the sorter's comparison be finished by 15 march
+cost of finding out which destination is better
+we get about 300 people a day through the visitor sorter, enough to tell two offers apart this month
+i only care if one destination wins by a fifth, so how many people does rule 9 need
+the comparison in rule 4 has begun and my boss wants an end date, when could we fairly stop
+sample size, rotator 6
+offer split duration needed
+clicks needed, rule 12
+how many days before i can call redirector 9
+budget for the two-offer split at 0.40 a click
+is a friday cutoff enough power for rotator 15
+rule 3, visitors per arm for 15 percent lift
+about to split traffic between two advertisers on the smartlink, how big must it be to trust
+rotator 7 gets 600 clicks a day, can it even detect a 5 percent improvement by year end
+three offers on one rule feels slow, when does it finish and what would speed it up
+how many clicks does my rotator split need
+how long should the offer rotation test run
+sample size for splitting traffic between two offers in the redirector
+size the test on rotator 4 rule 11
+visitors needed per destination to detect a 15% lift
+how much traffic for an offer vs offer test in the rotator
+is the offer split going to be conclusive by february 10
+what will it cost to test two offers through the redirector at $1.10 a click
+plan the rotator rule test at 99% confidence
+raise the power to 90 on the offer rotation test, how many days
+weeks required for my three-offer rotation at 250 clicks daily
+redirector test length assuming a 1.5% conversion rate
+rotator test plan
+can the offer split finish faster
+what's the smallest difference between offers I could detect with the rotator's traffic
+do we have enough visitors to split test offers in the redirector
+clicks each destination needs before the rule's test can be trusted
+sizing the redirector split using only US clicks
+how long to compare two networks' offers with an even rotator split
+rotator split test duration on last 14 days of traffic
+is running this rotation for 6 weeks a bad idea
+what could the offer rotation pick up if I stop it next friday
+desktop traffic only, visitors needed for the rotator test
+plan an 80/20 offer split on my rotator rule and tell me the days
+find out if rule 9's destinations get enough clicks for a real test
+
+[rotator test-plan | rotator split-test]
+when can I call the redirector rule's test done
+how far along is the split between destinations on rule 6
+offer test began november 20, tell me its planned end date
+
+[rotator trace]
+which links send traffic to rotator
+what uses this redirector
+links in and out of rotator
+Show the trackers that feed a rotator and where it routes
+rotator trace
+what feeds splitter 6
+links using a redirector
+trace redirector 9
+which tracking links go into the push splitter
+is anything still sending traffic to geo link 13
+show the path in and out of redirector 7
+what breaks upstream if i touch redirector 18
+which ads links point at our geo router
+see whats connected to splitter 4 both ends
+i want to retire redirector 21 but need to know if any live tracking links still run through it
+draw me the chain for the worldwide redirector, which links come in and which offers it goes out to
+traffic is showing up on redirector 10 and i dont know from where, which trackers are pointed at it
+trace rotator 17
+what feeds this redirector
+links using rotator 4
+which links send people into redirector 22
+follow the path from ad links through splitter 6
+is anything still pointing at splitter 9
+map where redirector 15 gets and sends its traffic
+what would break if i removed this splitter
+show upstream links and downstream offers for splitter 27
+i want to retire a redirector and must know first which live links depend on it
+someone built this funnel years ago, draw out what goes into router 12 and where it comes out
+clicks reach an offer i do not recognise via the splitter, show me the whole chain
+links feeding this sorter
+what feeds sorter 5
+traffic splitter used where?
+changing the visitor sorter affects which ad links
+which ads bring people into redirector 12
+show paths into and out of sorting link 8
+is anything still sending people to the old sorter
+i'm scared an ad still depends on this visitor sorter, show what comes in and where it goes
+i need a map of ad links going into the splitter and out to shops, for sorter 2
+visitors keep appearing in our sorting link and i have no idea which of our links they arrive through
+what feeds rotator 8
+links hitting redirector 5
+rotator 12 upstream, downstream
+which trackers send into the LATAM splitter
+follow the path through smartlink 20 end to end
+who's still sending clicks to redirector 3
+before i pull rotator 7, what depends on it
+one taboola link goes into the splitter i think, show me the sources in and the offers out
+clicks are landing on the wrong advertiser, map which tracking links enter rotator 16 and where they exit
+documenting the funnel for the client, need the wiring around redirector 10, inbound links and destinations
+
+[rotator update]
+rename a redirector
+change rotator fallback offer
+set where unmatched visitors go
+Update a redirector/rotator's name or defaults
+rotator update
+new name rotator 6
+change redirector default
+change fallback url
+unmatched traffic should go to campaign 33 now
+point redirector 5s default at landing page 12
+call smart link 8 Push EU instead
+the fallback offer died, swap it for another one
+send everyone who matches no rule to our homepage
+redirector 14 default is wrong, make it https://shop.example.com
+the catch all offer on our worldwide splitter got paused, set the leftover traffic to campaign 61 instead
+dont touch the geo rules, just change where redirector 19 sends people when nothing matches
+rebranding everything so the redirector called Test123 needs a proper name, make it Keto Tier 1
+rename rotator 8
+change the default destination
+new redirector fallback
+unmatched visitors should go to campaign 63 now
+switch splitter 20's fallback to landing page 7
+the smart link needs a clearer label
+fallback url is dead, point it somewhere else
+call splitter 11 Winter Deals instead
+people nothing catches must land on our new site
+the fallback offer on the smart link was shut down, so use a different one and leave the branches alone
+our smart link is still called test2, label it properly for the client before the review call
+whatever falls through on rotator 35 has to reach https://shop.example.com from this afternoon
+everyone else to homepage
+rename the traffic sorter
+change sorter 7's fallback
+unmatched people see a dead page, change it
+call it summer visitors rather than test 1
+people fitting no condition should get offer 40
+make our contact page the catch-all of sorter 3
+the shop we used for people who don't fit any rule has closed, so point those leftovers to example.com
+i misspelled the name of our visitor sorting link and clients can see it, please correct it to spring launch
+leave the country conditions as they are, only change where the remaining people go, they should see landing page 16
+change rotator 8 fallback
+rename redirector 5
+new catch-all, rotator 12
+unmatched clicks should go to lander 9 now
+default offer died, switch redirector 3's backup url
+call rotator 17 "push tier 2" instead
+stop dumping leftover geos on the advertiser's homepage
+fallback offer capped out, repoint the default on the nutra splitter to campaign 212, rules stay as is
+clean up naming, redirector 26 should follow our vertical-geo-source convention, call it sweeps-latam-pops
+no rule matches half this traffic and it dies on a 404, give rotator 11 a working default url
+edit a rotator
+update a rotator
+change a rotator
+modify a rotator
+edit rotator settings
+rename a rotator
+edit a redirector
+update a redirector
+change a redirector
+modify a redirector
+edit redirector settings

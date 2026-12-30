@@ -7,14 +7,9 @@ AUTH::require_permissions('access_to_setup_section');
 
 $slack = false;
 
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 202_users.user_name AS username FROM 202_users WHERE 202_users.user_id = '".$mysql['user_own_id']."'";
-$user_result = $db->query($user_sql);
-if ($user_result === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_result, $user_sql);
+$queries = new \Prosper202\Database\PageQueries($db);
+$accountId = (int) $_SESSION['user_id'];
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]);
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
@@ -40,7 +35,7 @@ if (isset($_GET['autocomplete']) && isset($_GET['type']) && isset($_GET['query']
 	} elseif (\Prosper202\Rotator\SeenValues::suggests($suggestType)) {
 		try {
 			$suggestions = \Prosper202\Rotator\SeenValues::matching(
-				new \Prosper202\Database\Connection($db), (int) $mysql['user_id'], $suggestType, $suggestQuery, time()
+				$queries->connection, $accountId, $suggestType, $suggestQuery, time()
 			);
 		} catch (\Throwable $suggestError) {
 			error_log('rotator.php: the seen ' . $suggestType . ' values could not be read: ' . $suggestError->getMessage());
@@ -76,21 +71,19 @@ if (isset($_POST['post_rules']) && $_POST['post_rules'] == true && isset($_POST[
         if (!is_array($rule) || !$listed($rule['criteria'] ?? null) || !$listed($rule['redirects'] ?? null)) {
             die("ERROR");
         }
-		$rule_empty = count($rule) != count(array_filter($rule));
-		if ($rule_empty) {
+		if (!p202_rotator_fields_filled($rule)) {
 			die("ERROR");
 		}
-			foreach ($rule['criteria'] as $criteria) {
-				if (!is_array($criteria) || count($criteria) != count(array_filter($criteria))) {
-					die("ERROR");
-				}
+		foreach ($rule['criteria'] as $criteria) {
+			if (!is_array($criteria) || !p202_rotator_fields_filled($criteria)) {
+				die("ERROR");
 			}
-
-			foreach ($rule['redirects'] as $redirect) {
-				if (!is_array($redirect) || count($redirect) != count(array_filter($redirect))) {
-					die("ERROR");
-				}
+		}
+		foreach ($rule['redirects'] as $redirect) {
+			if (!is_array($redirect) || !p202_rotator_fields_filled($redirect)) {
+				die("ERROR");
 			}
+		}
 	}
 
 	$refuse = static function (?string $reason = null): never {
@@ -104,7 +97,7 @@ if (isset($_POST['post_rules']) && $_POST['post_rules'] == true && isset($_POST[
 	$rotator_id = (int) $rawRotatorId;
 
 	// A destination is a URL or one of the account's live campaigns or landing pages, a held one too.
-	$destinationOwned = static function (string $type, $value) use ($db, $mysql, $refuse): void {
+	$destinationOwned = static function (string $type, $value) use ($queries, $accountId, $refuse): void {
 		if ($type === 'monetizer') {
 			$refuse('The auto-monetizer is no longer offered as a destination: choose a campaign, a landing page or a URL.');
 		}
@@ -120,7 +113,7 @@ if (isset($_POST['post_rules']) && $_POST['post_rules'] == true && isset($_POST[
 		$sql = $type === 'campaign'
 			? "SELECT 1 FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ? AND COALESCE(aff_campaign_deleted, 0) = 0 LIMIT 1"
 			: "SELECT 1 FROM 202_landing_pages WHERE landing_page_id = ? AND user_id = ? AND COALESCE(landing_page_deleted, 0) = 0 LIMIT 1";
-		if (!p202_rotator_row_exists($db, $sql, [(int) $value, (int) $mysql['user_id']])) {
+		if ($queries->row($sql, 'ii', [(int) $value, $accountId]) === null) {
 			$refuse();
 		}
 	};
@@ -133,7 +126,7 @@ if (isset($_POST['post_rules']) && $_POST['post_rules'] == true && isset($_POST[
 
 	// The API's set path writes the default and the rules under the redirector's lock, or nothing;
 	// it refuses an id that is not this redirector's own.
-	$names = p202_rotator_destination_names($db, (int) $mysql['user_id']);
+	$names = p202_rotator_destination_names($queries, $accountId);
 	$payload = p202_rotator_page_payload((string) $_POST['default_type'], (string) $_POST['defaults'], $_POST['data'], $names);
 	// Leaving out a saved rule removes it, which the page offers only with remove_rotator_rule.
 	$mayRemoveRules = static function () use ($userObj): void {
@@ -142,7 +135,7 @@ if (isset($_POST['post_rules']) && $_POST['post_rules'] == true && isset($_POST[
 		}
 	};
 	try {
-		$saved = (new \Api\V3\Controllers\RotatorsController($db, (int) $mysql['user_id']))
+		$saved = (new \Api\V3\Controllers\RotatorsController($db, $accountId))
 			->setDefaultAndRules($rotator_id, $payload, $mayRemoveRules);
 	} catch (\Api\V3\Exception\ValidationException $e) {
 		$refuse(p202_rotator_refusal($e));
@@ -153,7 +146,8 @@ if (isset($_POST['post_rules']) && $_POST['post_rules'] == true && isset($_POST[
 		die($e->getMessage());
 	} catch (\Api\V3\Exception\DatabaseException | \Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception $e) {
 		$cause = $e->getPrevious() !== null ? $e->getPrevious()->getMessage() : $e->getMessage();
-		record_mysql_error($db, 'saving the rules of redirector ' . $rotator_id, $cause);
+		// The database error page, whichever class brought the failure.
+		throw new \Prosper202\Database\Exceptions\QueryException('Saving the rules of redirector ' . $rotator_id . ' failed: ' . $cause, 0, $e);
 	}
 
 	if ($slack && (string) $saved['data']['rotator']['name'] !== '') {
@@ -168,6 +162,25 @@ if (isset($_POST['post_rules']) && $_POST['post_rules'] == true && isset($_POST[
 	header('Content-Type: text/plain; charset=utf-8'); // the list repeats what was typed
 	echo $rewritesJson === false ? 'DONE' : "DONE\n" . $rewritesJson;
 
+}
+
+/**
+ * Whether every field the editor posted holds something: a list that is not
+ * empty or a string that is not ''. "0" is a value (a weight of 0 pauses a
+ * destination, and the API stores it), so this is not array_filter()'s
+ * truthiness, which refused it; what a value may be is planRule()'s to say.
+ *
+ * @param array<array-key, mixed> $fields
+ */
+function p202_rotator_fields_filled(array $fields): bool
+{
+	foreach ($fields as $value) {
+		if (is_array($value) ? $value === [] : (!is_string($value) || $value === '')) {
+			return false;
+		}
+	}
+
+	return true;
 }
 
 /**
@@ -193,10 +206,10 @@ function p202_rotator_rewrites(array $normalized): array
  *
  * @return callable(string, mixed): ?string 'campaign' or 'lp', and an id
  */
-function p202_rotator_destination_names(mysqli $db, int $userId): callable
+function p202_rotator_destination_names(\Prosper202\Database\PageQueries $queries, int $userId): callable
 {
 	$found = [];
-	return static function (string $type, mixed $id) use ($db, $userId, &$found): ?string {
+	return static function (string $type, mixed $id) use ($queries, $userId, &$found): ?string {
 		if (($type !== 'campaign' && $type !== 'lp') || !is_scalar($id) || (int) $id <= 0) {
 			return null;
 		}
@@ -205,10 +218,7 @@ function p202_rotator_destination_names(mysqli $db, int $userId): callable
 			$sql = $type === 'campaign'
 				? 'SELECT aff_campaign_name FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ? LIMIT 1'
 				: "SELECT landing_page_nickname FROM 202_landing_pages WHERE landing_page_id = ? AND user_id = ? AND landing_page_deleted = '0' LIMIT 1";
-			$conn = new \Prosper202\Database\Connection($db);
-			$stmt = $conn->prepareWrite($sql);
-			$conn->bind($stmt, 'ii', [(int) $id, $userId]);
-			$row = $conn->fetchOne($stmt);
+			$row = $queries->row($sql, 'ii', [(int) $id, $userId]);
 			$found[$key] = $row === null ? null : (string) array_values($row)[0];
 		}
 
@@ -302,20 +312,4 @@ function p202_rotator_refusal(\Api\V3\Exception\ValidationException $e): string
 	}
 
 	return implode(' ', $parts);
-}
-
-/**
- * Whether `$sql` (integer placeholders only) finds a row, read from the
- * primary. A statement that cannot run is an error, not "no row" (CLAUDE.md
- * #1): Connection throws on a failed prepare, execute or get_result, so a
- * failure never reads as a refusal it did not decide.
- *
- * @param list<int> $ids
- */
-function p202_rotator_row_exists(mysqli $db, string $sql, array $ids): bool
-{
-	$conn = new \Prosper202\Database\Connection($db);
-	$stmt = $conn->prepareWrite($sql);
-	$conn->bind($stmt, str_repeat('i', count($ids)), $ids);
-	return $conn->fetchOne($stmt) !== null;
 }

@@ -6,11 +6,16 @@ namespace Api\V3\Support;
 
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\SyncException;
+use Api\V3\RequestContext;
 use Prosper202\Database\InstallId;
 
 class ServerStateStore implements QuotaStore
 {
-    private const int DEFAULT_RETENTION = 5000;
+    public const int DEFAULT_RETENTION = 5000;
+
+    /** Which key made a change ('' for a page): kept for changesByKey(), not served by the feed. */
+    private const string KEY_REF = 'key_ref';
 
     /**
      * A change is recorded by rewriting the file it goes in, so an entity's
@@ -86,6 +91,16 @@ class ServerStateStore implements QuotaStore
     /** How long a restored-* directory that could not be removed waits before it is tried again. */
     private const int SET_ASIDE_RETRY_SECONDS = 86400;
     private const string SET_ASIDE_NAME = '/\Arestored-(\d{8}T\d{6}Z)-[0-9a-f]{6}\z/';
+
+    /** A sync job's statuses once it has ended; none of them changes again. */
+    public const array FINISHED_JOB_STATUSES = ['succeeded', 'failed', 'cancelled', 'partial'];
+
+    /**
+     * How long a settled sync job (settleJob()) and its event log are kept
+     * after it was settled (documentation/api/16-sync.md). Longer than an
+     * Idempotency-Key replays the 202 that names it.
+     */
+    public const int SETTLED_JOB_KEPT_SECONDS = 30 * 86400;
 
     private readonly string $baseDir;
 
@@ -793,7 +808,8 @@ class ServerStateStore implements QuotaStore
         }
         $epoch = $this->noteRestoreSensitiveWrite();
         $path = $this->changesPath($entity);
-        $this->mutateJsonFile($path, ['next_seq' => 1, 'items' => []], function (array $state) use ($entity, $changes, $actorUserId, $epoch): array {
+        $keyRef = RequestContext::apiKeyRef();
+        $this->mutateJsonFile($path, ['next_seq' => 1, 'items' => []], function (array $state) use ($entity, $changes, $actorUserId, $keyRef, $epoch): array {
             $committedRecent = count($state['items']);
             foreach ($changes as [$operation, $record]) {
                 $json = json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -811,6 +827,7 @@ class ServerStateStore implements QuotaStore
                     'changed_at' => gmdate('c'),
                     'changed_at_epoch' => time(),
                     'actor_user_id' => $actorUserId,
+                    self::KEY_REF => $keyRef,
                     'natural_key_digest' => sha1($json),
                     'record' => $record,
                 ], $epoch);
@@ -897,6 +914,7 @@ class ServerStateStore implements QuotaStore
                 continue;
             }
 
+            unset($item[self::KEY_REF]);
             $filtered[] = $item;
         }
 
@@ -921,9 +939,68 @@ class ServerStateStore implements QuotaStore
         ];
     }
 
-    public function createJob(array $payload, int $actorUserId): array
+    /**
+     * What the feed of $entity holds of each of these keys: the newest $limit
+     * changes, newest first, by the record's name and id, and the times of the
+     * oldest and the newest change it holds.
+     *
+     * @param list<string> $keyRefs Auth::apiKeyRef()
+     * @return array<string, array{first_at: int, last_at: int, changes: list<array{entity: string, operation: string, at: int, user_id: int, id: string, name: ?string}>}>
+     */
+    public function changesByKey(string $entity, string $idField, ?string $nameField, array $keyRefs, int $limit): array
     {
-        $jobId = bin2hex(random_bytes(16));
+        $this->checkAgainstARestore();
+        $path = $this->changesPath($entity);
+        if (!is_file($path)) {
+            return [];
+        }
+        $raw = file_get_contents($path);
+        if ($raw === false || $raw === '') {
+            throw new DatabaseException('State file ' . basename($path) . ' could not be read');
+        }
+        // A full feed is tens of megabytes decoded, and most hold nothing of these keys.
+        $named = false;
+        foreach ($keyRefs as $ref) {
+            $named = $named || str_contains($raw, $ref);
+        }
+        $state = $named ? json_decode($raw, true) : null;
+        if ($named ? !is_array($state) || !is_array($state['items'] ?? null) : !json_validate($raw)) {
+            throw new DatabaseException('State file ' . basename($path) . ' is not a change feed');
+        }
+        unset($raw);
+        $wanted = array_flip($keyRefs);
+        $found = [];
+        foreach (array_reverse($state['items'] ?? []) as $item) {
+            $ref = is_array($item) ? ($item[self::KEY_REF] ?? '') : '';
+            if (!is_string($ref) || !isset($wanted[$ref])) {
+                continue;
+            }
+            $at = (int)($item['changed_at_epoch'] ?? 0);
+            $found[$ref] ??= ['first_at' => $at, 'last_at' => $at, 'changes' => []];
+            $found[$ref]['first_at'] = min($found[$ref]['first_at'], $at);
+            $found[$ref]['last_at'] = max($found[$ref]['last_at'], $at);
+            if (count($found[$ref]['changes']) >= $limit) {
+                continue;
+            }
+            $record = is_array($item['record'] ?? null) ? $item['record'] : [];
+            $id = $record[$idField] ?? '';
+            $name = $nameField === null ? null : ($record[$nameField] ?? null);
+            $found[$ref]['changes'][] = [
+                'entity' => $entity,
+                'operation' => (string)($item['operation'] ?? ''),
+                'at' => $at,
+                'user_id' => (int)($item['actor_user_id'] ?? 0),
+                'id' => is_scalar($id) ? (string)$id : '',
+                'name' => is_string($name) && $name !== '' ? $name : null,
+            ];
+        }
+
+        return $found;
+    }
+
+    public function createJob(array $payload, int $actorUserId, ?string $jobId = null): array
+    {
+        $jobId ??= bin2hex(random_bytes(16));
         $job = [
             'job_id' => $jobId,
             'status' => 'queued',
@@ -963,6 +1040,14 @@ class ServerStateStore implements QuotaStore
     {
         if (!isset($job['job_id'])) {
             throw new DatabaseException('Job payload missing job_id');
+        }
+        // A job written back to a status before its end is not settled: a
+        // marker left on it would hide it from the worker and prune it.
+        if (!in_array((string)($job['status'] ?? ''), self::FINISHED_JOB_STATUSES, true)) {
+            $marker = $this->settledJobsDir() . '/' . $this->slug((string)$job['job_id']);
+            if (is_file($marker) && !@unlink($marker)) {
+                throw new DatabaseException('Could not unsettle sync job ' . (string)$job['job_id']);
+            }
         }
         $job = self::stamped($job, $this->noteRestoreSensitiveWrite());
         $this->mutateJsonFile($this->jobPath((string)$job['job_id']), [], static function (array $current) use ($job): array {
@@ -1130,11 +1215,18 @@ class ServerStateStore implements QuotaStore
         return null;
     }
 
-    /** @return array<int, array<string, mixed>> newest first */
-    public function listStagedChangesForUser(int $userId): array
+    /**
+     * @param bool $strict throw where the file cannot be read, rather than answer that there is none
+     * @return array<int, array<string, mixed>> newest first
+     */
+    public function listStagedChangesForUser(int $userId, bool $strict = false): array
     {
         $this->checkAgainstARestore();
-        $state = $this->readJsonFile($this->stagedChangesPath($userId), ['items' => []]);
+        $path = $this->stagedChangesPath($userId);
+        $state = $this->readJsonFile($path, ['items' => []], $strict);
+        if ($strict && !is_array($state['items'] ?? null)) {
+            throw new DatabaseException('State file ' . basename($path) . ' holds no list of proposed changes');
+        }
         $items = array_values(array_filter($state['items'] ?? [], 'is_array'));
         usort($items, static fn(array $a, array $b): int => ((int)($b['created_at_epoch'] ?? 0)) <=> ((int)($a['created_at_epoch'] ?? 0)));
         return $items;
@@ -1286,7 +1378,7 @@ class ServerStateStore implements QuotaStore
 
         if (!flock($fh, LOCK_EX | LOCK_NB)) {
             fclose($fh);
-            throw new DatabaseException('Sync lock is already held for this source/target pair');
+            throw SyncException::pairBusy();
         }
 
         return static function () use ($fh): void {
@@ -1388,16 +1480,114 @@ class ServerStateStore implements QuotaStore
         return is_array($item) && (int) ($item['expires_at'] ?? 0) >= time();
     }
 
-    /** @return array<int, array<string, mixed>> */
+    /**
+     * The jobs with one of $statuses (all when empty). Asked only for
+     * statuses a job has before it ends, settled jobs are skipped unopened.
+     *
+     * @return array<int, array<string, mixed>>
+     */
     public function listJobs(array $statuses = [], int $limit = 50): array
+    {
+        $unfinishedOnly = $statuses !== [] && array_intersect($statuses, self::FINISHED_JOB_STATUSES) === [];
+
+        return $this->readJobs($statuses, $limit, $unfinishedOnly);
+    }
+
+    /**
+     * Every job not settled, whatever its status: the worker's list. A job
+     * that ended is in it until the worker settles it.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listUnsettledJobs(): array
+    {
+        return $this->readJobs([], 0, true);
+    }
+
+    /**
+     * Mark a job that has ended, and holds no keys, as one the worker and
+     * the queued lookups skip unopened; pruneSettledJobs() removes it later.
+     */
+    public function settleJob(string $jobId): void
+    {
+        $job = $this->getJob($jobId);
+        if ($job === null || !in_array((string)($job['status'] ?? ''), self::FINISHED_JOB_STATUSES, true)) {
+            throw new \LogicException('Only a job that has ended is settled: ' . $jobId);
+        }
+        $this->ensureDir($this->settledJobsDir());
+        if (file_put_contents($this->settledJobsDir() . '/' . $this->slug($jobId), '') === false) {
+            throw new DatabaseException('Could not settle sync job ' . $jobId);
+        }
+    }
+
+    /**
+     * Remove every job settled more than $olderThanSeconds ago: its record,
+     * its event log and their lock files. The number removed.
+     */
+    public function pruneSettledJobs(int $olderThanSeconds = self::SETTLED_JOB_KEPT_SECONDS, ?int $now = null): int
+    {
+        $this->checkAgainstARestore();
+        $cutoff = ($now ?? time()) - $olderThanSeconds;
+        $removed = 0;
+        foreach (@scandir($this->settledJobsDir()) ?: [] as $name) {
+            $marker = $this->settledJobsDir() . '/' . $name;
+            if ($name === '.' || $name === '..' || !is_file($marker)) {
+                continue;
+            }
+            $settledAt = @filemtime($marker);
+            if ($settledAt === false || $settledAt >= $cutoff) {
+                continue;
+            }
+            $record = $this->dir('jobs') . '/' . $name . '.json';
+            $events = $this->dir('jobs') . '/' . $name . '.events.json';
+            // Under the run's lock, and only a job still ended: a run that
+            // holds it can yet requeue it.
+            $release = $this->tryJobLock($name);
+            if ($release === null) {
+                continue; // tried again by the next run
+            }
+            try {
+                $job = is_file($record) ? $this->readJsonFile($record, []) : null;
+                if ($job !== null && !in_array((string)($job['status'] ?? ''), self::FINISHED_JOB_STATUSES, true)) {
+                    if (!@unlink($marker)) {
+                        throw new DatabaseException('Could not unsettle sync job ' . $name);
+                    }
+                    continue;
+                }
+                foreach ([$record, $events] as $file) {
+                    if (is_file($file) && !@unlink($file)) {
+                        continue 2; // kept, and tried again by the next run
+                    }
+                }
+                @unlink($marker);
+            } finally {
+                $release();
+            }
+            $this->unlinkUnheldLock($record . '.lock');
+            $this->unlinkUnheldLock($events . '.lock');
+            $this->unlinkUnheldLock($this->dir('locks') . '/job-' . $name . '.lock');
+            $removed++;
+        }
+
+        return $removed;
+    }
+
+    private function settledJobsDir(): string
+    {
+        return $this->dir('jobs') . '/settled';
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private function readJobs(array $statuses, int $limit, bool $skipSettled): array
     {
         $this->checkAgainstARestore();
         $files = glob($this->dir('jobs') . '/*.json') ?: [];
         sort($files, SORT_STRING);
+        $settled = $skipSettled ? array_flip(@scandir($this->settledJobsDir()) ?: []) : [];
 
         $rows = [];
         foreach ($files as $path) {
-            if (str_ends_with($path, '.events.json')) {
+            if (str_ends_with($path, '.events.json') || isset($settled[basename($path, '.json')])) {
                 continue;
             }
             $job = $this->readJsonFile($path, []);
@@ -1427,6 +1617,12 @@ class ServerStateStore implements QuotaStore
      */
     public function acquireJobLock(string $jobId): callable
     {
+        return $this->tryJobLock($jobId) ?? throw new DatabaseException('Job is already being processed');
+    }
+
+    /** The job's run lock, or null when another process holds it. */
+    public function tryJobLock(string $jobId): ?callable
+    {
         $path = $this->dir('locks') . '/job-' . $this->slug($jobId) . '.lock';
         $fh = fopen($path, 'c+');
         if ($fh === false) {
@@ -1434,7 +1630,7 @@ class ServerStateStore implements QuotaStore
         }
         if (!flock($fh, LOCK_EX | LOCK_NB)) {
             fclose($fh);
-            throw new DatabaseException('Job is already being processed');
+            return null;
         }
 
         return static function () use ($fh): void {
@@ -1558,14 +1754,14 @@ class ServerStateStore implements QuotaStore
     /**
      * Soft per-source rate limit for unauthenticated endpoints.
      *
-     * The bucket is keyed on the validated TCP peer address (REMOTE_ADDR),
-     * never on client-supplied headers: X-Forwarded-For is attacker-chosen
-     * on an open endpoint, so keying on it lets a flooder mint a fresh
-     * bucket per request — the limit never fires AND every spoofed value
-     * becomes a state file (the p13n endpoints' "never raw spoofable
-     * headers" rule). Behind a TLS-terminating proxy the peer is the proxy,
-     * so callers size $maxPerWindow as an aggregate ceiling, not a
-     * per-device one.
+     * The bucket is keyed on the client VisitorIp::fromServer() names: the
+     * TCP peer (REMOTE_ADDR), or behind a proxy listed in
+     * P202_TRUSTED_PROXIES the client that proxy saw. Never on a header
+     * from any other peer: X-Forwarded-For is attacker-chosen on an open
+     * endpoint, so keying on it lets a flooder mint a fresh bucket per
+     * request — the limit never fires AND every spoofed value becomes a
+     * state file. Behind a proxy nobody listed the peer is the proxy, so
+     * callers size $maxPerWindow as an aggregate ceiling too.
      *
      * Soft means the limiter's own failure never blocks the request:
      * returns the retry-after seconds when the limit is exceeded, and null
@@ -1623,13 +1819,13 @@ class ServerStateStore implements QuotaStore
     }
 
     /**
-     * The bucket of a soft per-source limit: the validated TCP peer, or one
+     * The bucket of a soft per-source limit: the client (VisitorIp), or one
      * shared bucket when there is none (CLI, misconfigured SAPI) rather than
      * an attacker-nameable one.
      */
     private static function softIpBucket(string $prefix, ?string $peerIp): string
     {
-        $ip = $peerIp ?? (string)($_SERVER['REMOTE_ADDR'] ?? '');
+        $ip = $peerIp ?? \Prosper202\Http\VisitorIp::fromServer($_SERVER);
         if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
             $ip = 'unknown';
         }
@@ -1920,15 +2116,29 @@ class ServerStateStore implements QuotaStore
     }
 
     /**
+     * The operator's directory as P202_SERVER_STATE_DIR names it, or null
+     * when it is unset. The one read of the variable: a store keeps its
+     * records in the install's directory inside it (installDirectoryIn()).
+     */
+    public static function operatorDirectory(): ?string
+    {
+        $env = getenv('P202_SERVER_STATE_DIR');
+        if (!is_string($env) || trim($env) === '') {
+            return null;
+        }
+        $dir = rtrim(trim($env), '/');
+
+        return $dir === '' ? '/' : $dir;
+    }
+
+    /**
      * @param (\Closure(): string)|null $installId
      */
     private function resolveDefaultBaseDir(?\Closure $installId): string
     {
-        $env = getenv('P202_SERVER_STATE_DIR');
-        if (is_string($env) && trim($env) !== '') {
-            $operatorDir = rtrim(trim($env), '/');
-
-            return self::installDirectoryIn($operatorDir === '' ? '/' : $operatorDir, $installId);
+        $operatorDir = self::operatorDirectory();
+        if ($operatorDir !== null) {
+            return self::installDirectoryIn($operatorDir, $installId);
         }
 
         // The temp dir is machine-wide, so the default is scoped by instance
@@ -1940,32 +2150,17 @@ class ServerStateStore implements QuotaStore
         $tmp = rtrim((string)sys_get_temp_dir(), '/');
         $legacy = $tmp . '/p202-api-v3-state';
 
-        // A process with no database identity in scope (a test run, a script
-        // that loads the configuration inside a function) reads and writes a
-        // different store than the web tier, with no error at all, so it
-        // says so once per process (error pattern #3).
-        //
-        // The unscoped path is NOT $legacy. It was, and $legacy is what a
-        // new instance with no directory of its own used to adopt (it no
-        // longer adopts anything, below): every process without an identity
-        // kept writing the directory the next instance installed on the host
-        // took as its own. Measured: an identity-less store's create
-        // replayed, and its staged DELETE listed, in a brand-new instance on
-        // another database.
+        // A process with no database name in scope (a test run, a script that
+        // loads the configuration inside a function) refuses. It used one
+        // "unscoped" directory, which every such process on the host shared,
+        // whatever install or test run it was (CLAUDE.md #11).
         global $dbname, $dbhost;
         if (!is_string($dbname) || trim($dbname) === '') {
-            $unscoped = $legacy . '-unscoped';
-            static $warned = false;
-            if (!$warned) {
-                $warned = true;
-                error_log(
-                    'p202: no database identity in scope when resolving the v3 API state directory; '
-                    . 'using the unscoped path ' . $unscoped . '. A process that reaches this reads '
-                    . 'different state than the web tier — load 202-config.php at file scope, or '
-                    . 'set P202_SERVER_STATE_DIR.'
-                );
-            }
-            return self::privateTempDirectory($unscoped);
+            throw new DatabaseException('', new \LogicException(
+                'The default API state directory is named by the database, and no database name ($dbname) is in'
+                . ' scope: load 202-config.php at file scope, set P202_SERVER_STATE_DIR, or give the store a'
+                . ' directory.'
+            ));
         }
         $host = is_string($dbhost) ? $dbhost : '';
 

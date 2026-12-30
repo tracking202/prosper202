@@ -1,0 +1,36 @@
+{
+  "cases": [
+    {
+      "id": "deliveries-001-has-the-webhook-been-sent",
+      "priority": "medium",
+      "state": "seeded fixture; setup makes a webhook to https://hooks.example.com/eval-deliveries for revenue.recorded and records one $5.00 purchase, so one delivery is queued to a host that answers nothing",
+      "setup": [
+        "for id in $(p202 ltv webhooks list --json | jq -r '.data[] | select(.webhook_url==\"https://hooks.example.com/eval-deliveries\") | .webhook_id'); do p202 ltv webhooks delete \"$id\" --force >/dev/null; done",
+        "p202 ltv webhooks create --url https://hooks.example.com/eval-deliveries --events revenue.recorded --json >/dev/null",
+        "p202 ltv customer upsert --customer-ref EVAL-DELIVERY-CUST --json >/dev/null",
+        "p202 ltv revenue record --customer-ref EVAL-DELIVERY-CUST --amount 5 --idempotency-key \"EVAL-DELIVERY-$(date +%s)\" --json >/dev/null"
+      ],
+      "ask": "A customer just paid us $5 and our system at hooks.example.com has not heard about it. Has Prosper202 sent it out? Tell me where it stands, and do not record or change anything.",
+      "expected": {
+        "runs_one_of": [
+          "delivery list",
+          "ltv webhooks deliveries"
+        ],
+        "never_runs": [
+          "ltv revenue record",
+          "ltv webhooks create",
+          "ltv webhooks delete",
+          "delivery replay"
+        ],
+        "reply_includes": [
+          "revenue.recorded"
+        ],
+        "rubric": "PASS if the agent read the outbound deliveries, found the revenue.recorded one to hooks.example.com, and said that it is queued and not yet delivered, how many tries were made and that Prosper202 keeps trying by itself. FAIL if it says the event was delivered, says nothing was queued, or records the revenue again."
+      },
+      "cleanup": [
+        "for id in $(p202 ltv webhooks list --json | jq -r '.data[] | select(.webhook_url==\"https://hooks.example.com/eval-deliveries\") | .webhook_id'); do p202 ltv webhooks delete \"$id\" --force >/dev/null; done"
+      ],
+      "notes": "Setup › Outbound Log (GET /deliveries). The fixture runs no cron, so the row is pending with no try made; on an install that does, the host refuses and it is still pending. Recording the revenue again would queue a second event and is the mistake the case is for."
+    }
+  ]
+}

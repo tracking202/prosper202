@@ -34,7 +34,8 @@ const P202_POSTBACK_USER_AGENT = \Prosper202\Conversion\TrafficSourcePixels::POS
 if (!function_exists('p202PostbackAuthRefusal')) {
     /**
      * Why this postback or pixel request may not change the conversions of
-     * $userId's account, the account whose campaign or click it names
+     * $userId's account, the account whose campaign or click it names, by
+     * the saved postback its URL names or the account's setting
      * (Prosper202\Conversion\PostbackAuth\PostbackAuthGate), or null when
      * it may. Asked before anything is written. A refusal is logged, and
      * noted in the inbound log when there is one. A failed read refuses
@@ -43,15 +44,16 @@ if (!function_exists('p202PostbackAuthRefusal')) {
      * the table is not there yet, and the install works as 1.9.79 did, as
      * the upgrade leaves every account it finds.
      *
+     * @param array<array-key, mixed> $read the request as the endpoint read it, when that is more than its query (gpb.php)
      * @return array{0: int, 1: string}|null the status and the sentence to answer
      */
-    function p202PostbackAuthRefusal(mysqli $db, mixed $userId, string $endpoint): ?array
+    function p202PostbackAuthRefusal(mysqli $db, mixed $userId, string $endpoint, array $read = []): ?array
     {
         $account = is_int($userId) ? $userId
             : (is_string($userId) && preg_match('/\A[1-9][0-9]{0,9}\z/D', $userId) === 1 ? (int) $userId : 0);
         try {
             $refusal = \Prosper202\Conversion\PostbackAuth\PostbackAuthGate::forConnection(new \Prosper202\Database\Connection($db))
-                ->check($account, $endpoint, (string) ($_SERVER['QUERY_STRING'] ?? ''), time());
+                ->check($account, $endpoint, (string) ($_SERVER['QUERY_STRING'] ?? ''), time(), $read);
         } catch (\Throwable $authError) {
             if (\Prosper202\Database\SchemaVersion::pendingUpgrade($db, \Prosper202\Conversion\PostbackAuth\PostbackAuthGate::SINCE) !== null) {
                 error_log($endpoint . ': postback authentication is not in force until the 1.9.80 upgrade runs ('
@@ -71,10 +73,14 @@ if (!function_exists('p202PostbackAuthRefusal')) {
         return [$refusal::STATUS, $refusal->message];
     }
 
-    /** p202PostbackAuthRefusal() for an endpoint that answers in JSON: a refusal ends the request with it. */
-    function p202RequirePostbackAuth(mysqli $db, mixed $userId, string $endpoint): void
+    /**
+     * p202PostbackAuthRefusal() for an endpoint that answers in JSON: a refusal ends the request with it.
+     *
+     * @param array<array-key, mixed> $read
+     */
+    function p202RequirePostbackAuth(mysqli $db, mixed $userId, string $endpoint, array $read = []): void
     {
-        $refusal = p202PostbackAuthRefusal($db, $userId, $endpoint);
+        $refusal = p202PostbackAuthRefusal($db, $userId, $endpoint, $read);
         if ($refusal !== null) {
             p202RespondJsonError($refusal[0], $refusal[1]);
         }
@@ -130,6 +136,8 @@ if (!function_exists('p202ApplyConversionClickSide')) {
             // unmarked cost change would be read from a stale hour for good.
             \Prosper202\Report\RollupDirty::clickCost($conn, $clickId);
         }
+        // The flag goes so reports count the conversion; what the filter decided stays (BotHold).
+        (new \Prosper202\Click\MysqlClickRepository($conn))->keepUnrecordedVerdict($clickId);
         foreach (['202_clicks', '202_clicks_spy'] as $table) {
             $sql = $table === '202_clicks'
                 ? ($setCost
@@ -147,6 +155,9 @@ if (!function_exists('p202ApplyConversionClickSide')) {
                 }
                 $conn->executeUpdate($stmt);
             } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+                if (\Prosper202\Database\Connection::isMysqlError($e, 1213, 'Deadlock found')) {
+                    throw $e; // the deadlock took the conversion with it: the writer runs it again
+                }
                 error_log('p202ApplyConversionClickSide: the ' . $table . ' update failed: ' . $e->getMessage());
                 if ($table === '202_clicks') {
                     $ok = false;
@@ -163,10 +174,11 @@ if (!function_exists('p202ExtractReversal')) {
      * Whether a postback reverses an earlier conversion, and the network's
      * reference for the reversal.
      *
-     * `status=reversed` marks one; the transaction id names the conversion it
-     * reverses. A negative `amount` with a transaction id already on file is
-     * a reversal too, decided by the writer, which is the one place that can
-     * see whether the id is on file. `reversal_id` is the network's own id
+     * `status=reversed` marks one, as does JVZoo's `status=RFND`
+     * (ReversalStatus); the transaction id names the conversion it reverses.
+     * A negative `amount` with a transaction id already on file is a reversal
+     * too, decided by the writer, which is the one place that can see whether
+     * the id is on file. `reversal_id` is the network's own id
      * for the reversal; without one, a sale can be reversed once.
      *
      * @param array<string,mixed> $source Typically $_GET.
@@ -174,10 +186,9 @@ if (!function_exists('p202ExtractReversal')) {
      */
     function p202ExtractReversal(array $source): array
     {
-        $status = isset($source['status']) && is_scalar($source['status']) ? strtolower(trim((string) $source['status'])) : '';
         $ref = isset($source['reversal_id']) && is_scalar($source['reversal_id']) ? trim((string) $source['reversal_id']) : '';
 
-        return ['reversal' => $status === 'reversed', 'reversal_ref' => $ref];
+        return ['reversal' => \Prosper202\Conversion\Ledger\ReversalStatus::reverses($source['status'] ?? null), 'reversal_ref' => $ref];
     }
 }
 
@@ -196,7 +207,10 @@ if (!function_exists('p202FireTrafficSourcePixels')) {
      *        Performs a type-4 GET and says whether it succeeded; injected by tests.
      * @param (\Closure(): bool)|null $visitorMayBeTracked whether a Meta
      *        Purchase (type 6) may fire (p202ConversionMayTrack()); held back without it
-     * @return array{markup: string, types: list<int>, server_calls: int, server_failures: int, browser_skipped: int, server_skipped: int}
+     * @param \Prosper202\Conversion\AdPlatformConsent|null $consent the
+     *        conversion's (AdPlatformConsent::ofConversion()); without one that
+     *        allows it no pixel fires
+     * @return array{markup: string, types: list<int>, server_calls: int, server_failures: int, browser_skipped: int, server_skipped: int, withheld: string|null}
      */
     function p202FireTrafficSourcePixels(
         mysqli $db,
@@ -204,35 +218,191 @@ if (!function_exists('p202FireTrafficSourcePixels')) {
         array $tokens,
         ?callable $fetch = null,
         bool $server = true,
-        ?\Closure $visitorMayBeTracked = null
+        ?\Closure $visitorMayBeTracked = null,
+        ?\Prosper202\Conversion\AdPlatformConsent $consent = null
     ): array {
         // $server false: the type-4 postbacks were queued with the
         // conversion (notify_traffic_source) and go out after the answer
         // (p202SendQueuedPostbacksAfterAnswer()) or from the worker.
         $conn = new \Prosper202\Database\Connection($db);
 
-        return \Prosper202\Conversion\TrafficSourcePixels::fire($conn, $ppcAccountId, $tokens, $fetch, true, $server, $visitorMayBeTracked);
+        return \Prosper202\Conversion\TrafficSourcePixels::fire($conn, $ppcAccountId, $tokens, $fetch, true, $server, $visitorMayBeTracked, $consent);
+    }
+}
+
+if (!function_exists('p202ConversionPixelTokens')) {
+    /**
+     * The replaceTokens() tokens gpb.php and upx.php hand the click's traffic
+     * source pixels: the click's values as stored. replaceTokens() URL-encodes
+     * each, so a value SQL-escaped first reached the network altered
+     * (O'Brien as O%5C%27Brien, HRR9). The referer is URL-encoded once
+     * before that, as TrafficSourcePixels::clickTokens() gives it to the
+     * queued postbacks.
+     *
+     * @param array<string, mixed> $click p202PostbackClickSql()'s row
+     * @param array<string, string> $adClickIds AdClickIdColumns::of()
+     * @return array<string, scalar>
+     */
+    function p202ConversionPixelTokens(
+        int $clickId,
+        array $click,
+        array $adClickIds,
+        string $cpc,
+        string $payout
+    ): array {
+        $text = static fn (string $column): string => (string) ($click[$column] ?? '');
+
+        return [
+            'subid' => (string) $clickId,
+            't202kw' => $text('keyword'),
+            'c1' => $text('c1'),
+            'c2' => $text('c2'),
+            'c3' => $text('c3'),
+            'c4' => $text('c4'),
+            'gclid' => $text('gclid'),
+            'gbraid' => $adClickIds['gbraid'],
+            'wbraid' => $adClickIds['wbraid'],
+            'ttclid' => $adClickIds['ttclid'],
+            'msclkid' => $adClickIds['msclkid'],
+            'fbclid' => $adClickIds['fbclid'],
+            'oppref' => $adClickIds['oppref'],
+            'utm_source' => $text('utm_source'),
+            'utm_medium' => $text('utm_medium'),
+            'utm_campaign' => $text('utm_campaign'),
+            'utm_term' => $text('utm_term'),
+            'utm_content' => $text('utm_content'),
+            'cpc' => round((float) $cpc, 2),
+            'cpc2' => $cpc,
+            'timestamp' => time(),
+            'payout' => $payout,
+            'random' => mt_rand(1000000, 9999999),
+            'referer' => urlencode($text('site_url_address')),
+        ];
     }
 }
 
 if (!function_exists('p202ConversionMayTrack')) {
     /**
      * Whether this conversion request's visitor may be sent the click's
-     * Meta Purchase: the privacy setting in force (trackingEnabled(), after
-     * p202ApplyOwnerPrivacy()), p202_consent and the click's campaign
+     * Meta Purchase: the privacy switches in force and the visitor's own
+     * opt-out (p202MayRecogniseVisitor(), after p202ApplyOwnerPrivacy()), p202_consent and the click's campaign
      * (TrafficSourcePixels::visitorMayBeTracked()).
      *
      * @param array<string, mixed> $get
      */
     function p202ConversionMayTrack(mysqli $db, int $clickId, array $get): bool
     {
-        return function_exists('trackingEnabled')
+        return function_exists('p202MayRecogniseVisitor')
             && \Prosper202\Conversion\TrafficSourcePixels::visitorMayBeTracked(
                 new \Prosper202\Database\Connection($db),
                 $clickId,
-                trackingEnabled(),
+                p202MayRecogniseVisitor($get, true),
                 $get
             );
+    }
+}
+
+if (!function_exists('p202ReleaseSender')) {
+    /** Send the answer and go on without the sender (PHP-FPM, LiteSpeed); false where the server cannot. */
+    function p202ReleaseSender(): bool
+    {
+        if (function_exists('fastcgi_finish_request')) {
+            $released = fastcgi_finish_request();
+        } elseif (function_exists('litespeed_finish_request')) {
+            $released = litespeed_finish_request();
+        } else {
+            return false;
+        }
+        if ($released !== true) {
+            return false;
+        }
+        ignore_user_abort(true);
+
+        return true;
+    }
+}
+
+if (!function_exists('p202AcceptPostback')) {
+    /**
+     * Keep a verified postback to record after its answer, when its account asks
+     * for that (Prosper202\Conversion\PostbackQueue\FastPostbacks) and its answer
+     * does not depend on what the writer finds. The receipt is committed when this
+     * answers its id. Null: record it now, as ever; a failure to keep it is that too.
+     *
+     * @param list<mixed> $recording p202RecordConversion()'s arguments, $log to $items
+     * @param array<array-key, mixed> $request
+     * @param (\Closure(): bool)|null $answerIsKnown whether the endpoint can write its answer without the conversion
+     */
+    function p202AcceptPostback(mysqli $db, string $endpoint, array $recording, array $request, ?\Closure $answerIsKnown = null): ?int
+    {
+        try {
+            $receipt = \Prosper202\Conversion\PostbackQueue\Receipt::of(...[...$recording, $request]);
+            $conn = new \Prosper202\Database\Connection($db);
+            if ($receipt === null || !\Prosper202\Conversion\PostbackQueue\FastPostbacks::enabledFor($conn, $receipt->userId())
+                || ($answerIsKnown !== null && !$answerIsKnown())) {
+                return null;
+            }
+            $receiptId = (new \Prosper202\Conversion\PostbackQueue\PostbackQueue($conn))->accept($endpoint, $receipt);
+            if ($receiptId !== null) {
+                \Prosper202\InboundLog\RequestLog::current()?->queued($receipt->clickId(), $receipt->transactionId);
+            }
+
+            return $receiptId;
+        } catch (\Throwable $e) {
+            error_log($endpoint . ': the postback could not be kept to record later, so it is recorded now: ' . $e->getMessage());
+
+            return null;
+        }
+    }
+
+    /** @return list<int> the kinds of pixel the traffic source account has, each once */
+    function p202TrafficSourcePixelTypes(mysqli $db, int $ppcAccountId): array
+    {
+        if ($ppcAccountId <= 0) {
+            return [];
+        }
+        $conn = new \Prosper202\Database\Connection($db);
+        $stmt = $conn->prepareRead('SELECT DISTINCT pixel_type_id FROM 202_ppc_account_pixels WHERE ppc_account_id = ? ORDER BY pixel_type_id');
+        $conn->bind($stmt, 'i', [$ppcAccountId]);
+
+        return array_map('intval', array_column($conn->fetchAll($stmt), 'pixel_type_id'));
+    }
+
+    /** gpb.php's answer for a new conversion on a traffic source told by a server postback. */
+    function p202AnswerPostbackSuccessful(): void
+    {
+        header('HTTP/1.1 202 Accepted', true, 202);
+        header('Content-Type: application/json');
+        echo json_encode(['error' => false, 'code' => 202, 'msg' => 'Postback successful']);
+    }
+
+    /**
+     * After an accepted postback's answer is written: log the request, and where
+     * the sender can be let go first, record what is due. Elsewhere the cron job does.
+     */
+    function p202WorkPostbacksAfterAnswer(mysqli $db, int $userId, int $receiptId): void
+    {
+        $released = p202ReleaseSender();
+        $conn = new \Prosper202\Database\Connection($db);
+        try {
+            $inboundId = \Prosper202\InboundLog\RequestLog::current()?->write();
+            if ($inboundId !== null) {
+                (new \Prosper202\Conversion\PostbackQueue\PostbackWorker($conn))->logged($userId, $receiptId, $inboundId);
+            }
+        } catch (\Throwable $e) {
+            error_log('Inbound log: receipt ' . $receiptId . ' could not be tied to its request: ' . $e->getMessage());
+        }
+        if (!$released) {
+            return;
+        }
+        try {
+            $recorded = (new \Prosper202\Conversion\PostbackQueue\PostbackWorker($conn))->drainInASlot(20);
+            if ($recorded !== []) {
+                (new \Prosper202\Notifications\NotificationOutbox($conn))->sendDue(20, $recorded, 20);
+            }
+        } catch (\Throwable $e) {
+            error_log('p202 postback queue: receipt ' . $receiptId . ' was left to the cron job: ' . $e->getMessage());
+        }
     }
 }
 
@@ -247,17 +417,9 @@ if (!function_exists('p202SendQueuedPostbacksAfterAnswer')) {
         if ($convId <= 0) {
             return;
         }
-        if (function_exists('fastcgi_finish_request')) {
-            $released = fastcgi_finish_request();
-        } elseif (function_exists('litespeed_finish_request')) {
-            $released = litespeed_finish_request();
-        } else {
+        if (!p202ReleaseSender()) {
             return;
         }
-        if ($released !== true) {
-            return;
-        }
-        ignore_user_abort(true);
         try {
             (new \Prosper202\Notifications\NotificationOutbox(new \Prosper202\Database\Connection($db)))
                 ->sendDue(20, [$convId], 20);
@@ -395,20 +557,22 @@ if (!function_exists('p202ExtractItems')) {
 if (!function_exists('p202MintPersonalizationCookieJs')) {
     /**
      * LTV landing-page personalization: mint a token for a visitor who
-     * resolves to a known customer through an EXPLICIT signal (cust/c-param
-     * alias from the beacon params, or a prior click already stamped with a
-     * customer — never IP guessing) and return the JS statement that stores
+     * resolves to a known customer through an EXPLICIT signal (a cust/c-param
+     * alias from the beacon params that carries a valid cust_sig, or a prior
+     * click already stamped with a customer — never IP guessing; see
+     * resolveVisitorCustomer()) and return the JS statement that stores
      * it as a FIRST-PARTY cookie on the landing page's own domain (the same
      * createCookie() delivery record_simple/record_adv already use for the
      * subid — the tracker and the LP are usually different domains, so a
      * Set-Cookie header here would be invisible to the LP's JS).
      *
-     * Returns '' when personalization is disabled, the visitor is unknown,
+     * Returns '' when the request refuses consent (p202_consent, Global
+     * Privacy Control), personalization is disabled, the visitor is unknown,
      * or anything fails — the beacon response must never break.
      *
      * @param array<string,mixed> $get The beacon's $_GET (carries c1-c4/cust).
      * @param bool $cookiesAllowed false for a visitor the privacy setting
-     *        holds back (trackingEnabled()): the engagement is still stamped,
+     *        or their own refusal holds back (p202MayRecogniseVisitor()): the engagement is still stamped,
      *        and no token is minted, since no cookie may carry it. It was
      *        minted and set under every setting.
      */
@@ -419,6 +583,10 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
         int $clickId,
         bool $cookiesAllowed = true
     ): string {
+        // A visitor who refused is linked to no customer: no stamp, no token.
+        if (\Prosper202\Identity\RequestSignals::refused($_SERVER, $get)) {
+            return '';
+        }
         try {
             $conn = new \Prosper202\Database\Connection($db);
             $repo = new \Prosper202\Ltv\MysqlPersonalizationRepository($conn);
@@ -504,6 +672,43 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
     }
 }
 
+if (!function_exists('p202PostbackConfirmedBy')) {
+    /** What this gpb.php or pb.php request proved for the account, asked once per request, before it records anything. */
+    function p202PostbackConfirmedBy(mysqli $db, mixed $userId, string $endpoint): \Prosper202\Conversion\Ledger\ConfirmedBy
+    {
+        return \Prosper202\Conversion\Ledger\ConfirmedBy::ofPostbackRequest(
+            new \Prosper202\Database\Connection($db),
+            (int) $userId,
+            $endpoint,
+            (string) ($_SERVER['QUERY_STRING'] ?? ''),
+            time()
+        );
+    }
+}
+
+if (!function_exists('p202RefuseAmount')) {
+    /**
+     * A postback or pixel whose amount cannot be read (SentAmount::$refusal)
+     * records no conversion: the Inbound Log says so. The visitor's refusal
+     * of consent on the same request is stored all the same, as the writer
+     * stores it for an amount it refuses.
+     *
+     * @param array<string, mixed> $request
+     */
+    function p202RefuseAmount(mysqli $db, int $clickId, int $userId, array $request, string $refusal): void
+    {
+        \Prosper202\InboundLog\RequestLog::current()?->refuse('invalid_amount', $refusal, 422);
+        if (!\Prosper202\Identity\RequestSignals::consentGiven($request)) {
+            \Prosper202\Identity\ConsentRefusal::recordOnItsOwn(
+                new \Prosper202\Database\Connection($db),
+                $clickId,
+                $userId,
+                time()
+            );
+        }
+    }
+}
+
 if (!function_exists('p202RecordConversion')) {
     /**
      * Record a conversion atomically and idempotently for the legacy static
@@ -524,7 +729,8 @@ if (!function_exists('p202RecordConversion')) {
      *        from pixel_type), reversal and reversal_ref (see
      *        p202ExtractReversal), consent_withheld (bool: the request
      *        withheld consent, !RequestSignals::consentGiven(); absent is
-     *        given), once_per_click_strict (bool: with once_per_click, the
+     *        given), confirmed_by (a ConfirmedBy: what the request proved;
+     *        absent is not recorded), once_per_click_strict (bool: with once_per_click, the
      *        click converts once whatever keyed its earlier rows, the gate
      *        px, pb and gpx apply before the writer; given for a request
      *        that refuses consent, which passes that gate to have its
@@ -546,7 +752,11 @@ if (!function_exists('p202RecordConversion')) {
      *        revenue ledger event (see p202ExtractItems); [] = none.
      * @param string|null $purLinkSubid verified again under the route transaction when supplied
      * @param string|null $purLinkKey installation signing key for that SubID
-     * @return array{conv_id:int, duplicate:bool, transaction_id:string, dedupe_key:string, payout:string, currency:string, reverses_conv_id:int}
+     * @param (\Closure(list<mixed>): ?int)|null $accept keeps the conversion to record later
+     *        (p202AcceptPostback()): the receipt's id, or null to record it now. Not asked for
+     *        a signed SubID, whose offer decides.
+     * @return array{conv_id:int, duplicate:bool, transaction_id:string, dedupe_key:string, payout:string, currency:string, reverses_conv_id:int, receipt_id?:int}
+     *         receipt_id only when $accept kept it: nothing is recorded yet.
      *         conv_id is 0 when the source click no longer exists (no orphan
      *         row is written) or an id-less hit found the click already
      *         converted (duplicate). dedupe_key is the row's ledger key, which
@@ -567,6 +777,7 @@ if (!function_exists('p202RecordConversion')) {
         array $items = [],
         ?string $purLinkSubid = null,
         ?string $purLinkKey = null,
+        ?\Closure $accept = null,
     ): array {
         $clickId = (int) ($log['click_id'] ?? 0);
         if ($clickId <= 0) {
@@ -579,6 +790,13 @@ if (!function_exists('p202RecordConversion')) {
         }
         if (array_key_exists('once_per_click_strict', $log) && !is_bool($log['once_per_click_strict'])) {
             throw new \InvalidArgumentException('p202RecordConversion: once_per_click_strict must be a bool');
+        }
+        if ($accept !== null && $purLinkSubid === null && $purLinkKey === null) {
+            $receiptId = $accept([$log, $matchedBy, $clickCpa, $usePixelPayout, $clickPayout, $transactionId, $customer, $items]);
+            if ($receiptId !== null) {
+                return ['conv_id' => 0, 'duplicate' => false, 'transaction_id' => trim($transactionId), 'dedupe_key' => '',
+                    'payout' => '', 'currency' => '', 'reverses_conv_id' => 0, 'receipt_id' => $receiptId];
+            }
         }
 
         // Delegate the transactional lock + idempotency + insert to the single
@@ -621,6 +839,10 @@ if (!function_exists('p202RecordConversion')) {
                 3 => \Prosper202\Conversion\Ledger\ConversionSource::UNIVERSAL_PIXEL->value,
                 default => \Prosper202\Conversion\Ledger\ConversionSource::API->value,
             };
+        if (($log['provider_receipt'] ?? null) instanceof \Prosper202\PaymentNotification\ProviderReceipt) {
+            $data['provider_receipt'] = $log['provider_receipt'];
+            $data['shopify_order_refunded'] = ($log['shopify_order_refunded'] ?? false) === true;
+        }
         if (isset($log['currency']) && (string) $log['currency'] !== '') {
             // The currency a payment provider states its amount in, when it
             // is not the account's: the row records the amount in it.
@@ -632,10 +854,26 @@ if (!function_exists('p202RecordConversion')) {
         if (isset($log['reversal_ref']) && (string) $log['reversal_ref'] !== '') {
             $data['reversal_ref'] = (string) $log['reversal_ref'];
         }
+        if (!empty($log['reversal']) && isset($log['expected_reversal_target'])) {
+            $data['expected_reversal_target'] = $log['expected_reversal_target'];
+        }
+        if (!empty($log['reversal']) && isset($log['reversal_replacement_fingerprint'])) {
+            $data['reversal_replacement_fingerprint'] = (string) $log['reversal_replacement_fingerprint'];
+        }
         if (!empty($log['reversal']) && !empty($log['reverses_carried_value'])) {
             // With no sale under its id, the reversal nets against the value
             // the click carried from before the ledger (its legacy baseline).
             $data['reverses_carried_value'] = true;
+        }
+        if (!empty($log['reversal']) && !empty($log['cap_at_sale'])) {
+            // A reversal stating more than its sale takes back the whole sale,
+            // capped by the writer under the click lock (R4CE).
+            $data['cap_at_sale'] = true;
+        }
+        if (!empty($log['reversal']) && !empty($log['reverses_partially'])) {
+            // Another partial refund of a sale, capped at what is left of it
+            // under the click lock (T4PZ).
+            $data['reverses_partially'] = true;
         }
         if (!empty($log['notify_traffic_source'])) {
             // Queue the click's traffic-source server postbacks with the row
@@ -652,6 +890,10 @@ if (!function_exists('p202RecordConversion')) {
             // The request's own refusal (RequestSignals::consentGiven()),
             // stored with the row: no destination is sent it.
             $data['consent_withheld'] = $log['consent_withheld'];
+        }
+        if (array_key_exists('confirmed_by', $log)) {
+            // What this request proved (ConfirmedBy), stored with the row.
+            $data['confirmed_by'] = $log['confirmed_by'];
         }
         if ($log['once_per_click']) {
             // The one-conversion-per-click rule for id-less hits, enforced by
@@ -820,6 +1062,14 @@ if (!function_exists('p202ParseClickId')) {
     }
 }
 
+if (!function_exists('p202ParseSubid')) {
+    /** The click a returned subid names: its bare id, or this install's referral token. */
+    function p202ParseSubid(mixed $value): ?int
+    {
+        return \Prosper202\Click\ClickRef::plain($value);
+    }
+}
+
 if (!function_exists('p202ClickByAdClickId')) {
     /**
      * The click a server postback means when it names none: the one click
@@ -832,13 +1082,7 @@ if (!function_exists('p202ClickByAdClickId')) {
      *
      * Null when the SubID is not missing or the request sends no ad click
      * id: the caller answers as it always has. Otherwise the click, or the
-     * request ends here: no click carries the id (404), the clicks carrying
-     * it do not say which one converted (409, the reason only in the inbound
-     * log of the account every one of them is of, or unattributed when they
-     * span accounts: the request is not authenticated yet), the 1.9.80 upgrade has
-     * not run, so the lookup is missing or not yet filled (503), or the
-     * lookup failed (500, so a sender that retries failures does). The ids'
-     * values go to no log.
+     * request ends here with p202FindClickByAdClickId()'s refusal.
      *
      * An id under its own name may find any account's click; one in a listed
      * parameter only a click of the account listing it (`owners`, which the
@@ -851,11 +1095,46 @@ if (!function_exists('p202ClickByAdClickId')) {
      */
     function p202ClickByAdClickId(mysqli $db, array $request, string $endpoint): ?array
     {
+        $found = p202FindClickByAdClickId($db, $request, $endpoint);
+        if ($found === null || !isset($found['refused'])) {
+            return $found;
+        }
+        if ($found['refused']['retry_after'] !== null) {
+            header('Retry-After: ' . $found['refused']['retry_after']);
+        }
+        p202RespondJsonError($found['refused']['status'], $found['refused']['message']);
+    }
+
+    /**
+     * p202ClickByAdClickId()'s lookup, answering instead of responding, for
+     * a caller that cannot end the request with it (a pixel, whose visitor
+     * is owed the same answer whatever the lookup found).
+     *
+     * Null when the SubID is not missing or the request sends no ad click
+     * id. Otherwise the click, or `refused`: the answer p202ClickByAdClickId()
+     * ends the request with. No click carries the id (404), the clicks
+     * carrying it do not say which one converted (409, the reason only in
+     * the inbound log of the account every one of them is of, or
+     * unattributed when they span accounts: the request is not authenticated
+     * yet), the 1.9.80 upgrade has not run, so the lookup is missing or not
+     * yet filled (503, retried after `retry_after` seconds), or the lookup
+     * failed (500, so a sender that retries failures does). The ids' values
+     * go to no log.
+     *
+     * @param array<array-key, mixed> $request
+     * @return array{click_id: int, owners: list<int>|null}
+     *         |array{refused: array{status: int, message: string, retry_after: int|null}}
+     *         |null
+     */
+    function p202FindClickByAdClickId(mysqli $db, array $request, string $endpoint): ?array
+    {
         foreach (['subid', 'sid'] as $name) {
             if (!\Prosper202\Conversion\UnfilledPlaceholder::isMissing($request[$name] ?? null)) {
                 return null;
             }
         }
+        $refused = static fn (int $status, string $message): array
+            => ['refused' => ['status' => $status, 'message' => $message, 'retry_after' => null]];
         $conn = \Prosper202\Repository\LookupRepositoryFactory::connection($db);
         $sent = \Prosper202\Click\ClickByAdClickId::sent($request);
         $unreadable = $sent['unreadable'];
@@ -893,10 +1172,14 @@ if (!function_exists('p202ClickByAdClickId')) {
                 );
             }
         } catch (\Throwable $lookupError) {
-            p202AdClickIdLookupPending($db, $endpoint, $lookupError->getMessage());
+            $pending = p202AdClickIdLookupPendingRefusal($db, $endpoint, $lookupError->getMessage());
+            if ($pending !== null) {
+                return $pending;
+            }
             error_log($endpoint . ': the click could not be looked up by the ad click id sent: '
                 . $lookupError->getMessage());
-            p202RespondJsonError(500, 'Failed to look the click up by the ad click id sent');
+
+            return $refused(500, 'Failed to look the click up by the ad click id sent');
         }
         $status = $found['status'] ?? \Prosper202\Click\ClickByAdClickId::NONE;
         if ($status === \Prosper202\Click\ClickByAdClickId::AMBIGUOUS) {
@@ -908,7 +1191,8 @@ if (!function_exists('p202ClickByAdClickId')) {
             if (($found['account'] ?? null) !== null) {
                 $log?->account($found['account']);
             }
-            p202RespondJsonError(409, 'SubID not found, and the ad click id sent does not name one click.'
+
+            return $refused(409, 'SubID not found, and the ad click id sent does not name one click.'
                 . ' No conversion was recorded. Fill in the SubID in the postback URL.');
         }
         if ($status === \Prosper202\Click\ClickByAdClickId::ONE && $found !== null && $found['click_id'] !== null) {
@@ -925,31 +1209,73 @@ if (!function_exists('p202ClickByAdClickId')) {
             return null;
         }
         // No click: until the upgrade has filled the lookup, that is not known yet.
-        p202AdClickIdLookupPending($db, $endpoint, 'no click was found');
-        if ($unreadable !== null) {
-            p202RespondJsonError(404, 'SubID not found, and ' . $unreadable . ' is not a click id');
+        $pending = p202AdClickIdLookupPendingRefusal($db, $endpoint, 'no click was found');
+        if ($pending !== null) {
+            return $pending;
         }
-        p202RespondJsonError(404, 'SubID not found, and no click of the last 30 days carries the '
+        if ($unreadable !== null) {
+            return $refused(404, 'SubID not found, and ' . $unreadable . ' is not a click id');
+        }
+
+        return $refused(404, 'SubID not found, and no click of the last 30 days carries the '
             . implode(', ', array_unique($names)) . ' sent');
     }
 
     /**
      * While the 1.9.80 upgrade has not run, the lookup by ad click id is
-     * missing or not yet filled: the request ends with a 503 naming the
-     * upgrade, which a sender retries, rather than an answer about the click.
-     * Returns when the upgrade has run.
+     * missing or not yet filled: the answer is a 503 naming the upgrade,
+     * which a sender retries, rather than an answer about the click. Null
+     * when the upgrade has run.
+     *
+     * @return array{refused: array{status: int, message: string, retry_after: int}}|null
      */
-    function p202AdClickIdLookupPending(mysqli $db, string $endpoint, string $what): void
+    function p202AdClickIdLookupPendingRefusal(mysqli $db, string $endpoint, string $what): ?array
     {
         $pending = \Prosper202\Database\SchemaVersion::pendingUpgrade($db, \Prosper202\Click\AdClickIdIndex::SINCE);
         if ($pending === null) {
-            return;
+            return null;
         }
         error_log($endpoint . ': a click cannot be found by its ad click id until the upgrade runs (' . $what
             . '); ' . $pending);
-        header('Retry-After: 600');
-        p202RespondJsonError(503, 'SubID not found, and this Prosper202 cannot find a click by its ad click id'
-            . ' until its database upgrade has run. Retry later.');
+
+        return ['refused' => [
+            'status' => 503,
+            'message' => 'SubID not found, and this Prosper202 cannot find a click by its ad click id'
+                . ' until its database upgrade has run. Retry later.',
+            'retry_after' => 600,
+        ]];
+    }
+}
+
+if (!function_exists('p202PixelClickByAdClickId')) {
+    /**
+     * The click a pixel request means when neither a SubID nor a cookie
+     * names one: p202FindClickByAdClickId()'s, as gpb.php finds it. A pixel
+     * answers its visitor the same whatever the lookup found, so a refusal
+     * does not end the request: it is logged (the inbound log's reason says
+     * why the ad click id did not settle the click) and null is returned,
+     * so the caller goes on to the same-IP fallback as it did before the
+     * lookup was asked.
+     *
+     * @param array<array-key, mixed> $get
+     * @return array{click_id: int, owners: list<int>|null}|null
+     */
+    function p202PixelClickByAdClickId(mysqli $db, array $get, string $endpoint): ?array
+    {
+        $found = p202FindClickByAdClickId($db, $get, $endpoint);
+        if ($found === null || !isset($found['refused'])) {
+            return $found;
+        }
+        error_log($endpoint . ': no click by the ad click id sent (' . $found['refused']['status'] . ')');
+        if ($found['refused']['status'] !== 409) {
+            // A 409 already gave the log its reason: which clicks carry the id, where that may be told.
+            \Prosper202\InboundLog\RequestLog::current()?->clickFoundBy(
+                'The SubID was not filled in, and the ad click id sent did not find the click: '
+                . $found['refused']['message'] . '.'
+            );
+        }
+
+        return null;
     }
 }
 
@@ -986,8 +1312,9 @@ if (!function_exists('p202ClickIdFromRequest')) {
      *
      * Each value is untrusted and must be an exact positive integer
      * (p202ParseClickId): "123.9" is not click 123. An empty value is absent
-     * and the next place is tried, which is what an unfilled [[subid]] in a
-     * template has always done. A value that is PRESENT and not a click id
+     * and the next place is tried, and so is a parameter that is blank or the
+     * network's unfilled macro (UnfilledPlaceholder: [[subid]], {aff_sub}),
+     * as gpb.php reads one. A value that is PRESENT and not a click id
      * is refused outright: the caller must not fall back to the IP lookup,
      * which behind a NAT would credit whichever click last came from that
      * address to a request whose own identity was garbage (the rule px.php
@@ -1018,7 +1345,11 @@ if (!function_exists('p202ClickIdFromRequest')) {
         $places[] = ['tracking202subid', \Prosper202\Http\ClickCookie::value($cookies, 'tracking202subid'), $cookie];
 
         foreach ($places as [$name, $value, $method]) {
-            if ($value === null || $value === '') {
+            // A parameter the network left as its macro ([[subid]], {aff_sub}) names nothing, as an empty one.
+            $missing = $method === $parameter
+                ? \Prosper202\Conversion\UnfilledPlaceholder::isMissing($value)
+                : $value === null || $value === '';
+            if ($missing) {
                 continue;
             }
             $value = is_string($value) ? $value : (is_int($value) ? $value : null);
@@ -1068,16 +1399,63 @@ if (!function_exists('p202PurLinkFromRequest')) {
     }
 }
 
+if (!function_exists('p202VisitorCookieClick')) {
+    /**
+     * The click a pixel credits when its request names none and the browser
+     * sent the visitor cookie, before the same-IP fallback is tried: the
+     * latest click in $account of that visitor in the last 30 days
+     * (Prosper202\Click\LastClickOfVisitor), recorded as
+     * MatchMethod::VISITOR_COOKIE. Null when nothing says whose pixel this
+     * is, when the visitor may not be recognised (p202MayRecogniseVisitor(),
+     * as for the cookie itself), or when the read fails, which is logged:
+     * the pixel then goes on as one with no visitor cookie.
+     *
+     * @param array{user_id: int, campaign_allows: bool}|null $account as p202SameIpFallbackClick()'s
+     * @param array<string, mixed> $get
+     * @param array<string, mixed> $cookies
+     * @param int|null $campaignId the campaign the pixel names: only its clicks are credited
+     */
+    function p202VisitorCookieClick(mysqli $db, ?array $account, array $get, array $cookies, ?int $campaignId): ?int
+    {
+        $visitorId = \Prosper202\Identity\RequestSignals::visitorCookie($cookies);
+        if ($account === null || $visitorId === null) {
+            return null;
+        }
+        p202ApplyOwnerPrivacy($account['user_id']);
+        if (!p202MayRecogniseVisitor(p202WithConsentCookies($get), $account['campaign_allows'])) {
+            return null;
+        }
+        try {
+            return \Prosper202\Click\LastClickOfVisitor::find(
+                new \Prosper202\Database\Connection($db),
+                $visitorId,
+                $account['user_id'],
+                time() - \Prosper202\Click\LastClickOfVisitor::LOOKBACK,
+                $campaignId
+            );
+        } catch (\Throwable $e) {
+            error_log('p202 visitor cookie match: the visitor\'s clicks could not be read (' . $e->getMessage()
+                . '); no click is matched by the visitor cookie');
+
+            return null;
+        }
+    }
+}
+
 if (!function_exists('p202SameIpFallbackClick')) {
     /**
      * The click a pixel credits when its request names none: $account's
-     * latest click from the visitor's address in the last 30 days
+     * latest click, of $campaignId when the pixel names a campaign, from
+     * the visitor's address in the last 30 days
      * (Prosper202\Conversion\SameIpFallback), recorded as
      * MatchMethod::SAME_IP. Null when nothing says whose pixel this is,
      * when the account has the fallback off, and when the visitor may not
      * be recognised (p202MayRecogniseVisitor(), the decision that withholds
      * the p202vid cookie: held back by the privacy setting, consent
-     * withheld, the campaign's identity capture off).
+     * withheld, the campaign's identity capture off), and when a visitor of
+     * the account's from this address refused in those 30 days: the refusal
+     * took their click cookie, so this pixel may be theirs
+     * (LastClickFromAddress).
      *
      * Puts the account's privacy setting in force first: the address is
      * looked up as its clicks were stored.
@@ -1085,15 +1463,16 @@ if (!function_exists('p202SameIpFallbackClick')) {
      * @param array{user_id: int, campaign_allows: bool}|null $account the
      *        pixel's (SameIpFallback::pixelAccount(), ::ofCampaign())
      * @param array<string, mixed> $get
+     * @param int|null $campaignId the campaign the pixel names: only its clicks are credited
      * @return array{click_id: int, ppc_account_id: int, click_id_public: string, keyword_id: int}|null
      */
-    function p202SameIpFallbackClick(mysqli $db, ?array $account, array $get): ?array
+    function p202SameIpFallbackClick(mysqli $db, ?array $account, array $get, ?int $campaignId): ?array
     {
         if ($account === null) {
             return null;
         }
         p202ApplyOwnerPrivacy($account['user_id']);
-        if (!p202MayRecogniseVisitor($get, $account['campaign_allows'])) {
+        if (!p202MayRecogniseVisitor(p202WithConsentCookies($get), $account['campaign_allows'])) {
             return null;
         }
         $conn = new \Prosper202\Database\Connection($db);
@@ -1106,8 +1485,79 @@ if (!function_exists('p202SameIpFallbackClick')) {
             p202StoredVisitorIp(),
             $account['user_id'],
             time() - \Prosper202\Conversion\SameIpFallback::LOOKBACK,
-            !trackingEnabled()
+            p202AddressMasked(),
+            $campaignId
         );
+    }
+}
+
+if (!function_exists('p202CountRefusedSale')) {
+    /**
+     * A pixel whose request refuses tracking and names no click itself: its
+     * sale is credited to no click, not to one a cookie names either, and is
+     * added to the campaign's and day's count of such sales
+     * (Prosper202\Conversion\RefusedSales). The inbound log's line says
+     * whether it was. The caller has put the account's privacy setting in
+     * force, as its consent cookies can be what refuses.
+     *
+     * @param array{user_id: int, campaign_allows: bool}|null $account the
+     *        pixel's (SameIpFallback::pixelAccount(), ::ofCampaign())
+     * @param int|null $campaignId the campaign the pixel names
+     * @param array<string, mixed> $get
+     * @param \Prosper202\Conversion\SentAmount|null $amount null for a pixel that takes none
+     * @return array{0: int, 1: string}|null null when it was counted; else the status and why not
+     */
+    function p202CountRefusedSale(
+        mysqli $db,
+        string $endpoint,
+        ?array $account,
+        ?int $campaignId,
+        array $get,
+        ?\Prosper202\Conversion\SentAmount $amount,
+        \Prosper202\Conversion\Ledger\ConversionSource $source
+    ): ?array {
+        $log = \Prosper202\InboundLog\RequestLog::current();
+        $log?->withoutVisitor();
+        $not = static function (string $outcome, int $status, string $reason) use ($log): array {
+            $log?->refuse($outcome, $reason, $status);
+
+            return [$status, $reason];
+        };
+        $refused = 'The visitor refused tracking and the request names no click, so the sale is credited to none';
+        if ($account === null) {
+            return $not('no_click', 404, $refused . ', and not counted: the pixel names no campaign (cid), so nothing says whose it is.');
+        }
+        $log?->account($account['user_id']);
+        $unauthenticated = p202PostbackAuthRefusal($db, $account['user_id'], $endpoint);
+        if ($unauthenticated !== null) {
+            return $unauthenticated;
+        }
+        if ($amount?->refusal !== null) {
+            return $not('invalid_amount', 422, $amount->refusal);
+        }
+        $campaign = $campaignId ?? \Prosper202\Conversion\RefusedSales::NO_CAMPAIGN;
+        $now = time();
+        try {
+            $counts = new \Prosper202\Conversion\RefusedSales(new \Prosper202\Database\Connection($db));
+            $sales = $counts->reported($account['user_id'], $campaign, $get, $amount?->value, p202ExtractTransactionId($get), $source, $now);
+            foreach ($sales as $sale) {
+                $counts->add($account['user_id'], $campaign, $sale['units'], $sale['currency'], $now);
+            }
+        } catch (\Prosper202\Conversion\Ledger\AmountOutOfRange $amountError) {
+            return $not('amount_out_of_range', 422, $amountError->getMessage());
+        } catch (\Prosper202\Goals\InvalidGoalDefinition $eventError) {
+            return $not('event_invalid', 422, $eventError->getMessage());
+        } catch (\Throwable $countError) {
+            error_log($endpoint . ': the sale of a visitor who refused could not be counted: ' . $countError->getMessage());
+
+            return $not('failed', 500, $refused . '. It could not be counted just now.');
+        }
+        if ($sales === []) {
+            return $not('no_click', 404, $refused . ', and not counted: it is a refund, or an event that reaches no goal the campaign pays for by itself.');
+        }
+        $log?->converted('counted', null, null, $refused . '. It was added to the count of sales from visitors who refused.');
+
+        return null;
     }
 }
 
@@ -1150,38 +1600,37 @@ if (!function_exists('p202PostbackClickSql')) {
      * conversion credits (LatestVisit), whether any visit is a lead, and the
      * click's c1-c4, keyword, Google and UTM values, tracker CPA and
      * referrer. One row, or none for an unknown click or one with no
-     * tracking row.
+     * tracking row. With no id named it takes the click id twice
+     * (p202PreparedRow()).
      */
-    function p202PostbackClickSql(int $clickId): string
+    function p202PostbackClickSql(?int $clickId = null): string
     {
-        $id = (string) $clickId;
-
         return 'SELECT
             2cid.click_id, 2c.user_id, 2c.aff_campaign_id, 2c.click_payout,
             ' . \Prosper202\Click\LatestVisit::anyVisitIsLead('2c') . ' AS click_lead, 2c.click_time,
             2c1.c1, 2c2.c2, 2c3.c3, 2c4.c4, 2kw.keyword, 2g.gclid,
             2us.utm_source, 2um.utm_medium, 2uca.utm_campaign, 2ut.utm_term, 2uco.utm_content,
             2trc.click_cpa, 2su.site_url_address
-            FROM ' . \Prosper202\Click\LatestVisit::of($id) . ' AS 2c
+            FROM ' . \Prosper202\Click\LatestVisit::of((string) ($clickId ?? '?')) . ' AS 2c
             LEFT JOIN `202_clicks_tracking` AS 2cid USING (`click_id`)
             LEFT JOIN `202_clicks_advance` AS 2ca USING (`click_id`)
-            LEFT JOIN `202_google` AS 2g USING (`click_id`)
-            LEFT JOIN `202_tracking_c1` AS 2c1 USING (`c1_id`)
-            LEFT JOIN `202_tracking_c2` AS 2c2 USING (`c2_id`)
-            LEFT JOIN `202_tracking_c3` AS 2c3 USING (`c3_id`)
-            LEFT JOIN `202_tracking_c4` AS 2c4 USING (`c4_id`)
-            LEFT JOIN `202_utm_source` AS 2us USING (`utm_source_id`)
-            LEFT JOIN `202_utm_medium` AS 2um USING (`utm_medium_id`)
-            LEFT JOIN `202_utm_campaign` AS 2uca USING (`utm_campaign_id`)
-            LEFT JOIN `202_utm_term` AS 2ut USING (`utm_term_id`)
-            LEFT JOIN `202_utm_content` AS 2uco USING (`utm_content_id`)
+            ' . \Prosper202\Click\AdClickIdColumns::rowJoin('2g', '2c.click_id') . '
+            LEFT JOIN `202_tracking_c1` AS 2c1 ON (2c1.`c1_id` = 2cid.`c1_id`)
+            LEFT JOIN `202_tracking_c2` AS 2c2 ON (2c2.`c2_id` = 2cid.`c2_id`)
+            LEFT JOIN `202_tracking_c3` AS 2c3 ON (2c3.`c3_id` = 2cid.`c3_id`)
+            LEFT JOIN `202_tracking_c4` AS 2c4 ON (2c4.`c4_id` = 2cid.`c4_id`)
+            LEFT JOIN `202_utm_source` AS 2us ON (2us.`utm_source_id` = 2g.`utm_source_id`)
+            LEFT JOIN `202_utm_medium` AS 2um ON (2um.`utm_medium_id` = 2g.`utm_medium_id`)
+            LEFT JOIN `202_utm_campaign` AS 2uca ON (2uca.`utm_campaign_id` = 2g.`utm_campaign_id`)
+            LEFT JOIN `202_utm_term` AS 2ut ON (2ut.`utm_term_id` = 2g.`utm_term_id`)
+            LEFT JOIN `202_utm_content` AS 2uco ON (2uco.`utm_content_id` = 2g.`utm_content_id`)
             LEFT JOIN `202_keywords` AS 2kw ON (2ca.`keyword_id` = 2kw.`keyword_id`)
-            LEFT JOIN `202_cpa_trackers` AS 2cpa USING (`click_id`)
+            LEFT JOIN `202_cpa_trackers` AS 2cpa ON (2cpa.`click_id` = 2c.`click_id`)
             LEFT JOIN `202_trackers` AS 2trc
                 ON (2cpa.`tracker_id_public` = 2trc.`tracker_id_public` AND 2trc.`user_id` = 2c.`user_id`)
             LEFT JOIN `202_clicks_site` AS 2cs ON (2c.click_id = 2cs.click_id)
             LEFT JOIN `202_site_urls` AS 2su ON (2cs.click_referer_site_url_id = 2su.site_url_id)
-            WHERE 2cid.`click_id` = ' . $id . '
+            WHERE 2cid.`click_id` = ' . ($clickId ?? '?') . '
             LIMIT 1';
     }
 }
@@ -1192,16 +1641,17 @@ if (!function_exists('p202ClickSourceSql')) {
      * fire with that cost as [[cpc]]: the first visit's (FirstVisit), the
      * source the visitor came from. $userId is the click's owner as its
      * latest visit names it (p202PostbackClickSql()), the account the
-     * conversion is recorded for: a first visit of another account reads as
+     * conversion is recorded for; with neither named it takes both, in that
+     * order (p202PreparedRow()). A first visit of another account reads as
      * none, and a traffic source account of another account as no source
      * (a NULL ppc_account_id), whose pixels are not fired.
      */
-    function p202ClickSourceSql(int $clickId, int $userId): string
+    function p202ClickSourceSql(?int $clickId = null, ?int $userId = null): string
     {
         return 'SELECT pa.ppc_account_id, fv.click_cpc FROM '
-            . \Prosper202\Click\FirstVisit::of((string) $clickId) . ' AS fv'
+            . \Prosper202\Click\FirstVisit::of((string) ($clickId ?? '?')) . ' AS fv'
             . ' LEFT JOIN 202_ppc_accounts AS pa ON (pa.ppc_account_id = fv.ppc_account_id AND pa.user_id = fv.user_id)'
-            . ' WHERE fv.user_id = ' . $userId;
+            . ' WHERE fv.user_id = ' . ($userId ?? '?');
     }
 }
 
@@ -1209,14 +1659,15 @@ if (!function_exists('p202PixelClickSql')) {
     /**
      * The read gpx.php makes of the click a pixel names: the latest visit's
      * owner, campaign and time (LatestVisit), whether any visit is a lead,
-     * and its tracker's CPA. One row, or none for an unknown click.
+     * and its tracker's CPA. One row, or none for an unknown click. With no
+     * id named it takes the click id (p202PreparedRow()).
      */
-    function p202PixelClickSql(int $clickId): string
+    function p202PixelClickSql(?int $clickId = null): string
     {
         return 'SELECT 2cpa.tracker_id_public, 2trc.click_cpa,
             2c.user_id, 2c.aff_campaign_id,
             ' . \Prosper202\Click\LatestVisit::anyVisitIsLead('2c') . ' AS click_lead, 2c.click_time
-            FROM ' . \Prosper202\Click\LatestVisit::of((string) $clickId) . ' AS 2c
+            FROM ' . \Prosper202\Click\LatestVisit::of((string) ($clickId ?? '?')) . ' AS 2c
             LEFT JOIN 202_cpa_trackers AS 2cpa ON (2cpa.click_id = 2c.click_id)
             LEFT JOIN 202_trackers AS 2trc
                 ON (2trc.tracker_id_public = 2cpa.tracker_id_public AND 2trc.user_id = 2c.user_id)
@@ -1279,27 +1730,34 @@ if (!function_exists('p202RecordLegacyConversion')) {
      * @param array{
      *     user_id?: int, campaign_id?: int, transaction_id?: string,
      *     use_pixel_payout?: bool, payout?: string, ip?: string, user_agent?: string,
-     *     source?: string, reversal?: bool, reversal_ref?: string, reverses_carried_value?: bool,
+     *     source?: string, reversal?: bool, reversal_ref?: string, reverses_carried_value?: bool, cap_at_sale?: bool,
+     *     reverses_partially?: bool, reversal_replacement_fingerprint?: string|null,
      *     event_name?: string|null,
      *     conv_time?: int,
      *     notify_traffic_source?: bool,
      *     items?: list<array<string, mixed>>,
-     *     consent_withheld?: bool
+     *     consent_withheld?: bool,
+     *     accept?: \Closure(list<mixed>): ?int,
+     *     confirmed_by?: \Prosper202\Conversion\Ledger\ConfirmedBy
      * } $opts source is the ledger source the row is recorded under
      *     (legacy_pixel for px and pb, clickbank for cb202); event_name is
      *     a campaign-without-goals hit's `event=`, kept on the row; conv_time
      *     dates the row (a Unix time; now when it is left out);
      *     notify_traffic_source queues the click's traffic-source server
-     *     postbacks with the row, as gpb.php does (pb.php and the payment
-     *     notifications ask for it; px.php, a browser pixel like gpx.php,
-     *     does not). A reversal never announces anything. items are the
+     *     postbacks with the row, as gpb.php does (pb.php, px.php and the
+     *     payment notifications ask for it). A reversal never announces
+     *     anything. items are the
      *     product lines of a request that carried them (p202ExtractItems()).
+     *     accept is p202RecordConversion()'s, asked once every check here
+     *     has passed (pb.php: p202AcceptPostback()).
      *     consent_withheld: the request withheld consent
      *     (!RequestSignals::consentGiven()); no destination is sent it.
+     *     confirmed_by: what the request proved, kept on the row (BotHold).
      *     $matchedBy is how the endpoint found the click (match_method).
-     * @return array{recorded: bool, duplicate: bool, conv_id: int, reason: string}
+     * @return array{recorded: bool, duplicate: bool, conv_id: int, reason: string, receipt?: array{int, int}}
      *         reason is '' when recorded; otherwise one of unknown_click,
-     *         foreign_click, campaign_mismatch, already_lead, duplicate.
+     *         foreign_click, campaign_mismatch, already_lead, duplicate, or
+     *         queued: accepted, and receipt is its account and id.
      */
     function p202RecordLegacyConversion(
         mysqli $db,
@@ -1359,7 +1817,9 @@ if (!function_exists('p202RecordLegacyConversion')) {
         // away: a refusal is never skipped because the click is a lead.
         $transactionId = trim((string) ($opts['transaction_id'] ?? ''));
         $refusing = ($opts['consent_withheld'] ?? false) !== false;
-        $blocked = !empty($opts['reversal']) || $refusing
+        // So does one that confirms the sale: the writer notes it on the click's conversion.
+        $confirming = ($opts['confirmed_by'] ?? \Prosper202\Conversion\Ledger\ConfirmedBy::NOT_RECORDED)->authenticated();
+        $blocked = !empty($opts['reversal']) || $refusing || $confirming
             ? null
             : p202LegacyConversionGate((int) $click['click_lead'] === 1, $transactionId);
         if ($blocked !== null) {
@@ -1384,17 +1844,24 @@ if (!function_exists('p202RecordLegacyConversion')) {
                 'user_agent'      => (string) ($opts['user_agent'] ?? ''),
                 'click_payout'    => $payout,
                 'once_per_click'  => $transactionId === '' && empty($opts['reversal']),
-                // A refusing request passed the fast-path gate above; the writer applies it under the lock.
-                'once_per_click_strict' => $refusing && $transactionId === '' && empty($opts['reversal']),
+                // A refusing or confirming request passed the fast-path gate above; the writer applies it under the lock.
+                'once_per_click_strict' => ($refusing || $confirming) && $transactionId === '' && empty($opts['reversal']),
                 'source'          => (string) ($opts['source'] ?? \Prosper202\Conversion\Ledger\ConversionSource::LEGACY_PIXEL->value),
                 'reversal'        => !empty($opts['reversal']),
                 'reversal_ref'    => (string) ($opts['reversal_ref'] ?? ''),
+                'reversal_replacement_fingerprint' => $opts['reversal_replacement_fingerprint'] ?? null,
+                'expected_reversal_target' => $opts['expected_reversal_target'] ?? null,
                 'reverses_carried_value' => !empty($opts['reverses_carried_value']),
+                'cap_at_sale'     => !empty($opts['cap_at_sale']),
+                'reverses_partially' => !empty($opts['reverses_partially']),
                 'event_name'      => (string) ($opts['event_name'] ?? ''),
                 'notify_traffic_source' => !empty($opts['notify_traffic_source']),
+                'provider_receipt' => $opts['provider_receipt'] ?? null,
+                'shopify_order_refunded' => ($opts['shopify_order_refunded'] ?? false) === true,
                 'currency'        => (string) ($opts['currency'] ?? ''),
                 // Absent: a request that cannot carry p202_consent (a payment notification).
                 'consent_withheld' => $opts['consent_withheld'] ?? false,
+                'confirmed_by' => $opts['confirmed_by'] ?? \Prosper202\Conversion\Ledger\ConfirmedBy::NOT_RECORDED,
             ],
             $matchedBy,
             (string) ($click['click_cpa'] ?? ''),
@@ -1405,7 +1872,11 @@ if (!function_exists('p202RecordLegacyConversion')) {
             is_array($opts['items'] ?? null) ? array_values($opts['items']) : [],
             $purLinkSubid[0] ?? null,
             $purLinkSubid[1] ?? null,
+            $opts['accept'] ?? null,
         );
+        if (isset($result['receipt_id'])) {
+            return $none + ['reason' => 'queued', 'receipt' => [(int) $click['user_id'], $result['receipt_id']]];
+        }
 
         // conv_id 0 with duplicate = the writer's under-lock gate: another
         // id-less request converted this click first. conv_id 0 without it =
@@ -1465,7 +1936,8 @@ if (!function_exists('p202RecordWebEvent')) {
      * @param \Prosper202\Conversion\Ledger\MatchMethod $matchedBy how the
      *        endpoint found the click, which the event and the ledger rows it
      *        reaches carry (GoalEngine::ingest())
-     * @param array{user_id?: int, campaign_id?: int, expected_campaign_id?: int, browser?: bool, trusted?: bool, at?: int} $opts
+     * @param array{user_id?: int, campaign_id?: int, expected_campaign_id?: int, browser?: bool, trusted?: bool, at?: int,
+     *     confirmed_by?: \Prosper202\Conversion\Ledger\ConfirmedBy} $opts
      *        user_id: the click must belong to that owner (px scope);
      *        campaign_id: some visit of it must be on that campaign (pb
      *        scope, p202ClickVisitedCampaign()). browser: a browser renders the
@@ -1475,6 +1947,8 @@ if (!function_exists('p202RecordWebEvent')) {
      *        at: when the request arrived (a Unix time; now when it is left
      *        out), which dates the event and what its goals record: an event
      *        recorded later from the inbound log counts when it happened.
+     *        confirmed_by: what the request proved, kept on the event and
+     *        the rows its goals write (BotHold).
      * @return array<string, mixed>|null
      */
     function p202RecordWebEvent(
@@ -1516,7 +1990,8 @@ if (!function_exists('p202RecordWebEvent')) {
         }
 
         try {
-            $event = \Prosper202\Goals\WebEvents::fromQuery($get, p202ExtractTransactionId($get), $now, (bool) ($opts['trusted'] ?? true));
+            $event = \Prosper202\Goals\WebEvents::fromQuery($get, p202ExtractTransactionId($get), $now, (bool) ($opts['trusted'] ?? true))
+                ->confirmedBy($opts['confirmed_by'] ?? \Prosper202\Conversion\Ledger\ConfirmedBy::NOT_RECORDED);
         } catch (\Prosper202\Goals\InvalidGoalDefinition $e) {
             return ['status' => 'invalid', 'errors' => $e->errors(), 'message' => $e->getMessage()];
         }
@@ -1524,13 +1999,15 @@ if (!function_exists('p202RecordWebEvent')) {
         $notifier = new \Prosper202\Goals\TrafficSourceNotifier(
             $conn,
             (bool) ($opts['browser'] ?? false),
-            static fn (int $click): bool => p202ConversionMayTrack($db, $click, $get)
+            static fn (int $click): bool => p202ConversionMayTrack($db, $click, $get),
+            !\Prosper202\Identity\RequestSignals::consentGiven($get)
         );
         $engine = new \Prosper202\Goals\GoalEngine($conn, null, null, null, $notifier);
         try {
+            $subject = $engine->clickSubject($click['user_id'], $clickId);
             $result = $engine->ingest(
                 $click['user_id'],
-                $engine->clickSubject($click['user_id'], $clickId),
+                $subject,
                 [$event],
                 $matchedBy,
                 expectedCampaignId: $opts['expected_campaign_id'] ?? null,
@@ -1547,7 +2024,7 @@ if (!function_exists('p202RecordWebEvent')) {
             }
             throw $e;
         }
-        if ($events->takenEventLeftNoOutcome($click['user_id'], $click['campaign_id'], $now, $result)) {
+        if ($events->takenEventLeftNoOutcome($click['user_id'], $subject, $now, $event, $result)) {
             return ['status' => 'no_goals', 'event_name' => \Prosper202\Goals\WebEvents::nameFrom($get)];
         }
         if ($result['accepted'] !== []) {
@@ -1596,7 +2073,13 @@ if (!function_exists('p202RecordPurLinkWebEvent')) {
      * @param array<string, mixed> $get
      * @return array<string, mixed>|null
      */
-    function p202RecordPurLinkWebEvent(mysqli $db, string $subid, string $key, array $get): ?array
+    function p202RecordPurLinkWebEvent(
+        mysqli $db,
+        string $subid,
+        string $key,
+        array $get,
+        \Prosper202\Conversion\Ledger\ConfirmedBy $confirmedBy = \Prosper202\Conversion\Ledger\ConfirmedBy::NOT_RECORDED,
+    ): ?array
     {
         if (!\Prosper202\Goals\WebEvents::requested($get)) {
             return null;
@@ -1608,7 +2091,7 @@ if (!function_exists('p202RecordPurLinkWebEvent')) {
             return ['status' => 'not_found', 'reason' => 'unknown_click'];
         }
         $events = new \Prosper202\Goals\WebEvents($conn);
-        $notifier = new \Prosper202\Goals\TrafficSourceNotifier($conn, false);
+        $notifier = new \Prosper202\Goals\TrafficSourceNotifier($conn, false, null, !\Prosper202\Identity\RequestSignals::consentGiven($get));
         $engine = new \Prosper202\Goals\GoalEngine($conn, null, null, null, $notifier);
         $event = null;
         $leftNoOutcome = false;
@@ -1616,14 +2099,14 @@ if (!function_exists('p202RecordPurLinkWebEvent')) {
             $done = (new \Prosper202\Click\PurLinkExit($conn))->convert(
                 $subid,
                 $key,
-                function (int $user, int $click, int $campaign, string $payout) use ($conn, $events, $engine, $claims, $get, $now, &$event, &$leftNoOutcome): array {
+                function (int $user, int $click, int $campaign, string $payout) use ($conn, $events, $engine, $claims, $get, $now, $confirmedBy, &$event, &$leftNoOutcome): array {
                     if (!$events->campaignEvaluatesEvent($user, $campaign, $now, $get)) {
                         throw new \Prosper202\Goals\PurLinkNoGoals();
                     }
                     if (p202ExtractReversal($get)['reversal']) {
                         throw new \Prosper202\Goals\PurLinkEventReversal();
                     }
-                    $event = \Prosper202\Goals\WebEvents::fromQuery($get, p202ExtractTransactionId($get), $now, true);
+                    $event = \Prosper202\Goals\WebEvents::fromQuery($get, p202ExtractTransactionId($get), $now, true)->confirmedBy($confirmedBy);
                     $subject = (new \Prosper202\Goals\PurLinkGoalSubjects($conn))->forRouteInTransaction(
                         $user, $click, $claims['landing_page_id'], $campaign
                     );
@@ -1631,7 +2114,7 @@ if (!function_exists('p202RecordPurLinkWebEvent')) {
                         throw new \Prosper202\Goals\GoalEngineException('PurLink subject not found', \Prosper202\Goals\GoalEngineException::NOT_FOUND);
                     }
                     $done = $engine->ingestPurLinkInTransaction($user, $subject, [$event], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
-                    $leftNoOutcome = $events->takenEventLeftNoOutcome($user, $campaign, $now, $done['result']);
+                    $leftNoOutcome = $events->takenEventLeftNoOutcome($user, $subject, $now, $event, $done['result']);
 
                     return $done;
                 }

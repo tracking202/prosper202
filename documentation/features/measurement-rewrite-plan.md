@@ -4304,7 +4304,8 @@ maintains it from the attribution worker's run, under the worker's lock, with
 at least a quarter of the run's budget; `AttributionReports::breakdownAll()`
 reads it. Where it differs from §7.3's sketch, and why:
 
-- **Keyed on (account, part, dimension, model, grain, bucket, key)**, not
+- **Keyed on (account, part, dimension, model, grain, bucket, key)**, and
+  since 1.9.82 the currency (`RollupCurrencySchema`), not
   (model, dimension, hour): the cost and assist sums every row carries are
   not per model, and the effective model is its own rows (model 0), summed
   under the overrides and default recorded beside them.

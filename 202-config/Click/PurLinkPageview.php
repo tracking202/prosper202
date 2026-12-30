@@ -51,9 +51,14 @@ final class PurLinkPageview
         callable $key,
     ): string {
         // The exit proof does what the tracker's redirect does, so it needs
-        // only consent. The pixel proof fires third-party pixels in the page,
-        // so the account's privacy setting must also allow full tracking.
-        if (($request['p202_purlink'] ?? null) !== '1' || !RequestSignals::consentGiven($request)) {
+        // only consent: for a visitor the privacy setting holds back, their
+        // yes (it puts the click's SubID in the page's links). The pixel
+        // proof fires third-party pixels in the page, so the account's
+        // privacy setting must also allow full tracking.
+        if (
+            ($request['p202_purlink'] ?? null) !== '1' || !RequestSignals::consentGiven($request)
+            || (!$trackingAllowed && !RequestSignals::consentSaidYes($request))
+        ) {
             return '';
         }
         try {

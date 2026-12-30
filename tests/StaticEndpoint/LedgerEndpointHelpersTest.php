@@ -87,6 +87,19 @@ final class LedgerEndpointHelpersTest extends TestCase
         yield 'general cookie' => [[], ['tracking202subid' => '9'], 0, ['click_id' => 9, 'malformed' => null]];
         yield 'nothing names a click' => [[], [], 0, $none];
         yield 'an unfilled template value is absent' => [['subid' => ''], ['tracking202subid' => '9'], 0, ['click_id' => 9, 'malformed' => null]];
+        // V4KD: the network's macro left in place names nothing, as an empty value; a cookie may still name it.
+        $cookie = ['tracking202subid' => '9'];
+        $malformed = static fn (string $name): array => ['click_id' => null, 'malformed' => $name];
+        yield 'an unfilled [[subid]] is absent' => [['subid' => '[[subid]]'], $cookie, 0, ['click_id' => 9] + $none];
+        yield 'an unfilled network macro is absent' => [['subid' => '{aff_sub}', 'sid' => '%25s2%25'], [], 0, $none];
+        yield 'a blank subid is absent' => [['subid' => '  ', 'sid' => '7'], [], 0, ['click_id' => 7] + $none];
+        yield 'a macro with text beside it is refused' => [['subid' => '{aff_sub}x'], $cookie, 0, $malformed('subid')];
+        yield 'a cookie holding a macro is refused' => [
+            [],
+            ['tracking202subid' => '[[subid]]'],
+            0,
+            $malformed('tracking202subid'),
+        ];
         yield 'a fractional subid is refused, not cast' => [['subid' => '123.9'], ['tracking202subid' => '9'], 0, ['click_id' => null, 'malformed' => 'subid']];
         yield 'a malformed cookie is refused, not skipped' => [[], ['tracking202subid' => 'abc'], 0, ['click_id' => null, 'malformed' => 'tracking202subid']];
         yield 'zero is not a click' => [['subid' => '0'], [], 0, ['click_id' => null, 'malformed' => 'subid']];
@@ -115,6 +128,9 @@ final class LedgerEndpointHelpersTest extends TestCase
     public function testReversalIsMarkedByStatusAndCarriesTheNetworksRef(): void
     {
         self::assertSame(['reversal' => true, 'reversal_ref' => 'R-9'], p202ExtractReversal(['status' => ' Reversed ', 'reversal_id' => 'R-9']));
+        self::assertTrue(p202ExtractReversal(['status' => 'RFND'])['reversal'], 'JVZoo\'s {transaction_type} on a refund');
+        self::assertFalse(p202ExtractReversal(['status' => 'SALE'])['reversal'], 'and on a sale');
+        self::assertFalse(p202ExtractReversal(['status' => '{transaction_type}'])['reversal'], 'a placeholder nobody filled');
         self::assertSame(['reversal' => false, 'reversal_ref' => ''], p202ExtractReversal(['status' => 'approved']));
         self::assertSame(['reversal' => false, 'reversal_ref' => ''], p202ExtractReversal([]));
         self::assertSame(['reversal' => false, 'reversal_ref' => ''], p202ExtractReversal(['status' => ['reversed']]));
@@ -134,7 +150,7 @@ final class LedgerEndpointHelpersTest extends TestCase
         $out = p202FireTrafficSourcePixels($db, 3, ['subid' => '77', 'transactionid' => 'A&B'], function (string $url) use (&$fetched): bool {
             $fetched[] = $url;
             return true;
-        });
+        }, consent: \Prosper202\Conversion\AdPlatformConsent::given());
 
         self::assertSame(['https://s2s.example/a?tx=A%26B', 'https://s2s.example/b?id=77'], $fetched, 'every server-to-server URL, tokens filled');
         self::assertSame(2, $out['server_calls']);
@@ -150,7 +166,7 @@ final class LedgerEndpointHelpersTest extends TestCase
     {
         $db = new FakeMysqliConnection();
         $db->whenQueryContainsReturnRows('FROM 202_ppc_account_pixels', [['pixel_code' => 'https://s2s.example/a', 'pixel_type_id' => 4]]);
-        $out = p202FireTrafficSourcePixels($db, 3, [], static fn (string $url): bool => false);
+        $out = p202FireTrafficSourcePixels($db, 3, [], static fn (string $url): bool => false, consent: \Prosper202\Conversion\AdPlatformConsent::given());
         self::assertSame(1, $out['server_failures']);
     }
 
@@ -158,27 +174,63 @@ final class LedgerEndpointHelpersTest extends TestCase
     {
         $db = new FakeMysqliConnection();
         $db->whenQueryContainsReturnRows('FROM 202_ppc_account_pixels', [['pixel_code' => "https://x.example/'onerror='alert(1)", 'pixel_type_id' => 1]]);
-        $out = p202FireTrafficSourcePixels($db, 3, [], static fn (string $url): bool => true);
+        $out = p202FireTrafficSourcePixels($db, 3, [], static fn (string $url): bool => true, consent: \Prosper202\Conversion\AdPlatformConsent::given());
         self::assertStringNotContainsString("'onerror='", $out['markup']);
+    }
+
+    /** A visitor who refused consent, or an answer nobody gave, gets no pixel of any type (AdPlatformConsent). */
+    public function testNoPixelFiresWithoutConsent(): void
+    {
+        foreach ([
+            'refused' => \Prosper202\Conversion\AdPlatformConsent::refused('on the conversion\'s request'),
+            'unread' => \Prosper202\Conversion\AdPlatformConsent::unread('test'),
+            'not passed' => null,
+        ] as $case => $consent) {
+            $db = new FakeMysqliConnection();
+            $db->whenQueryContainsReturnRows('FROM 202_ppc_account_pixels WHERE ppc_account_id = ?', [
+                ['pixel_code' => 'https://img.example/p', 'pixel_type_id' => 1],
+                ['pixel_code' => 'https://s2s.example/a', 'pixel_type_id' => 4],
+                ['pixel_code' => '<script>t()</script>', 'pixel_type_id' => 5],
+                ['pixel_code' => '123456789012345', 'pixel_type_id' => 6],
+            ]);
+            $fetched = [];
+            $out = p202FireTrafficSourcePixels($db, 3, ['subid' => '77'], function (string $url) use (&$fetched): bool {
+                $fetched[] = $url;
+                return true;
+            }, true, static fn (): bool => true, $consent);
+            self::assertSame('', $out['markup'], "$case: no browser pixel, Meta Purchase included");
+            self::assertSame([], $fetched, "$case: no server postback");
+            self::assertSame(0, $out['server_calls'], $case);
+            self::assertSame([1, 4, 5, 6], $out['types'], "$case: what the account has is still said");
+            self::assertStringStartsWith('withheld: ', (string) $out['withheld'], $case);
+        }
+        $db = new FakeMysqliConnection();
+        $db->whenQueryContainsReturnRows('FROM 202_ppc_account_pixels WHERE ppc_account_id = ?', [['pixel_code' => 'https://img.example/p', 'pixel_type_id' => 1]]);
+        $given = p202FireTrafficSourcePixels($db, 3, [], null, false, null, \Prosper202\Conversion\AdPlatformConsent::given());
+        self::assertStringContainsString('img.example', $given['markup'], 'the control: consent given, it fires');
+        self::assertNull($given['withheld']);
     }
 
     public function testNoAccountFiresNothing(): void
     {
         $db = new FakeMysqliConnection();
         $out = p202FireTrafficSourcePixels($db, 0, []);
-        self::assertSame(['markup' => '', 'types' => [], 'server_calls' => 0, 'server_failures' => 0, 'browser_skipped' => 0, 'server_skipped' => 0], $out);
+        self::assertSame(['markup' => '', 'types' => [], 'server_calls' => 0, 'server_failures' => 0, 'browser_skipped' => 0, 'server_skipped' => 0, 'withheld' => null], $out);
         self::assertSame([], $db->statements);
     }
 
     // --- revenue upload amounts ---------------------------------------------
 
     /** @dataProvider uploadAmounts */
-    public function testUploadAmounts(string $cell, ?string $amount): void
+    public function testUploadAmounts(string $cell, ?string $amount, string $currency = 'USD', ?string $reason = null): void
     {
-        self::assertSame($amount, RevenueUploadImporter::parseAmount($cell));
+        self::assertSame(
+            [$amount, $amount === null ? $reason ?? 'the commission is not a number' : null],
+            RevenueUploadImporter::parseAmount($cell, $currency)
+        );
     }
 
-    /** @return iterable<string, array{string, string|null}> */
+    /** @return iterable<string, array{0: string, 1: string|null, 2?: string, 3?: string}> */
     public static function uploadAmounts(): iterable
     {
         yield 'plain' => ['12.5', '12.50000'];
@@ -211,5 +263,22 @@ final class LedgerEndpointHelpersTest extends TestCase
         yield 'text' => ['pending', null];
         yield 'two points' => ['1.2.3', null];
         yield 'exponent' => ['1e3', null];
+        yield 'negative, before the sign' => ['-$5.00', '-5.00000'];
+        yield 'negative, after the sign' => ['$-5.00', '-5.00000'];
+        yield 'negative twice' => ['-$-5.00', null];
+        // The account's currency is written with its own signs; another
+        // currency's is not the account's money, whatever the number.
+        yield 'the code after the number' => ['12.50 USD', '12.50000'];
+        yield 'euros on a euro account' => ["\u{20AC}1,234.56", '1234.56000', 'EUR'];
+        yield 'euros after the number' => ["12.50\u{00A0}\u{20AC}", '12.50000', 'EUR'];
+        yield 'plain on a euro account' => ['12.50', '12.50000', 'EUR'];
+        $notEuros = "the commission has characters beside the number that are not read as your account's currency (EUR)";
+        yield 'dollars on a euro account' => ['$12.50', null, 'EUR', $notEuros];
+        yield 'dollars with a thousands separator on a euro account' => ['$1,234.56', null, 'EUR', $notEuros];
+        yield 'pounds on a dollar account' => ["\u{00A3}12.50", null, 'USD', "the commission has characters beside the number that are not read as your account's currency (USD)"];
+        foreach (['in brackets' => '($12.50)', 'a share' => '5%', 'rupees' => 'Rs.12'] as $name => $cell) {
+            yield $name . ' on a dollar account' => [$cell, null, 'USD', "the commission has characters beside the number that are not read as your account's currency (USD)"];
+        }
+        yield 'dollars on an Australian account' => ['A$12.50', '12.50000', 'AUD'];
     }
 }

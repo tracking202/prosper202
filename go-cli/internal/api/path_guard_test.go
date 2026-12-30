@@ -50,10 +50,12 @@ func TestReadOnlyModeSendsNothingThatChangesData(t *testing.T) {
 	if _, err := c.doLimited("GET", "campaigns/7", nil, nil, nil, maxResponseSize, false); err != nil {
 		t.Errorf("GET under read-only: %v", err)
 	}
-	if _, err := c.doLimited("POST", "goals/validate", nil, map[string]string{}, nil, maxResponseSize, false); err != nil {
-		t.Errorf("POST goals/validate under read-only: %v", err)
+	for _, path := range []string{"goals/validate", "destinations/payload-check", "destinations/hash-match"} {
+		if _, err := c.doLimited("POST", path, nil, map[string]string{}, nil, maxResponseSize, false); err != nil {
+			t.Errorf("POST %s under read-only: %v", path, err)
+		}
 	}
-	if want := []string{"GET /campaigns/7", "POST /goals/validate"}; strings.Join(got, ",") != strings.Join(want, ",") {
+	if want := []string{"GET /campaigns/7", "POST /goals/validate", "POST /destinations/payload-check", "POST /destinations/hash-match"}; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("sent %q, want %q", got, want)
 	}
 }

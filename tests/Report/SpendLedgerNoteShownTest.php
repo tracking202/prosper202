@@ -9,8 +9,9 @@ use Tests\Support\SourceScan;
 
 /**
  * A page that draws figures the spend ledger may have costed (DataEngine,
- * Group Overview, the Publishers report) says so beside them: every served
- * file under tracking202/ that reads one of those calls
+ * Group Overview, the Publishers report, the rotator, LTV and attribution
+ * breakdowns) says so beside them: every served file under tracking202/ and
+ * 202-account/ that reads one of those calls
  * p202_spend_ledger_note() or p202_spend_ledger_text(), is a spreadsheet
  * download (`*_download.php`), or is listed here with the reason it has
  * nowhere to say it.
@@ -26,7 +27,10 @@ final class SpendLedgerNoteShownTest extends TestCase
     public function testEveryPageReadingLedgerCostedFiguresSaysHowFarTheSpendReaches(): void
     {
         $root = dirname(__DIR__, 2);
-        $files = new \RecursiveIteratorIterator(SourceScan::tree($root . '/tracking202'));
+        $files = new \AppendIterator();
+        foreach (['tracking202', '202-account'] as $served) {
+            $files->append(new \RecursiveIteratorIterator(SourceScan::tree("$root/$served")));
+        }
         $readers = [];
         foreach ($files as $file) {
             if ($file->getExtension() !== 'php') {
@@ -34,7 +38,8 @@ final class SpendLedgerNoteShownTest extends TestCase
             }
             $path = substr($file->getPathname(), strlen($root) + 1);
             $source = (string) file_get_contents($file->getPathname());
-            if (preg_match('/->(getReportData|getChart|getQuery)\s*\(|PublishersReport::read\s*\(/', $source) !== 1) {
+            if (preg_match('/->(getReportData|getChart|getQuery)\s*\(|PublishersReport::read\s*\('
+                . '|->rotators\s*\(|\$(ltv|api)->breakdown\s*\(|->reportWithJourneys\s*\(/', $source) !== 1) {
                 continue;
             }
             $readers[] = $path;
@@ -47,7 +52,10 @@ final class SpendLedgerNoteShownTest extends TestCase
                 "$path draws ledger-costed figures without the spend ledger note"
             );
         }
-        self::assertContains('tracking202/ajax/account_overview.php', $readers, 'the scan found the pages');
+        foreach (['tracking202/ajax/account_overview.php', 'tracking202/ajax/sort_rotator.php', 'tracking202/ajax/sort_ltv.php',
+            '202-account/attribution.php'] as $page) {
+            self::assertContains($page, $readers, 'the scan found the pages');
+        }
         foreach (array_keys(self::SILENT) as $path) {
             self::assertContains($path, $readers, "$path is listed but reads none of these");
         }

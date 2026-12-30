@@ -10,9 +10,10 @@ Read-only access to click tracking data.
 | `GET` | `/clicks/{id}` | Get full details of a single click |
 | `GET` | `/clicks/{id}/conversions` | Every conversion on the click, whether it counts toward the click's value, and why not |
 
-Clicks are recorded by the tracker, never created here. The one write is
-setting what a set of past clicks cost: `POST /clicks/cpc`, in the
-[Update API](26-update.md).
+Clicks are recorded by the tracker, never created here. Two writes are in
+the [Update API](26-update.md): setting what a set of past clicks cost
+(`POST /clicks/cpc`), and deleting clicks with their conversions and goal
+outcomes, such as test clicks (`POST /clicks/delete`).
 
 ## Query Parameters (List)
 
@@ -29,6 +30,9 @@ setting what a set of past clicks cost: `POST /clicks/cpc`, in the
 | `show` | string | `all` | The Visitors page's "show" menu: `all`, `real` (not filtered), `filtered`, `filtered_bot`, `leads` (converted) |
 | `keyword`, `referer` | string | — | The keyword, or the referring URL, contains this text (case-insensitive; `%` and `_` match themselves) |
 | `ip` | string | — | One address, IPv4 or IPv6, however it is written |
+| `agent_id` | integer or `none` | — | Clicks from this AI agent; `none` is the clicks from no agent |
+| `agent_kind` | string | — | Clicks from AI agents of this kind: `person`, `crawler` or `unknown`, several separated by commas ([below](#ai-agents)) |
+| `chatgpt` | string | — | Visits from ChatGPT: `paid` (your ChatGPT ads) or `unpaid` (links in its ordinary answers) ([how they are told apart](../features/chatgpt-ads.md#free-visits-from-chatgpt)) |
 | `click_lead` | `0` or `1` | — | 0 = clicks only, 1 = conversions only |
 | `click_bot` | `0` or `1` | — | 0 = human traffic, 1 = bot traffic |
 | `filter_reason` | string | — | Only filtered clicks, by why ([below](#why-a-click-is-filtered)): `sign_in_address`, `crawler_range`, `repeat_visit`, `filter_list`, `fraud_score`, `bot`, or `not_recorded` for a filtered click with no reason (one filtered before 1.9.79) |
@@ -51,6 +55,7 @@ The ids — `click_id`, `aff_campaign_id`, `ppc_account_id`, `landing_page_id`, 
 | `country_name`, `country_code`, `region_name`, `city_name`, `isp_name` | Location |
 | `platform_name`, `browser_name`, `device_name`, `device_type` | The visitor's software and device |
 | `filter_reason`, `filter_entry_id` | Why a filtered click is filtered, and the address list entry of a `filter_list` one ([below](#why-a-click-is-filtered)); `null` for a counted click |
+| `agent_id`, `agent`, `agent_kind`, `agent_proof` | The AI agent the click came from ([below](#ai-agents)); all four `null` for a click from none |
 | `gclid`, `gbraid`, `wbraid`, `ttclid`, `msclkid`, `fbclid`, `oppref` | The ad platforms' click ids the click arrived with, as stored: Google Ads' gclid, its iOS click ids (`gbraid` for app, `wbraid` for web), TikTok's `ttclid`, Microsoft Advertising's `msclkid`, Meta's `fbclid` and OpenAI's `oppref` (ChatGPT ads). `null` when it came with none |
 
 `GET /clicks/{id}` adds `user_id`, `click_reviewed`, the `c1`-`c4` values and their ids.
@@ -81,7 +86,10 @@ A visitor who comes back through a redirector link with `?lpr=`
 (`rtr.php?lpr=`) re-clicks their last click instead of making a new one: the
 click keeps its id and gets another row, at the time of the new visit.
 `GET /clicks` lists every visit's row; `GET /clicks/{id}` answers the latest,
-the visit its route, redirect and cloaked link are.
+the visit its route, redirect and cloaked link are. The last click is found by
+the visitor's address: a visitor who refuses, or one at an address a click was
+[refused](../features/visitor-identity.md#consent) from in the last 30 days, gets
+a new click.
 
 | On each visit's row | |
 | ------------------- | - |
@@ -127,6 +135,55 @@ record real clicks with them. That holds even where ua-parser calls the
 library `Spider`, as it does `Python-urllib` and `Java`; the list is
 `ClickBotDetector::LIBRARY_PREFIXES`.
 
+### Assistants fetching a page for a person
+
+ChatGPT-User, Claude-User and Perplexity-User fetch a page because a person
+asked their assistant to, so a click from one of them is that person's visit
+and is not a bot, even where ua-parser calls the agent `Spider`. Anyone can
+send those names, so the name counts only when the click comes from an
+address the assistant's operator publishes for it:
+
+| Agent | Operator's list |
+| ----- | --------------- |
+| `ChatGPT-User` | `https://openai.com/chatgpt-user.json` ([OpenAI's crawler page](https://developers.openai.com/api/docs/bots)) |
+| `Claude-User` | `https://claude.com/crawling/bots.json` ([Anthropic's crawler page](https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler)) |
+| `Perplexity-User` | `https://www.perplexity.ai/perplexity-user.json` ([Perplexity's crawler page](https://docs.perplexity.ai/docs/resources/perplexity-crawlers.md)) |
+
+None of these pages gives a reverse-DNS check for these agents, so the
+address lists are what is checked. The cron job's hourly run fetches each
+list once a day (an hour after a failed fetch), over https only, following a
+redirect only within the operator's domain and through the egress proxy when
+one is set, and keeps it in `202_assistant_ranges`. A click is judged from
+that stored copy, so recording a click never waits on the network. The
+address compared is the visitor's own, read the way the rest of the click
+path reads it, before any masking the account's privacy settings apply.
+
+A click naming one of these agents is then judged one of three ways:
+
+- **from a published address**: not a bot, as above;
+- **from an address the list does not hold**, or
+- **unknown**: the list has not been fetched yet, could not be read, or was
+  last fetched more than seven days ago.
+
+In the last two cases the name earns nothing: the click is judged as if the
+user agent did not carry it, by the signatures and ua-parser's `Spider`
+family like any other click. So a crawler that adds an assistant's name to
+its own (`Mozilla/5.0 (compatible; ExampleBot/2.1; Claude-User/1.0)`, which
+ua-parser calls `Spider`) is a bot unless it comes from the assistant's
+published addresses. The assistants' own user agents are not `Spider` to
+ua-parser 3.10, so their clicks count as visits whichever way they are
+judged. A click is not made a bot only for naming an assistant: none of the
+operators says its list is complete, or how soon a new address reaches it,
+so an address missing from a list proves no more than a browser's name does.
+
+On a new install or right after the upgrade, every such click is unknown
+until the cron job has run once. A list that cannot be fetched or parsed is
+logged with its operator and URL, and the copy fetched before is kept. To
+recognise another assistant, add its token to `ClickBotDetector::AGENTS`,
+its operator's list to `Prosper202\Click\AssistantSources::SOURCES`, and a
+real user agent carrying it to the `agents` list in
+`tests/fixtures/click-bot/user-agents.json`.
+
 A bot is redirected exactly like a visitor, so link previews and ad review
 keep working; only what is recorded differs. The click is stored with
 `click_bot = 1` **and** `click_filtered = 1` without running the click
@@ -155,6 +212,68 @@ a preview fetcher that names itself first), and a real user agent carrying
 it to the `bots` list in
 `tests/fixtures/click-bot/user-agents.json`; `ClickBotDetectorTest` fails
 for a signature no agent there exercises.
+
+## AI agents
+
+From 1.9.82 on, a click made by an AI agent is marked with it, in
+`202_click_agents`. The mark decides nothing: `click_bot`, `click_filtered`
+and what a click costs are what they would be without it.
+
+| Field | |
+| ----- | - |
+| `agent_id`, `agent` | The agent's number and name; `Unknown agent` (1) for one Prosper202 does not know |
+| `agent_kind` | `person`: it fetches a page or drives a browser because a person asked it to. `crawler`: it fetches pages on its own. `unknown` |
+| `agent_proof` | `verified`: the click came from an address the agent's operator publishes for it. `declared`: only the request says so, and anyone's can |
+
+"Agent sessions observed" is the clicks of `person` and `unknown` agents,
+`agent_kind=person,unknown` on any report. Crawlers are counted apart. One
+click is one session, however often its page is opened again.
+
+The user agent is read for the name each operator documents (read on
+2026-12-22):
+
+| Kind | Agents | Address list |
+| ---- | ------ | ------------ |
+| `person` | ChatGPT-User, Claude-User, Perplexity-User, Google-Agent, MistralAI-User, Amzn-User | yes |
+| `person` | ChatGPT agent, Claude-Agent, Google-GeminiNotebook, Meta-ExternalFetcher | no: always `declared` |
+| `crawler` | GPTBot, OAI-SearchBot, OAI-AdsBot, ClaudeBot, Claude-SearchBot, PerplexityBot, Amazonbot, Amzn-SearchBot, MistralAI-Index | yes |
+| `crawler` | MistralAI-Training, Meta-ExternalAgent, Meta-WebIndexer | no: always `declared` |
+
+A click is marked `Unknown agent` when it
+
+- names two of these agents at once;
+- sends a `Signature-Agent` header that is not one OpenAI
+  (`https://chatgpt.com`, ChatGPT agent) or Google
+  (`https://agent.bot.goog`, Google-Agent) documents;
+- names a product the way operators name these agents (`Example-User/1.0`,
+  `Example-Agent`) that is not in the table; or
+- comes from a browser driven by software and says so (HeadlessChrome,
+  Playwright, Puppeteer).
+
+An agent that sends an ordinary browser's user agent and no
+`Signature-Agent` cannot be told from a person's browser and is not marked.
+CCBot, Bytespider and DuckAssistBot are not in the table: no page of their
+operators could be read for it. Their clicks are judged as bots as before.
+
+Addresses are checked against the copies the cron job keeps in
+`202_assistant_ranges`, as [above](#assistants-fetching-a-page-for-a-person):
+recording a click never waits on the network, and until a list has been
+fetched, or when it is over seven days old, the agent is `declared`. Claude-Agent's
+addresses are published in a format that may not be relied on for more than
+an hour, so they are not kept.
+
+HTTP Message Signatures are not checked. Web Bot Auth, which would let an
+agent sign its requests, was still a draft
+([draft-ietf-webbotauth-httpsig-protocol-01](https://datatracker.ietf.org/doc/draft-ietf-webbotauth-httpsig-protocol/),
+2026-10-29), checking one means fetching the signer's keys, and Google signs
+only some of its agent's requests. The header is read as a claim, like the
+user agent.
+
+No user agent, header or address is stored for the mark, only the agent's
+number and `agent_proof`. The row is deleted with its click. To add an agent,
+give it the next free number in `Prosper202\Click\AgentCatalog` (both the
+table and `NAME_SQL`), and its list, if it has one, a key in
+`AssistantSources::AGENT_LISTS`.
 
 ## Why a click is filtered
 
@@ -196,24 +315,33 @@ Each row (`data[]`) carries:
 | ----- | ------- |
 | `conv_id`, `amount`, `conv_time` | the row, its amount (exact to five decimals; negative for a reversal) and when it was recorded |
 | `counted` | whether the amount is part of the click's value |
-| `not_counted_reason` | when it is not: `deleted`, `unpaid` (a tracked outcome), `superseded` (see `superseded_reason`: `replace` — the campaign pays the latest conversion; `batch` — a newer revenue upload; `pre_ledger` — recorded before the ledger, its value carried in as a `legacy_baseline` row; `replay` or `reevaluation` — the goals engine re-decided the outcome), or `not_netted` (a reversal of a sale that does not count) |
+| `not_counted_reason` | when it is not: `deleted`, `unpaid` (a tracked outcome), `superseded` (see `superseded_reason`: `replace` — the campaign pays the latest conversion; `batch` — a newer revenue upload; `pre_ledger` — recorded before the ledger, its value carried in as a `legacy_baseline` row; `legacy_non_lead` — retention removed the visits from a click that had no lead; `replay` or `reevaluation` — the goals engine re-decided the outcome), or `not_netted` (a reversal of a sale that does not count) |
 | `superseded_by` | the row that replaced it, when there is one |
 | `explanation` | the reason as a sentence |
-| `source`, `source_label` | what produced the row: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `app_install`, `goal`, `legacy_baseline` |
+| `source`, `source_label` | what produced the row: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `stripe`, `digistore24`, `app_install`, `goal`, `legacy_baseline` |
 | `source_ref`, `linked_to` | what that is, resolved: a goal and its version (`Goal "Level 3" v2`), a revenue upload and its file, the conversion a reversal nets, or the API key that wrote the row (named by when it was created — the reference is a digest, never the key) |
-| `match_method`, `match_method_label` | how the row's click was found: `click_id` (the request named it), `ad_click_id` (a global postback sent back an ad click id a click carries), `cookie`, `visitor_id` (the landing-page script's visitor id), `same_ip` (a guess from the visitor's address) or `unknown` (recorded before 1.9.79); see [Conversions](10-conversions.md#how-each-conversions-click-was-found) |
+| `match_method`, `match_method_label` | how the row's click was found: `click_id` (the request named it), `ad_click_id` (a postback or pixel sent back an ad click id a click carries), `cookie`, `visitor_id` (the landing-page script's visitor id), `visitor_cookie` (inferred: the latest click in 30 days of the visitor whose cookie came with the pixel), `same_ip` (a guess from the visitor's address) or `unknown` (recorded before 1.9.79); see [Conversions](10-conversions.md#how-each-conversions-click-was-found) |
 | `event_name`, `transaction_id`, `reverses_conv_id` | the event that reached a goal, the network's id, and the sale a reversal reverses |
-| `currency`, `stated_amount`, `stated_currency` | the currency `amount` is in, as the row recorded it (`null` when none was recorded), and what a postback or pixel sent when `amount` is that converted into the account's currency; see [Currencies](../features/conversion-currency.md) |
+| `moved_to_click_id` | on a repeat visit, the visitor's real click a `show=real` report counts the row on; `null` when it counts here |
+| `replaced_in_real_by` | the conversion that replaces this one in a `show=real` report, once a repeat visit's outcomes are combined with the real click's |
+| `currency`, `currency_recorded`, `stated_amount`, `stated_currency` | the currency `amount` is in, as the row recorded it (`null` when none was recorded), how it is known (`written` with the row, `upgrade`, `owner` or `by_click`), and what a postback or pixel sent when `amount` is that converted into the account's currency; see [Currencies](../features/conversion-currency.md) |
 
 `click` holds the click's value as the reports show it (`click_payout`,
-`lead`) beside what its counted rows add up to (`ledger_value`), the
-campaign's `payout_mode`, and `matches_click`, which is false only if the
+`lead`) beside what its counted rows add up to (`ledger_value`), when the
+click arrived (`click_time`) and the ad its variables name (`ad_id`, `null` when
+the link passed none), both from 1.9.84, the campaign's `payout_mode`, and `matches_click`, which is false only if the
 two disagree. A click that converted before the conversion ledger, and has
 had no conversion since, is `ledger_state: "pre_ledger"`: its value is the
 click's own figure until its next conversion carries it in as a
 `legacy_baseline` row. `value_currency` is the currency of the rows that
 count when they share one, and `mixed_currencies` is true when they do not:
 the value then adds amounts in more than one currency, unconverted.
+
+A `show=real` report counts the outcomes of a click filtered as a repeat visit
+on the visitor's real click ([Repeat visits](11-reports.md#common-query-parameters)).
+`click.outcomes_moved_to` names it, and on the real click
+`outcomes_moved_from` lists the repeat visits. The click's own `lead` and
+`click_payout` do not change.
 
 A stored row is never a duplicate: a repeat of a conversion is answered as
 one and not recorded. The endpoint needs read scope on both `clicks` and

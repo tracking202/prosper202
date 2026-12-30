@@ -30,6 +30,8 @@ final class PublicIntakeCoverageTest extends TestCase
 {
     /** The one file under /.well-known/ that is a fragment rather than an entry point. */
     private const PRELUDE_PATH = '.well-known/postback-prelude.php';
+    /** The entry point that takes no postback: it serves this install's public keys. */
+    private const KEYS_PATH = '.well-known/referral-keys/index.php';
 
     /** @return array<string, string> repo-relative path => source, for every PHP file under /.well-known */
     private function wellKnownSources(): array
@@ -63,7 +65,8 @@ final class PublicIntakeCoverageTest extends TestCase
             $sources,
             'the shared prelude must live at ' . self::PRELUDE_PATH . '; the entry points require it by that path'
         );
-        unset($sources[self::PRELUDE_PATH]);
+        $this->assertArrayHasKey(self::KEYS_PATH, $sources);
+        unset($sources[self::PRELUDE_PATH], $sources[self::KEYS_PATH]);
 
         $this->assertNotEmpty($sources, 'the scanner found no entry points; a silent zero would pass vacuously');
         foreach (array_keys($sources) as $path) {
@@ -127,9 +130,9 @@ final class PublicIntakeCoverageTest extends TestCase
      * DB::getInstance() at file scope and so costs two MySQL connections on
      * every request that reaches it. The rate limiter cannot join them —
      * ServerStateStore scopes its state directory by the $dbname/$dbhost
-     * globals that require defines, and without them it falls back to the
-     * unscoped path and counts the limit in a bucket the web tier never
-     * reads.
+     * globals that require defines, and without them it refuses (it used to
+     * fall back to an unscoped directory and count the limit in a bucket the
+     * web tier never reads).
      */
     public function testTheDatabaseFreeChecksRunBeforeConfigurationIsLoaded(): void
     {
@@ -148,7 +151,7 @@ final class PublicIntakeCoverageTest extends TestCase
         $this->assertStringNotContainsString(
             'softIpRateLimit',
             $source,
-            self::PRELUDE_PATH . ' must not hoist the rate limiter above the configuration require: ServerStateStore would resolve the unscoped state directory and count the limit where the web tier never looks'
+            self::PRELUDE_PATH . ' must not hoist the rate limiter above the configuration require: ServerStateStore has no database name there and refuses'
         );
     }
 
@@ -232,6 +235,19 @@ final class PublicIntakeCoverageTest extends TestCase
                 );
             }
         }
+    }
+
+    public function testTheKeyDocumentChecksTheRequestBeforeItLoadsTheConfiguration(): void
+    {
+        $source = $this->wellKnownSources()[self::KEYS_PATH];
+        $order = [];
+        foreach (["PublicIntake::preflight(0, ['GET']);", "'/202-config.php';", 'PublicReferral::keys();'] as $step) {
+            $this->assertSame(1, substr_count($source, $step), $step);
+            $order[] = strpos($source, $step);
+        }
+        $sorted = $order;
+        sort($sorted);
+        $this->assertSame($sorted, $order);
     }
 
     public function testTheServedProtocolsAreExactlyTheRegisteredOnes(): void

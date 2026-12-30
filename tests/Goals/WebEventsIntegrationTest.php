@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace Tests\Goals;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickDeletion;
+use Prosper202\Click\ClickRetention;
+use Prosper202\Click\LandingPageVisitorClick;
+use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalDefinition;
 use Prosper202\Goals\GoalEngine;
 use Prosper202\Goals\GoalEngineException;
@@ -12,13 +17,14 @@ use Prosper202\Goals\GoalEvent;
 use Prosper202\Goals\GoalSubject;
 use Prosper202\Goals\OutcomeNotifier;
 use Prosper202\Goals\TrafficSourceNotifier;
-use Prosper202\Click\LandingPageVisitorClick;
 use Prosper202\Goals\WebEvents;
 use Prosper202\Identity\IdentityGraph;
 use Prosper202\Identity\IdentityKeys;
 use Prosper202\Identity\IdentitySignal;
 use Prosper202\Identity\SignalType;
+use Prosper202\Notifications\CorrectionUrls;
 use Prosper202\Notifications\NotificationOutbox;
+use Prosper202\Notifications\PostbackResult;
 
 /**
  * Web events against a real database (plan §2.2, §5.5): what the engine
@@ -48,7 +54,10 @@ final class WebEventsIntegrationTest extends TestCase
     protected function setUp(): void
     {
         $this->goalSetUp();
-        foreach (['202_ppc_account_pixels', '202_landing_pages', '202_identity_observations', '202_identity_signals', '202_identity_keys', '202_goals', '202_notification_pending'] as $t) {
+        foreach ([
+            '202_ppc_account_pixels', '202_landing_pages', '202_identity_observations', '202_identity_signals',
+            '202_identity_keys', '202_goals', '202_notification_pending', '202_notification_correction_urls',
+        ] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
         // The traffic source account the clicks name, the account's own: one
@@ -93,7 +102,8 @@ final class WebEventsIntegrationTest extends TestCase
             $this->clock += 10;
         }
         $stamped = array_map(fn (GoalEvent $e): GoalEvent => new GoalEvent(
-            $e->eventId, $e->name, $e->occurredAt, $this->clock, $e->properties, $e->revenue, $e->revenueTrusted, $e->transactionId, false, $e->clockedByServer
+            $e->eventId, $e->name, $e->occurredAt, $this->clock, $e->properties, $e->revenue, $e->revenueTrusted, $e->transactionId, false, $e->clockedByServer,
+            consentWithheld: $e->consentWithheld,
         ), $events);
 
         return $engine->ingest(1, $engine->clickSubject(1, $clickId), $stamped, \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
@@ -123,7 +133,7 @@ final class WebEventsIntegrationTest extends TestCase
         self::assertSame(1, $first['notifications'][0]['queued'], 'the server postback waits in the outbox, committed with the conversion');
         self::assertSame(1, $first['notifications'][0]['browser_skipped'], 'no browser on this path: the image pixel is counted, not rendered');
         self::assertSame([], $this->fetched, 'the request itself sends nothing');
-        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0], $this->deliver());
+        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $this->deliver());
         self::assertSame(['https://s2s.test/pb?g=Sign%20up&id=' . $signup . '&v=1.50&p=1.50&tx=NET%209&s=100'], $this->fetched);
 
         $again = $this->send($engine, 100, [$this->event('e1', 'signup', self::T, [], null, false, 'NET 9')]);
@@ -164,6 +174,36 @@ final class WebEventsIntegrationTest extends TestCase
         $this->deliver();
         self::assertCount(1, $this->fetched);
         self::assertStringContainsString("<img src='https://img.test/px?g=Loud'", $notifier->markup(), 'a browser path renders the image pixel');
+    }
+
+    /** A visitor who refused consent: the outcome counts, and no pixel or postback tells the traffic source. */
+    public function testARefusedVisitorsOutcomeIsToldToNoTrafficSource(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $this->click(101, 7);
+        $this->pixels();
+        $this->goal(7, ['name' => 'Sale', 'trigger' => ['event' => 'sale'], 'value' => ['type' => 'fixed', 'amount' => 4]]);
+        $refusing = fn (string $id): GoalEvent => new GoalEvent($id, 'sale', self::T, self::T, [], null, false, null, consentWithheld: true);
+
+        // Refused on the event's own request.
+        $notifier = $this->notifier(true);
+        $result = $this->send($this->engineWith($notifier), 100, [$refusing('r1')]);
+        self::assertSame('suppressed', $result['outcomes'][0]['kind']);
+        self::assertSame(['not_sent', 'consent_withheld'], [$result['notifications'][0]['status'], $result['notifications'][0]['reason']]);
+        self::assertSame('', $notifier->markup(), 'no image pixel for the browser either');
+        self::assertSame(['withheld'], array_column(self::$db->query('SELECT n.status FROM 202_notification_pending AS n JOIN 202_conversion_logs AS cl ON cl.conv_id = n.conv_id WHERE cl.click_id = 100')->fetch_all(MYSQLI_ASSOC), 'status'));
+
+        // Refused on an earlier visit of the click: a later event that says nothing is held back too.
+        self::fixture('INSERT INTO 202_click_consent_refusals SET click_id = 101, refused_at = 1');
+        $notifier = $this->notifier(true);
+        $later = $this->send($this->engineWith($notifier), 101, [$this->event('s1', 'sale', self::T)]);
+        self::assertSame(['not_sent', 'consent_withheld'], [$later['notifications'][0]['status'], $later['notifications'][0]['reason']]);
+        self::assertSame('', $notifier->markup());
+
+        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $this->deliver());
+        self::assertSame([], $this->fetched);
+        self::assertSame(2, (int) self::$db->query("SELECT COUNT(*) AS n FROM 202_conversion_logs WHERE click_id IN (100, 101) AND deleted = 0")->fetch_assoc()['n'], 'both still count');
     }
 
     public function testAReplaysReplacementIsSuppressedNotResent(): void
@@ -233,9 +273,9 @@ final class WebEventsIntegrationTest extends TestCase
         $first = $this->send($engine, 100, [$this->event('late', 'buy', self::T + 100, [], 10, true)]);
         self::assertSame('reached', $first['outcomes'][0]['kind']);
         self::assertSame(2, $first['notifications'][0]['queued'], 'one row per URL (a doubled space is not a destination)');
-        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 1], $this->deliver());
+        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 1, 'withheld' => 0], $this->deliver());
         $this->clock += NotificationOutbox::backoff(1);
-        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 1], $this->deliver(), 'only the refusing URL is due again');
+        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 1, 'withheld' => 0], $this->deliver(), 'only the refusing URL is due again');
         self::assertSame(['https://up.test/pb?g=Buy&v=10.00', 'https://down.test/pb?g=Buy&v=10.00', 'https://down.test/pb?g=Buy&v=10.00'], $this->fetched,
             'the accepting URL heard the conversion once; the refusing one was asked twice');
         $rows = self::$db->query('SELECT destination, kind, status, attempts FROM 202_notification_pending ORDER BY notification_id')->fetch_all(MYSQLI_ASSOC);
@@ -276,7 +316,7 @@ final class WebEventsIntegrationTest extends TestCase
         $engine = $this->engineWith($this->notifier());
 
         $this->send($engine, 100, [$this->event('late', 'buy', self::T + 100, [], 10, true)]);
-        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0], $this->outbox()->sendDue(1), 'the worker gets through the first URL only');
+        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $this->outbox()->sendDue(1), 'the worker gets through the first URL only');
         $replay = $this->send($engine, 100, [$this->event('early', 'buy', self::T, [], 1, true)]);
         self::assertSame('reached', $replay['outcomes'][0]['kind'], 'announced where the network has not heard it');
         self::assertSame(1, $replay['notifications'][0]['queued']);
@@ -333,23 +373,47 @@ final class WebEventsIntegrationTest extends TestCase
         // $5 and $10 are announced; a late $1 that happened first makes them
         // $1, $5, $10. Every one of those is either a replacement or the $10
         // event the network has already heard about.
+        $clickId = 851660;
         $this->campaign(7, 'accumulate');
-        $this->click(100, 7);
+        $this->click($clickId, 7);
         $this->pixels();
         $this->goal(7, ['name' => 'Buy', 'trigger' => ['event' => 'buy'], 'repeat' => ['mode' => 'each'], 'value' => ['type' => 'from_property']]);
         $engine = $this->engineWith($this->notifier());
 
-        $this->send($engine, 100, [$this->event('a', 'buy', self::T + 10, [], 5, true)]);
-        $this->send($engine, 100, [$this->event('b', 'buy', self::T + 20, [], 10, true)]);
+        $this->send($engine, $clickId, [$this->event('a', 'buy', self::T + 10, [], 5, true)]);
+        $this->send($engine, $clickId, [$this->event('b', 'buy', self::T + 20, [], 10, true)]);
         $this->deliver();
         self::assertCount(2, $this->fetched);
-        $replay = $this->send($engine, 100, [$this->event('c', 'buy', self::T, [], 1, true)]);
+        $announced = array_column(self::$db->query(
+            "SELECT conv_id FROM 202_notification_pending WHERE kind='reached' AND status='sent' ORDER BY conv_id"
+        )->fetch_all(MYSQLI_ASSOC), 'conv_id');
+        $replay = $this->send($engine, $clickId, [$this->event('c', 'buy', self::T, [], 1, true)]);
 
         self::assertSame([1, 2, 3], array_column($replay['outcomes'], 'n'));
         self::assertSame(['suppressed', 'suppressed', 'suppressed'], array_column($replay['outcomes'], 'kind'));
         $this->deliver();
         self::assertCount(2, $this->fetched, 'the $10 event, now the third purchase, is not announced again');
-        self::assertSame(['lead' => 1, 'payout' => '16.00000'], $this->clickState(100));
+        self::assertSame(['lead' => 1, 'payout' => '16.00000'], $this->clickState($clickId));
+
+        // Corrections were suppressed during replay. A URL added later can
+        // retract only the two transactions the original reached rows announced.
+        $pixel = (int) self::$db->query('SELECT pixel_id FROM 202_ppc_account_pixels WHERE pixel_type_id=4')
+            ->fetch_assoc()['pixel_id'];
+        (new CorrectionUrls($this->conn))->saveForAccount(1, self::PPC, [
+            $pixel => 'https://s2s.test/fix?kind=[[p202_notification]]&tx=[[transactionid]]',
+        ], $this->clock);
+        $deletion = new ClickDeletion($this->conn, new MysqlConversionRepository($this->conn), new ClickRetention($this->conn));
+        $preview = $deletion->preview(1, [$clickId]);
+        self::assertSame(0, $preview['totals']['postbacks_unsent_cancelled']);
+        self::assertSame(2, $preview['totals']['postbacks_may_have_been_sent']);
+        self::assertSame(1, $deletion->delete(1, [$clickId])['clicks_deleted']);
+        $retractions = self::$db->query(
+            "SELECT conv_id, status, next_attempt_at FROM 202_notification_pending WHERE kind='retraction' ORDER BY conv_id"
+        )->fetch_all(MYSQLI_ASSOC);
+        self::assertSame($announced, array_column($retractions, 'conv_id'));
+        self::assertSame(['pending', 'pending'], array_column($retractions, 'status'));
+        $this->clock = max($this->clock, ...array_map('intval', array_column($retractions, 'next_attempt_at')));
+        self::assertSame(2, $this->deliver()['sent']);
     }
 
     /**
@@ -379,7 +443,7 @@ final class WebEventsIntegrationTest extends TestCase
         self::assertSame([$a, $b], $applied['goals']);
         self::assertSame(['reached', 'reached'], array_column($applied['subjects'][0]['notifications'], 'kind'));
         self::assertSame(['queued', 'queued'], array_column($applied['subjects'][0]['notifications'], 'status'));
-        self::assertSame(['sent' => 2, 'failed' => 0, 'retrying' => 0], $this->deliver());
+        self::assertSame(['sent' => 2, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $this->deliver());
         $heard = array_map(static fn (string $u): string => (string) preg_replace('/^.*[?&]g=([^&]*).*$/', '$1', $u), $this->fetched);
         sort($heard);
         self::assertSame(['Buy', 'Upsell'], $heard, 'A and the dependent that waited on it are each announced once');
@@ -448,6 +512,192 @@ final class WebEventsIntegrationTest extends TestCase
         ], self::outboxRows(), 'A v1 retracted (unsent); B\'s retraction cancelled by its revival; A v3 a correction');
         self::assertSame(0, $this->deliver()['sent']);
         self::assertCount(2, $this->fetched, 'nothing was announced a second time');
+    }
+
+    public static function versionedGoalSettlements(): iterable
+    {
+        yield 'correction before deletion' => ['sent'];
+        yield 'legacy correction before deletion' => ['legacy'];
+        yield 'upgrade with a queued correction' => ['upgrade'];
+        yield 'upgrade with a queued correction acknowledged after deletion' => ['upgrade-late'];
+        yield 'upgrade with a queued correction rejected after deletion' => ['upgrade-rejected'];
+        yield 'correction accepted during deletion' => ['late'];
+        yield 'correction rejected during deletion' => ['rejected'];
+    }
+
+    /** @dataProvider versionedGoalSettlements */
+    public function testClickDeletionSettlesVersionedGoalOnce(string $mode): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $this->pixels();
+        $any = ['name' => 'Buy', 'trigger' => ['event' => 'buy'], 'value' => ['type' => 'fixed', 'amount' => 5]];
+        $big = $any;
+        $big['trigger']['where'] = [['prop' => 'amount', 'op' => 'gte', 'value' => 100]];
+        $goal = $this->goal(7, $any);
+        $engine = $this->engineWith($this->notifier());
+        $this->send($engine, 100, [$this->event('p1', 'buy', self::T, ['amount' => 10], null, false, 'store-42')]);
+        self::assertSame(1, $this->deliver()['sent']);
+        $this->clock += 100;
+        $this->goals->addVersion(1, $goal, GoalDefinition::parse($big, $goal), $this->clock);
+        self::assertSame(1, $engine->reevaluate(1, $goal, null, true)['totals']['retire']);
+        self::assertSame(['reached:sent', 'retraction:suppressed'], self::outboxRows());
+        $pixel = (int) self::$db->query("SELECT pixel_id FROM 202_ppc_account_pixels WHERE pixel_type_id=4")->fetch_row()[0];
+        (new CorrectionUrls($this->conn))->saveForAccount(1, self::PPC, [
+            $pixel => 'https://s2s.test/fix?k=[[p202_notification]]&id=[[p202_conv_id]]&tx=[[transactionid]]',
+        ], $this->clock);
+        $this->clock += 100;
+        $this->goals->addVersion(1, $goal, GoalDefinition::parse($any, $goal), $this->clock);
+        self::assertSame(1, $engine->reevaluate(1, $goal, null, true)['totals']['write']);
+        [$old, $new] = array_column(self::$db->query(
+            "SELECT DISTINCT conv_id FROM 202_notification_pending ORDER BY conv_id"
+        )->fetch_all(MYSQLI_ASSOC), 'conv_id');
+        $other = new \mysqli((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        try {
+            $conn = new Connection($other);
+            $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+            if (str_starts_with($mode, 'upgrade')) {
+                // The upgrade adds nullable receipt columns to the existing queue.
+                self::fixture('UPDATE 202_notification_pending SET attempt_evidence=NULL, acknowledgement_sequence=NULL');
+            }
+            $during = in_array($mode, ['late', 'rejected', 'upgrade-late', 'upgrade-rejected'], true);
+            $worker = new NotificationOutbox($this->conn, fn (): int => $this->clock,
+                static function (string $url) use ($deletion, $during, $mode, $new): bool|PostbackResult {
+                    self::assertSame("https://s2s.test/fix?k=correction&id=$new&tx=store-42", $url);
+                    if ($during) {
+                        self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+                    }
+
+                    return str_ends_with($mode, 'rejected') ? PostbackResult::failed('invalid', 422) : true;
+                });
+            $worker->sendDue(1);
+            if (!$during) {
+                if ($mode === 'legacy') {
+                    // These are the fields the upgrade leaves null on existing deliveries.
+                    self::fixture('UPDATE 202_notification_pending SET attempt_evidence=NULL, acknowledgement_sequence=NULL');
+                }
+                self::assertSame(1, $deletion->preview(1, [100])['totals']['postbacks_may_have_been_sent']);
+                self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+            }
+            $this->fetched = [];
+            $this->clock = max($this->clock, time()) + 3600;
+            self::assertSame(1, $this->deliver()['sent'], json_encode($this->fetched));
+            $target = str_ends_with($mode, 'rejected') ? $old : $new;
+            self::assertSame(["https://s2s.test/fix?k=retraction&id=$target&tx=store-42"], $this->fetched);
+            self::assertSame(0, $this->deliver()['sent']);
+        } finally {
+            $other->close();
+        }
+    }
+
+    public static function threeGoalVersions(): iterable
+    {
+        yield 'middle rejected' => [false, false, false, false];
+        yield 'middle rejected and last accepted during delete' => [false, true, false, false];
+        yield 'upgraded pending middle' => [true, false, false, false];
+        yield 'upgraded pending middle and last accepted during delete' => [true, true, false, false];
+        yield 'accepted middle' => [false, false, true, false];
+        yield 'old zeros waiting' => [false, false, false, true];
+        yield 'legacy receipts and old zeros waiting' => [true, false, false, true];
+        yield 'middle timed out then rejected' => [false, false, false, false, true];
+        yield 'middle timed out and old zeros waiting' => [false, false, false, true, true];
+        yield 'middle timed out and last accepted during delete' => [false, true, false, false, true];
+    }
+
+    /** @dataProvider threeGoalVersions */
+    public function testOnlyFinalAcknowledgedVersionIsRetracted(bool $upgrade, bool $late, bool $accept, bool $waiting, bool $timeout = false): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $this->pixels();
+        $any = ['name' => 'Buy', 'trigger' => ['event' => 'buy'], 'value' => ['type' => 'fixed', 'amount' => 5]];
+        $big = $any;
+        $big['trigger']['where'] = [['prop' => 'amount', 'op' => 'gte', 'value' => 100]];
+        $goal = $this->goal(7, $any);
+        $engine = $this->engineWith($this->notifier());
+        $this->send($engine, 100, [$this->event('p1', 'buy', self::T, ['amount' => 10], null, false, 'store-42')]);
+        self::assertSame(1, $this->deliver()['sent']);
+        $pixel = (int) self::$db->query("SELECT pixel_id FROM 202_ppc_account_pixels WHERE pixel_type_id=4")->fetch_row()[0];
+        $enable = function () use ($pixel): void {
+            (new CorrectionUrls($this->conn))->saveForAccount(1, self::PPC, [
+                $pixel => 'https://s2s.test/fix?k=[[p202_notification]]&id=[[p202_conv_id]]&tx=[[transactionid]]',
+            ], $this->clock);
+        };
+        $change = function (array $rule, string $action) use ($engine, $goal): void {
+            $this->clock += 100;
+            $this->goals->addVersion(1, $goal, GoalDefinition::parse($rule, $goal), $this->clock);
+            self::assertSame(1, $engine->reevaluate(1, $goal, null, true)['totals'][$action]);
+        };
+        if ($waiting) {
+            $enable();
+        }
+        $change($big, 'retire');
+        if (!$waiting) {
+            $enable();
+        }
+        $change($any, 'write');
+        $latest = static fn (): int => (int) self::$db->query('SELECT MAX(conv_id) FROM 202_notification_pending')->fetch_row()[0];
+        $middle = $latest();
+        if ($upgrade && !$waiting) {
+            self::fixture('UPDATE 202_notification_pending SET attempt_evidence=NULL, acknowledgement_sequence=NULL');
+        }
+        $requests = [];
+        $worker = new NotificationOutbox($this->conn, fn (): int => $this->clock,
+            static function (string $url) use ($accept, $timeout, &$requests): bool|PostbackResult {
+                $requests[] = $url;
+                if ($timeout && count($requests) === 1) {
+                    // Finished, but nobody knows whether it arrived.
+                    return PostbackResult::failed('timeout');
+                }
+                return $accept ? true : PostbackResult::failed('invalid', 422);
+            });
+        $worker->sendDue(1, [$middle]);
+        if (!$accept && !$waiting) {
+            $this->clock += 61;
+            $worker->sendDue(1, [$middle]);
+        }
+        self::assertSame(array_fill(0, $accept || $waiting ? 1 : 2,
+            "https://s2s.test/fix?k=correction&id=$middle&tx=store-42"), $requests);
+        $change($big, 'retire');
+        $change($any, 'write');
+        $final = $latest();
+        self::assertGreaterThan($middle, $final);
+        if (!$waiting) {
+            $worker->sendDue(1, [$middle]);
+        }
+        $other = new \mysqli((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        try {
+            $conn = new Connection($other);
+            $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+            $last = new NotificationOutbox($this->conn, fn (): int => $this->clock,
+                static function (string $url) use ($deletion, $late, $final): bool {
+                    self::assertSame("https://s2s.test/fix?k=correction&id=$final&tx=store-42", $url);
+                    if ($late) {
+                        self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+                    }
+                    return true;
+                });
+            $last->sendDue(1, [$final]);
+            if (!$late) {
+                if ($upgrade && $waiting) {
+                    self::fixture('UPDATE 202_notification_pending SET attempt_evidence=NULL, acknowledgement_sequence=NULL');
+                }
+                $preview = $deletion->preview(1, [100])['totals']['postbacks_may_have_been_sent'];
+                self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+            }
+            $this->fetched = [];
+            $this->clock = max($this->clock, time()) + 3600;
+            $this->deliver();
+            self::assertSame(["https://s2s.test/fix?k=retraction&id=$final&tx=store-42"], $this->fetched);
+            self::assertSame(0, $this->deliver()['sent']);
+            if (!$late) {
+                self::assertSame(1, $preview);
+            }
+        } finally {
+            $other->close();
+        }
     }
 
     public function testANotifierThatThrowsDoesNotUndoTheCommittedWrite(): void
@@ -542,6 +792,14 @@ final class WebEventsIntegrationTest extends TestCase
         self::assertSame(['user_id' => 1, 'click_id' => 101, 'campaign_id' => 7], $events->clickForVisitor('555', $lpid, $now),
             'the newest click of the simple page\'s own campaign');
         self::assertSame(102, $events->clickForVisitor('666', $lpid, $now)['click_id'] ?? null, 'an advanced page: any campaign of the account');
+        // A previously loaded page can still post its visitor ID after capture is disabled.
+        self::fixture('UPDATE 202_aff_campaigns SET identity_signals=0 WHERE aff_campaign_id=8');
+        self::assertNull($events->clickForVisitor('666', $lpid, $now), 'never fall back to an older campaign');
+        self::assertSame(101, $events->clickForVisitor('555', $lpid, $now)['click_id'] ?? null);
+        self::fixture('UPDATE 202_aff_campaigns SET identity_signals=0 WHERE aff_campaign_id=7');
+        self::assertNull($events->clickForVisitor('555', $lpid, $now));
+        self::fixture('UPDATE 202_aff_campaigns SET identity_signals=1 WHERE aff_campaign_id=7');
+        self::assertSame(101, $events->clickForVisitor('555', $lpid, $now)['click_id'] ?? null);
         self::assertNull($events->clickForVisitor('555', $other, $now), 'an id never seen on a click');
         self::assertNull($events->clickForVisitor('555', 'not-hex', $now));
         self::assertNull($events->clickForVisitor('999', $lpid, $now), 'a page that does not exist');

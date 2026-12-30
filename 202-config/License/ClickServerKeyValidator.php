@@ -5,14 +5,14 @@ declare(strict_types=1);
 namespace Prosper202\License;
 
 /**
- * Validates a ClickServer customer API key against my.tracking202.com.
+ * Validates a ClickServer customer API key against my.prosper202.com.
  * Shared by web auth (AUTH::is_valid_api_key) and the v3 capabilities
  * endpoint so the validation contract lives in exactly one place.
  */
 class ClickServerKeyValidator
 {
-    private const string VALIDATE_URL = 'https://my.tracking202.com/api/v2/validate-customers-key';
-    private const string VALIDATE_HOST = 'my.tracking202.com';
+    private const string VALIDATE_URL = 'https://my.prosper202.com/api/v2/validate-customers-key';
+    private const string VALIDATE_HOST = 'my.prosper202.com';
     /**
      * Redirect hops followed before the answer is "unknown": three, as the
      * endpoint's older callers allowed when they followed redirects
@@ -43,8 +43,9 @@ class ClickServerKeyValidator
      * Full licence answer for a key.
      *
      * 'paid' is the service's word on whether the key's account pays for
-     * ClickServer. Nothing in Prosper202 is gated on it: the Go CLI and AI
-     * connections need a valid key (ShellAccessCache::admits()). It is null
+     * ClickServer. Only paid-only settings read it (PaidLicence: the sign-in
+     * page ad); the Go CLI and AI connections need a valid key
+     * (ShellAccessCache::admits()). It is null
      * when the answer carried no boolean 'paid', which is "unknown", never
      * "not paid": an answer without a boolean 'paid' is no answer.
      *
@@ -163,20 +164,19 @@ class ClickServerKeyValidator
             error_log('ClickServerKeyValidator: curl_init() failed');
             return null;
         }
-
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query(['key' => $key]));
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT_MS, $connectTimeoutMs);
-        curl_setopt($ch, CURLOPT_TIMEOUT_MS, $timeoutMs);
-        // Verify the TLS certificate so the validation response cannot be forged
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, self::REQUEST_HEADERS);
-
-        $response = curl_exec($ch);
+        $response = \Prosper202\Http\FixedHostRoute::exec($ch, [
+            CURLOPT_URL => $url,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => http_build_query(['key' => $key]),
+            CURLOPT_CONNECTTIMEOUT_MS => $connectTimeoutMs,
+            CURLOPT_TIMEOUT_MS => $timeoutMs,
+            // Verify the TLS certificate so the validation response cannot be forged
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_HTTPHEADER => self::REQUEST_HEADERS,
+        ]);
         $failed = curl_errno($ch) || $response === false;
         $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $redirect = curl_getinfo($ch, CURLINFO_REDIRECT_URL);

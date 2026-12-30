@@ -20,7 +20,7 @@ abstract class SetupController
     protected array $errors = [];
     protected string $csrfToken;
     
-    public function __construct()
+    public function __construct(protected readonly \mysqli $db)
     {
         $this->requireAuthentication();
         $this->requireSetupPermission();
@@ -89,20 +89,15 @@ abstract class SetupController
      */
     private function initializeUser(): void
     {
-        global $userObj, $db;
+        global $userObj;
         
         $this->user = $userObj;
         
-        $userId = $db->real_escape_string((string)$_SESSION['user_own_id']);
-        $userSql = "SELECT 2u.user_name as username, 2u.install_hash
-                    FROM 202_users AS 2u
-                    WHERE 2u.user_id = '" . $userId . "'";
-        
-        $userResults = $db->query($userSql);
-        if ($userResults === false) {
-            record_mysql_error($userSql);
-        }
-        $this->userData = p202FetchRow($userResults, $userSql) ?? [];
+        $this->userData = (new \Prosper202\Database\PageQueries($this->db))->row(
+            'SELECT user_name AS username, install_hash FROM 202_users WHERE user_id = ?',
+            'i',
+            [(int) $_SESSION['user_own_id']]
+        ) ?? [];
     }
     
     /**
@@ -110,9 +105,7 @@ abstract class SetupController
      */
     private function initializeSlack(): void
     {
-        global $db;
-
-        $this->slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0));
+        $this->slack = Slack::forAccount($this->db, (int) ($_SESSION['user_id'] ?? 0));
     }
     
     /**

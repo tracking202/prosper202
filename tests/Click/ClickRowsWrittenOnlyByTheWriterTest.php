@@ -46,7 +46,7 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
         '202_clicks_counter', '202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking',
         '202_clicks_variable', '202_google', '202_bing', '202_facebook', '202_clicks_rotator',
         '202_clicks_record', '202_clicks_site', '202_clicks_filter_reason', '202_clicks_publisher',
-        '202_clicks_ad_ids',
+        '202_clicks_ad_ids', '202_click_openai_refs', '202_click_request_flags', '202_click_agents',
     ];
 
     /** @var array<string, array<string, string>> file => click table => why */
@@ -95,6 +95,10 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
             'DELETE FROM `…` USING JSON_TABLE(?, \'$[*]\' COLUMNS (click_id' => 'click-data retention: every click'
                 . " table, for an account's expired clicks",
         ],
+        '202-config/Click/RequestFlagsRetention.php' => [
+            '202_click_request_flags' => "request header retention: every account's stored request headers recorded"
+                . ' before the owner\'s cutoff; the clicks themselves are left to click-data retention',
+        ],
         '202-config/DataEngine/ClickRollupSql.php' => [
             'DELETE de FROM 202_clicks AS 2c STRAIGHT_JOIN' => 'deleteEarlierVisits(): deletes `de` alone, the'
                 . ' rollup table its caller names, at a click\'s earlier visits, which it reads from 202_clicks and'
@@ -118,12 +122,6 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
         '202-config/Attribution/AttributionStore.php' => [
             'DELETE FROM … WHERE conv_id = ?' => "a conversion's journey and credit tables",
         ],
-        '202-config/Crud/MysqlCrudRepository.php' => [
-            'UPDATE … SET … WHERE … = ? AND … = ?' => 'the setup tables TableConfig names, none a click table'
-                . ' (ClickValueWritersTest)',
-            'DELETE FROM … WHERE … = ? AND … = ?' => 'as above',
-            'UPDATE … SET … = 1 WHERE … = ? AND … = ?' => 'as above',
-        ],
         'api/v3/Controller.php' => [
             'UPDATE %s SET %s = ? WHERE %s = ?' => "the setup or app table a controller's tableName() names",
             'UPDATE %s SET %s WHERE %s' => 'as above',
@@ -136,7 +134,7 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
     ];
 
     /** How many rewrites OTHER_REWRITERS holds. Lower it when one goes. */
-    private const REWRITE_CEILING = 25;
+    private const REWRITE_CEILING = 23;
 
     /** An UPDATE's table references, to SET. */
     private const UPDATE = '/\A\s*UPDATE\b(?:\s+(?:LOW_PRIORITY|IGNORE))*\s+(.+?)\s+SET\b/is';
@@ -309,6 +307,7 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
         $tables = array_unique(array_column(LookupTablesWrittenOnlyByRepositoriesTest::inserts($source), 1));
         sort($tables);
         $expected = array_values(array_diff(self::CLICK_TABLES, ['202_bing', '202_facebook']));
+        $expected[] = '202_cpa_trackers'; // A direct-link CPA marker is written under the same click lock.
         sort($expected);
 
         self::assertSame($expected, $tables);

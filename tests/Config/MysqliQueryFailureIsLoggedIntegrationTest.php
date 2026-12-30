@@ -119,7 +119,7 @@ final class MysqliQueryFailureIsLoggedIntegrationTest extends TestCase
             $all
         );
         self::assertMatchesRegularExpression(
-            '~\[errno 1366\]: Incorrect integer value: \? (for column `[^\']*` )?at row 1 \| '
+            '~\[errno 1366\]: Incorrect integer value: \? for column (?:`[^\']*`|\'n\') at row 1 \| '
                 . preg_quote('INSERT INTO p202_mysqli_query_values (k, n) VALUES (?, ?…', '~') . '$~',
             $lines[5],
             $all

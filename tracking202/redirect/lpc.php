@@ -55,23 +55,50 @@ $redirect_site_url = \Prosper202\Click\PurLinkDestination::choose(
     $tracker_row
 );
 
-// The visitor's click, by its cookie, read exactly (ClickId): anything else
-// is no click, as no cookie was.
-$lpcClickId = \Prosper202\Click\ClickId::parse(getCookie202('tracking202subid'));
+// The visitor's click on the landing page's campaign, by its cookie, as lp.php
+// reads it, read exactly (ClickId): anything else is no click, as no cookie
+// was. The last click's cookie stands in only when that click is on the same
+// campaign: a visitor who saw two pages would hand this offer the other's.
+// A request that refuses uses no click but a refused one its cookies name.
+$lpcRefused = \Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET);
+$lpcClickId = $lpcRefused
+    ? (\Prosper202\Click\RefusedVisitClick::find(
+        \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+        $_COOKIE,
+        (int) $tracker_row['user_id'],
+        (int) $tracker_row['aff_campaign_id'],
+        (string) $landingId
+    )['click_id'] ?? null)
+    : \Prosper202\Click\ClickId::parse(getCookie202('tracking202subid_a_' . $tracker_row['aff_campaign_id']));
+if ($lpcClickId === null && !$lpcRefused) {
+    $lpcLastClickId = \Prosper202\Click\ClickId::parse(getCookie202('tracking202subid'));
+    $lpcLastClick = $lpcLastClickId === null ? null : p202ClickOwner($lpcLastClickId);
+    if (
+        $lpcLastClick !== null
+        && $lpcLastClick['user_id'] === (int) $tracker_row['user_id']
+        && $lpcLastClick['aff_campaign_id'] === (int) $tracker_row['aff_campaign_id']
+    ) {
+        $lpcClickId = $lpcLastClickId;
+    }
+}
 // No cookie (a visitor held back by the privacy setting): the click lp.php
-// found by the page's visitor id, which it hands on (LandingPageVisitorClick).
-if ($lpcClickId === null) {
-    try {
-        $lpcClickId = \Prosper202\Click\LandingPageVisitorClick::find(
-            \Prosper202\Repository\LookupRepositoryFactory::connection($db),
-            (string) $landingId,
-            $_GET,
-            $tracker_row,
-            time()
-        );
-    } catch (\Throwable $lpcVisitorError) {
-        error_log('lpc.php: the click of landing page ' . $landingId . '\'s visitor id could not be read: '
-            . $lpcVisitorError->getMessage());
+// found by the page's visitor id, which it hands on with the visitor's yes
+// (LandingPageVisitorClick), under the setting of the page's account.
+if ($lpcClickId === null && \Prosper202\Identity\RequestSignals::landingPageId($_GET) !== null) {
+    p202ApplyOwnerPrivacy($tracker_row['user_id']);
+    if (\Prosper202\Click\LandingPageVisitorClick::mayName($_GET, $_SERVER, !p202CookiesAllowed([]))) {
+        try {
+            $lpcClickId = \Prosper202\Click\LandingPageVisitorClick::find(
+                \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+                (string) $landingId,
+                $_GET,
+                $tracker_row,
+                time()
+            );
+        } catch (\Throwable $lpcVisitorError) {
+            error_log('lpc.php: the click of landing page ' . $landingId . '\'s visitor id could not be read: '
+                . \Prosper202\Click\PageUpdate::failureText($lpcVisitorError));
+        }
     }
 }
 $mysql['click_id'] = $lpcClickId === null ? '' : (string) $lpcClickId;
@@ -82,6 +109,8 @@ $redirect_site_url = replaceTrackerPlaceholders(
     $mysql['click_id'],
     (int) $tracker_row['user_id']
 );
+
+p202ForgetClickCookiesIfRefused($lpcClickId ?? 0, $tracker_row['aff_campaign_id'], $_GET);
 
 //set dirty hour
 p202RollUpAfterAnswer((string) $mysql['click_id']);
