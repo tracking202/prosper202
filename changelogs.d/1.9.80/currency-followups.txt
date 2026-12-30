@@ -1,5 +1,2 @@
--- Fixed: when you say which currency your earlier sales were in, the revenue they gave your customers (Customer LTV) now changes with them; before, the sale and the customer's revenue could name two currencies
--- Fixed: the Meta and ChatGPT Ads pixels of a traffic source state a sale's value in the currency the sale recorded, and leave the value out when none was recorded, instead of always naming the account's currency
--- Fixed: recording an earlier currency on Personal settings no longer loses what you typed when part of the work failed; the form keeps it and says to record it again
 -- Changed: the API refuses a campaign that names another currency than the account's and gives no payout in it (aff_campaign_foreign_payout); it used to read the payout as the account's currency
 -- New: GET /conversions and GET /clicks/{id}/conversions answer currency_recorded, how a conversion's currency is known: written with it, given by the upgrade, said by you, or the account's at the click

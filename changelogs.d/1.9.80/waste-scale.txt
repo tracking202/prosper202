@@ -1,1 +1,0 @@
--- Fixed: The wasted spend report no longer calls a country, page or keyword a loser when it earns well and the few others beside it earn almost nothing.

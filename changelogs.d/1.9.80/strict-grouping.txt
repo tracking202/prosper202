@@ -1,1 +1,0 @@
--- Fixed: Payback (Customer LTV) and p202 report channel-mix no longer answer an error on MariaDB 10.11 when the server has ONLY_FULL_GROUP_BY switched on. It is off there unless somebody turned it on.

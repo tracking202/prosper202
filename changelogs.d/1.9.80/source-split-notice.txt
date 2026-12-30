@@ -1,1 +1,0 @@
--- Fixed: The notice about a split traffic source says that clicks record their custom variable values again within three minutes, not at once. And a click that carries no custom variable value, on an account that names another user's traffic source, no longer reads the database before it is sent on, where memcache is on.

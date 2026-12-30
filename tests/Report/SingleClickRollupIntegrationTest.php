@@ -106,7 +106,9 @@ final class SingleClickRollupIntegrationTest extends TestCase
         self::q($named['rollup']);
         self::assertSame($byId, $row());
 
-        $plan = self::$db->query('EXPLAIN PARTITIONS ' . $named['rollup']);
+        // MySQL 8 always names the partitions, and no longer reads the word MariaDB needs.
+        $partitions = stripos(self::$db->server_info, 'mariadb') === false ? '' : 'PARTITIONS ';
+        $plan = self::$db->query('EXPLAIN ' . $partitions . $named['rollup']);
         self::assertInstanceOf(\mysqli_result::class, $plan, self::$db->error);
         $clicks = array_column($plan->fetch_all(MYSQLI_ASSOC), null, 'table')['2c'] ?? null;
         self::assertIsArray($clicks, 'the plan reads 202_clicks');

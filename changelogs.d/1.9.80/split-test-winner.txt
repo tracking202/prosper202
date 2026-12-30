@@ -2,7 +2,3 @@
 app: New: Split tests show each version's profit per visitor and which one leads, and once the result is certain one click sends everyone to the winner.
 -- Changed: A redirector link reads its rule's criteria, destinations and weights fresh on every click, and a landing page's offer link through a redirector its criteria, so a changed rule takes the next visitor. With memcache on, a link went by the rule as it was before for up to one minute.
 app: Fixed: Changed redirector criteria and weights take effect with the next visitor.
--- Fixed: The split test and price test of a redirector rule name a destination that is a URL by its URL. One saved on Setup › Redirector was named by the HTML of a link.
-app: Fixed: A redirector's split test names a URL destination by its URL.
--- Fixed: Reports and split tests read imported ad spend whatever character set the database server uses by default. On a server whose default is not utf8mb4 they could not be read once ad spend was imported.
-app: Fixed: Reports and split tests with imported ad spend load on database servers whose default character set is not utf8mb4.

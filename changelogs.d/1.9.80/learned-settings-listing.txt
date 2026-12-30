@@ -1,1 +1,0 @@
--- Fixed: Learned settings: one account whose list of things to learn takes too long to read no longer keeps the hourly run from reaching every other account. That account is tried again later, waiting longer each time.

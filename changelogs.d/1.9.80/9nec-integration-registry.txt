@@ -6,6 +6,5 @@ app: Fixed: The PHP CLI sets every integration's secret, not just two.
 app: Fixed: Spaces around a secret pasted on the integrations page are dropped.
 -- Fixed: A Zaxaa API signature with a line break or a control character inside it is refused, on the page and by the API. It was stored and shown as connected, and no notification verified with it; the card of one stored before says Secret unreadable.
 app: Fixed: A Zaxaa signature that could never verify a sale is refused instead of saved.
--- Fixed: The docs' lists of integrations, --source values and --endpoint values name Shopify and Zaxaa everywhere; docs/cli.md, docs/cli-agent.md and the API pages left out one or both.
 -- Changed: GET /system/integrations and the cards on Account › API integrations list the integrations by name: PayKickstart, Shopify, Zaxaa where it was Zaxaa, PayKickstart, Shopify. Setup › Inbound Log calls Zaxaa's notifications ZPN, as its card does, and the Slack notices for a changed secret use the cards' names ("ClickBank secret key"); the IPQualityScore card says IPQualityScore API key, not IPQS.
 app: Changed: Integrations are listed in alphabetical order.

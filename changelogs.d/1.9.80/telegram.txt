@@ -1,3 +1,2 @@
 -- New: The notifications and alerts Slack gets can go to a Telegram chat, group or channel too, or instead. Under Account > API integrations > Telegram, paste the token of a bot you made with @BotFather: Prosper202 finds the chat, sends it a test message, and saves the bot once Telegram takes it. Money-loss alerts have a switch of their own for Telegram, and Setup > Outbound Log lists what was sent and what was refused. With the command line, use p202 user prefs update --user-telegram-bot.
--- Changed: The list of money-loss alerts no longer names the places you have not set up beside an alert that did reach you another way.
 app: New: Your notifications and money-loss alerts can go to a Telegram chat.

@@ -12,4 +12,3 @@ app: New: `P202_URL` and `P202_API_KEY` run the CLI against another install with
 app: New: The p202 CLI can be downloaded on its own from each release.
 -- Changed: The CLI's help calls a ppc network a traffic source and a ppc account a traffic source account, as the pages do. Command and flag names are the same.
 -- Changed: `p202 search` puts the attribution report first for a question that compares first and last touch, and `p202 report losers` says up front that it reads last-click results.
--- Fixed: The cohort curves API named an exception class that does not exist, which stopped the release build. A refusal raised while it reads now keeps its own status instead of being answered as a database error.
