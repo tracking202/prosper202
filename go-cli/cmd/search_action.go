@@ -555,7 +555,7 @@ func commandVerbs(path string) []string {
 
 var (
 	deleteVerbs = map[string]bool{"delete": true, "remove": true, "erase": true, "clear": true, "revoke": true, "discard": true, "uninstall": true, "untag": true}
-	stopVerbs   = map[string]bool{"kill": true, "disable": true, "pause": true, "unset": true, "undo": true, "archive": true, "reset": true}
+	stopVerbs   = map[string]bool{"kill": true, "disable": true, "pause": true, "unset": true, "undo": true, "archive": true, "reset": true, "deactivate": true}
 	makeVerbs   = map[string]bool{"create": true, "add": true, "enable": true, "connect": true, "activate": true, "apply": true, "install": true}
 )
 
@@ -588,18 +588,23 @@ var askedInOwnWords = func() map[string]string {
 	out := map[string]string{}
 	for words, paths := range map[string]string{
 		"rotate roll regenerate renew replace cycle reset swap revoke expire": "app rotate-token|maxx site rotate-ingest|" +
-			"ltv webhooks rotate-secret|user apikey rotate|user identity-key rotate|conversion postback-auth rotate|conversion saved-postback rotate",
-		"merge combine join unify consolidate dedupe":          "ltv customer merge|ltv company merge",
-		"set replace reorder change edit update rewrite split": "rotator set-rules|maxx experiment set-sections",
-		"apply approve accept confirm publish push":            "change apply|ltv offer-pools apply|conversion saved-postback apply-mode",
-		"repair fix split move":                                "system traffic-source-owners repair|system traffic-source-owners split",
-		"publish launch start":                                 "maxx experiment publish",
-		"close settle":                                         "conversion shopify-refunds close",
-		"discard reject cancel undo delete remove trash":       "change discard",
+			"ltv webhooks rotate-secret|user apikey rotate|user identity-key rotate|conversion postback-auth rotate|conversion saved-postback rotate|" +
+			"extension rotate-credentials|referral key rotate",
+		"merge combine join unify consolidate dedupe":             "ltv customer merge|ltv company merge",
+		"set replace reorder change edit update rewrite split":    "rotator set-rules|maxx experiment set-sections",
+		"apply approve accept confirm publish push":               "change apply|ltv offer-pools apply|conversion saved-postback apply-mode|goal plan apply",
+		"apply approve commit confirm resume write save finish":   "ltv reconcile apply",
+		"repair fix split move":                                   "system traffic-source-owners repair|system traffic-source-owners split",
+		"publish launch start":                                    "maxx experiment publish",
+		"publish launch start activate begin turnon":              "ltv offer-tests publish",
+		"dismiss reject decline discard ignore refuse clear turn": "privacy dismiss",
+		"roll rollback back undo revert downgrade return":         "extension rollback",
+		"close settle": "conversion shopify-refunds close",
+		"discard reject cancel undo delete remove trash":                                           "change discard",
 		"kill turnon stop pause halt freeze suspend disable deactivate off block shut quit cancel": "agent-guard kill",
 		"set add upload save rotate replace update":                                                "app integrity credential set",
 		"replace rewrite swap change update edit switch undo revert":                               "campaign replace-url",
-		"set change keep delete purge limit extend shorten schedule":                               "system retention set",
+		"set change keep delete purge limit extend shorten schedule":                               "system retention set|audit retention set",
 		"resume activate reactivate start restart unpause enable launch turnon run":                "ad-campaign activate",
 		"write push send apply set change update adjust raise lower increase bid":                  "destination geo-bids",
 		"replace update change swap set link unlink edit rotate":                                   "ad-connection update",

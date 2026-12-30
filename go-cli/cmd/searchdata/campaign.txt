@@ -739,3 +739,251 @@ change an offer
 modify an offer
 rename an offer
 upgrade the payout on campaign 6
+
+[campaign overview]
+Every campaign with its clicks, leads, revenue, cost, profit and ROI for a period
+all my campaigns with their numbers
+list campaigns with clicks and profit
+campaign overview
+campaign performance table
+every campaign and its roi this month
+campaigns with no clicks included
+how is each campaign doing
+show campaigns with stats
+campaign list with revenue and cost
+which campaigns had zero traffic last week
+campaigns and what each one made
+sort all campaigns by profit
+stats for every campaign in category 4
+campaign totals for yesterday
+a table of campaigns with leads and epc
+performance by campaign, idle ones too
+overview of campaigns for the last 7 days
+clicks, leads and profit per campaign
+my campaigns side by side
+find campaigns named summer and show their numbers
+the campaign overview page
+which campaigns are idle and which are earning
+every campaign with stats, even those with no traffic
+show me all offers and their results
+how are my campaigns doing
+which offers got no clicks this week
+campaigns with revenue and profit in one table
+offers ranked by roi
+list all campaigns and their conversions
+performance of each offer
+all campaigns, last 30 days, with cost
+results for campaigns whose name has keto in it
+campaign results sorted by clicks
+one line per campaign
+quick table of what each offer earned
+show campaigns together with their figures
+stats next to each campaign
+offers and epc
+my whole campaign list with today's numbers
+dead campaigns with zero clicks next to the live ones
+page two of the campaign figures
+campaign scoreboard
+campaigns with no traffic
+every campaign with its stats
+campaigns that got no clicks
+campaigns table with profit and roi
+idle campaigns
+One row per campaign, the ones with no clicks in the period included (all 0), which
+`report breakdown --breakdown campaign` leaves out. The figures are the breakdown's.
+The period defaults to last30. Removed campaigns are not listed. Needs read scope on
+campaigns and reports.
+all campaigns with roi
+campaign stats table today
+zero click campaigns too
+campaigns ranked by revenue, last 14 days
+campaign numbers for october
+every offer with its leads and epc
+campaign overview without bots
+stats per campaign in category 2
+which of my campaigns had no visitors yesterday
+second page of campaigns with their results
+campaigns with 'solar' in the name and what they earned
+worst campaigns by net at the bottom, all listed
+campaign level spend and profit, quiet ones included
+complete campaign table with cpa
+real clicks per campaign for this month
+campaigns, clicks, cost, income, in one listing
+how did every single campaign do last quarter
+sort my campaigns by cost, highest first
+I have about forty campaigns and half of them are probably asleep. Put all of them in one table with clicks and profit, including the ones at zero.
+For Monday's planning I need a list of each campaign with its spend, income and ROI for the last seven days, best earners on top.
+The breakdown report leaves out campaigns without clicks, and those are exactly what I'm looking for. Show me a list that has them too.
+i'm cleaning up old offers, so show every campaign with this year's traffic beside it and i'll see which ones never got a visitor
+Our finance team only cares about one affiliate category, number 6. Give them each campaign in it with revenue, cost and net for last month.
+Before we cut anything I want to look at the entire campaign list with its conversion rate and EPC side by side for the past 90 days.
+On the Overview menu there's a page listing campaigns with totals. Print the same table here for yesterday, sorted by leads.
+A new partner is joining and asked what we run. Show each campaign along with how it has performed in the last thirty days.
+Some of our campaigns are named after seasons. List only those with winter in the name and tell me clicks, leads and profit for each.
+You are my reporting agent: fetch the figures for all campaigns between 1 and 15 November, including idle ones, as json.
+I just want to scroll through my campaigns and see at a glance who's making money and who's doing nothing at all this week.
+we launched nine offers on friday, did they all receive traffic? put every campaign's clicks and conversions since then in a list
+campaign by campaign results, all time
+how much did each campaign lose or make
+per campaign roi with nothing left out
+
+[campaign setup]
+Create a campaign and its tracking link in one step
+set up a whole new campaign with its link
+new campaign, traffic source and landing page all at once
+create everything for a new offer and give me the tracking link
+launch a new offer from scratch in the tracker
+start tracking a new offer on facebook
+make a campaign from a template
+set up a google ads campaign with its tokens
+i have an offer url and a payout, get me a link i can run
+build the campaign, the lander and the link in one go
+one step campaign setup
+quick start a campaign for maxbounty on tiktok
+add an offer from my network and get the postback url for it
+create the category, the source, the offer and the link together
+get a new offer ready to run
+set me up to run this offer on microsoft ads
+use the clickbank template for a new campaign
+start from a template
+new campaign with tracking link
+wire up a new offer end to end
+put together a campaign with all its parts
+i just got approved for an offer, set everything up so i can buy traffic tonight
+make a new campaign and landing page and hand me the url for my ad
+set up a campaign
+set up my first campaign
+start a new offer with everything it needs
+get a link for a new offer in one go
+i want to promote this offer on facebook, set it up
+here's my affiliate link and payout, build the campaign
+create campaign with traffic source and lander together
+add an offer and give me the ad link
+new offer, new lander, existing source, one link
+set up tracking for a product
+do the full setup for a new offer
+make all the pieces for a new campaign
+create a campaign from the taboola template
+prepare tracking for a launch
+put this offer live in the tracker
+launch campaign with template
+quickly add an offer from cj and link it to google ads
+i have a landing page and an offer, connect them and hand me the url
+add offer and tracking url
+onboard a new offer
+bundle: category, campaign, lander, tracker
+what would it create if i set up this offer, don't create it yet
+all in one campaign creation
+campaign setup
+set up a whole campaign
+campaign with its landing page and link in one go
+Takes a category, a traffic source, an account on it, a campaign and a landing page, each by the
+id of one there is or by a new one's fields, and answers the tracking link that joins them. It is
+all created or none of it is. Only the campaign is required; a new one needs its category,
+and a new account its traffic source.
+new campaign from template
+full setup for one offer
+campaign plus tracking link
+one shot campaign creation
+offer to ad link in a single step
+set up meta + clickbank
+new outbrain campaign for a digistore offer, please build all of it
+campaign, lander and account together, dry run first
+link for a new offer with 1.20 cpc
+get me running on tiktok with this offer
+create the offer, reuse source account 7, answer the link
+add lander B to campaign 42 and give me its link
+register my offer and hand back the url to paste in the ad
+use the google ads template with offer https://shop.example.com/buy
+start promoting a new product, category and all
+all the setup pages in one command
+create campaign 'Winter Boots' paying 18 with its tracking url
+make source, category and campaign from presets
+I was approved for a dating offer this morning that pays 6.50 per lead. Build whatever the tracker needs and give me a link for my Facebook ad.
+Normally I click through five setup pages: category, traffic source, account, campaign, lander. Can you do all of that at once for this new offer?
+here is the hoplink and the commission is 47 dollars, i will buy the traffic on taboola, so make everything and tell me which url to use
+We've bought traffic from Reddit before, so that source exists. Add the new offer in our CJ category and join the two with a tracking link.
+Nothing should be created half way: either the campaign, its lander and the link all get made or none do. Set this offer up like that.
+My client sells an online course for 199 and wants to advertise on Microsoft Ads. Prepare the campaign with that platform's tokens and give me the final URL.
+Show me first what you'd create if I launched this Impact offer on Pinterest with a 0.40 click cost; I'll confirm after that.
+i am completely new to this and only have an offer link and a landing page, please make a working campaign out of them
+I'm an agent launching a product for the user. Create the campaign with payout 25, a new landing page record, and return the tracking link.
+Our offer from MaxBounty starts tonight on Google. We need the click id in the offer URL, the network's postback address and the link for the ad.
+The campaign is already in there as number 58, but this time I'm running it with a fresh landing page on another account. Join them and give me the link.
+we pay per action on this source, 9 dollars each, so set up the new offer with a cpa cost and hand me the tracking link
+launch pad for a new offer
+wire this offer to taboola and output the link
+get a brand new campaign ready for traffic
+
+[campaign templates]
+List the ad platforms and networks a setup can start from
+which templates are there
+campaign templates
+what networks do you have presets for
+is there a template for taboola
+list traffic source templates
+which ad platforms are supported for setup
+show the network templates
+tokens for facebook ads
+what macros does tiktok use
+which click id parameter does clickbank want
+available presets for ad networks
+does the tracker know outbrain's tokens
+templates i can start a campaign from
+list offer network presets
+see the ready-made traffic sources
+what tokens go in a google ads link
+template list
+presets for traffic sources
+what platforms can i pick when making a campaign
+is maxbounty in your list of networks
+which networks do you know the postback for
+known ad platforms and their macros
+show templates for google ads and meta
+what's the subid parameter for impact
+postback format of each network
+which macros should i put in a reddit ads url
+do you support pinterest
+native ad network presets
+supported networks
+ad platform tokens
+tracking macros for an ad platform
+network postback macros
+campaign template
+Lists what `p202 campaign setup` fills in for --source-template and --network-template: each ad
+platform's tokens for the tracking link, and each network's click id parameter and your postback
+URL for it, with what to check on their side.
+setup presets
+list templates
+source templates
+affiliate network presets
+do you have a snapchat template
+tokens for bing ads
+what does outbrain call its click id macro
+is digistore24 among the network templates
+which parameter does cj use for the subid
+macros for native networks
+templates for ad platforms, as json
+name every platform the setup knows
+the click id token for tiktok ads
+what can i pass as --source-template
+what can i pass as --network-template
+postback url pattern for clickbank
+is there a ready preset for x ads
+network presets with their subid parameters
+Before I create anything, I'd like to know which ad platforms and affiliate networks you already know the tokens for.
+My next campaign will run on a native ad network I haven't used here before. Is there a ready-made entry for it in the tracker?
+what do i have to put in the url for quora ads so i get the campaign and ad ids, does the tracker have that written down
+Our affiliate network wants us to paste a postback URL in their dashboard. See if there's a preset that tells me the format they expect.
+A colleague said I can start from a template instead of typing all the tokens. Show me the ones that exist, I'll pick from there.
+I'm comparing networks for a new offer, and it matters which ones the tracker supports out of the box. List them with their click id parameter.
+Setup has a page called Start from a Template. What's on it? I'd like the names and what each fills in.
+Which macros would the Facebook preset add to my tracking link? I don't want to set up a campaign yet, just see them.
+As an agent I need valid values for the source and network template options before I build a campaign, so list all of them.
+i remember that some networks want something checked on their side after setup, where do i read those notes for each network
+We work with two smaller networks that nobody has heard of. Are they in the list of known ones, or do I enter the parameters by hand?
+Tell me every traffic platform for which you can fill in the dynamic parameters by yourself, plus what those parameters look like.
+known networks and their postbacks
+template names for taboola, outbrain and revcontent
+show me the presets
+which sources come preconfigured

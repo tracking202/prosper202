@@ -1000,6 +1000,40 @@ turn the qualification rules back on
 pause the goal rules for chatgpt ads this week
 only good customers should count for the chatgpt ads goal
 value sales by what we earn, not what they pay, in what openai receives
+chatgpt strategy on, hold 4 days
+destination 3: value profit
+set min value 30 for the openai goal
+max refund 25 percent on chatgpt ads
+strategy off for destination 2
+new customers only, destination 3
+remove the strategy from destination 5
+others withhold for chatgpt ads
+margin 42 percent for the openai value
+dry run turning on the chatgpt rules
+hold sales 6 days before telling openai
+let repeat orders count for chatgpt ads too
+min profit 15 on the chatgpt goal
+stage the openai strategy change
+chatgpt ads should learn from profit
+stop filtering sales sent to openai as the goal
+no minimum value any more on the chatgpt strategy
+shorten the wait to 1 day on the openai destination
+OpenAI is optimising for people who buy our cheapest item. From now on only orders over 45 dollars should count as the goal.
+Many of our sales get refunded within a few days. Let ChatGPT Ads hear of a sale only when five days have passed without a refund.
+i looked at the preview for the chatgpt destination and the target makes sense to me, so switch the strategy on with the standard rules
+We care about margin, not turnover. Change what's sent to ChatGPT Ads as the sale's value to profit, with a gross margin of 38 percent.
+Existing customers click our ChatGPT ads and order again, which makes the campaign look better than it is. Only count someone's first order.
+Turn the optimization rules for destination 4 off for the holiday season, but keep them stored since we'll need them in January.
+As the agent managing the OpenAI campaign, propose a minimum profit of 12 per sale, staged so that the owner can approve it.
+Sales which don't meet our conditions shouldn't be sent to OpenAI in any form, not even as a custom event. Set it that way.
+Before you save anything, show what a two-day wait instead of three would have done to last month's ChatGPT Ads sales.
+Our finance team corrected the gross margin to 31.5 percent. The strategy on the ChatGPT Ads destination still uses the old number, please update it.
+we don't want the goal rules on the openai destination any more, delete them completely so that every sale is simply reported as it was before
+If more than a fifth of an order is refunded while we wait, it shouldn't teach ChatGPT Ads anything. Adjust the rule accordingly.
+edit the goal rules for chatgpt ads
+raise the hold time for openai sales
+change the openai minimum order to 60
+enable goal filtering for chatgpt ads
 
 [destination strategy]
 how much can i pay openai for a sale
@@ -1049,6 +1083,40 @@ tell me if there are too few sales to trust a target
 strategy preview
 cpa advice for chatgpt ads
 chatgpt ads optimization check
+chatgpt ads strategy preview
+target cpa for destination 3
+chatgpt ads cpa suggestion
+openai goal counts, last 90 days
+strategy on or off for destination 2
+preview which sales openai would learn from
+ad group themes on chatgpt ads
+breakeven 55, what's the chatgpt target
+only goal_counts and attribution for destination 3
+how much is a chatgpt ads customer worth paying for
+chatgpt campaign, sales per ad group
+sales that would not qualify and why
+does openai see all the goal events we sent
+is my chatgpt ads data enough to set a bid
+what the strategy says about my chatgpt destination
+last click vs multi-touch on openai ads
+read the optimization report for chatgpt ads
+chatgpt ads: spend and sales by hint theme
+I've been running ChatGPT Ads for a month without any idea what a sale may cost me. Work out a sensible target from my own data.
+Before switching on the rules for ChatGPT Ads, I'd like to know which of the last thousand sales would count and which wouldn't.
+openai's dashboard shows fewer conversions than we've sent it, can you put the two counts for our chatgpt destination next to each other
+Each of our ad groups in ChatGPT Ads has its own theme. How do they compare in clicks, sales and spend over 60 days?
+My breakeven is 48 dollars per order. With that in mind, what target cost would you give OpenAI for destination 3, and how sure are you?
+Someone turned the strategy on for our ChatGPT destination last week. Show me how it's doing, I don't want any setting changed.
+As an agent advising on ChatGPT Ads, read the strategy's findings for destination 5 first, and only then suggest a change.
+Half of our orders seem to be ignored by the ChatGPT Ads goal. What reasons are given for the ones that were left out?
+Is it true that ChatGPT Ads gets too little credit if we go by the last click? Compare it with multi-touch for that destination.
+We only have eleven sales from ChatGPT Ads so far. Is that enough for a target cost, or should we wait?
+which ad groups in campaign cmpn_310 on chatgpt ads bring customers who stay, and is every group about a single theme like it should be
+Give me the current state of the optimization for our OpenAI destination: rules, eligible sales, and the recommended cost per goal.
+chatgpt ads optimization findings
+what cpa can chatgpt ads afford
+analysis of our openai destination
+recommended openai target cost
 
 [destination test]
 send a test event to meta

@@ -17,7 +17,7 @@ var readVerbs = strings.Fields(`
 	info insights integrations journey journeys key late-sales ledger link list list-profiles live log
 	login-log losers match-methods metrics missing mrr notifications offline-export optimize outcomes overview pacing
 	partitions payback pixel postback-queue postback-url predict preview price-test products progress queue readiness receipt receipts refusals refused-sales release-notes report requests
-	resolve results runs schema search seen settings show sources spend split-test stats status subscriptions suggest summary templates
+	resolve results runs schema search seen settings show sources spend split-test stats status strategy subscriptions suggest summary templates
 	test test-plan timeseries token tools trace uploads validate verify version versions waste weekpart
 	whoami winners`)
 

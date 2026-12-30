@@ -197,7 +197,7 @@ func TestSearchKnowsEveryCommandsName(t *testing.T) {
 // A page no command does is refused by its name, not by a word it shares.
 func TestSearchRefusesAPageOnlyByItsName(t *testing.T) {
 	tree := buildCommandTree(rootCmd)
-	for _, q := range []string{"help", "Home", "the help page", "upgrade", "upgrade prosper202"} {
+	for _, q := range []string{"help", "the help page", "upgrade", "upgrade prosper202"} {
 		if a := runSearch(tree, strings.Fields(q), 1); a.notInCLI == nil {
 			t.Errorf("%q names a page no command does: %+v", q, a.Results)
 		}

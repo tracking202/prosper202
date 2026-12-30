@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -620,12 +621,25 @@ func namedNotInCLI(tree commandTree, terms []string) (task *taskInfo, alone bool
 		text := &commandText{}
 		taskFieldsOf(text, tree.NotInCLI[i:i+1])
 		for _, g := range text.groups {
-			if coveredBy(g.tokens, set) && (len(g.tokens) > 1 || len(set) == 1) {
-				return &tree.NotInCLI[i], len(termSetOf(g.tokens)) == len(set)
+			alone := len(termSetOf(g.tokens)) == len(set)
+			if coveredBy(g.tokens, set) && (alone || len(g.tokens) > 1 && saidTogether(terms, termSetOf(g.tokens))) {
+				return &tree.NotInCLI[i], alone
 			}
 		}
 	}
 	return nil, false
+}
+
+// saidTogether reports whether the words stand side by side in the terms, in
+// any order: "Prosper202 1.9.77 before the last upgrade" does not ask to
+// upgrade Prosper202.
+func saidTogether(terms []string, words map[string]bool) bool {
+	for i := 0; i+len(words) <= len(terms); i++ {
+		if !slices.ContainsFunc(terms[i:i+len(words)], func(t string) bool { return !words[t] }) {
+			return true
+		}
+	}
+	return false
 }
 
 // likelihoodShare is the first result's share of the likelihood, by the

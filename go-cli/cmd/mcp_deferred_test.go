@@ -133,7 +133,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Raised to 154,550 when its winner tools and visitors' text merged on top, bringing it to 154,475.
 	// Raised to 158,100 when its delivery and integration tools merged on top, bringing it to 158,022.
 	// Raised for the click's ad id, a visitor's text, bringing it to 158,120.
-	const budget = 158200
+	// Raised for the two ChatGPT Ads strategy tools, bringing it to 161,169.
+	const budget = 161200
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -568,7 +569,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		return out
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_send_to_winner,rotator_send_to_winner,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
-		"destination_deliveries,delivery_list,delivery_replay,integration_list,integration_get,integration_test,destination_test,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,ad_campaign_list,ad_campaign_pause,"+
+		"destination_deliveries,delivery_list,delivery_replay,integration_list,integration_get,integration_test,destination_test,destination_strategy,destination_set_strategy,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,ad_campaign_list,ad_campaign_pause,"+
 		"ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,ppc_account_pixel_create,"+
 		"ppc_account_pixel_update,ppc_account_pixel_delete,campaign_setup,campaign_templates,report_bids,campaign_economics_get,campaign_economics_set,calc,maxx_site_list,"+
 		"maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,"+
@@ -584,7 +585,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		t.Errorf("--deferred lists %s", got)
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
-		"destination_deliveries,delivery_list,integration_list,integration_get,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,"+
+		"destination_deliveries,delivery_list,integration_list,integration_get,destination_strategy,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,"+
 		"ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,campaign_templates,report_bids,campaign_economics_get,calc,maxx_site_list,maxx_site_seen,maxx_experiment_list,"+
 		"maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,"+
 		"maxx_experiment_live,attention_list,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,"+
@@ -595,7 +596,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_send_to_winner,rotator_send_to_winner,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
-		"destination_deliveries,delivery_list,integration_list,integration_get,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,"+
+		"destination_deliveries,delivery_list,integration_list,integration_get,destination_strategy,destination_set_strategy,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,"+
 		"ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,"+
 		"ppc_account_pixel_delete,campaign_setup,campaign_templates,report_bids,campaign_economics_get,calc,maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,"+
 		"maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,"+

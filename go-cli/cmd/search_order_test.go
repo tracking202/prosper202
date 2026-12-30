@@ -68,7 +68,9 @@ func eachOrder(t *testing.T, f func(c *commandInfo, verb, thing string)) {
 // A command that takes no id acts on all there is of its thing, so "publish
 // offer pool 3" does not ask for it.
 func TestACommandThatTakesNoIDIsNoOrderForOne(t *testing.T) {
-	names := map[string]bool{"campaign replace-url": true} // it takes two texts, as flags
+	// These take which one as a flag.
+	names := map[string]bool{"campaign replace-url": true, "privacy delete": true, "ltv offer-tests pause": true,
+		"ltv offer-tests publish": true, "ltv reconcile apply": true, "goal plan apply": true}
 	n := 0
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {

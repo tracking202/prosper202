@@ -1,0 +1,358 @@
+[alert get]
+Show the alert settings and where alerts go
+alert settings
+which alerts are switched on
+where do my alerts go
+are alerts emailed or sent to slack
+how many quiet hours before a campaign is flagged
+what is the daily cost cap set to
+do we get told when a campaign stops converting
+is telegram turned on for alerts
+who gets the alert emails
+at what spend with no sales do i get warned
+see how alerts are configured
+check my notification settings
+what triggers an alert right now
+is link checking on
+look up our warning thresholds
+before i change anything, read me the current alert setup
+are dead redirector rules switched off by themselves
+i never got a warning last night, see whether alerts are even enabled
+current alert thresholds
+alerts config
+does the tracker message slack when something breaks
+tell me the settings for warnings about campaigns
+is the hourly check on or off
+what's our no-conversion spending limit before an alert
+how are alerts delivered on this account
+view alert preferences
+alerts on or off
+read the alert options for user 6
+how long can a campaign go quiet before we hear about it
+which address gets alert mail
+are offers opened by the link checker or only pinged
+warning rules in force
+list the alert rules we have set up
+what are my alert rules
+do i already have an alert for overspending
+check if slack is wired to alerts
+is there a spend limit warning in place
+what conditions make the tracker warn us
+i think someone muted alerts, look at the switches
+how many conversions per week make a campaign count as steady
+tell me who is notified when a campaign goes bad
+alert channels
+gap multiple currently used
+do alerts reach our own webhook as well
+open the notification preferences
+before the holiday weekend i want to know what would wake me up and what wouldn't
+where would a warning about a dead lander show up
+alert get
+notification setup
+alerting status
+show current warning limits
+is email alerting enabled for my user
+what's my cost cap
+read alert config as json
+which of slack, telegram and email are active for warnings
+alert settings for user 11
+tell me the threshold where spend without leads raises a flag
+does the tracker open my offers or just check the host
+who hears about it when a lander dies
+how sensitive are our alerts
+do we have the rule switch-off option enabled
+what is min conversions set to for alerts
+have i ever turned alerts on for this account
+where would the tracker shout if something broke
+what limits are the alerts using at the moment
+fetch the alerting preferences for our junior buyer's account
+A colleague set up the warnings last spring and has since left. I'd like to read what they configured before touching any of it.
+We moved to a new slack workspace last week, so check whether alerts are still pointed at slack or only at email.
+i'm about to raise budgets on four campaigns, and first i want to see what daily spend with zero sales would set off a warning
+Someone on the team says alerts only cover steady campaigns. What number of conversions makes a campaign steady in our settings?
+Nobody got a message when the offer went dark on sunday. Before blaming slack, tell me which channels are switched on for warnings.
+Our agency manages nine accounts here; for user 23, read out the alert switches, the cost cap and the quiet-gap multiple.
+I'm writing the runbook for the ops team and need the present alert configuration, including which channels each warning is delivered to.
+before you change the cap for me, tell me what it is now, i think it was 120 but i'm honestly not sure
+We want to be certain the tracker isn't opening the network's offer links every day, so look up how link checking is configured.
+Can you look at how our warnings are set up? I don't want anything changed, only the values in force today.
+The client asked which safeguards we have against runaway spend, so pull up the thresholds and destinations of our automatic warnings.
+My phone was silent all weekend even though sales stopped. Is telegram delivery enabled in the alert settings, or did we never turn it on?
+As an agent taking over this account I should know the warning thresholds first; print the alert settings with their current values.
+gap multiple and cost cap, what are they set to
+is the alert webhook flag 0 or 1
+read back my alarm options
+
+[alert links]
+List the links checked hourly, and which are down
+which of my links are down
+is any offer page dead
+broken offer links right now
+are all my landing pages up
+dead links
+offer url status
+uptime of my offers and landers
+did any landing page go offline
+which destination urls stopped answering
+list the pages the hourly check found broken
+is the offer i send traffic to still loading
+monitored links
+links being watched every hour
+visitors may be hitting an error page, tell me which link
+which offers return a 404
+any lander down
+status of every link visitors were sent to this week
+show failing links
+hourly link check results
+see whether the advertiser's page is offline
+are my redirector's own urls answering
+what did the last link check find
+offer went dark, confirm it
+pages that do not respond
+health of my destination links
+are any of my offers down
+site down
+is our lander server up
+has the advertiser taken the page down
+which urls failed the last check
+hosts that don't answer
+someone says the offer page shows an error, what did our checks see
+did any of my pages start failing overnight
+is there a destination we are sending clicks to that no longer opens
+uptime check results
+how long has the offer link been dead
+watched links
+status of landing pages and offers
+i am paying for clicks to a page that may be gone, check them all
+url monitor
+links with errors in the hourly test
+the redirect domain itself, does it respond
+list pages that went offline today
+alert links
+which offers are down
+landing page down
+link monitor
+offer link stopped working
+The offers and landing pages visitors were sent to in the last 7 days, and the redirectors' own URLs, as
+the last hourly check found them. status is ok, failing (failed once), down (failed twice) or unknown
+(the site answered in a way it need not answer a visitor, or could not be asked). An offer's link is
+opened only with `p202 alert set --open-offer-links 1`; until then its host is checked.
+link health
+dead lander check
+which urls are down now
+lander uptime
+is https://offer.example.com still up according to the hourly check
+last link check
+status down links as json
+what does the tracker think of my destination urls
+is any landing page returning errors
+are there offers marked failing
+links with status unknown
+did the lp host go down
+show links that failed twice
+redirector url health
+which pages i send people to are unreachable
+have the watchdog's results ready for all my landers
+any 5xx on our landing pages in the last check
+list every monitored destination and whether it answered
+Our hosting company had an outage around noon. Tell me which of our landing pages the hourly check still sees as unreachable.
+I'm spending about 600 a day on native and conversions fell off a cliff, so I want to know whether any page I send visitors to is down.
+the affiliate manager swears their offer is live but my conversions are zero, what did our own hourly check of that link say
+We send clicks to 14 different offers. Rather than opening each one by hand, show me which of them the monitor found not answering.
+A visitor emailed me a screenshot of a blank page. Which of my links has the tracker recorded as failing over the past hour?
+after moving the landers to a new server this morning i need to see that every one of them passed the latest link check
+Before I leave for the weekend, list the destinations visitors were sent to this week and tell me if any one is dead.
+Our redirect domain's certificate was renewed yesterday and I'm nervous. See whether the redirector addresses themselves answered in the last check.
+One of the networks quietly pulls offers without telling anybody. Look through the watched links and point out the ones that stopped responding.
+For user 9's account, which offer and lander addresses did the hourly job mark as down, and which are only failing once so far?
+The alert said something about a broken destination, but not which others are affected. Give me the full table of checked links with their state.
+I want to build a small status board, so give me every watched link along with ok, failing, down or unknown.
+is my page dead or is it just me
+offer urls that quit working
+what's offline among my offers
+tell me which lander the bot could not reach
+
+[alert list]
+List the alerts raised, and how each was sent
+show my recent alerts
+what alerts fired this week
+alert history
+warnings raised in the last 30 days
+did the alert last night reach slack
+which campaigns set off an alert
+past alerts and whether they were delivered
+alerts from yesterday
+list warnings the tracker sent me
+why didn't i get an email about campaign 12, see if the alert went out
+what has the tracker warned me about lately
+notifications that were raised
+have any alerts gone off
+show alerts for the past 90 days
+was an alert sent when sales stopped on tuesday
+list all alerts including dismissed ones
+recent warnings
+what fired
+alert log
+which alerts are still active
+how many times did we get alerted this month
+the alerts from the weekend
+did telegram get the last alert
+what went wrong while i slept
+all the times we were warned about overspending
+show me the last twenty alerts
+did we get a dead link warning yesterday
+was anyone told that campaign 9 stopped converting
+alerts by campaign
+when did the first warning about the lander come
+notification history
+recent alarms
+alerts that failed to send
+list what triggered since monday
+see older warnings i already closed
+alerts sent to telegram last week
+messages the tracker sent about problems
+have we been warned about this offer before
+alarm log
+alert list
+The latest seen first, dismissed ones included. active says whether the last hourly check still found
+the problem; delivery whether a channel took the message (delivery_note says why one did not).
+alerts this week
+last ten alerts
+alerts raised for user 4
+what warnings came in overnight
+old alerts from last quarter
+show alert deliveries that slack rejected
+have there been cost cap alerts lately
+number of alerts in the past 14 days
+when was the last time an alert fired
+what alarms went off on black friday
+alerts for the keto campaign
+did the email for the friday alert bounce
+past notifications about dead links
+which alerts are no longer active
+list warnings with their delivery notes
+what did it tell slack yesterday
+every alarm since the first of the month
+100 most recent alerts, 90 days back
+I was offline for ten days while hiking. Go through the alerts that were raised in that time and tell me which are still active.
+the slack channel shows nothing for tuesday but i'm told a campaign ran dry that evening, so check whether an alert was raised and how it was delivered
+We're doing a post-mortem on the outage. I need the warnings the tracker raised between Friday and Sunday, in order, with where each was sent.
+My boss wants to know how often the no-conversion warning went off in the last three months, so pull the raised alerts going back 90 days.
+I closed a bunch of warnings from the home page last week without reading them properly. Can I see those past alerts again with what they said?
+Telegram was down for a few hours yesterday. Which of the alerts raised in that window never got through to it?
+The new buyer claims the tracker never warned him about overspending on the solar offer. Look up whether a warning actually went out.
+before we loosen the thresholds i'd like to see how many warnings we really received this month and what they were about
+Look at the alert history for our client's account, user 15, and list the last fifty with whether email or slack accepted each.
+Two people say they got different messages last night. Print the alerts that were raised yesterday evening together with the channels that took them.
+I want a record of each time a landing page was reported dead over the past two months, not the present state of the pages.
+Something pinged me at 3am and I swiped it away half asleep. What was the most recent alert that the tracker sent?
+what did we get warned about in november
+alerts nobody received
+history of spend warnings
+show the alarm feed
+
+[alert set]
+Change when alerts are raised and where they are sent
+email me when a campaign spends a lot with no sales
+send alerts to slack
+turn on telegram alerts
+turn off alert emails
+switch alerts off
+warn me if a campaign spends 100 dollars today without a conversion
+alert me when a campaign goes quiet
+set the daily cost cap to 50
+raise the no-sale spending limit to 200
+stop emailing me about alerts
+get notified when conversions stop
+text the slack channel if an offer link goes down
+let me know on telegram when sales dry up
+check my links every hour
+stop checking my links
+turn off a redirector rule when its link is dead
+skip dead destinations automatically
+change the alert threshold
+be less jumpy about gaps between sales
+make alerts more sensitive
+tell our webhook about alerts too
+notify me when a page is down
+i want a heads up when ad money is being burned with nothing coming back
+only alert for campaigns that convert steadily
+enable alerts for user 4
+open each offer once a day to see that it works
+ping me when a campaign that usually sells has gone hours without a sale
+phone buzz through telegram when spend passes 500 with no conversion
+message our slack when a campaign's cost today reaches 80 with zero leads
+stop all alerts
+alert preferences update
+let me know when a campaign loses its conversions
+tell me if i spend more than 75 on a campaign and get nothing
+slack message when conversions stop
+i'd like an email if sales suddenly stop
+make the tracker warn me about dead offers
+don't warn me about small campaigns
+mute all warnings
+unmute alerts
+turn alerts back on
+warn at five times the usual gap instead of three
+have redirector rules pause themselves when the destination breaks
+no telegram messages please, email only
+send warnings to the team's slack instead of my mail
+notify our server by webhook whenever an alert is raised
+lower the overspend warning to 40
+remove the daily cost cap
+no cap on spend without conversions
+watch my offer links
+keep an eye on my landing pages and tell me when one breaks
+stop the link checker from opening offers
+set up monitoring for my campaigns
+i keep missing it when an offer dies, make sure i hear about it
+wake me up when the money is running and no leads come in
+configure notifications
+set up alerting
+create an alert for campaigns with cost but no conversions
+new alert rule
+add a warning for overspending
+sms style nudge on telegram if a campaign goes silent
+bother me only when a campaign that sells every hour stops for a day
+alert set
+money-loss alerts
+alert settings
+open each offer once a day
+find an offer the network has paused
+switch off a redirector rule whose offers are down
+stop using a broken rule
+Changes only the settings given; the rest keep their values. Applies from the next hourly check.
+cost cap 90
+turn alerts on
+alerts to telegram only
+raise gap multiple to 6
+disable link checks
+no emails at night, slack only
+switch on webhook delivery of alerts
+make 25 converting hours the minimum before a campaign counts as steady
+alert me past 300 dollars with no sale
+stop slack alerts for user 5
+enable alerts by email and telegram, not slack
+have dead redirector rules turned off for me automatically
+let the link checker actually open the offers
+quit warning me after only three times the usual gap, wait for eight
+cap wasted daily spend at 60 before you shout
+loud warning when sales go silent please
+i need a safety net on spend: flag any campaign that hits 220 in a day with nothing sold
+drop email as an alert channel
+I sleep with my phone next to me and never read email at night. From now on send warnings through telegram and leave email out.
+We lost 900 dollars last night on a campaign with zero sales, so I want to be told as soon as any campaign burns 150 without one.
+Our clients' campaigns are small and the constant messages about quiet hours are just noise. Make it wait for ten times the normal gap before warning.
+the network complained that our checker counts as clicks on their offer, so go back to only testing whether the site answers
+When an offer behind one of our rotator rules dies, I'd rather the rule be skipped on its own than have visitors land on an error page.
+We're retiring the slack workspace on Friday. Please stop posting warnings there and use the account's email address in its place.
+Our internal incident tool accepts webhooks. Can you have every warning that the tracker raises also be delivered to our subscribed webhook?
+I'm taking two weeks off and somebody else watches the account, so mute every kind of warning until I tell you to unmute.
+For the intern's account, user 18, start raising alerts and put the no-sale spending limit at 35 dollars a day.
+budgets doubled for the holidays, which means our 100 dollar cap goes off by breakfast; put it at 400 until january
+My media buyer keeps finding out about broken landers from customers. Have the links visitors are sent to checked hourly and tell us when one fails.
+I want fewer false alarms: only campaigns with at least 40 hours that had a conversion in the last week should be treated as steady.
+Set up a warning so that if a campaign which normally sells all day suddenly goes quiet, our team hears about it in slack.
+remove the spend limit warning, we use the platform's own rules
+turn warnings back on after the maintenance
+tell telegram when we overspend without leads

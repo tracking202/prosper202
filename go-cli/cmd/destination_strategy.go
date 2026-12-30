@@ -239,7 +239,7 @@ func init() {
 	destinationStrategyCmd.Flags().StringSlice("parts", nil, "Only these parts, comma-separated: preview, target, ad_groups, goal_counts, attribution")
 	destinationStrategyCmd.Flags().Var(newDecimalInt(30), "days", "Days for ad groups, goal counts and attribution (1-90)")
 	destinationStrategyCmd.Flags().String("breakeven", "", "Your breakeven cost per goal event, if you know it; default worked out from the sales' profit")
-	destinationStrategyCmd.Flags().String("campaign-id", "", "Only this ChatGPT Ads campaign's ad groups (cmpn_…)")
+	destinationStrategyCmd.Flags().String("campaign-id", "", "Only this ChatGPT Ads campaign's ad groups (id from `p202 ad-campaign list <connection-id>`)")
 	f := destinationSetStrategyCmd.Flags()
 	f.Bool("on", false, "Switch the strategy on")
 	f.Bool("off", false, "Switch it off, keeping its rules")
