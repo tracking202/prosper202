@@ -91,6 +91,10 @@ final class PrereleaseRepair
 
     private const string PREFIX = 'upgrade-';
 
+    /** Before the name of a part of the step (_upgrade_once()), and what its record says until it has finished. */
+    private const string PART = 'part-';
+    private const string BEGUN = 'begun';
+
     private static ?string $revision = null;
 
     private function __construct()
@@ -140,7 +144,8 @@ final class PrereleaseRepair
      * Whether a database stored at $storedVersion has to take the step again.
      * False for any version not in STAMPED: an older one climbs the ladder
      * anyway, and a newer one is not this code's to change. Nor is one a newer
-     * release finished, whatever version it is stored at: its record says so.
+     * release finished, whatever version it is stored at, or began on: the
+     * records say so.
      *
      * @throws QueryException when the record cannot be read
      */
@@ -150,6 +155,10 @@ final class PrereleaseRepair
             return false;
         }
         $recorded = self::recorded($db);
+        if ($storedVersion !== self::version() && isset($recorded[self::trigger()])) {
+            // This version's step finished here, so a later release moved it on, though its own has not finished.
+            return false;
+        }
         foreach (array_keys($recorded) as $trigger) {
             if (str_starts_with($trigger, self::PREFIX)
                 && version_compare(substr($trigger, strlen(self::PREFIX)), self::version(), '>')) {
@@ -158,6 +167,22 @@ final class PrereleaseRepair
         }
 
         return $storedVersion !== self::version() || ($recorded[self::trigger()] ?? null) !== self::revision();
+    }
+
+    /** Whether any build of this version finished its step here: one row, for a reader on the click path. */
+    public static function finished(Connection $conn): bool
+    {
+        try {
+            $stmt = $conn->prepareRead('SELECT 1 FROM `' . TableRegistry::SCHEMA_REPAIRS . '` WHERE `repair` = ? LIMIT 1');
+            $conn->bind($stmt, 's', [self::trigger()]);
+
+            return $conn->fetchOne($stmt) !== null;
+        } catch (\RuntimeException $e) {
+            if (Connection::isMysqlError($e, 1146, '')) {
+                return false;
+            }
+            throw $e;
+        }
     }
 
     /** needed() for a caller already answering a failure: null when it cannot tell. */
@@ -177,11 +202,40 @@ final class PrereleaseRepair
      */
     public static function record(\mysqli $db): void
     {
+        self::write(new Connection($db), self::trigger(), self::revision());
+    }
+
+    /**
+     * Whether a run of a part that a finished one must not repeat was begun
+     * here and has not finished (_upgrade_once()).
+     *
+     * @throws QueryException when the record cannot be read
+     */
+    public static function partBegun(\mysqli $db, string $part): bool
+    {
+        return (self::recorded($db)[self::PART . $part] ?? null) === self::BEGUN;
+    }
+
+    /** @throws QueryException when the record cannot be written */
+    public static function beginPart(\mysqli $db, string $part): void
+    {
         $conn = new Connection($db);
+        $conn->executeUpdate($conn->prepareWrite(CoreTables::schemaRepairs()->createStatement));
+        self::write($conn, self::PART . $part, self::BEGUN);
+    }
+
+    /** @throws QueryException when the record cannot be written */
+    public static function endPart(\mysqli $db, string $part): void
+    {
+        self::write(new Connection($db), self::PART . $part, 'done');
+    }
+
+    private static function write(Connection $conn, string $repair, string $revision): void
+    {
         $stmt = $conn->prepareWrite('INSERT INTO `' . TableRegistry::SCHEMA_REPAIRS . '`'
             . ' (`repair`, `revision`, `completed_at`) VALUES (?, ?, ?)'
             . ' ON DUPLICATE KEY UPDATE `revision` = VALUES(`revision`), `completed_at` = VALUES(`completed_at`)');
-        $conn->bind($stmt, 'ssi', [self::trigger(), self::revision(), time()]);
+        $conn->bind($stmt, 'ssi', [$repair, $revision, time()]);
         $conn->executeUpdate($stmt);
     }
 

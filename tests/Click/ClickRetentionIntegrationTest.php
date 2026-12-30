@@ -554,6 +554,41 @@ final class ClickRetentionIntegrationTest extends TestCase
         self::assertEveryTableHolds(array_merge($expired, [200, 201, 202, 300]), 'after the batch was rolled back');
     }
 
+    /** On an account of a few conversions, the server would rather read them all, and lock them. */
+    public function testANewSaleIsStoredWhileABatchIsStillBeingDeleted(): void
+    {
+        $cutoff = ClickRetention::cutoff(self::DAYS, self::NOW);
+        $expired = range(100, 139);
+        foreach ($expired as $id) {
+            self::click($id, $cutoff - 86400 + $id);
+        }
+        foreach (range(200, 260) as $id) {
+            self::click($id, $cutoff + $id);
+            self::q('INSERT INTO 202_conversion_logs SET ' . self::sale($id, "old-$id"));
+        }
+
+        $visitor = self::connect((string) getenv('P202_TEST_DB_HOST'));
+        $visitor->query('SET SESSION innodb_lock_wait_timeout = 1');
+        $errno = $this->conn->transaction(function () use ($expired, $visitor): int {
+            \Prosper202\Report\RollupDirty::holdAccounts($this->conn, [1]);
+            $this->retention()->deleteClicksInTransaction($expired);
+            try {
+                return $visitor->query('INSERT INTO 202_conversion_logs SET ' . self::sale(230, 'new')) === true ? 0 : $visitor->errno;
+            } catch (\mysqli_sql_exception $e) {
+                return $e->getCode();
+            }
+        });
+        $visitor->close();
+        self::assertSame(0, $errno, 'a new sale waited for the deletion (errno 1205: a lock wait)');
+    }
+
+    private static function sale(int $click, string $key): string
+    {
+        return "click_id = $click, user_id = 1, campaign_id = 1, click_payout = 1, transaction_id = '$key', dedupe_key = '$key',"
+            . ' click_time = ' . self::NOW . ', conv_time = ' . self::NOW . ", ip = '', user_agent = '', time_difference = '', pixel_type = 0,"
+            . " superseded_reason = 'pre_ledger'";
+    }
+
     public function testOffDeletesNothing(): void
     {
         self::click(1, 1000);

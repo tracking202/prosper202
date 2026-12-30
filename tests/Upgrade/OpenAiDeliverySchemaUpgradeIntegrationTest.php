@@ -46,6 +46,7 @@ final class OpenAiDeliverySchemaUpgradeIntegrationTest extends TestCase
             self::q('ALTER TABLE 202_destination_deliveries DROP COLUMN openai_strategy_receipts');
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $version]);
+            self::q('DELETE FROM 202_schema_repairs'); // an early build's database has no record of this version's step
             self::assertTrue(OpenAiDeliverySchema::needsRepair($db));
 
             $process = proc_open(

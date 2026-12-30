@@ -87,6 +87,7 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
     {
         self::q('DELETE FROM 202_version');
         self::row('202_version', ['version' => $version]);
+        self::q('DELETE FROM 202_schema_repairs'); // an early build's database has no record of this version's step
     }
 
     /** @return array<int, string> account => auth_mode, for this class's accounts that have a row */

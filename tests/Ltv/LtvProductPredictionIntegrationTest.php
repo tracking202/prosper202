@@ -224,10 +224,10 @@ final class LtvProductPredictionIntegrationTest extends TestCase
             0
         ));
 
-        // id, name, SKU, customers, orders, units, revenue, revenue per customer, AOV, repeat rate, MRR
+        // id, name, SKU, customers, orders, units, revenue, revenue per customer, AOV, repeat rate, MRR, currency
         self::assertSame([
-            [1, 'Widget', null, 3, 4, 4.5, 63.0, 21.0, 15.75, 0.5, 28.5],
-            [2, 'SKU-2', 'SKU-2', 2, 3, 3.0, 33.0, 16.5, 11.0, 0.5, 28.5],
+            [1, 'Widget', null, 3, 4, 4.5, 63.0, 21.0, 15.75, 0.5, 28.5, 'USD'],
+            [2, 'SKU-2', 'SKU-2', 2, 3, 3.0, 33.0, 16.5, 11.0, 0.5, 28.5, 'USD'],
         ], $rows);
     }
 

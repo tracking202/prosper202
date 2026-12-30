@@ -37,6 +37,7 @@ final class OutboxUpgradeIntegrationTest extends TestCase
             self::q($damage);
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
+            self::q('DELETE FROM 202_schema_repairs'); // an early build's database has no record of this version's step
             self::row('202_ltv_webhook_deliveries', ['delivery_id' => 4321, 'webhook_id' => 1, 'user_id' => self::USER,
                 'event_name' => 'revenue.recorded', 'payload' => '{}', 'status' => 'pending', 'attempts' => 0,
                 'next_attempt_at' => 1, 'created_at' => 1, 'updated_at' => 1]);

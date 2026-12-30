@@ -578,7 +578,7 @@ final class BulkUpsertLockConflictIntegrationTest extends TestCase
      * The feed's file holds up to 5,000 records and is read and written whole,
      * so a chunk's records go into it together: written one by one, 500 rows
      * took 25 seconds on a full feed. Every such write moves the state epoch
-     * on by one, and so does the answer kept under the key.
+     * on by one, and so do the claim on the key and the answer kept under it.
      */
     public function testAChunksChangeRecordsAreOneWriteOfTheFeed(): void
     {
@@ -594,7 +594,7 @@ final class BulkUpsertLockConflictIntegrationTest extends TestCase
         ));
 
         self::assertSame(self::summary(created: 150), $result['summary']);
-        self::assertSame(3, $epoch() - $before, 'one write for each chunk of 100, and one for the answer');
+        self::assertSame(4, $epoch() - $before, 'the claim on the key, one write for each chunk of 100, and one for the answer');
         self::assertSame(
             array_map(
                 static fn (array $row): array => ['create', (int) $row['data']['aff_network_id']],

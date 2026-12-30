@@ -226,7 +226,7 @@ final class GuardStore
 
     /**
      * The kill switch while it is on, with how far back it looks for what to
-     * pause; null while it is off, and for one turned on before 1.9.80, which
+     * pause; null while it is off, and for one turned on by an early build that
      * paused nothing. Read apart from the policy: one that does not read has
      * the starting look-back and names no tools.
      *

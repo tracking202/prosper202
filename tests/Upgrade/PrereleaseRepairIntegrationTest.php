@@ -193,7 +193,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
         self::assertStringContainsString('202_pixel_types holds another type at id 7', $err);
         self::assertStringContainsString('the ' . self::VERSION . ' step did not finish', $err);
         self::assertTrue(PrereleaseRepair::needed($db, self::VERSION));
-        self::assertSame('0', self::value('SELECT COUNT(*) FROM 202_schema_repairs'));
+        self::assertSame('0', self::value("SELECT COUNT(*) FROM 202_schema_repairs WHERE `repair` LIKE 'upgrade-%'"));
 
         self::q('DELETE FROM 202_pixel_types WHERE pixel_type_id = 7');
         [$out, $err] = self::upgrade();
@@ -271,6 +271,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
     {
         $db = self::requireScratch();
         self::q("UPDATE 202_version SET version = '1.9.84'");
+        self::q('DELETE FROM 202_schema_repairs');
         self::q("REPLACE INTO 202_schema_repairs VALUES ('schema-1.9.84', REPEAT('a', 64), 1)");
         self::assertTrue(PrereleaseRepair::needed($db, '1.9.84'), 'its own number of the day is not a newer release');
         self::assertStringContainsString('needs an upgrade: its schema is version 1.9.84 and this code is version 1.9.80',
@@ -283,8 +284,10 @@ final class PrereleaseRepairIntegrationTest extends TestCase
         self::assertFalse(PrereleaseRepair::needed($db, self::VERSION));
         self::assertSame([], SchemaDiff::compare(self::schema(), self::$fresh));
 
-        // A release of that number, once there is one, is newer: its files are what the database needs.
+        // A release of that number, once there is one, is newer: its files are what the database
+        // needs, from when its step has stamped the database, before it has recorded that it finished.
         self::q("UPDATE 202_version SET version = '1.9.81'");
+        self::assertFalse(PrereleaseRepair::needed($db, '1.9.81'));
         self::q("INSERT INTO 202_schema_repairs VALUES ('upgrade-1.9.81', REPEAT('a', 64), 1)");
         self::assertFalse(PrereleaseRepair::needed($db, '1.9.81'));
         self::assertStringContainsString('newer than this code', (string) SchemaVersion::mismatch($db, self::VERSION));
@@ -335,6 +338,46 @@ final class PrereleaseRepairIntegrationTest extends TestCase
         [$out, $err] = self::upgrade();
         self::assertSame('RETURNED true', $out, $err);
         self::assertSame('0', self::value('SELECT COUNT(*) FROM 202_publisher_grants'));
+    }
+
+    /** A piece makes its table or column before it fills it: one that stopped in between is not one that finished. */
+    public function testAPieceThatStoppedPartwayIsFinishedByTheNextRun(): void
+    {
+        self::firstBuild();
+        self::q('DROP TABLE IF EXISTS 202_currency_changes');
+        self::q('ALTER TABLE 202_aff_campaigns DROP COLUMN aff_campaign_currency_notice');
+        foreach ([1 => 1, 2 => 6] as $user => $role) {
+            self::q("INSERT INTO 202_users SET user_id = $user, user_name = 'u$user', user_pass = '', user_email = 'u$user@example.test',"
+                . " user_timezone = 'UTC', user_time_register = 1, install_hash = 'same'");
+            self::q("INSERT INTO 202_user_role SET user_id = $user, role_id = $role");
+        }
+        self::q("INSERT INTO 202_users_pref SET user_id = 1, user_account_currency = 'USD'");
+        self::q("INSERT INTO 202_aff_campaigns SET aff_campaign_id = 1, user_id = 1, aff_network_id = 1, aff_campaign_name = 'c',"
+            . " aff_campaign_url = 'https://example.test/', aff_campaign_currency = 'EUR', aff_campaign_foreign_payout = 10,"
+            . ' aff_campaign_payout = 11');
+        // The grants cannot be read out: the step's table list still makes their table, empty.
+        self::q('RENAME TABLE 202_role_permission TO held_role_permission');
+        try {
+            [$out, $err] = self::upgrade();
+        } finally {
+            self::q('RENAME TABLE held_role_permission TO 202_role_permission');
+        }
+        self::assertSame('RETURNED false', $out, $err);
+        self::assertTrue(PrereleaseRepair::partBegun(self::requireScratch(), 'publisher_grants'));
+        // The other two as a connection lost after each made what it fills leaves them.
+        self::q('CREATE TABLE IF NOT EXISTS 202_publisher_grants (user_id int)');
+        self::q('DELETE FROM 202_currency_changes');
+        self::q('UPDATE 202_aff_campaigns SET aff_campaign_currency_notice = 0');
+        PrereleaseRepair::beginPart(self::requireScratch(), 'currency_history');
+        PrereleaseRepair::beginPart(self::requireScratch(), 'campaign_currency_notice');
+
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertSame('1', self::value('SELECT COUNT(*) FROM 202_publisher_grants WHERE user_id = 1 AND publisher_user_id = 2'));
+        self::assertSame('1', self::value('SELECT aff_campaign_currency_notice FROM 202_aff_campaigns'));
+        self::assertGreaterThan(0, (int) self::value('SELECT COUNT(*) FROM 202_currency_changes'));
+        self::assertSame('0', self::value("SELECT COUNT(*) FROM 202_schema_repairs WHERE `revision` = 'begun'"));
+        self::assertSame([], SchemaDiff::compare(self::schema(), self::$fresh));
     }
 
     private static function firstBuild(): void

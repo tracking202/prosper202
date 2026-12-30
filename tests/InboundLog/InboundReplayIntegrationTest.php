@@ -433,7 +433,7 @@ final class InboundReplayIntegrationTest extends TestCase
 
             // Recorded, its answer names the Google Ads destination that will refuse a click this old.
             self::q('INSERT INTO 202_destinations SET user_id = ' . self::ACCOUNT . ", type = 'google_ads', name = 'Search ads',"
-                . " enabled = 1, settings = '{}', credentials = '', created_at = 1, updated_at = 1");
+                . " enabled = 1, settings = '{\"campaign_ids\":[]}', credentials = '', created_at = 1, updated_at = 1");
             $answer = $replay->replay(self::ACCOUNT, $id);
             self::assertSame('recorded', $answer['status'], $answer['message']);
             self::assertStringContainsString('this click is older, so Search ads does not receive it', $answer['message']);

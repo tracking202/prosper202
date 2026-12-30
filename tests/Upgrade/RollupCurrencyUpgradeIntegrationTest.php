@@ -66,6 +66,7 @@ final class RollupCurrencyUpgradeIntegrationTest extends TestCase
             }
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
+            self::q('DELETE FROM 202_schema_repairs'); // an early build's database has no record of this version's step
             self::q('INSERT INTO 202_attribution_rollup (user_id, part, dim, model_id, grain, bucket, key_null, dim_key, n, credit, revenue, cost)
                 VALUES (' . self::USER . ', 1, 1, 7, 0, 472222, 0, 3, 0, 1.5, 12.5, 0)');
             self::q('INSERT INTO 202_attribution_rollup_state (user_id, built_through_hour, updated_at) VALUES (' . self::USER . ', 472223, 1)');

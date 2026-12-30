@@ -570,8 +570,10 @@ final class ClickRetention
             }
 
             $placeholders = implode(',', array_fill(0, count($nonLeads), '?'));
+            // By the click index: on a small account the server read, and so locked,
+            // every conversion the account has, and a new sale waited for the batch.
             $stmt = $this->conn->prepareWrite(
-                "UPDATE 202_conversion_logs SET superseded_reason = ?
+                "UPDATE 202_conversion_logs FORCE INDEX (click_transaction) SET superseded_reason = ?
                  WHERE user_id = ? AND click_id IN ($placeholders)
                    AND superseded_reason = 'pre_ledger' AND superseded_by IS NULL
                    AND deleted = 0 AND payable = 1 AND reverses_conv_id IS NULL"

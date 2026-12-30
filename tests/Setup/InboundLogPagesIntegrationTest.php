@@ -237,7 +237,7 @@ final class InboundLogPagesIntegrationTest extends TestCase
         self::q('INSERT INTO 202_google SET click_id = ' . self::CLICK . ", gclid = 'Cj0KCQ-demo', utm_source_id = 0, utm_medium_id = 0,"
             . ' utm_campaign_id = 0, utm_term_id = 0, utm_content_id = 0');
         self::q('INSERT INTO 202_destinations SET user_id = ' . self::USER . ", type = 'google_ads', name = 'Search ads', enabled = 1,"
-            . " settings = '{}', credentials = '', created_at = 1, updated_at = 1");
+            . " settings = '{\"campaign_ids\":[]}', credentials = '', created_at = 1, updated_at = 1");
         self::refusedPostback(['subid' => (string) self::CLICK, 'txid' => 'ORD-9']);
 
         $page = self::decoded(self::page(self::LOG));

@@ -55,7 +55,8 @@ if (!function_exists('p202PostbackAuthRefusal')) {
             $refusal = \Prosper202\Conversion\PostbackAuth\PostbackAuthGate::forConnection(new \Prosper202\Database\Connection($db))
                 ->check($account, $endpoint, (string) ($_SERVER['QUERY_STRING'] ?? ''), time(), $read);
         } catch (\Throwable $authError) {
-            if (\Prosper202\Database\SchemaVersion::pendingUpgrade($db, \Prosper202\Conversion\PostbackAuth\PostbackAuthGate::SINCE) !== null) {
+            // Not a database an early build stamped: an account on one can require a token already.
+            if (\Prosper202\Database\SchemaVersion::pendingUpgrade($db, \Prosper202\Conversion\PostbackAuth\PostbackAuthGate::SINCE, false) !== null) {
                 error_log($endpoint . ': postback authentication is not in force until the 1.9.80 upgrade runs ('
                     . $authError->getMessage() . ')');
                 return null;

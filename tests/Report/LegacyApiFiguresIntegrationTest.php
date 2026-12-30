@@ -160,10 +160,10 @@ final class LegacyApiFiguresIntegrationTest extends TestCase
         // name, clicks, click-throughs, leads, average cpc, income
         yield 'keywords, two of one name' => [['keywords', 'keyword_id', 'keyword'], [
             ['WT word', '1', null, '0', '$0.300000000', '$0.00'],
-            ['[no keyword]', '1', '1', '0', '$0.010000000', '$0.00'],
+            ['[no keyword]', '3', '2', '1', '$0.023333333', '$7.00'],
             ['one word', '1', '1', '0', '$0.500000000', '$0.00'],
             ['one word', '3', '2', '2', '$0.200000000', '$14.00'],
-        ], 6];
+        ], 8];
         yield 'the WordPress keywords' => [['wtkeywords', 'keyword_id', 'keyword'], [
             ['WT word', '1', null, '0', '$0.300000000', '$0.00'],
         ], 1];
@@ -172,32 +172,31 @@ final class LegacyApiFiguresIntegrationTest extends TestCase
             ['[no text ad]', '5', '3', '1', '$0.174000000', '$7.00'],
         ], 8];
         yield 'referers' => [['referers', 'site_domain_id', 'referer'], [
-            ['[no referer]', '0', null, null, '$', '$0.00'],
+            ['[no referer]', '5', '3', '1', '$0.174000000', '$7.00'],
             ['ref.example', '3', '2', '2', '$0.200000000', '$14.00'],
-        ], 3];
+        ], 8];
         yield 'addresses' => [['ips', 'ip_id', 'ip_address'], [
-            [null, '3', '2', '0', '$0.270000000', '$0.00'],
+            [null, '5', '3', '1', '$0.174000000', '$7.00'],
             ['198.51.100.7', '3', '2', '2', '$0.200000000', '$14.00'],
-        ], 6];
+        ], 8];
         yield 'countries' => [['locations_country', 'country_id', 'country_name'], [
-            [null, '3', '2', '0', '$0.270000000', '$0.00'],
+            [null, '5', '3', '1', '$0.174000000', '$7.00'],
             ['Here', '3', '2', '2', '$0.200000000', '$14.00'],
-        ], 6];
+        ], 8];
         yield 'carriers, one of them gone' => [['locations_isp', 'isp_id', 'isp_name'], [
-            [null, '3', '2', '0', '$0.270000000', '$0.00'],
+            [null, '1', '1', '1', '$0.020000000', '$7.00'],
             ['Here ISP', '3', '2', '2', '$0.200000000', '$14.00'],
-        ], 6];
+        ], 4];
         yield 'landing pages, one not the account\'s' => [['landing_pages', 'landing_page_id', 'landing_page'], [
             ['My Page', '4', '2', '2', '$0.225000000', '$14.00'],
-            ['[direct link]', '3', '2', '1', '$0.023333333', '$7.00'],
-            ['[direct link]', '3', '2', '1', '$0.023333333', '$7.00'],
-        ], 10];
+            ['[direct link]', '4', '3', '1', '$0.142500000', '$7.00'],
+        ], 8];
         yield 'one campaign\'s' => [['keywords', 'keyword_id', 'keyword', '1'], [
             ['WT word', '1', null, '0', '$0.300000000', '$0.00'],
-            ['[no keyword]', '1', '1', '0', '$0.010000000', '$0.00'],
+            ['[no keyword]', '3', '2', '1', '$0.023333333', '$7.00'],
             ['one word', '1', '1', '0', '$0.500000000', '$0.00'],
             ['one word', '2', '2', '1', '$0.175000000', '$10.00'],
-        ], 5];
+        ], 7];
         yield 'one c1\'s' => [['keywords', 'keyword_id', 'keyword', '', 'red'], [
             ['one word', '1', '1', '0', '$0.500000000', '$0.00'],
             ['one word', '1', '1', '1', '$0.100000000', '$10.00'],
@@ -228,6 +227,6 @@ final class LegacyApiFiguresIntegrationTest extends TestCase
         sort($found);
         self::assertSame($rows, $found, $out);
         self::assertSame($total, $answer['totals']['clicks'] ?? null, $out);
-        self::assertSame(2, $answer['selects'] ?? null, 'the rows, and their figures');
+        self::assertSame(5, $answer['selects'] ?? null, 'the rows and their figures, and what is asked once a report, whatever its rows');
     }
 }

@@ -386,7 +386,7 @@ final class AdClickIdIndexUpgradeIntegrationTest extends TestCase
     {
         $ladder = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/functions-upgrade.php');
         $from = strpos($ladder, "if (\$prosper202_version == '1.9.79') {");
-        $to = strpos($ladder, "UPDATE 202_version SET version='1.9.79'");
+        $to = strpos($ladder, "UPDATE 202_version SET version='1.9.80'");
         self::assertIsInt($from);
         self::assertIsInt($to);
         $step = substr($ladder, $from, $to - $from);

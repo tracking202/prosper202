@@ -48,7 +48,7 @@ final class DeviceKeyUpgradeIntegrationTest extends TestCase
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
             if ($stamp === '1.9.82') {
-                self::q("UPDATE 202_schema_repairs SET revision = REPEAT('0', 64) WHERE `repair` = '" . PrereleaseRepair::trigger() . "'");
+                self::q('DELETE FROM 202_schema_repairs');
                 self::assertSame(1, $db->affected_rows, 'the installer records its build');
                 self::assertTrue(PrereleaseRepair::needed($db, $stamp));
             }

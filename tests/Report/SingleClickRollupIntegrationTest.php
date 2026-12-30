@@ -106,14 +106,12 @@ final class SingleClickRollupIntegrationTest extends TestCase
         self::q($named['rollup']);
         self::assertSame($byId, $row());
 
-        $plan = self::$db->query((self::$partitions ? 'EXPLAIN PARTITIONS ' : 'EXPLAIN ') . $named['rollup']);
+        $plan = self::$db->query('EXPLAIN PARTITIONS ' . $named['rollup']);
         self::assertInstanceOf(\mysqli_result::class, $plan, self::$db->error);
         $clicks = array_column($plan->fetch_all(MYSQLI_ASSOC), null, 'table')['2c'] ?? null;
         self::assertIsArray($clicks, 'the plan reads 202_clicks');
         self::assertSame('click_id', $clicks['key']);
-        if (self::$partitions) {
-            self::assertCount(1, explode(',', (string) $clicks['partitions']), 'one week of clicks is read');
-        }
+        self::assertCount(1, explode(',', (string) $clicks['partitions']), 'one week of clicks is read');
     }
 
     /** A re-click between the click and its rollup: its own rollup writes the later visit's row, this one none. */

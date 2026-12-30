@@ -379,3 +379,248 @@ upx.php body -- a landing page answers a refusing browser with the proof its lat
 (at the end) 202_link_rule_switches -- a new table of this version
 (at the end) 202_payment_references -- a new table of this version
 (at the end) 202_weekly_briefs -- a new table of this version
+
+# The work numbered 1.9.81 to 1.9.84 while it was written joins 1.9.80. The joined
+# tree was replayed against the tree that work came from too, 3,000 and 2,500
+# requests: every answer, cookie, click and report row was the same, and only a
+# click whose campaign has no address no longer stores its c1-c4 and utm names.
+# So each line here is a change that work made, not one the join made.
+(at the end) 202_agent_guard -- a new table of this version
+(at the end) 202_agent_guard_log -- a new table of this version
+(at the end) 202_assistant_ranges -- a new table of this version
+(at the end) 202_attribution_rollup_dirty -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+(at the end) 202_benchmark_reads -- a new table of this version
+(at the end) 202_benchmark_sends -- a new table of this version
+(at the end) 202_benchmark_settings -- a new table of this version
+(at the end) 202_benchmark_source_kinds -- a new table of this version
+(at the end) 202_benchmark_tools -- a new table of this version
+(at the end) 202_campaign_economics -- a new table of this version
+(at the end) 202_click_latest_visits -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+(at the end) 202_click_openai_refs -- a new table of this version
+(at the end) 202_click_request_flags -- a new table of this version
+(at the end) 202_clicks_ad_ids -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+(at the end) 202_clicks_advance -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+(at the end) 202_clicks_counter -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+(at the end) 202_clicks_filter_reason -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+(at the end) 202_clicks_publisher -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+(at the end) 202_clicks_variable -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+(at the end) 202_consent_notices -- a new table of this version
+(at the end) 202_consent_records -- a new table of this version
+(at the end) 202_custom_variables -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+(at the end) 202_customer_aliases -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+(at the end) 202_deployment_secrets -- per-install random values, and the secrets this version adds
+(at the end) 202_egress_proxy -- a new table of this version
+(at the end) 202_fatigue_learning -- a new table of this version
+(at the end) 202_google -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+(at the end) 202_google_ads_geo_receipts -- a new table of this version
+(at the end) 202_inbound_log_prune -- a new table of this version
+(at the end) 202_integration_secret_events -- a new table of this version
+(at the end) 202_integration_secrets -- a new table of this version
+(at the end) 202_landing_page_ai_steps -- a new table of this version
+(at the end) 202_landing_page_last_seen -- a new table of this version
+(at the end) 202_landing_page_openai_pixel -- a new table of this version
+(at the end) 202_landing_page_split_tests -- a new table of this version
+(at the end) 202_learned_setting_history -- a new table of this version
+(at the end) 202_learned_settings -- a new table of this version
+(at the end) 202_notification_ack_counters -- a new table of this version
+(at the end) 202_offer_decisions -- a new table of this version
+(at the end) 202_offer_exposures -- a new table of this version
+(at the end) 202_offer_pools -- a new table of this version
+(at the end) 202_offer_tests -- a new table of this version
+(at the end) 202_payback_learning -- a new table of this version
+(at the end) 202_pixel_types -- the ChatGPT Ads pixel type
+(at the end) 202_postback_auth -- new columns, and accounts as the upgrade leaves them
+(at the end) 202_provider_payment_aliases -- a new table of this version
+(at the end) 202_provider_receipt_claims -- a new table of this version
+(at the end) 202_publisher_grants -- a new table of this version
+(at the end) 202_revenue_receipts -- a new table of this version
+(at the end) 202_review_plan_checks -- a new table of this version
+(at the end) 202_review_plan_runs -- a new table of this version
+(at the end) 202_review_plans -- a new table of this version
+(at the end) 202_saved_postbacks -- a new table of this version
+(at the end) 202_sign_in_page -- a new table of this version
+(at the end) 202_site_domains -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+(at the end) 202_slack_notices -- a new table of this version
+(at the end) 202_utm_campaign -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+(at the end) 202_utm_content -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+(at the end) 202_utm_medium -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+(at the end) 202_utm_source -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+(at the end) 202_utm_term -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+(at the end) 202_variable_sets -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+(at the end) 202_variable_sets2 -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* 202_attribution_rollup_dirty row -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_attribution_rollup_dirty_clicks.click_id -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_click_consent_refusals.click_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_click_latest_visits (removed) row -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_click_latest_visits row -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_click_request_flags row -- a new table of this version
+* 202_clicks (removed).user_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks.click_bot -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks.click_filtered -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks.click_lead -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks.click_payout -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks.user_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_ad_ids row -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_advance (removed) row -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_advance row -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_advance.click_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_advance.keyword_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_advance.text_ad_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_counter row -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_filter_reason row -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_publisher row -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_record (removed).click_cloaking -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_record (removed).click_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_record (removed).click_id_public -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_record (removed).click_out -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_record.click_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_record.click_id_public -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_rotator.click_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_rotator.rule_redirect_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_site (removed).click_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_site (removed).click_referer_site_url_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_site.click_cloaking_site_url_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_site.click_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_site.click_landing_site_url_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_site.click_referer_site_url_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_spy (removed).user_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_spy.click_bot -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_spy.click_filtered -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_spy.click_lead -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_spy.click_payout -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_spy.user_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_tracking (removed).c1_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_tracking (removed).c2_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_tracking (removed).c3_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_tracking (removed).c4_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_tracking (removed).click_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_tracking.c1_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_tracking.c2_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_tracking.c3_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_tracking.c4_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_tracking.click_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_tracking.customer_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_variable row -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_variable.variable_set_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_clicks_visitor row -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_clicks_visitor.click_id -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_clicks_visitor.click_time -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_conversion_logs (removed).confirmed_by -- a new column of this version
+* 202_conversion_logs (removed).conv_id -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs (removed).conv_time -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs (removed).dedupe_key -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs (removed).event_name -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs (removed).explicit_zero_payout -- a new column of this version
+* 202_conversion_logs (removed).ingested_at -- a new column of this version
+* 202_conversion_logs (removed).ip -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs (removed).maxx_paid_confirmed -- a new column of this version
+* 202_conversion_logs (removed).pixel_type -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs (removed).reversal_cap -- a new column of this version
+* 202_conversion_logs (removed).reversal_requested -- a new column of this version
+* 202_conversion_logs (removed).source -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs (removed).superseded_by -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs (removed).superseded_reason -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs (removed).time_difference -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs (removed).transaction_id -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs.click_payout -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs.confirmed_by -- a new column of this version
+* 202_conversion_logs.consent_withheld -- a new column of this version
+* 202_conversion_logs.conv_id -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs.conv_time -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs.customer_id -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs.dedupe_key -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs.event_name -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs.explicit_zero_payout -- a new column of this version
+* 202_conversion_logs.ingested_at -- a new column of this version
+* 202_conversion_logs.ip -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs.maxx_paid_confirmed -- a new column of this version
+* 202_conversion_logs.pixel_type -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs.reversal_cap -- a new column of this version
+* 202_conversion_logs.reversal_requested -- a new column of this version
+* 202_conversion_logs.source -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs.transaction_id -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_conversion_logs.user_id -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_custom_variables row -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* 202_customer_aliases row -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_customers (removed).total_revenue -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_customers.total_revenue -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_dataengine (removed).aff_network_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).browser_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).c4_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).city_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).country_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).device_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).ip_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).platform_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).ppc_network_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).region_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).user_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).utm_content_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).utm_source_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine (removed).variable_set_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.aff_network_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.browser_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.c4_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.city_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.click_bot -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.click_out -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.country_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.device_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.income -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.ip_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.payout -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.platform_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.ppc_network_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.region_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.text_ad_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.user_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.utm_content_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.utm_source_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_dataengine.variable_set_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_deployment_secrets.secret_value -- per-install random values, and the secrets this version adds
+* 202_google row -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_google.utm_content_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_google.utm_medium_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_google.utm_source_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_google.utm_term_id -- what a refused visitor's click keeps, which click a visitor without a cookie is, and the ids given out after it
+* 202_identity_keys.hash_key -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_identity_keys.link_key -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_identity_merges.click_id -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_identity_merges.signal_hash -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_identity_observations (removed).click_id -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_identity_observations (removed).observed_at -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_identity_observations (removed).signal_hash -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_identity_observations row -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_identity_observations.click_id -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_identity_signals (removed).signal_type -- the visitor graph's keys are made per install at random, and a visitor who refused consent is in none of it
+* 202_inbound_log.postback_id -- a new column of this version
+* 202_landing_page_last_seen (removed) row -- a new table of this version
+* 202_landing_page_last_seen row -- a new table of this version
+* 202_notification_pending.acknowledgement_sequence -- a new column of this version
+* 202_notification_pending.attempt_evidence -- a new column of this version
+* 202_notification_pending.transport_lease_until -- a new column of this version
+* 202_notification_pending.url -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_revenue_events.amount -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_revenue_events.click_id -- a sale whose click, order number or money is read by this version's rules: signed and negative amounts, reversals, an amount of nothing, masked addresses, consent
+* 202_site_domains.site_domain_host -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* 202_utm_campaign row -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* 202_utm_content row -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* 202_utm_medium row -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* 202_utm_source row -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* 202_utm_term row -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* 202_variable_sets row -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* 202_variable_sets.variables -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* 202_variable_sets2 row -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* 202_variable_sets2.variables -- names a click that refused consent, or that names none, no longer stores, and the ids of the names after them
+* body -- consent and its proof, percent-encoded destinations, a stated answer where a pixel or postback finds no click, and the click a visitor without a cookie is
+* cache-control -- consent and its proof, percent-encoded destinations, a stated answer where a pixel or postback finds no click, and the click a visitor without a cookie is
+* content-type -- consent and its proof, percent-encoded destinations, a stated answer where a pixel or postback finds no click, and the click a visitor without a cookie is
+* cookie:tracking202itok_a_205 -- a visitor who refuses gets no click cookie, and the ones they hold are cleared
+* cookie:tracking202outbound -- the outbound link names its landing page (lpip)
+* cookie:tracking202outbound-legacy -- the outbound link names its landing page (lpip)
+* cookie:tracking202subid_a_205 -- a visitor who refuses gets no click cookie, and the ones they hold are cleared
+* cookie:tracking202subid_a_205-legacy -- a visitor who refuses gets no click cookie, and the ones they hold are cleared
+* expires -- consent and its proof, percent-encoded destinations, a stated answer where a pixel or postback finds no click, and the click a visitor without a cookie is
+* location -- consent and its proof, percent-encoded destinations, a stated answer where a pixel or postback finds no click, and the click a visitor without a cookie is
+* pragma -- consent and its proof, percent-encoded destinations, a stated answer where a pixel or postback finds no click, and the click a visitor without a cookie is
+* status -- consent and its proof, percent-encoded destinations, a stated answer where a pixel or postback finds no click, and the click a visitor without a cookie is

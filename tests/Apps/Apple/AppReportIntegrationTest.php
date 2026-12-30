@@ -570,6 +570,7 @@ final class AppReportIntegrationTest extends TestCase
             'null_conversion_values' => 1,
             'decoded_revenue' => 0.0,
             'revenue' => 0.0,
+            'currency' => 'USD',
             'goals_reached' => 0,
             'events' => [],
         ];

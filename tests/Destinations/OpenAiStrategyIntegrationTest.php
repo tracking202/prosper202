@@ -351,7 +351,9 @@ final class OpenAiStrategyIntegrationTest extends TestCase
 
         self::assertSame(0, $queue->sendDue(20, 5, $now)['sent']);
         self::assertSame(['pending', 'pending'], [self::deliveries($winner)[0]['status'], self::deliveries($loser)[0]['status']]);
+        // The sibling's turn can come first: it waits for the governing one, and is settled by the next run.
         self::assertSame(1, $queue->sendDue(20, 5, $now + 600)['sent']);
+        self::assertSame(0, $queue->sendDue(20, 5, $now + 700)['sent']);
         self::assertSame('cancelled', self::deliveries($loser)[0]['status']);
         self::assertSame(['lead_created', 'lead_created'], array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
     }
@@ -1235,6 +1237,8 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $delivery = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id=$managed")->fetch_row()[0];
         self::assertSame(1, $queue->resend(1, $managed, $delivery, 'withheld', $after)['queued']);
 
+        // One delivery a run, the longest due first.
+        self::fixture('UPDATE 202_destination_deliveries SET next_attempt_at = ' . ($after + 1) . ' WHERE destination_id = ' . ($plainFirst ? $managed : $plain));
         $first = self::deliveries($plainFirst ? $plain : $managed)[0];
         self::assertSame('pending', $first['status']);
         $out = $queue->sendDue(1, 5, $after);
@@ -1485,8 +1489,16 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             self::assertSame(0, $report('cmpn_Z')['totals']['clicks']);
             self::fixture("UPDATE 202_spend_ledger SET ad_ref='ad_Y' WHERE account_ref='acct_B'");
             self::assertSame(1, $report('cmpn_Z')['totals']['clicks']);
+            self::assertSame('10.00', $report('cmpn_Z')['ad_groups'][0]['income']);
+            // A sale in another currency is beside the account's income, not in it.
+            self::fixture("INSERT INTO 202_conversion_logs SET click_id=6440001, user_id=1, campaign_id=31, click_payout=10, currency='EUR',
+                transaction_id='theme', dedupe_key='theme', click_time=$hour+60, conv_time=$hour+90, ip='', user_agent='', time_difference='', pixel_type=0");
+            $row = $report('cmpn_Z')['ad_groups'][0];
+            self::assertSame('0.00', $row['income']);
+            self::assertSame([['currency' => 'EUR', 'conversions' => 1, 'amount' => '10.00000']], $row['other_currencies']);
             self::fixture("UPDATE 202_spend_ledger SET ad_ref='ad_X' WHERE account_ref='acct_B'");
         } finally {
+            self::fixture('DELETE FROM 202_conversion_logs WHERE click_id=6440001');
             self::fixture('DELETE FROM 202_dataengine WHERE user_id=1 AND click_id=6440001');
             self::fixture('DELETE FROM 202_variable_sets2 WHERE variable_set_id=644001');
             self::fixture('DELETE FROM 202_custom_variables WHERE custom_variable_id=644001');

@@ -159,7 +159,7 @@ final class ReportIntegrationTest extends TestCase
             throw new \RuntimeException(self::$db->error . " in $table SET $set");
         }
 
-        return (int) self::$db->insert_id;
+        return \Prosper202\Audit\AuditedMysqli::insertIdOf(self::$db);
     }
 
     /**

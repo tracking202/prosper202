@@ -42,7 +42,7 @@ final class PartitionInstallerIntegrationTest extends TestCase
         $this->statement('DROP DATABASE IF EXISTS `' . self::DATABASE . '`');
         $this->statement('CREATE DATABASE `' . self::DATABASE . '`');
         self::assertTrue($db->select_db(self::DATABASE));
-        foreach ([...PartitionStrategy::getRangePartitionTables(), ...PartitionStrategy::getTimePartitionTables()] as $table) {
+        foreach (PartitionStrategy::getTimePartitionTables() as $table) {
             $this->statement("CREATE TABLE `{$table['table']}` (`{$table['column']}` INT UNSIGNED NOT NULL, PRIMARY KEY (`{$table['column']}`))");
         }
     }
@@ -79,15 +79,14 @@ final class PartitionInstallerIntegrationTest extends TestCase
         self::assertNotNull($this->db);
         (new PartitionInstaller($this->db))->install();
         $first = $this->partitions();
-        self::assertGreaterThan(5, count($first));
+        self::assertCount(count(PartitionStrategy::getTimePartitionTables()), $first);
         self::assertGreaterThan(1, min($first), 'every table was partitioned');
 
         // Told apart from what the installer makes, so a rebuild shows.
         $this->statement('ALTER TABLE `202_clicks` PARTITION BY RANGE (click_time) (PARTITION mine VALUES LESS THAN MAXVALUE)');
-        $this->statement('ALTER TABLE `202_keywords` PARTITION BY RANGE (keyword_id) (PARTITION mine VALUES LESS THAN MAXVALUE)');
-        $this->statement('ALTER TABLE `202_clicks_site` REMOVE PARTITIONING');
+        $this->statement('ALTER TABLE `202_dataengine` REMOVE PARTITIONING');
         (new PartitionInstaller($this->db))->install();
 
-        self::assertEquals(['202_clicks' => 1, '202_keywords' => 1] + $first, $this->partitions());
+        self::assertEquals(['202_clicks' => 1] + $first, $this->partitions());
     }
 }

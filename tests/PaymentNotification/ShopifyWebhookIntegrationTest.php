@@ -342,7 +342,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         $db = self::requireScratch();
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_NUM);
         self::q('DELETE FROM 202_version');
-        self::q("INSERT INTO 202_version SET version = '1.9.80'");
+        self::q("INSERT INTO 202_version SET version = '1.9.79'");
         try {
             $outcome = $this->deliver('orders/paid', self::order());
         } finally {

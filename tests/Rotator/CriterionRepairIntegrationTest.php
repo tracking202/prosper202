@@ -166,11 +166,11 @@ final class CriterionRepairIntegrationTest extends TestCase
         );
     }
 
-    public function testTheUpgradeFrom1980StoresTheValuesAsTheWritersDo(): void
+    public function testTheUpgradeFrom1979StoresTheValuesAsTheWritersDo(): void
     {
         $ids = self::seed();
         self::q('DELETE FROM 202_version');
-        self::row('202_version', ['version' => '1.9.80']);
+        self::row('202_version', ['version' => '1.9.79']);
 
         $proc = proc_open(
             [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', dirname(__DIR__) . '/Upgrade/fixtures/ladder-runner.php'],

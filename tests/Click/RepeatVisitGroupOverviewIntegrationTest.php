@@ -265,8 +265,7 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
 
     /**
      * A click clicked again has a report row for each visit until it is
-     * rolled up again. Every level counts both, but match method, which sums
-     * the visits first and has the sales once; no level counts them oftener.
+     * rolled up again. Every level counts both; no level counts them oftener.
      */
     public function testAClickWithTwoReportRowsIsNotCountedForEachOfThemAgain(): void
     {
@@ -278,9 +277,9 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
         $columns = implode(', ', array_diff(array_column(self::$db->query('SHOW COLUMNS FROM 202_dataengine')->fetch_all(MYSQLI_ASSOC), 'Field'), ['id']));
         self::q("INSERT INTO 202_dataengine ($columns) SELECT $columns FROM rv_again");
         self::q('DROP TEMPORARY TABLE rv_again');
-        foreach (['all' => [3, 14, 10], 'real' => [2, 20, 10]] as $show => [$leads, $income, $once]) {
+        foreach (['all' => [3, 14], 'real' => [2, 20]] as $show => [$leads, $income]) {
             foreach (self::groups($show) as $level => $rows) {
-                self::assertEquals([$leads, $level === 'MATCH_METHOD' ? $once : $income],
+                self::assertEquals([$leads, $income],
                     [array_sum(array_column($rows, 'leads')), array_sum(array_column($rows, 'income'))], "$level, show=$show");
             }
         }

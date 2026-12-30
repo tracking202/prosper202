@@ -552,10 +552,10 @@ if (!function_exists('_upgrade_publisher_grants')) {
      * switched-off user is granted too, as reactivating them credited again.
      * Filled under another name first, so a run that stops partway leaves no
      * empty table that a later one would take for finished. A table that
-     * already holds grants is left alone, and on a database already stamped
-     * 1.9.80 (PrereleaseRepair) so is an empty one: its grants were taken back.
+     * already holds grants is left alone; _upgrade_once() leaves an early
+     * build's empty one, whose grants were taken back.
      */
-    function _upgrade_publisher_grants(bool $again): bool
+    function _upgrade_publisher_grants(): bool
     {
         $exists = _upgrade_query("SHOW TABLES LIKE '202\\_publisher\\_grants'");
         if (!$exists instanceof \mysqli_result) {
@@ -564,9 +564,6 @@ if (!function_exists('_upgrade_publisher_grants')) {
         }
         $made = $exists->num_rows > 0;
         $exists->free();
-        if ($made && $again) {
-            return true;
-        }
         if ($made) {
             $held = _upgrade_query('SELECT 1 FROM `202_publisher_grants` LIMIT 1');
             if (!$held instanceof \mysqli_result) {
@@ -660,27 +657,44 @@ if (!function_exists('_upgrade_once')) {
     /**
      * A piece of the 1.9.80 step that a second run would get wrong. On a
      * database an early build stamped ($again) it runs only where $made, a
-     * SHOW of what it makes, finds nothing: that build had no such piece.
+     * SHOW of what it makes, finds nothing: that build had no such piece. The
+     * piece makes that before it fills it, so its run is marked begun first
+     * (PrereleaseRepair::beginPart()), and one begun and not finished runs again.
      *
      * @param callable(): bool $step
      */
-    function _upgrade_once(bool $again, string $made, callable $step): bool
+    function _upgrade_once(bool $again, string $part, string $made, callable $step): bool
     {
-        if ($again) {
-            $probe = _upgrade_query($made);
-            if (!$probe instanceof \mysqli_result) {
-                _upgrade_note('could not read whether a piece of the 1.9.80 step had run; the next run retries.');
+        if (!$again) {
+            return $step();
+        }
+        $db = DB::getInstance()->getConnection();
+        try {
+            if (!\Prosper202\Database\PrereleaseRepair::partBegun($db, $part)) {
+                $probe = _upgrade_query($made);
+                if (!$probe instanceof \mysqli_result) {
+                    _upgrade_note('could not read whether a piece of the 1.9.80 step had run; the next run retries.');
 
+                    return false;
+                }
+                $ran = $probe->num_rows > 0;
+                $probe->free();
+                if ($ran) {
+                    return true;
+                }
+                \Prosper202\Database\PrereleaseRepair::beginPart($db, $part);
+            }
+            if (!$step()) {
                 return false;
             }
-            $ran = $probe->num_rows > 0;
-            $probe->free();
-            if ($ran) {
-                return true;
-            }
+            \Prosper202\Database\PrereleaseRepair::endPart($db, $part);
+        } catch (\RuntimeException $e) {
+            _upgrade_note('could not record how far a piece of the 1.9.80 step had come; the next run retries.', ' ' . $e->getMessage());
+
+            return false;
         }
 
-        return $step();
+        return true;
     }
 }
 
@@ -6077,14 +6091,14 @@ class UPGRADE
             // version moves only when all succeeded.
             $baseline_ok = _upgrade_1956_baseline();
             // Paid 1.9.56's pending PurLink clicks, carried into 202_purlink_exit_order (which it makes first).
-            $carried_ok = _upgrade_once($again, "SHOW TABLES LIKE '202\\_purlink\\_exit\\_order'", _upgrade_purlink_carryover(...));
+            $carried_ok = _upgrade_once($again, 'purlink_carryover', "SHOW TABLES LIKE '202\\_purlink\\_exit\\_order'", _upgrade_purlink_carryover(...));
             // The campaigns whose postback amounts are converted from now on,
             // for Personal settings to list; once, so that what the owner has
             // answered is never listed again.
-            $campaigns_ok = _upgrade_once($again, "SHOW COLUMNS FROM `202_aff_campaigns` LIKE 'aff\\_campaign\\_currency\\_notice'",
+            $campaigns_ok = _upgrade_once($again, 'campaign_currency_notice', "SHOW COLUMNS FROM `202_aff_campaigns` LIKE 'aff\\_campaign\\_currency\\_notice'",
                 _upgrade_campaign_currency_notice(...));
             // Where each account's currency history begins (202_currency_changes).
-            $history_ok = _upgrade_once($again, "SHOW TABLES LIKE '202\\_currency\\_changes'", _upgrade_currency_history_start(...));
+            $history_ok = _upgrade_once($again, 'currency_history', "SHOW TABLES LIKE '202\\_currency\\_changes'", _upgrade_currency_history_start(...));
             $before_ok = $baseline_ok && $carried_ok && $campaigns_ok && $history_ok;
             // The ChatGPT Ads Pixel type at id 7, which a landing page's pixel switch reads.
             $pixel_type_ok = _upgrade_openai_pixel_type();
@@ -6092,7 +6106,7 @@ class UPGRADE
             // secrets store (0H6C), which this makes, and its plaintext column goes.
             $secrets_ok = _upgrade_shopify_secret_into_store();
             // The publishers each account's links may credit, granted as they could be credited before.
-            $grants_ok = _upgrade_publisher_grants($again);
+            $grants_ok = _upgrade_once($again, 'publisher_grants', "SHOW TABLES LIKE '202\\_publisher\\_grants'", _upgrade_publisher_grants(...));
             $hide_login_ok = _upgrade_retire_hide_login();
             // Accounts still at postback authentication off start requiring the
             // token SWITCH_DAYS from now, announced on Home (_upgrade_schedule_postback_token()).

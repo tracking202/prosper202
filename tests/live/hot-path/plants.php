@@ -41,7 +41,7 @@ final class Plants
             "'once_per_click'  => false,", 'gpb.php 202_conversion_logs row', ['dl.php', 'gpb.php']],
         'a rotator that takes another of its rule\'s links' => ['tracking202/redirect/rtr.php', 'getSplitTestValue(', '(int) !getSplitTestValue(',
             'rtr.php location', ['rtr.php']],
-        'a click the reports would miss' => ['tracking202/redirect/dl.php', "\$data = (\$de->setDirtyHour(\$mysql['click_id']));", '',
+        'a click the reports would miss' => ['tracking202/redirect/dl.php', "\$data = (\$de->setDirtyHour(\$mysql['click_id'], \$recordedAt));", '',
             'dl.php 202_dataengine row', ['dl.php']],
         'a table of the candidate\'s own' => ['tracking202/redirect/dl.php', 'p202NoStore();
 header(\'Location: ',

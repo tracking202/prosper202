@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 use Prosper202\Database\Connection;
+use Prosper202\Database\PrereleaseRepair;
 use Prosper202\Database\Schema\TableRegistry;
 use Prosper202\User\InstallHash;
 
@@ -348,7 +349,10 @@ final readonly class PublisherCredit
         return false;
     }
 
-    /** Whether the stored schema version is older than the one that makes the grants. */
+    /**
+     * Whether the upgrade that makes the grants has yet to run: on an older
+     * schema, or one an early build stamped before it made them.
+     */
     private function schemaPredatesGrants(): bool
     {
         $stmt = $this->conn->prepareRead('SELECT version FROM 202_version LIMIT 2');
@@ -361,7 +365,7 @@ final readonly class PublisherCredit
             throw new \RuntimeException('202_version holds no version it can read');
         }
 
-        return version_compare($version, self::GRANTS_SINCE, '<');
+        return version_compare($version, self::GRANTS_SINCE, '<') || !PrereleaseRepair::finished($this->conn);
     }
 
     /**

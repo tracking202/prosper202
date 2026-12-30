@@ -123,10 +123,11 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
 
     public static function ledgerUpgradeVersions(): iterable
     {
-        yield 'ordinary upgrade' => ['1.9.80'];
+        yield 'ordinary upgrade' => ['1.9.79'];
         yield 'early 1.9.81 upgrade' => ['1.9.81'];
         yield 'early 1.9.82 upgrade' => ['1.9.82'];
         yield 'early 1.9.83 upgrade' => ['1.9.83'];
+        yield 'early 1.9.84 upgrade' => ['1.9.84'];
         yield 'early current-version upgrade' => ['1.9.80'];
     }
 
@@ -206,6 +207,7 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
     {
         self::q('DELETE FROM 202_version');
         self::row('202_version', ['version' => $version]);
+        self::q('DELETE FROM 202_schema_repairs'); // an early build's database has no record of this version's step
     }
 
     private static function storedVersion(): string

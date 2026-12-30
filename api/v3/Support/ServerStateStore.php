@@ -940,6 +940,35 @@ class ServerStateStore implements QuotaStore
     }
 
     /**
+     * A change file's state, or null when there is none. With $keyRefs, one
+     * naming none of them is checked and answered with no items: a full feed
+     * is tens of megabytes decoded, and most hold nothing of a key.
+     *
+     * @param ?list<string> $keyRefs
+     * @return ?array{items: list<mixed>, next_seq?: int}
+     */
+    private function feedNaming(string $path, ?array $keyRefs): ?array
+    {
+        if (!is_file($path)) {
+            return null;
+        }
+        $raw = file_get_contents($path);
+        if ($raw === false || $raw === '') {
+            throw new DatabaseException('State file ' . basename($path) . ' could not be read');
+        }
+        $named = $keyRefs === null;
+        foreach ($keyRefs ?? [] as $ref) {
+            $named = $named || str_contains($raw, $ref);
+        }
+        $state = $named ? json_decode($raw, true) : null;
+        if ($named ? !is_array($state) || !is_array($state['items'] ?? null) : !json_validate($raw)) {
+            throw new DatabaseException('State file ' . basename($path) . ' is not a change feed');
+        }
+
+        return $named ? $state : ['items' => []];
+    }
+
+    /**
      * What the feed of $entity holds of each of these keys: the newest $limit
      * changes, newest first, by the record's name and id, and the times of the
      * oldest and the newest change it holds.
@@ -951,26 +980,21 @@ class ServerStateStore implements QuotaStore
     {
         $this->checkAgainstARestore();
         $path = $this->changesPath($entity);
-        if (!is_file($path)) {
+        // The change file holds the newest records only, the rest are beside it (olderChanges()).
+        $state = $this->feedNaming($path, null);
+        if ($state === null) {
             return [];
         }
-        $raw = file_get_contents($path);
-        if ($raw === false || $raw === '') {
-            throw new DatabaseException('State file ' . basename($path) . ' could not be read');
-        }
-        // A full feed is tens of megabytes decoded, and most hold nothing of these keys.
-        $named = false;
-        foreach ($keyRefs as $ref) {
-            $named = $named || str_contains($raw, $ref);
-        }
-        $state = $named ? json_decode($raw, true) : null;
-        if ($named ? !is_array($state) || !is_array($state['items'] ?? null) : !json_validate($raw)) {
-            throw new DatabaseException('State file ' . basename($path) . ' is not a change feed');
-        }
-        unset($raw);
+        $recent = $state['items'];
+        $before = self::firstRecentSeq($state);
+        $older = array_filter(
+            $this->feedNaming($this->olderChangesPath($entity), $keyRefs)['items'] ?? [],
+            static fn ($item): bool => is_array($item) && (int)($item['seq'] ?? 0) < $before
+        );
+        $older = array_slice($older, -max(1, self::DEFAULT_RETENTION - count($recent)));
         $wanted = array_flip($keyRefs);
         $found = [];
-        foreach (array_reverse($state['items'] ?? []) as $item) {
+        foreach ([...array_reverse($recent), ...array_reverse($older)] as $item) {
             $ref = is_array($item) ? ($item[self::KEY_REF] ?? '') : '';
             if (!is_string($ref) || !isset($wanted[$ref])) {
                 continue;

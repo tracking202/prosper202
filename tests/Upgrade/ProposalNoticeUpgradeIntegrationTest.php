@@ -47,6 +47,7 @@ final class ProposalNoticeUpgradeIntegrationTest extends TestCase
             self::q("$damage 202_$table" . ($damage === 'DROP TABLE' ? '' : ' DROP COLUMN ' . self::TABLES[$table]));
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
+            self::q('DELETE FROM 202_schema_repairs'); // an early build's database has no record of this version's step
             // No earlier build with another definition recorded this one's revision.
             self::q('DELETE FROM 202_schema_repairs');
             self::assertTrue(PrereleaseRepair::needed($db, $stamp));

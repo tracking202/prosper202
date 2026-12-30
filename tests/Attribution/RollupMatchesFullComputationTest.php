@@ -509,7 +509,7 @@ final class RollupMatchesFullComputationTest extends TestCase
         foreach ([5 => 7, 6 => null] as $pagedFrom => $groups) {
             $reports = new AttributionReports($this->conn, true, $pagedFrom);
             $parts = (new \ReflectionMethod($reports, 'rolledParts'))
-                ->invoke($reports, 1, null, null, $default, 'c1', $window[0], $window[1], null, $page);
+                ->invoke($reports, 1, [null, null, $default], 'c1', $window[0], $window[1], null, (new \ReflectionMethod($reports, 'ownCurrencies'))->invoke($reports, 1), true, $page);
             self::assertSame($groups, $parts['groups'], "paged from $pagedFrom values");
         }
     }
@@ -547,10 +547,10 @@ final class RollupMatchesFullComputationTest extends TestCase
             $models = [AttributionRollup::EFFECTIVE];
             $plan = $call('rollupPlan', 1, true, $models, $t['models']['default'], 'c1', ...$window);
             self::assertIsArray($plan, "$label: a plan is made");
+            $own = $call('ownCurrencies', 1); $un = $call('unlabelledCurrency', 1, $own);
             $statements = [
-                'pageByRevenue' => [$plan, null, null, 3, 0],
-                'rolledCredits' => [$plan, null],
-                'rolledTotals' => [$plan, null],
+                'pageByRevenue' => [$plan, null, null, $own, $un, 3, 0],
+                'rolledCredits' => [$plan, null, $own, $un],
                 'rolledCost' => [$plan],
                 'rolledAssists' => [$plan],
             ];
@@ -1144,7 +1144,7 @@ final class RollupMatchesFullComputationTest extends TestCase
         );
         if ($by[1] === null && $by[2] === null) {
             $parts = (new \ReflectionMethod($reports, 'rolledParts'))
-                ->invoke($reports, ...[...$by, null, ['keys' => null, 'limit' => 4, 'offset' => 0]]);
+                ->invoke($reports, $by[0], [$by[1], $by[2], $by[3]], $by[4], $by[5], $by[6], null, (new \ReflectionMethod($reports, 'ownCurrencies'))->invoke($reports, $by[0]), true, ['keys' => null, 'limit' => 4, 'offset' => 0]);
             $this->pagesChosen[$by[4]] = ($this->pagesChosen[$by[4]] ?? 0) + (int) isset($parts['groups']);
         }
     }

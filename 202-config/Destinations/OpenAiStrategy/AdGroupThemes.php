@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\Destinations\OpenAiStrategy;
 
 use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\Database\Connection;
 use Prosper202\Report\Waste\WasteModel;
 use Prosper202\Report\Waste\WasteScorer;
@@ -67,7 +69,7 @@ final class AdGroupThemes
         }
         [$goals, $days] = $this->goals($userId, $from, $to, $goalRefs);
         $missing = $this->missingDays($userId, $from, $to, $currency, $campaignRef, $days);
-        $ours = $this->ours($userId, $from, $to, $clickRefs);
+        $ours = $this->ours($userId, $from, $to, $currency, $clickRefs);
         $groups = [];
         $campaigns = [];
         $account = ['spend' => 0.0, 'goal' => 0];
@@ -77,7 +79,7 @@ final class AdGroupThemes
             $groups[$key] ??= [
                 'account_ref' => $ad['account_ref'],
                 'campaign_ref' => $ad['campaign_ref'], 'ad_group_ref' => $ad['ad_group_ref'], 'ads' => 0, 'spend' => 0.0,
-                'impressions' => 0, 'platform_clicks' => 0, 'clicks' => 0, 'leads' => 0, 'income' => 0.0, 'goal' => 0,
+                'impressions' => 0, 'platform_clicks' => 0, 'clicks' => 0, 'leads' => 0, 'income' => 0.0, 'other_income' => [], 'goal' => 0,
             ];
             $g = &$groups[$key];
             $g['ads']++;
@@ -91,6 +93,7 @@ final class AdGroupThemes
             $g['clicks'] += $ours[$ad['ad_ref']]['clicks'] ?? 0;
             $g['leads'] += $ours[$ad['ad_ref']]['leads'] ?? 0;
             $g['income'] += $ours[$ad['ad_ref']]['income'] ?? 0.0;
+            $g['other_income'] = ClickCurrencies::add($g['other_income'], $ours[$ad['ad_ref']]['other_income'] ?? []);
             unset($g);
             $account['spend'] += $ad['spend'];
             $account['goal'] += $goals[$ref] ?? 0;
@@ -321,12 +324,14 @@ final class AdGroupThemes
     }
 
     /**
-     * Prosper202's clicks, leads and income on the clicks that carry each ad.
+     * Prosper202's clicks, leads and income on the clicks that carry each ad:
+     * the income in $currency, and beside it each other currency's columns
+     * (ClickCurrencies), which nothing converts.
      *
      * @param list<string> $adRefs
-     * @return array<string, array{clicks: int, leads: int, income: float}>
+     * @return array<string, array{clicks: int, leads: int, income: float, other_income: array<string, string|int>}>
      */
-    private function ours(int $userId, int $from, int $to, array $adRefs): array
+    private function ours(int $userId, int $from, int $to, string $currency, array $adRefs): array
     {
         if ($adRefs === []) {
             return [];
@@ -336,6 +341,9 @@ final class AdGroupThemes
         foreach ($adRefs as $ref) {
             $byKey[LedgerCost::tieKey($ref)] = $ref;
         }
+        $currencies = $sets === [] ? null
+            : ClickCurrencies::forReport($this->conn, $userId, $currency, $from, $to, ShowRows::plain(), 'd');
+        $income = 'SUM(' . ($currencies?->incomeSql() ?? 'd.income') . ') AS income' . ($currencies?->columns() ?? '');
         $out = [];
         foreach (array_chunk($sets, 500) as $chunk) {
             $setRows = [];
@@ -344,11 +352,11 @@ final class AdGroupThemes
                 $setRows[] = 'SELECT ' . (int) $set['set_no'] . ' AS set_no, ' . (int) $set['network_id'] . ' AS network_id';
                 $refOf[$set['set_no'] . ':' . $set['network_id']] = $byKey[LedgerCost::tieKey($set['ad_ref'])] ?? null;
             }
-            $stmt = $this->conn->prepareRead('SELECT m.set_no, m.network_id, SUM(d.clicks) AS clicks, SUM(d.leads) AS leads, SUM(d.income) AS income'
+            $stmt = $this->conn->prepareRead('SELECT m.set_no, m.network_id, SUM(d.clicks) AS clicks, SUM(d.leads) AS leads, ' . $income
                 . ' FROM 202_dataengine d JOIN (' . implode(' UNION ALL ', $setRows) . ') m'
-                . ' ON m.set_no = CAST(d.variable_set_id AS UNSIGNED) AND m.network_id = d.ppc_network_id'
+                . ' ON m.set_no = CAST(d.variable_set_id AS UNSIGNED) AND m.network_id = d.ppc_network_id ' . ($currencies->join ?? '')
                 . ' WHERE d.user_id = ? AND d.click_time >= ? AND d.click_time <= ? GROUP BY m.set_no, m.network_id');
-            $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
+            $this->conn->bind($stmt, ($currencies->types ?? '') . 'iii', [...($currencies->binds ?? []), $userId, $from, $to]);
             foreach ($this->conn->fetchAll($stmt) as $hit) {
                 $ref = $refOf[(int) $hit['set_no'] . ':' . (int) $hit['network_id']] ?? null;
                 if ($ref === null) {
@@ -357,6 +365,7 @@ final class AdGroupThemes
                 $out[$ref]['clicks'] = ($out[$ref]['clicks'] ?? 0) + (int) $hit['clicks'];
                 $out[$ref]['leads'] = ($out[$ref]['leads'] ?? 0) + (int) $hit['leads'];
                 $out[$ref]['income'] = ($out[$ref]['income'] ?? 0.0) + (float) $hit['income'];
+                $out[$ref]['other_income'] = ClickCurrencies::add($out[$ref]['other_income'] ?? [], $hit);
             }
         }
 
@@ -445,6 +454,7 @@ final class AdGroupThemes
             'clicks' => $g['clicks'],
             'leads' => $g['leads'],
             'income' => self::money($g['income']),
+            ...(($others = ClickCurrencies::others($g['other_income'])) === [] ? [] : ['other_currencies' => $others]),
             'goal_events' => $goal,
             'cost_per_goal' => $goal > 0 ? GoalValue::money($spend / $goal) : null,
             // From the exact 80% range of the goal count: cheapest at the high count, dearest at the low.

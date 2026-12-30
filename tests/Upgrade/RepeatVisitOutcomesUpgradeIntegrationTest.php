@@ -17,7 +17,7 @@ require_once dirname(__DIR__, 2) . '/202-config/static-endpoint-helpers.php';
 /**
  * The 1.9.79 -> 1.9.80 rung makes the repeat visits' tables as the installer
  * does and marks the clicks already filtered for the cron job. Until it runs,
- * the reports read as 1.9.80 did and no write fails for the missing tables.
+ * the reports read as 1.9.79 did and no write fails for the missing tables.
  *
  * @group integration
  */
