@@ -464,8 +464,9 @@ paths:
       tags: [System]
       summary: Large tables that are not partitioned
       description: >-
-        A new install partitions 17 large tables, the click tables among them. An install made on
-        MySQL 8 before 1.9.82 has them in one piece; tracking and reports work the same. Lists them,
+        A new install partitions the click and report tables, 202_clicks and 202_dataengine, by week.
+        An install made on MySQL 8 before 1.9.82 has them in one piece; tracking and reports work the
+        same. The other tables are in one piece by design. Lists those of the two that are,
         and with `sql=1` answers the SQL that partitions them, for the operator to run with the mysql
         client. No route runs it: each statement copies its table, and clicks wait while it does.
         Admin with the role permission `access_to_settings`.

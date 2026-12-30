@@ -13,94 +13,11 @@ use Prosper202\Database\Exceptions\QueryException;
 final class PartitionStrategy
 {
     /**
-     * Default number of range partitions to create.
+     * Weeks of partitions made ahead of now, by the installer and then by
+     * PartitionMaintenance: every lookup by a column outside the partition
+     * key probes each one, the empty ones too.
      */
-    private const int DEFAULT_PARTITION_COUNT = 100;
-
-    /**
-     * Default increment for range partitions.
-     */
-    private const int DEFAULT_RANGE_INCREMENT = 500000;
-
-    /**
-     * The edge's click ids (ClickId::EDGE_FIRST up) in the tables keyed on
-     * click_id: 20 partitions of 2,500,000, the 50 million ids the install's
-     * own 100 hold in a fifth of the files, since an install with no edge
-     * keeps them empty.
-     */
-    private const int EDGE_PARTITION_COUNT = 20;
-    private const int EDGE_INCREMENT = 2500000;
-
-    /**
-     * Generate a RANGE partition SQL statement by ID column.
-     *
-     * @param string $tableName The table to partition
-     * @param string $column The column to partition by
-     * @param int $partitions Number of partitions to create
-     * @param int $increment Value increment per partition
-     * @param bool $edge Whether the column holds click ids, so the last partition is split at the edge's
-     * @return string The ALTER TABLE statement for partitioning
-     */
-    public static function byRange(
-        string $tableName,
-        string $column,
-        int $partitions = self::DEFAULT_PARTITION_COUNT,
-        int $increment = self::DEFAULT_RANGE_INCREMENT,
-        bool $edge = false
-    ): string {
-        $sql = "ALTER TABLE `{$tableName}` PARTITION BY RANGE ({$column}) (";
-
-        $partitionDefs = [];
-        for ($i = 1; $i <= $partitions; $i++) {
-            $value = $increment * $i;
-            $partitionDefs[] = "PARTITION p{$i} VALUES LESS THAN ({$value}) ENGINE = InnoDB";
-        }
-
-        // Add MAXVALUE partition
-        $maxPartition = $partitions + 1;
-        if ($edge) {
-            array_push($partitionDefs, ...self::edgeRanges("p{$maxPartition}"));
-        } else {
-            $partitionDefs[] = "PARTITION p{$maxPartition} VALUES LESS THAN MAXVALUE ENGINE = InnoDB";
-        }
-
-        $sql .= implode(',', $partitionDefs);
-        $sql .= ")";
-
-        return $sql;
-    }
-
-    /**
-     * The statement that splits a table's last partition (VALUES LESS THAN
-     * MAXVALUE, named $last) at the edge's click ids, as byRange() makes it
-     * on a new install. It copies the rows $last holds, none on an install
-     * that has given out fewer ids than its own partitions cover.
-     */
-    public static function splitAtEdge(string $tableName, string $last): string
-    {
-        return "ALTER TABLE `{$tableName}` REORGANIZE PARTITION `{$last}` INTO ("
-            . implode(',', self::edgeRanges("`{$last}`")) . ')';
-    }
-
-    /**
-     * The install's last partition, ended at the edge's first id; the edge's;
-     * one for the rest of its main range; and the last, for its fallback ids.
-     *
-     * @return list<string>
-     */
-    private static function edgeRanges(string $last): array
-    {
-        $ranges = ["PARTITION {$last} VALUES LESS THAN (" . ClickId::EDGE_FIRST . ') ENGINE = InnoDB'];
-        for ($i = 1; $i <= self::EDGE_PARTITION_COUNT; $i++) {
-            $value = ClickId::EDGE_FIRST + self::EDGE_INCREMENT * $i;
-            $ranges[] = "PARTITION e{$i} VALUES LESS THAN ({$value}) ENGINE = InnoDB";
-        }
-        $rest = self::EDGE_PARTITION_COUNT + 1;
-        $ranges[] = "PARTITION e{$rest} VALUES LESS THAN (" . ClickId::EDGE_FALLBACK_FIRST . ') ENGINE = InnoDB';
-        $ranges[] = 'PARTITION emax VALUES LESS THAN MAXVALUE ENGINE = InnoDB';
-
-        return $ranges;
-    }
+    public const int WEEKS_AHEAD = 8;
 
     /**
      * Generate a RANGE partition SQL statement by time column.
@@ -115,7 +32,7 @@ final class PartitionStrategy
         string $tableName,
         string $column,
         int $startTime,
-        int $weeksAhead = 156 // 3 years
+        int $weeksAhead = self::WEEKS_AHEAD
     ): string {
         $sql = "ALTER TABLE `{$tableName}` PARTITION BY RANGE ({$column}) (";
 
@@ -192,16 +109,6 @@ final class PartitionStrategy
     public static function statements(int $start): array
     {
         $statements = [];
-        foreach (self::getRangePartitionTables() as $ranged) {
-            ['table' => $table, 'column' => $column, 'increment' => $increment] = $ranged;
-            $statements[$table] = self::byRange(
-                $table,
-                $column,
-                self::DEFAULT_PARTITION_COUNT,
-                $increment,
-                $column === 'click_id'
-            );
-        }
         foreach (self::getTimePartitionTables() as ['table' => $table, 'column' => $column]) {
             $statements[$table] = self::byTime($table, $column, $start);
         }
@@ -210,31 +117,53 @@ final class PartitionStrategy
     }
 
     /**
-     * Get a list of tables that should be partitioned by range (ID). Those
-     * partitioned by click_id hold the edge's click ids too, which start far
-     * above the install's.
+     * The tables installs made before 1.9.80 partitioned by id, 100
+     * partitions of 500,000, and the column. New installs keep them whole:
+     * they are read by value or by one id, which 101 partitions only slow.
      *
-     * @return array<array{table: string, column: string, increment: int}>
+     * @return list<array{table: string, column: string}>
      */
-    public static function getRangePartitionTables(): array
+    public static function formerIdPartitionTables(): array
     {
         return [
-            ['table' => TableRegistry::CLICKS_TRACKING, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C1, 'column' => 'c1_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C2, 'column' => 'c2_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C3, 'column' => 'c3_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C4, 'column' => 'c4_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_ADVANCE, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_RECORD, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_SITE, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::IPS, 'column' => 'ip_id', 'increment' => 500000],
-            ['table' => TableRegistry::IPS_V6, 'column' => 'ip_id', 'increment' => 500000],
-            ['table' => TableRegistry::KEYWORDS, 'column' => 'keyword_id', 'increment' => 500000],
-            ['table' => TableRegistry::SITE_DOMAINS, 'column' => 'site_domain_id', 'increment' => 500000],
-            ['table' => TableRegistry::SITE_URLS, 'column' => 'site_url_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_VARIABLE, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_ROTATOR, 'column' => 'click_id', 'increment' => 500000],
+            ['table' => TableRegistry::CLICKS_TRACKING, 'column' => 'click_id'],
+            ['table' => TableRegistry::TRACKING_C1, 'column' => 'c1_id'],
+            ['table' => TableRegistry::TRACKING_C2, 'column' => 'c2_id'],
+            ['table' => TableRegistry::TRACKING_C3, 'column' => 'c3_id'],
+            ['table' => TableRegistry::TRACKING_C4, 'column' => 'c4_id'],
+            ['table' => TableRegistry::CLICKS_ADVANCE, 'column' => 'click_id'],
+            ['table' => TableRegistry::CLICKS_RECORD, 'column' => 'click_id'],
+            ['table' => TableRegistry::CLICKS_SITE, 'column' => 'click_id'],
+            ['table' => TableRegistry::IPS, 'column' => 'ip_id'],
+            ['table' => TableRegistry::IPS_V6, 'column' => 'ip_id'],
+            ['table' => TableRegistry::KEYWORDS, 'column' => 'keyword_id'],
+            ['table' => TableRegistry::SITE_DOMAINS, 'column' => 'site_domain_id'],
+            ['table' => TableRegistry::SITE_URLS, 'column' => 'site_url_id'],
+            ['table' => TableRegistry::CLICKS_VARIABLE, 'column' => 'click_id'],
+            ['table' => TableRegistry::CLICKS_ROTATOR, 'column' => 'click_id'],
         ];
+    }
+
+    /**
+     * How those tables were cut: partition => its upper bound, in order. The
+     * last partition, without a bound, is p101; or emax, where an unreleased
+     * build of 1.9.82 cut p101 again at the edge's click ids.
+     *
+     * @return array<string, int>
+     */
+    public static function formerIdRanges(): array
+    {
+        $ranges = [];
+        for ($i = 1; $i <= 100; $i++) {
+            $ranges['p' . $i] = $i * 500000;
+        }
+        $ranges['p101'] = ClickId::EDGE_FIRST;
+        for ($i = 1; $i <= 20; $i++) {
+            $ranges['e' . $i] = ClickId::EDGE_FIRST + $i * 2500000;
+        }
+        $ranges['e21'] = ClickId::EDGE_FALLBACK_FIRST;
+
+        return $ranges;
     }
 
     /**

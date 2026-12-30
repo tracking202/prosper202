@@ -342,9 +342,9 @@ final class ClickDeletion
                 try {
                     $one = $ledger->clickTransaction($clickId, $userId, $work);
                 } catch (\Throwable $e) {
-                    // A deadlock rolled the whole transaction back: run it
-                    // again once. A lock wait timeout is not retried (CLAUDE.md #34).
-                    if (!Connection::isMysqlError($e, 1213, 'Deadlock found')) {
+                    // A deadlock, or a table changed by the cron, rolled the whole
+                    // transaction back: run it again once. A lock wait timeout is not retried (CLAUDE.md #34).
+                    if (!Connection::isRunAgainError($e)) {
                         throw $e;
                     }
                     $one = $ledger->clickTransaction($clickId, $userId, $work);

@@ -70,3 +70,4 @@ pci.php 202_dirty_hours row -- as lp.php's
 (at the end) 202_outbox -- a new table: the deliveries owed to webhooks, and what became of them
 (at the end) 202_delivery_receivers -- a new table: how the receivers of queued deliveries have answered lately
 (at the end) 202_schema_repairs -- 202_outbox, 202_delivery_receivers and the indexes the older queues are read by are table definitions of this version, and numbering the first is a step the revision names
+(at the end) 202_schema_repairs -- the upgrade step no longer splits the click tables at the edge's click ids, a data step the revision named

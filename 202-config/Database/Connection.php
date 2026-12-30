@@ -213,8 +213,8 @@ final class Connection
 
     /**
      * True when the throwable (or anything in its previous-chain) is a MySQL
-     * deadlock (1213) or lock-wait timeout (1205) — the retryable lock
-     * errors. Works across both mysqli reporting modes this codebase runs
+     * deadlock (1213), lock-wait timeout (1205) or changed table (1412) —
+     * the retryable lock errors. Works across both mysqli reporting modes this codebase runs
      * under: STRICT|ERROR paths surface mysqli_sql_exception with the errno
      * as its code; STRICT-only paths surface this class's QueryException,
      * detected via the [errno N] tag with an English-message fallback for
@@ -222,8 +222,19 @@ final class Connection
      */
     public static function isRetryableLockError(Throwable $e): bool
     {
+        return self::isRunAgainError($e) || self::isMysqlError($e, 1205, 'Lock wait timeout');
+    }
+
+    /**
+     * True for the errors that end a transaction and that running it again
+     * at once can clear: a deadlock (1213), and a table changed since the
+     * transaction's snapshot (1412), as PartitionMaintenance changes one
+     * under a conversion being recorded.
+     */
+    public static function isRunAgainError(Throwable $e): bool
+    {
         return self::isMysqlError($e, 1213, 'Deadlock found')
-            || self::isMysqlError($e, 1205, 'Lock wait timeout');
+            || self::isMysqlError($e, 1412, 'Table definition has changed');
     }
 
     /**
@@ -319,9 +330,13 @@ final class Connection
     private function fetchFailed(object $stmt, mysqli_result $result): never
     {
         $error = self::text(static fn (): string => $stmt->error, '');
+        $errno = self::number(static fn (): int => $stmt->errno);
         $result->free();
         $stmt->close();
-        throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? $error : '(unknown)'));
+        throw new QueryException(
+            'MySQL fetch failed: ' . ($error !== '' ? $error : '(unknown)')
+                . ($errno > 0 ? ' [errno ' . $errno . ']' : '')
+        );
     }
 
     /**
@@ -343,8 +358,12 @@ final class Connection
         $result = $stmt->get_result();
         if (!$result instanceof mysqli_result) {
             $error = self::text(static fn (): string => $stmt->error, '(unknown)');
+            $errno = self::number(static fn (): int => $stmt->errno);
             $stmt->close();
-            throw new QueryException('MySQL get_result failed: ' . ($error !== '' ? $error : '(no result set)'));
+            throw new QueryException(
+                'MySQL get_result failed: ' . ($error !== '' ? $error : '(no result set)')
+                    . ($errno > 0 ? ' [errno ' . $errno . ']' : '')
+            );
         }
         return $result;
     }
@@ -762,6 +781,38 @@ final class Connection
         }
 
         return $result;
+    }
+
+    /**
+     * Run $fn while no other connection can read or write $table (LOCK TABLES
+     * … WRITE), so what $fn reads there still holds when it changes the table.
+     * $fn may use no other table. Waits for the lock for the session's
+     * lock_wait_timeout, then throws errno 1205. Refused inside a
+     * transaction, which LOCK TABLES would commit.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     * @throws LogicException inside a transaction on this connection
+     * @throws QueryException when the table cannot be locked or let go
+     */
+    public function withTableLocked(string $table, callable $fn): mixed
+    {
+        $this->refuseAfterFailedRollback();
+        if ($this->inTransaction()) {
+            throw new LogicException('A table lock was asked for inside a transaction, which it would commit.');
+        }
+        // Neither statement can be prepared on MySQL 8 (errno 1295).
+        if ($this->write->query('LOCK TABLES `' . str_replace('`', '``', $table) . '` WRITE') === false) {
+            throw $this->boundaryFailed('Unable to lock ' . $table);
+        }
+        try {
+            return $fn();
+        } finally {
+            if ($this->write->query('UNLOCK TABLES') === false) {
+                throw $this->boundaryFailed('Unable to let go of ' . $table);
+            }
+        }
     }
 
     /** Whether the transaction open on this handle may only roll back (see withSavepoint()). */

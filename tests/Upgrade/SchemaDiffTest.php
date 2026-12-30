@@ -125,17 +125,6 @@ final class SchemaDiffTest extends TestCase
         }
     }
 
-    /** Every install cuts these at the same ids, so an upgrade that leaves one out left something out. */
-    public function testTheRangesOfATableCutByIdAreCompared(): void
-    {
-        foreach ([false, true] as $mysql) {
-            $a = self::partitioned('PARTITION BY RANGE (`click_id`)', 500000, 101, $mysql);
-            $b = self::partitioned('PARTITION BY RANGE (`click_id`)', 500000, 100, $mysql);
-            self::assertSame([], SchemaDiff::compare(['c' => $a], ['c' => $a]));
-            self::assertNotSame([], SchemaDiff::compare(['c' => $a], ['c' => $b]), $mysql ? 'MySQL' : 'MariaDB');
-        }
-    }
-
     public function testThePartitionSchemeIsStillCompared(): void
     {
         $a = self::partitioned('PARTITION BY RANGE (`click_time`)', 1790365863, 3, false);
@@ -145,6 +134,32 @@ final class SchemaDiffTest extends TestCase
         $unpartitioned = "CREATE TABLE `c` (\n  `click_time` int(10) unsigned NOT NULL,\n  KEY `click_time` (`click_time`)\n"
             . ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
         self::assertCount(1, SchemaDiff::compare(['c' => $a], ['c' => $unpartitioned]));
+    }
+
+    public function testPartitionsByIdAreForgivenOnlyOnTheTablesThatHadThem(): void
+    {
+        foreach ([false, true] as $mysql) {
+            $scheme = $mysql ? 'PARTITION BY RANGE (%s)' : 'PARTITION BY RANGE (`%s`)';
+            $named = static fn (string $table, string $column): string => str_replace(
+                'CREATE TABLE `c`',
+                "CREATE TABLE `$table`",
+                self::partitioned(sprintf($scheme, $column), 500000, 3, $mysql)
+            );
+            $whole = static fn (string $table): string => implode(
+                "\n",
+                array_slice(explode("\n", $named($table, 'x')), 0, 4)
+            );
+            $differences = static fn (string $table, string $column): int => count(SchemaDiff::compare(
+                [$table => $named($table, $column)],
+                [$table => $whole($table)]
+            ));
+
+            self::assertStringNotContainsString('PARTITION', $whole('202_clicks_site'));
+            self::assertSame(0, $differences('202_clicks_site', 'click_id'), 'a table old installs partitioned by id');
+            self::assertSame(1, $differences('202_clicks_site', 'click_time'), 'that table, by another column');
+            self::assertSame(1, $differences('202_clicks', 'click_time'), 'a table partitioned by week');
+            self::assertSame(1, $differences('202_users', 'user_id'), 'a table never partitioned');
+        }
     }
 
     public function testSomethingThatIsNotACreateTableIsRefusedNotCompared(): void

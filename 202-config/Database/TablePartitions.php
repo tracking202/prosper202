@@ -8,7 +8,7 @@ use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Database\Schema\PartitionStrategy;
 
 /**
- * Which of the tables a new install partitions are in one piece here, for
+ * Which of the two tables a new install partitions are in one piece here, for
  * Settings, GET /system/info and GET /system/partitions. Before 1.9.82 every
  * install on MySQL 8 was left so (PartitionStrategy::isSupported()).
  *
@@ -77,11 +77,11 @@ final class TablePartitions
         if ($read['state'] !== self::UNPARTITIONED) {
             return null;
         }
-        $n = count($read['unpartitioned']);
+        $tables = array_column($read['unpartitioned'], 'table');
 
-        return $n . ' of the ' . count(PartitionStrategy::statements(0)) . ' tables a new install partitions '
-            . ($n === 1 ? 'is' : 'are')
-            . ' in one piece here, as every install made on MySQL 8 before 1.9.82 left them.'
+        return implode(' and ', $tables) . (count($tables) === 1 ? ' is' : ' are')
+            . ' in one piece here, as every install made on MySQL 8 before 1.9.82 left them;'
+            . ' a new install partitions them by week, which reports over the last weeks read faster.'
             . ' Tracking and reports work the same, and nothing was changed: partitioning copies a'
             . ' table, and clicks wait while it does, so when to do it is up to you.';
     }
@@ -90,9 +90,9 @@ final class TablePartitions
      * The SQL that partitions them as the installer does, for the mysql
      * client, or null when there is nothing to do.
      *
-     * The costs are measured on MySQL 8.0.46 with 3 million rows in each of
-     * 202_clicks, _advance, _record and _site: 28 to 174 s, and an INSERT
-     * begun during the copy waited for the rest of it.
+     * The costs are measured on MySQL 8.0.46: 19 s for 1 million rows of
+     * 202_clicks and 13 s of 202_dataengine, 174 s for 3 million of the first,
+     * and an INSERT begun during the copy waited for the rest of it.
      *
      * @param array{state: string, unpartitioned: list<array{table: string, rows_estimate: int, size_bytes: int}>} $read
      * @param int $now Where the weekly partitions begin, unix seconds
@@ -122,11 +122,9 @@ final class TablePartitions
             -- Each statement copies one table.
             --   Clicks:  while a table is copied, reads of it go on and writes to it wait. Clicks and conversions
             --            wait too, and a visitor whose redirect waits past your server's time limit gets an error.
-            --   Time:    allow 10 to 60 seconds for each million rows of each table, and a minute or two in all for
-            --            making the empty partitions. The slowest is 202_clicks.
+            --   Time:    allow 10 to 60 seconds for each million rows of each table.
             --   Disk:    keep free space for a second copy of the largest table and a fifth more; the largest here
-            --            is {$largest}. The copy replaces the table when it is done. Afterwards the empty
-            --            partitions take about 300 MB in all, in about 2,000 files.
+            --            is {$largest}. The copy replaces the table when it is done.
             --   Replica: it runs the same statements, and falls behind while it does.
             --
             -- A statement that fails or is stopped leaves its table as it was, and the file stops there. Then get
