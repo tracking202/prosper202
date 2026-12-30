@@ -1302,7 +1302,7 @@ abstract class Controller
         }
         try {
             foreach ($held as [$operation, $record, $writer]) {
-                $writer->writeChange($operation, $record);
+                $writer->writeChanges([[$operation, $record]]);
             }
         } catch (\Throwable $e) {
             throw new WriteCommittedException($this->changeEntityName() ?? 'record', $e);

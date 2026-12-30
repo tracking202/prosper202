@@ -76,7 +76,10 @@ final class Traffic
         $db->query('INSERT INTO 202_role_permission (role_id, permission_id) SELECT 90, permission_id FROM 202_permissions'
             . " WHERE permission_description = 'add_users'");
         $insert('202_user_role', ['user_id' => $open, 'role_id' => 90], ['user_id' => self::PUBLISHER, 'role_id' => 6]);
-        $insert('202_publisher_grants', ['user_id' => $open, 'publisher_user_id' => self::PUBLISHER, 'granted_at' => EPOCH]);
+        // A base from before the grants credits by the role alone.
+        if ($db->query("SHOW TABLES LIKE '202\\_publisher\\_grants'")->num_rows === 1) {
+            $insert('202_publisher_grants', ['user_id' => $open, 'publisher_user_id' => self::PUBLISHER, 'granted_at' => EPOCH]);
+        }
 
         $insert('202_aff_networks', ['aff_network_id' => 51, 'user_id' => $open, 'aff_network_name' => 'network', 'aff_network_time' => 1]);
         $tokens = '&k=[[t202kw]]&c=[[c1]]-[[c2]]&g=[[gclid]]&u=[[utm_source]]&co=[[country_code]]&p=[[payout]]&b=[[cpc]]&t=[[timestamp]]&pub=[[t202pubid]]';

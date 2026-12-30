@@ -389,7 +389,7 @@ MODELS="SELECT user_id, model_name, model_slug, model_type, weighting_config, lo
 eq "$(mysql_q -N "$DB_UP" -e "$MODELS")" "$(mysql_q -N "$DB_FRESH" -e "$MODELS")" \
     "the account's default attribution model is the one a fresh install gives it"
 REPAIRS="SELECT \`repair\`, revision, completed_at > UNIX_TIMESTAMP() - 3600 FROM 202_schema_repairs ORDER BY \`repair\`"
-eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_schema_repairs WHERE \`repair\` = 'schema-$CODE'")" "1" \
+eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_schema_repairs WHERE \`repair\` = 'upgrade-$CODE'")" "1" \
     "a fresh install records the build whose schema it holds"
 eq "$(mysql_q -N "$DB_UP" -e "$REPAIRS")" "$(mysql_q -N "$DB_FRESH" -e "$REPAIRS")" \
     "the upgrade records the same build as a fresh install, so neither takes the step again"
