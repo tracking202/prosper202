@@ -288,15 +288,15 @@ partitions() { # $1 = database, $2 = state, count or sql
             "sql" => (string) Prosper202\Database\TablePartitions::sql($read, time()),
         };' "$NEW" "$DB_HOST" "$DB_PORT" "$DB_USER" "$DB_PASS" "$1" "$2"
 }
-eq "$(partitions "$DB_FRESH" state)" partitioned "the fresh install partitions its large tables"
+eq "$(partitions "$DB_FRESH" state)" partitioned "the fresh install partitions its weekly tables"
 if [[ "$(mysql_q -N -e 'SELECT VERSION()')" == *MariaDB* ]]; then
     eq "$(partitions "$DB_UP" state)" partitioned "the upgraded install keeps $ORIGIN_VERSION's partitions"
 else
-    eq "$(partitions "$DB_UP" state)/$(partitions "$DB_UP" count)" unpartitioned/17 \
-        "on MySQL 8 the upgrade leaves $ORIGIN_VERSION's 17 large tables in one piece, and says so"
+    eq "$(partitions "$DB_UP" state)/$(partitions "$DB_UP" count)" unpartitioned/2 \
+        "on MySQL 8 the upgrade leaves $ORIGIN_VERSION's two weekly tables in one piece, and says so"
     partitions "$DB_UP" sql > "$WORK/partitions.sql"
     mysql_q "$DB_UP" < "$WORK/partitions.sql" || die "the SQL Prosper202 gives for them failed"
-    eq "$(partitions "$DB_UP" state)" partitioned "the SQL Prosper202 gives for them partitions them all"
+    eq "$(partitions "$DB_UP" state)" partitioned "the SQL Prosper202 gives for them partitions both"
 fi
 
 # ---------------------------------------------------------------------------

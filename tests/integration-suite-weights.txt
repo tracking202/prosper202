@@ -5,7 +5,6 @@
 139 tests/Attribution/ClickDeletionMeetsWorkerIntegrationTest.php
 129 tests/Attribution/AttributionCurrenciesIntegrationTest.php
 101 tests/Report/Fatigue/Learning/FatigueLearningIntegrationTest.php
-84 tests/Upgrade/EdgePartitionsUpgradeIntegrationTest.php
 66 tests/Ltv/LtvDatabaseIntegrationTest.php
 64 tests/Destinations/DestinationsIntegrationTest.php
 57 tests/Setup/TrackingCheckStepsIntegrationTest.php
@@ -30,6 +29,7 @@
 24 tests/Install/InstallEngineIntegrationTest.php
 24 tests/Ltv/LtvPagesPostedIdsIntegrationTest.php
 22 tests/Attribution/AttributionExportsIntegrationTest.php
+22 tests/Database/PartitionMaintenanceIntegrationTest.php
 22 tests/Backup/BackupAndRestoreIntegrationTest.php
 22 tests/Connect/AppSignInServedIntegrationTest.php
 22 tests/Install/CpanelPluginIntegrationTest.php

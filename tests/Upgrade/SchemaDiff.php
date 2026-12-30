@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use InvalidArgumentException;
+use Prosper202\Database\Schema\PartitionStrategy;
 
 /**
  * Compare two databases table by table, as `SHOW CREATE TABLE` prints them,
@@ -27,8 +28,12 @@ use InvalidArgumentException;
  *    two installs a second apart never share a boundary, and 1.9.55 cut one
  *    more week than the current installer does. The `PARTITION BY` line —
  *    the scheme, which is schema — is compared; each `PARTITION pN VALUES
- *    LESS THAN (…)` line is not. A table cut by id (click_id, ip_id, …) has
- *    the same ranges on every install, so its are compared.
+ *    LESS THAN (…)` line is not;
+ *  - partitions by id on the tables installs made before 1.9.80 partitioned
+ *    so (PartitionStrategy::formerIdPartitionTables()). A new install keeps
+ *    them whole, and an upgrade does not copy each table to match: the cron
+ *    folds their empty partitions (PartitionMaintenance). Only that scheme,
+ *    on those tables.
  *
  * Those are exactly the differences SchemaReconciler's docblock lists as
  * left alone; a normalisation added here must be listed there too.
@@ -53,8 +58,6 @@ final class SchemaDiff
     private const PARTITION_RANGE =
         '/^\s*\(?PARTITION `?\w+`? VALUES LESS THAN (?:\(-?\d+\)|MAXVALUE)(?: ENGINE = \w+)?\)?,?(?: \*\/)?$/';
 
-    private const PARTITION_BY_TIME = '/PARTITION BY RANGE \(`?click_time`?\)/';
-
     /**
      * Normalise one `SHOW CREATE TABLE` statement to the lines that are
      * compared.
@@ -69,7 +72,7 @@ final class SchemaDiff
         }
 
         $head = array_shift($lines);
-        if (!preg_match('/^CREATE TABLE `[^`]+` \($/', (string) $head)) {
+        if (!preg_match('/^CREATE TABLE `([^`]+)` \($/', (string) $head, $named)) {
             throw new InvalidArgumentException('not a CREATE TABLE statement: ' . (string) $head);
         }
 
@@ -109,17 +112,28 @@ final class SchemaDiff
 
         $options[0] = self::stripTableOptions($options[0]);
 
-        // A weekly table's boundaries are the install's clock (see the class
-        // docblock): the PARTITION BY line stays, the ranges go. A table cut
-        // by id has the same ranges on every install, so they are compared.
-        if (preg_grep(self::PARTITION_BY_TIME, $options) !== []) {
-            $options = array_values(array_filter(
-                $options,
-                static fn(string $line): bool => preg_match(self::PARTITION_RANGE, $line) !== 1
-            ));
-        }
+        // Partition boundaries are the install's clock (see the class
+        // docblock): the PARTITION BY line stays, the ranges go.
+        $options = array_values(array_filter(
+            $options,
+            static fn(string $line): bool => preg_match(self::PARTITION_RANGE, $line) !== 1
+                && !self::isFormerIdScheme($named[1], $line)
+        ));
 
         return array_merge([(string) $head], $columnsAndPrimary, $indexes, $constraints, $options);
+    }
+
+    private static function isFormerIdScheme(string $table, string $line): bool
+    {
+        foreach (PartitionStrategy::formerIdPartitionTables() as $former) {
+            if ($former['table'] === $table) {
+                $scheme = '/^\s*(?:\/\*!50100 )?PARTITION BY RANGE \(`?' . $former['column'] . '`?\)$/D';
+
+                return preg_match($scheme, $line) === 1;
+            }
+        }
+
+        return false;
     }
 
     /**

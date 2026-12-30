@@ -36,10 +36,11 @@ func partitionsError(err error) error {
 var systemPartitionsCmd = &cobra.Command{
 	Use:   "partitions",
 	Short: "Large tables not partitioned here, and the SQL to partition them",
-	Long: "A new install partitions 17 large tables (the click tables among them). An install made on\n" +
-		"MySQL 8 before 1.9.82 has them in one piece; tracking and reports work the same. Lists those\n" +
-		"tables with the server's estimate of their rows and size. state is partitioned (nothing to do),\n" +
-		"unpartitioned, or unsupported (this server cannot partition).\n\n" +
+	Long: "A new install partitions the click and report tables, 202_clicks and 202_dataengine, by week.\n" +
+		"An install made on MySQL 8 before 1.9.82 has them in one piece; tracking and reports work the\n" +
+		"same. The other tables are in one piece by design. Lists those of the two that are, with the\n" +
+		"server's estimate of their rows and size. state is partitioned (nothing to do), unpartitioned,\n" +
+		"or unsupported (this server cannot partition).\n\n" +
 		"--sql prints the SQL that partitions them, for the mysql client. This command runs none of it:\n" +
 		"each statement copies its table, and clicks wait while it does. The SQL's first lines say how\n" +
 		"long that takes and how much disk it needs. With --json the SQL is the `sql` field.\n\n" +

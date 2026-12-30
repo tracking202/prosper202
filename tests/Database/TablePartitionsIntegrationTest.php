@@ -14,7 +14,7 @@ use Prosper202\Database\Schema\PartitionStrategy;
 use Prosper202\Database\TablePartitions;
 
 /**
- * An install whose large tables are in one piece, as one made on MySQL 8
+ * An install whose weekly tables are in one piece, as one made on MySQL 8
  * before 1.9.82 has them, is told so, and the SQL it is given leaves them as
  * the installer makes them on every server.
  *
@@ -62,8 +62,10 @@ final class TablePartitionsIntegrationTest extends TestCase
 
     public function testTheTablesInOnePieceAreListedAndTheSqlPartitionsThemAsTheInstallerDoes(): void
     {
-        self::row('202_clicks_record', ['click_id' => 60_000_001, 'click_id_public' => 7]);
-        self::row('202_clicks_record', ['click_id' => 3, 'click_id_public' => 8]);
+        $click = ['user_id' => 1, 'aff_campaign_id' => 0, 'ppc_account_id' => 0, 'landing_page_id' => 0,
+            'click_cpc' => 0, 'click_payout' => 0];
+        self::row('202_clicks', $click + ['click_id' => 7, 'click_time' => time() - 86400 * 400]);
+        self::row('202_clicks', $click + ['click_id' => 8, 'click_time' => time() + 86400 * 400]);
         $layout = self::expectedLayout();
 
         $read = TablePartitions::read(self::$db);
@@ -74,7 +76,10 @@ final class TablePartitionsIntegrationTest extends TestCase
         $sorted = $sizes;
         sort($sorted);
         self::assertSame($sorted, $sizes, 'smallest first');
-        self::assertStringStartsWith('17 of the 17 tables', (string) TablePartitions::notice($read));
+        self::assertMatchesRegularExpression(
+            '/^202_(clicks and 202_dataengine|dataengine and 202_clicks) are in one piece here/',
+            (string) TablePartitions::notice($read)
+        );
 
         // As the operator runs it: a session of its own, in the server's own mode.
         $other = self::otherConnection();
@@ -90,22 +95,16 @@ final class TablePartitionsIntegrationTest extends TestCase
         self::assertSame(['state' => TablePartitions::PARTITIONED, 'unpartitioned' => []], $done);
         self::assertNull(TablePartitions::notice($done));
         self::assertNull(TablePartitions::sql($done, time()));
-        $kept = self::$db->query('SELECT click_id_public FROM 202_clicks_record ORDER BY click_id');
+        $kept = self::$db->query('SELECT click_id FROM 202_clicks ORDER BY click_id');
         self::assertInstanceOf(\mysqli_result::class, $kept);
-        self::assertSame([['8'], ['7']], array_map(
-            static fn (array $row): array => [(string) $row[0]],
-            $kept->fetch_all(MYSQLI_NUM)
-        ));
+        self::assertSame(['7', '8'], array_map(strval(...), array_column($kept->fetch_all(MYSQLI_NUM), 0)));
 
         // A run that stopped: only what is left is listed, and only that is in the SQL.
-        self::q('ALTER TABLE 202_ips REMOVE PARTITIONING');
+        self::q('ALTER TABLE 202_dataengine REMOVE PARTITIONING');
         $left = TablePartitions::read(self::$db);
-        self::assertSame(['202_ips'], array_column($left['unpartitioned'], 'table'));
+        self::assertSame(['202_dataengine'], array_column($left['unpartitioned'], 'table'));
         self::assertSame(1, substr_count((string) TablePartitions::sql($left, time()), 'ALTER TABLE'));
-        self::assertStringStartsWith(
-            '1 of the 17 tables a new install partitions is in one piece',
-            (string) TablePartitions::notice($left)
-        );
+        self::assertStringStartsWith('202_dataengine is in one piece here', (string) TablePartitions::notice($left));
     }
 
     public function testTheInstallerLeavesTheSameLayout(): void
@@ -121,11 +120,11 @@ final class TablePartitionsIntegrationTest extends TestCase
 
         $plain = $controller->partitions([])['data'];
         self::assertSame(['state', 'unpartitioned', 'notice', 'sql'], array_keys($plain));
-        self::assertCount(17, $plain['unpartitioned']);
+        self::assertCount(2, $plain['unpartitioned']);
         self::assertNull($plain['sql']);
         self::assertNull($controller->partitions(['sql' => 'false'])['data']['sql']);
         $sql = (string) $controller->partitions(['sql' => '1'])['data']['sql'];
-        self::assertSame(17, substr_count($sql, "\nALTER TABLE"));
+        self::assertSame(2, substr_count($sql, "\nALTER TABLE"));
         self::assertSame([], self::layout(), 'reading it changes nothing');
 
         $this->expectException(ValidationException::class);
@@ -158,49 +157,22 @@ final class TablePartitionsIntegrationTest extends TestCase
         (new SystemController($refusing))->partitions([]);
     }
 
-    /** @return array<string, string> table => "column, partitions, the last boundaries", the same on every server */
+    /** @return array<string, string> table => "column, partitions", the same on every server; no table is cut by id */
     private static function expectedLayout(): array
     {
-        $layout = [];
-        foreach (['advance', 'record', 'rotator', 'site', 'tracking', 'variable'] as $clicks) {
-            $layout['202_clicks_' . $clicks] = 'RANGE click_id 123: 500000 .. 90000000000, MAXVALUE';
-        }
-        foreach (
-            [
-                '202_ips' => 'ip_id', '202_ips_v6' => 'ip_id', '202_keywords' => 'keyword_id',
-                '202_site_domains' => 'site_domain_id', '202_site_urls' => 'site_url_id',
-                '202_tracking_c1' => 'c1_id', '202_tracking_c2' => 'c2_id', '202_tracking_c3' => 'c3_id',
-                '202_tracking_c4' => 'c4_id',
-            ] as $table => $column
-        ) {
-            $layout[$table] = "RANGE $column 101: 500000 .. 50000000, MAXVALUE";
-        }
-        $layout['202_clicks'] = $layout['202_dataengine'] = 'RANGE click_time 158 by week';
-        ksort($layout);
-
-        return $layout;
+        // The first holds everything before now, then 8 weeks and the rest.
+        return ['202_clicks' => 'RANGE click_time 10 by week', '202_dataengine' => 'RANGE click_time 10 by week'];
     }
 
     /** @return array<string, string> */
     private static function layout(): array
     {
-        $found = self::$db->query('SELECT TABLE_NAME AS t, PARTITION_METHOD AS m, PARTITION_EXPRESSION AS e,'
-            . ' PARTITION_DESCRIPTION AS d FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_SCHEMA = DATABASE()'
-            . ' AND PARTITION_NAME IS NOT NULL ORDER BY TABLE_NAME, PARTITION_ORDINAL_POSITION');
+        $found = self::$db->query('SELECT TABLE_NAME, CONCAT(PARTITION_METHOD,'
+            . " ' ', REPLACE(PARTITION_EXPRESSION, '`', ''), ' ', COUNT(*), ' by week')"
+            . ' FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_SCHEMA = DATABASE()'
+            . ' AND PARTITION_NAME IS NOT NULL GROUP BY TABLE_NAME, PARTITION_METHOD, PARTITION_EXPRESSION');
         self::assertInstanceOf(\mysqli_result::class, $found);
-        $tables = [];
-        foreach ($found->fetch_all(MYSQLI_ASSOC) as $row) {
-            $tables[$row['t']][$row['m'] . ' ' . trim((string) $row['e'], '`')][] = $row['d'];
-        }
-        $layout = [];
-        foreach ($tables as $table => $by) {
-            foreach ($by as $how => $bounds) {
-                $n = count($bounds);
-                $layout[$table] = "$how $n" . (str_ends_with($how, 'click_time')
-                    ? ' by week'
-                    : ': ' . $bounds[0] . ' .. ' . $bounds[$n - 2] . ', ' . $bounds[$n - 1]);
-            }
-        }
+        $layout = array_column($found->fetch_all(MYSQLI_NUM), 1, 0);
         ksort($layout);
 
         return $layout;

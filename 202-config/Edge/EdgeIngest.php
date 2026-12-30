@@ -366,7 +366,7 @@ final class EdgeIngest
                     return $written;
                 });
             } catch (\Throwable $e) {
-                if ($attempt >= self::ATTEMPTS || !Connection::isMysqlError($e, 1213, 'Deadlock found')) {
+                if ($attempt >= self::ATTEMPTS || !Connection::isRunAgainError($e)) {
                     throw $e;
                 }
                 usleep(random_int(5_000, 30_000) * $attempt);
@@ -633,7 +633,7 @@ final class EdgeIngest
                     }, true);
                     break;
                 } catch (\Throwable $e) {
-                    if ($attempt >= self::ATTEMPTS || !Connection::isMysqlError($e, 1213, 'Deadlock found')) {
+                    if ($attempt >= self::ATTEMPTS || !Connection::isRunAgainError($e)) {
                         throw $e;
                     }
                     usleep(random_int(5_000, 30_000) * $attempt);

@@ -1594,13 +1594,14 @@ abstract class Controller
 
                     return [self::unconfirmedResults($chunk, $answered), 'unconfirmed'];
                 }
-                if (Connection::isMysqlError($e, 1213, 'Deadlock found')) {
+                if (Connection::isRunAgainError($e)) {
                     if ($attempt <= self::BULK_DEADLOCK_RETRIES) {
                         continue;
                     }
 
                     return [self::notStoredResults($chunk, sprintf(
-                        'A deadlock with another write rolled back the rows written with it, on each of %d attempts.',
+                        'A deadlock with another write, or a change to a table, rolled back the rows written with it,'
+                            . ' on each of %d attempts.',
                         $attempt
                     )), 'deadlocked'];
                 }
