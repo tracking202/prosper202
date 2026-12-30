@@ -1,0 +1,92 @@
+[privacy export]
+Everything the account holds about one person, as JSON
+a visitor asks what data we hold about them
+gdpr access request
+export one person's data
+send someone a copy of their personal data
+data subject access request
+what do we know about the person behind click 9912
+everything stored about this email address
+download a customer's personal data for them
+subject access request
+ccpa request to know
+a user wrote in asking for all their data
+get all records on one visitor
+right of access
+collect what we have on jane so i can send it to her
+privacy export
+what do we hold about this person
+data access request
+gdpr export
+Answers a person who asks what you hold about them: their clicks, conversions, consent
+choices, identity links, app installs and customer records, as JSON on stdout. Name them
+with one of --visitor-id, --click-id, --email, --email-sha256 or --request-id.
+
+[privacy delete]
+Delete everything the account holds about one person
+delete a person's data
+gdpr erasure request
+right to be forgotten
+a visitor wants their data deleted
+erase everything about this visitor
+someone asked us to forget them
+remove all traces of the person behind click 9912
+carry out a deletion request
+wipe a visitor's personal data
+ccpa delete request
+delete all data for this email address
+honor a data deletion request
+forget this person
+a customer emailed asking to be erased from our records
+delete a visitor
+privacy delete
+a visitor wants to be forgotten
+erase a person's data
+right to erasure
+gdpr deletion request
+Answers a person who asks to be deleted: their clicks go, their conversions are marked
+deleted with the address and browser blanked, their customer records lose every name,
+contact and alias, and their identity graph rows go. Name them as in `p202 privacy export`,
+which also says who counts as one person.
+
+[privacy requests]
+Exports and deletions run, and the deletions visitors asked for
+any deletion requests waiting
+gdpr requests
+who asked to be deleted
+privacy requests we have not handled yet
+list data requests
+history of data exports and deletions
+did we finish that person's deletion
+open privacy requests
+which visitors want their data erased
+record of every erasure we did
+pending erasure requests
+data subject requests
+privacy request log
+privacy requests
+visitors asking to be deleted
+Lists each export and deletion that was run (by whom, when, how it ended, how much it
+covered) and each deletion a visitor asked for on the tracking domain's privacy page,
+newest first. `--state received` lists the ones waiting for you; carry one out with
+`p202 privacy delete --request-id <id>`, or turn it down with `p202 privacy dismiss <id>`.
+
+[privacy dismiss]
+Turn down deletions visitors asked for, such as a flood of made-up ones
+dismiss a deletion request
+reject a fake privacy request
+turn down a data deletion request
+someone is spamming deletion requests, clear them
+ignore privacy request 14
+these deletion requests are bogus, get them off the list
+decline a visitor's deletion request
+throw out junk erasure requests
+dismiss privacy requests 3 to 40
+refuse a made up gdpr request
+privacy dismiss
+clear fake deletion requests
+too many made-up privacy requests
+Takes requests in state `received` (`p202 privacy requests --state received`) off the
+waiting list without deleting anything, at most 1000 at a time. What a request held to
+find its person goes with it, so it cannot be carried out later; whoever sent it is
+opted out already and may ask again. It asks first; --force skips the question.

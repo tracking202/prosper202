@@ -1,0 +1,267 @@
+[extension list]
+Extensions installed on the account
+which extensions are installed
+list my add-ons
+what plugins do we have
+installed extensions
+show extensions
+any third-party add-ons on this account
+what outside apps are plugged into the tracker
+see all extensions and whether they are active
+extensions page
+plugin list
+which add-ons are running
+do we have any extensions
+what extra apps did we add
+extension list
+third party add-ons
+plugins on my account
+partner integrations installed
+
+[extension get]
+One extension: its grant, settings, health, versions and log
+show extension 3
+details of an extension
+what permissions does this extension have
+what can the add-on read
+extension log
+which version of the extension is installed
+look at one add-on's settings
+is this plugin allowed to write campaigns
+see an extension's health and history
+what did the extension do lately
+information on an installed plugin
+extension details
+extension get
+
+[extension install]
+Install an extension from its manifest
+install an extension
+add a plugin
+add an extension
+install this add-on
+put a new extension on the tracker
+i have a manifest file from a vendor, install it
+set up a third-party extension
+plug an outside app into prosper202
+install extension from manifest.json
+add a third-party add-on
+load an extension
+get the slack digest extension installed
+new extension
+install a signed extension
+extension install
+install a plugin
+install a partner's extension from its manifest
+Stores the manifest and what you grant. The extension is given nothing until `extension activate`.
+A signature that does not verify is always refused. A signed manifest needs --trust-publisher-key;
+one with no signature needs --acknowledge-unsigned and stays marked unsigned.
+
+[extension validate]
+Check a manifest and show what it asks for, without installing it
+is this extension manifest valid
+check a manifest
+what permissions does this manifest ask for
+validate manifest.json
+look over an extension before installing it
+would this extension run on my version
+inspect an add-on without installing
+is this manifest signed
+lint an extension manifest
+read what a plugin wants before i add it
+check an extension file for errors
+can i trust this manifest, what would it get access to
+extension validate
+what does this extension ask for
+check an extension manifest
+extension permissions before installing
+Asks the install to read the manifest, and its .sig file when there is one: whether it is signed, whether this version can run it, and which permissions you could not grant.
+
+[extension activate]
+Turn an extension on and show its credentials once
+activate an extension
+turn on the plugin
+enable extension 2
+switch on the add-on
+give the extension its api key
+start using the extension i installed
+make the installed extension live
+get the extension's credentials
+enable a plugin
+turn the add-on back on
+the extension is installed but not running, start it
+extension activate
+Makes its API key and signing secret and prints both. They are not shown again: give them to the
+extension's service now, or replace them with `extension rotate-credentials`.
+
+[extension deactivate]
+Turn an extension off and end its credentials
+deactivate an extension
+turn off the plugin
+disable extension 2
+switch off the add-on
+stop an extension
+pause a plugin
+cut off the extension's access
+disable a third-party add-on
+shut off the extension
+stop the add-on from reading my data
+turn an extension off but keep its settings
+suspend an extension
+extension deactivate
+turn off an extension
+revoke an extension's access
+stop a plugin
+Its API key and signing secret stop working at once. Its settings stay.
+
+[extension uninstall]
+Remove an extension, its credentials, settings and secrets
+uninstall an extension
+remove the plugin
+delete extension 4
+get rid of an add-on
+take the extension off the tracker
+uninstall a plugin
+remove a third-party add-on for good
+we don't use that extension, take it out
+delete an extension
+drop the add-on completely
+remove an extension and its settings
+extension uninstall
+remove an extension
+delete a plugin
+Tells its service first; one that does not confirm stops the uninstall unless --ignore-service.
+The records the service keeps are its publisher's to delete or keep, as the manifest declares;
+the answer's service_records says which.
+
+[extension upgrade]
+Install a newer version of an extension
+upgrade an extension
+update the plugin
+newer version of the add-on
+install the new release of an extension
+update extension 3 to version 2
+move an extension to its latest version
+the vendor sent a new manifest, upgrade to it
+bring the add-on up to date
+extension update
+put version 1.4 of the extension on
+extension upgrade
+The manifest's id names the extension. Its service migrates its own records first, and one that does
+not finish leaves the extension as it was. A version that asks for a new permission needs --grant,
+the whole list it is to hold.
+
+[extension rollback]
+Go back to the version an extension had before
+roll back an extension
+undo an extension upgrade
+return the plugin to its old version
+downgrade an extension
+the new version of the add-on is broken, go back
+revert an extension to the previous version
+put the older version of the extension back
+extension rollback
+back out the extension update
+go back to an extension's older version
+Returns to the version the current one replaced, with the permissions it had. Refused when the current
+version says its service cannot take its records back. Nothing in the account's data is reversed.
+
+[extension health-check]
+Ask an extension's service whether it works
+is the extension working
+check an extension's health
+does the add-on's server answer
+is the plugin up
+test whether the extension's service responds
+ping the extension
+extension seems dead, check on it
+health of extension 2
+ask the add-on if it is alive
+is the plugin's service down
+check that an installed extension is reachable
+extension health-check
+Asks its health path now, as the hourly job does.
+
+[extension settings]
+Set an extension's settings and secrets
+change an extension's settings
+configure a plugin
+set the api key an extension needs
+give the add-on its secret
+configure extension 3
+set an option on an extension
+update a plugin's configuration
+store a password for the extension
+put an extension setting back to its default
+edit add-on settings
+save the extension's webhook secret
+extension settings
+Changes the settings named and leaves the others. A secret is read from a file (- for piped stdin),
+kept in the install's secrets vault and never shown.
+
+[extension rotate-credentials]
+Replace an extension's API key and signing secret
+rotate an extension's credentials
+new api key for an extension
+the add-on's key leaked, replace it
+replace the extension's signing secret
+regenerate a plugin's key
+roll the extension's credentials
+change the api key of extension 2
+issue fresh credentials to the add-on
+extension secret was exposed, swap it
+extension rotate-credentials
+The old ones stop working at once; the new ones are printed once.
+
+[extension keygen]
+For publishers: make a key to sign manifests with
+make a signing key for my extension
+generate a publisher key
+key pair for signing extension manifests
+create a key to sign my plugin
+i'm publishing an add-on and need a signing key
+ed25519 key for my extension
+publisher signing key
+get a key so people can trust my extension
+new manifest signing key
+extension keygen
+Writes a new Ed25519 private key to --key-file, readable by you alone, and prints the public key and
+its fingerprint. Publish the fingerprint where people can compare it. Keep the private key: installs
+take later versions only from the key they trusted first. Sends nothing.
+
+[extension sign]
+For publishers: sign a manifest
+sign my extension
+sign manifest.json
+sign a plugin manifest
+add a signature to my extension
+make the .sig file
+sign the add-on before i publish it
+sign an extension with my publisher key
+create the signature file for a manifest
+my extension shows as unsigned, sign it
+extension sign
+Writes <manifest>.sig, which goes with the manifest: `extension install` and `extension upgrade` find it
+beside it. The signature is over the file's exact bytes, so sign last. Sends nothing.
+
+[extension test]
+For publishers: test an extension's service the way Prosper202 uses it
+test my extension before publishing
+does my extension handle events properly
+run the extension checks against my service
+try my plugin's service with sample events
+test an extension i am building
+see whether my add-on's pages load and its hooks answer
+conformance test for an extension
+i'm writing an extension, check my server
+send made-up events to my extension's service
+test a plugin locally
+check that my extension refuses unsigned calls
+extension test
+certify my extension
+does my extension's service work
+test a plugin i built
+check an extension before publishing it
+Sends the service made-up events and reads its pages, from its manifest alone: does it answer, take every
+event it asked for, refuse what is not signed, was changed or is old, and may its pages be shown? Give
+it a copy of the service that may hold made-up records, with a signing secret of its own:

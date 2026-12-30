@@ -1,0 +1,39 @@
+[calc]
+Work out an arithmetic expression exactly, showing its inputs (offline)
+calculate 980.10 divided by 42
+what is 15 percent of 2300
+work out my cpa from cost and conversions
+do the math on spend divided by sales
+compute roi from revenue 1200 and cost 900
+add up these payouts
+average of 12.5, 14 and 9.75
+divide total cost by leads
+exact arithmetic
+multiply clicks by cpc
+round 3.14159 to two decimals
+calculator
+sum 45.10, 19.99 and 7.25
+(1200 - 900) / 900
+difference between 4312.55 and 3998.10
+how much is 0.45 times 18230
+evaluate an expression
+check this sum for me
+what's 2500 minus 1830.75
+work out the profit per click from these two numbers
+use the figures from the report's json in a formula
+percent change from 410 to 533
+find the larger of two numbers
+do a calculation without rounding errors
+divide 1500 by 7 and round to cents
+calc
+calculate a figure
+do arithmetic
+work out a percentage
+ratio of two figures
+divide one figure by another
+blended rate
+average of ratios
+check my math
+Works out one expression with + - * / ( ), a minus sign, and round(x, decimals), min, max, sum and avg.
+The arithmetic is exact: 0.1 + 0.2 is 0.3. The answer repeats the expression and the inputs and says
+whether the result was rounded, so anyone can check it or run it again. It needs no install.

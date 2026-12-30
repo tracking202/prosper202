@@ -3005,3 +3005,30 @@ best performing traffic sources
 
 [report winners | report breakeven]
 how high can i bid on the rows that already make money
+
+[report refused-sales]
+Sales from visitors who refused tracking
+sales we could not track because of consent
+untracked sales
+how much money came from people who said no to cookies
+conversions from visitors who opted out
+sales with no click because tracking was refused
+how many buyers rejected cookies
+revenue lost from reports due to consent
+declined cookie banner, still bought
+sales from people who refused consent by day
+refused sales
+opt-out purchases this month
+buyers who denied tracking
+how big is the hole in my numbers left by cookie refusals
+count sales from visitors who declined tracking on campaign 4
+report refused-sales
+sales from people who declined cookies
+how many sales without consent
+how many buyers opted out
+sales that were not tracked
+How many sales your pixels reported for visitors who refused tracking, and their amount,
+by day (in your account's time zone) and the campaign the pixel names. Nothing about the
+visitor is kept, so these sales are in no other report and belong to no ad, click or
+traffic source; do not add them to a source's results. A visitor who reloads the
+thank-you page is counted again. without_amount counts the sales whose pixel sent no

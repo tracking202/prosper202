@@ -739,3 +739,96 @@ change an offer
 modify an offer
 rename an offer
 upgrade the payout on campaign 6
+
+[campaign overview]
+Every campaign with its clicks, leads, revenue, cost, profit and ROI for a period
+all my campaigns with their numbers
+list campaigns with clicks and profit
+campaign overview
+campaign performance table
+every campaign and its roi this month
+campaigns with no clicks included
+how is each campaign doing
+show campaigns with stats
+campaign list with revenue and cost
+which campaigns had zero traffic last week
+campaigns and what each one made
+sort all campaigns by profit
+stats for every campaign in category 4
+campaign totals for yesterday
+a table of campaigns with leads and epc
+performance by campaign, idle ones too
+overview of campaigns for the last 7 days
+clicks, leads and profit per campaign
+my campaigns side by side
+find campaigns named summer and show their numbers
+the campaign overview page
+which campaigns are idle and which are earning
+campaigns with no traffic
+every campaign with its stats
+campaigns that got no clicks
+campaigns table with profit and roi
+idle campaigns
+One row per campaign, the ones with no clicks in the period included (all 0), which
+`report breakdown --breakdown campaign` leaves out. The figures are the breakdown's.
+The period defaults to last30. Removed campaigns are not listed. Needs read scope on
+campaigns and reports.
+
+[campaign setup]
+Create a campaign and its tracking link in one step
+set up a whole new campaign with its link
+new campaign, traffic source and landing page all at once
+create everything for a new offer and give me the tracking link
+launch a new offer from scratch in the tracker
+start tracking a new offer on facebook
+make a campaign from a template
+set up a google ads campaign with its tokens
+i have an offer url and a payout, get me a link i can run
+build the campaign, the lander and the link in one go
+one step campaign setup
+quick start a campaign for maxbounty on tiktok
+add an offer from my network and get the postback url for it
+create the category, the source, the offer and the link together
+get a new offer ready to run
+set me up to run this offer on microsoft ads
+use the clickbank template for a new campaign
+start from a template
+new campaign with tracking link
+wire up a new offer end to end
+put together a campaign with all its parts
+i just got approved for an offer, set everything up so i can buy traffic tonight
+make a new campaign and landing page and hand me the url for my ad
+campaign setup
+set up a whole campaign
+campaign with its landing page and link in one go
+Takes a category, a traffic source, an account on it, a campaign and a landing page, each by the
+id of one there is or by a new one's fields, and answers the tracking link that joins them. It is
+all created or none of it is. Only the campaign is required; a new one needs its category,
+and a new account its traffic source.
+
+[campaign templates]
+List the ad platforms and networks a setup can start from
+which templates are there
+campaign templates
+what networks do you have presets for
+is there a template for taboola
+list traffic source templates
+which ad platforms are supported for setup
+show the network templates
+tokens for facebook ads
+what macros does tiktok use
+which click id parameter does clickbank want
+available presets for ad networks
+does the tracker know outbrain's tokens
+templates i can start a campaign from
+list offer network presets
+see the ready-made traffic sources
+what tokens go in a google ads link
+template list
+ad platform tokens
+tracking macros for an ad platform
+network postback macros
+campaign template
+Lists what `p202 campaign setup` fills in for --source-template and --network-template: each ad
+platform's tokens for the tracking link, and each network's click id parameter and your postback
+URL for it, with what to check on their side.

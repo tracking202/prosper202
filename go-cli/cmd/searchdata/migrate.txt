@@ -1,0 +1,62 @@
+[migrate voluum]
+Move your campaigns over from Voluum
+move from voluum to prosper202
+import my voluum campaigns
+switch from voluum
+bring my voluum setup over
+migrate voluum
+copy offers and landers from voluum
+i'm leaving voluum, move everything here
+transfer my voluum account
+load voluum export files
+voluum import
+get my flows out of voluum and into this tracker
+recreate my voluum campaigns here
+move from voluum
+bring voluum campaigns over
+voluum export
+import from another tracker
+switch trackers
+Move your campaigns over from Voluum.
+
+[migrate redtrack]
+Move your campaigns over from RedTrack
+move from redtrack to prosper202
+import my redtrack campaigns
+switch from redtrack
+bring my redtrack setup over
+migrate redtrack
+copy offers and landings from redtrack
+i'm leaving redtrack, move everything here
+transfer my redtrack account
+load redtrack export files
+redtrack import
+recreate my redtrack campaigns here
+we used redtrack until now, carry the campaigns over
+move from redtrack
+bring redtrack campaigns over
+redtrack export
+import from another tracker
+switch trackers
+Move your campaigns over from RedTrack.
+
+[migrate binom]
+Move your campaigns over from Binom
+move from binom to prosper202
+import my binom campaigns
+switch from binom
+bring my binom setup over
+migrate binom
+copy offers and landings from binom
+i'm leaving binom, move everything here
+transfer my binom tracker
+load binom export files
+binom import
+recreate my binom campaigns here
+we ran binom on our own server, bring its campaigns here
+move from binom
+bring binom campaigns over
+binom export
+import from another tracker
+switch trackers
+Move your campaigns over from Binom.

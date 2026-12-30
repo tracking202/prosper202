@@ -1109,3 +1109,309 @@ integration spec needs the exact Prosper202 release we run, plus whatever the se
 a teammate mentioned a feature that I cannot find, which release is our box actually on
 upgraded over the weekend and nobody confirmed it took, just tell me the version string the server reports
 
+[system autocron show]
+Show whether AutoCron is on
+is autocron on
+autocron status
+do we use autocron
+is the hosted cron service active
+does this install need its own cron job
+when did cron last run through autocron
+check autocron
+what triggers our cron
+is my cron job set up or do we rely on autocron
+see the autocron switch
+system autocron show
+whether autocron is on
+enabled is this install's switch. cron_last_ran_at is the last run a cron job or AutoCron made (a
+signed-in page's ping is not one); null when none was recorded.
+own_cron_job_ran_recently says whether that was within five minutes while AutoCron is off;
+null while it is on, because the run may be AutoCron's. Just after AutoCron is turned off, true may
+still be its last run, and anyone can open the cron address: a sign of a cron job, not proof.
+
+[system autocron enable]
+Turn AutoCron on
+turn on autocron
+enable autocron
+i can't set up a cron job, use the hosted one
+start autocron
+switch on the automatic cron
+run cron for me without a cron job
+my host has no cron, turn on the cron service
+activate autocron
+have tracking202 trigger my cron
+set autocron on
+system autocron enable
+Puts this install's address on the AutoCron service, then saves the switch. Refused when a cron
+job ran here within five minutes, as AutoCron may not be needed; if that run was not your own
+cron job's, --no-own-cron-job turns it on anyway. A repeat while AutoCron is on asks
+the service again, which also gets a new switch-off key.
+
+[system autocron disable]
+Turn AutoCron off
+turn off autocron
+disable autocron
+i have my own cron job now, stop autocron
+switch off the automatic cron
+stop the hosted cron from calling my server
+deactivate autocron
+take my install off the autocron service
+shut off autocron
+we run cron ourselves now, autocron isn't needed
+quit using autocron
+system autocron disable
+Takes this install's address off the AutoCron service, then saves the switch. Without a cron job
+of its own, the install's cron then runs only while someone is signed in.
+
+[system diagnostics]
+A file for a support ticket: versions, cron, recent errors
+diagnostics file for support
+what should i send to support
+export system information for a ticket
+which php version and extensions are we on
+support bundle
+recent database errors
+collect info for a bug report
+support asked for details about my server
+prosper202 keeps failing, gather what support needs
+debug information
+save server details to attach to a ticket
+system report for tracking202 support
+environment info
+error log summary for support
+contact prosper202 support with my server's details
+report a bug in the tracker
+system diagnostics
+file for a support ticket
+diagnostics for support
+php extensions installed
+Prints what support asks about this install, as JSON to save and attach to a ticket: the versions
+of Prosper202, PHP and the database, PHP's extensions and limits, the installer's checks, when the
+cron job last ran, the age of the GeoIP database, the tracking domain, tables that are missing, and
+the last 20 database errors.
+
+[system edge show]
+Whether an edge is set up, and the clicks it has sent
+is the edge connected
+edge status
+are clicks coming through the edge
+how many clicks did the edge send
+is an edge worker set up
+show the edge
+when did the edge last deliver clicks
+do we have an edge key
+edge click counts
+check the click edge
+is our cloudflare edge sending clicks
+system edge show
+Each key is shown by its first characters, never whole. enabled is true while a key works.
+clicks_stored counts every click an edge sent that was stored; clicks_refused the clicks
+`p202 system edge refusals` lists. highest_click_id and highest_fallback_click_id are the highest
+ids stored of the edge's two ranges, null for none yet; updated_at is when one was last stored.
+Edge clicks from before clicks_deleted_before are not taken: the install deleted its clicks up to then.
+
+[system edge key create]
+Connect an edge: create or replace its key, shown once
+connect an edge
+create an edge key
+set up the edge
+new key for the edge worker
+replace the edge's key
+generate an edge key
+let the edge send clicks to this install
+get a key for my cloudflare worker that takes clicks
+rotate the edge key
+hook up a click edge
+add an edge
+system edge key create
+The key is shown once: the install keeps only its SHA-256. Making another replaces it: the one
+before goes on working for 24 hours, so the edge can be given the new one without a gap.
+
+[system edge key revoke]
+Revoke every edge key at once
+revoke the edge key
+disconnect the edge
+cut the edge off
+edge key leaked, kill it
+revoke edge keys
+stop accepting clicks from the edge
+remove the edge's access
+delete the edge key
+invalidate all edge keys
+take away the edge's key
+system edge key revoke
+replace a leaked edge key
+Clicks the edge has not sent yet stay with it until it is given a new key. Clicks already
+stored are kept.
+
+[system edge refusals]
+Edge clicks refused, and why
+which edge clicks were refused
+rejected clicks from the edge
+why are edge clicks missing
+edge errors
+clicks the edge sent that we did not store
+list refused edge clicks
+the edge says it sent 500 clicks and we have 480, find the rest
+edge clicks with conflicts
+reasons edge clicks were turned away
+refused edge deliveries
+system edge refusals
+A refused click is not in any report. reason is invalid, id_out_of_range, conflict (the id is
+stored with other contents), tracker_unknown, not_the_accounts, deleted (the install deleted its
+clicks from that time), click_unknown (a re-click whose click is not held) or value_refused. The
+install keeps the latest 10,000.
+
+[system host-survey show]
+Hosting details: your answer, and the values a yes sends
+what does the hosting survey send
+did we agree to share hosting details
+which server details would be shared with tracking202
+hosting survey answer
+see what the hosting survey contains
+are we sharing information about our server
+show the host survey
+what would tracking202 learn about my server
+hosting details
+system host-survey show
+answer is yes, no or null (not answered); values is what a yes would send now.
+
+[system host-survey share]
+Send Tracking202 what this server runs, once (asks first)
+share my hosting details with tracking202
+answer yes to the hosting survey
+send tracking202 my server details
+take part in the hosting survey
+agree to share what our server runs
+opt in to the host survey
+tell tracking202 which control panel we use
+submit the hosting survey
+say yes to sharing hosting info
+system host-survey share
+--panel and --container fill in one the server shows as unknown. The daily cron job sends
+them. Cannot be staged.
+
+[system host-survey decline]
+Send Tracking202 nothing about this server
+answer no to the hosting survey
+don't share my hosting details
+decline the hosting survey
+opt out of the host survey
+keep our server details private from tracking202
+say no to sharing hosting info
+refuse the hosting survey
+stop sharing server details with tracking202
+don't send anything about my server
+no thanks to the hosting survey
+system host-survey decline
+Cannot be staged. Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:write.
+
+[system licence show]
+Whether this install is licensed, until when
+is my licence valid
+when does my license expire
+license status
+are we licensed
+show the licence
+how long is our licence good for
+check the license on this install
+which licence is installed
+does the licence cover this domain
+licence expiry date
+do we have a commercial license
+system licence show
+when the licence runs out
+is this install licensed
+license expiry
+state is one of licensed, grace (ran out, still works until works_until), expired, revoked,
+not_this_install, refused, none, unreadable, or unavailable (this version does not use signed
+licences yet). what_to_do says the next step. install_id and tracking_domain are what a licence
+for this install names. Times are unix seconds.
+
+[system licence install]
+Install a licence file on an offline server
+install a licence file
+add my license
+upload the license file
+where do i enter my license key
+put a licence on a server without internet
+activate prosper202 with this license file
+load license.json
+our server is offline, install the licence by hand
+enter the license
+apply a new licence file
+use the licence they emailed me
+system licence install
+paste a licence file
+license an offline server
+install a license file
+Sends the licence file as it is. The server checks its signature, that it is for this install and
+tracking domain, and that it is newer than the one installed, and changes nothing otherwise.
+Cannot be staged. Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:write.
+
+[system licence renew]
+Ask for a new licence now
+renew the licence
+refresh my license
+get a new license from tracking202
+the license expired, fetch another
+update our licence now
+extend the license
+request a fresh licence
+licence is about to run out, renew it
+check in with the licence server
+licence renewal
+system licence renew
+get a new licence
+refresh the license
+The server asks with its own ClickServer API key, or with the licence it holds when a partner
+company issued that, as the cron job does by itself. When no new licence comes, the one
+installed stays as it is.
+Cannot be staged. Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:write.
+
+[system partitions]
+Large tables not partitioned here, and the SQL to partition them
+are my tables partitioned
+do any tables need partitioning
+partition the clicks table
+sql to partition the big tables
+is the clicks table split into partitions
+database partitions
+large tables in one piece
+speed up a huge clicks table by partitioning it
+table partitioning status
+which tables are not partitioned
+mysql partitions for the click tables
+system partitions
+table partitions
+tables not partitioned
+partition the click tables
+mysql 8 partitioning
+A new install partitions the click and report tables, 202_clicks and 202_dataengine, by week.
+An install made on MySQL 8 before 1.9.82 has them in one piece; tracking and reports work the
+same. The other tables are in one piece by design. Lists those of the two that are, with the
+server's estimate of their rows and size. state is partitioned (nothing to do), unpartitioned,
+or unsupported (this server cannot partition).
+
+[system release-notes]
+What changed in the installed version, or since another
+release notes
+what's new in this version
+changelog
+what changed in the latest update
+new features since 1.9.79
+what did the last upgrade bring
+read me the release notes for the new version
+what is different since we upgraded
+list the changes in 1.9.80
+version changes
+which fixes are in the installed version
+what does this release add
+update notes
+system release-notes
+what's new in prosper202
+changes in each release after an upgrade
+The release notes this install ships: the installed version's, or with --since every version's
+after that one, newest first. installed_version_has_notes false: the file has none for the
+installed version, and latest_version_with_notes is the newest it has. Notes for a version
+newer than the installed one are not here.

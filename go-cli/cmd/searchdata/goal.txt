@@ -773,3 +773,32 @@ when did FTD goal go from 30 to 40
 advertiser disputes june payouts, show how goal 21 was defined back then and every revision since
 somebody keeps fiddling with the lead goal, list each revision so i can see what moved
 i want to rescore against an earlier definition, which version numbers does goal 14 have
+
+[goal plan preview]
+Test a website tracking plan
+preview a tracking plan
+check a website goal plan before applying it
+which goals would this plan make
+test my site's event plan
+dry run a website tracking plan
+see what a goal plan would change
+look over the proposed website goals
+validate a tracking plan json
+review the plan for tracking signups and purchases on my site
+what would this list of website goals create
+try out a tracking plan
+goal plan preview
+
+[goal plan apply]
+Apply reviewed website goals
+apply the website tracking plan
+create the goals from the plan i reviewed
+put the goal plan live
+approve and apply the tracking plan
+save the website goals i previewed
+turn the tracking plan into goals
+commit the goal plan
+the plan looks right, set up those website goals
+go ahead with the reviewed tracking plan
+install the site's goal plan
+goal plan apply

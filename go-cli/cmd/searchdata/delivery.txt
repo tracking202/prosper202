@@ -1,0 +1,67 @@
+[delivery list]
+Deliveries sent, waiting or failed, newest first, with the reason
+outbound log
+which deliveries failed
+did my postback to facebook go out
+was the webhook sent
+show failed webhooks
+postbacks sent to traffic sources
+what did we send to google ads today
+outgoing postbacks that did not go through
+is the slack notice stuck
+why did the postback to taboola fail
+list pending deliveries
+conversions we passed to ad platforms and what they answered
+log of everything sent out
+did the traffic source get told about the sale
+messages waiting to be sent
+which outgoing calls got an error back
+what did the receiver answer
+failed notices to telegram
+webhook delivery history
+see whether our server was told about the new order
+outbound postback log
+deliveries for webhook 3
+what has been sent in the last hour
+undelivered webhooks
+delivery list
+what was sent to my traffic sources
+postbacks that were not delivered
+failed deliveries
+did the webhook go out
+slack notices that were not sent
+telegram notices that were not sent
+Lists what was sent out, newest first: the channel, where it went (a webhook's or postback's
+host, a destination's name), the event, its status, the tries made, the receiver's last answer,
+when it first failed and when the next try is. --status failed lists what was given up on; a row with can_replay is
+sent again by `p202 delivery replay <channel> <delivery_id>`. A role sees the channels its pages
+show: webhooks, Slack and Telegram with API Integrations, exports with Attribution reports, the others
+
+[delivery replay]
+Send a failed delivery again
+resend the failed webhook
+retry a failed postback to the traffic source
+send that webhook again
+replay delivery 512
+redeliver a webhook
+our server was down, send the webhook again
+retry the outbound postback
+try the failed slack message again
+re-send a failed conversion to meta
+push the failed delivery out again
+resend delivery 77
+the endpoint is fixed, deliver it once more
+replay a failed export upload
+fire the failed postback again
+give a failed delivery another try
+send an undelivered notice again
+delivery replay
+replay a failed webhook
+resend a postback to the traffic source
+send a slack notice again
+send a telegram notice again
+Puts a delivery that failed back in its queue, with all its tries, under the same id: a
+receiver that already took it knows it as a repeat. It goes out within a minute or two. Only a
+failed delivery is replayed; a second run answers that it is already waiting. A webhook that was
+stopped is revived first (`p202 ltv webhooks revive`), a postback is not sent again once its
+conversion was deleted or corrected, and an export sends the file it wrote, without running again.

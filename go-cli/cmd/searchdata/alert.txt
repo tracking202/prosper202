@@ -1,0 +1,137 @@
+[alert get]
+Show the alert settings and where alerts go
+alert settings
+which alerts are switched on
+where do my alerts go
+are alerts emailed or sent to slack
+how many quiet hours before a campaign is flagged
+what is the daily cost cap set to
+do we get told when a campaign stops converting
+is telegram turned on for alerts
+who gets the alert emails
+at what spend with no sales do i get warned
+see how alerts are configured
+check my notification settings
+what triggers an alert right now
+is link checking on
+look up our warning thresholds
+before i change anything, read me the current alert setup
+are dead redirector rules switched off by themselves
+i never got a warning last night, see whether alerts are even enabled
+current alert thresholds
+alerts config
+does the tracker message slack when something breaks
+tell me the settings for warnings about campaigns
+is the hourly check on or off
+what's our no-conversion spending limit before an alert
+how are alerts delivered on this account
+view alert preferences
+alert get
+
+[alert links]
+List the links checked hourly, and which are down
+which of my links are down
+is any offer page dead
+broken offer links right now
+are all my landing pages up
+dead links
+offer url status
+uptime of my offers and landers
+did any landing page go offline
+which destination urls stopped answering
+list the pages the hourly check found broken
+is the offer i send traffic to still loading
+monitored links
+links being watched every hour
+visitors may be hitting an error page, tell me which link
+which offers return a 404
+any lander down
+status of every link visitors were sent to this week
+show failing links
+hourly link check results
+see whether the advertiser's page is offline
+are my redirector's own urls answering
+what did the last link check find
+offer went dark, confirm it
+pages that do not respond
+health of my destination links
+alert links
+which offers are down
+landing page down
+link monitor
+offer link stopped working
+The offers and landing pages visitors were sent to in the last 7 days, and the redirectors' own URLs, as
+the last hourly check found them. status is ok, failing (failed once), down (failed twice) or unknown
+(the site answered in a way it need not answer a visitor, or could not be asked). An offer's link is
+opened only with `p202 alert set --open-offer-links 1`; until then its host is checked.
+
+[alert list]
+List the alerts raised, and how each was sent
+show my recent alerts
+what alerts fired this week
+alert history
+warnings raised in the last 30 days
+did the alert last night reach slack
+which campaigns set off an alert
+past alerts and whether they were delivered
+alerts from yesterday
+list warnings the tracker sent me
+why didn't i get an email about campaign 12, see if the alert went out
+what has the tracker warned me about lately
+notifications that were raised
+have any alerts gone off
+show alerts for the past 90 days
+was an alert sent when sales stopped on tuesday
+list all alerts including dismissed ones
+recent warnings
+what fired
+alert log
+which alerts are still active
+how many times did we get alerted this month
+the alerts from the weekend
+did telegram get the last alert
+alert list
+The latest seen first, dismissed ones included. active says whether the last hourly check still found
+the problem; delivery whether a channel took the message (delivery_note says why one did not).
+
+[alert set]
+Change when alerts are raised and where they are sent
+email me when a campaign spends a lot with no sales
+send alerts to slack
+turn on telegram alerts
+turn off alert emails
+switch alerts off
+warn me if a campaign spends 100 dollars today without a conversion
+alert me when a campaign goes quiet
+set the daily cost cap to 50
+raise the no-sale spending limit to 200
+stop emailing me about alerts
+get notified when conversions stop
+text the slack channel if an offer link goes down
+let me know on telegram when sales dry up
+check my links every hour
+stop checking my links
+turn off a redirector rule when its link is dead
+skip dead destinations automatically
+change the alert threshold
+be less jumpy about gaps between sales
+make alerts more sensitive
+tell our webhook about alerts too
+notify me when a page is down
+i want a heads up when ad money is being burned with nothing coming back
+only alert for campaigns that convert steadily
+enable alerts for user 4
+open each offer once a day to see that it works
+ping me when a campaign that usually sells has gone hours without a sale
+phone buzz through telegram when spend passes 500 with no conversion
+message our slack when a campaign's cost today reaches 80 with zero leads
+stop all alerts
+alert preferences update
+alert set
+money-loss alerts
+alert settings
+open each offer once a day
+find an offer the network has paused
+switch off a redirector rule whose offers are down
+stop using a broken rule
+Changes only the settings given; the rest keep their values. Applies from the next hourly check.

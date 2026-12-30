@@ -1,0 +1,80 @@
+[attention list]
+Show what needs attention now
+what needs my attention
+anything wrong today
+what should i look at first this morning
+any problems with my account
+is anything on fire
+what's broken right now
+things to fix
+open issues
+show the home page warnings
+list current problems
+is there anything i should deal with before lunch
+what needs fixing
+give me the to-do list from home
+any urgent issues
+what's going wrong
+tell me what to worry about
+include the items i dismissed
+problems that are still going on
+warnings on my home screen
+what is flagged for me
+do i have to do anything today
+needs attention
+outstanding issues across the account
+i just logged in, what needs looking at
+show dismissed items as well
+attention list
+what needs attention
+what is wrong with my account
+problems to look at
+campaigns losing money right now
+are my postbacks being sent
+What is still going on first, then the alerts of the last 7 days that have ended. signals says what
+became of each check, and complete whether all of them were read: an empty list means nothing needs
+attention only when complete is true.
+
+[attention dismiss]
+Hide an item from the list and from Home
+dismiss this warning
+hide that alert from home
+i know about it, stop showing it to me
+clear the notice about campaign 7
+snooze this problem
+mark it as seen
+ignore that attention item
+get that warning off my home page
+dismiss an attention item
+acknowledge the alert
+we already fixed it, take it off the list
+stop nagging me about the dead link
+hide the item for a week
+dismiss alert:14
+clear a known warning
+i've dealt with this one, remove it from the needs attention list
+wave away the cron warning
+silence this item
+mute the notice on home
+attention dismiss
+An alert stays hidden, with that campaign's earlier alerts of the same kind, until the next one.
+Anything else is hidden for 7 days or until it happens anew. The problem itself is not changed.
+
+[attention restore]
+Show a dismissed item again
+bring back the warning i dismissed
+undo dismissing an alert
+unhide an attention item
+i dismissed the wrong one, put it back
+show that notice on home again
+restore a dismissed item
+un-dismiss the alert
+make the hidden warning visible again
+put the cron warning back on home
+return a dismissed item to the list
+undismiss
+oops, i hid something by mistake, get it back on the attention list
+unsnooze the warning
+restore alert:14
+attention restore
+`p202 attention list --include-dismissed` lists the dismissed ones and their ids.

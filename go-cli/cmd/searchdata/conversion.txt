@@ -1868,3 +1868,50 @@ has the ClickBank sheet already been uploaded this month
 need the id of the commission report from last Tuesday before I roll it back, show recent loads
 two people on the desk upload network reports, let me see the history so we don't double up
 show older report batches, before 40, with recorded and skipped counts and any that were undone
+
+[conversion postback-queue]
+Postbacks answered and not recorded yet, and any that failed
+are any postbacks waiting to be recorded
+postback queue
+postbacks stuck in the queue
+the network says it sent the sale but i don't see it yet, is it queued
+which postbacks failed to record
+how many postbacks are pending
+postbacks that were received but not turned into sales
+is the postback queue backed up
+see postbacks waiting to be processed
+incoming postbacks not saved yet
+show failed incoming postbacks
+queued postbacks
+unprocessed postbacks
+fast postbacks waiting
+sales the network reported that are still waiting to be written
+conversion postback-queue
+postbacks not recorded yet
+postbacks waiting
+stuck postbacks
+postback backlog
+Shows the network postbacks (pb.php, gpb.php) that were answered before their conversion was
+recorded, on an account that asks for that (`p202 user prefs update <user_id>
+--user-pref-fast-postbacks 1`): how many wait, since when, and the newest that used up their
+tries, each with why. Normally none wait for more than a minute.
+
+[conversion postback-queue retry]
+Try the failed postbacks again
+retry failed postbacks
+reprocess the postbacks that failed
+record the stuck postbacks now
+run the failed incoming postbacks again
+give the failed postbacks another go
+push the stuck postbacks through
+the database was down for an hour, process the postbacks that failed then
+retry postback receipt 88
+try recording postback 31 again
+requeue failed postbacks
+rerun the postback queue
+process the postbacks that gave up
+conversion postback-queue retry
+try failed postbacks again
+Gives every failed postback of the account its tries back, or the one --receipt-id names. The next
+postback or the next cron run records them. One that is on file already is recognised, so this
+never counts a sale twice. Needs a role that may open Setup and Update.

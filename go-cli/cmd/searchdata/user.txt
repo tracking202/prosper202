@@ -961,3 +961,22 @@ change my timezone
 change my email
 update my account details
 change my name
+
+[user identity-key sign]
+Print the cust_sig of a customer id, to check your server's signature against
+sign a customer id
+what should the signature of customer 1234 be
+check my server's customer signature
+compute cust_sig
+test the signature my backend makes
+print the signed customer id
+example signature for a customer id
+is my hmac for the customer right
+expected cust_sig value for user abc
+my signed ids are refused, show what the signature ought to be
+make a customer signature with our identity key
+user identity-key sign
+Signs one customer id with the account's identity linking key and prints cust_sig, the
+text that was signed and the URL parameters to send. The signing happens here: the
+customer id is not sent anywhere. Without user_id it is the account the configured API
+key acts as. -q prints the signature alone.

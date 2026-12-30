@@ -1,0 +1,106 @@
+[setup audit]
+Check the whole tracking setup and list what loses money, worst first
+audit my setup
+is anything in my setup losing sales
+look over my whole account for mistakes
+check everything before i spend money
+find broken links and missing tokens
+what in my tracking is wrong
+full check of my tracking setup
+review my campaigns' setup for errors
+are my links passing the click id
+anything misconfigured
+health check of all campaigns, links and landers
+find setup problems that cost me conversions
+go through my account and list what to fix
+is my tracking set up properly everywhere
+which campaigns are missing a subid in the offer url
+i inherited this account, tell me what's badly set up
+scan for leaks in my funnel setup
+is tracking code missing from any lander
+double check all my links and offers before launch
+tracking audit
+setup audit
+audit my tracking setup
+what is wrong with my setup
+links that pass no tokens
+check everything before I spend
+Looks over the account once and lists each problem with the command that shows or fixes it:
+
+[setup check]
+Run a test click and postback and read them back
+test my tracking
+does tracking work
+run a test click and a test sale
+make sure clicks and conversions get recorded
+fire a test postback
+try the postback url i gave my network
+end to end tracking test
+verify that my install records conversions
+do a dry run of the whole tracking chain without touching my reports
+is my postback working
+check that a sale would be counted
+simulate a click and conversion on a test account
+prove the tracker works before i buy traffic
+test tracking
+try the pixel i pasted into the network
+send a test conversion that won't show in reports
+does the tracking domain redirect and record
+setup check
+verify my tracking
+test click and test sale
+check tracking end to end
+test my postback url
+The server clicks a test tracking link on its own tracking domain, reads the SubID from the
+redirect, fires its postback URL with that SubID and your postback credentials, and looks for
+the click and the conversion in the database. Each step says passed, failed or skipped.
+
+[setup health]
+Is my tracking working: latest click, postback, cron, domain
+is my tracking working
+tracking health
+when did the last click come in
+when was the last postback received
+are conversions still coming in
+is the cron running
+did tracking stop
+has anything been recorded today
+status of tracking
+is the tracker alive
+last conversion received
+nothing shows up in reports, is tracking down
+are clicks being recorded right now
+quick look at whether tracking is ok
+is my tracking domain fine
+latest click and sale times
+has the tracker gone quiet
+setup health
+are clicks being recorded
+tracking status
+Reads what this account's records say about its tracking. Nothing is requested or written.
+`status` is working, attention (something is late or refused), broken (the last
+`p202 setup check` failed) or not_checked (nothing has shown yet that conversions are
+recorded). Each check is ok, waiting, warning or failed.
+
+[setup progress]
+First-run steps, and the next one
+what do i do next to get started
+get started
+walk me through setting up
+first steps
+how far along is my setup
+which setup steps are left
+i just installed this, what now
+onboarding steps
+where am i in the setup
+next step to start tracking
+getting started checklist
+have i finished setting up
+new here, how do i begin
+what's left before i can track my first sale
+guide me through my first campaign
+setup progress
+Reads the five first-run steps: traffic source, campaign, tracking link, first click and first
+sale (a test one counts). `next` is the first step left, `complete` says none is, and
+`activated` says a real sale has been recorded. Under --json the link step carries `url`,
+the link to put in the ad. Nothing is written.

@@ -1,0 +1,36 @@
+[reconcile]
+Compare a network's payouts and an ad platform's bill with what Prosper202 recorded
+did my network pay me for every sale
+compare the network's report with my tracker
+check payouts against what we recorded
+network payout csv versus tracker
+am i being underpaid by the network
+find sales the network didn't pay for
+does facebook's bill match my spend
+compare the ad platform's invoice with our cost
+which conversions did the network reject or reverse
+the network's numbers don't match ours, find the difference
+match my affiliate network statement to our conversions
+reconcile payouts
+check my google ads spend report against the tracker
+missing commissions
+we were billed more than we recorded, on which days
+line up the maxbounty export with our sales
+discrepancy between network and tracker
+shaved leads
+is the payout file complete
+audit the network's payments
+reconcile
+reconcile network payouts
+network payout discrepancies
+sales the network did not pay
+compare the network's report with my conversions
+conversion report your network exports
+dispute a payout
+reconcile ad spend
+compare the ad platform's bill with recorded spend
+ad platform billed more than recorded
+check an ad platform invoice
+Reads the conversion report your network exports (--payouts), the daily spend report your ad
+platform exports (--spend), or both, and lists where they and Prosper202 disagree, each
+difference with the lines and the conversion it comes from. It changes nothing.

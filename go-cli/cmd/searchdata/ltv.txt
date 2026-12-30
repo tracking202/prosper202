@@ -2864,3 +2864,190 @@ quarterly key rotation for our event endpoint
 contractor had the whsec in his repo, swap it now and let the old one die at once
 receiver team needs two days to deploy, issue a fresh signing key but keep the previous one valid 48 hours
 signatures stopped verifying and nobody wrote the key down, generate a new one for the crm hook, same url
+
+[ltv ledger]
+Page a customer ledger or find an exact transaction
+show a customer's ledger
+every payment and refund for customer 12
+find transaction ch_123 in the ledger
+customer transaction history
+all money events for one customer
+look up a payment by its transaction id
+payments and refunds of a customer line by line
+which customer does payment txn_889 belong to
+ledger entries for customer 40
+running list of a customer's charges
+search the ledger for an order number
+what has this buyer paid and been refunded, entry by entry
+billing history of customer 7
+ltv ledger
+
+[ltv offer-tests discover]
+List the paired site, pools, tests and current campaign goals
+what can i test offers with
+which offer tests are there
+list offer experiments
+find the site, the pools and goals for a next-offer test
+what do i need to set up an offer test
+show offer tests
+discover offer experiments
+which goals could an offer test measure
+see available offer pools and experiments for a test
+options for testing what to offer customers next
+ltv offer-tests discover
+
+[ltv offer-tests preview]
+Review eligibility, page variants and the approval without showing an offer
+preview an offer test
+check an offer test plan before it starts
+would customer 12 qualify for the offer test
+review an offer experiment without showing anything
+dry run the next-offer test
+who is eligible for this offer test
+look over the offer test plan
+validate the plan for an offer experiment
+see the page variants an offer test would use
+get the approval code for an offer test
+ltv offer-tests preview
+
+[ltv offer-tests publish]
+Activate the previewed measurement plan for a running Maxx experiment
+publish an offer test
+start the offer test i previewed
+go live with the offer experiment
+launch the next-offer test
+activate the offer test plan
+begin measuring the offer experiment
+the offer test plan is approved, start it
+turn on the offer test
+make the offer experiment live
+ltv offer-tests publish
+
+[ltv offer-tests pause]
+Stop new decisions locally and check whether to pause the Maxx experiment
+pause an offer test
+stop the offer test
+halt the next-offer experiment
+hold the offer test for now
+suspend an offer experiment
+stop deciding offers in the test
+freeze the offer test
+put the offer experiment on hold
+no new customers in the offer test
+ltv offer-tests pause
+
+[ltv offer-tests report]
+Read a page of results or trace a decision and its refunds
+offer test results
+how is the offer test doing
+which offer won the test
+results of the next-offer experiment
+trace one offer decision and its refunds
+did the offer test make more money
+read the offer experiment's report
+revenue per customer in the offer test
+offer test report
+what happened after decision d_123
+is the offer in the test beating no offer
+ltv offer-tests report
+
+[ltv offer-tests shown]
+Record a consented delivery using a signed Maxx receipt
+record that the offer was shown
+mark an offer test's offer as seen
+log that a customer saw the test offer
+tell the offer test the visitor saw the page
+confirm the offer was displayed with the receipt
+report an offer impression for the test with consent
+the page rendered the offer, record it
+save the signed receipt from the page
+offer test shown
+ltv offer-tests shown
+
+[ltv reconcile preview]
+Check an export without writing
+check my billing export against the ledger
+preview a reconciliation
+compare a stripe export with customer revenue
+which payments are missing from the ledger
+dry run a billing import
+what would the billing export add
+reconcile customer payments, but don't save yet
+look for differences between our billing system and the ltv ledger
+test a billing reconciliation file
+see which refunds we never recorded from the billing export
+preview reconcile batch
+ltv reconcile preview
+
+[ltv reconcile apply]
+Commit or resume a reviewed batch
+apply the billing reconciliation
+commit the reviewed billing batch
+write the missing payments into the ledger
+resume a reconcile batch
+save the reconciliation i previewed
+finish the billing batch that stopped halfway
+add the missing refunds from the billing export
+go ahead and reconcile the ledger with the export
+continue reconcile batch b_42
+the preview of the billing export is fine, record it
+ltv reconcile apply
+
+[ltv reconcile receipt]
+Recover a committed batch receipt
+receipt of a reconcile batch
+what did the last billing reconciliation write
+proof that the billing batch was applied
+get the receipt for batch b_42
+show what a reconcile batch committed
+i lost the receipt for the reconciliation, get it again
+summary of a finished billing batch
+which rows did the reconcile batch add
+fetch a reconciliation receipt
+ltv reconcile receipt
+
+[ltv references missing]
+List revenue events with no payment id
+payments without a transaction id
+revenue that has no payment reference
+which sales lack a payment id
+find revenue events missing their reference
+events with an empty transaction id
+which customer payments can't be matched to the processor
+list revenue without an id from the payment system
+missing payment ids for customer 12
+charges we recorded without their stripe id
+subscription renewals with no reference
+ltv references missing
+
+[ltv references fill]
+Fill an event's empty payment id
+add the missing transaction id to a payment
+fill in a payment reference
+put the stripe charge id on a revenue event
+set the payment id on event 551
+this renewal has no transaction id, enter it
+attach a processor id to a recorded payment
+complete a revenue event's reference
+supply the order id for an old payment
+record which refund belongs to which payment
+give revenue event 90 its payment id
+fill missing payment ids
+ltv references fill
+Fills only a reference the event does not have, and only when the customer, invoice (idempotency key), type,
+amount, currency and time given are the event's own. Amounts, totals, attribution and webhooks are untouched,
+and running it again changes nothing. A reference already recorded is never replaced.
+
+[ltv references show]
+Show an event's payment ids and repairs
+payment ids on event 551
+what transaction id does this revenue event have
+was this payment's reference repaired
+who filled in the payment id
+references of a revenue event
+see the ids recorded for a payment
+repair history of a revenue event's reference
+look at the payment reference on event 12
+which processor id is on this charge
+show references for a payment
+ltv references show

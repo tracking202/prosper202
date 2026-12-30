@@ -1,0 +1,100 @@
+[audit list]
+Who changed what, newest first
+audit log
+who changed the payout on campaign 12
+change history for campaign 33
+who edited this
+who deleted my landing page
+everything user 5 did yesterday
+log of changes to the setup
+show the activity log
+what was changed in the last 24 hours and by whom
+version history of a campaign
+changes made through the api
+trail of edits by teammate
+who turned off the rotator rule
+which person created that api key
+someone lowered a payout on friday, find out who
+export new audit entries since entry 5000
+record of account changes
+see all deletes this month
+what did the agent change last night
+list edits made from the web pages
+track down who renamed the offer
+history of changes to landing page 8
+who touched the settings
+show every update to redirectors
+audit trail
+the payout is different today and nobody admits it, who was it
+changes by one user between two dates
+who added this traffic source
+audit list
+who changed a campaign
+who deleted a tracker
+history of a record
+export the audit log
+Entries are listed newest first, or in the order they were committed with --order asc. seq is an entry's
+place in the log and never changes: to export what is new since the last run, pass the highest seq you
+have as --cursor with --order asc. --all reads every page.
+
+[audit retention show]
+Days entries are kept (0: for ever)
+how long is the audit log kept
+audit log retention period
+how many days of change history do we keep
+do old audit entries get removed
+when are audit records thrown out
+is the change log kept for ever
+what's the audit retention set to
+how far back does the audit trail go before it is trimmed
+check the audit log's retention
+show how long entries about changes are stored
+length of time audit entries stay
+audit retention
+audit retention show
+
+[audit retention set]
+Remove entries older than n days (0 keeps all)
+keep the audit log for a year
+set audit log retention to 365 days
+keep audit entries for ever
+change how long the audit log is kept
+trim the change log after 90 days
+store who-changed-what for two years
+only hold on to 180 days of audit history
+compliance wants seven years of audit records kept
+never drop audit entries
+shorten the audit log retention
+let audit entries expire after 400 days
+audit retention of 730 days
+make the audit trail permanent
+update the audit log retention period
+audit retention set
+how long audit entries are kept
+For the whole install. The cron job removes the entries, which cannot be recovered, and logs that it did.
+Their hashes stay, so what is left can still be checked. --force skips the question. Cannot be staged.
+Needs an Admin's key with audit:write.
+
+[audit verify]
+Check that no entry was changed or removed
+has anyone tampered with the audit log
+verify the audit log
+prove the change history is intact
+check the audit chain
+is the audit trail genuine
+validate audit log hashes
+make sure no audit entries were removed
+integrity check of the audit log
+an auditor asks us to show the log was not edited
+confirm the log of changes hasn't been altered
+audit log tamper check
+recompute the audit hashes
+did somebody rewrite the audit history
+test the audit log against the head i noted in june
+audit verify
+was the audit log tampered with
+check the audit log's hash chain
+Reads the whole log and recomputes every hash. It fails, with exit code 4, when an entry or its place was
+changed. Someone who can write to the database could write the whole log again from the start: to show
+that too, keep the head this prints somewhere else, and give it back later as --seq and --hash (entries
+and head of an earlier answer). Needs an Admin's key with audit:read.

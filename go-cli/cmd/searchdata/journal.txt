@@ -1,0 +1,124 @@
+[journal create]
+Write an entry
+write a journal entry
+note that i raised the bid on campaign 5
+log an experiment i'm about to run
+record a hypothesis
+add a note about today's changes
+write down why i paused the campaign
+keep a note of this decision
+log a proposal to raise the budget
+make a note
+add to the journal
+jot down that we switched landers on monday
+record what i changed and what i expect
+start an experiment entry with its expected result
+save a note on campaign 8 for later
+remember that we cut the payout in march
+put this idea on record before we test it
+new journal entry
+campaign note
+journal create
+record a proposal
+log a change an agent made
+write down an experiment hypothesis
+start an experiment and note what it should do
+write it down in the journal for next time
+Writes a proposal, an applied change, an experiment or a note. An experiment needs --hypothesis,
+--metric, --expected and --horizon-days, so what was expected is on record before the result is.
+
+[journal list]
+Find entries
+show the journal
+what notes do we have on campaign 5
+what experiments are running
+what did we propose last month
+search the journal for landing page
+past decisions
+list my notes
+which experiments finished
+what did we write about the budget raise
+entries by the agent this week
+proposals waiting for an answer
+journal entries tagged creative
+have we tried this before
+what have we learned about native ads
+look up the note on why we dropped that offer
+find an earlier note
+read our experiment log
+list proposals that were rejected
+which entries still have unconfirmed revenue
+journal list
+agent journal
+what did the agent propose
+past proposals
+was this proposed before
+agent memory
+running experiments journal
+provisional revenue to confirm
+Entries, the latest first. Filters combine; --query finds entries that hold every word given.
+
+[journal get]
+Get an entry
+read journal entry 12
+open one journal entry
+show note 7
+full text of entry 31
+what did entry 5 say
+display a journal entry
+see the details of an experiment entry
+get journal entry 9
+show me proposal 14 from the journal
+open the note with id 3
+read one note in full
+journal get
+
+[journal update]
+Change an entry
+update journal entry 12
+mark the experiment as completed
+record how the experiment turned out
+fill in the outcome of entry 5
+set the proposal to accepted
+edit a note
+the test finished, write the result in the journal
+confirm the revenue on entry 8
+add tags to a journal entry
+fix a typo in note 7
+change the status of a proposal
+mark proposal 14 as rejected
+write down what happened with that experiment
+correct a journal entry
+journal update
+Changes the fields given and leaves the rest. --clear empties one, e.g. --clear revenue.
+
+[journal delete]
+Delete an entry
+delete journal entry 12
+remove a note
+delete a journal entry
+throw away note 7
+erase an entry from the journal
+get rid of the duplicate note
+delete entries 4 and 5 from the journal
+remove an experiment entry
+wipe a journal entry
+delete a note
+journal delete
+
+[journal export]
+The whole journal as JSON
+export the journal
+download all my notes
+back up the journal
+journal as json
+save every journal entry to a file
+get a copy of the whole journal
+dump the journal
+move our journal to another install
+all journal entries in one file
+take the journal with me
+export notes and experiments
+journal export
+Reads every entry, oldest first, and writes one JSON document to stdout or --output, to keep a
+copy or carry the journal elsewhere.

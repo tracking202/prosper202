@@ -1,0 +1,80 @@
+[integration list]
+Every connection with its status, last event and failures
+which connections are working
+integration status
+are all my integrations healthy
+is clickbank still sending us sales
+list every connection and its state
+which integrations are failing
+what's connected to this tracker
+connection health
+show connections that stopped working
+status of stripe, shopify and clickbank
+do any of my connections have errors
+integrations page
+when did we last hear from each network
+all integrations with their last event
+what am i hooked up to
+is anything disconnected
+overview of integrations
+which provider went silent
+integration list
+are my integrations working
+which connection is failing
+integration health
+last event from each network
+is my webhook connected
+which integrations are broken
+everything connected to prosper202
+Lists the connections. status is working, some_failed (the newest event failed, most before it did
+not), failing, waiting (set up, nothing has come or gone yet), off, no_history (set up, no log is
+kept) or not_set_up. failed counts the failures among its newest 100 events. --json adds the
+direction, the secret's state, what its test sends, and where its log is. unread names a kind of
+connection that could not be read: it is not a kind you have none of.
+
+[integration get]
+One connection: its health, URLs, secret's state and newest events
+show the stripe connection
+what url do i paste into clickbank
+latest events from shopify
+is the paddle secret saved
+details for one integration
+the last ten notifications from jvzoo
+where does the webhook url for thrivecart go, and is it healthy
+why is the shopify connection failing
+look at one connection
+webhook address for stripe
+how is the connection to destination 2 doing
+recent errors on the digistore24 connection
+see one integration's log
+when did stripe last send something
+integration get
+Shows one connection with its newest 10 events, each with why it failed, and the URLs its provider
+is given. secret says whether one is stored and what it does, never the secret; previous_expires_at
+is until when the one it replaced still works. log is where the whole log is read.
+
+[integration test]
+Walk a sample through a connection; records nothing
+test the stripe connection
+does my clickbank integration work
+test an integration
+try a connection without recording a sale
+send a test through webhook 3
+check that the shopify hookup works
+test connection
+run a sample sale through paypal without counting it
+make sure our postback connection works
+verify the jvzoo link up
+is the paddle connection set up right, try it
+test the postbacks
+trial run of an integration
+try the ad account connection
+integration test
+test my webhook
+send a test event to a webhook
+check the ipn secret key works
+Walks a sample through one connection and says how each step went; no click, conversion or sale is
+recorded. For a provider that notifies this install, and for postbacks, the sample is made and read
+on the server and nothing is sent. For the others something is sent to the real address, once: a
+webhook gets one webhook.test event, a destination a made-up conversion its platform does not
+count, an ad account one read. sends says what, and `p202 integration get <key>` says it before you

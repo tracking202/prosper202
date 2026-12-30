@@ -1,0 +1,69 @@
+[brief show]
+Print last week's brief
+how did last week go
+weekly summary
+show me the weekly brief
+last week in short
+read me monday's brief
+what happened last week compared with the week before
+weekly report of clicks, cost and profit
+sum up my week
+the monday summary
+week in review
+give me last week's results in a paragraph
+weekly digest
+what would the monday email say
+print this week's brief
+recap of the past week
+i was on vacation last week, catch me up on the numbers
+weekly performance recap
+weekly brief
+brief show
+last week in one read
+what made and lost the most last week
+Prints your own account's brief as text; --json answers the figures behind it as well. It sends and
+changes nothing.
+
+[brief set]
+Turn the Monday brief on or off
+email me a weekly summary every monday
+stop the weekly brief
+send the weekly summary to slack every monday
+turn on the monday brief
+i don't want the weekly email any more
+start sending me a weekly digest
+switch off the monday summary
+sign me up for the weekly recap
+enable the weekly report email
+unsubscribe from the monday brief
+disable the weekly brief for user 3
+get a summary of last week in my inbox every monday morning
+mail the finance team's user a summary each monday
+turn the weekly brief back on
+have the numbers sent to me at the start of each week
+no more monday mails
+schedule a weekly summary
+weekly brief off
+brief set
+send me the brief every monday morning
+turn the weekly brief on or off
+The first one goes out the next Monday from 6 AM in the account's time zone. Slack, Telegram and email
+are turned on and off with `p202 alert set`.
+
+[brief status]
+Whether the brief is sent, when, and where to
+is the weekly brief turned on
+when does the next monday brief go out
+why didn't i get the weekly summary
+where is the weekly brief sent
+did last monday's brief go out
+is the weekly email on or off
+who receives the weekly digest
+check whether the monday summary is enabled
+monday's brief never arrived, find out why
+which channels does the brief go to
+when was the weekly report last sent
+weekly brief status
+am i signed up for the weekly recap
+brief status
+problem says why the last one due was not sent.

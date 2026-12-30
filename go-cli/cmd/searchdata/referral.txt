@@ -1,0 +1,196 @@
+[referral claim create]
+Sign the clicks sent to a merchant
+make a claim for the clicks we sent to a store
+prove to a merchant that we sent them traffic
+sign our clicks to shop.example for october
+create a referral claim
+evidence for clicks sent to an advertiser
+the advertiser says no sales came from us, make a signed record of our clicks
+put together proof of referrals to a merchant
+new referral claim
+claim for the traffic we referred last month
+referral claim create
+sign a referral claim
+prove which clicks I sent a merchant
+claim the clicks sent to a shop
+Signs the clicks the campaigns sent in the period and keeps the claim. A claim is evidence for a
+question about a missing sale, never a bill: it names clicks and their commitments, no address or cost.
+Bot and filtered clicks are left out unless --include-excluded. At most 5,000 clicks a claim.
+
+[referral claim list]
+List claims
+referral claims we made
+list my referral claims
+which merchants did we send a claim to
+past claims
+show referral claims
+all signed click claims
+claims made this year
+see every claim about referred clicks
+claims against merchants
+referral claim list
+
+[referral claim get]
+Get a claim
+show referral claim 4
+open a claim
+read one referral claim
+the document for claim 12
+get the signed claim for shop.example
+details of a referral claim
+download a claim so i can send it to the merchant
+view claim 3
+print the claim i made for october
+referral claim get
+
+[referral click]
+A click's token and evidence
+what proof do we have for click 9912
+referral token of a click
+evidence that this click reached the merchant
+show a click's referral record
+did the merchant acknowledge click 77
+look up the token for a click
+a click's ledger entry
+proof for one referred click
+which receipts belong to this click
+the referral evidence for click 5
+referral click
+evidence that a click was sent
+merchant receipt for a click
+Its token, its ledger record with the nonce that opens it, and the evidence for it, strongest first:
+merchant receipts, conversions, arrival acknowledgements.
+
+[referral key]
+Published keys
+show our referral signing key
+which public key do merchants check our tokens with
+our published referral keys
+referral public key
+key document for referrals
+what's our referrer id
+where is our referral key published
+list the keys our referral tokens are signed with
+referral keys
+referral key
+The key document a merchant checks your tokens and claims with; the public copy is at
+/.well-known/referral-keys/ on your tracking domain.
+
+[referral key rotate]
+Replace the signing key
+rotate the referral signing key
+new referral key
+our referral key leaked, revoke it
+replace the key that signs our referral tokens
+regenerate the referral key
+roll the referral signing key
+someone got hold of our referral private key
+change the referral key
+make a fresh key for referral tokens
+referral key rotate
+Makes a new signing key and has the old one vouch for it, so your referrer id stays. With --revoke
+the old key is marked as leaked: everything it signed stops counting, claims included.
+
+[referral ledger]
+The event ledger's head
+latest entry in the referral ledger
+referral ledger head
+how long is the referral ledger
+current state of the event ledger
+the newest hash of the referral ledger
+is the referral ledger on
+top of the event ledger
+show the referral ledger
+when was the ledger head last witnessed
+referral ledger
+
+[referral ledger verify]
+Check the whole chain
+verify the referral ledger
+is the referral ledger intact
+check the event ledger for tampering
+validate the referral chain
+prove the referral ledger was not edited
+does every ledger record hold
+check signatures in the referral ledger
+recheck the event ledger
+make sure the ledger chain isn't broken
+referral ledger verify
+verify the event ledger
+was the click record tampered with
+Reads the whole ledger and reports each entry, record or signature that does not hold. Fails when there is one.
+
+[referral receipts]
+Merchant receipts
+receipts from merchants
+which merchants confirmed our referrals
+did a store send a receipt for click 77
+list referral receipts
+acknowledgements from merchants
+sales the merchant signed for
+merchant confirmations of our clicks
+signed receipts we got
+arrival acknowledgements from stores
+referral receipts
+
+[referral register]
+List your keys at the registry
+register our domain with the referral registry
+publish our referral keys to the registry
+get listed in the referral registry
+sign up at the key registry
+register as a referrer
+add our referral key to the registry
+we changed our tracking domain, register again with the registry
+list our tracking domain as a referrer
+registry sign up for referral tokens
+referral register
+Signs a registration for your tracking domain and sends it to the registry in the settings (--registry-url), which reads your keys there and lists them. Run it again after a change of tracking domain.
+
+[referral resolve]
+Look a referrer up
+who is this referrer
+look up a referrer id
+which company does this referral token belong to
+find a referrer in the registry
+resolve referrer r_abc
+what domain is behind this referrer id
+identify a referrer
+check a referrer's keys
+lookup of a referral id
+referral resolve
+
+[referral settings]
+Token, ledger, witness and registry settings
+referral token settings
+are referral tokens turned on
+is our referral token sent in the subid
+show referral settings
+which registry do we use for referrals
+is a witness set for the ledger
+how are referral tokens configured
+referral tokens page
+check the referral configuration
+referral settings
+send a signed token as the subid
+is the event ledger on
+
+[referral settings set]
+Change the settings
+turn on referral tokens
+send the referral token on my links
+switch off the referral ledger
+set the registry url for referrals
+stop sending referral tokens
+use a witness for the ledger
+change referral settings
+let other installs register in our registry
+point referrals at a different registry
+enable the event ledger
+put referral tokens in the subid
+referral settings set
+turn referral tokens on
+put the token on my links
+--emit-token=true sends the token in [[subid]] on every link of your account; before you do, check
+that your networks keep 40 characters. [[t202ref]] in one offer URL does the same for that link alone.
+The other settings are the install's and need an admin.

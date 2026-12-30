@@ -906,3 +906,35 @@ clear the attribution failures by running them again
 found and fixed what last_error complained about, so push all the failed conversions back through the credit worker
 model change errored halfway through, make it due and let the worker take another swing immediately
 twelve conversions show failing in the attribution backlog, give all of them one more attempt right away
+
+[attribution journeys list]
+List conversions by journey, newest first
+conversions this traffic source was part of
+last ten sales that facebook had a hand in
+which sales did google touch anywhere on the way
+sales a source assisted
+recent conversion paths
+list customer journeys
+multi-touch journeys this month
+how many clicks did people make before buying, sale by sale
+show the paths behind recent conversions
+sales where account 4 was one of the touches but not the last
+conversions with more than one click in their journey
+what journeys led to sales last week
+assisted conversions for traffic source 3
+every sale with a click from native somewhere before it
+journey list
+did tiktok take part in any of the latest sales
+list journeys touched by source account 12
+sales that began on one source and closed on another
+paths to purchase
+recent buyers and the number of ads they came through
+touchpoints before each sale
+all conversions with their journeys for october
+which sales had email in the path
+attribution journeys list
+sales a traffic source was part of
+conversions a source touched
+conversions a source assisted
+recent conversions credited to another source
+Lists the conversions in the range with the shape of each one's journey, newest first.
