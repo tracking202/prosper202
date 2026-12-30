@@ -932,6 +932,22 @@ recent buyers and the number of ads they came through
 touchpoints before each sale
 all conversions with their journeys for october
 which sales had email in the path
+conversions with the whole path in front of them
+show buyers' paths, newest first
+latest sales and how many touches each took
+did google contribute to these sales even if it wasn't last
+sales in september that passed through facebook at some point
+list the conversions source 7 took part in
+which conversions had native ads anywhere in the path
+sales where the first click came from somewhere else
+how long are the paths to a sale lately
+customer paths
+conversion paths for the last 30 days
+list of sales with number of clicks and sources in each
+show me sales the email account helped along
+which recent orders came through more than one source
+sales with an assist from pinterest
+was reddit involved in any conversion this week
 attribution journeys list
 sales a traffic source was part of
 conversions a source touched

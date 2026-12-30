@@ -788,6 +788,15 @@ review the plan for tracking signups and purchases on my site
 what would this list of website goals create
 try out a tracking plan
 goal plan preview
+would this tracking plan work
+try my website goals json
+show what the site's goal plan would create
+test a plan for tracking events on my store
+check my list of web events before saving it
+is the tracking plan valid
+preview website goals
+read through the plan for the site's goals
+simulate the website plan
 
 [goal plan apply]
 Apply reviewed website goals
@@ -802,3 +811,11 @@ the plan looks right, set up those website goals
 go ahead with the reviewed tracking plan
 install the site's goal plan
 goal plan apply
+save the tracking plan i checked
+make the website goals from this plan
+apply my reviewed goals
+start using the website tracking plan
+put the previewed site goals in place
+create all the goals in the plan
+write the goal plan
+apply the goal plan with its approval code

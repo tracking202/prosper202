@@ -975,6 +975,14 @@ is my hmac for the customer right
 expected cust_sig value for user abc
 my signed ids are refused, show what the signature ought to be
 make a customer signature with our identity key
+make an example cust_sig
+what signature should my site send for customer 88
+verify how i sign customer ids
+my cust_sig is rejected, what should it be
+sign customer id abc-1
+compare my hmac with yours
+generate a customer signature
+show the right signature for a customer id
 user identity-key sign
 Signs one customer id with the account's identity linking key and prints cust_sig, the
 text that was signed and the URL parameters to send. The signing happens here: the

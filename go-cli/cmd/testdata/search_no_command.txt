@@ -3,16 +3,11 @@ customers likely to leave
 retention of app users after day 7
 which prompts or topics are my ChatGPT ads showing against
 Create a new ad inside an existing ChatGPT ad group with a title, body and link.
-email me when a campaign loses more than $100 in a day
-ping slack when sales dry up
-List the configured alert rules so I can avoid creating a duplicate.
-Review the log of who changed what in the last 24 hours.
 undo the edit I just made
 is there a newer release
 reports look stale, rebuild them
 visitors who left the landing page without clicking through
 Save the current report's filters and columns under a name for later use.
-walk me through setting everything up the first time
 custom domain for my tracking links
 Build a lookalike audience on Meta from our best buyers.
 design a banner image for my new campaign
@@ -75,3 +70,8 @@ convert a Word document to markdown
 solve x squared minus 5x plus 6
 unsubscribe me from junk mail
 track my parcel from UPS
+phone me when the server room gets too hot
+buy a gift card for a customer
+Pick the font for my new website.
+hire a media buyer for the summer
+plan a team lunch for eight people

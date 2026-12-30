@@ -18,6 +18,21 @@ what am i hooked up to
 is anything disconnected
 overview of integrations
 which provider went silent
+status of all connections
+are my connections ok
+is shopify still sending orders
+what services are linked
+show every hookup and whether it works
+list all integrations
+which connection has errors
+do i have anything connected
+did any network stop talking to us
+broken connections
+connections with failures
+is everything still connected
+networks, stripe, webhooks: which are quiet
+overview of what sends us data
+which integrations are set up and which are not
 integration list
 are my integrations working
 which connection is failing
@@ -48,6 +63,18 @@ how is the connection to destination 2 doing
 recent errors on the digistore24 connection
 see one integration's log
 when did stripe last send something
+where do i point the shopify webhook
+show me the clickbank connection
+stripe endpoint url
+url for thrivecart notifications
+paddle connection details
+is a signing secret stored for stripe
+recent notifications from paypal
+what came in from kiwify lately
+tell me about the buygoods connection
+which address goes in jvzoo's settings
+status of webhook 3
+errors on one connection
 integration get
 Shows one connection with its newest 10 events, each with why it failed, and the URLs its provider
 is given. secret says whether one is stored and what it does, never the secret; previous_expires_at
@@ -69,8 +96,17 @@ is the paddle connection set up right, try it
 test the postbacks
 trial run of an integration
 try the ad account connection
-integration test
+try out the clickbank connection
+does the stripe hookup work
+send a sample notification from shopify
+check the connection with a fake order that isn't saved
 test my webhook
+test destination 2's connection
+try the paddle integration with a sample
+prove that the thrivecart connection works
+is the connection good, run a test
+test whether our server gets webhooks
+integration test
 send a test event to a webhook
 check the ipn secret key works
 Walks a sample through one connection and says how each step went; no click, conversion or sale is

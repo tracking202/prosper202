@@ -18,6 +18,21 @@ recap of the past week
 i was on vacation last week, catch me up on the numbers
 weekly performance recap
 weekly brief
+how was last week
+how did we do last week compared to the one before
+show the monday report
+summary of the last seven days in words
+what were the highlights of the week
+which campaigns moved most last week
+write me the weekly update for the team
+week over week summary
+print the weekly summary
+short report on last week
+tell me how the week went
+weekly numbers in plain english
+what changed since the week before
+i missed monday's email, show it here
+the week at a glance
 brief show
 last week in one read
 what made and lost the most last week
@@ -44,6 +59,20 @@ have the numbers sent to me at the start of each week
 no more monday mails
 schedule a weekly summary
 weekly brief off
+i want a weekly report by email
+sign up for a monday summary
+send a weekly report every monday
+get the weekly numbers by telegram
+stop sending the monday report
+cancel the weekly digest
+begin weekly reporting
+turn on weekly reports for user 8
+turn off the weekly report
+every monday send me how last week went
+automatic weekly report
+weekly update to slack, please switch it on
+quit the monday mail
+put me on the weekly summary
 brief set
 send me the brief every monday morning
 turn the weekly brief on or off
@@ -65,5 +94,14 @@ which channels does the brief go to
 when was the weekly report last sent
 weekly brief status
 am i signed up for the weekly recap
+am i getting the monday report
+is the weekly summary set to go out
+did the weekly report send
+why is there no weekly email
+when will i get the next weekly report
+weekly report on or off
+to which address is the monday report mailed
+did slack get the weekly summary
+last weekly brief sent on
 brief status
 problem says why the last one due was not sent.

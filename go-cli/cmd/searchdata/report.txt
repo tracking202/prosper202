@@ -3022,8 +3022,20 @@ opt-out purchases this month
 buyers who denied tracking
 how big is the hole in my numbers left by cookie refusals
 count sales from visitors who declined tracking on campaign 4
-report refused-sales
 sales from people who declined cookies
+how much revenue is untracked because of consent
+buyers who clicked reject on the banner
+conversions without consent
+how many orders came from visitors who said no
+sales that belong to no ad because tracking was declined
+no-consent revenue by day
+refused tracking but bought
+sales outside my reports because of privacy choices
+number of anonymous sales from the pixel
+gdpr opt-outs who purchased
+missing sales explained by consent
+total value of sales with tracking refused
+report refused-sales
 how many sales without consent
 how many buyers opted out
 sales that were not tracked

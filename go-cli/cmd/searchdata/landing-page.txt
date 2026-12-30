@@ -744,6 +744,18 @@ close the page a/b test in favor of the winner
 landing page test has a winner, switch to it
 all visitors should see the better page now
 roll out the winning lander
+use the winning lander for everyone
+stop the page test and keep the winner
+landing page a won, send all traffic there
+make version b the only page people see
+the page test has a clear winner, roll it out
+finish the split test on landing page 3
+winner gets all visitors on the lander
+drop the losing variants of my page to zero
+the new page converts better for sure, move everyone to it
+apply the result of the landing page test
+show what sending everyone to the winner would do
+wrap up the headline test on the page
 landing-page send-to-winner
 send everyone to the winner
 end a split test

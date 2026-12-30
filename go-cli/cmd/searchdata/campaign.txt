@@ -764,6 +764,26 @@ my campaigns side by side
 find campaigns named summer and show their numbers
 the campaign overview page
 which campaigns are idle and which are earning
+every campaign with stats, even those with no traffic
+show me all offers and their results
+how are my campaigns doing
+which offers got no clicks this week
+campaigns with revenue and profit in one table
+offers ranked by roi
+list all campaigns and their conversions
+performance of each offer
+all campaigns, last 30 days, with cost
+results for campaigns whose name has keto in it
+campaign results sorted by clicks
+one line per campaign
+quick table of what each offer earned
+show campaigns together with their figures
+stats next to each campaign
+offers and epc
+my whole campaign list with today's numbers
+dead campaigns with zero clicks next to the live ones
+page two of the campaign figures
+campaign scoreboard
 campaigns with no traffic
 every campaign with its stats
 campaigns that got no clicks
@@ -798,6 +818,29 @@ wire up a new offer end to end
 put together a campaign with all its parts
 i just got approved for an offer, set everything up so i can buy traffic tonight
 make a new campaign and landing page and hand me the url for my ad
+set up a campaign
+set up my first campaign
+start a new offer with everything it needs
+get a link for a new offer in one go
+i want to promote this offer on facebook, set it up
+here's my affiliate link and payout, build the campaign
+create campaign with traffic source and lander together
+add an offer and give me the ad link
+new offer, new lander, existing source, one link
+set up tracking for a product
+do the full setup for a new offer
+make all the pieces for a new campaign
+create a campaign from the taboola template
+prepare tracking for a launch
+put this offer live in the tracker
+launch campaign with template
+quickly add an offer from cj and link it to google ads
+i have a landing page and an offer, connect them and hand me the url
+add offer and tracking url
+onboard a new offer
+bundle: category, campaign, lander, tracker
+what would it create if i set up this offer, don't create it yet
+all in one campaign creation
 campaign setup
 set up a whole campaign
 campaign with its landing page and link in one go
@@ -825,6 +868,18 @@ list offer network presets
 see the ready-made traffic sources
 what tokens go in a google ads link
 template list
+presets for traffic sources
+what platforms can i pick when making a campaign
+is maxbounty in your list of networks
+which networks do you know the postback for
+known ad platforms and their macros
+show templates for google ads and meta
+what's the subid parameter for impact
+postback format of each network
+which macros should i put in a reddit ads url
+do you support pinterest
+native ad network presets
+supported networks
 ad platform tokens
 tracking macros for an ad platform
 network postback macros

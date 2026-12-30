@@ -41,11 +41,13 @@ type orderForm struct{ verbs, things, extras string }
 var actsOnAll = map[string]bool{"agent-guard kill": true, "agent-guard reset": true, "system isp-lookup disable": true,
 	"system retention delete-before": true, "system retention set": true, "conversion reset-subids": true, "rotator set-rules": true,
 	"maxx experiment set-sections": true, "conversion postback-auth rotate": true, "conversion saved-postback apply-mode": true,
-	"ltv offer-pools apply": true, "mcp uninstall": true}
+	"ltv offer-pools apply": true, "mcp uninstall": true, "system edge key revoke": true, "system autocron disable": true,
+	"audit retention set": true, "referral key rotate": true}
 
 // onTheInstall are those of them that act for every account. "My clicks" are
 // one account's.
-var onTheInstall = map[string]bool{"system isp-lookup disable": true, "system retention delete-before": true, "system retention set": true}
+var onTheInstall = map[string]bool{"system isp-lookup disable": true, "system retention delete-before": true, "system retention set": true,
+	"system edge key revoke": true, "system autocron disable": true, "audit retention set": true, "referral key rotate": true}
 
 const (
 	deleteOrder = "delete|remove|erase|wipe|wipe out|purge|trash|discard|revoke|scrap|ditch|nuke|get rid of|throw away|throw out"
@@ -82,6 +84,7 @@ var orderForms = map[string][]orderForm{
 	"app rotate-token":               {{rotateOrder, "app's token|token of app|token for app|app token of app|app token for app", ""}},
 	"attribution export delete":      {{deleteOrder, "attribution export", ""}},
 	"attribution model delete":       {{deleteOrder, "attribution model", ""}},
+	"audit retention set":            {{"set|change|edit|update", "audit retention|audit log retention|audit log retention period|audit trail retention", "to|to a|day|month|year"}},
 	"campaign delete":                {{deleteOrder, "campaign", ""}},
 	"campaign replace-url": {{"replace|rewrite|swap|change|update|edit", "campaign url in bulk|offer url in bulk|url of all campaign|url on all campaign|url in all campaign|url across campaign|offer url+", ""}, {"replace", "# with # in offer url+|# with # in all offer url+|# with # in every offer url|" +
 		"# with # in all campaign url+|# with # in every campaign url", ""}, {"undo|revert", "url change|bulk url change|url replacement|url rewrite", ""}},
@@ -106,24 +109,34 @@ var orderForms = map[string][]orderForm{
 	"destination delete":               {{deleteOrder, "destination|conversion destination|ga4 destination|google ad destination|meta destination|tiktok destination|linkedin destination|chatgpt ad destination|microsoft ad destination|microsoft advertising destination", ""}},
 	"destination geo-bids":             {{"write|push|send|apply", geoBids + "|" + "geo bid to google ad|geo bid to google|geo bid change to google ad|geo bid change to google|geo bid change to google ad campaign|geo bid to google ad campaign", ""}},
 	"destination set-strategy":         {{"turn on|switch on|enable|activate|turn back on|switch back on|" + offOrder + "|change|edit|update|delete|remove", optimizationStrategy, ""}},
-	"forecast-event delete":            {{deleteOrder, "forecast event", ""}},
-	"goal campaign remove":             {{deleteOrder, "goal from campaign|campaign from goal", ""}},
-	"goal delete":                      {{deleteOrder + "|archive", "goal", ""}},
-	"landing-page delete":              {{deleteOrder, "landing page|lander|lp", ""}},
-	"ltv company delete":               {{deleteOrder, "company|ltv company", ""}},
-	"ltv company merge":                {{mergeOrder, "company", "two|both|duplicate|into|with|together|company|that|are|the|same"}},
-	"ltv customer alias remove":        {{deleteOrder, "alias|customer's alias|ltv customer alias|customer's identifier|alias from customer|identifier from customer|alias of customer", ""}},
-	"ltv customer erase":               {{deleteOrder + "|anonymize", "customer|ltv customer|customer's data!|customer's personal data!|customer record|personal data! of customer|data! of customer", ""}},
-	"ltv customer merge":               {{mergeOrder, "customer|customer record", "two|both|duplicate|into|with|together|customer|that|are|the|same|person"}},
-	"ltv fields delete":                {{deleteOrder, "custom field|ltv field|customer field|customer custom field", ""}},
-	"ltv integrations delete":          {{deleteOrder + "|disconnect", "integration|ltv integration|integration record|stripe integration|paddle integration", ""}},
-	"ltv offer-pools apply":            {{"publish|apply", "offer pool|offer pool policy", ""}},
-	"ltv product delete":               {{deleteOrder, "product|ltv product|catalog product|product from catalog", ""}},
-	"ltv webhooks delete":              {{deleteOrder, "webhook|ltv webhook", ""}},
-	"ltv webhooks rotate-secret":       {{rotateOrder + "|change", "webhook's secret|webhook's signing secret|ltv webhook secret|secret of webhook|signing secret of webhook|secret on webhook|signing secret on webhook", ""}},
-	"maxx experiment archive":          {{"archive", experiment, ""}},
-	"maxx experiment delete":           {{deleteOrder, experiment + "|draft experiment|archived experiment", ""}},
-	"maxx experiment pause":            {{pauseOrder, experiment, ""}},
+	"extension deactivate":             {{offOrder, anExtension, ""}},
+	"extension rollback":               {{"roll back|revert|downgrade|undo", anExtension + "|extension upgrade|extension update|upgrade of extension", ""}},
+	"extension rotate-credentials": {{rotateOrder, "extension's credential+|extension's key|extension's api key|extension's signing secret|credential+ of extension|credential+ for extension|" +
+		"api key of extension|api key for extension|signing secret of extension", ""}},
+	"extension uninstall":        {{"uninstall|" + deleteOrder, anExtension, ""}},
+	"forecast-event delete":      {{deleteOrder, "forecast event", ""}},
+	"goal campaign remove":       {{deleteOrder, "goal from campaign|campaign from goal", ""}},
+	"goal delete":                {{deleteOrder + "|archive", "goal", ""}},
+	"goal plan apply":            {{"apply|approve|accept", "goal plan|website goal plan|tracking plan|website tracking plan", ""}},
+	"journal delete":             {{deleteOrder, "journal entry|entry from journal|entry in journal|journal note|note from journal|note in journal", ""}},
+	"landing-page delete":        {{deleteOrder, "landing page|lander|lp", ""}},
+	"ltv company delete":         {{deleteOrder, "company|ltv company", ""}},
+	"ltv company merge":          {{mergeOrder, "company", "two|both|duplicate|into|with|together|company|that|are|the|same"}},
+	"ltv customer alias remove":  {{deleteOrder, "alias|customer's alias|ltv customer alias|customer's identifier|alias from customer|identifier from customer|alias of customer", ""}},
+	"ltv customer erase":         {{deleteOrder + "|anonymize", "customer|ltv customer|customer's data!|customer's personal data!|customer record|personal data! of customer|data! of customer", ""}},
+	"ltv customer merge":         {{mergeOrder, "customer|customer record", "two|both|duplicate|into|with|together|customer|that|are|the|same|person"}},
+	"ltv fields delete":          {{deleteOrder, "custom field|ltv field|customer field|customer custom field", ""}},
+	"ltv integrations delete":    {{deleteOrder + "|disconnect", "integration|ltv integration|integration record|stripe integration|paddle integration", ""}},
+	"ltv offer-pools apply":      {{"publish|apply", "offer pool|offer pool policy", ""}},
+	"ltv offer-tests pause":      {{pauseOrder, offerTest, ""}},
+	"ltv offer-tests publish":    {{"publish|activate", offerTest, ""}},
+	"ltv reconcile apply":        {{"apply|commit|resume", "reconcile batch|reconciliation batch|reconciliation|billing reconciliation|billing batch", ""}},
+	"ltv product delete":         {{deleteOrder, "product|ltv product|catalog product|product from catalog", ""}},
+	"ltv webhooks delete":        {{deleteOrder, "webhook|ltv webhook", ""}},
+	"ltv webhooks rotate-secret": {{rotateOrder + "|change", "webhook's secret|webhook's signing secret|ltv webhook secret|secret of webhook|signing secret of webhook|secret on webhook|signing secret on webhook", ""}},
+	"maxx experiment archive":    {{"archive", experiment, ""}},
+	"maxx experiment delete":     {{deleteOrder, experiment + "|draft experiment|archived experiment", ""}},
+	"maxx experiment pause":      {{pauseOrder, experiment, ""}},
 	"maxx experiment publish": {{"publish", experiment, ""},
 		// "Start an experiment" asks for a new one.
 		{"launch|start", "the experiment|this experiment|my experiment|our experiment|that experiment|experiment #|the maxx experiment|this maxx experiment|my maxx experiment|maxx experiment #|" +
@@ -137,12 +150,18 @@ var orderForms = map[string][]orderForm{
 	"ppc-account pixel delete":    {{deleteOrder, "traffic source account's pixel|ppc account's pixel|pixel from traffic source account|pixel from ppc account", ""}},
 	"ppc-network delete":          {{deleteOrder, "traffic source|ppc network", ""}},
 	"ppc-network variable delete": {{deleteOrder, "custom variable|ppc network variable|traffic source's variable|traffic source's custom variable|variable from traffic source|custom variable from traffic source", ""}},
-	"review-plan delete":          {{deleteOrder, "review plan", ""}},
-	"rotator delete":              {{deleteOrder, "rotator|redirector", ""}},
-	"rotator rule-delete":         {{deleteOrder, "rotator's rule|redirector's rule|routing rule|rule from rotator|rule from redirector|rule of rotator|rule of redirector|routing rule from rotator|routing rule from redirector", ""}},
-	"rotator set-rules":           {{"set|replace|reorder|rewrite", "rotator's rule+|redirector's rule+|rule+ of rotator|rule+ of redirector|rule+ on rotator|rule+ on redirector|rule+ for rotator|rule+ for redirector", ""}},
-	"spend sync disable":          {{offOrder, "spend sync|hourly spend sync|hourly spend pull|spend pull|cost sync", ""}},
-	"system isp-lookup disable":   {{offOrder, "isp lookup|system isp lookup|carrier lookup|isp and carrier lookup", ""}},
+	"privacy delete": {{deleteOrder + "|forget", "person|visitor|person's data!|visitor's data!|person's personal data!|visitor's personal data!|" +
+		"data! of person|data! of visitor|personal data! of person|personal data! of visitor", ""}},
+	"privacy dismiss":           {{"dismiss|reject|decline|turn down|discard|ignore", "deletion request|privacy request|data deletion request|erasure request|visitor's deletion request", ""}},
+	"referral key rotate":       {{rotateOrder, "referral key|referral signing key", ""}},
+	"review-plan delete":        {{deleteOrder, "review plan", ""}},
+	"rotator delete":            {{deleteOrder, "rotator|redirector", ""}},
+	"rotator rule-delete":       {{deleteOrder, "rotator's rule|redirector's rule|routing rule|rule from rotator|rule from redirector|rule of rotator|rule of redirector|routing rule from rotator|routing rule from redirector", ""}},
+	"rotator set-rules":         {{"set|replace|reorder|rewrite", "rotator's rule+|redirector's rule+|rule+ of rotator|rule+ of redirector|rule+ on rotator|rule+ on redirector|rule+ for rotator|rule+ for redirector", ""}},
+	"spend sync disable":        {{offOrder, "spend sync|hourly spend sync|hourly spend pull|spend pull|cost sync", ""}},
+	"system autocron disable":   {{offOrder, "autocron|system autocron", ""}},
+	"system edge key revoke":    {{deleteOrder, "edge key", ""}, {"disconnect|cut off", "edge", ""}},
+	"system isp-lookup disable": {{offOrder, "isp lookup|system isp lookup|carrier lookup|isp and carrier lookup", ""}},
 	// It deletes what is from before a day and keeps the day, so "the click data
 	// from today" is what it leaves.
 	"system retention delete-before": {{deleteOrder, "old click data|old click+|all old click+|all old click data|click data before @|click data from before @|click data older than @|" +
@@ -170,7 +189,9 @@ const (
 	optimizationStrategy = "optimization strategy|optimization rule|chatgpt strategy|chatgpt ad strategy|chatgpt ad strategy rule|chatgpt optimization strategy|chatgpt ad optimization strategy|" +
 		"chatgpt ad optimization rule|openai strategy|openai ad strategy|openai optimization strategy|openai ad optimization strategy|strategy of destination|strategy on destination|" +
 		"strategy for destination|strategy from destination|optimization strategy of destination|optimization strategy on destination|optimization strategy for destination|optimization strategy from destination"
-	experiment = "experiment|maxx experiment|maxx test"
+	experiment  = "experiment|maxx experiment|maxx test"
+	offerTest   = "offer test|offer experiment|next offer test|next offer experiment"
+	anExtension = "extension|plugin|add-on"
 )
 
 const politeClosings = "please|pls|thanks|thank you|now|right now|immediately|asap|from prosper202|in prosper202|,"

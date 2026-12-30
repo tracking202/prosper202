@@ -180,7 +180,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised for `p202 reconcile`, bringing it to 48,459.
 // Raised for `p202 migrate`, bringing it to 48,625.
 // `p202 setup audit` fits in it.
-const briefCatalogBudget = 48800
+// Raised for `p202 destination strategy` and `set-strategy`, bringing it to 48,844.
+const briefCatalogBudget = 48900
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

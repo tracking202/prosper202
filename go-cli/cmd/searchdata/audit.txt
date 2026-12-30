@@ -28,6 +28,31 @@ audit trail
 the payout is different today and nobody admits it, who was it
 changes by one user between two dates
 who added this traffic source
+who did what
+who changed this campaign
+what did mike change yesterday
+who turned the tracker off
+someone deleted a rotator, who
+activity by user
+show edits from last week
+admin actions
+login and settings changes log
+recent edits
+which user modified the payout
+list all changes made by the api key user
+changes to api keys
+when was landing page 4 last edited and by whom
+the offer url got swapped, find who did it
+log of every create, update and delete
+what happened to campaign 40, someone edited it
+security log
+recent changes in the account
+show me each change to the traffic sources this month
+who removed the postback
+was this changed by a person or by the api
+find the edit that broke the redirect
+export the audit log for october
+who gave user 9 admin rights
 audit list
 who changed a campaign
 who deleted a tracker
@@ -51,6 +76,14 @@ check the audit log's retention
 show how long entries about changes are stored
 length of time audit entries stay
 audit retention
+how old is the oldest audit entry allowed to be
+are change records deleted after a while
+retention of the activity log
+do we ever purge the audit trail
+for how many days can i look back at who changed what
+is there a limit on audit history
+audit history length
+when do audit entries expire
 audit retention show
 
 [audit retention set]
@@ -69,6 +102,14 @@ let audit entries expire after 400 days
 audit retention of 730 days
 make the audit trail permanent
 update the audit log retention period
+delete audit entries older than 180 days automatically
+stop deleting audit history
+keep activity records for five years
+limit the activity log to six months
+our policy is 400 days of audit logs, set that
+make audit history shorter
+raise audit retention to three years
+turn off trimming of the audit log
 audit retention set
 how long audit entries are kept
 For the whole install. The cron job removes the entries, which cannot be recovered, and logs that it did.
@@ -91,6 +132,15 @@ audit log tamper check
 recompute the audit hashes
 did somebody rewrite the audit history
 test the audit log against the head i noted in june
+is the activity log trustworthy
+can we prove nobody edited the logs
+check that the audit entries still match their hashes
+did anyone delete lines from the audit log
+run the integrity check on the change log
+audit chain broken?
+security team wants proof the log is complete
+verify log integrity
+compare the audit log with the hash i saved
 audit verify
 was the audit log tampered with
 check the audit log's hash chain

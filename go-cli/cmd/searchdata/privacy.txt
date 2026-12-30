@@ -14,10 +14,22 @@ a user wrote in asking for all their data
 get all records on one visitor
 right of access
 collect what we have on jane so i can send it to her
+someone wants to know what we store about them
+give this person their data
+a person asked for a copy of their information
+export personal data
+what information do we keep on this visitor
+gdpr export
+answer an access request
+collect a visitor's data into a file
+all data for the person with this email
+download everything on one visitor
+personal data for click 440's visitor
+dsar
+data portability request
 privacy export
 what do we hold about this person
 data access request
-gdpr export
 Answers a person who asks what you hold about them: their clicks, conversions, consent
 choices, identity links, app installs and customer records, as JSON on stdout. Name them
 with one of --visitor-id, --click-id, --email, --email-sha256 or --request-id.
@@ -39,6 +51,20 @@ honor a data deletion request
 forget this person
 a customer emailed asking to be erased from our records
 delete a visitor
+someone wants to be removed from our system
+delete all data about a person
+gdpr delete
+visitor asked to be deleted
+remove a person's data for good
+erase a visitor
+delete personal data of a visitor
+a buyer wants us to forget everything about them
+carry out erasure request 7
+clear all records of one person
+person withdrew consent and wants their history gone
+delete the data behind this email
+forget a visitor
+what would deleting this person's data remove
 privacy delete
 a visitor wants to be forgotten
 erase a person's data
@@ -64,6 +90,17 @@ record of every erasure we did
 pending erasure requests
 data subject requests
 privacy request log
+has anyone asked for their data to be deleted
+list deletion requests
+unanswered privacy requests
+open gdpr requests
+privacy inbox
+who requested erasure this month
+show past data exports
+what privacy requests are waiting for me
+did we handle all erasure requests
+which deletions are only partly done
+requests from the privacy page
 privacy requests
 visitors asking to be deleted
 Lists each export and deletion that was run (by whom, when, how it ended, how much it
@@ -83,6 +120,15 @@ decline a visitor's deletion request
 throw out junk erasure requests
 dismiss privacy requests 3 to 40
 refuse a made up gdpr request
+decline the deletion request
+these privacy requests are spam
+get rid of the fake deletion requests
+don't carry out request 9, turn it down
+clear bogus privacy requests from the list
+reject erasure request 14
+close privacy requests without deleting
+bots filled in the privacy form, dismiss those
+throw away spam deletion requests
 privacy dismiss
 clear fake deletion requests
 too many made-up privacy requests

@@ -20,6 +20,27 @@ scan for leaks in my funnel setup
 is tracking code missing from any lander
 double check all my links and offers before launch
 tracking audit
+am i losing sales because of a setup mistake
+look for holes in my setup
+find everything that is broken in my links
+review the account for problems
+is every link set up properly
+check all my campaigns for tracking errors
+what is costing me money in my setup
+which links don't pass a click id
+are there dead rules in my redirectors
+inspect the account before i scale
+setup review
+list misconfigured campaigns
+before i put real budget behind this, look for mistakes
+go over all trackers, pages and offers and tell me what's off
+which offer urls forgot the subid
+tracking code check across all landers
+problems in my setup ranked by how bad they are
+make sure nothing leaks before the big launch
+any traffic going nowhere
+inspect my funnels for broken parts
+sanity check of the entire setup
 setup audit
 audit my tracking setup
 what is wrong with my setup
@@ -46,6 +67,24 @@ test tracking
 try the pixel i pasted into the network
 send a test conversion that won't show in reports
 does the tracking domain redirect and record
+try a fake click and a fake sale
+is conversion tracking working, test it
+do a test conversion
+make sure a sale gets counted
+test whether my postback works
+run the tracking self test
+check click and postback from start to finish
+do a full test without spending money
+test my network's postback url
+fire one click and one conversion for me as a test
+are conversions recorded when the network calls
+i pasted the postback at my network, does it work
+will my first sale show up
+self test
+test click test sale
+verify tracking end to end
+send a pretend sale through
+confirm the redirect passes a subid and the postback finds it
 setup check
 verify my tracking
 test click and test sale
@@ -74,6 +113,23 @@ quick look at whether tracking is ok
 is my tracking domain fine
 latest click and sale times
 has the tracker gone quiet
+is tracking alive
+no conversions today, is something broken
+when did we last record a click
+are we still getting postbacks
+is anything coming in
+tracker status
+is the cron job on time
+did the postbacks stop
+my reports look empty, is tracking on
+has tracking been working this week
+check that clicks and sales are flowing
+last sale recorded when
+is prosper202 ok
+is the tracking domain working
+tracking up or down
+state of the tracker
+did we lose tracking last night
 setup health
 are clicks being recorded
 tracking status
@@ -99,6 +155,24 @@ have i finished setting up
 new here, how do i begin
 what's left before i can track my first sale
 guide me through my first campaign
+where do i start
+what's the next step
+i'm new, what should i do
+first time here
+help me get started
+show me the setup checklist
+what do i still have to set up
+setup steps
+am i ready to run traffic
+guide me through the start
+how do i begin tracking
+i just signed in for the first time
+what have i done so far
+beginner steps
+walk through first time setup
+which step comes after adding a traffic source
+how to use prosper202 for the first time
+have i done all the starting steps
 setup progress
 Reads the five first-run steps: traffic source, campaign, tracking link, first click and first
 sale (a test one counts). `next` is the first step left, `complete` says none is, and

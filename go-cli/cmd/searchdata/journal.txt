@@ -18,6 +18,23 @@ remember that we cut the payout in march
 put this idea on record before we test it
 new journal entry
 campaign note
+write this down
+save a note about campaign 14
+log what i did today
+make an entry that i cut bids by 10 percent
+note the reason for the pause
+record my plan for next week's test
+i expect ctr to rise 10 percent, write the experiment down
+keep a diary entry
+document the change i just made
+put a proposal in the log: raise the cap to 300
+remember this for later
+write up an idea to test
+start tracking an experiment in our notes
+leave a note for the team about the new lander
+note to self
+add a comment to campaign 6
+log a decision
 journal create
 record a proposal
 log a change an agent made
@@ -48,6 +65,22 @@ find an earlier note
 read our experiment log
 list proposals that were rejected
 which entries still have unconfirmed revenue
+what have we tried on this campaign
+notes about the summer offer
+read our notes
+show past experiments and how they ended
+find where we wrote about the bid cut
+which ideas are still open
+what did the assistant propose
+history of our decisions
+all notes from september
+search notes
+list everything we've tested
+did we ever test a longer headline
+experiments due for a verdict
+what was decided about native ads
+show entries with the tag bids
+diary of changes and why
 journal list
 agent journal
 what did the agent propose
@@ -71,6 +104,14 @@ get journal entry 9
 show me proposal 14 from the journal
 open the note with id 3
 read one note in full
+open note 15
+read the full entry on the bid cut
+show journal entry 22
+what's in entry 40
+see one note
+print entry 6
+read experiment 9 from the journal
+show that proposal in full
 journal get
 
 [journal update]
@@ -89,6 +130,16 @@ change the status of a proposal
 mark proposal 14 as rejected
 write down what happened with that experiment
 correct a journal entry
+add the result to entry 12
+change my note
+mark the proposal as applied
+the experiment won, note the outcome
+set entry 4 to stopped
+edit journal entry 8
+update the notes on that experiment
+close the experiment entry with its result
+rename a journal entry
+revenue is confirmed now, update the entry
 journal update
 Changes the fields given and leaves the rest. --clear empties one, e.g. --clear revenue.
 
@@ -104,6 +155,14 @@ delete entries 4 and 5 from the journal
 remove an experiment entry
 wipe a journal entry
 delete a note
+delete note 15
+that note was wrong, remove it
+remove journal entry 3
+delete my test entry
+clear out an old note
+drop entry 9 from the journal
+get rid of a journal entry
+delete several notes at once
 journal delete
 
 [journal export]
@@ -119,6 +178,14 @@ move our journal to another install
 all journal entries in one file
 take the journal with me
 export notes and experiments
+export my notes
+save all notes to a file
+copy of every journal entry
+download our experiment log
+journal backup
+notes as json
+take our decision history to another tracker
+all entries as one document
 journal export
 Reads every entry, oldest first, and writes one JSON document to stdout or --output, to keep a
 copy or carry the journal elsewhere.

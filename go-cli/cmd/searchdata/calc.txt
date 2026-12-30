@@ -25,11 +25,34 @@ percent change from 410 to 533
 find the larger of two numbers
 do a calculation without rounding errors
 divide 1500 by 7 and round to cents
+what's 18 times 47.5
+890 / 31
+cost per lead if i spent 640 and got 23 leads
+work out the margin on 125.40 revenue and 88.15 cost
+how many percent is 45 of 380
+add 14.20 to 33.90
+subtract refunds from revenue for me
+profit from revenue 5120.75 and spend 3877.20
+what cpc can i pay if the epc is 0.62 and i want 30 percent margin
+average order value from 9820 in sales and 143 orders
+is 37 out of 1200 a 3.08 percent conversion rate
+work out a 20 percent increase on 350
+sum of these numbers
+multiply 0.035 by 14200
+do some arithmetic
+divide 99 by 4
+minus
+what does 3 percent of 48000 come to
+figure out break-even from payout 32 and conversion rate 0.021
+round this to the nearest cent
+calculate roas from 4800 and 1600
+run the numbers: 12 leads at 41 dollars less 300 spend
+ratio of two figures
+exact decimal math
 calc
 calculate a figure
 do arithmetic
 work out a percentage
-ratio of two figures
 divide one figure by another
 blended rate
 average of ratios

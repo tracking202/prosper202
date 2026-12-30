@@ -1121,6 +1121,18 @@ make the best offer in the rotation the only one
 close out the rotator test
 winner takes all on the redirector rule
 promote the winning offer in a rotator
+use the winning offer for everyone
+stop the offer rotation and keep the best one
+offer 7 won, send all traffic there
+all visitors of rule 2 to the better destination
+the offer rotation test has a clear winner, roll it out
+finish the split in redirector 5
+apply the result of the offer test
+set the losing destinations in the rule to zero
+end rotation, winner only
+move all redirector traffic to the best offer
+show what sending all traffic to the winning offer would change
+the split between two offers is settled, act on it
 rotator send-to-winner
 send everyone to the winning destination
 end a rotator split test

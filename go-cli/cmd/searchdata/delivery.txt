@@ -24,6 +24,28 @@ outbound postback log
 deliveries for webhook 3
 what has been sent in the last hour
 undelivered webhooks
+sent items
+what went out to my ad platforms
+did google get my conversion
+did the slack message go out
+was our server notified of the refund
+why has the endpoint not received anything
+list everything that failed to send
+outgoing calls with a 500 answer
+pending outbound postbacks
+what's waiting to go out
+which notifications could not be delivered
+show me what we sent to that url
+delivery status
+delivery log
+has tiktok been told about the last sale
+messages sent by webhook 2 today
+which conversions were withheld from the ad platform
+errors when sending postbacks out
+the customer's system says it never got the event, check our side
+sending failures
+outbound calls
+did the export file upload
 delivery list
 what was sent to my traffic sources
 postbacks that were not delivered
@@ -55,6 +77,18 @@ replay a failed export upload
 fire the failed postback again
 give a failed delivery another try
 send an undelivered notice again
+send it again
+retry the webhook that failed
+their endpoint is back up, resend
+try to deliver the failed notice again
+send failed postback once more
+redo a delivery
+repeat the failed call to our server
+try sending conversion delivery 31 again
+retry sending
+the receiver was offline, give it the event again
+push webhook delivery 44 out again
+resend the message slack refused
 delivery replay
 replay a failed webhook
 resend a postback to the traffic source

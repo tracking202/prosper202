@@ -1121,6 +1121,13 @@ check autocron
 what triggers our cron
 is my cron job set up or do we rely on autocron
 see the autocron switch
+is the automatic cron turned on
+who runs my cron, me or autocron
+autocron on or off
+do i need to add a cron job
+when did the cron job last run
+does tracking202 call my cron
+see whether the cron service is enabled
 system autocron show
 whether autocron is on
 enabled is this install's switch. cron_last_ran_at is the last run a cron job or AutoCron made (a
@@ -1141,6 +1148,14 @@ my host has no cron, turn on the cron service
 activate autocron
 have tracking202 trigger my cron
 set autocron on
+i have no way to add cron jobs, help
+use the free cron service
+turn on the automatic cron
+let tracking202 run my cron jobs
+enable the hosted cron
+make cron run without my own cron job
+my hosting plan doesn't include cron
+start the autocron service
 system autocron enable
 Puts this install's address on the AutoCron service, then saves the switch. Refused when a cron
 job ran here within five minutes, as AutoCron may not be needed; if that run was not your own
@@ -1159,6 +1174,13 @@ take my install off the autocron service
 shut off autocron
 we run cron ourselves now, autocron isn't needed
 quit using autocron
+i added my own cron, turn autocron off
+stop autocron
+turn off the hosted cron
+don't let tracking202 call my cron any more
+disable the cron service
+remove my server from autocron
+switch autocron off
 system autocron disable
 Takes this install's address off the AutoCron service, then saves the switch. Without a cron job
 of its own, the install's cron then runs only while someone is signed in.
@@ -1181,6 +1203,20 @@ environment info
 error log summary for support
 contact prosper202 support with my server's details
 report a bug in the tracker
+get server info for a support ticket
+make a file i can send to support
+what version of php and mysql is this
+something is wrong with my install, collect details for support
+support needs my system info
+technical details of this install
+last database errors
+download diagnostics
+prepare a bug report
+i need help from tracking202, what do they need from me
+which php extensions are loaded
+error report for the developers
+gather logs for support
+system info export
 system diagnostics
 file for a support ticket
 diagnostics for support
@@ -1203,6 +1239,14 @@ do we have an edge key
 edge click counts
 check the click edge
 is our cloudflare edge sending clicks
+is the edge working
+edge setup status
+how much traffic goes through the edge
+do we use an edge
+last click from the edge
+is the click worker connected
+edge connection
+number of clicks taken at the edge
 system edge show
 Each key is shown by its first characters, never whole. enabled is true while a key works.
 clicks_stored counts every click an edge sent that was stored; clicks_refused the clicks
@@ -1223,6 +1267,13 @@ get a key for my cloudflare worker that takes clicks
 rotate the edge key
 hook up a click edge
 add an edge
+make a key for the edge
+give the cloudflare worker access
+i need a new edge key
+start using an edge for clicks
+key for the edge worker
+connect the click worker
+renew the edge's key
 system edge key create
 The key is shown once: the install keeps only its SHA-256. Making another replaces it: the one
 before goes on working for 24 hours, so the edge can be given the new one without a gap.
@@ -1239,6 +1290,13 @@ remove the edge's access
 delete the edge key
 invalidate all edge keys
 take away the edge's key
+block the edge
+turn off the edge's key
+someone has our edge key, stop it working
+shut the edge out
+cancel the edge key
+end edge access now
+the edge worker's key got posted publicly
 system edge key revoke
 replace a leaked edge key
 Clicks the edge has not sent yet stay with it until it is given a new key. Clicks already
@@ -1256,6 +1314,12 @@ the edge says it sent 500 clicks and we have 480, find the rest
 edge clicks with conflicts
 reasons edge clicks were turned away
 refused edge deliveries
+why were clicks from the edge not stored
+clicks lost at the edge
+which clicks did we turn away from the edge
+problems with edge clicks
+edge worker clicks that failed
+the edge count and ours differ
 system edge refusals
 A refused click is not in any report. reason is invalid, id_out_of_range, conflict (the id is
 stored with other contents), tracker_unknown, not_the_accounts, deleted (the install deleted its
@@ -1273,6 +1337,12 @@ are we sharing information about our server
 show the host survey
 what would tracking202 learn about my server
 hosting details
+what information about my server would you send
+hosting survey
+did i say yes to the hosting question
+is my server info shared
+what did we answer about hosting
+details the survey collects
 system host-survey show
 answer is yes, no or null (not answered); values is what a yes would send now.
 
@@ -1287,6 +1357,12 @@ opt in to the host survey
 tell tracking202 which control panel we use
 submit the hosting survey
 say yes to sharing hosting info
+yes, share my hosting info
+let tracking202 know what server we use
+fill in the hosting survey
+send our hosting details
+help tracking202 by sharing my setup
+allow sharing server details
 system host-survey share
 --panel and --container fill in one the server shows as unknown. The daily cron job sends
 them. Cannot be staged.
@@ -1303,6 +1379,12 @@ refuse the hosting survey
 stop sharing server details with tracking202
 don't send anything about my server
 no thanks to the hosting survey
+no, don't share my hosting info
+keep our hosting private
+turn down the hosting survey
+i'd rather not send server details
+say no to the hosting question
+stop asking about my hosting
 system host-survey decline
 Cannot be staged. Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:write.
 
@@ -1319,6 +1401,13 @@ which licence is installed
 does the licence cover this domain
 licence expiry date
 do we have a commercial license
+is this copy licensed
+license valid until
+do i need to buy a license
+which license do i have
+check my license
+licence details
+how many days left on the licence
 system licence show
 when the licence runs out
 is this install licensed
@@ -1341,6 +1430,13 @@ our server is offline, install the licence by hand
 enter the license
 apply a new licence file
 use the licence they emailed me
+put my license file on the server
+add the license file we got
+load a licence
+install the license by hand
+i bought a license, where does it go
+use this licence file
+activate the license
 system licence install
 paste a licence file
 license an offline server
@@ -1361,6 +1457,13 @@ request a fresh licence
 licence is about to run out, renew it
 check in with the licence server
 licence renewal
+renew my license
+license expired
+fetch the new licence
+get the licence updated
+my license runs out tomorrow
+ask for a licence again
+refresh the licence
 system licence renew
 get a new licence
 refresh the license
@@ -1382,6 +1485,14 @@ speed up a huge clicks table by partitioning it
 table partitioning status
 which tables are not partitioned
 mysql partitions for the click tables
+is my database set up for lots of clicks
+which big tables are still unpartitioned
+split the clicks table by date
+give me the sql for partitions
+are the click tables partitioned
+the clicks table is huge, can it be split
+partitioning
+large click tables
 system partitions
 table partitions
 tables not partitioned
@@ -1408,6 +1519,18 @@ version changes
 which fixes are in the installed version
 what does this release add
 update notes
+what's new
+what did i get with the update
+tell me about the new version
+list new features
+what changed between 1.9.79 and now
+show the changelog
+what was fixed recently
+new in this release
+which improvements came with the last version
+notes for version 1.9.80
+i skipped a few versions, what changed
+latest changes to prosper202
 system release-notes
 what's new in prosper202
 changes in each release after an upgrade

@@ -20,6 +20,27 @@ discrepancy between network and tracker
 shaved leads
 is the payout file complete
 audit the network's payments
+the network paid less than my tracker says
+compare payouts with conversions
+was i paid for everything
+which sales are missing from the network's statement
+check this payout report
+network says 90 sales, i have 104
+the ad platform charged more than my reports show
+compare my facebook invoice to tracked cost
+find duplicates in the network's payout file
+here is the csv from my network, does it match
+does the money add up between network and tracker
+sales reversed by the network
+check commission statement
+verify payouts
+reported conversions versus paid conversions
+spend report from google versus my cost
+which conversions were never paid out
+cross-check the affiliate statement
+did they scrub my leads
+prove to my network manager which leads are unpaid
+month end check of payouts and ad spend
 reconcile
 reconcile network payouts
 network payout discrepancies

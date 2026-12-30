@@ -1886,6 +1886,18 @@ queued postbacks
 unprocessed postbacks
 fast postbacks waiting
 sales the network reported that are still waiting to be written
+postbacks held up
+conversions waiting to be written
+is anything stuck between the network's call and my reports
+did a postback get lost
+how long has the oldest postback been waiting
+network called us but no conversion shows
+backlog of incoming postbacks
+postbacks that ran out of tries
+is the conversion queue empty
+pending incoming conversions
+we answered the network but nothing was saved, look
+queue of sales to record
 conversion postback-queue
 postbacks not recorded yet
 postbacks waiting
@@ -1910,6 +1922,16 @@ try recording postback 31 again
 requeue failed postbacks
 rerun the postback queue
 process the postbacks that gave up
+try to save the failed conversions again
+work through the failed postbacks
+have another go at the postbacks that never got recorded
+reprocess stuck incoming conversions
+restart the failed postbacks
+the queue has failed postbacks, run them
+record the postback that failed this morning
+clear the backlog of failed postbacks by trying again
+replay incoming postbacks that failed
+retry all incoming postbacks
 conversion postback-queue retry
 try failed postbacks again
 Gives every failed postback of the account its tries back, or the one --receipt-id names. The next

@@ -25,6 +25,29 @@ needs attention
 outstanding issues across the account
 i just logged in, what needs looking at
 show dismissed items as well
+morning check
+what's up
+is everything ok with my account
+what broke overnight
+give me the top problems first
+anything i need to handle
+is there a fire to put out
+problems right now
+what would you fix first
+alerts and warnings still open
+tell me if something needs a human
+current issues
+show issues including hidden ones
+list items i hid earlier
+the red box on the home page, what's in it
+what does the home screen want from me
+what am i missing
+i have ten minutes, what is most urgent
+are there unresolved warnings
+all clear or not
+check in on the account for me
+home page notices
+start of day review of problems
 attention list
 what needs attention
 what is wrong with my account
@@ -56,6 +79,20 @@ i've dealt with this one, remove it from the needs attention list
 wave away the cron warning
 silence this item
 mute the notice on home
+hide this notice
+close the warning about the dead lander
+stop reminding me about the postback
+not a problem, hide it
+remove the banner from the home page
+that alert is a false alarm, make it go away
+skip this one for now
+put the notice away
+we know the cron is late, don't show it any more
+clear the dead link item off my home screen
+ignore the campaign 12 warning
+hide attention item link:5
+don't bug me about this again this week
+check off that item
 attention dismiss
 An alert stays hidden, with that campaign's earlier alerts of the same kind, until the next one.
 Anything else is hidden for 7 days or until it happens anew. The problem itself is not changed.
@@ -76,5 +113,15 @@ undismiss
 oops, i hid something by mistake, get it back on the attention list
 unsnooze the warning
 restore alert:14
+show the hidden warning again
+bring back the notice about the dead lander
+i shouldn't have hidden that alert, show it again
+make the item reappear
+put a hidden notice back on the home page
+un-hide the campaign 12 warning
+reverse the dismissal
+return the notice to my home screen
+re-open a dismissed warning
+let me see that problem on home again
 attention restore
 `p202 attention list --include-dismissed` lists the dismissed ones and their ids.

@@ -143,7 +143,7 @@ command has them yet; one without is not documented there, not empty.
 
 `p202 search <what you want to do>` ranks commands offline by your words, with a
 small table built into the program: for each word people use, how strongly it
-speaks for or against each command. The table was learned from about 26,000 lines, most of
+speaks for or against each command. The table was learned from about 30,000 lines, most of
 them ways of asking and the rest from the commands' own help, so "who are my best customers" finds `p202 ltv customers`. The name of a web
 UI page ("Spy", "Update CPC") or one of a task's listed phrases ("realtime traffic")
 finds the command that does it. Search calls no AI model and no server, and keeps
@@ -191,7 +191,8 @@ command with `--help` before a script runs it.
 
 Search lists candidates, best first (`--limit`, default 5). `good_match` is true
 when the first scores high enough to be a confident answer, and a table says "No
-confident match" above the list when it does not. On 143 tasks two writers phrased
+confident match" above the list when it does not. Measured on 1.9.81's
+commands, before those added since were taught: on 143 tasks two writers phrased
 without seeing how search works, the first result was right for 104 and the first
 three held the right command for 123; 76 first results were confident, 68 of them
 right. Of 77 tasks no command does, 3 got a confident answer. `--quiet` prints the
@@ -201,7 +202,7 @@ are a page's or a task's own name. Otherwise it exits 1 with the reason and, in 
 hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
 on stdout) only when nothing matches, or when the query is the name of a UI page
 no command does (Watch TV202, Hot Deals & Discounts, VIP Perks Profile, Help,
-Home, the 1-click upgrade); it then says where that is done instead.
+the 1-click upgrade); it then says where that is done instead.
 
 `p202 commands [command...]` lists the command tree, or one subtree. `--json`
 returns `{schema, cli_version, global_flags, commands[]}`: per command its path,

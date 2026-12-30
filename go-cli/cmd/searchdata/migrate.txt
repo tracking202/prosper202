@@ -12,6 +12,19 @@ load voluum export files
 voluum import
 get my flows out of voluum and into this tracker
 recreate my voluum campaigns here
+we're changing trackers from voluum
+how do i get my data out of voluum
+voluum to prosper202
+convert voluum campaigns
+load my voluum offers
+i exported everything from voluum, bring it in
+voluum migration
+use my voluum export
+coming from voluum, how do i start
+see what would be imported from voluum
+set up the same campaigns i had at voluum
+pull my flows and landers over from voluum
+moving off voluum this weekend
 move from voluum
 bring voluum campaigns over
 voluum export
@@ -33,6 +46,17 @@ load redtrack export files
 redtrack import
 recreate my redtrack campaigns here
 we used redtrack until now, carry the campaigns over
+we're changing trackers from redtrack
+redtrack to prosper202
+convert redtrack campaigns
+load my redtrack offers
+i exported everything from redtrack, bring it in
+redtrack migration
+coming from redtrack, how do i start
+see what would be imported from redtrack
+set up the same campaigns i had at redtrack
+moving off redtrack
+redtrack.io export
 move from redtrack
 bring redtrack campaigns over
 redtrack export
@@ -54,6 +78,17 @@ load binom export files
 binom import
 recreate my binom campaigns here
 we ran binom on our own server, bring its campaigns here
+we're changing trackers from binom
+binom to prosper202
+convert binom campaigns
+load my binom offers
+i exported everything from binom, bring it in
+binom migration
+coming from binom, how do i start
+see what would be imported from binom
+set up the same campaigns i had in binom
+moving off binom
+binom tracker export
 move from binom
 bring binom campaigns over
 binom export

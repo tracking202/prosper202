@@ -9,6 +9,13 @@ the advertiser says no sales came from us, make a signed record of our clicks
 put together proof of referrals to a merchant
 new referral claim
 claim for the traffic we referred last month
+signed list of clicks we sent to an advertiser
+the store denies our referrals, build a claim
+claim credit for traffic to a merchant
+make a signed statement of last month's clicks to a shop
+start a claim against a merchant for missing sales
+document the visitors we referred
+sign last week's clicks to acme.example
 referral claim create
 sign a referral claim
 prove which clicks I sent a merchant
@@ -28,6 +35,11 @@ all signed click claims
 claims made this year
 see every claim about referred clicks
 claims against merchants
+which referral claims exist
+show my claims to merchants
+all claims so far
+claim history
+list signed claims
 referral claim list
 
 [referral claim get]
@@ -41,6 +53,11 @@ details of a referral claim
 download a claim so i can send it to the merchant
 view claim 3
 print the claim i made for october
+open referral claim 9
+show the claim for acme.example
+read a claim i made
+see what a claim contains
+fetch claim 2 again
 referral claim get
 
 [referral click]
@@ -55,6 +72,12 @@ a click's ledger entry
 proof for one referred click
 which receipts belong to this click
 the referral evidence for click 5
+prove click 312 was referred by us
+is there evidence for this click
+referral proof for a click
+what does the merchant know about click 312
+token of click 312
+show how a click was signed
 referral click
 evidence that a click was sent
 merchant receipt for a click
@@ -72,6 +95,11 @@ what's our referrer id
 where is our referral key published
 list the keys our referral tokens are signed with
 referral keys
+our public key for referrals
+which key signs our clicks
+show the referral key document
+key merchants use to verify us
+current referral signing key id
 referral key
 The key document a merchant checks your tokens and claims with; the public copy is at
 /.well-known/referral-keys/ on your tracking domain.
@@ -87,6 +115,11 @@ roll the referral signing key
 someone got hold of our referral private key
 change the referral key
 make a fresh key for referral tokens
+make a new key for signing referrals
+switch to a new referral key
+our referral signing key was stolen
+retire the old referral key
+renew the referral key
 referral key rotate
 Makes a new signing key and has the old one vouch for it, so your referrer id stays. With --revoke
 the old key is marked as leaked: everything it signed stops counting, claims included.
@@ -102,6 +135,11 @@ is the referral ledger on
 top of the event ledger
 show the referral ledger
 when was the ledger head last witnessed
+size of the referral ledger
+last referral event recorded
+what is the ledger's latest hash
+is the event ledger recording
+referral ledger status
 referral ledger
 
 [referral ledger verify]
@@ -115,6 +153,11 @@ does every ledger record hold
 check signatures in the referral ledger
 recheck the event ledger
 make sure the ledger chain isn't broken
+has the referral ledger been changed
+run a check on the event ledger
+are all referral ledger entries valid
+test the referral ledger's integrity
+audit the referral chain
 referral ledger verify
 verify the event ledger
 was the click record tampered with
@@ -131,6 +174,11 @@ sales the merchant signed for
 merchant confirmations of our clicks
 signed receipts we got
 arrival acknowledgements from stores
+what have merchants confirmed
+show receipts for our referrals
+any merchant receipts for click 312
+did the store acknowledge our visitor
+proofs we received from merchants
 referral receipts
 
 [referral register]
@@ -144,6 +192,11 @@ add our referral key to the registry
 we changed our tracking domain, register again with the registry
 list our tracking domain as a referrer
 registry sign up for referral tokens
+put our domain on the referral registry
+announce our keys to the registry
+register this tracker as a referrer
+registry registration
+send our key to the referral registry
 referral register
 Signs a registration for your tracking domain and sends it to the registry in the settings (--registry-url), which reads your keys there and lists them. Run it again after a change of tracking domain.
 
@@ -158,6 +211,11 @@ what domain is behind this referrer id
 identify a referrer
 check a referrer's keys
 lookup of a referral id
+whose referral token is this
+which site sent this referral
+look up who a referrer id belongs to
+find out who referred this visitor from the token
+referrer lookup
 referral resolve
 
 [referral settings]
@@ -171,6 +229,11 @@ is a witness set for the ledger
 how are referral tokens configured
 referral tokens page
 check the referral configuration
+do my links carry a referral token
+referral setup
+is the event ledger switched on
+where are referral keys registered
+referral options
 referral settings
 send a signed token as the subid
 is the event ledger on
@@ -188,6 +251,11 @@ let other installs register in our registry
 point referrals at a different registry
 enable the event ledger
 put referral tokens in the subid
+switch on the referral token
+stop putting referral tokens in subids
+change the referral registry address
+turn the referral ledger on
+configure referral tokens
 referral settings set
 turn referral tokens on
 put the token on my links
