@@ -464,12 +464,9 @@ final class PostbackAuthIntegrationTest extends TestCase
             self::assertSame(0, self::conversions(self::B));
             // An account on a database an early build stamped can require a token already.
             self::q('RENAME TABLE 202_schema_repairs TO 202_schema_repairs_aside');
-            foreach (['1.9.80', '1.9.84'] as $early) {
-                self::q("UPDATE 202_version SET version = '$early'");
-                [$status] = self::hit('gpb', self::B, []);
-                self::assertSame(500, $status, $early);
-                self::assertSame(0, self::conversions(self::B));
-            }
+            [$status] = self::hit('gpb', self::B, []);
+            self::assertSame(500, $status);
+            self::assertSame(0, self::conversions(self::B));
             self::q("UPDATE 202_version SET version = '1.9.79'");
             [$status, $body] = self::hit('gpb', self::B, []);
             self::assertContains($status, [200, 202], $body);

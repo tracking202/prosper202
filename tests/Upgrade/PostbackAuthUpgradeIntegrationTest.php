@@ -11,8 +11,7 @@ use PHPUnit\Framework\TestCase;
  * (202_postback_auth): the table as the installer makes it, and a row for
  * every account already there with mode off, so the postbacks its networks
  * call keep converting. An account made after the upgrade has no row, which
- * reads as mode token. A second run changes no one's choice. The 1.9.81
- * rung dates the switch for accounts still holding the untouched off seed.
+ * reads as mode token. A second run changes no one's choice.
  * It runs as the upgrade page runs it (UPGRADE::upgrade_databases(),
  * fixtures/ladder-runner.php).
  *
@@ -190,7 +189,6 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
             'a re-run keeps a choice made, and an account made after the table is left to require it');
     }
 
-    /** A database at 1.9.80: the table without the switch's columns, which the 1.9.81 rung adds and fills. */
     public function testA1980DatabaseGetsTheColumnsWhereTheInstallerPutsThemAndTheDate(): void
     {
         self::q(\Prosper202\Database\Tables\ConversionTables::postbackAuth()->createStatement);
@@ -234,7 +232,7 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
         self::assertSame([5911 => 'off', 5912 => 'off'], self::requirements());
     }
 
-    public function testAnEarlier1981BuildRestartsCoverageWithoutMovingTheDueDate(): void
+    public function testAnEarlier1980BuildRestartsCoverageWithoutMovingTheDueDate(): void
     {
         self::q(\Prosper202\Database\Tables\ConversionTables::postbackAuth()->createStatement);
         $old = time() - 8 * 86400;
@@ -242,7 +240,7 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
         self::q("INSERT INTO 202_postback_auth (user_id, auth_mode, updated_at, token_required_from, switch_evidence_from)"
             . " VALUES (5911, 'off', $old, $due, $old)");
         self::q('ALTER TABLE 202_inbound_log_prune DROP COLUMN capped_through');
-        self::stored('1.9.81');
+        self::stored('1.9.80');
 
         $before = time();
         try {
@@ -260,7 +258,7 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
         }
     }
 
-    public function testAnInterrupted1981RepairStillSchedulesTheUntouchedSeed(): void
+    public function testAnInterrupted1980RepairStillSchedulesTheUntouchedSeed(): void
     {
         self::user(self::LATER);
         self::q(\Prosper202\Database\Tables\ConversionTables::postbackAuth()->createStatement);
@@ -271,7 +269,7 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
             . ' (user_id, auth_mode, updated_at, mode_chosen_at, token_required_from, switch_evidence_from) VALUES'
             . " (5911, 'off', $old, NULL, NULL, NULL), (5912, 'off', $old, $old, NULL, NULL),"
             . " ($dated, 'off', $old, NULL, $due, $old)");
-        self::stored('1.9.81');
+        self::stored('1.9.80');
 
         $before = time();
         [$out, $err] = self::upgrade();

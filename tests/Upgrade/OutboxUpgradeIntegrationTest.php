@@ -25,8 +25,8 @@ final class OutboxUpgradeIntegrationTest extends TestCase
         self::$db = null;
     }
 
-    /** @dataProvider stamps */
-    public function testAnInstallStampedBeforeTheTableWasAddedGetsItAboveTheOldQueuesNumbers(string $stamp, string $damage): void
+    /** @dataProvider incompleteSchemas */
+    public function testRepairKeepsOutboxIdsAboveTheOldQueue(string $damage): void
     {
         $db = self::requireScratch();
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
@@ -36,8 +36,7 @@ final class OutboxUpgradeIntegrationTest extends TestCase
             self::q('DELETE FROM 202_schema_repairs');
             self::q($damage);
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => $stamp]);
-            self::q('DELETE FROM 202_schema_repairs'); // an early build's database has no record of this version's step
+            self::row('202_version', ['version' => '1.9.80']);
             self::row('202_ltv_webhook_deliveries', ['delivery_id' => 4321, 'webhook_id' => 1, 'user_id' => self::USER,
                 'event_name' => 'revenue.recorded', 'payload' => '{}', 'status' => 'pending', 'attempts' => 0,
                 'next_attempt_at' => 1, 'created_at' => 1, 'updated_at' => 1]);
@@ -64,20 +63,18 @@ final class OutboxUpgradeIntegrationTest extends TestCase
         }
     }
 
-    /** @return array<string, array{string, string}> */
-    public static function stamps(): array
+    /** @return array<string, array{string}> */
+    public static function incompleteSchemas(): array
     {
         return [
-            '1.9.81 without the table' => ['1.9.81', 'DROP TABLE 202_outbox'],
-            '1.9.82 without the table' => ['1.9.82', 'DROP TABLE 202_outbox'],
-            '1.9.83 without the table' => ['1.9.83', 'DROP TABLE 202_outbox'],
-            '1.9.82 without an index of the log' => ['1.9.82', 'ALTER TABLE 202_destination_deliveries DROP INDEX user_status'],
-            '1.9.82 without the receivers\' table' => ['1.9.82', 'DROP TABLE 202_delivery_receivers'],
-            '1.9.82 without the receivers\' order' => ['1.9.82', 'ALTER TABLE 202_outbox DROP INDEX endpoint_due, DROP INDEX queued'],
-            '1.9.82 without the pixels\' order' => ['1.9.82', 'ALTER TABLE 202_notification_pending DROP INDEX receiver_due'],
-            '1.9.82 without the destinations\' order' => ['1.9.82', 'ALTER TABLE 202_destination_deliveries DROP INDEX receiver_due'],
-            '1.9.82 with a column missing' => ['1.9.82', 'ALTER TABLE 202_outbox DROP COLUMN replayed_at'],
-            '1.9.82 without when a delivery first failed' => ['1.9.82', 'ALTER TABLE 202_outbox DROP COLUMN first_failed_at'],
+            'missing outbox' => ['DROP TABLE 202_outbox'],
+            'without an index of the log' => ['ALTER TABLE 202_destination_deliveries DROP INDEX user_status'],
+            'without the receivers\' table' => ['DROP TABLE 202_delivery_receivers'],
+            'without the receivers\' order' => ['ALTER TABLE 202_outbox DROP INDEX endpoint_due, DROP INDEX queued'],
+            'without the pixels\' order' => ['ALTER TABLE 202_notification_pending DROP INDEX receiver_due'],
+            'without the destinations\' order' => ['ALTER TABLE 202_destination_deliveries DROP INDEX receiver_due'],
+            'with a column missing' => ['ALTER TABLE 202_outbox DROP COLUMN replayed_at'],
+            'without when a delivery first failed' => ['ALTER TABLE 202_outbox DROP COLUMN first_failed_at'],
         ];
     }
 

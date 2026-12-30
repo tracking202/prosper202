@@ -75,21 +75,6 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
         self::assertSame('1.9.80', self::storedVersion());
     }
 
-    /** Moving from 1.9.81 and retrying the upgrade must leave the existing log intact. */
-    public function testUpgradeFrom1981AndRetryKeepTheInboundLog(): void
-    {
-        self::requireScratch();
-        $fresh = self::shape();
-        self::version('1.9.81');
-
-        for ($pass = 1; $pass <= 2; $pass++) {
-            [$out, $err] = self::upgrade();
-            self::assertSame('RETURNED true', $out, $err);
-            self::assertSame('1.9.80', self::storedVersion());
-            self::assertSame($fresh, self::shape());
-        }
-    }
-
     public function testAlreadyUpgradedDatabaseCanRepairMissingShopifyTables(): void
     {
         $db = self::requireScratch();
@@ -124,10 +109,6 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
     public static function ledgerUpgradeVersions(): iterable
     {
         yield 'ordinary upgrade' => ['1.9.79'];
-        yield 'early 1.9.81 upgrade' => ['1.9.81'];
-        yield 'early 1.9.82 upgrade' => ['1.9.82'];
-        yield 'early 1.9.83 upgrade' => ['1.9.83'];
-        yield 'early 1.9.84 upgrade' => ['1.9.84'];
         yield 'early current-version upgrade' => ['1.9.80'];
     }
 
@@ -191,7 +172,7 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
             self::q('ALTER TABLE 202_inbound_log DROP COLUMN postback_id');
             self::assertTrue(SavedPostbackSchema::needsRepair($db));
             foreach ([1, 2] as $run) {
-                self::version('1.9.81');
+                self::version('1.9.80');
                 [$out, $err] = self::upgrade();
                 self::assertSame('RETURNED true', $out, $err);
                 self::assertSame($fresh, $shape(), "run $run");

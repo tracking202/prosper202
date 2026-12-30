@@ -34,13 +34,6 @@ use Prosper202\Database\Tables\UserTables;
  * version's upgrade step again. The ladder compares versions, so without this
  * such a database never gets what the step gained after it was stamped.
  *
- * Work first numbered 1.9.81 to 1.9.84 is part of 1.9.80, and none of the
- * four was released, so a database stamped with one of them is an early build
- * of this version and not a newer one: it takes the step again and is stamped
- * 1.9.80. Those builds recorded themselves as schema-<version>. PREFIX is
- * another, so a released 1.9.81 to come is told from them by its record; its
- * own STAMPED must list these numbers too.
- *
  * 202_schema_repairs holds, under trigger(), the revision() of the last build
  * whose step finished here; the installer and a finished upgrade write it.
  * Another revision, or none, is a repair to run: upgrade_needed() says so and
@@ -58,8 +51,7 @@ final class PrereleaseRepair
     /** The stored version whose step is the first one taken again. */
     public const string REPLAY_FROM = '1.9.79';
 
-    /** The versions an unreleased build can have stamped; the first is the code's. */
-    public const array STAMPED = ['1.9.80', '1.9.81', '1.9.82', '1.9.83', '1.9.84'];
+    public const string VERSION = '1.9.80';
 
     /** What the step does besides making tables, and which form of it. */
     public const array DATA_STEPS = [
@@ -104,12 +96,7 @@ final class PrereleaseRepair
     /** The name this version's repair is recorded under. */
     public static function trigger(): string
     {
-        return self::PREFIX . self::version();
-    }
-
-    private static function version(): string
-    {
-        return self::STAMPED[0];
+        return self::PREFIX . self::VERSION;
     }
 
     /** What this build's step brings a database to. */
@@ -142,31 +129,23 @@ final class PrereleaseRepair
 
     /**
      * Whether a database stored at $storedVersion has to take the step again.
-     * False for any version not in STAMPED: an older one climbs the ladder
-     * anyway, and a newer one is not this code's to change. Nor is one a newer
-     * release finished, whatever version it is stored at, or began on: the
-     * records say so.
      *
      * @throws QueryException when the record cannot be read
      */
     public static function needed(\mysqli $db, string $storedVersion): bool
     {
-        if (!in_array($storedVersion, self::STAMPED, true)) {
+        if ($storedVersion !== self::VERSION) {
             return false;
         }
         $recorded = self::recorded($db);
-        if ($storedVersion !== self::version() && isset($recorded[self::trigger()])) {
-            // This version's step finished here, so a later release moved it on, though its own has not finished.
-            return false;
-        }
         foreach (array_keys($recorded) as $trigger) {
             if (str_starts_with($trigger, self::PREFIX)
-                && version_compare(substr($trigger, strlen(self::PREFIX)), self::version(), '>')) {
+                && version_compare(substr($trigger, strlen(self::PREFIX)), self::VERSION, '>')) {
                 return false;
             }
         }
 
-        return $storedVersion !== self::version() || ($recorded[self::trigger()] ?? null) !== self::revision();
+        return ($recorded[self::trigger()] ?? null) !== self::revision();
     }
 
     /** Whether any build of this version finished its step here: one row, for a reader on the click path. */

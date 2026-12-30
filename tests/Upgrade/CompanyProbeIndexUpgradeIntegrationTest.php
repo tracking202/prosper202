@@ -44,13 +44,12 @@ final class CompanyProbeIndexUpgradeIntegrationTest extends TestCase
         self::$db = null;
     }
 
-    public function testTheRungFrom1981AddsTheIndexAndARerunChangesNothing(): void
+    public function testTheUpgradeAddsTheIndexAndARerunChangesNothing(): void
     {
         self::requireScratch();
         $fresh = self::shape();
         self::assertStringContainsString('KEY `user_company_string`', $fresh, 'the installer makes the index');
 
-        // The 1.9.80 shape: the table without the index.
         self::q('ALTER TABLE 202_customers DROP INDEX user_company_string');
         self::assertStringNotContainsString('user_company_string', self::shape());
         self::version('1.9.79');

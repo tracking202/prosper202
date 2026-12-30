@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
  *
  * @group integration
  */
-final class Ltv1982UpgradeIntegrationTest extends TestCase
+final class LtvUpgradeIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
@@ -42,7 +42,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
     }
 
     /** Existing revenue must remain available for ledger and reconciliation reads. */
-    public function test1981LedgerGetsItsIndexesAndCanResumeFromAReceipt(): void
+    public function testLedgerGetsItsIndexesAndCanResumeFromAReceipt(): void
     {
         $db = self::requireScratch();
         self::version('1.9.79');
@@ -81,7 +81,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
     }
 
     /** Existing exposures retain their keys while new experiments get their own tables. */
-    public function test1981ExposureHistoryRemainsCaseExactAfterUpgradeAndRetry(): void
+    public function testExposureHistoryRemainsCaseExactAfterUpgradeAndRetry(): void
     {
         $db = self::requireScratch();
         self::version('1.9.79');
@@ -112,7 +112,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
     }
 
     /** The RevContent credentials nothing uses go, whichever of the two is there, and the account's row stays. */
-    public function test1981RevContentCredentialsAreDroppedAsTheInstallerHasThem(): void
+    public function testRevContentCredentialsAreDroppedAsTheInstallerHasThem(): void
     {
         $db = self::requireScratch();
         $installed = self::prefColumns();

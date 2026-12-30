@@ -12,7 +12,7 @@ use Prosper202\User\ApiKeyStore;
 
 /**
  * 202_api_keys.device_name on an install an earlier build stamped before the
- * column was added (PrereleaseRepair), and on one the 1.9.82 step reaches.
+ * column was added (PrereleaseRepair), and on one the 1.9.80 step reaches.
  *
  * @group integration
  */
@@ -47,7 +47,7 @@ final class DeviceKeyUpgradeIntegrationTest extends TestCase
             self::q('ALTER TABLE 202_api_keys DROP COLUMN device_name');
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $stamp]);
-            if ($stamp === '1.9.82') {
+            if ($stamp === '1.9.80') {
                 self::q('DELETE FROM 202_schema_repairs');
                 self::assertSame(1, $db->affected_rows, 'the installer records its build');
                 self::assertTrue(PrereleaseRepair::needed($db, $stamp));
@@ -86,7 +86,7 @@ final class DeviceKeyUpgradeIntegrationTest extends TestCase
     /** @return array<string, array{string}> */
     public static function stamps(): array
     {
-        return ['from 1.9.79, by the step' => ['1.9.79'], 'stamped 1.9.82 already, by the repair' => ['1.9.82']];
+        return ['1.9.79 upgrade' => ['1.9.79'], 'incomplete 1.9.80' => ['1.9.80']];
     }
 
     private static function hasColumn(): bool

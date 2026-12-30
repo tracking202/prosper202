@@ -42,15 +42,13 @@ final class PrereleaseRepairTest extends TestCase
         return substr($code, $from, $at - $from - 1);
     }
 
-    public function testTheCodesVersionIsTheFirstOneABuildCanHaveStamped(): void
+    public function testRepairTargetsTheCodeVersion(): void
     {
         self::assertSame(1, preg_match("/version_string = '([^']+)'/", self::source('202-config/version.php'), $m));
-        $stamped = PrereleaseRepair::STAMPED;
-        self::assertSame($m[1], $stamped[0], 'PrereleaseRepair::STAMPED begins with the version of the code');
-        // Early builds wrote schema-<version>: a record of a released one must not be spelled so.
+        self::assertSame($m[1], PrereleaseRepair::VERSION);
         self::assertSame('upgrade-' . $m[1], PrereleaseRepair::trigger());
-        self::assertTrue(version_compare(PrereleaseRepair::REPLAY_FROM, $stamped[0], '<'));
-        self::assertStringContainsString("version='" . $stamped[0] . "'", self::step(PrereleaseRepair::REPLAY_FROM));
+        self::assertTrue(version_compare(PrereleaseRepair::REPLAY_FROM, PrereleaseRepair::VERSION, '<'));
+        self::assertStringContainsString("version='" . PrereleaseRepair::VERSION . "'", self::step(PrereleaseRepair::REPLAY_FROM));
     }
 
     public function testEveryDataStepOfTheUpgradeIsNamed(): void
