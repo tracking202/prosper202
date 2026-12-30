@@ -229,6 +229,24 @@ final class DestinationsPageIntegrationTest extends TestCase
         return self::$db->query("SELECT status, attempts, last_error FROM 202_destination_deliveries WHERE delivery_id = $id")->fetch_assoc();
     }
 
+    public function testAnUnreadableCampaignSelectionRequiresAnExplicitChoice(): void
+    {
+        self::q("UPDATE 202_destinations SET settings = JSON_REMOVE(settings, '$.campaign_ids')
+            WHERE destination_id = $this->ga4");
+        $html = self::page();
+        self::assertStringContainsString('choose campaigns again', $html);
+        $all = 'name="all_campaigns" value="1" checked';
+        self::assertStringNotContainsString($all, self::editForm($html, $this->ga4));
+        self::assertStringContainsString($all, self::editForm($html, $this->ads));
+
+        $post = ['destination_id' => (string) $this->ga4];
+        $html = self::page([], $post + self::ga4Form(['all_campaigns' => '']));
+        self::assertStringContainsString('Pick the campaigns it sends', self::editForm($html, $this->ga4));
+        self::page([], $post + self::ga4Form(['all_campaigns' => '', 'campaign_ids' => [(string) self::CAMPAIGN]]));
+        self::assertSame([self::CAMPAIGN], self::store()->get(self::USER, $this->ga4)['settings']['campaign_ids']);
+        self::assertStringNotContainsString('choose campaigns again', self::page());
+    }
+
     public function testAnEditSavesWhatTheFormShowsAndKeepsTheSecretLeftBlank(): void
     {
         $form = self::editForm(self::page(), $this->ga4);
