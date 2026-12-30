@@ -7,7 +7,7 @@
 - what **Prosper202 recorded**: your conversions, clicks and spend.
 
 It lists where they disagree and names the rows each difference comes from. It reads the two files and
-your install, and changes nothing. It is in the Go command line, needs Prosper202 1.9.84 or later, and is
+your install, and changes nothing. It is in the Go command line, needs Prosper202 1.9.80 or later, and is
 part of the free version.
 
 ```bash

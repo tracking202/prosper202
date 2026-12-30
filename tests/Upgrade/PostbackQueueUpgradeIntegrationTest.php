@@ -7,7 +7,7 @@ namespace Tests\Upgrade;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The 1.9.82 -> 1.9.83 rung makes the postback queue as the installer does and
+ * The 1.9.79 -> 1.9.80 rung makes the postback queue as the installer does and
  * leaves its switch off for the accounts already there; a rerun keeps what
  * waits and what an account chose.
  *
@@ -35,7 +35,7 @@ final class PostbackQueueUpgradeIntegrationTest extends TestCase
         try {
             foreach (['0', '1'] as $chosen) {
                 self::q('DELETE FROM 202_version');
-                self::row('202_version', ['version' => '1.9.82']);
+                self::row('202_version', ['version' => '1.9.79']);
                 [$out, $err] = self::upgrade();
                 self::assertSame('RETURNED true', $out, $err);
                 self::assertStringNotContainsString('Prosper202 upgrade', $err);

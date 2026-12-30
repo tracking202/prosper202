@@ -67,7 +67,7 @@ final class IdentityTables
 
     /**
      * Each distinct signal an account has seen, as a keyed hash, and the
-     * visitor key it names. withdrawn_at (1.9.83) marks a browser signal whose
+     * visitor key it names. withdrawn_at (1.9.80) marks a browser signal whose
      * visitor refused consent: it links nothing again, and names key 0 once
      * their rows are gone (Prosper202\Identity\VisitorWithdrawal).
      */

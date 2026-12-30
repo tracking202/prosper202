@@ -128,7 +128,7 @@ final class PostbackAuthHomeNoticeIntegrationTest extends TestCase
         self::assertSame('', (string) file_get_contents($this->log));
     }
 
-    /** 6MNT: the switch the 1.9.81 upgrade dated, read from the row: the date ahead, then what it refused. */
+    /** 6MNT: the switch the 1.9.80 upgrade dated, read from the row: the date ahead, then what it refused. */
     public function testTheSwitchIsNamedAheadAndWhatItRefusedAfter(): void
     {
         self::mode('off');

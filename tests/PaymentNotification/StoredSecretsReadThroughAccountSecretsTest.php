@@ -16,7 +16,7 @@ use Tests\Support\SourceScan;
  * deleted account storing a live account's key).
  *
  * A secret kept in the sealed store (IntegrationSecretStore, the Shopify
- * webhook secret's from 1.9.81) is read with its openEach(), which keeps
+ * webhook secret's from 1.9.80) is read with its openEach(), which keeps
  * the same rule (IntegrationSecretStoreIntegrationTest), or through
  * SealedSecrets::all(), held here to that call too.
  *

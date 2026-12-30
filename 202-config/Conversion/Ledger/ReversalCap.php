@@ -12,7 +12,7 @@ final class ReversalCap
     /** @var \WeakMap<\mysqli, true>|null */
     private static ?\WeakMap $present = null;
 
-    /** Recognize both columns while an installation is upgrading to 1.9.81. */
+    /** Recognize both columns while an installation is upgrading to 1.9.80. */
     public static function columnsPresent(Connection $conn): bool
     {
         $handle = $conn->writeConnection();

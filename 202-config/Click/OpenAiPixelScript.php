@@ -102,7 +102,7 @@ final class OpenAiPixelScript
     }
 
     /**
-     * Whether the switch is on for the user's simple page. Before the 1.9.81
+     * Whether the switch is on for the user's simple page. Before the 1.9.80
      * upgrade makes the table no page has it on.
      */
     private static function pageIsOn(Connection $conn, int $userId, int $landingPageId): bool

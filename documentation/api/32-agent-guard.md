@@ -81,7 +81,7 @@ connection's key cannot use, are not.
   not, since who they hold is not known. A person signed in starts over on
   Account › AI agent limits, which saves a dry run holding every API key and
   keeps the kill switch as it is; the kill switch
-  can be turned on there too. Before the 1.9.81 upgrade has run there are no
+  can be turned on there too. Before the 1.9.80 upgrade has run there are no
   limits to read; after it, a missing table refuses as well.
 - A held key's writes to one account are checked and run one at a time: the
   decision, its log entry and the write happen before the next is checked. A
@@ -180,7 +180,7 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
 A limit the policy leaves out is saved at its starting value (the values a
 `GET` answers before the first save), never as 0, which turns a limit off.
 `GET` on an account that never saved them answers `saved: false` with the
-starting policy, which is in force. Limits saved before 1.9.83 have no
+starting policy, which is in force. Limits saved before 1.9.80 have no
 `any_increase`, `max_budget_cut_pct` or `pause_hours`; they read as `true`, 0
 and 72.
 
@@ -253,7 +253,7 @@ running: the switch was reset before its turn came, or you turned it on
 yourself with the switch on, paused by then or not. `changed_at` is when the
 agent last changed it. The items that need you come first, 200 at most. After a
 reset `pauses` keeps the last list; it is null when there never was one, or
-while a switch turned on before 1.9.83 is still on.
+while a switch turned on before 1.9.80 is still on.
 
 ## Checking a change made elsewhere
 

@@ -3,10 +3,10 @@
 Templates for the platforms that run Prosper202, filled in for one release:
 
 ```bash
-build/one-click/make.py --version 1.9.83 --sha256 <digest of prosper202-1.9.83.zip on GitHub> --out <new directory>
+build/one-click/make.py --version 1.9.80 --sha256 <digest of prosper202-1.9.80.zip on GitHub> --out <new directory>
 ```
 
-They need 1.9.83 or newer. Nothing here is published or submitted by a script.
+They need 1.9.80 or newer. Nothing here is published or submitted by a script.
 
 | Platform | What it is | Checked | Not checked |
 |----------|------------|---------|-------------|
@@ -35,7 +35,7 @@ DigitalOcean and Docker first, then Hetzner, Render, Railway and Coolify.
 
 ## What listing needs from the owner
 
-- **All of them:** a published release of 1.9.83 or newer, and its digest.
+- **All of them:** a published release of 1.9.80 or newer, and its digest.
 - **Docker:** nothing to run it. A catalog (Portainer, CasaOS) takes a pull request.
 - **DigitalOcean:** a Vendor Portal account, an API token for the Packer build,
   a support contact and the listing's text and logo.

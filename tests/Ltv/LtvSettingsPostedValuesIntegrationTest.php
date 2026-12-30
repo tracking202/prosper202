@@ -339,7 +339,7 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
     /**
      * The Log shows why each delivery failed, beside its status: the stored
      * last response, escaped, on one line, cut, with a credential an answer
-     * stored before the dispatcher redacted it taken out. Before 1.9.81 the
+     * stored before the dispatcher redacted it taken out. Before 1.9.80 the
      * reason was in the row and only the API and the CLI showed it.
      */
     public function testTheDeliveryLogShowsWhyEachDeliveryFailed(): void

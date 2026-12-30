@@ -34,7 +34,7 @@ Each conversion is answered with `currency`, the currency its
 `click_payout` is in as the conversion recorded it (`null` when none was
 recorded; from 1.9.80), with `currency_recorded`, how that is known
 (`written` with the conversion, `upgrade`, `owner` or `by_click`; from
-1.9.84), and with `stated_amount` and `stated_currency` when
+1.9.80), and with `stated_amount` and `stated_currency` when
 `click_payout` is an amount a postback or pixel sent in another currency,
 converted into the account's ([Currencies](../features/conversion-currency.md)).
 A later change of the account's currency does not alter them.
@@ -65,7 +65,7 @@ shows them, with whether each row counts toward the click.
 
 ## Response Fields
 
-`conv_id`, `click_id`, `transaction_id`, `campaign_id`, `click_payout`, `user_id`, `click_time`, `conv_time`, `deleted`, `aff_campaign_name`, and the row's provenance in the ledger: `source`, `source_ref` (`goal:<id>:<version>`, `batch:<upload>`, `conv:<the conversion a reversal reverses>`, `apikey:<digest of the key that wrote it>`), `match_method` (how its click was found), `event_name`, `payable`, `reverses_conv_id`, `superseded_by`, `superseded_reason`, and for a goal row its `goal_id` and `goal_version`. From 1.9.84 a row also has `aff_network_id`, the campaign's category, and `click_ad_id`, the ad the click's variables name (the ad id the traffic source passed in the `ad_id` variable, `null` when it passed none); [`p202 reconcile`](../features/reconcile.md) reads both.
+`conv_id`, `click_id`, `transaction_id`, `campaign_id`, `click_payout`, `user_id`, `click_time`, `conv_time`, `deleted`, `aff_campaign_name`, and the row's provenance in the ledger: `source`, `source_ref` (`goal:<id>:<version>`, `batch:<upload>`, `conv:<the conversion a reversal reverses>`, `apikey:<digest of the key that wrote it>`), `match_method` (how its click was found), `event_name`, `payable`, `reverses_conv_id`, `superseded_by`, `superseded_reason`, and for a goal row its `goal_id` and `goal_version`. From 1.9.80 a row also has `aff_network_id`, the campaign's category, and `click_ad_id`, the ad the click's variables name (the ad id the traffic source passed in the `ad_id` variable, `null` when it passed none); [`p202 reconcile`](../features/reconcile.md) reads both.
 
 A conversion created through this API records `source: "api"` and names the
 key that wrote it in `source_ref` as a truncated SHA-256 digest of the key, so
@@ -443,8 +443,8 @@ deactivated account or of a role that no longer reads campaign data, alike.
 | ----- | ---- | -------- | ----------- |
 | `click_id` | integer | Yes | The click to attribute this conversion to |
 | `payout` | decimal | No | Override payout (defaults to the click's campaign payout). At most what one conversion holds, -999999.99999 to 999999.99999 once rounded to five places (`click_payout` is `decimal(11,5)`); a larger one is a `422` naming `payout`, not a value cut to the column |
-| `currency` | string | No | The currency `payout` is in, such as `EUR` (from 1.9.84): one your account or a campaign can count in. Left out, it is your account's. A sale is recorded in the currency it names, not converted; a refund in another currency than its sale is converted into its sale's at the kept rate, and is a `503` to send again later when there is none ([Currencies](../features/conversion-currency.md)). Sent without `payout`, it is a `422` |
-| `hashed_email`, `hashed_phone` | string or list | No | The buyer's email and phone number as SHA-256 hashes, for your ad platforms ([below](#hashed-email-and-phone); from 1.9.84) |
+| `currency` | string | No | The currency `payout` is in, such as `EUR` (from 1.9.80): one your account or a campaign can count in. Left out, it is your account's. A sale is recorded in the currency it names, not converted; a refund in another currency than its sale is converted into its sale's at the kept rate, and is a `503` to send again later when there is none ([Currencies](../features/conversion-currency.md)). Sent without `payout`, it is a `422` |
+| `hashed_email`, `hashed_phone` | string or list | No | The buyer's email and phone number as SHA-256 hashes, for your ad platforms ([below](#hashed-email-and-phone); from 1.9.80) |
 | `transaction_id` | string | No | Deduplication key: a string of at most 255 bytes, or a JSON integer up to 9223372036854775807 read as its digits. A longer number, a fraction, `true` or an object is a `422` naming it; send a longer number as a string, because JSON decoding makes it a floating-point number, which cannot tell `12345678901234567891` from `12345678901234567892` |
 | `conv_time` | integer | No | Unix timestamp (defaults to now) |
 | `status` | string | No | Only `"reversed"`: records a reversal of the click's conversion with this `transaction_id` instead of a new conversion (a sale is reversed once; `404` when the click has no such conversion, or its goals only tracked it). A sale that reached several paid goals is taken back from every one of them, a reversal row for each; the answer is the first of these |

@@ -1975,7 +1975,7 @@ tables not partitioned
 partition the click tables
 mysql 8 partitioning
 A new install partitions the click and report tables, 202_clicks and 202_dataengine, by week.
-An install made on MySQL 8 before 1.9.82 has them in one piece; tracking and reports work the
+An install made on MySQL 8 before 1.9.80 has them in one piece; tracking and reports work the
 same. The other tables are in one piece by design. Lists those of the two that are, with the
 server's estimate of their rows and size. state is partitioned (nothing to do), unpartitioned,
 or unsupported (this server cannot partition).
@@ -2000,7 +2000,7 @@ convert big tables to partitions
 We installed in 2024 on MySQL 8, and I read that the click table wasn't partitioned back then. Is that the case here?
 Our clicks table has 90 million rows and deleting old data takes hours. Would splitting it by week help, and what's the SQL for that?
 my database admin wants to see the statements before anything is run, so print the sql that partitions the big tables and don't execute it
-A new server came with version 1.9.82, and the old one was upgraded. Compare how the click tables are laid out, starting with this one.
+A new server came with version 1.9.80, and the old one was upgraded. Compare how the click tables are laid out, starting with this one.
 How much disk do I need free to split the two large tables, and for how long will clicks have to wait?
 As an agent preparing maintenance, find out which large tables are still in one piece and save the partition statements to a file.
 Reports for a single day read the whole click table, says our DBA. Is it divided into partitions or not?

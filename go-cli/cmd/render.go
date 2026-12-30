@@ -98,7 +98,7 @@ func inMetricUnit(metric string, fields ...string) map[string]output.Kind {
 
 // unmatchedConversionsNote is what a table says under a summary whose window
 // holds conversions the inbound log refused because they named no click here
-// (`unmatched_conversions`, from 1.9.81). They have no campaign, so the count
+// (`unmatched_conversions`, from 1.9.80). They have no campaign, so the count
 // is the account's whatever the summary filters by. "" when there are none,
 // when a campaign-data mask hid the count, or for any other answer.
 func unmatchedConversionsNote(data []byte) string {
@@ -158,7 +158,7 @@ func emptyAnswerError() *CLIError {
 // otherCurrenciesNote is what a table says under an answer whose money is
 // not all in one currency: the server lists, as `other_currencies`, the
 // revenue of the period that its ledger recorded in another currency than
-// the account's (`currency`), and since 1.9.82 the answer's totals leave it
+// the account's (`currency`), and since 1.9.80 the answer's totals leave it
 // out. The attribution breakdown lists its own in its totals
 // (creditsInOthersNote). "" for any other answer, and for one whose only
 // sales in another currency were refunded in full. Under --json the list
@@ -198,7 +198,7 @@ func otherCurrenciesNote(data []byte) string {
 		}
 		parts = append(parts, what+" ("+conversionCount(o.Conversions.String())+")")
 	}
-	return fmt.Sprintf("not all revenue in this period is in %s. The account also recorded %s. Nothing converts them: a 1.9.82 server leaves them out of the figures, lists a row's own in its other_currencies and leaves its net, epc and roi empty (an older server adds them as recorded). `p202 conversion list` shows each conversion's own currency.",
+	return fmt.Sprintf("not all revenue in this period is in %s. The account also recorded %s. Nothing converts them: a 1.9.80 server leaves them out of the figures, lists a row's own in its other_currencies and leaves its net, epc and roi empty (an older server adds them as recorded). `p202 conversion list` shows each conversion's own currency.",
 		account, strings.Join(parts, ", "))
 }
 

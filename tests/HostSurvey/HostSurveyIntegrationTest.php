@@ -88,7 +88,7 @@ final class HostSurveyIntegrationTest extends TestCase
         try {
             self::q($damage);
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => '1.9.81']);
+            self::row('202_version', ['version' => '1.9.79']);
 
             self::assertStringContainsString('RETURNED true', self::ladder('--needed'), 'the upgrade is offered');
             self::assertStringContainsString('RETURNED true', self::ladder());

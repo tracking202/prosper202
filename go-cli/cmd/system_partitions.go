@@ -28,7 +28,7 @@ type partitionsAnswer struct {
 func partitionsError(err error) error {
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == 404 {
-		return withHint(err, "This server does not report its partitions: upgrade Prosper202 to 1.9.82 or later.")
+		return withHint(err, "This server does not report its partitions: upgrade Prosper202 to 1.9.80 or later.")
 	}
 	return err
 }
@@ -37,7 +37,7 @@ var systemPartitionsCmd = &cobra.Command{
 	Use:   "partitions",
 	Short: "Large tables not partitioned here, and the SQL to partition them",
 	Long: "A new install partitions the click and report tables, 202_clicks and 202_dataengine, by week.\n" +
-		"An install made on MySQL 8 before 1.9.82 has them in one piece; tracking and reports work the\n" +
+		"An install made on MySQL 8 before 1.9.80 has them in one piece; tracking and reports work the\n" +
 		"same. The other tables are in one piece by design. Lists those of the two that are, with the\n" +
 		"server's estimate of their rows and size. state is partitioned (nothing to do), unpartitioned,\n" +
 		"or unsupported (this server cannot partition).\n\n" +

@@ -7,7 +7,7 @@ namespace Tests\Upgrade;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The 1.9.83 -> 1.9.84 rung makes the table of what a payment platform's ids
+ * The 1.9.79 -> 1.9.80 rung makes the table of what a payment platform's ids
  * stand for as the installer does, and a rerun keeps what is in it.
  *
  * @group integration
@@ -31,13 +31,13 @@ final class PaymentReferencesUpgradeIntegrationTest extends TestCase
         try {
             foreach ([0, 1] as $kept) {
                 self::q('DELETE FROM 202_version');
-                self::row('202_version', ['version' => '1.9.83']);
+                self::row('202_version', ['version' => '1.9.79']);
                 [$out, $err] = self::upgrade();
                 self::assertSame('RETURNED true', $out, $err);
                 self::assertStringNotContainsString('Prosper202 upgrade', $err);
                 self::assertSame($installed, self::shape('202_payment_references'));
                 self::assertCount($kept, self::rows('SELECT 1 FROM 202_payment_references'));
-                self::assertSame([['version' => '1.9.84']], self::rows('SELECT version FROM 202_version'));
+                self::assertSame([['version' => '1.9.80']], self::rows('SELECT version FROM 202_version'));
                 if ($kept === 0) {
                     self::q("INSERT INTO 202_payment_references SET user_id = 1, provider = 'stripe',"
                         . " reference = 'sub_1', click_id = 1, stored_at = 1");

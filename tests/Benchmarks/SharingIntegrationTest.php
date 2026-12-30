@@ -214,7 +214,7 @@ final class SharingIntegrationTest extends TestCase
         foreach (array_reverse(BenchmarkTables::getDefinitions()) as $definition) {
             self::$db->query('DROP TABLE IF EXISTS `' . $definition->tableName . '`');
         }
-        // As the 1.9.81 rung does (_upgrade_measurement_tables()): each
+        // As the 1.9.80 rung does (_upgrade_measurement_tables()): each
         // definition's CREATE, then the reconcile.
         $reconciler = new SchemaReconciler(static function (string $sql) {
             try {

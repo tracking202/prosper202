@@ -313,7 +313,7 @@ func TestReportBudgetOnAServerWithoutIt(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error")
 	}
-	if h := hintFor(err); !strings.Contains(h, "1.9.81") || !strings.Contains(h, "report timeseries") {
+	if h := hintFor(err); !strings.Contains(h, "1.9.80") || !strings.Contains(h, "report timeseries") {
 		t.Errorf("hint = %q", h)
 	}
 }
@@ -327,7 +327,7 @@ func TestReportBudgetNotFoundOnAServerWithIt(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error")
 	}
-	if h := hintFor(err); strings.Contains(h, "1.9.81") {
+	if h := hintFor(err); strings.Contains(h, "1.9.80") {
 		t.Errorf("hint = %q", h)
 	}
 }

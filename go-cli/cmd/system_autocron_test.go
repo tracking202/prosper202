@@ -63,7 +63,7 @@ func TestSystemAutocronFailuresNameTheirNextStep(t *testing.T) {
 		{"an unread address", 503, refusal("503", "address_unreadable"), ExitServer, "again in a few minutes"},
 		{"no answer", 503, refusal("503", "no_answer"), ExitServer, "my.prosper202.com"},
 		{"half done", 500, `{"error":true,"status":500,"code":"write_committed","message":"half"}`, ExitServer, "the service takes a repeat"},
-		{"an old server", 404, `{"error":true,"status":404,"message":"Not found"}`, ExitValidation, "new in Prosper202 1.9.82"},
+		{"an old server", 404, `{"error":true,"status":404,"message":"Not found"}`, ExitValidation, "new in Prosper202 1.9.80"},
 		{"not an admin", 403, `{"error":true,"status":403,"message":"Admin access required."}`, ExitAuth, "`p202 user role assign <user_id> 2`"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

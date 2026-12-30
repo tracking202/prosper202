@@ -124,7 +124,7 @@ func TestAttributionRangesTakeDatesAndSeconds(t *testing.T) {
 	setTestHome(t, tmp)
 	writeTestConfig(t, tmp, srv.URL, "test-key")
 	_, _, err := executeCommand("attribution", "export", "create", "--time-from", "2026-10-01")
-	if hint := hintFor(err); !strings.Contains(hint, "dates need 1.9.83") {
+	if hint := hintFor(err); !strings.Contains(hint, "dates need 1.9.80") {
 		t.Errorf("an older server's refusal: hint = %q", hint)
 	}
 }
@@ -225,7 +225,7 @@ func TestATrafficSourceNarrowsTheBreakdown(t *testing.T) {
 	setTestHome(t, tmp)
 	writeTestConfig(t, tmp, srv.URL, "test-key")
 	_, _, err := executeCommand("attribution", "breakdown", "--ppc-network-id", "3")
-	if hint := hintFor(err); !strings.Contains(hint, "1.9.83") || !strings.Contains(hint, "--ppc-network-id") {
+	if hint := hintFor(err); !strings.Contains(hint, "1.9.80") || !strings.Contains(hint, "--ppc-network-id") {
 		t.Errorf("an older server's refusal: hint = %q", hint)
 	}
 }

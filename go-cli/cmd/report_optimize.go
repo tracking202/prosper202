@@ -89,7 +89,7 @@ func fetchCampaignPayout(c *api.Client, campaignID string) (float64, error) {
 		}
 		if !viaReports && errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden &&
 			strings.Contains(apiErr.Message, "'access_to_setup_section'") {
-			return 0, withHint(err, "%s", "This server reads a payout only from Setup's campaign record: upgrade Prosper202 to 1.9.81 or later, "+
+			return 0, withHint(err, "%s", "This server reads a payout only from Setup's campaign record: upgrade Prosper202 to 1.9.80 or later, "+
 				"which lets a role with campaign data read it; or give the payout with --payout (or the target with --max-cpc) where the command takes it; "+
 				"or have an admin grant a role with access_to_setup_section: `p202 user role list`, then `p202 user role assign <user_id> <role_id>`.")
 		}

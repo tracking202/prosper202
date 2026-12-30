@@ -7,9 +7,9 @@ namespace Tests\Upgrade;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The 1.9.81 -> 1.9.82 rung adds 202_customers' user_company_string index
+ * The 1.9.79 -> 1.9.80 rung adds 202_customers' user_company_string index
  * (the company-linking probe's, Prosper202\Ltv\LtvMaintenance::COMPANY_PROBE)
- * to a database stored at 1.9.81, whose table lacks it, and a rerun of the
+ * to a database stored at 1.9.80, whose table lacks it, and a rerun of the
  * upgrade is a no-op. Run through the ladder itself, not the reconciler.
  *
  * @group integration
@@ -50,16 +50,16 @@ final class CompanyProbeIndexUpgradeIntegrationTest extends TestCase
         $fresh = self::shape();
         self::assertStringContainsString('KEY `user_company_string`', $fresh, 'the installer makes the index');
 
-        // The 1.9.81 shape: the table without the index.
+        // The 1.9.80 shape: the table without the index.
         self::q('ALTER TABLE 202_customers DROP INDEX user_company_string');
         self::assertStringNotContainsString('user_company_string', self::shape());
-        self::version('1.9.81');
+        self::version('1.9.79');
 
         for ($pass = 1; $pass <= 2; $pass++) {
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
             self::assertStringNotContainsString('Prosper202 upgrade', $err, "pass $pass: a rung that converged logs nothing");
-            self::assertSame('1.9.84', self::storedVersion(), "pass $pass");
+            self::assertSame('1.9.80', self::storedVersion(), "pass $pass");
             self::assertSame($fresh, self::shape(), "pass $pass: the table is the installed one");
         }
     }

@@ -12,7 +12,7 @@ import (
 
 // Account › Weekly brief: GET /reports/weekly-brief and /users/{id}/weekly-brief.
 
-var briefNotFound = statusHint{http.StatusNotFound, "", "Either --user-id names no user (`p202 user list`), or the server is older than Prosper202 1.9.84, which serves the weekly brief."}
+var briefNotFound = statusHint{http.StatusNotFound, "", "Either --user-id names no user (`p202 user list`), or the server is older than Prosper202 1.9.80, which serves the weekly brief."}
 
 var briefCmd = &cobra.Command{
 	Use:   "brief",
@@ -39,7 +39,7 @@ var briefShowCmd = &cobra.Command{
 		}
 		data, err := c.Get("reports/weekly-brief", nil)
 		if err != nil {
-			return withStatusHint(err, statusHint{http.StatusNotFound, "", "This server has no GET /reports/weekly-brief; upgrade it to Prosper202 1.9.84 or later."})
+			return withStatusHint(err, statusHint{http.StatusNotFound, "", "This server has no GET /reports/weekly-brief; upgrade it to Prosper202 1.9.80 or later."})
 		}
 		if jsonOutput || ndjsonOutput {
 			return render(data)

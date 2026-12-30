@@ -102,7 +102,7 @@ func autocronError(err error) error {
 		return err
 	}
 	if apiErr.Status == http.StatusNotFound {
-		return withHint(err, "This server has no /system/autocron (it is new in Prosper202 1.9.82): upgrade Prosper202, or use Account › Settings › AutoCron in the UI.")
+		return withHint(err, "This server has no /system/autocron (it is new in Prosper202 1.9.80): upgrade Prosper202, or use Account › Settings › AutoCron in the UI.")
 	}
 	if apiErr.Code == "write_committed" {
 		return withHint(err, "Run the same command again: the service takes a repeat, and the setting here is saved with it.")

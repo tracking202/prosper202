@@ -103,7 +103,7 @@ final class ShowRows
 
             return $conn->fetchOne($stmt) !== null;
         } catch (\Throwable $e) {
-            // Code deployed before the 1.9.82 upgrade has made the table.
+            // Code deployed before the 1.9.80 upgrade has made the table.
             if (RepeatVisitOutcomes::tableMissing($e)) {
                 return false;
             }

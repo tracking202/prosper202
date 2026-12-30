@@ -204,7 +204,7 @@ final class IdentityKeys
     /** @return array{hash: string, link: string, no: int, old: ?string}|null */
     private function read(int $userId, string $lock = ''): ?array
     {
-        // Every column: before the 1.9.83 upgrade has added the last three, no key has been replaced.
+        // Every column: before the 1.9.80 upgrade has added the last three, no key has been replaced.
         $stmt = $this->conn->prepareWrite('SELECT * FROM 202_identity_keys WHERE user_id = ? LIMIT 1' . $lock);
         $this->conn->bind($stmt, 'i', [$userId]);
         $row = $this->conn->fetchOne($stmt);

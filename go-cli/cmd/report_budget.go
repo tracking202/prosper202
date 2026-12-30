@@ -186,7 +186,7 @@ func budgetRequestError(c *api.Client, err error) error {
 	}
 	// The server describes the curves with an object, so presence is the capability.
 	if _, has := c.Capability("features", "report_budget_curves"); !has && c.CapabilitiesError() == nil {
-		return withHint(err, "This server has no budget curves (capabilities features.report_budget_curves): upgrade Prosper202 to 1.9.81 or later. `p202 report timeseries --group-by ppc_account` lists each source's spend and revenue a day.")
+		return withHint(err, "This server has no budget curves (capabilities features.report_budget_curves): upgrade Prosper202 to 1.9.80 or later. `p202 report timeseries --group-by ppc_account` lists each source's spend and revenue a day.")
 	}
 	return err
 }

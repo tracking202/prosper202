@@ -14,7 +14,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\Tables\ClickTables;
 
 /**
- * The 1.9.82 step brings 202_click_agents to its definition, whether the table
+ * The 1.9.80 step brings 202_click_agents to its definition, whether the table
  * is missing or an earlier build made it without a column; until then no click
  * is listed and none can be deleted.
  *
@@ -50,13 +50,13 @@ final class ClickAgentUpgradeIntegrationTest extends TestCase
         try {
             self::q($damage);
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => '1.9.81']);
+            self::row('202_version', ['version' => '1.9.79']);
 
             self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
 
             self::assertStringContainsString('RETURNED true', self::runLadder());
 
-            self::assertSame('1.9.84', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+            self::assertSame('1.9.80', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
             self::assertSame($fresh, self::shape());
 

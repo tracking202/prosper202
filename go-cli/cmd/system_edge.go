@@ -23,7 +23,7 @@ const systemEdgeRefusalsMax = 500
 func systemEdgeError(err error) error {
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == 404 {
-		return withHint(err, "This server takes no clicks from an edge: that needs Prosper202 1.9.82. `p202 system version` says what it runs.")
+		return withHint(err, "This server takes no clicks from an edge: that needs Prosper202 1.9.80. `p202 system version` says what it runs.")
 	}
 	return err
 }

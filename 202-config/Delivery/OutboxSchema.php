@@ -9,9 +9,9 @@ use Prosper202\Database\Schema\TableRegistry;
 use Prosper202\Database\Tables\MiscTables;
 
 /**
- * Makes the delivery queue's table for the 1.9.82 step, numbered above the
+ * Makes the delivery queue's table for the 1.9.80 step, numbered above the
  * old webhook queue. The step's table list makes the rest and the indexes; an
- * install stamped 1.9.82 before them takes the step again (PrereleaseRepair).
+ * install stamped 1.9.80 before them takes the step again (PrereleaseRepair).
  */
 final class OutboxSchema
 {

@@ -11,7 +11,7 @@ use Prosper202\Rotator\CriterionRepair;
 
 /**
  * Criterion values the API stored as sent before 1.9.79 are stored as the
- * writers store them (Criterion::normalize()) by the 1.9.81 rung: each
+ * writers store them (Criterion::normalize()) by the 1.9.80 rung: each
  * rewrite logged, a value already stored that way left alone, and a second
  * run a no-op that logs nothing.
  *

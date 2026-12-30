@@ -157,7 +157,7 @@ final class PersonBoundaryIntegrationTest extends PersonDataTestCase
         (new \Prosper202\Ltv\MysqlEngagementRepository(self::conn()))->recordEvent(self::USER, $ada, 'watched');
         self::assertSame(['conversion.recorded', 'conversion.recorded', 'engagement.recorded'], self::column('SELECT event_name FROM 202_outbox ORDER BY event_name'));
         self::sql("UPDATE 202_outbox SET status = 'delivered' WHERE event_name = 'engagement.recorded'");
-        // As the queue of before 1.9.82 still holds them until the dispatcher has moved them.
+        // As the queue of before 1.9.80 still holds them until the dispatcher has moved them.
         self::sql('INSERT INTO 202_ltv_webhook_deliveries (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)'
             . ' SELECT endpoint_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at FROM 202_outbox');
 

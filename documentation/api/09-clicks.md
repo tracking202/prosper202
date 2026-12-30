@@ -215,7 +215,7 @@ for a signature no agent there exercises.
 
 ## AI agents
 
-From 1.9.82 on, a click made by an AI agent is marked with it, in
+From 1.9.80 on, a click made by an AI agent is marked with it, in
 `202_click_agents`. The mark decides nothing: `click_bot`, `click_filtered`
 and what a click costs are what they would be without it.
 
@@ -329,7 +329,7 @@ Each row (`data[]`) carries:
 `click` holds the click's value as the reports show it (`click_payout`,
 `lead`) beside what its counted rows add up to (`ledger_value`), when the
 click arrived (`click_time`) and the ad its variables name (`ad_id`, `null` when
-the link passed none), both from 1.9.84, the campaign's `payout_mode`, and `matches_click`, which is false only if the
+the link passed none), both from 1.9.80, the campaign's `payout_mode`, and `matches_click`, which is false only if the
 two disagree. A click that converted before the conversion ledger, and has
 had no conversion since, is `ledger_state: "pre_ledger"`: its value is the
 click's own figure until its next conversion carries it in as a

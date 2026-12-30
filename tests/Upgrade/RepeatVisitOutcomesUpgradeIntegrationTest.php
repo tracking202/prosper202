@@ -15,9 +15,9 @@ use Tests\Click\RepeatVisitFixture;
 require_once dirname(__DIR__, 2) . '/202-config/static-endpoint-helpers.php';
 
 /**
- * The 1.9.81 -> 1.9.82 rung makes the repeat visits' tables as the installer
+ * The 1.9.79 -> 1.9.80 rung makes the repeat visits' tables as the installer
  * does and marks the clicks already filtered for the cron job. Until it runs,
- * the reports read as 1.9.81 did and no write fails for the missing tables.
+ * the reports read as 1.9.80 did and no write fails for the missing tables.
  *
  * @group integration
  */
@@ -108,7 +108,7 @@ final class RepeatVisitOutcomesUpgradeIntegrationTest extends TestCase
     {
         $fresh = self::shape();
         self::q('DROP TABLE ' . implode(', ', self::TABLES));
-        self::version('1.9.81');
+        self::version('1.9.79');
 
         // Before the upgrade: a conversion is recorded, its report row written, and show=real reads 202_dataengine.
         $real = self::click(1, 0);
@@ -126,7 +126,7 @@ final class RepeatVisitOutcomesUpgradeIntegrationTest extends TestCase
 
         // A second run of the rung moves no mark.
         self::q('UPDATE 202_repeat_visit_backfill SET next_click_id = 5');
-        self::version('1.9.81');
+        self::version('1.9.79');
         self::upgrade();
         self::assertSame('5', (string) self::$db->query('SELECT next_click_id FROM 202_repeat_visit_backfill')->fetch_row()[0]);
 
@@ -139,7 +139,7 @@ final class RepeatVisitOutcomesUpgradeIntegrationTest extends TestCase
     {
         self::q('DELETE FROM 202_clicks_filter_reason');
         self::q('DROP TABLE ' . implode(', ', self::TABLES));
-        self::version('1.9.81');
+        self::version('1.9.79');
         self::upgrade();
         self::assertSame(0, self::$db->query('SELECT 1 FROM 202_repeat_visit_backfill')->num_rows);
         self::assertNull((new RepeatVisitBackfill(self::conn()))->progress());

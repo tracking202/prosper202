@@ -193,7 +193,7 @@ func newTrackerCheckLinksCmd() *cobra.Command {
 				var apiErr *api.APIError
 				if errors.As(err, &apiErr) && (apiErr.Status == 404 || apiErr.Status == 405) &&
 					!c.SupportsCapability("features", "tracking_link_check") && c.CapabilitiesError() == nil {
-					return withHint(err, "This server has no link check (capabilities features.tracking_link_check, Prosper202 1.9.81 and later): upgrade Prosper202.")
+					return withHint(err, "This server has no link check (capabilities features.tracking_link_check, Prosper202 1.9.80 and later): upgrade Prosper202.")
 				}
 				return setupRequestError(c, err, "Setup > Check Links")
 			}

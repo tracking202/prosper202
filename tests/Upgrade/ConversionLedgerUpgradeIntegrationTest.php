@@ -261,7 +261,7 @@ final class ConversionLedgerUpgradeIntegrationTest extends TestCase
         $reconciler = new SchemaReconciler(static fn (string $sql) => _upgrade_query($sql));
         $this->assertTrue($reconciler->reconcile(ConversionTables::conversionLogs()));
         // Reconcile the columns and keys the installer adds after the ledger
-        // step, including the 1.9.81 explicit-zero provenance field and ingestion time.
+        // step, including the 1.9.80 explicit-zero provenance field and ingestion time.
         $this->assertSame(
             [
                 "ALTER TABLE `202_conversion_logs` ADD COLUMN `currency` char(3) NOT NULL DEFAULT '' AFTER `match_method`",

@@ -69,7 +69,7 @@ func TestLicenceRefusalsSayWhatToDo(t *testing.T) {
 		status, exit int
 		hint         string
 	}{
-		{404, ExitValidation, "upgrade Prosper202 to 1.9.83"},
+		{404, ExitValidation, "upgrade Prosper202 to 1.9.80"},
 		{409, ExitValidation, "`p202 system licence show`"},
 		{422, ExitValidation, "for this install"},
 		{503, ExitServer, "`p202 system licence install --file licence.json`"},

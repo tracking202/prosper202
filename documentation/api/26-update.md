@@ -120,7 +120,7 @@ range included) and the attribution rollup marked. The answer adds
 cost this much is not counted). It counted rows before 1.9.79, a re-clicked
 click once per visit. A click made after the check is
 later than that click and is never changed, however long the confirmation
-took. Ids do not say which click is later: before 1.9.82 the selection was
+took. Ids do not say which click is later: before 1.9.80 the selection was
 bounded by the highest id.
 
 When the count moved — a click edited into or out of the selection, or one

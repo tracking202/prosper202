@@ -43,7 +43,7 @@ final class ConsentState
             throw new \InvalidArgumentException('Not a state kept with a click: ' . $state);
         }
         if (!self::present($conn)) {
-            return; // before the 1.9.83 upgrade
+            return; // before the 1.9.80 upgrade
         }
         $stmt = $conn->prepareWrite(
             'INSERT INTO `' . TableRegistry::CLICK_CONSENT_STATES . '` (click_id, state, answered_at) VALUES (?, ?, ?)'
@@ -56,7 +56,7 @@ final class ConsentState
 
     /**
      * The click's state as a conversion recorded now carries it, or null
-     * while the 1.9.83 upgrade has not made its storage. The caller holds the
+     * while the 1.9.80 upgrade has not made its storage. The caller holds the
      * click's lock.
      */
     public static function forConversion(Connection $conn, int $clickId, bool $requestRefused): ?string
@@ -83,7 +83,7 @@ final class ConsentState
     /** @var \WeakMap<\mysqli, true>|null handles whose database was seen to have the storage */
     private static ?\WeakMap $present = null;
 
-    /** Whether the 1.9.83 upgrade has made the table and the ledger's column; the column is reconciled last. */
+    /** Whether the 1.9.80 upgrade has made the table and the ledger's column; the column is reconciled last. */
     private static function present(Connection $conn): bool
     {
         $handle = $conn->writeConnection();

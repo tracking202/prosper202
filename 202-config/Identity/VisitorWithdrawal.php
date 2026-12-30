@@ -37,7 +37,7 @@ final class VisitorWithdrawal
     private const ATTEMPTS = 3;
     /** How far back the cron looks for refusals: far longer than it can be down unnoticed. */
     public const LOOKBACK = 7 * 86400;
-    /** A mark outlives every cookie it could refuse (VisitorCookieLifetime::MAX_DAYS, and 400 days before 1.9.83). */
+    /** A mark outlives every cookie it could refuse (VisitorCookieLifetime::MAX_DAYS, and 400 days before 1.9.80). */
     public const KEPT = 410 * 86400;
 
     public function __construct(private readonly Connection $conn)
@@ -78,7 +78,7 @@ final class VisitorWithdrawal
     public function isWithdrawn(int $userId, #[\SensitiveParameter] string $visitorId): bool
     {
         foreach ($this->hashes($userId, $visitorId) as $hash) {
-            // Every column, so one is answered before the 1.9.83 upgrade has added withdrawn_at: nobody has withdrawn.
+            // Every column, so one is answered before the 1.9.80 upgrade has added withdrawn_at: nobody has withdrawn.
             $stmt = $this->conn->prepareWrite(
                 "SELECT * FROM 202_identity_signals WHERE user_id = ? AND signal_type = 'vid' AND signal_hash = ?"
             );

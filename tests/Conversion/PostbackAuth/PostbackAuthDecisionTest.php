@@ -118,7 +118,7 @@ final class PostbackAuthDecisionTest extends TestCase
             'an account with no row (made from 1.9.80 on) needs the token or a signature');
     }
 
-    /** 6MNT: the switch dated by the 1.9.81 rung, ahead (still off) and passed (token, its refusal saying since when). */
+    /** 6MNT: the switch dated by the 1.9.80 rung, ahead (still off) and passed (token, its refusal saying since when). */
     public function testTheSwitchToTheTokenRefusesNothingBeforeAndSaysSinceWhenAfter(): void
     {
         $nothing = PresentedCredentials::fromQueryString('subid=12');

@@ -9,9 +9,9 @@ use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Delivery\Outbox;
 
 /**
- * 202_slack_notices, the Slack notices' own queue in 1.9.81, emptied into the
+ * 202_slack_notices, the Slack notices' own queue in early builds of 1.9.80, emptied into the
  * delivery queue (Delivery\Outbox): the notices an upgrade found waiting, and
- * those 1.9.81's code, or a page before the upgrade made the new table, still
+ * those such a build, or a page before the upgrade made the new table, still
  * writes.
  *
  * A notice is taken only once it is due. The old sender claims one by moving

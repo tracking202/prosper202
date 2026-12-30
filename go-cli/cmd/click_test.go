@@ -65,7 +65,7 @@ func TestClickConversionsNamesTheClickARepeatVisitsOutcomesCountOn(t *testing.T)
 		{"the real click", `,"outcomes_moved_to":null,"outcomes_moved_from":[8,9]`,
 			"--show real reports also count on it the outcomes of its visitor's repeat visits: 8, 9."},
 		{"any other click", `,"outcomes_moved_to":null,"outcomes_moved_from":[]`, ""},
-		{"a server before 1.9.82", "", ""},
+		{"a server before 1.9.80", "", ""},
 	} {
 		body := strings.Replace(clickBreakdownJSON, own, own+tc.fields, 1)
 		if (body == clickBreakdownJSON) != (tc.fields == "") {

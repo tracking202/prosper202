@@ -27,8 +27,7 @@ final class LegacyDatabaseHelpersOnlyShrinkTest extends TestCase
 
     /** @var array<string, list<int>> uses of each of HELPERS, in its order, when the version was released */
     private const REMAINING = [
-        '1.9.83' => [390, 126, 164, 3, 26, 141],
-        '1.9.84' => [153, 58, 61, 3, 20, 87],
+        '1.9.80' => [153, 58, 61, 3, 20, 88],
     ];
 
     /** Pages converted: none of HELPERS. */

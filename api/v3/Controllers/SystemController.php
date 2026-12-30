@@ -257,7 +257,7 @@ class SystemController
                 // before 1.9.79 to one visit each; null once it is done.
                 'reclick_backfill'   => (new ReClickBackfill(new Connection($this->db)))->progress(),
                 // How far it has worked out where the outcomes of the repeat
-                // visits before 1.9.82 count; null once it is done.
+                // visits before 1.9.80 count; null once it is done.
                 'repeat_visit_backfill' => (new RepeatVisitBackfill(new Connection($this->db)))->progress(),
             ],
         ];

@@ -28,7 +28,7 @@ final class IngestionTime
         return true;
     }
 
-    /** Repair early 1.9.81 schemas without inventing dates for old rows. */
+    /** Repair early 1.9.80 schemas without inventing dates for old rows. */
     public static function repair(\mysqli $db): bool
     {
         if (self::columnPresent(new Connection($db), true)) {
@@ -38,7 +38,7 @@ final class IngestionTime
             . ' int(10) unsigned DEFAULT NULL AFTER `reversal_requested`') !== false) {
             return true;
         }
-        \_upgrade_note('could not add conversion ingestion time. The 1.9.81 upgrade will retry.');
+        \_upgrade_note('could not add conversion ingestion time. The 1.9.80 upgrade will retry.');
 
         return false;
     }

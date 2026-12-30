@@ -8,7 +8,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaReconciler;
 use Prosper202\Database\Tables\ConversionTables;
 
-/** Repair the traffic-source outbox on installs already stamped 1.9.81. */
+/** Repair the traffic-source outbox on installs already stamped 1.9.80. */
 final class NotificationSchema
 {
     /** Read-only probe for the upgrade page and the locked repair. */

@@ -58,7 +58,7 @@ func TestSystemDiagnosticsRefusesAnotherAnswer(t *testing.T) {
 		}
 	}
 	updateServer(t, func(updateRequest) (int, string) { return 404, `{"error":true,"status":404,"message":"Not found"}` })
-	if _, _, err := executeCommand("system", "diagnostics"); !strings.Contains(hintFor(err), "1.9.84") {
+	if _, _, err := executeCommand("system", "diagnostics"); !strings.Contains(hintFor(err), "1.9.80") {
 		t.Errorf("a server without the endpoint: hint %q", hintFor(err))
 	}
 	updateServer(t, func(updateRequest) (int, string) {

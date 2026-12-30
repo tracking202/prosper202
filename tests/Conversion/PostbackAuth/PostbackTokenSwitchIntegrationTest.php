@@ -14,11 +14,11 @@ use Prosper202\Database\Connection;
 use Prosper202\InboundLog\InboundLog;
 
 /**
- * The switch the 1.9.81 rung dates for an account left at off (6MNT): off
+ * The switch the 1.9.80 rung dates for an account left at off (6MNT): off
  * until the date; at it, held while any postback of the last week came
  * without the token, else the token required, for good; refused requests
  * logged in the Inbound Log with why; an owner who chooses Not required
- * keeping it. Also a database the 1.9.81 upgrade has not reached yet.
+ * keeping it. Also a database the 1.9.80 upgrade has not reached yet.
  *
  * @group integration
  */
@@ -637,7 +637,7 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertSame(3, self::conversions());
     }
 
-    // ── files deployed before the 1.9.81 upgrade runs ────────────────────
+    // ── files deployed before the 1.9.80 upgrade runs ────────────────────
 
     public function testWithoutThe1981ColumnsTheAccountReadsAsStoredWithNoSwitch(): void
     {
@@ -697,7 +697,7 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
             . ' http_status, outcome, accepted, fields, auth) VALUES ' . implode(', ', $rows));
     }
 
-    /** The 1.9.81 rung's step, on the scratch database (_upgrade_query() reads the global $db). */
+    /** The 1.9.80 rung's step, on the scratch database (_upgrade_query() reads the global $db). */
     private static function rung(int $now): bool
     {
         $GLOBALS['db'] = self::$db;

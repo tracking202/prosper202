@@ -32,7 +32,7 @@ const splitTestLong = "For each version, the chance it really converts best and 
 	"compared. A conversion is a click that kept a sale (one refunded in full does not count). Counts\n" +
 	"are real clicks (not filtered) unless --show says otherwise. Takes the window and the filters every\n" +
 	"report takes (all time when no window is given); a test counts from when its split was\n" +
-	"last set (counted_from). A rotator rule last changed before 1.9.82 has no such time (split_set_at is\n" +
+	"last set (counted_from). A rotator rule last changed before 1.9.80 has no such time (split_set_at is\n" +
 	"null): pass --time-from with the day after its last change.\n\n" +
 	"--confidence is how sure a verdict must be (a percent, default 95); --mde the smallest difference\n" +
 	"worth finding (a percent of the control's rate, default 10); --control the version compared\n" +

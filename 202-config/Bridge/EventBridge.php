@@ -52,7 +52,7 @@ final class EventBridge
                     'ext' => $ext === [] ? new \stdClass() : $ext,
                 ], $excludeWebhookId, extensionsOnly: $extensionsOnly);
             } catch (\Throwable $e) {
-                // Before 1.9.83's upgrade there is no extension to send to.
+                // Before 1.9.80's upgrade there is no extension to send to.
                 if (!$extensionsOnly || !Connection::isMysqlError($e, 1054, 'Unknown column')) {
                     throw $e;
                 }

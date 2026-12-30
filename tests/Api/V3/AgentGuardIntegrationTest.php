@@ -292,9 +292,9 @@ final class AgentGuardIntegrationTest extends TestCase
         };
         self::q('RENAME TABLE 202_agent_guard TO 202_agent_guard_away');
         try {
-            $store('1.9.80');
-            self::assertFalse(self::gate(self::AI_KEY)->holds(self::USER), 'before 1.9.81 no limits can have been saved');
-            foreach (['1.9.81', '1.9.82', 'not a version', null] as $stored) {
+            $store('1.9.79');
+            self::assertFalse(self::gate(self::AI_KEY)->holds(self::USER), 'before 1.9.80 no limits can have been saved');
+            foreach (['1.9.80', '1.9.90', 'not a version', null] as $stored) {
                 $store($stored);
                 $refused = null;
                 try {

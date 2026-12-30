@@ -7,7 +7,7 @@ namespace Prosper202\Destinations;
 use Prosper202\Database\SchemaReconciler;
 use Prosper202\Database\Tables\ConversionTables;
 
-/** Adds pixel-specific decision history to delivery rows on early 1.9.81 installs. */
+/** Adds pixel-specific decision history to delivery rows on early 1.9.80 installs. */
 final class OpenAiDeliverySchema
 {
     public static function needsRepair(\mysqli $db): bool

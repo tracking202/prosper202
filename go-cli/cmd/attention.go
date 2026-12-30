@@ -68,7 +68,7 @@ var attentionListCmd = &cobra.Command{
 		}
 		data, err := c.Get("dashboard/attention", params)
 		if err != nil {
-			return withStatusHint(err, statusHint{http.StatusNotFound, "", "GET /dashboard/attention is served from Prosper202 1.9.82; upgrade the server."})
+			return withStatusHint(err, statusHint{http.StatusNotFound, "", "GET /dashboard/attention is served from Prosper202 1.9.80; upgrade the server."})
 		}
 		var answer attentionAnswer
 		if err := json.Unmarshal(data, &answer); err != nil || answer.Complete == nil {

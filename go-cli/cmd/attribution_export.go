@@ -180,7 +180,7 @@ response carries webhook_secret once when the export has a webhook: keep it with
 				return withHint(err, "That model is inactive or invalid, so it has no credits to export. Check it with `p202 attribution model get <id>`, or leave --model out to export the default.")
 			}
 			if asAPIError(err, &apiErr) && apiErr.Status == 422 && refusesDates(body, apiErr) {
-				return withHint(err, "This server takes an export's range as unix seconds only (dates need 1.9.83 or later). Pass the seconds, e.g. --time-from $(date -d '2026-10-01 00:00' +%%s) in the account's timezone, or use --period.")
+				return withHint(err, "This server takes an export's range as unix seconds only (dates need 1.9.80 or later). Pass the seconds, e.g. --time-from $(date -d '2026-10-01 00:00' +%%s) in the account's timezone, or use --period.")
 			}
 			return err
 		}

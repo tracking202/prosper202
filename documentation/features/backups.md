@@ -1,6 +1,6 @@
 # Database backups
 
-From 1.9.82 Prosper202 backs up its own database: every day on a schedule,
+From 1.9.80 Prosper202 backs up its own database: every day on a schedule,
 when you ask for one, and before the 1-click upgrade changes anything. Each
 backup is the whole database, encrypted on your server before it is stored.
 
@@ -107,7 +107,7 @@ says why. Put that right and press the button again, or tick **Upgrade without
 a backup** to go on without one.
 
 When you upgrade by hand, run `php bin/p202-backup run` before you replace the
-files. The first upgrade to 1.9.82 is made by the version you are leaving, so
+files. The first upgrade to 1.9.80 is made by the version you are leaving, so
 back up yourself that time.
 
 ## In containers

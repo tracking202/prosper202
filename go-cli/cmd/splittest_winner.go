@@ -67,7 +67,7 @@ func sendToWinner(cmd *cobra.Command, path, read string, winner interface{}, not
 		}
 		if err := json.Unmarshal(data, &answer); err != nil || answer.Data.SendToWinner.State == "" {
 			return validationError("this server's split test does not say who would be sent where").
-				WithHint("Upgrade it to 1.9.82 or later, or set the weights yourself.")
+				WithHint("Upgrade it to 1.9.80 or later, or set the weights yourself.")
 		}
 		state = answer.Data.SendToWinner.State
 		reason = answer.Data.SendToWinner.ReasonCode
@@ -127,7 +127,7 @@ func newLandingPageSendToWinnerCmd(entity crudEntity) *cobra.Command {
 var rotatorSendToWinnerCmd = &cobra.Command{
 	Use:   "send-to-winner <rotator_id> <rule_id>",
 	Short: "End a rotator rule's split test: send every visitor to the destination that won",
-	Long: sendToWinnerLong + "\n\n--time-from counts the test from a later day, and is needed for a rule last changed before 1.9.82\n" +
+	Long: sendToWinnerLong + "\n\n--time-from counts the test from a later day, and is needed for a rule last changed before 1.9.80\n" +
 		"(split_set_at is null); give the same one the test was read with. Writes POST /rotators/{id}/rules/{ruleId}/split-test/winner.",
 	Example: "  p202 rotator split-test 3 7\n" +
 		"  p202 rotator send-to-winner 3 7 --winner 41 --dry-run\n" +

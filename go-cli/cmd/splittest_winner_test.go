@@ -118,7 +118,7 @@ func TestSendToWinnerRefusalsSayWhatToDo(t *testing.T) {
 		{"no such rule", test, `{"error":true,"message":"Rotator rule not found"}`, "p202 rotator get 3", 404},
 		{"no such rotator", test, `{"error":true,"message":"Rotator not found"}`, "p202 rotator list", 404},
 		{"a server without the write", test, `{"error":true,"message":"Not found"}`, "no POST /rotators/{id}/rules/{ruleId}/split-test/winner", 404},
-		{"an older server", `{"data":{"analysis":{}}}`, `{}`, "1.9.82", 200},
+		{"an older server", `{"data":{"analysis":{}}}`, `{}`, "1.9.80", 200},
 	} {
 		winnerServer(t, c.test, c.status, c.answer)
 		_, _, err := executeCommand("rotator", "send-to-winner", "3", "7", "--winner", "41")

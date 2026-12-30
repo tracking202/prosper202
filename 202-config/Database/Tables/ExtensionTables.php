@@ -11,7 +11,7 @@ use Prosper202\Database\Schema\TableRegistry;
 /**
  * The extensions each account installed (Prosper202\Extension). An
  * extension's own records are never here: it keeps them in its own service.
- * From 1.9.83, added by its rung; purged with the account (UserDataPurge).
+ * From 1.9.80, added by its rung; purged with the account (UserDataPurge).
  */
 final class ExtensionTables
 {

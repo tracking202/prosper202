@@ -75,7 +75,7 @@ var campaignOverviewCmd = &cobra.Command{
 		}
 		data, err := c.Get("campaigns/overview", params)
 		if isNotFoundErr(err) {
-			return withHint(err, "This server has no campaign overview: it came in Prosper202 1.9.82. `p202 campaign list --with-stats` joins the list and the breakdown on an older one.")
+			return withHint(err, "This server has no campaign overview: it came in Prosper202 1.9.80. `p202 campaign list --with-stats` joins the list and the breakdown on an older one.")
 		}
 		if err != nil {
 			return err

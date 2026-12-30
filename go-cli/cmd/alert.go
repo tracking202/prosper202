@@ -17,7 +17,7 @@ import (
 // alertCostCap is what AlertSettings::fromInput() reads as a daily cost cap.
 var alertCostCap = regexp.MustCompile(`^[0-9]{1,7}(\.[0-9]{1,2})?$`)
 
-var alertNotFound = statusHint{http.StatusNotFound, "", "Either --user-id names no user (`p202 user list`), or the server is older than Prosper202 1.9.82, which serves the alert routes."}
+var alertNotFound = statusHint{http.StatusNotFound, "", "Either --user-id names no user (`p202 user list`), or the server is older than Prosper202 1.9.80, which serves the alert routes."}
 
 var alertSwitches = []string{"enabled", "notify_slack", "notify_telegram", "notify_email", "notify_webhook", "check_links", "open_offer_links", "switch_off_dead_rules"}
 
@@ -150,7 +150,7 @@ var alertLinksCmd = &cobra.Command{
 		}
 		data, err := c.Get(path, nil)
 		if err != nil {
-			return withStatusHint(err, statusHint{http.StatusNotFound, "", "Either --user-id names no user (`p202 user list`), or the server is older than Prosper202 1.9.84, which checks links."})
+			return withStatusHint(err, statusHint{http.StatusNotFound, "", "Either --user-id names no user (`p202 user list`), or the server is older than Prosper202 1.9.80, which checks links."})
 		}
 		if err := render(data); err != nil {
 			return err

@@ -17,7 +17,7 @@
 # leaves the machine. The databases are on the server named, all beginning
 # with P202_DB_PREFIX, and are dropped at the end.
 #
-#   P202_RELEASE=<zip of 1.9.83 or newer> P202_DB_USER=root P202_DB_PASS=... \
+#   P202_RELEASE=<zip of 1.9.80 or newer> P202_DB_USER=root P202_DB_PASS=... \
 #   bash tests/live/whm-provision.sh
 #
 # It needs root, go, php, python3, sudo, socat, unshare, overlayfs and crontab, or

@@ -111,7 +111,7 @@ func TestAuditVerifyFailsWhenTheLogWasChanged(t *testing.T) {
 func TestAuditOnAnOlderInstallSaysWhichVersion(t *testing.T) {
 	auditFake(t, map[string]string{"audit": "404"})
 	_, _, err := executeCommand("audit", "list")
-	if err == nil || !strings.Contains(hintFor(err), "1.9.83") {
+	if err == nil || !strings.Contains(hintFor(err), "1.9.80") {
 		t.Errorf("hint %q", hintFor(err))
 	}
 }

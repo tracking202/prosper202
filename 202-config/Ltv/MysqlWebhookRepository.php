@@ -89,7 +89,7 @@ final class MysqlWebhookRepository
             . ' My Account › Extensions.',
     ];
 
-    /** What list() and get() answer of a row; extension_id is null until 1.9.83's upgrade adds it. */
+    /** What list() and get() answer of a row; extension_id is null until 1.9.80's upgrade adds it. */
     private const SHOWN = ['webhook_id', 'webhook_url', 'subscribed_events', 'status', 'extension_id', 'created_at', 'updated_at'];
 
     /** How long rotateSecret() signs with the replaced secret too, unless told otherwise. */
@@ -185,7 +185,7 @@ final class MysqlWebhookRepository
     /**
      * Whether a webhook is an extension's own.
      *
-     * @param array<string, mixed> $row a 202_ltv_webhooks row read whole; extension_id arrives with 1.9.83's upgrade
+     * @param array<string, mixed> $row a 202_ltv_webhooks row read whole; extension_id arrives with 1.9.80's upgrade
      */
     public static function isExtensions(array $row): bool
     {
@@ -284,7 +284,7 @@ final class MysqlWebhookRepository
      * is generated server-side and shown once: a whsec_ secret
      * (StandardWebhook::newSecret()), which a Standard Webhooks library takes
      * as it is. $standardSecret false mints the hex form every webhook had
-     * before 1.9.81, for the Landing Page Optimizer's pairing, whose secret
+     * before 1.9.80, for the Landing Page Optimizer's pairing, whose secret
      * the Tracking202 service is handed and takes as it took it before.
      *
      * @param list<string> $events names from KNOWN_EVENTS, or ['*'] to
@@ -578,7 +578,7 @@ final class MysqlWebhookRepository
      * StandardWebhook::versionedType()), `timestamp` (when it was queued,
      * ISO 8601 UTC) and `data`; then `id`, the message id every attempt
      * sends as webhook-id (messageId()); and `event` and `occurred_at`, the
-     * names the body had before 1.9.81, kept while X-P202-Signature is.
+     * names the body had before 1.9.80, kept while X-P202-Signature is.
      *
      * @param array<string, mixed> $data
      * @return array<string, mixed>
@@ -627,7 +627,7 @@ final class MysqlWebhookRepository
      * The webhook-id of a delivery: its message_id, the `id` its body was
      * queued with, the same on every attempt and for every webhook the event
      * went to. In the old queue (OldWebhookQueue) it is read from the body: a
-     * delivery queued before 1.9.81 has none, and is named by its delivery
+     * delivery queued before 1.9.80 has none, and is named by its delivery
      * id (msg_ltv_<id>), which is as stable; so is one whose body cannot be
      * read, which is sent as it was queued.
      *
@@ -705,7 +705,7 @@ final class MysqlWebhookRepository
     private function subscribers(int $userId, array $subscribedToAny, bool $extensionsOnly = false): array
     {
         $stmt = $this->conn->prepareWrite(
-            // Read whole: extension_id arrives with 1.9.83's upgrade.
+            // Read whole: extension_id arrives with 1.9.80's upgrade.
             "SELECT * FROM 202_ltv_webhooks
              WHERE user_id = ?" . ($extensionsOnly ? ' AND extension_id IS NOT NULL' : '') . " AND (subscribed_events = ''"
             . str_repeat(' OR FIND_IN_SET(?, subscribed_events) > 0', count($subscribedToAny)) . ')'

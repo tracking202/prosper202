@@ -7,7 +7,7 @@ namespace Tests\Upgrade;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The 1.9.82 -> 1.9.83 rung makes the extension tables and gives API keys
+ * The 1.9.79 -> 1.9.80 rung makes the extension tables and gives API keys
  * and webhooks their extension_id, and a rerun is a no-op. Run through the
  * ladder itself, not the reconciler.
  *
@@ -51,20 +51,20 @@ final class ExtensionsUpgradeIntegrationTest extends TestCase
         self::assertStringContainsString('`extension_id`', $fresh[3]);
         self::assertStringContainsString('`extension_id`', $fresh[4]);
 
-        // The 1.9.82 shape, with a key and a webhook an account already has.
+        // The 1.9.80 shape, with a key and a webhook an account already has.
         self::q('DROP TABLE 202_extensions, 202_extension_versions, 202_extension_events');
         self::q('ALTER TABLE 202_api_keys DROP COLUMN extension_id');
         self::q('ALTER TABLE 202_ltv_webhooks DROP COLUMN extension_id');
         self::q("DELETE FROM 202_ltv_webhooks WHERE user_id = 9873");
         self::q("INSERT INTO 202_ltv_webhooks SET user_id = 9873, webhook_url = 'https://a.example.com/', webhook_secret = 's',"
             . " subscribed_events = '', status = 'active', created_at = 1, updated_at = 1");
-        self::version('1.9.82');
+        self::version('1.9.79');
 
         for ($pass = 1; $pass <= 2; $pass++) {
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
             self::assertStringNotContainsString('Prosper202 upgrade', $err, "pass $pass: a rung that converged logs nothing");
-            self::assertSame('1.9.84', self::storedVersion(), "pass $pass");
+            self::assertSame('1.9.80', self::storedVersion(), "pass $pass");
             self::assertSame($fresh, array_map(self::shape(...), $tables), "pass $pass: the tables are the installed ones");
         }
         $kept = self::$db->query('SELECT extension_id FROM 202_ltv_webhooks WHERE user_id = 9873');

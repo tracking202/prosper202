@@ -286,15 +286,15 @@ final class InstallEngineIntegrationTest extends TestCase
         self::assertFileDoesNotExist($this->directory . '/202-config.php');
     }
 
-    /** The install, set back to 1.9.83 with a file of the core changed and three extensions, takes this version's zip. */
+    /** The install, set back to 1.9.79 with a file of the core changed and three extensions, takes this version's zip. */
     private function upgradeFromAZip(): void
     {
         self::assertNotNull($this->admin);
         $version = $this->directory . '/202-config/version.php';
         $new = (string) file_get_contents($version);
         self::assertSame(1, preg_match("/version_string = '([0-9.]+)'/", $new, $m));
-        self::assertNotFalse(file_put_contents($version, str_replace($m[0], "version_string = '1.9.83'", $new)));
-        self::assertTrue($this->admin->query("UPDATE `{$this->name}`.`202_version` SET version = '1.9.83'"));
+        self::assertNotFalse(file_put_contents($version, str_replace($m[0], "version_string = '1.9.79'", $new)));
+        self::assertTrue($this->admin->query("UPDATE `{$this->name}`.`202_version` SET version = '1.9.79'"));
         $core = '202-config/Update/ReleaseCheckNote.php';
         file_put_contents("{$this->directory}/{$core}", '<?php // as released');
         file_put_contents(
@@ -365,8 +365,8 @@ final class InstallEngineIntegrationTest extends TestCase
         self::assertSame(['quarantined'], $third->fetch_row());
 
         // A step that ends with no answer is said, with what it wrote.
-        self::assertNotFalse(file_put_contents($version, str_replace($m[0], "version_string = '1.9.83'", $new)));
-        self::assertTrue($this->admin->query("UPDATE `{$this->name}`.`202_version` SET version = '1.9.83'"));
+        self::assertNotFalse(file_put_contents($version, str_replace($m[0], "version_string = '1.9.79'", $new)));
+        self::assertTrue($this->admin->query("UPDATE `{$this->name}`.`202_version` SET version = '1.9.79'"));
         self::assertTrue($zip->open($file, \ZipArchive::OVERWRITE));
         $zip->addFromString('prosper202/202-config/version.php', $new);
         $zip->addFromString('prosper202/bin/p202-install', '<?php fwrite(STDERR, "out of memory"); exit(255);');

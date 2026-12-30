@@ -27,7 +27,7 @@ final class OpenAiDeliverySchemaUpgradeIntegrationTest extends TestCase
 
     public static function storedVersions(): array
     {
-        return ['1.9.80 upgrade' => ['1.9.80'], 'already on 1.9.81' => ['1.9.81']];
+        return ['1.9.79 upgrade' => ['1.9.79'], 'an early build of 1.9.80' => ['1.9.80'], 'one numbered 1.9.81' => ['1.9.81']];
     }
 
     /** @dataProvider storedVersions */
@@ -65,7 +65,7 @@ final class OpenAiDeliverySchemaUpgradeIntegrationTest extends TestCase
 
             self::assertFalse(OpenAiDeliverySchema::needsRepair($db));
             self::assertSame($installed, self::column());
-            self::assertSame('1.9.81', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+            self::assertSame('1.9.80', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertSame(['withheld', $summary, null], $db->query(
                 "SELECT status, summary, openai_strategy_receipts FROM 202_destination_deliveries WHERE delivery_id=$receipt"
             )->fetch_row());

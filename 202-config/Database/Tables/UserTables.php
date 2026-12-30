@@ -101,11 +101,11 @@ final class UserTables
      * 1.9.78 -> 1.9.79 rung sets on an upgraded table; an account made
      * before keeps what it had ('disabled', the default until then).
      *
-     * user_pref_privacy_masking, _cookies and _consent (1.9.83) are that
+     * user_pref_privacy_masking, _cookies and _consent (1.9.80) are that
      * setting split by purpose, NULL following user_pref_privacy, which is
      * kept as the strictest of the three (Prosper202\Http\PrivacySwitches).
      *
-     * user_pref_consent_signals (1.9.83) is what the click path does with a
+     * user_pref_consent_signals (1.9.80) is what the click path does with a
      * visitor's consent cookies, NULL following user_pref_consent_tools
      * (Prosper202\Consent\Signals\SignalPolicy); user_pref_visitor_cookie_days
      * is how long p202vid lasts (Prosper202\Identity\VisitorCookieLifetime).
@@ -120,18 +120,18 @@ final class UserTables
      * postback parameter a network sends an ad click id back in, '' for none
      * (Prosper202\Conversion\ClickIdParameters).
      *
-     * user_pref_fast_postbacks (1.9.83): whether a server postback is answered
+     * user_pref_fast_postbacks (1.9.80): whether a server postback is answered
      * before its conversion is recorded, off for every account until it asks
      * (Prosper202\Conversion\PostbackQueue\FastPostbacks).
      *
-     * The consent columns (1.9.81, Prosper202\Consent\BannerSettings): the
+     * The consent columns (1.9.80, Prosper202\Consent\BannerSettings): the
      * landing page script's built-in banner (on for an account made from
-     * 1.9.81 on; the upgrade leaves it off for every account already there,
+     * 1.9.80 on; the upgrade leaves it off for every account already there,
      * _upgrade_consent_banner()), whether the script reads the page's own
      * consent tool (IAB TCF, Google Consent Mode), and the banner's wording,
      * '' for the default wording.
      *
-     * user_request_headers_days (1.9.81) is read on user 1's row only: how
+     * user_request_headers_days (1.9.80) is read on user 1's row only: how
      * many days 202_click_request_flags keeps a click's request headers
      * (Prosper202\Click\RequestFlagsRetention). The upgrade gives a row
      * already there the DEFAULT, as a new install has it.
@@ -322,11 +322,11 @@ final class UserTables
     }
 
     /**
-     * The publishers each account's publisher links may credit, from 1.9.81
+     * The publishers each account's publisher links may credit, from 1.9.80
      * (Prosper202\Click\PublisherCredit): user_id is the link's account,
      * publisher_user_id the publisher. A row is made when the account makes
      * a link for the publisher in Get Links or gives them the Publisher role,
-     * and removed in Get Links; the 1.9.81
+     * and removed in Get Links; the 1.9.80
      * rung grants every pair that could be credited before it.
      */
     public static function publisherGrants(): SchemaDefinition
@@ -370,7 +370,7 @@ final class UserTables
 
     /**
      * When each key last read, wrote and proposed in each area of API v3
-     * (Prosper202\User\ApiKeyActivity). From 1.9.82, added by its rung.
+     * (Prosper202\User\ApiKeyActivity). From 1.9.80, added by its rung.
      */
     public static function apiKeyActivity(): SchemaDefinition
     {
@@ -393,7 +393,7 @@ final class UserTables
      * What is kept of a revoked key for a time (Prosper202\User\RevokedKeys):
      * nothing the key can be told by. activity_id is a random stand-in that
      * its 202_api_key_activity rows carry in place of the key's hash. From
-     * 1.9.82, added by its rung.
+     * 1.9.80, added by its rung.
      */
     public static function apiKeyRevocations(): SchemaDefinition
     {
@@ -505,7 +505,7 @@ final class UserTables
      * How far IPQualityScore scoring has walked an account's clicks (the
      * last click scored, by time and id), and its last failed lookup, which
      * holds the account back until retry_at. From 1.9.80, added by its rung.
-     * late_from, from 1.9.82, is the earliest click an edge sent late since
+     * late_from, from 1.9.80, is the earliest click an edge sent late since
      * the last run started (IpqsScoring::takeBack()); NULL when none was.
      */
     public static function ipqsProgress(): SchemaDefinition
@@ -560,7 +560,7 @@ final class UserTables
     /**
      * Whether a user is told of changes proposed for them, and the proposals
      * waiting for their next notice (Prosper202\Proposals\ProposalNotices).
-     * No row is off. From 1.9.82, added by its rung.
+     * No row is off. From 1.9.80, added by its rung.
      */
     public static function proposalNotices(): SchemaDefinition
     {
@@ -587,7 +587,7 @@ final class UserTables
      * (Prosper202\Brief\BriefSchedule). `proposed_id` is the last change an
      * API key proposed for the user, and `proposed_until` when it expires: how
      * the cron job knows that proposals wait in a store it cannot see. No row
-     * is off. From 1.9.84, added by
+     * is off. From 1.9.80, added by
      * its rung.
      */
     public static function weeklyBriefs(): SchemaDefinition
@@ -684,7 +684,7 @@ final class UserTables
      * What the last hourly check of each link an account sends visitors to
      * found (Prosper202\Links\LinkWatchStore): the address checked, since a
      * change of it starts the link over; how it stands and since when; and
-     * the routes it is known to take (LinkState). From 1.9.84.
+     * the routes it is known to take (LinkState). From 1.9.80.
      */
     public static function linkChecks(): SchemaDefinition
     {
@@ -716,7 +716,7 @@ final class UserTables
 
     /**
      * The redirector rules the link check switched off, to be switched on
-     * again (Prosper202\Links\RuleFailover). From 1.9.84.
+     * again (Prosper202\Links\RuleFailover). From 1.9.80.
      */
     public static function linkRuleSwitches(): SchemaDefinition
     {

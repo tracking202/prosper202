@@ -35,7 +35,7 @@ use Prosper202\Webhooks\StandardWebhook;
  * webhook-signature), which a receiver checks with a library and which
  * refuses a timestamp more than a few minutes old, so a captured request
  * cannot be replayed; and, through StandardWebhook::LEGACY_SIGNATURE_LAST_RELEASE,
- * as before 1.9.81: `X-P202-Signature: sha256=<hex>`, the HMAC-SHA256 of
+ * as before 1.9.80: `X-P202-Signature: sha256=<hex>`, the HMAC-SHA256 of
  * "<X-P202-Timestamp>.<body>" under the export's secret.
  *
  * @phpstan-type Posted array{

@@ -69,7 +69,7 @@ final class MiscTables
             // What this install owes its receivers, and what became of it
             self::outbox(),
             self::deliveryReceivers(),
-            // The Slack notices' own queue, until 1.9.82
+            // The Slack notices' own queue, until 1.9.80
             self::slackNotices(),
             // The address lists AI assistants' operators publish
             self::assistantRanges(),
@@ -99,7 +99,7 @@ final class MiscTables
      * Slack webhook); message_id is the idempotency key the receiver sees,
      * the same on every try and replay; lease_until holds the row for the
      * worker sending it; first_failed_at is when it first failed, 0 for
-     * never. From 1.9.82.
+     * never. From 1.9.80.
      */
     public static function outbox(): SchemaDefinition
     {
@@ -145,7 +145,7 @@ final class MiscTables
      * standing is ReceiverTurns' by the last try (0 good, 1 poor, 2 hanging),
      * tried_at when that was, for one not in good standing; failing_since and
      * failures count the tries that failed without a break.
-     * From 1.9.82.
+     * From 1.9.80.
      */
     public static function deliveryReceivers(): SchemaDefinition
     {
@@ -167,10 +167,10 @@ final class MiscTables
     }
 
     /**
-     * Slack notices waiting to be sent, 1.9.81's queue: from 1.9.82 they
-     * are in the delivery queue (outbox()), and what is still written here,
-     * by 1.9.81's code or before the upgrade made that queue, is moved there
-     * (Prosper202\Notifications\OldSlackNotices). From 1.9.81.
+     * Slack notices waiting to be sent, as early builds of 1.9.80 kept them:
+     * they are in the delivery queue (outbox()) now, and what is still written
+     * here, before the upgrade made that queue, is moved there
+     * (Prosper202\Notifications\OldSlackNotices).
      */
     public static function slackNotices(): SchemaDefinition
     {
@@ -200,7 +200,7 @@ final class MiscTables
      * prefixes is a JSON list of address/length, NULL until a fetch has
      * succeeded; a failed fetch keeps the list and records attempted_at and
      * failure. A click naming an assistant is checked against its row
-     * (Prosper202\Click\AssistantClaim). From 1.9.81, added by its rung.
+     * (Prosper202\Click\AssistantClaim). From 1.9.80, added by its rung.
      */
     public static function assistantRanges(): SchemaDefinition
     {
@@ -222,7 +222,7 @@ final class MiscTables
     /**
      * Home's Special offers as the ads host last gave them, one row for the
      * install: offers is a JSON list, NULL until a fetch has succeeded; a
-     * failed one keeps it and records why. From 1.9.84, added by its rung.
+     * failed one keeps it and records why. From 1.9.80, added by its rung.
      */
     public static function homeOffers(): SchemaDefinition
     {
@@ -241,7 +241,7 @@ final class MiscTables
 
     /**
      * The Home offers a user hid, why, and until when (0: for good). From
-     * 1.9.84, added by its rung.
+     * 1.9.80, added by its rung.
      */
     public static function homeOfferAnswers(): SchemaDefinition
     {
@@ -1057,7 +1057,7 @@ final class MiscTables
 
     /**
      * What an outbound click from each traffic source is worth to the
-     * Facebook Pixel Assistant, from 1.9.83 on: worked out each hour by the
+     * Facebook Pixel Assistant, from 1.9.80 on: worked out each hour by the
      * cron job (Prosper202\Click\FacebookPixelValues), read by the landing
      * page's request. `epv` NULL is no one amount to send.
      */
@@ -1078,7 +1078,7 @@ final class MiscTables
 
     /**
      * A simple landing page's ChatGPT Ads pixel switch (Prosper202\Setup\
-     * OpenAiPixelSettings), from 1.9.81 on: one row per page that has been
+     * OpenAiPixelSettings), from 1.9.80 on: one row per page that has been
      * saved with it; no row is off. The pixel id is the click's traffic
      * source's ChatGPT Ads Pixel (Conversion\OpenAiPixelId).
      */
@@ -1123,7 +1123,7 @@ final class MiscTables
     }
     /**
      * Each account's spend guard on AI agents (Prosper202\AgentGuard\GuardStore),
-     * from 1.9.81 on: whether it is on, which keys it holds (`ai_connections`
+     * from 1.9.80 on: whether it is on, which keys it holds (`ai_connections`
      * or every `api_keys`), the policy as JSON, and the kill switch, which
      * only a person resets. No row is the starting policy, on.
      */
@@ -1169,7 +1169,7 @@ final class MiscTables
 
     /**
      * The spend guard's decisions (Prosper202\AgentGuard\GuardStore), from
-     * 1.9.81 on: one row per write a guarded key asked for, checked or
+     * 1.9.80 on: one row per write a guarded key asked for, checked or
      * proposed, with what the guard decided, why, and whether the write ran
      * (`executed`). The executed rows of the kinds that change spend are the
      * changes the guard counts. Kept 90 days.
@@ -1209,7 +1209,7 @@ final class MiscTables
 
     /**
      * What the agent limits' kill switch pauses (Prosper202\AgentGuard\TouchedStore),
-     * from 1.9.83 on: a row for each thing an agent changed within the
+     * from 1.9.80 on: a row for each thing an agent changed within the
      * look-back when it went on (`killed_at`), and what came of pausing it.
      * Kept as long as the log it is read from.
      */
@@ -1243,7 +1243,7 @@ final class MiscTables
 
     /**
      * What agents proposed, changed and tried on an account
-     * (Prosper202\Agent\Journal), from 1.9.83 on.
+     * (Prosper202\Agent\Journal), from 1.9.80 on.
      */
     public static function agentJournal(): SchemaDefinition
     {

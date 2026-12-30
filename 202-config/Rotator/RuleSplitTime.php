@@ -14,7 +14,7 @@ use Prosper202\Database\Connection;
  * are no sample of the split as it is.
  *
  * null is "not known": a rule no writer has changed since the column was
- * added (the 1.9.82 upgrade leaves every stored rule so).
+ * added (the 1.9.80 upgrade leaves every stored rule so).
  */
 final class RuleSplitTime
 {
@@ -178,7 +178,7 @@ final class RuleSplitTime
                 if (!Connection::isMysqlError($e, 1176, "doesn't exist in table")) {
                     throw $e;
                 }
-                // Before the 1.9.82 upgrade has added the indexes.
+                // Before the 1.9.80 upgrade has added the indexes.
                 $stmt = $conn->prepareWrite($sql(false));
             }
         } catch (\RuntimeException $e) {
@@ -192,7 +192,7 @@ final class RuleSplitTime
         return array_values(array_unique(array_map(intval(...), array_column($conn->fetchAll($stmt), 'id'))));
     }
 
-    /** Code served before the 1.9.82 upgrade has run: the rule stays "not known", which offers nothing. */
+    /** Code served before the 1.9.80 upgrade has run: the rule stays "not known", which offers nothing. */
     public static function notAddedYet(\RuntimeException $e): bool
     {
         return Connection::isMysqlError($e, 1054, 'Unknown column');

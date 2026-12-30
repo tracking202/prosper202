@@ -98,7 +98,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
             self::q('ALTER TABLE 202_conversion_logs DROP INDEX user_currency_click_time, DROP COLUMN currency,'
                 . ' DROP COLUMN stated_amount, DROP COLUMN stated_currency, DROP COLUMN currency_basis');
         }
-        // Explicit zero-payout provenance is first added in 1.9.81.
+        // Explicit zero-payout provenance is first added in 1.9.80.
         if (in_array('explicit_zero_payout', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
             self::q('ALTER TABLE 202_conversion_logs DROP COLUMN explicit_zero_payout');
         }
@@ -108,7 +108,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         if (in_array('reversal_requested', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
             self::q('ALTER TABLE 202_conversion_logs DROP COLUMN reversal_requested');
         }
-        // Added after the 1.9.79 rung (1.9.82): dropped, so the ladder puts it back after match_method.
+        // Added after the 1.9.79 rung (1.9.80): dropped, so the ladder puts it back after match_method.
         foreach (self::TABLES as $table) {
             if (in_array('confirmed_by', array_column(self::columns($table), 'COLUMN_NAME'), true)) {
                 self::q("ALTER TABLE $table DROP COLUMN confirmed_by");
@@ -223,7 +223,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
 
         [$out, $err] = self::upgrade();
         self::assertSame('RETURNED true', $out, $err);
-        self::assertSame('1.9.84', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.80', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
         $receiptIndex = self::$db->query("SHOW INDEX FROM 202_conversion_logs WHERE Key_name = 'provider_receipt'")->fetch_all(MYSQLI_ASSOC);
         self::assertSame(['user_id', 'source', 'transaction_id'], array_column($receiptIndex, 'Column_name'));
         self::assertSame('0', (string) self::$db->query('SELECT COUNT(*) FROM 202_provider_receipt_claims')->fetch_row()[0]);
@@ -255,7 +255,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         self::q('DROP TABLE ' . self::SIGNED_ALIASES);
         self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt');
         self::q('ALTER TABLE ' . self::HELD . ' DROP COLUMN uniquely_verified');
-        self::q("UPDATE 202_version SET version = '1.9.80'");
+        self::q("UPDATE 202_version SET version = '1.9.79'");
         [$out, $err] = self::upgrade();
         self::assertSame('RETURNED true', $out, $err);
         $receiptIndex = self::$db->query("SHOW INDEX FROM 202_conversion_logs WHERE Key_name = 'provider_receipt'")->fetch_all(MYSQLI_ASSOC);
@@ -268,7 +268,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         $identityIndex = self::$db->query("SHOW INDEX FROM $aliases WHERE Key_name = 'PRIMARY'")->fetch_all(MYSQLI_ASSOC);
         self::assertSame(['user_id', 'provider', 'payment_hash'], array_column($identityIndex, 'Column_name'));
 
-        // Early builds already stamped 1.9.82 kept their original claims.
+        // Early builds already stamped 1.9.80 kept their original claims.
         self::assertFalse(\Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair(self::$db));
         self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt, DROP COLUMN maxx_paid_confirmed');
         self::assertTrue(\Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair(self::$db));
@@ -333,7 +333,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
                 'line_items' => [['properties' => [['name' => 't202subid', 'value' => (string) $click]]]],
             ]);
             $info = new AdministrationController($db, $user);
-            self::assertSame('1.9.84', $info->info()['data']['schema_version']);
+            self::assertSame('1.9.80', $info->info()['data']['schema_version']);
             self::assertTrue($info->info()['data']['database_upgrade_needed']);
             [$out, $err] = self::upgrade('--needed');
             self::assertSame('RETURNED true', $out, $err);

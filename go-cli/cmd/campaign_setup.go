@@ -168,7 +168,7 @@ func newCampaignSetupCmd() *cobra.Command {
 				data, err = c.PostIdempotent("campaigns/setup", body, idemKey)
 			}
 			if isNotFoundErr(err) {
-				return withHint(err, "This server has no campaign setup: it came in Prosper202 1.9.82. Upgrade it, or make the parts in order with `p202 aff-network create`, `p202 ppc-account create`, `p202 campaign create`, `p202 landing-page create` and `p202 tracker create-with-url`.")
+				return withHint(err, "This server has no campaign setup: it came in Prosper202 1.9.80. Upgrade it, or make the parts in order with `p202 aff-network create`, `p202 ppc-account create`, `p202 campaign create`, `p202 landing-page create` and `p202 tracker create-with-url`.")
 			}
 			if err != nil {
 				return withStatusHint(err, campaignSetupHints...)
@@ -290,7 +290,7 @@ func newCampaignTemplatesCmd() *cobra.Command {
 			}
 			data, err := c.Get("setup/templates", nil)
 			if isNotFoundErr(err) {
-				return withHint(err, "This server has no setup templates: they came in Prosper202 1.9.82. Upgrade it, or make the parts yourself with `p202 campaign setup` and get the postback URL from `p202 conversion postback-url`.")
+				return withHint(err, "This server has no setup templates: they came in Prosper202 1.9.80. Upgrade it, or make the parts yourself with `p202 campaign setup` and get the postback URL from `p202 conversion postback-url`.")
 			}
 			if err != nil {
 				return err

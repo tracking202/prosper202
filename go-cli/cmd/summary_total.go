@@ -42,7 +42,7 @@ var summaryRatios = []summaryRatio{
 }
 
 // summaryNotTotalled are summary fields the TOTAL leaves out on purpose,
-// with why. 1.9.81 added the people and refund figures; the TOTAL does not
+// with why. 1.9.80 added the people and refund figures; the TOTAL does not
 // add them yet (#563 left that out), so each profile's row shows them and
 // the TOTAL names them rather than calling them a newer server's.
 var summaryNotTotalled = map[string]string{
@@ -66,7 +66,7 @@ const summaryMoneyScale = 5
 const summaryCurrencyField = "currency"
 
 // summaryOtherCurrenciesField is the summary's list of the period's revenue
-// its ledger recorded in another currency than the account's. Since 1.9.82
+// its ledger recorded in another currency than the account's. Since 1.9.80
 // total_income leaves it out and total_net, epc and roi are null beside it;
 // an older server's total_income adds it, so that profile's money is one
 // currency's to no one and is added to nothing.
@@ -413,7 +413,7 @@ func totalSummaries(rows map[string]map[string]interface{}) (summaryTotal, error
 			currencyReason = fmt.Sprintf("the profiles' money is not known to be in one currency (%s), and amounts in different currencies are not added; "+
 				"a server before 1.9.79 does not state its currency, so upgrade it to total its money", strings.Join(parts, ", "))
 		} else if len(unsplit) > 0 {
-			currencyReason += fmt.Sprintf("; %s adds them together itself: upgrade it to 1.9.82 for a total in each currency", strings.Join(unsplit, ", "))
+			currencyReason += fmt.Sprintf("; %s adds them together itself: upgrade it to 1.9.80 for a total in each currency", strings.Join(unsplit, ", "))
 		} else {
 			var err error
 			if out.byCurrency, err = totalByCurrency(names, rows, others); err != nil {

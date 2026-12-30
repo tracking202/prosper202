@@ -170,7 +170,7 @@ func geoParams(cmd *cobra.Command) (map[string]string, error) {
 func geoRequestError(c *api.Client, err error) error {
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "report_geo") && c.CapabilitiesError() == nil {
-		return withHint(err, "This server has no geo report (capabilities features.report_geo): upgrade Prosper202 to 1.9.81 or later. `p202 report breakdown --breakdown country` lists each country's figures without the odds.")
+		return withHint(err, "This server has no geo report (capabilities features.report_geo): upgrade Prosper202 to 1.9.80 or later. `p202 report breakdown --breakdown country` lists each country's figures without the odds.")
 	}
 	if errors.As(err, &apiErr) && apiErr.Status == 422 && apiErr.FieldErrors["compare"] != "" {
 		return withHint(err, "--compare previous steps back from a window with both ends: add --period (last7, last30, thismonth, ...) or --time-from and --time-to; alltime has no window before it.")

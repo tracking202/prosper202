@@ -73,10 +73,10 @@ final class IpqsScoringUpgradeIntegrationTest extends TestCase
         self::assertSame($prefs, self::shape('202_users_pref'), '202_users_pref is not altered');
         $version = self::$db->query('SELECT version FROM 202_version');
         self::assertInstanceOf(\mysqli_result::class, $version);
-        self::assertSame('1.9.84', $version->fetch_row()[0]);
+        self::assertSame('1.9.80', $version->fetch_row()[0]);
     }
 
-    /** From 1.9.81 the tables are there: only the late clicks' column is new, and how far scoring got is kept. */
+    /** From 1.9.80 the tables are there: only the late clicks' column is new, and how far scoring got is kept. */
     public function testTheNextRungAddsTheLateClicksColumn(): void
     {
         $installed = self::shapes();
@@ -86,7 +86,7 @@ final class IpqsScoringUpgradeIntegrationTest extends TestCase
             'user_id' => 97083, 'cursor_time' => 5000, 'cursor_click_id' => 7, 'last_run_at' => 6000,
         ]);
         self::q('DELETE FROM 202_version');
-        self::row('202_version', ['version' => '1.9.81']);
+        self::row('202_version', ['version' => '1.9.79']);
         try {
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);

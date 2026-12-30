@@ -20,7 +20,7 @@ A short, honest review of the week: what happened, why it happened, and the thre
 
 ## Report availability
 
-Use `get_more_tools` with the task "sales still to come" or "monthly budget pacing" if the corresponding deferred MCP tool is not listed. When available, check the installed server's `/capabilities`: `features.report_late_sales` and `features.report_pacing` independently confirm API support. A tool being documented, or a release version being 1.9.81, is not proof it is installed. Do not assume `report_pacing` is available merely because it is described here.
+Use `get_more_tools` with the task "sales still to come" or "monthly budget pacing" if the corresponding deferred MCP tool is not listed. When available, check the installed server's `/capabilities`: `features.report_late_sales` and `features.report_pacing` independently confirm API support. A tool being documented, or a release version being 1.9.80, is not proof it is installed. Do not assume `report_pacing` is available merely because it is described here.
 
 A report 404 when its capability is absent means fall back; 403 means access is denied, so disclose the restriction and use only otherwise permitted data; 422 means correct the invalid parameter instead of silently falling back. If a capability is advertised but the tool is not discoverable, disclose the connector limitation and use the fallback rather than inventing a result. Both reports accept normal report filters but refuse `period`, `time_from` and `time_to`; use their own documented windows. Keep the observed and projected scopes, conversion definitions and account timezone consistent.
 

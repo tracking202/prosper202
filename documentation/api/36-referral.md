@@ -90,7 +90,7 @@ Public, with no key:
 ## The ledger
 
 The cron job writes it, a click about five minutes after it happened, so nothing
-on a visitor's path waits for it. It starts when the install first runs 1.9.83:
+on a visitor's path waits for it. It starts when the install first runs 1.9.80:
 earlier clicks are not in it. A head is signed every few minutes while there is
 something new.
 

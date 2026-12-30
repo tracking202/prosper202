@@ -852,7 +852,7 @@ the secret:
 | `webhook-signature` | `v1,` and the base64 HMAC-SHA256 of `<webhook-id>.<webhook-timestamp>.<body>`. Two, space-separated, while a rotation's overlap runs; either verifying is enough |
 
 The HMAC key is the secret after `whsec_`, base64-decoded. A webhook created
-before 1.9.81 has a hex secret, which is used as its own bytes: give a
+before 1.9.80 has a hex secret, which is used as its own bytes: give a
 library `whsec_` followed by the base64 of the secret
 (`"whsec_" + base64(secret)`), or rotate it for a `whsec_` one.
 
@@ -868,7 +868,7 @@ The body is the envelope
 when the event was queued (ISO 8601, UTC), and `id` is the `webhook-id`.
 
 Through 1.9.82 each delivery also carries the headers it carried before
-1.9.81: `X-P202-Signature: sha256=<hex HMAC-SHA256 of the body alone, keyed
+1.9.80: `X-P202-Signature: sha256=<hex HMAC-SHA256 of the body alone, keyed
 by the secret's text>`, `X-P202-Event` and `X-P202-Delivery` (one id per
 webhook and event), and the body keeps `event` and `occurred_at`. **1.9.83
 stops sending them**: move a receiver that checks `X-P202-Signature` to

@@ -9,7 +9,7 @@ use Prosper202\Alerts\MysqlAlertStore;
 use Prosper202\Database\Connection;
 
 /**
- * The 1.9.83 -> 1.9.84 rung makes the link check's tables and its switches,
+ * The 1.9.79 -> 1.9.80 rung makes the link check's tables and its switches,
  * the Telegram switch, and the weekly brief's and Home's offers' tables, as
  * the installer does: the check on for an account that kept its alert
  * settings, and nothing that opens an offer or switches a rule.
@@ -49,12 +49,12 @@ final class LinkChecksUpgradeIntegrationTest extends TestCase
         try {
             foreach ([0, 1] as $rerun) {
                 self::q('DELETE FROM 202_version');
-                self::row('202_version', ['version' => '1.9.83']);
+                self::row('202_version', ['version' => '1.9.79']);
                 [$out, $err] = self::upgrade();
                 self::assertSame('RETURNED true', $out, $err);
                 self::assertStringNotContainsString('Prosper202 upgrade', $err);
                 self::assertSame($installed, array_map(self::shape(...), $tables));
-                self::assertSame([['version' => '1.9.84']], self::rows('SELECT version FROM 202_version'));
+                self::assertSame([['version' => '1.9.80']], self::rows('SELECT version FROM 202_version'));
                 $kept = $store->settings(self::USER);
                 self::assertSame(
                     [7, true, $rerun === 1, false],

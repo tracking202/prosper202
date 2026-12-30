@@ -76,7 +76,7 @@ Without a range it reads the last 30 days; --period alltime reads them all.`,
 		if err != nil {
 			var apiErr *api.APIError
 			if asAPIError(err, &apiErr) && apiErr.Status == 404 {
-				return withHint(err, "This server cannot list journeys (1.9.83 and later). Upgrade it, or read them one at a time: `p202 conversion list`, then `p202 attribution journey <conv_id>` for each.")
+				return withHint(err, "This server cannot list journeys (1.9.80 and later). Upgrade it, or read them one at a time: `p202 conversion list`, then `p202 attribution journey <conv_id>` for each.")
 			}
 			return err
 		}

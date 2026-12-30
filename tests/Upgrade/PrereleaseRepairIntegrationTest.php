@@ -9,11 +9,12 @@ use Prosper202\Database\PrereleaseRepair;
 use Prosper202\Database\SchemaVersion;
 
 /**
- * A database the first 1.9.81, 1.9.82 or 1.9.83 build stamped, repaired by this one
- * (PrereleaseRepair). FIRST_BUILD turns this build's schema into the first
- * 1.9.81 build's: it is the difference between a database installed from
- * commit 3af8d198, that version's bump, and one installed from this checkout.
- * The first builds of the later versions had every table and column that one had.
+ * A database an early build stamped 1.9.80, or with one of the numbers its work
+ * first had (1.9.81 to 1.9.84), repaired by this one (PrereleaseRepair).
+ * FIRST_BUILD turns this build's schema into that of the first build numbered
+ * 1.9.81: it is the difference between a database installed from commit
+ * 3af8d198, that number's bump, and one installed from this checkout. The first
+ * builds of the later numbers had every table and column that one had.
  *
  * @group integration
  */
@@ -21,7 +22,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const VERSION = '1.9.84';
+    private const VERSION = '1.9.80';
 
     private const FIRST_BUILD = [
         'DROP TABLE 202_schema_repairs, 202_agent_guard, 202_agent_guard_log, 202_api_key_activity, 202_api_key_revocations,'
@@ -74,7 +75,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' DROP COLUMN user_consent_link, DROP COLUMN user_consent_policy_url, DROP COLUMN user_payback_margin_pct,'
             . ' DROP COLUMN user_request_headers_days',
         'DELETE FROM 202_pixel_types WHERE pixel_type_id = 7',
-        // What 1.9.83 adds.
+        // What the builds numbered 1.9.83 add.
         'DROP TABLE 202_agent_guard_pauses, 202_agent_journal, 202_bot202_facebook_pixel_values, 202_audit_chain, 202_audit_log,'
             . ' 202_audit_state, 202_click_consent_states,'
             . ' 202_extension_events, 202_extension_versions, 202_extensions, 202_ip_retention, 202_ledger_checkpoints,'
@@ -201,7 +202,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
         self::assertSame([], SchemaDiff::compare(self::schema(), self::$fresh));
     }
 
-    /** The 1.9.81 step, taken again, leaves the version the database already has. */
+    /** The step, taken again, leaves the version the database already has until it is whole. */
     public function testALaterStepThatFailsLeavesTheStoredVersion(): void
     {
         $db = self::requireScratch();
@@ -213,7 +214,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
 
         self::assertSame('RETURNED false', $out, $err);
         self::assertStringContainsString('the ' . self::VERSION . ' step did not finish', $err);
-        self::assertSame('ChatGPT Ads Pixel', self::value('SELECT pixel_type FROM 202_pixel_types WHERE pixel_type_id = 7'), 'the 1.9.81 step ran');
+        self::assertSame('ChatGPT Ads Pixel', self::value('SELECT pixel_type FROM 202_pixel_types WHERE pixel_type_id = 7'), 'the step ran');
         self::assertSame(self::VERSION, self::value('SELECT version FROM 202_version'));
         self::assertTrue(PrereleaseRepair::needed($db, self::VERSION));
         self::q('DROP VIEW 202_goal_events');
@@ -260,9 +261,60 @@ final class PrereleaseRepairIntegrationTest extends TestCase
         // Nor once its version has been set back: the newer build's record says whose it is.
         self::q('CREATE TABLE 202_schema_repairs (`repair` varchar(64) NOT NULL PRIMARY KEY, `revision` char(64) NOT NULL,'
             . ' `completed_at` int unsigned NOT NULL)');
-        self::q("INSERT INTO 202_schema_repairs VALUES ('schema-1.9.90', REPEAT('a', 64), 1)");
+        self::q("INSERT INTO 202_schema_repairs VALUES ('upgrade-1.9.90', REPEAT('a', 64), 1)");
         self::assertSame(self::VERSION, self::value('SELECT version FROM 202_version'));
         self::assertFalse(PrereleaseRepair::needed($db, self::VERSION));
+    }
+
+    /** A number above this version's is an early build's, unless a released version's record says otherwise. */
+    public function testADatabaseStampedWithALaterNumberIsSetToThisVersion(): void
+    {
+        $db = self::requireScratch();
+        self::q("UPDATE 202_version SET version = '1.9.84'");
+        self::q("REPLACE INTO 202_schema_repairs VALUES ('schema-1.9.84', REPEAT('a', 64), 1)");
+        self::assertTrue(PrereleaseRepair::needed($db, '1.9.84'), 'its own number of the day is not a newer release');
+        self::assertStringContainsString('needs an upgrade: its schema is version 1.9.84 and this code is version 1.9.80',
+            (string) SchemaVersion::mismatch($db, self::VERSION));
+        self::assertStringContainsString('needs an upgrade', (string) SchemaVersion::pendingUpgrade($db, self::VERSION));
+
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertSame(self::VERSION, self::value('SELECT version FROM 202_version'));
+        self::assertFalse(PrereleaseRepair::needed($db, self::VERSION));
+        self::assertSame([], SchemaDiff::compare(self::schema(), self::$fresh));
+
+        // A release of that number, once there is one, is newer: its files are what the database needs.
+        self::q("UPDATE 202_version SET version = '1.9.81'");
+        self::q("INSERT INTO 202_schema_repairs VALUES ('upgrade-1.9.81', REPEAT('a', 64), 1)");
+        self::assertFalse(PrereleaseRepair::needed($db, '1.9.81'));
+        self::assertStringContainsString('newer than this code', (string) SchemaVersion::mismatch($db, self::VERSION));
+        self::assertNull(SchemaVersion::pendingUpgrade($db, self::VERSION));
+    }
+
+    /** What the owner has answered, or the days have moved on from, is not asked or dated again. */
+    public function testThePiecesTakenOnceAreNotTakenAgain(): void
+    {
+        self::q("INSERT INTO 202_users SET user_id = 1, user_name = 'u1', user_pass = '', user_email = 'u1@example.test',"
+            . " user_timezone = 'UTC', user_time_register = 1");
+        self::q("INSERT INTO 202_users_pref SET user_id = 1, user_account_currency = 'USD'");
+        self::q("INSERT INTO 202_aff_campaigns SET aff_campaign_id = 1, user_id = 1, aff_network_id = 1, aff_campaign_name = 'c',"
+            . " aff_campaign_url = 'https://example.test/', aff_campaign_currency = 'EUR', aff_campaign_foreign_payout = 10,"
+            . ' aff_campaign_payout = 11, aff_campaign_currency_notice = 0');
+        self::q("UPDATE 202_version SET version = '1.9.83'");
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertSame('0', self::value('SELECT aff_campaign_currency_notice FROM 202_aff_campaigns'), 'the notice was answered');
+        self::assertSame('0', self::value('SELECT COUNT(*) FROM 202_currency_changes'));
+
+        // A build from before the two pieces lacks what they make, and takes them.
+        self::q('ALTER TABLE 202_aff_campaigns DROP COLUMN aff_campaign_currency_notice');
+        self::q('DROP TABLE 202_currency_changes');
+        self::q('DELETE FROM 202_schema_repairs');
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertSame('1', self::value('SELECT aff_campaign_currency_notice FROM 202_aff_campaigns'));
+        self::assertSame('1', self::value('SELECT COUNT(*) FROM 202_currency_changes'));
+        self::assertSame([], SchemaDiff::compare(self::schema(), self::$fresh));
     }
 
     /** Grants are made for the accounts that could credit before the table existed, once. */

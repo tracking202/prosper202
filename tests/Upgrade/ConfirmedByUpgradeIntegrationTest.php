@@ -18,7 +18,7 @@ use Prosper202\OfflineConversion\Format;
 use Prosper202\OfflineConversion\OfflineExport;
 
 /**
- * The 1.9.82 upgrade adds what proved each conversion's report
+ * The 1.9.80 upgrade adds what proved each conversion's report
  * (confirmed_by). Until it runs, the new code records conversions all the
  * same, and holds back a bot's: from the destinations and from the offline
  * files. A row it finds afterwards says nothing was recorded.
@@ -60,7 +60,7 @@ final class ConfirmedByUpgradeIntegrationTest extends TestCase
     public function testConversionsAreRecordedBeforeTheUpgradeAndReadAsNotConfirmedAfterIt(): void
     {
         $db = self::requireScratch();
-        self::version('1.9.81');
+        self::version('1.9.79');
         foreach (['202_conversion_logs', '202_goal_events'] as $table) {
             self::q("ALTER TABLE $table DROP COLUMN confirmed_by");
         }
@@ -90,7 +90,7 @@ final class ConfirmedByUpgradeIntegrationTest extends TestCase
 
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
-            self::assertSame('1.9.84', self::storedVersion());
+            self::assertSame('1.9.80', self::storedVersion());
             self::assertTrue(ConfirmedBy::columnPresent($conn));
             self::assertTrue(ConfirmedBy::goalEventsColumnPresent($conn));
             self::assertSame('', self::confirmedBy());
@@ -102,7 +102,7 @@ final class ConfirmedByUpgradeIntegrationTest extends TestCase
             self::assertSame('pending', self::delivery($destination)['status']);
 
             // A retry of the upgrade keeps it.
-            self::version('1.9.81');
+            self::version('1.9.79');
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
             self::assertSame('token', self::confirmedBy());

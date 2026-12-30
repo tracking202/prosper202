@@ -97,7 +97,7 @@ func TestCampaignSetupRefusals(t *testing.T) {
 func TestCampaignSetupNamesTheStepsOnAnOlderServer(t *testing.T) {
 	campaignSetupServer(t, 404, `{"error":true,"message":"Not found","status":404}`)
 	_, _, err := executeCommand("campaign", "setup", "--aff-campaign-id", "42")
-	if err == nil || !strings.Contains(hintFor(err), "1.9.82") || !strings.Contains(hintFor(err), "tracker create-with-url") {
+	if err == nil || !strings.Contains(hintFor(err), "1.9.80") || !strings.Contains(hintFor(err), "tracker create-with-url") {
 		t.Fatalf("err %v, hint %q", err, hintFor(err))
 	}
 }
@@ -201,7 +201,7 @@ func TestCampaignTemplatesListsBothSides(t *testing.T) {
 func TestCampaignTemplatesNamesTheVersionOnAnOlderServer(t *testing.T) {
 	campaignTemplatesServer(t, 404, `{"error":true,"message":"Not found","status":404}`)
 	_, _, err := executeCommand("campaign", "templates")
-	if err == nil || !strings.Contains(hintFor(err), "1.9.82") || !strings.Contains(hintFor(err), "conversion postback-url") {
+	if err == nil || !strings.Contains(hintFor(err), "1.9.80") || !strings.Contains(hintFor(err), "conversion postback-url") {
 		t.Fatalf("err %v, hint %q", err, hintFor(err))
 	}
 }

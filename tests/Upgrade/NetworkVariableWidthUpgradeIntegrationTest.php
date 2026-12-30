@@ -10,7 +10,7 @@ use Prosper202\Database\Tables\CampaignTables;
 use Prosper202\Database\Tables\TrackingTables;
 
 /**
- * The 1.9.80 -> 1.9.81 rung widens 202_ppc_network_variables.ppc_network_id
+ * The 1.9.79 -> 1.9.80 rung widens 202_ppc_network_variables.ppc_network_id
  * from the signed mediumint the table was made with to the unsigned one
  * 202_ppc_networks.ppc_network_id is, so a source past 8388607 keeps its
  * custom variables under its own id rather than under 8388607 (the
@@ -141,13 +141,13 @@ final class NetworkVariableWidthUpgradeIntegrationTest extends TestCase
         self::q('INSERT INTO 202_ppc_network_variables SET ppc_variable_id = ' . self::VARIABLE
             . ", ppc_network_id = 8388607, name = 'Placement', parameter = 'placement', placeholder = '{placement}'");
         self::assertNotSame($fresh, self::shape(), 'the table is the 1.9.80 one');
-        self::stored('1.9.80');
+        self::stored('1.9.79');
 
         [$out, $err] = self::upgrade();
 
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
-        self::assertSame('1.9.84', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.80', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
         self::assertSame($fresh, self::shape(), 'the upgraded table is the installed one');
         self::assertSame('8388607', self::sourceOf(self::VARIABLE), 'a variable already there keeps its source');
 
@@ -162,7 +162,7 @@ final class NetworkVariableWidthUpgradeIntegrationTest extends TestCase
         self::assertSame('16777215', self::sourceOf(self::PAST));
 
         // Run again: nothing moves.
-        self::stored('1.9.80');
+        self::stored('1.9.79');
         [$out, $err] = self::upgrade();
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err);
@@ -181,7 +181,7 @@ final class NetworkVariableWidthUpgradeIntegrationTest extends TestCase
         self::q('INSERT INTO 202_ppc_network_variables SET ppc_variable_id = ' . self::VARIABLE
             . ", ppc_network_id = -5, name = 'Negative', parameter = 'neg', placeholder = '{neg}'");
         self::q('ALTER TABLE 202_ppc_network_variables ADD CONSTRAINT p202_test_k7wd CHECK (ppc_network_id <> 0)');
-        self::stored('1.9.80');
+        self::stored('1.9.79');
         try {
             [$out, $err] = self::upgrade();
             $version = (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0];
@@ -190,7 +190,7 @@ final class NetworkVariableWidthUpgradeIntegrationTest extends TestCase
         } finally {
             self::q('ALTER TABLE 202_ppc_network_variables DROP CONSTRAINT p202_test_k7wd');
         }
-        self::assertSame('1.9.80', $version, $out . $err);
+        self::assertSame('1.9.79', $version, $out . $err);
         self::assertStringContainsString('failed to widen 202_ppc_network_variables.ppc_network_id', $err);
         self::assertStringNotContainsString('unsigned', $type, 'the column was not changed');
         self::assertSame('-5', self::sourceOf(self::VARIABLE));

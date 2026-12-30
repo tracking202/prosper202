@@ -145,7 +145,7 @@ func requestWords(query string) []string {
 		}
 		after := i + utf8.RuneLen(r)
 		if next, _ := utf8.DecodeRuneInString(query[after:]); strings.ContainsRune(",;:.!?", r) && after < len(query) && !unicode.IsSpace(next) {
-			continue // 1.9.81, 10:30
+			continue // 1.9.80, 10:30
 		}
 		add(query[start:i])
 		start = after

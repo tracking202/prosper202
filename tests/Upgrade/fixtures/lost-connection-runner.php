@@ -102,7 +102,7 @@ if (getenv('P202_DRAW') === 'one-click') {
     require $root . '/202-config/functions-standalone-ui.php';
     try {
         echo 'RETURNED ' . json_encode(UPGRADE::upgrade_databases(time())) . "\n";
-        $log = p202_upgrade_failure_log(UPGRADE::failures(), _upgrade_stored_version_or_null(), '1.9.81');
+        $log = p202_upgrade_failure_log(UPGRADE::failures(), _upgrade_stored_version_or_null(), '1.9.80');
         register_shutdown_function(static function (): void {
             echo "\nENDED";
         });
@@ -117,7 +117,7 @@ if (getenv('P202_DRAW') === 'one-click') {
 try {
     echo 'RETURNED ' . json_encode(UPGRADE::upgrade_databases(time())) . "\n";
     echo p202_upgrade_failure_report(UPGRADE::failures(), _upgrade_stored_version_or_null(), '1.9.80') . "\n";
-    echo "LOG\n" . p202_upgrade_failure_log(UPGRADE::failures(), _upgrade_stored_version_or_null(), '1.9.81');
+    echo "LOG\n" . p202_upgrade_failure_log(UPGRADE::failures(), _upgrade_stored_version_or_null(), '1.9.80');
 } catch (Throwable $e) {
     echo 'THREW ' . get_class($e) . ': ' . $e->getMessage();
 }

@@ -31,7 +31,7 @@ final class OutboxUpgradeIntegrationTest extends TestCase
         $db = self::requireScratch();
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
         $fresh = self::shape();
-        self::assertFalse(PrereleaseRepair::needed($db, '1.9.83'));
+        self::assertFalse(PrereleaseRepair::needed($db, '1.9.80'));
         try {
             self::q('DELETE FROM 202_schema_repairs');
             self::q($damage);
@@ -44,7 +44,7 @@ final class OutboxUpgradeIntegrationTest extends TestCase
 
             self::assertStringContainsString('RETURNED true', self::runLadder());
 
-            self::assertSame('1.9.84', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+            self::assertSame('1.9.80', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
             self::assertSame($fresh, self::shape());
             self::row('202_outbox', ['channel' => 'webhook', 'endpoint_id' => 1,

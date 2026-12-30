@@ -10,7 +10,7 @@ use Prosper202\Database\Connection;
 
 /**
  * Works out, from the cron job, where the outcomes of the repeat visits
- * recorded before 1.9.82 count (RepeatVisitOutcomes). A click filtered before
+ * recorded before 1.9.80 count (RepeatVisitOutcomes). A click filtered before
  * 1.9.79 has no reason recorded, so nothing says it is a repeat visit: it
  * stays filtered, outcomes and all.
  *

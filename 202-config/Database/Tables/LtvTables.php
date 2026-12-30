@@ -662,7 +662,7 @@ final class LtvTables
      * X-P202-Signature); URLs are validated against SSRF (https only, no
      * private/loopback/link-local hosts) at registration and dispatch.
      * previous_secret is the one a rotation replaced, which also signs every
-     * delivery until previous_secret_expires_at (1.9.81).
+     * delivery until previous_secret_expires_at (1.9.80).
      */
     public static function ltvWebhooks(): SchemaDefinition
     {

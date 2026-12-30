@@ -155,7 +155,7 @@ final class AiConnectTest extends TestCase
         self::assertIsString(AiConnect::readRequest($asList));
     }
 
-    /** The MCP server gives its former name to an install it does not know to be 1.9.83 or later. */
+    /** The MCP server gives its former name to an install it does not know to be 1.9.80 or later. */
     public function testTheApprovalGoesToTheNameTheLinkGave(): void
     {
         foreach (['https://mcp.prosper202.com/callback', 'https://mcp.tracking202.com/callback'] as $uri) {

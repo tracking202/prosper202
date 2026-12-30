@@ -8,7 +8,7 @@ use Api\V3\Controllers\AdministrationController;
 use PHPUnit\Framework\TestCase;
 
 /**
- * 1.9.82 keeps when a redirector rule's split was set, and indexes a rule's
+ * 1.9.80 keeps when a redirector rule's split was set, and indexes a rule's
  * criteria and destinations by the rule. A stored rule has no such time to give: it stays
  * NULL, "not known".
  *
@@ -50,14 +50,14 @@ final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
             }
             self::row('202_rotator_rules_criteria', ['rotator_id' => self::RULE, 'rule_id' => self::RULE, 'type' => 'country', 'statement' => 'is', 'value' => 'ALL']);
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => '1.9.81']);
+            self::row('202_version', ['version' => '1.9.79']);
             $info = new AdministrationController($db, 1);
             self::assertTrue($info->info()['data']['database_upgrade_needed']);
             self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
 
             self::assertStringContainsString('RETURNED true', self::runLadder());
 
-            self::assertSame('1.9.84', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+            self::assertSame('1.9.80', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertFalse($info->info()['data']['database_upgrade_needed']);
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
             self::assertSame($fresh, self::shape());
@@ -68,7 +68,7 @@ final class RuleSplitTimeUpgradeIntegrationTest extends TestCase
         } finally {
             if (self::shape() !== $fresh) {
                 self::q('DELETE FROM 202_version');
-                self::row('202_version', ['version' => '1.9.81']);
+                self::row('202_version', ['version' => '1.9.79']);
                 self::runLadder();
             }
             self::q('DELETE FROM 202_rotators WHERE id = ' . self::RULE);

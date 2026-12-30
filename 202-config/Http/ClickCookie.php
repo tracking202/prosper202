@@ -60,7 +60,7 @@ final class ClickCookie
 
     /**
      * The outbound cookie's URL when the page the link names set it; null
-     * for another page's, or one that names no page (set before 1.9.81).
+     * for another page's, or one that names no page (set before 1.9.80).
      * A visitor who saw two pages holds the last one's cookie only.
      *
      * @param array<string, mixed> $cookies normally $_COOKIE

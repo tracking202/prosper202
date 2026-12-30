@@ -352,7 +352,7 @@ final class SignInPageAdIntegrationTest extends TestCase
         self::assertAdShown(self::signInPage(), 'set to shown');
     }
 
-    /** A database the 1.9.81 upgrade has not reached has no table: the page still renders, with its ad. */
+    /** A database the 1.9.80 upgrade has not reached has no table: the page still renders, with its ad. */
     public function testWithoutTheTableThePageRendersWithItsAd(): void
     {
         self::licence(true);

@@ -16,7 +16,7 @@ use Prosper202\Database\Connection;
 final class PaymentReferences
 {
     /** The version whose upgrade makes the table. */
-    public const SINCE = '1.9.84';
+    public const SINCE = '1.9.80';
 
     /** How long a payment's sale is kept: past any refund or dispute of it. A subscription's click has no end. */
     public const KEEP_SECONDS = 400 * 86400;

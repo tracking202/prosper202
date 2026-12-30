@@ -72,7 +72,7 @@ var ltvCurvesCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				return withHint(err, "GET /reports/cohort-curves is served from Prosper202 1.9.81; upgrade the server. "+
+				return withHint(err, "GET /reports/cohort-curves is served from Prosper202 1.9.80; upgrade the server. "+
 					"`p202 ltv cohorts` gives revenue by acquisition month on older ones.")
 			}
 			return err

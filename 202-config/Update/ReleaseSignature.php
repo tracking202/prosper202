@@ -17,7 +17,7 @@ final class ReleaseSignature
     public const string PUBLIC_KEY = 'PLACEHOLDER-SET-THE-RELEASE-PUBLIC-KEY';
 
     public const string HOST = 'my.prosper202.com';
-    /** The same server's name before 1.9.83, which its feeds may still give. */
+    /** The same server's name before 1.9.80, which its feeds may still give. */
     private const string FORMER_HOST = 'my.tracking202.com';
     public const int MAX_REDIRECTS = 3;
     public const int MAX_BYTES = 400_000_000;

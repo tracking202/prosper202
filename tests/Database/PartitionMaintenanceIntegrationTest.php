@@ -218,7 +218,7 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         self::assertSame([], self::keep()['changed']);
     }
 
-    /** As an unreleased build of 1.9.82 cut the click tables: p101 to the edge's first id, then 22 of the edge's. */
+    /** As an unreleased build of 1.9.80 cut the click tables: p101 to the edge's first id, then 22 of the edge's. */
     public function testTheEdgesOwnPartitionsAreFoldedToo(): void
     {
         $edge = ['p101' => 10_000_000_000];

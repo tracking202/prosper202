@@ -59,7 +59,7 @@ func TestSystemEdgeOnAServerWithoutItNamesTheVersion(t *testing.T) {
 	for _, args := range [][]string{{"show"}, {"refusals"}, {"key", "create"}, {"key", "revoke", "--force"}} {
 		updateServer(t, func(updateRequest) (int, string) { return 404, `{"error":true,"message":"Not found","status":404}` })
 		_, _, err := executeCommand(append([]string{"system", "edge"}, args...)...)
-		if err == nil || !strings.Contains(hintFor(err), "1.9.82") {
+		if err == nil || !strings.Contains(hintFor(err), "1.9.80") {
 			t.Errorf("%v: err %v, hint %q", args, err, hintFor(err))
 		}
 	}

@@ -52,7 +52,7 @@ final class SecretTables
      * (Prosper202\Http\EgressProxyStore), set on Account › Settings. One
      * row, proxy_id 1: the proxy URL as http(s)://host:port, and its user
      * name and password, which are never served back. P202_EGRESS_PROXY in
-     * 202-config.php overrides it. From 1.9.81, added by its rung.
+     * 202-config.php overrides it. From 1.9.80, added by its rung.
      */
     public static function egressProxy(): SchemaDefinition
     {
@@ -75,7 +75,7 @@ final class SecretTables
      * The sign-in page's settings (Prosper202\User\SignInPageAd), set on
      * Account › Settings. One row, page_id 1: whether the page's ad is
      * hidden, which a paid licence only honours. No secret, but the
-     * install's, as the egress proxy is. From 1.9.81, added by its rung.
+     * install's, as the egress proxy is. From 1.9.80, added by its rung.
      */
     public static function signInPage(): SchemaDefinition
     {
@@ -96,7 +96,7 @@ final class SecretTables
      * The hosting survey's answer (Prosper202\HostSurvey\HostSurvey), given
      * at setup or on Account › Settings. One row, survey_id 1; none is not
      * answered. The four values are the ones agreed to, NULL after a no. No
-     * secret, but the install's, as the egress proxy is. From 1.9.82, added
+     * secret, but the install's, as the egress proxy is. From 1.9.80, added
      * by its rung.
      */
     public static function hostSurvey(): SchemaDefinition
@@ -176,7 +176,7 @@ final class SecretTables
      * The signed licence this install holds, and the key document it is
      * checked with, as they came (Prosper202\License\Entitlement): one row,
      * only_row 1. last_seen is the latest time known, which a clock set back
-     * does not undo; the last four are the renewals'. From 1.9.83, added by
+     * does not undo; the last four are the renewals'. From 1.9.80, added by
      * its rung.
      */
     public static function licenceEntitlement(): SchemaDefinition
@@ -201,7 +201,7 @@ final class SecretTables
 
     /**
      * Each issuer's newest signed list of the licences it withdrew, as it
-     * came (Prosper202\License\Entitlement\Revocations). From 1.9.83, added
+     * came (Prosper202\License\Entitlement\Revocations). From 1.9.80, added
      * by its rung.
      */
     public static function licenceRevocations(): SchemaDefinition
@@ -221,7 +221,7 @@ final class SecretTables
      * Each account's integration secrets (Prosper202\Security\
      * IntegrationSecretStore): sealed under a data key of the row's own,
      * which is sealed under the key `key_id` names, with the value it
-     * replaced while that is still accepted. From 1.9.81, added by its rung;
+     * replaced while that is still accepted. From 1.9.80, added by its rung;
      * the Shopify webhook secret is the first to move here from
      * 202_users_pref. Purged with the account (UserDataPurge).
      */
@@ -276,7 +276,7 @@ final class SecretTables
      * Account › Settings. One row, user_id 0: the install's, as the storage's
      * keys in 202_integration_secrets are, and the key the backups are
      * encrypted with is never in the database: `key_copied_id` only names the
-     * one the operator said they had copied. From 1.9.82, added by its rung.
+     * one the operator said they had copied. From 1.9.80, added by its rung.
      */
     public static function backupSettings(): SchemaDefinition
     {
@@ -304,7 +304,7 @@ final class SecretTables
         );
     }
 
-    /** Every backup made or tried (Prosper202\Backup\BackupRunner), the install's (user_id 0). From 1.9.82, added by its rung. */
+    /** Every backup made or tried (Prosper202\Backup\BackupRunner), the install's (user_id 0). From 1.9.80, added by its rung. */
     public static function backupRuns(): SchemaDefinition
     {
         return SchemaBuilder::fromRawSql(

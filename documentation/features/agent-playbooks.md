@@ -20,7 +20,7 @@ p202 skill install pause-hold-or-raise            # as a skill for Claude Code
 ```
 
 On the web: **My Account › AI Skills**, with your currency, targets and refund rate
-filled in. It needs Prosper202 1.9.84 or later; the skill says so itself, so an
+filled in. It needs Prosper202 1.9.80 or later; the skill says so itself, so an
 agent on an older version tells you instead of guessing.
 
 Then ask: "Should I pause any of my traffic sources, or give one more budget?"

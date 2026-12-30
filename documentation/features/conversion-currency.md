@@ -11,7 +11,7 @@ change of your account's currency does not relabel what you already earned.
 | The campaign's payout, or the click's own value | Your account's currency. A campaign paid in another currency keeps its payout converted into yours (Setup › Campaigns). |
 | A postback or pixel that sends its own amount (`amount=`), on a campaign in your account's currency | Your account's currency. |
 | A postback or pixel that sends its own amount, on a campaign **paid in another currency** | The amount is read as that campaign's currency and converted into yours at the kept exchange rate. The conversion keeps both: the converted amount, and the amount and currency that were sent. |
-| The API with a `currency` (from 1.9.84) | The currency it names, as sent. |
+| The API with a `currency` (from 1.9.80) | The currency it names, as sent. |
 | The API without one, an upload, a goal | Your account's currency. |
 | A payment provider that states every amount in one currency (ClickBank: USD) while your account counts in another | The provider's currency, as sent: a ClickBank sale on an account that counts in euros is recorded, shown and exported as USD. |
 | A refund or chargeback | The currency of the sale it takes back ([below](#refunds)). |
@@ -82,7 +82,7 @@ refund is converted first and then taken off each goal's amount in turn.
   with none, the same amount. Another refund of a part of the sale leaves
   that row, and one that takes back all that is left of the sale deletes it.
 - **The API** states a refund in its sale's currency, unless it names another
-  (`currency`, from 1.9.84): that one is converted as above, and with no rate
+  (`currency`, from 1.9.80): that one is converted as above, and with no rate
   it is answered `503`, to be sent again later.
 - **A sale with no currency recorded**, or a campaign Prosper202 cannot tell
   the currency of (one deleted before you changed your account's currency):
@@ -122,7 +122,7 @@ refund is converted first and then taken off each goal's amount in turn.
   in two.
 - **The API** answers `currency`, `stated_amount` and `stated_currency` on
   each conversion (`GET /conversions`, `GET /clicks/{id}/conversions`), with
-  `currency_recorded` (from 1.9.84) for how the currency is known: `written`
+  `currency_recorded` (from 1.9.80) for how the currency is known: `written`
   with the conversion, given by the `upgrade`, said by the `owner`
   ([below](#conversions-from-before-1980)), or `by_click`, the currency your
   account counted in at the click, from before its history begins. Every
@@ -229,7 +229,7 @@ since the upgrade, is never changed, and you can say it again if you got
 it wrong. If you changed currency more than once, record each period: open
 **Advanced** and give the date it starts in **From**.
 
-Reports read the same record (from 1.9.82). A click that last converted
+Reports read the same record (from 1.9.80). A click that last converted
 before the conversion ledger holds its income under the currency of its
 newest conversion's row: the upgrade's, or the one you recorded for the
 period. Where no row was left, the income is in the currency your account

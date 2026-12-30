@@ -26,9 +26,9 @@ final class GuardStore
     public const CAMPAIGN_WIDTH = 128;
     private const PRUNE_BATCH = 200;
     /** The version whose upgrade makes the guard's tables. */
-    public const FIRST_VERSION = '1.9.81';
+    public const FIRST_VERSION = '1.9.80';
     /** The version whose upgrade makes what the kill switch's pausing needs: TouchedStore's table and pauses_due. */
-    public const PAUSES_VERSION = '1.9.83';
+    public const PAUSES_VERSION = '1.9.80';
     /** pauses_due: the switch is off, or was turned on before it paused anything. */
     public const PAUSES_NONE = 0;
     /** The switch went on, and what agents changed is still to be listed. */
@@ -95,7 +95,7 @@ final class GuardStore
 
             return $this->conn->fetchOne($stmt);
         } catch (\Throwable $e) {
-            // Before 1.9.81's upgrade the table is not there, and no guard can
+            // Before 1.9.80's upgrade the table is not there, and no guard can
             // have been set. After it, a missing table is not "no limits".
             if (self::tableMissing($e) && $this->storedVersionBefore(self::FIRST_VERSION)) {
                 return false;
@@ -181,7 +181,7 @@ final class GuardStore
      * switch. Turning it on asks for the list of what to pause (pauses_due),
      * which TouchedStore::begin() writes. One that is on stays as it is, so
      * what a person turned on since is not paused; only one from before
-     * 1.9.83, which paused nothing, is turned on anew.
+     * 1.9.80, which paused nothing, is turned on anew.
      */
     public function setKilled(int $userId, bool $killed, string $by, int $now, bool $automatic = false): bool
     {
@@ -226,7 +226,7 @@ final class GuardStore
 
     /**
      * The kill switch while it is on, with how far back it looks for what to
-     * pause; null while it is off, and for one turned on before 1.9.83, which
+     * pause; null while it is off, and for one turned on before 1.9.80, which
      * paused nothing. Read apart from the policy: one that does not read has
      * the starting look-back and names no tools.
      *
@@ -557,7 +557,7 @@ final class GuardStore
         return preg_match('/\A\d+(\.\d+)*[a-z]?\z/', $stored) === 1 && version_compare($stored, $version, '<');
     }
 
-    /** Whether $e is only that 1.9.83's upgrade, which adds the column and the table the pausing keeps, has not run yet. */
+    /** Whether $e is only that 1.9.80's upgrade, which adds the column and the table the pausing keeps, has not run yet. */
     public function beforePauses(\Throwable $e): bool
     {
         return (Connection::isMysqlError($e, 1054, 'pauses_due') || Connection::isMysqlError($e, 1146, TableRegistry::AGENT_GUARD_PAUSES))

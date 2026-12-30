@@ -401,7 +401,7 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_held_payment_notifications | received_at < ?' => self::R_RETENTION,
         ],
         '202-config/Rotator/CriterionRepair.php' => [
-            'owned through its parent | 202_rotator_rules_criteria | id = ? AND CAST ( value AS BINARY ) = CAST ( ? AS BINARY )' => 'the 1.9.81 upgrade\'s repair (functions-upgrade.php, before any account signs in): every account\'s criteria, each by the id its own read of the table chose, rewritten only where the value is still the one read',
+            'owned through its parent | 202_rotator_rules_criteria | id = ? AND CAST ( value AS BINARY ) = CAST ( ? AS BINARY )' => 'the 1.9.80 upgrade\'s repair (functions-upgrade.php, before any account signs in): every account\'s criteria, each by the id its own read of the table chose, rewritten only where the value is still the one read',
         ],
         '202-config/Setup/AccountPixels.php' => [
             'owned through its parent | 202_ppc_account_pixels | pixel_id = ? AND ppc_account_id = ?' => 'save()\'s caller has checked the account is the user\'s: tracking202/setup/ppc_accounts.php reads it `WHERE user_id = … AND ppc_account_id = …` and stops with wrong_user first; a pixel is written only by its id within that account',

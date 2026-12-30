@@ -251,7 +251,7 @@ template_top('Key activity');
     <div class="p202-disclosure__body">
         <ul class="mb-0">
             <li>A change made on these web pages is made by a signed-in person, not a key, so it is not here.</li>
-            <li>Areas are recorded from version 1.9.82 on, to within five minutes, and without how often a key called. Nothing from before is known.</li>
+            <li>Areas are recorded from version 1.9.80 on, to within five minutes, and without how often a key called. Nothing from before is known.</li>
             <li>Single changes are kept for campaigns, categories, traffic sources and their accounts, landing pages, text ads and tracking links: the newest <?php echo number_format(ServerStateStore::DEFAULT_RETENTION); ?> of each on this whole install, whoever made them. In any other area only the time of the last change is kept.</li>
             <li>Calls to the older API versions 1 and 2 show only as the key’s last use.</li>
             <li>A change whose answer never arrived is counted, because it may have been made. A repeat of an earlier request is not, because it changed nothing.</li>

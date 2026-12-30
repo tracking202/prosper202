@@ -527,7 +527,7 @@ final class ConversionTables
      * reads as `token`, the DEFAULT; the 1.9.80 rung makes the table with a
      * row of `off` for every account already there.
      * token_required_from: under `off`, when the token starts being required
-     * (the 1.9.81 rung sets it ahead for those accounts; NULL is no switch).
+     * (the 1.9.80 rung sets it ahead for those accounts; NULL is no switch).
      * mode_chosen_at: when the owner last chose the mode, which the rung
      * leaves alone. switch_checked_at: when a passed switch was last looked
      * at (held while postbacks still come without the token).
@@ -560,7 +560,7 @@ final class ConversionTables
 
     /**
      * The postbacks an account saved, each with its own mode (Prosper202\
-     * Conversion\PostbackAuth\SavedPostbackStore), from 1.9.81. public_id is
+     * Conversion\PostbackAuth\SavedPostbackStore), from 1.9.80. public_id is
      * what its URL names it by (p202_postback). Its token and signing secret
      * are in 202_integration_secrets, never here. mode_is_own: 1 when the
      * mode was chosen for this postback, 0 when it was taken from the
@@ -807,7 +807,7 @@ final class ConversionTables
      * is 1 for an account's request that wrote a conversion or event,
      * InboundLog::BACKED_OUTCOMES); fields hold the request with every
      * secret and visitor value redacted. From 1.9.80, added by its rung.
-     * postback_id, from 1.9.81: the saved postback the URL named; NULL when it
+     * postback_id, from 1.9.80: the saved postback the URL named; NULL when it
      * named none, and 0 when what it named is not the account's.
      */
     public static function inboundLog(): SchemaDefinition
@@ -954,7 +954,7 @@ final class ConversionTables
      * What a payment platform's own id stands for, for a later notification
      * that names the id and not the click or the sale: a Stripe subscription
      * its click, a payment the transaction id its sale is recorded under
-     * (Prosper202\PaymentNotification\PaymentReferences). From 1.9.84.
+     * (Prosper202\PaymentNotification\PaymentReferences). From 1.9.80.
      */
     public static function paymentReferences(): SchemaDefinition
     {

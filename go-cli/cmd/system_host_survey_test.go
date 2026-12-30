@@ -64,7 +64,7 @@ func TestHostSurveyFailures(t *testing.T) {
 	updateServer(t, func(updateRequest) (int, string) { return 404, `{"error":true,"status":404,"message":"Not found"}` })
 	for _, args := range [][]string{{"show"}, {"share", "--force"}, {"decline"}} {
 		_, _, err = executeCommand(append([]string{"system", "host-survey"}, args...)...)
-		if !strings.Contains(hintFor(err), "1.9.82") {
+		if !strings.Contains(hintFor(err), "1.9.80") {
 			t.Errorf("%v on an older server: hint %q", args, hintFor(err))
 		}
 	}

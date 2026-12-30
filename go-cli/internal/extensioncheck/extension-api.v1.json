@@ -52,7 +52,7 @@
       "data": {
         "bridge_version": "1.0",
         "install": {
-          "p202_version": "1.9.84",
+          "p202_version": "1.9.80",
           "user_id": 1
         },
         "payload": {
@@ -78,7 +78,7 @@
       "data": {
         "bridge_version": "1.0",
         "install": {
-          "p202_version": "1.9.84",
+          "p202_version": "1.9.80",
           "user_id": 1
         },
         "payload": {

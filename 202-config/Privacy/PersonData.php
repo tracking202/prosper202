@@ -543,7 +543,7 @@ final class PersonData
         $in = "('" . implode("','", array_map('intval', $ids)) . "')";
         $at = static fn (string $path): string => "IF(JSON_VALID(payload), JSON_UNQUOTE(JSON_EXTRACT(payload, '$" . $path . '.' . $field . "')), '') IN $in";
         $named = '(' . $at('.data') . ' OR ' . $at('.data.payload') . ')';
-        // The queue of before 1.9.82 first: what the dispatcher moves from it meanwhile is then in the new one.
+        // The queue of before 1.9.80 first: what the dispatcher moves from it meanwhile is then in the new one.
         foreach ([
             'SELECT delivery_id FROM 202_ltv_webhook_deliveries WHERE user_id = ? AND ' . $named
                 => 'DELETE FROM 202_ltv_webhook_deliveries WHERE delivery_id = ? AND user_id = ?',

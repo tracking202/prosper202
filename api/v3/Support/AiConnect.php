@@ -26,7 +26,7 @@ final class AiConnect
 {
     public const RELAY_ORIGIN = 'https://mcp.prosper202.com';
 
-    /** The same server's name before 1.9.83: the one it gives an install until it knows the install is newer. */
+    /** The same server's name before 1.9.80: the one it gives an install until it knows the install is newer. */
     private const FORMER_RELAY_ORIGIN = 'https://mcp.tracking202.com';
 
     /** Seconds between the approval and the exchange. */
@@ -609,7 +609,7 @@ final class AiConnect
         $licenceKey = CapabilitiesController::licenceKeyFor($db, $userId);
 
         $label = self::label((string) $grant['client_name']);
-        // An approval given before 1.9.81's files landed has no address, and
+        // An approval given before 1.9.80's files landed has no address, and
         // one longer than INSTALL_MAX can never be asked about.
         $install = $grant['install'] ?? null;
         $install = is_string($install) && strlen($install) <= self::INSTALL_MAX ? $install : null;

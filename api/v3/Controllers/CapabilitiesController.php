@@ -215,11 +215,11 @@ class CapabilitiesController
                     // URLs for this install, behind Admin and the pages'
                     // permissions (access_to_settings,
                     // access_to_api_integrations): GET /system/info,
-                    // /system/release-notes (from 1.9.82),
+                    // /system/release-notes (from 1.9.80),
                     // /system/login-log, /system/retention (+ PUT, and
                     // POST /system/retention/delete-before with ?dry_run=1),
                     // /system/isp-lookup (+ PUT), /system/autocron
-                    // (+ PUT, from 1.9.82), /system/integrations
+                    // (+ PUT, from 1.9.80), /system/integrations
                     // (+ POST /system/integrations/record-held).
                     // Not stageable.
                     'administration' => true,

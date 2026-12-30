@@ -153,7 +153,7 @@ func wasteParams(cmd *cobra.Command) (map[string]string, error) {
 func wasteRequestError(c *api.Client, err error) error {
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "report_waste") && c.CapabilitiesError() == nil {
-		return withHint(err, "This server has no waste report (capabilities features.report_waste): upgrade Prosper202 to 1.9.81 or later. `p202 report losers` lists zero-conversion and over-break-even rows without the odds.")
+		return withHint(err, "This server has no waste report (capabilities features.report_waste): upgrade Prosper202 to 1.9.80 or later. `p202 report losers` lists zero-conversion and over-break-even rows without the odds.")
 	}
 	return err
 }
@@ -289,7 +289,7 @@ func init() {
 	reportCmd.AddCommand(reportWasteCmd)
 }
 
-const noWasteReportNote = "this server has no waste report (Prosper202 1.9.81 adds it), so the rows are listed without their odds and --min-sure holds none back"
+const noWasteReportNote = "this server has no waste report (Prosper202 1.9.80 adds it), so the rows are listed without their odds and --min-sure holds none back"
 
 // wasteOddsPage is the rows a losers run reads from the waste report per request, the most it serves.
 const wasteOddsPage = 500
@@ -299,7 +299,7 @@ const wasteOddsPage = 500
 // It pages until every wanted id is found or the listed rows end. note says why there are no odds, when the server
 // does not say it has the waste report or the key's role may not read it; any other failure is an error.
 func wasteOdds(c *api.Client, params map[string]string, payout float64, want map[string]bool) (map[string]int, string, error) {
-	// Only a server that says it serves the waste report is asked for it (1.9.81 and later all do).
+	// Only a server that says it serves the waste report is asked for it (1.9.80 and later all do).
 	if !c.SupportsCapability("features", "report_waste") {
 		if c.CapabilitiesError() != nil {
 			return nil, "the server didn't say what it serves (GET /capabilities failed), so the rows are listed without the waste model's odds and --min-sure holds none back", nil //nolint:nilerr // probe-and-fall-back: the rows are listed without odds, and this note says so

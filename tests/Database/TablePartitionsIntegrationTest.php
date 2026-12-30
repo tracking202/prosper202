@@ -15,7 +15,7 @@ use Prosper202\Database\TablePartitions;
 
 /**
  * An install whose weekly tables are in one piece, as one made on MySQL 8
- * before 1.9.82 has them, is told so, and the SQL it is given leaves them as
+ * before 1.9.80 has them, is told so, and the SQL it is given leaves them as
  * the installer makes them on every server.
  *
  * @group integration

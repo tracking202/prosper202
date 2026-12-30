@@ -22,8 +22,8 @@ use Tests\TestCase;
  */
 final class UpgradeLadderTest extends TestCase
 {
-    private const CURRENT_VERSION = '1.9.84';
-    private const PRIOR_VERSION = '1.9.83';
+    private const CURRENT_VERSION = '1.9.80';
+    private const PRIOR_VERSION = '1.9.79';
 
     /**
      * The step that reconciles 202_users_pref and drops the chat cache:
@@ -763,7 +763,7 @@ final class UpgradeLadderTest extends TestCase
         // `… && $other_ok;` only narrows success to "this and an earlier
         // step both succeeded" (the paid 1.9.56 baseline in the 1.9.79 step),
         // so it is the one addition allowed, once for each such step (two in
-        // the 1.9.82 step); `|| …` and anything else are not.
+        // the 1.9.80 step); `|| …` and anything else are not.
         while ($end !== null && $tokens[$end]['text'] === '&&') {
             $other = $this->nextSignificant($tokens, $end + 1, $to);
             $after = $other === null ? null : $this->nextSignificant($tokens, $other + 1, $to);

@@ -1,6 +1,6 @@
 # Signing an app in
 
-From 1.9.82 an app on a person's computer can go from the address of their
+From 1.9.80 an app on a person's computer can go from the address of their
 Prosper202 to an API key of theirs with one approval in the browser. The
 person never copies a key. This page is for whoever builds the app.
 
@@ -124,7 +124,7 @@ Content-Type: application/json
     "scope": "*",
     "device_name": "Dan's MacBook",
     "user": { "user_id": 1, "user_name": "dan" },
-    "version": "1.9.82"
+    "version": "1.9.80"
   }
 }
 ```

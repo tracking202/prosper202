@@ -80,7 +80,7 @@ final class PostbackAuthNotice
     }
 
     /**
-     * After the switch the 1.9.81 upgrade dated: null unless the Inbound Log
+     * After the switch the 1.9.80 upgrade dated: null unless the Inbound Log
      * has postbacks or pixels refused as unauthenticated since $since (the
      * switch, or a week ago if later). Says what to do: give senders their
      * URL, record a refused one from the Inbound Log, or choose Not required

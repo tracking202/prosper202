@@ -23,7 +23,7 @@ use Prosper202\Delivery\Outbox;
  * stale-run reclaim puts it back.
  *
  * An export is run once. A job that already names a file (its run stopped
- * after writing it, or before 1.9.82 its webhook had not taken it yet) is
+ * after writing it, or before 1.9.80 its webhook had not taken it yet) is
  * completed with that file: a receiver may have it already, and is sent the
  * same one again under the same id, never another.
  *

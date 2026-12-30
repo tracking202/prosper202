@@ -942,7 +942,7 @@ function PruneContactHashes(): void
     }
 }
 
-/** Licence answers no grace period reads any more: every key ever typed left one before 1.9.84. */
+/** Licence answers no grace period reads any more: every key ever typed left one before 1.9.80. */
 function PruneLicenceAnswers(): void
 {
     try {
@@ -1431,7 +1431,7 @@ function RunSecondsCronjob()
                 . ' ("Re-click backfill failed: ...").<br>';
         }
 
-        // Where the outcomes of the repeat visits recorded before 1.9.82
+        // Where the outcomes of the repeat visits recorded before 1.9.80
         // count (Prosper202\Click\RepeatVisitBackfill). A no-op once done.
         try {
             (new \Prosper202\Click\RepeatVisitBackfill(new \Prosper202\Database\Connection($db)))

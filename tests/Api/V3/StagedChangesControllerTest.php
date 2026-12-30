@@ -318,7 +318,7 @@ final class StagedChangesControllerTest extends TestCase
         $this->assertSame('AI: Claude', $agentOf('AI: Claude'));
         $this->assertNull($agentOf(null));
         $older = static fn (string $keyRef): \Closure => static fn (array $change): array => ['staged_by_key_ref' => $keyRef] + array_diff_key($change, ['agent' => 1]);
-        $this->assertSame('an API key, before 1.9.83', $agentOf(null, $older('0123456789abcdef')));
+        $this->assertSame('an API key, before 1.9.80', $agentOf(null, $older('0123456789abcdef')));
         $this->assertNull($agentOf(null, $older('')), 'proposed by a person signed in');
     }
 

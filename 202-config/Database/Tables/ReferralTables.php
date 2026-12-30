@@ -10,7 +10,7 @@ use Prosper202\Database\Schema\TableRegistry;
 
 /**
  * Referral keys and the signed event ledger (Prosper202\Referral;
- * the referral spec, v1). From 1.9.83.
+ * the referral spec, v1). From 1.9.80.
  */
 final class ReferralTables
 {

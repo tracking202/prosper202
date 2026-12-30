@@ -9,7 +9,7 @@ use Prosper202\Database\Schema\PartitionStrategy;
 
 /**
  * Which of the two tables a new install partitions are in one piece here, for
- * Settings, GET /system/info and GET /system/partitions. Before 1.9.82 every
+ * Settings, GET /system/info and GET /system/partitions. Before 1.9.80 every
  * install on MySQL 8 was left so (PartitionStrategy::isSupported()).
  *
  * Nothing here changes a table: partitioning one copies it while clicks
@@ -80,7 +80,7 @@ final class TablePartitions
         $tables = array_column($read['unpartitioned'], 'table');
 
         return implode(' and ', $tables) . (count($tables) === 1 ? ' is' : ' are')
-            . ' in one piece here, as every install made on MySQL 8 before 1.9.82 left them;'
+            . ' in one piece here, as every install made on MySQL 8 before 1.9.80 left them;'
             . ' a new install partitions them by week, which reports over the last weeks read faster.'
             . ' Tracking and reports work the same, and nothing was changed: partitioning copies a'
             . ' table, and clicks wait while it does, so when to do it is up to you.';

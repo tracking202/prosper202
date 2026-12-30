@@ -101,7 +101,7 @@ final class AuditedWritesIntegrationTest extends TestCase
             }
             // Until the upgrade has made the tables, writes go on.
             self::q('DELETE FROM 202_version');
-            self::q("INSERT INTO 202_version SET version = '1.9.82'");
+            self::q("INSERT INTO 202_version SET version = '1.9.79'");
             $log = ini_set('error_log', $file = (string) tempnam(sys_get_temp_dir(), 'audit'));
             try {
                 self::assertTrue($db->query(self::ADD));

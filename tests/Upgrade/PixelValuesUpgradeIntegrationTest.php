@@ -7,7 +7,7 @@ namespace Tests\Upgrade;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The 1.9.82 -> 1.9.83 rung makes the table of the Facebook Pixel
+ * The 1.9.79 -> 1.9.80 rung makes the table of the Facebook Pixel
  * Assistant's values (Prosper202\Click\FacebookPixelValues) as the
  * installer does, empty: the cron job fills it.
  *
@@ -36,7 +36,7 @@ final class PixelValuesUpgradeIntegrationTest extends TestCase
         $installed = $shape();
         self::q('DROP TABLE 202_bot202_facebook_pixel_values');
         self::q('DELETE FROM 202_version');
-        self::row('202_version', ['version' => '1.9.82']);
+        self::row('202_version', ['version' => '1.9.79']);
 
         foreach (['makes it', 'and runs again'] as $run) {
             [$out, $err] = self::upgrade();
@@ -44,7 +44,7 @@ final class PixelValuesUpgradeIntegrationTest extends TestCase
             self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
             self::assertSame($installed, $shape(), $run);
         }
-        self::assertSame('1.9.84', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.80', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
     }
 
     /** @return array{string, string} what the runner printed, and what was logged */

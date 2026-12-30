@@ -93,7 +93,7 @@ What it counts:
   its URLs, the others and the switch). Saving any of them with none of these
   changed, renaming the rule or moving it does not move it. Clicks of the second it was saved in are
   left out, since the split before may have sent them. A rule last changed
-  before 1.9.82 has no such time (`split_set_at` is null): its window is read
+  before 1.9.80 has no such time (`split_set_at` is null): its window is read
   as asked, and the results may mix visitors that were split another way or
   sent to another address. Until `time_from` names a day, the verdict's
   sentence says so and that a call is not certain, in the split test and the
@@ -223,7 +223,7 @@ The button is not offered, and the page says why, when:
 - the winner's campaign or landing page was removed in Setup, or the rule is
   switched off;
 - a redirector rule's split has no time recorded (it was last changed before
-  1.9.82). Open **Advanced** and count from the day after its last change.
+  1.9.80). Open **Advanced** and count from the day after its last change.
   Pick that day by when the rule changed, never by which day makes a result
   look better;
 - the visitors since the day you named did not split as the rule's weights
@@ -235,7 +235,7 @@ compared with the weights (days with few visitors are put together).
 A split that never changed is refused in fewer than 1 in 1,000 readings
 (about 2 in 10,000 in simulated tests). It looks only at how visitors split,
 so it cannot see a destination's URL or a criterion edited before the upgrade
-to 1.9.82, nor a change of weights too small or too short to show in the
+to 1.9.80, nor a change of weights too small or too short to show in the
 visitors: count from after those yourself.
 
 The result is worked out again when you press it. If it is no longer
@@ -449,6 +449,6 @@ to confirm that measurements are settled and from the current setup
 - Sales that have not arrived yet are not waited for: a click from the last
   few days whose conversion comes later counts as not converted for now.
   Read a test over a window that ends a few days ago when sales come late.
-- For a rotator rule last changed before 1.9.82, the sample ratio check
+- For a rotator rule last changed before 1.9.80, the sample ratio check
   compares the window's traffic with the weights the rule has now. Read such
   a rule over a window that starts after its last change.

@@ -29,7 +29,7 @@ var hostSurveyFields = []string{"panel", "container", "php", "database"}
 func hostSurveyError(err error) error {
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == 404 {
-		return withHint(err, "This server has no hosting survey: upgrade Prosper202 to 1.9.82 or later.")
+		return withHint(err, "This server has no hosting survey: upgrade Prosper202 to 1.9.80 or later.")
 	}
 	return systemAdminError(err)
 }

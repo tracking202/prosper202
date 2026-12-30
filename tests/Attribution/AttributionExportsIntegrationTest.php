@@ -148,7 +148,7 @@ final class AttributionExportsIntegrationTest extends TestCase
         return array_map(static fn (array $d): string => (string) parse_url((string) $d['options'][CURLOPT_URL], PHP_URL_HOST), $this->deliveries);
     }
 
-    /** A job as 1.9.81 left it: its file written, its webhook not having taken it. */
+    /** A job as 1.9.80 left it: its file written, its webhook not having taken it. */
     private function oldJob(string $status, int $attempts, bool $withFile = true): int
     {
         $id = (new ExportStore($this->conn))->insert(1, $this->defaultModelId(), null, 'campaign', $this->now - 86400, $this->now,
@@ -554,7 +554,7 @@ final class AttributionExportsIntegrationTest extends TestCase
             $this->runner()->run(10);
             self::$db->query('DELETE FROM 202_delivery_receivers');
         }
-        // As 1.9.81 kept it on the job.
+        // As 1.9.80 kept it on the job.
         $old = $this->oldJob('failed', 3);
         self::$db->query("UPDATE 202_attribution_exports SET last_error = 'The receiver answered 503: PATHSECRET.' WHERE export_id = $old");
         $said[$old] = [503, 'The receiver answered 503.'];
@@ -670,7 +670,7 @@ final class AttributionExportsIntegrationTest extends TestCase
         self::assertCount(1, $this->deliveries);
     }
 
-    /** What 1.9.81 left: a job it would try again sends its file, and one it gave up on is a failed delivery. */
+    /** What 1.9.80 left: a job it would try again sends its file, and one it gave up on is a failed delivery. */
     public function testWhatTheOldRunnerLeftIsNeitherLostNorRunAgain(): void
     {
         $this->scenario();

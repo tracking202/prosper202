@@ -184,8 +184,8 @@ type clickBreakdown struct {
 		MatchesClick bool          `json:"matches_click"`
 		Rows         json.Number   `json:"rows"`
 		CountedRows  json.Number   `json:"counted_rows"`
-		MovedTo      *json.Number  `json:"outcomes_moved_to"`   // absent before 1.9.82
-		MovedFrom    []json.Number `json:"outcomes_moved_from"` // absent before 1.9.82
+		MovedTo      *json.Number  `json:"outcomes_moved_to"`   // absent before 1.9.80
+		MovedFrom    []json.Number `json:"outcomes_moved_from"` // absent before 1.9.80
 	} `json:"click"`
 }
 

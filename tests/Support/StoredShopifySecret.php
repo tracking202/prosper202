@@ -10,7 +10,7 @@ use Prosper202\Security\IntegrationSecretStore;
 
 /**
  * A fixture's Shopify webhook secret (or another sealed one), written where the code reads it: the
- * sealed integration secrets store (1.9.81 moved it out of 202_users_pref).
+ * sealed integration secrets store (1.9.80 moved it out of 202_users_pref).
  * The value is stored as given, as a column written by hand once was, so a
  * secret that cannot be one stays one the endpoint refuses; null or "" is none.
  */

@@ -19,7 +19,7 @@ use Api\V3\Support\RemoteApiClient;
  * With $ruleSetRoute false it answers PUT /rotators/{id}/rules as an
  * install from before 1.9.79 does, with the router's bare 404. With
  * $withRules false its GET /capabilities does not advertise
- * features.rotator_with_rules, as an install from before 1.9.81 does; its
+ * features.rotator_with_rules, as an install from before 1.9.80 does; its
  * controller takes those bodies all the same, so a test of that path sees
  * which requests the sync makes.
  */

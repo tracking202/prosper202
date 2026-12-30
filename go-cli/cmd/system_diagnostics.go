@@ -40,7 +40,7 @@ var systemDiagnosticsCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				return withHint(err, "This server makes no diagnostics file: upgrade Prosper202 to 1.9.84 or later. `p202 system info` says some of the same.")
+				return withHint(err, "This server makes no diagnostics file: upgrade Prosper202 to 1.9.80 or later. `p202 system info` says some of the same.")
 			}
 			return systemAdminError(err)
 		}

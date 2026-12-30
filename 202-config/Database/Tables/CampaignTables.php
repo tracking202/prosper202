@@ -202,9 +202,9 @@ final class CampaignTables
 
     /**
      * When each landing page last had a click (Prosper202\Click\
-     * LandingPageLastSeen): one row per page, from 1.9.81 on, written by the
+     * LandingPageLastSeen): one row per page, from 1.9.80 on, written by the
      * click writer after the click commits, at most once a minute a page.
-     * A page with no click since its install's 1.9.81 upgrade has no row.
+     * A page with no click since its install's 1.9.80 upgrade has no row.
      */
     public static function landingPageLastSeen(): SchemaDefinition
     {
@@ -224,7 +224,7 @@ final class CampaignTables
      * A landing page's split test (Prosper202\Setup\LandingPageSplitTest):
      * whether it is on, its variants as a JSON list of {name, weight}, and
      * whether the variant replaces a C4 the visit already has. One row per
-     * page, from 1.9.81 on; a page with no row has no test.
+     * page, from 1.9.80 on; a page with no row has no test.
      */
     public static function landingPageSplitTests(): SchemaDefinition
     {
@@ -246,7 +246,7 @@ final class CampaignTables
     /**
      * What a landing page shows visitors from an AI ad (Prosper202\Setup\
      * LandingPageAiStep): whether it is on, and its questions and themed
-     * wording as JSON. One row per page, from 1.9.81 on; a page with no row
+     * wording as JSON. One row per page, from 1.9.80 on; a page with no row
      * shows nothing of it.
      */
     public static function landingPageAiSteps(): SchemaDefinition
@@ -268,7 +268,7 @@ final class CampaignTables
      * A campaign's unit economics (Prosper202\Bids\CampaignEconomics): what
      * a new customer is worth and costs, from which Analyze › Target Bids
      * and GET /reports/bids work out the bids. One row per campaign, from
-     * 1.9.81 on. Every figure is NULL until the owner gives it, and a NULL
+     * 1.9.80 on. Every figure is NULL until the owner gives it, and a NULL
      * is filled from the campaign's own traffic and customers or a default
      * when the bids are worked out. Rates are percent (0 to 100);
      * `platforms` is a JSON list of {name, ctr_pct, converts_pct}.

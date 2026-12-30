@@ -214,7 +214,7 @@ final class AdClickIdIndexUpgradeIntegrationTest extends TestCase
 
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
-        self::assertSame('1.9.84', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.80', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
         foreach (self::$installed as $table => $installed) {
             self::assertSame($installed, self::createTable($table), "upgraded, $table is what an install creates");
         }
@@ -386,7 +386,7 @@ final class AdClickIdIndexUpgradeIntegrationTest extends TestCase
     {
         $ladder = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/functions-upgrade.php');
         $from = strpos($ladder, "if (\$prosper202_version == '1.9.79') {");
-        $to = strpos($ladder, "UPDATE 202_version SET version='1.9.80'");
+        $to = strpos($ladder, "UPDATE 202_version SET version='1.9.79'");
         self::assertIsInt($from);
         self::assertIsInt($to);
         $step = substr($ladder, $from, $to - $from);

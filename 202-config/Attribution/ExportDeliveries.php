@@ -36,7 +36,7 @@ final class ExportDeliveries
 
     /** Deliveries tried in a run. */
     private const LIMIT = 200;
-    /** Rows moved in from failed jobs of before 1.9.82, and expired, in a run. */
+    /** Rows moved in from failed jobs of before 1.9.80, and expired, in a run. */
     private const TIDY_ROWS = 200;
     /** Waiting rows read at a time. */
     private const PAGE = 1000;
@@ -166,7 +166,7 @@ final class ExportDeliveries
     }
 
     /**
-     * Before 1.9.82 a delivery that failed failed its job, whose file was
+     * Before 1.9.80 a delivery that failed failed its job, whose file was
      * ready. Such a job is completed, and its delivery kept as a failed one,
      * which can be sent again; or as one that waits, when it was no webhook
      * that failed it but the run, which stopped. One the old code still

@@ -12,7 +12,7 @@ description: >-
 # Install Prosper202
 
 You take the user from a server to a working, connected Prosper202. The
-installer (`bin/p202-install`, 1.9.83 or newer) does the work and can be run
+installer (`bin/p202-install`, 1.9.80 or newer) does the work and can be run
 again safely; you gather what it needs, run it, read its answer and hand the
 user the two steps only they may do: creating the account and pasting keys.
 
@@ -62,7 +62,7 @@ curl -fsSL https://api.github.com/repos/tracking202/prosper202/releases/latest
 
 Take `tag_name`, and from `assets` the `prosper202-<version>.zip` with its
 `browser_download_url` and `digest` (`sha256:` then 64 hexadecimal characters).
-The version must be 1.9.83 or newer: older ones have no installer, so stop and
+The version must be 1.9.80 or newer: older ones have no installer, so stop and
 offer the README's way instead. Then:
 
 ```bash

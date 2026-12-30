@@ -199,7 +199,7 @@ func TestReportAccountHealthRefusesBadInputBeforeAnyRequest(t *testing.T) {
 func TestReportAccountHealthOnAnOlderServerSaysWhichVersionHasIt(t *testing.T) {
 	healthServer(t, false, 404, `{"error":true,"message":"Not found","status":404}`)
 	_, _, err := executeCommand("report", "account-health", "--file", writeHealthExport(t, healthExport))
-	if err == nil || !strings.Contains(hintFor(err), "1.9.81 or later") {
+	if err == nil || !strings.Contains(hintFor(err), "1.9.80 or later") {
 		t.Fatalf("err = %v, hint %q", err, hintFor(err))
 	}
 }

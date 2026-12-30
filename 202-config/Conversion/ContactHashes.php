@@ -93,7 +93,7 @@ final class ContactHashes
     }
 
     /**
-     * A conversion's hashes by kind, in the order sent; none before the 1.9.84 upgrade. $current
+     * A conversion's hashes by kind, in the order sent; none before the 1.9.80 upgrade. $current
      * reads them locked, for the check made as a delivery is handed over.
      *
      * @return array{email: list<string>, phone: list<string>}
@@ -194,7 +194,7 @@ final class ContactHashes
     }
 
     /**
-     * $work's answer, or $none while the 1.9.84 upgrade has not made the table.
+     * $work's answer, or $none while the 1.9.80 upgrade has not made the table.
      *
      * @template T
      * @param callable(): T $work

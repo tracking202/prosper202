@@ -153,7 +153,7 @@ final class Paid1956ContractsServedIntegrationTest extends TestCase
         self::q('DELETE FROM 202_ppc_networks WHERE ppc_network_id = ' . self::NETWORK);
         self::q('DELETE FROM 202_bot202_facebook_pixel_assistant WHERE landing_page_id = ' . self::LANDING_PAGE);
         self::q("DELETE FROM 202_api_keys WHERE user_id IN ($users)");
-        // The table is the 1.9.81 rung's: absent while the class sets up the paid shape.
+        // The table is the 1.9.80 rung's: absent while the class sets up the paid shape.
         $grants = self::$db->query("SHOW TABLES LIKE '202_publisher_grants'");
         if ($grants instanceof \mysqli_result && $grants->num_rows === 1) {
             self::q("DELETE FROM 202_publisher_grants WHERE user_id IN ($users) OR publisher_user_id IN ($users)");
@@ -469,7 +469,7 @@ final class Paid1956ContractsServedIntegrationTest extends TestCase
     {
         [$out, $err] = self::$upgrade;
         self::assertSame('RETURNED true', $out, $err);
-        self::assertSame('1.9.84', self::scalar('SELECT version FROM 202_version'));
+        self::assertSame('1.9.80', self::scalar('SELECT version FROM 202_version'));
         self::assertSame('0123456789abcdef0123456789abcdef', self::scalar(
             'SELECT user_pass FROM 202_users WHERE user_id = ' . self::OWNER
         ), 'the stored 1.9.56 password is kept, so its sign-in still works');
@@ -820,7 +820,7 @@ final class Paid1956ContractsServedIntegrationTest extends TestCase
     {
         [$status, , $body] = self::http('/api/v1/version/?apikey=' . self::API_KEY);
         self::assertSame(200, $status, $body);
-        self::assertSame(['version' => '1.9.84'], json_decode($body, true));
+        self::assertSame(['version' => '1.9.80'], json_decode($body, true));
         [$status, , $body] = self::http('/api/v1/campaigns/?apikey=' . self::API_KEY);
         self::assertSame(200, $status, $body);
         self::assertContains('Store checkout', array_column(json_decode($body, true)['campaigns'] ?? [], 'aff_campaign_name'));

@@ -114,7 +114,7 @@ func auditFetch(c *api.Client, params map[string]string) ([]byte, auditPage, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&page); err != nil {
-		return nil, page, withHint(fmt.Errorf("reading the audit log's answer: %w", err), "The install may be older than 1.9.83; `p202 system version` says.")
+		return nil, page, withHint(fmt.Errorf("reading the audit log's answer: %w", err), "The install may be older than 1.9.80; `p202 system version` says.")
 	}
 	return data, page, nil
 }
@@ -122,7 +122,7 @@ func auditFetch(c *api.Client, params map[string]string) ([]byte, auditPage, err
 // auditError says what an install from before the log, or a key without the scope, needs.
 func auditError(err error) error {
 	return withStatusHint(err,
-		statusHint{status: 404, hint: "The audit log is there from Prosper202 1.9.83; `p202 system version` says what this install runs."},
+		statusHint{status: 404, hint: "The audit log is there from Prosper202 1.9.80; `p202 system version` says what this install runs."},
 		statusHint{status: 403, hint: "The key needs the audit:read scope; other accounts' entries, the check and the settings need an Admin's key."})
 }
 

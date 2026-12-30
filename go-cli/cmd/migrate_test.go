@@ -700,7 +700,7 @@ func TestMigrateNeedsAServerThatNamesTheAccountsCurrency(t *testing.T) {
 	s := &migrateServer{old: true}
 	s.start(t)
 	_, _, err := executeCommand("migrate", "voluum", migrateDir(t, "voluum"), "--force", "--json")
-	if err == nil || !strings.Contains(hintFor(err), "Prosper202 1.9.84 or later") || len(s.posts) != 0 {
+	if err == nil || !strings.Contains(hintFor(err), "Prosper202 1.9.80 or later") || len(s.posts) != 0 {
 		t.Fatalf("%v, hint %q, sent %v", err, hintFor(err), s.posts)
 	}
 }

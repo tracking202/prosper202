@@ -21,7 +21,7 @@ use Prosper202\Database\Connection;
 final class AuditLog
 {
     /** The version whose upgrade makes the log's tables. */
-    public const SINCE = '1.9.83';
+    public const SINCE = '1.9.80';
 
     public const STATE = 1;
     private const BATCH = 500;

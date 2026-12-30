@@ -42,7 +42,7 @@ final class LicenceServedIntegrationTest extends TestCase
     private const int TRACKER = 4312;
     private const int PUBLIC = 100000;
     private const string BROWSER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36';
-    private const string GO_CLI = 'p202-cli/1.9.83 (Go)';
+    private const string GO_CLI = 'p202-cli/1.9.80 (Go)';
 
     /** @var resource|null */
     private static $server = null;

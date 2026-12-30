@@ -45,7 +45,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
     public function test1981LedgerGetsItsIndexesAndCanResumeFromAReceipt(): void
     {
         $db = self::requireScratch();
-        self::version('1.9.81');
+        self::version('1.9.79');
         self::q('DROP TABLE 202_revenue_receipts');
         self::q('ALTER TABLE 202_revenue_events DROP INDEX user_transaction, DROP INDEX user_customer_event, DROP INDEX user_currency');
         self::q('ALTER TABLE 202_subscriptions DROP INDEX user_currency');
@@ -55,7 +55,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
         try {
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
-            self::assertSame('1.9.84', self::storedVersion());
+            self::assertSame('1.9.80', self::storedVersion());
             self::assertSame(1, $db->query("SHOW TABLES LIKE '202_revenue_receipts'")->num_rows);
             $keys = $db->query('SHOW INDEX FROM 202_revenue_events')->fetch_all(MYSQLI_ASSOC);
             self::assertContains('user_transaction', array_column($keys, 'Key_name'));
@@ -67,7 +67,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
 
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
-            self::assertSame('1.9.84', self::storedVersion());
+            self::assertSame('1.9.80', self::storedVersion());
             self::assertSame('{}', $db->query('SELECT receipt FROM 202_revenue_receipts WHERE user_id=97082')
                 ->fetch_row()[0]);
             self::assertSame('24.50000', $db->query("SELECT amount FROM 202_revenue_events WHERE event_id=$id")
@@ -84,7 +84,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
     public function test1981ExposureHistoryRemainsCaseExactAfterUpgradeAndRetry(): void
     {
         $db = self::requireScratch();
-        self::version('1.9.81');
+        self::version('1.9.79');
         self::q('DROP TABLE IF EXISTS 202_offer_tests, 202_offer_decisions');
         self::q('ALTER TABLE 202_offer_exposures MODIFY pool varchar(40) COLLATE utf8mb4_general_ci NOT NULL');
         self::q("INSERT INTO 202_offer_exposures (user_id, customer_id, pool, campaign_id, shown_at)
@@ -93,7 +93,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
             foreach (['upgrade', 'retry'] as $run) {
                 [$out, $err] = self::upgrade();
                 self::assertSame('RETURNED true', $out, $err);
-                self::assertSame('1.9.84', self::storedVersion());
+                self::assertSame('1.9.80', self::storedVersion());
                 foreach (['202_offer_tests', '202_offer_decisions'] as $table) {
                     self::assertSame(1, $db->query("SHOW TABLES LIKE '$table'")->num_rows, "$run missing $table");
                 }
@@ -104,7 +104,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
                         WHERE user_id=97082 AND pool='Studio'")->fetch_all()
                 );
                 self::assertSame(2, $db->query('SELECT pool FROM 202_offer_exposures WHERE user_id=97082')->num_rows);
-                self::version('1.9.81');
+                self::version('1.9.79');
             }
         } finally {
             self::q('DELETE FROM 202_offer_exposures WHERE user_id=97082');
@@ -122,14 +122,14 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
         $secret = 'ADD COLUMN revcontent_user_secret varchar(250) DEFAULT NULL';
         try {
             foreach (["$id, $secret", $secret, null] as $left) {
-                self::version('1.9.81');
+                self::version('1.9.79');
                 if ($left !== null) {
                     self::q("ALTER TABLE 202_users_pref $left");
                     self::q("UPDATE 202_users_pref SET revcontent_user_secret = 'rc-stored' WHERE user_id = 97083");
                 }
                 [$out, $err] = self::upgrade();
                 self::assertSame('RETURNED true', $out, $err);
-                self::assertSame('1.9.84', self::storedVersion());
+                self::assertSame('1.9.80', self::storedVersion());
                 self::assertSame($installed, self::prefColumns(), 'the upgraded table is the installed one');
                 self::assertSame(
                     [['37', 'kept']],

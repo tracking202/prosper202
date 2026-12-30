@@ -26,7 +26,7 @@ func TestBriefShowPrintsTheTextOrTheWholeAnswer(t *testing.T) {
 		t.Errorf("no text: %q, %v, hint %q", stdout, err, hintFor(err))
 	}
 	_, _, _, err = attentionRun(t, 404, `{"error":true,"message":"Not found","status":404}`, "brief", "show")
-	if err == nil || !strings.Contains(hintFor(err), "1.9.84") {
+	if err == nil || !strings.Contains(hintFor(err), "1.9.80") {
 		t.Errorf("an older server: %v, hint %q", err, hintFor(err))
 	}
 }

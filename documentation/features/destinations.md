@@ -110,9 +110,9 @@ that was sent goes, whatever confirmed the sale.
 A click filtered for any other reason (a repeat visit, your own address, your
 IP list) is not a bot's, and its conversions are sent. A click filtered
 before 1.9.79 has no reason on record, so its conversion is withheld and the
-log says that nothing says why. One such click that converted before 1.9.82
+log says that nothing says why. One such click that converted before 1.9.80
 reads as an ordinary click: that conversion erased its filter flag, and
-nothing else had recorded it. A conversion recorded before 1.9.82 has no
+nothing else had recorded it. A conversion recorded before 1.9.80 has no
 record of what confirmed it, and on a bot's click counts as unconfirmed.
 
 The log's reason begins `withheld: bot check`. If you know the sale is real,
@@ -430,7 +430,7 @@ destination is sent, for your visitors; this section is the detail.
   refusal either. A campaign whose identity capture is off is not a refusal:
   its conversions are sent, without the visitor's address.
 
-  Your traffic sources follow the same rule (since 1.9.81): a refused
+  Your traffic sources follow the same rule (since 1.9.80): a refused
   visitor's conversion fires none of the traffic source's pixels (image,
   iframe, script, raw markup, the Meta Purchase pixel) and sends none of its
   server-to-server postbacks, from a conversion's own pixel or postback, a

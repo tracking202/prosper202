@@ -244,7 +244,7 @@ var reportAccountHealthCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "account_health") && c.CapabilitiesError() == nil {
-				return withHint(err, "This server has no account health check (capabilities features.account_health): upgrade Prosper202 to 1.9.81 or later.")
+				return withHint(err, "This server has no account health check (capabilities features.account_health): upgrade Prosper202 to 1.9.80 or later.")
 			}
 			return err
 		}

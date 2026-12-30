@@ -937,7 +937,7 @@ final class ReClickBackfillIntegrationTest extends TestCase
 
         self::q('UPDATE 202_reclick_backfill SET stopped_at = NULL');
         self::assertStringContainsString(
-            'stopped since a run before the upgrade to 1.9.81, which started keeping when a stop began.',
+            'stopped since a run before the upgrade to 1.9.80, which started keeping when a stop began.',
             (string) ReClickBackfill::stopNotice($this->backfill($later)->progress(), $utc)
         );
         self::q('UPDATE 202_reclick_backfill SET stopped_at = ' . self::NOW);

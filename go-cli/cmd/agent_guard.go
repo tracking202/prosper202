@@ -558,7 +558,7 @@ func agentGuardPaused(out io.Writer, p *agentGuardPauses) error {
 	return nil
 }
 
-// agentGuardLookBack says what the kill switch pauses; a server before 1.9.83 answers no hours and pauses nothing.
+// agentGuardLookBack says what the kill switch pauses; a server before 1.9.80 answers no hours and pauses nothing.
 func agentGuardLookBack(hours json.Number) string {
 	if hours == "" || strings.Trim(strings.ReplaceAll(hours.String(), ".", ""), "0") == "" {
 		return "nothing"

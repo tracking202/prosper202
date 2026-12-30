@@ -829,7 +829,7 @@ class SyncController
     }
 
     /**
-     * When the job's run started. A job that started before 1.9.81 has no
+     * When the job's run started. A job that started before 1.9.80 has no
      * running_since; its last save was the start or a later cancel, so
      * updated_at stands in, at worst late.
      *

@@ -719,7 +719,7 @@ final class RuleSplitTimeIntegrationTest extends TestCase
         self::assertSame($setAt, (new TestPlansController(self::$db, self::USER))->tests()[0]['weights_set_at']);
     }
 
-    /** Code can be served before the 1.9.82 upgrade adds the column: a save works, and the rule reads as not known. */
+    /** Code can be served before the 1.9.80 upgrade adds the column: a save works, and the rule reads as not known. */
     public function testARuleIsReadAndWrittenBeforeTheUpgradeAddsTheColumn(): void
     {
         $t = self::splitRule(self::USER, [self::A => 50, self::B => 50]);
@@ -752,7 +752,7 @@ final class RuleSplitTimeIntegrationTest extends TestCase
         }
     }
 
-    /** The column is there and an index is not (a database stamped 1.9.82 before the index was added): the rule still restarts. */
+    /** The column is there and an index is not (a database stamped 1.9.80 before the index was added): the rule still restarts. */
     public function testARuleRestartsBeforeTheIndexesAreAdded(): void
     {
         $campaign = self::campaign(self::USER, 'https://o.example/');

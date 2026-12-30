@@ -134,7 +134,7 @@ can claim the install.
   Apache's workers need that memory. A deployment made from an earlier template is not changed by
   this one: it keeps the `command` it has until you edit its compose file
   in Coolify.
-- **Apache and PHP** — from 1.9.82 the image runs the README's Apache tuning
+- **Apache and PHP** — from 1.9.80 the image runs the README's Apache tuning
   for click traffic: the event MPM with PHP-FPM in place of mod_php, so a
   visitor's idle connection holds no PHP worker; no `.htaccess` lookups;
   `KeepAliveTimeout 2`; and access-log lines written 4 KB at a time. A line

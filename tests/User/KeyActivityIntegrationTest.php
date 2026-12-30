@@ -202,7 +202,7 @@ final class KeyActivityIntegrationTest extends TestCase
         self::assertStringContainsString('P202_EGRESS_PROXY in 202-config.php', self::serverLog(), 'what the page sends out is refused here, before it leaves');
         self::assertStringNotContainsString($script, $page);
         self::assertStringNotContainsString('a record of another user', $page, 'nor is their change under one of these keys');
-        foreach (['made by a signed-in person, not a key', 'from version 1.9.82 on', 'the newest 5,000 of each', 'versions 1 and 2', 'stays here for 30 days'] as $limit) {
+        foreach (['made by a signed-in person, not a key', 'from version 1.9.80 on', 'the newest 5,000 of each', 'versions 1 and 2', 'stays here for 30 days'] as $limit) {
             self::assertStringContainsString($limit, $page);
         }
 

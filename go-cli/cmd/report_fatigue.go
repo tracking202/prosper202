@@ -84,7 +84,7 @@ var reportFatigueCmd = &cobra.Command{
 			// The only 404 here is a server that predates the report.
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				return withHint(err, "This server has no GET /reports/fatigue (Prosper202 1.9.81 and later serve it); upgrade it.")
+				return withHint(err, "This server has no GET /reports/fatigue (Prosper202 1.9.80 and later serve it); upgrade it.")
 			}
 			return err
 		}

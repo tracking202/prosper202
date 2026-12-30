@@ -177,7 +177,7 @@ func hourByDayParams(cmd *cobra.Command) (map[string]string, error) {
 func hourByDayRequestError(c *api.Client, err error) error {
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "report_hour_by_day") && c.CapabilitiesError() == nil {
-		return withHint(err, "This server has no hour-by-day report (capabilities features.report_hour_by_day): upgrade Prosper202 to 1.9.81 or later. `p202 report daypart` and `report weekpart` give the hours and days on their own, without odds.")
+		return withHint(err, "This server has no hour-by-day report (capabilities features.report_hour_by_day): upgrade Prosper202 to 1.9.80 or later. `p202 report daypart` and `report weekpart` give the hours and days on their own, without odds.")
 	}
 	return err
 }

@@ -23,8 +23,8 @@ final class SchemaVersion
         if (isset($stored['error'])) {
             return 'cannot read the schema version from 202_version (' . $stored['error'] . '); open 202-config/upgrade.php on the site to repair it.';
         }
+        $needed = PrereleaseRepair::neededOrUnknown($db, $stored['version']);
         if ($stored['version'] === $codeVersion) {
-            $needed = PrereleaseRepair::neededOrUnknown($db, $codeVersion);
             if ($needed === null) {
                 return 'cannot read from 202_schema_repairs whether the upgrade to version ' . $codeVersion
                     . ' finished. Nothing was run. Open 202-config/upgrade.php on the site (signed in) to repair it.';
@@ -34,7 +34,7 @@ final class SchemaVersion
                 : self::unfinished($codeVersion) . ' Nothing was run. Open 202-config/upgrade.php on the site (signed in)'
                     . ' to finish it; cron jobs run again once it has.';
         }
-        if (self::isVersion($stored['version']) && version_compare($stored['version'], $codeVersion, '>')) {
+        if (self::isVersion($stored['version']) && version_compare($stored['version'], $codeVersion, '>') && $needed !== true) {
             return 'the database\'s schema is version ' . $stored['version'] . ', newer than this code (version '
                 . $codeVersion . '): these files are older than the database. Nothing was run. Deploy the files of'
                 . ' version ' . $stored['version'] . ' or later; an upgrade cannot help.';
@@ -54,8 +54,9 @@ final class SchemaVersion
      * the answer claims no cause, as it did. It never throws, being asked
      * only on an error path.
      *
-     * A database an earlier build of this version stamped can lack a table
-     * just as an older one can (PrereleaseRepair). $repairs is false for a
+     * A database an early build of this version stamped, with this version's
+     * number or a later one's, can lack a table just as an older one can
+     * (PrereleaseRepair). $repairs is false for a
      * caller that asks before it fails, about one version's change.
      */
     public static function pendingUpgrade(\mysqli $db, string $codeVersion, bool $repairs = true): ?string
@@ -65,12 +66,13 @@ final class SchemaVersion
         } catch (\Throwable) {
             return null;
         }
-        if ($repairs && ($stored['version'] ?? '') === $codeVersion && PrereleaseRepair::neededOrUnknown($db, $codeVersion) === true) {
+        $early = $repairs && isset($stored['version']) && PrereleaseRepair::neededOrUnknown($db, $stored['version']) === true;
+        if ($early && $stored['version'] === $codeVersion) {
             return self::unfinished($codeVersion) . ' Open 202-config/upgrade.php on the site (signed in) to finish it.';
         }
         if (
             isset($stored['error']) || !self::isVersion($stored['version'])
-            || !version_compare($stored['version'], $codeVersion, '<')
+            || (!$early && !version_compare($stored['version'], $codeVersion, '<'))
         ) {
             return null;
         }

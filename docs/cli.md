@@ -23,16 +23,16 @@ built, so an install made from it has the binary on the server and you have it i
 
 Copy the one for your computer to a directory on your `PATH`.
 
-### On its own, from 1.9.83
+### On its own, from 1.9.80
 
-From 1.9.83 each release also attaches the CLI alone, one archive per platform, with
+From 1.9.80 each release also attaches the CLI alone, one archive per platform, with
 `checksums.txt` over all six. Earlier releases have only the server zip.
 
 `p202_<version>_<os>_<arch>.tar.gz` for `linux` and `darwin` (macOS), `.zip` for `windows`;
 `<arch>` is `amd64` or `arm64`. Each holds the binary and the licence.
 
 ```bash
-VERSION=1.9.83 OS=linux ARCH=amd64
+VERSION=1.9.80 OS=linux ARCH=amd64
 BASE="https://github.com/tracking202/prosper202/releases/download/v$VERSION"
 curl -fLO "$BASE/p202_${VERSION}_${OS}_${ARCH}.tar.gz"
 curl -fLO "$BASE/checksums.txt"
@@ -389,7 +389,7 @@ Bulk delete (`--ids`) processes each ID individually and reports a summary. If a
 | `--attribution-model-id` | No | The attribution model its conversions are credited with, overriding the account default (`p202 attribution model list`; 0 returns it to the default) |
 
 Create a campaign with everything its link needs, in one request (`POST /campaigns/setup`,
-servers from 1.9.82):
+servers from 1.9.80):
 
 ```bash
 p202 campaign setup --aff-network-id 3 --ppc-account-id 7 \
@@ -427,7 +427,7 @@ p202 campaign clone 42 --name "Q1 Offer (Copy)"
 The copy has every setting of the campaign itself. Its trackers, landing pages,
 text ads, goals and unit economics are not copied. It is one request
 (`POST /campaigns/{id}/clone`), so a failure leaves nothing behind. On a server
-from before 1.9.82 the CLI reads the campaign and creates another from it, and
+from before 1.9.80 the CLI reads the campaign and creates another from it, and
 `--dry-run` is refused.
 
 Find campaigns by offer URL, and rewrite offer URLs in bulk:
@@ -547,7 +547,7 @@ Like `p202 rotator check`, it exits 5 (`partial_failure`) when any row's `status
 every row still on stdout. Exit 0 means every URL in scope passed.
 
 Every campaign with its figures for a period, the ones with no clicks included, in one request
-(`GET /campaigns/overview`, servers from 1.9.82):
+(`GET /campaigns/overview`, servers from 1.9.80):
 
 ```bash
 p202 campaign overview --period last7 --sort total_net
@@ -1810,7 +1810,7 @@ kept rule sent without `splittest` or `status` keeps its own. An empty set
 object may carry the redirector's own fields beside `"rules"` (`name`,
 `default_url`, `default_campaign`, `default_lp`, as `rotator get --json` shows
 them under `data`): they are written with the set, in the same transaction.
-Both need a server from 1.9.81 (`features.rotator_with_rules`); an older one
+Both need a server from 1.9.80 (`features.rotator_with_rules`); an older one
 refuses an empty set, and the hint says how to remove the rules there.
 
 | Flag        | Description |
@@ -2257,7 +2257,7 @@ Server-side jobs are queue-driven; run the worker endpoint or cron worker (`202-
 `p202 sync` starts the worker itself while it waits for the job. When every request to start it fails and the job is still queued, the command fails with that request's error and exit code and names the job, which stays queued until the worker next runs; when the server is already running the job, it is a warning and the command prints the job as it stands.
 A server-side sync is run by the `--from` profile's install, which calls both profiles' URLs: only public `https://` addresses, with no redirect followed. A profile URL it refuses (`localhost`, a private or loopback address, plain `http://` to the internet, a link-local or metadata address) is a validation error (exit 1) whose hint names the profile to repoint with `p202 --profile <name> config set-url https://…`; the CLI does not then run the sync itself. Two installs on one machine or one private network sync once that install's `202-config.php` admits the other's address with `P202_WEBHOOK_ALLOW_NETWORKS` (write it as `http://127.0.0.1:8001`, not `localhost`), which also allows `http://` there. A job stopped by a refusal, a host that does not resolve, or one of the sync's caps (8 MiB of one answer, 200 pages of 500 records of one list, 900 seconds in all) carries `error_code` (see [the Sync API](../documentation/api/16-sync.md)) and exits 5 with that reason's next step.
 Server-side rotator rule re-sync after updates can be controlled with the server environment variable `SYNC_ROTATOR_RULE_RESYNC_ENABLED=0|1` (enabled by default).
-A server-side sync writes a redirector's rules on the target as one set (`PUT /rotators/{id}/rules`), which the target takes whole or refuses with nothing written; the refusal names the source rule. The set carries the target's own ids for what it keeps (a rule by its name, else by the same criteria and destinations, so a renamed rule keeps its id; a destination by its URL, campaign or landing page; a criterion by its type and statement), so the target's clicks keep their rule and destination; a source rule paired with no target rule is added, and a target rule left unpaired is removed. A target that advertises `features.rotator_with_rules` (1.9.81 and later) takes the redirector's own fields and its rules in one write, `PUT /rotators/{id}/rules` with both, and a new redirector with its rules in one `POST /rotators`: a refused rule leaves the target's redirector as it was, or creates none, and a source redirector with no rules clears the target's with an empty set. An older target is written in two steps, the redirector and then its rules, and a failure in the second is reported as `update (applied; its rules then failed)`. A target from before 1.9.79, which has no such route, has its rules replaced one at a time.
+A server-side sync writes a redirector's rules on the target as one set (`PUT /rotators/{id}/rules`), which the target takes whole or refuses with nothing written; the refusal names the source rule. The set carries the target's own ids for what it keeps (a rule by its name, else by the same criteria and destinations, so a renamed rule keeps its id; a destination by its URL, campaign or landing page; a criterion by its type and statement), so the target's clicks keep their rule and destination; a source rule paired with no target rule is added, and a target rule left unpaired is removed. A target that advertises `features.rotator_with_rules` (1.9.80 and later) takes the redirector's own fields and its rules in one write, `PUT /rotators/{id}/rules` with both, and a new redirector with its rules in one `POST /rotators`: a refused rule leaves the target's redirector as it was, or creates none, and a source redirector with no rules clears the target's with an empty set. An older target is written in two steps, the redirector and then its rules, and a failure in the second is reported as `update (applied; its rules then failed)`. A target from before 1.9.79, which has no such route, has its rules replaced one at a time.
 
 ### Server-side sync capabilities not yet exposed in CLI
 
@@ -2294,7 +2294,7 @@ p202 system health --cert-warn-days 30
 p202 system version      # Prosper202 + PHP + MySQL versions
 p202 system db-stats     # Database table sizes
 p202 system diagnostics > prosper202-diagnostics.json   # what support asks about this install, for a ticket; no keys, no visitor data
-p202 system partitions   # Large tables that are not partitioned here (MySQL 8 installs from before 1.9.82)
+p202 system partitions   # Large tables that are not partitioned here (MySQL 8 installs from before 1.9.80)
 p202 system partitions --sql > partitions.sql   # the SQL that partitions them; its first lines say what it costs
 p202 system cron         # Is cron ticking? Rows and last run per job type
 p202 system cron --raw   # Every 202_cronjobs row, as the server returns them

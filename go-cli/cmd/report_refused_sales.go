@@ -54,7 +54,7 @@ var reportRefusedSalesCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && !c.SupportsCapability("features", "report_refused_sales") {
-				return withHint(err, "This server has no GET /reports/refused-sales (capabilities features.report_refused_sales, 1.9.83 and later): upgrade Prosper202 to count the sales of visitors who refuse.")
+				return withHint(err, "This server has no GET /reports/refused-sales (capabilities features.report_refused_sales, 1.9.80 and later): upgrade Prosper202 to count the sales of visitors who refuse.")
 			}
 			return err
 		}

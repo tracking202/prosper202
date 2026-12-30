@@ -27,7 +27,7 @@ These do **not** come over, and the command names each record they touch:
 
 ## 1. Install the command line
 
-`p202 migrate` is in the [Go command line](../cli/10-go-cli.md), needs Prosper202 1.9.84 or later, and is
+`p202 migrate` is in the [Go command line](../cli/10-go-cli.md), needs Prosper202 1.9.80 or later, and is
 part of the free version. Check that it reaches your install, as the user the campaigns should belong to:
 
 ```bash

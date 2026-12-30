@@ -300,7 +300,7 @@ func fetchReconcileAccount(c *api.Client) (reconcileAccount, error) {
 	return resp.Data.Account, nil
 }
 
-const reconcileOldServer = "The server needs Prosper202 1.9.84 or later for this command; `p202 system version` shows what it runs."
+const reconcileOldServer = "The server needs Prosper202 1.9.80 or later for this command; `p202 system version` shows what it runs."
 
 // installConversion is a row of GET /conversions.
 type installConversion struct {

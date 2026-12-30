@@ -355,7 +355,7 @@ final class ConversionLog
             'user_agent' => (string) $r['user_agent'],
             // Where its visitor refused consent, or null: no ad platform or traffic source is told of it (AdPlatformConsent).
             'consent_withheld' => ConsentWithheld::refusalOf($r),
-            // What the visitor had answered when it was recorded (ConsentState); null before 1.9.83.
+            // What the visitor had answered when it was recorded (ConsentState); null before 1.9.80.
             'consent_state' => $r['consent_state'] ?? null,
         ];
     }

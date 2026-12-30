@@ -391,7 +391,7 @@ template_top('Bot Clicks');
     <?php if ($agents === null) {
         echo p202_flash('bad', 'The AI agents could not be read. The figures above are complete; the server log says why.');
     } elseif ($agents['agents'] === []) { ?>
-        <p class="form-text">No click in this range came from an AI agent. Agents are recorded from version 1.9.82 on.</p>
+        <p class="form-text">No click in this range came from an AI agent. Agents are recorded from version 1.9.80 on.</p>
     <?php } else { ?>
         <p class="form-text"><?php echo $e(sprintf(
             '%s agent sessions: %s from agents acting for a person and %s from agents Prosper202 does not know.'

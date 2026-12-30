@@ -20,7 +20,7 @@ final class StandInContractTest extends TestCase
         try {
             $client = new BenchmarksClient($service->url(), 5);
             $period = Period::current(time());
-            $identity = ['api_key' => 'stand-in-key', 'install_hash' => 'stand-in-install', 'p202_version' => '1.9.81'];
+            $identity = ['api_key' => 'stand-in-key', 'install_hash' => 'stand-in-install', 'p202_version' => '1.9.80'];
             $contributor = str_repeat('a', 32);
             $contribution = [
                 'tool' => 'payback.lifetime', 'version' => 1, 'period' => $period, 'encoding' => 'plain-v1',

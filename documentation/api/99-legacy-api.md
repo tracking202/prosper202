@@ -59,7 +59,7 @@ A row with no leads, where those show 0, answers the average payout of its
 clicks that went to a campaign: what a lead would have paid. `totals` answers
 the same of every row's clicks. It is `null`, as `epc`, `net` and `roi` are,
 where some of the income is in another currency than the account's. Before
-1.9.82 it was the payout of one of the row's clicks, and the totals' the
+1.9.80 it was the payout of one of the row's clicks, and the totals' the
 average of the rows'.
 
 ### Setup reads (from paid 1.9.56)

@@ -440,7 +440,7 @@ final class TrafficSourceOwners
                     $this->conn->executeInsert($copied);
                 }
                 if ($variables !== []) {
-                    // Read back, not assumed: before the 1.9.81 upgrade has
+                    // Read back, not assumed: before the 1.9.80 upgrade has
                     // widened it, the variables' source id is a signed
                     // mediumint, and a server without strict mode stores a
                     // copy's id past 8388607 as 8388607, another source.

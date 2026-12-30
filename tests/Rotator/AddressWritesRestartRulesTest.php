@@ -32,8 +32,8 @@ final class AddressWritesRestartRulesTest extends TestCase
         'api/v1/functions.php' => [2, 1, "the WordPress plugin's page, advanced and simple, both through one closure"],
         'api/v3/Controllers/CampaignsController.php' => [1, 1, 'the links alone (linksIn(): app_registration_id, attribution_model_id);'
             . ' the call is in writeRow(), which the base runs its own UPDATE in'],
-        '202-config/functions-upgrade.php' => [2, 0, 'the steps from 1.3.2 and 1.9.54, run before 1.9.82 adds the time'],
-        '202-config/Setup/LandingPageUrlRepair.php' => [1, 0, 'the 1.9.80 step, run before 1.9.82 adds the time'],
+        '202-config/functions-upgrade.php' => [2, 0, 'the steps from 1.3.2 and 1.9.54, run before 1.9.80 adds the time'],
+        '202-config/Setup/LandingPageUrlRepair.php' => [1, 0, 'the 1.9.80 step, which gives a URL its scheme on rules whose time is not known yet'],
     ];
 
     private const COLUMNS = [

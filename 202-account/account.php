@@ -473,7 +473,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			if (!array_key_exists((string)($_POST['user_bid'] ?? ''), $bidChoices)) {
 				$error['user_bid'] = 'You must select your cost data preference.';
 			}
-            // A page opened before 1.9.83 posts the one setting, which sets every switch.
+            // A page opened before 1.9.80 posts the one setting, which sets every switch.
             $privacyFields = array_intersect_key($_POST, $privacySwitches) === []
                 ? ['user_pref_privacy']
                 : array_keys($privacySwitches);

@@ -42,7 +42,7 @@ final class LastClickOfVisitor
     {
         $signal = null;
         foreach ((new IdentityKeys($conn))->hashesIfAny($userId, new IdentitySignal(SignalType::VISITOR_COOKIE, $visitorId)) as $hash) {
-            // Every column, so one is answered before the 1.9.83 upgrade has added withdrawn_at.
+            // Every column, so one is answered before the 1.9.80 upgrade has added withdrawn_at.
             $stmt = $conn->prepareRead('SELECT * FROM 202_identity_signals WHERE user_id = ? AND signal_type = ? AND signal_hash = ?');
             $conn->bind($stmt, 'iss', [$userId, SignalType::VISITOR_COOKIE->value, $hash]);
             $row = $conn->fetchOne($stmt);

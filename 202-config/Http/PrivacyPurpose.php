@@ -6,7 +6,7 @@ namespace Prosper202\Http;
 
 /**
  * What a privacy switch governs. Each is a 202_users_pref column of its own
- * from 1.9.83 (PrivacySwitches); until then one value, user_pref_privacy,
+ * from 1.9.80 (PrivacySwitches); until then one value, user_pref_privacy,
  * decided all three.
  */
 enum PrivacyPurpose: string

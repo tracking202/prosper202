@@ -194,7 +194,7 @@ final class SyncRotatorRulesIntegrationTest extends TestCase
     }
 
     /**
-     * A sync of the redirectors, with force_update and skip_errors; $withRules false is a target before 1.9.81.
+     * A sync of the redirectors, with force_update and skip_errors; $withRules false is a target before 1.9.80.
      *
      * @return array{0: array<string, mixed>, 1: RotatorControllerRemoteApiClient} the result, the target
      */
@@ -581,7 +581,7 @@ final class SyncRotatorRulesIntegrationTest extends TestCase
     /**
      * A redirector the target lacks is created with its rules in one
      * request: a source rule the target refuses creates no redirector. A
-     * target before 1.9.81 creates it and then refuses its rules.
+     * target before 1.9.80 creates it and then refuses its rules.
      */
     public function testARedirectorIsCreatedWithItsRulesOrNotAtAll(): void
     {

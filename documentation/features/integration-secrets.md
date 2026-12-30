@@ -1,9 +1,9 @@
 # Integration secrets
 
-From 1.9.81 the secrets Prosper202 verifies incoming integration requests
+From 1.9.80 the secrets Prosper202 verifies incoming integration requests
 with are kept in one sealed store, `202_integration_secrets`, instead of in
 plaintext columns. The Shopify webhook secret is the first moved there; the
-upgrade to 1.9.81 moves every account's secret out of `202_users_pref` and
+upgrade to 1.9.80 moves every account's secret out of `202_users_pref` and
 drops that column.
 
 ## What the store does

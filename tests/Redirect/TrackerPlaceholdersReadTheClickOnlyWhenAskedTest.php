@@ -50,7 +50,7 @@ final class TrackerPlaceholdersReadTheClickOnlyWhenAskedTest extends TestCase
         $answer = self::runner('https://offer.example/go?cpc=[[cpc]]', '4215', 'row', '9');
 
         self::assertMatchesRegularExpression('/2c\.click_id = \?\s+AND 2c\.user_id = \?/', (string) $answer['read']);
-        self::assertSame([4215, 4215, 9], $answer['ids']);
+        self::assertSame([4215, 0, 4294967295, 4215, 9], $answer['ids'], 'the visit, any time, then the click and its account');
     }
 
     public function testAUrlAskingOnlyForWhatTheRequestHoldsReadsNothing(): void

@@ -7,7 +7,7 @@ Puts "Prosper202" under Software in cPanel (Jupiter). It is the same install as
 sudo build/cpanel/install.sh --zip=prosper202-<version>.zip --sha256=<digest from the release page>
 ```
 
-It needs 1.9.83 or newer. Run it again with a newer release to change what new
+It needs 1.9.80 or newer. Run it again with a newer release to change what new
 installs get; existing installs upgrade themselves as they always do. A host
 with a partner account at Prosper202 uses [`--agent`](#where-the-host-agent-installs)
 instead. `sudo build/cpanel/install.sh --remove` takes either out and leaves

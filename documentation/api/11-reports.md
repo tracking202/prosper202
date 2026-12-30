@@ -352,7 +352,7 @@ clicks the platform's, so unless `ppc_account_id` or `ppc_network_id` (without
 is true and the text opens with a bracketed note, and `ip_note` says, that
 the figures cover every traffic source. Nothing is sent and nothing is
 changed on any platform. The route needs `access_to_campaign_data`; servers
-that serve it list `features.report_bot_clicks` in `/capabilities` (1.9.81
+that serve it list `features.report_bot_clicks` in `/capabilities` (1.9.80
 and later).
 
 ## Hour by day
@@ -470,7 +470,7 @@ spring-forward change. A window that cannot be judged (no cost for `cpa` or
 `roas`, no conversions, no revenue for `roas` or `epc`) answers every hour's
 figures with the judging fields null, `fitted: false` and a
 `not_fitted_reason`. The route needs `access_to_campaign_data`; servers that
-serve it list `features.report_hour_by_day` in `/capabilities` (1.9.81 and
+serve it list `features.report_hour_by_day` in `/capabilities` (1.9.80 and
 later).
 
 ## Group Overview
@@ -677,7 +677,7 @@ It takes the report filters but no window and no `ppc_network_id` (each is a
 `422` naming it): it reads every traffic source. Nothing is read from an ad
 platform, and the answer holds totals only, no customer records. It asks for
 `access_to_campaign_data` (a `403` without it) and reports scope. Servers that
-serve it list `features.report_channel_mix` in `/capabilities` (1.9.81 and
+serve it list `features.report_channel_mix` in `/capabilities` (1.9.80 and
 later). A mix model shows what moved with sales over time; pausing a source in
 some places and comparing is how to prove it caused them.
 
@@ -725,7 +725,7 @@ window). Sales are counted by the account's days, so a window that starts or
 ends inside a day takes all of it. Any other parameter is a `422` naming it. It
 asks for `access_to_campaign_data` (a `403` without it) and reports scope.
 Servers that serve it list `features.report_refused_sales` in `/capabilities`
-(1.9.83 and later).
+(1.9.80 and later).
 
 ## A campaign's payout
 
@@ -745,7 +745,7 @@ payout is `null` and the answer carries `masked: true`, as the reports' money
 does. `aff_campaign_id` is required and is the only parameter (any other is a
 `422` naming it); a campaign that is not the account's, or is deleted, is a
 `404`. Servers that serve it list `features.report_payout` in
-`/capabilities` (1.9.81 and later).
+`/capabilities` (1.9.80 and later).
 
 ## How sure each location's results are
 
@@ -918,7 +918,7 @@ filters, or ask a coarser level), never a cut list.
 
 The answer names every location's results, so it needs
 `access_to_campaign_data` (a `403` otherwise) and is not masked. Servers that
-serve it list `features.report_geo` in `/capabilities` (1.9.81 and later). In
+serve it list `features.report_geo` in `/capabilities` (1.9.80 and later). In
 the CLI: `p202 report geo`; in the Claude connector: `report_geo`; in the app:
 Analyze › Geo Confidence.
 
@@ -1051,7 +1051,7 @@ applies them from Geo Confidence.
 
 It needs both `access_to_setup_section` and `access_to_campaign_data`.
 Servers that serve it list `features.google_ads_geo_bids` in
-`/capabilities` (1.9.81 and later).
+`/capabilities` (1.9.80 and later).
 
 ## Platform claims
 
@@ -1107,7 +1107,7 @@ sources that counted none, while other sources did, is `over` (with
 `over_claim` null: there is nothing to divide by). The rows also carry the claimed,
 counted and tracked revenue, `revenue_over_claim`, `cost`, ROAS on the claims
 and on Prosper202's revenue, and `view_share`. Servers that serve it list
-`features.report_claims` in `/capabilities` (1.9.81 and later).
+`features.report_claims` in `/capabilities` (1.9.80 and later).
 ## Ad fatigue
 
 `GET /reports/fatigue` is Analyze › Ad Fatigue: each ad's rate over its last
@@ -1248,7 +1248,7 @@ otherwise, and ends with yesterday: today is left out while its sales come in
 starts today is a `422` naming `period` or `time_from`. At most 500 ads, and
 at most 20,000 ad-days (an ad on a day), are read, the most exposed first
 (`truncated`; `ads_read` says how many, fewer over a long window). Servers
-that serve it list `features.report_fatigue` in `/capabilities` (1.9.81 and
+that serve it list `features.report_fatigue` in `/capabilities` (1.9.80 and
 later).
 
 ### What the account's own history teaches it
@@ -1480,7 +1480,7 @@ cap the estimated click-to-lead rate at 100% before applying the close rate.
 `drivers` ranks the figures by how far a 20% change moves the target CPC. The route takes the reports' window and filters, needs
 `access_to_campaign_data` and the `reports` read scope, and a campaign that
 is not the account's is a `404`. Servers that serve it list
-`features.report_bids` in `/capabilities` (1.9.81 and later).
+`features.report_bids` in `/capabilities` (1.9.80 and later).
 
 ### How the measured figures are read
 
@@ -1691,7 +1691,7 @@ With no clicks in the 63 days the answer is the month, what was asked, and
 gives the budget, the target, the daily budget and the platform. It asks for
 `access_to_campaign_data` (a role without it is a `403`, as Overview ›
 Pacing is). Servers that serve it list `features.report_pacing` in
-`/capabilities` (1.9.81 and later). In the CLI: `p202 report pacing`; in the
+`/capabilities` (1.9.80 and later). In the CLI: `p202 report pacing`; in the
 Claude connector: `report_pacing`; in the app: Overview › Pacing.
 
 ## Client report
@@ -1786,7 +1786,7 @@ omits campaign-level explanations for changes and leaves a campaign's prior
 figures null if its row is missing from the truncated previous window. The
 report reads totals only, never a visitor's or customer's
 details. Servers that serve it list `features.report_client` in
-`/capabilities` (1.9.81 and later).
+`/capabilities` (1.9.80 and later).
 
 ## Account health
 
@@ -1883,7 +1883,7 @@ the account's, an export with no Conversions or Clicks column when a source is n
 export of more than 25,000 rows or in more than one currency, an
 `export_time_zone` without a source or with `period`, or an export with no
 dates and none given is a `422` naming the field. Servers
-that serve it list `features.account_health` in `/capabilities` (1.9.81 and
+that serve it list `features.account_health` in `/capabilities` (1.9.80 and
 later).
 
 ## Sales still to come
@@ -2000,7 +2000,7 @@ itself and sends nothing anywhere. For a role without
 (cost per sale, ROI, share arrived) stay, with `masked: true`, as in the
 other reports.
 Servers that serve it list `features.report_late_sales` in `/capabilities`
-(1.9.81 and later). In the CLI: `p202 report late-sales`; in the Claude
+(1.9.80 and later). In the CLI: `p202 report late-sales`; in the Claude
 connector: `report_late_sales`; in the app: Overview › Late Sales.
 
 ## Media buyer skills
@@ -2011,7 +2011,7 @@ a `SKILL.md` in the Agent Skills format that Claude Code and claude.ai read:
 instructions for an AI assistant to do one job with this install's report
 tools. They are `ad-account-audit`, `weekly-performance-review`,
 `search-terms-cleanup`, `creative-fatigue-check` and `pause-hold-or-raise`
-(1.9.84). Each answer's `since` is the first version whose tools the skill
+(1.9.80). Each answer's `since` is the first version whose tools the skill
 can rely on, and the skill's text has the assistant check it. How often the
 last one's decisions are right is measured in
 [Agent playbooks](../features/agent-playbooks.md).
@@ -2046,7 +2046,7 @@ checks a `SKILL.md` someone wrote or changed and answers `{"data": {"ok":
 false, "problems": ["…"]}}`: the front matter's fields, the name's form and
 whether it matches `folder`, the description's length and the body's length.
 It stores nothing, so it is a read although it is a `POST`. Servers that
-serve these routes list `features.report_skills` in `/capabilities` (1.9.81
+serve these routes list `features.report_skills` in `/capabilities` (1.9.80
 and later).
 
 ## Metrics Returned
@@ -2086,7 +2086,7 @@ recorded in a currency other than the account's, as
 period's revenue is in the account's currency. The other reports state the
 account's `currency` beside it.
 
-From 1.9.82 amounts in different currencies are never added together:
+From 1.9.80 amounts in different currencies are never added together:
 
 - `total_income` is the revenue in the account's currency alone, in a row and
   in a total. Each row states its `currency`.
@@ -2102,7 +2102,7 @@ From 1.9.82 amounts in different currencies are never added together:
   conversion's row records, or, where no row was left, the one the account
   counted in at the click (`null` while the account holds conversions that
   recorded none).
-- The list covers the clicks the report's filters select. Before 1.9.82 it was
+- The list covers the clicks the report's filters select. Before 1.9.80 it was
   the account's for the period, and the totals added the amounts as recorded.
 
 See

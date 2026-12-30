@@ -27,7 +27,7 @@ const agentGuardAnswer = `{"data":{"saved":true,"enabled":false,"applies_to":"ai
 	`"tools":{"ad_campaign_activate":{"kind":"enable","action":"check","campaign_arg":"object_id"}}},` +
 	`"status":{"kill_switch":{"tripped":false},"spend_today":12.5,"spend_month":240,"changes_24h":2,"unknown":{}}}}`
 
-// agentGuardKilled is the answer of an install at 1.9.83 whose kill switch has just gone on.
+// agentGuardKilled is the answer of an install at 1.9.80 whose kill switch has just gone on.
 const agentGuardKilled = `{"data":{"saved":true,"enabled":true,"applies_to":"ai_connections","killed":true,"killed_by":"Prosper202 user 1",` +
 	`"policy":{"version":1,"mode":"enforce","currency":"USD","default_action":"ask","caps":{},"steps":{"max_changes_per_24h":12},` +
 	`"approval":{"any_increase":true,"budget_increase_over":0,"new_spend":true},"kill_switch":{"pause_hours":72},"tools":{}},` +

@@ -113,7 +113,7 @@ func hintJournalError(err error) error {
 	}
 	switch apiErr.Status {
 	case 404:
-		return withHint(err, "`p202 journal list` shows the entries. A server from before 1.9.83 has no journal.")
+		return withHint(err, "`p202 journal list` shows the entries. A server from before 1.9.80 has no journal.")
 	case 403:
 		return withHint(err, "The journal is under the reports scope, and the key's user needs the access_to_campaign_data permission.")
 	case 422:

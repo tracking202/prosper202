@@ -50,7 +50,7 @@ use Prosper202\Identity\ConsentRefusal;
  * A revival changes deliveries only between runs, under the same lock
  * (betweenRuns()).
  *
- * A run first takes what the queue of before 1.9.82 still holds
+ * A run first takes what the queue of before 1.9.80 still holds
  * (OldWebhookQueue).
  */
 final class WebhookDispatcher

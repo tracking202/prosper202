@@ -1617,7 +1617,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     /**
      * The request headers bot checks read (RequestHeaderFlags), written as the
      * publisher is: after the click commits, a failure logged and never the
-     * click's. Until the 1.9.81 upgrade makes the table, nothing is written.
+     * click's. Until the 1.9.80 upgrade makes the table, nothing is written.
      * A re-click keeps its first visit's. recorded_at is the click's time,
      * which RequestFlagsRetention ages the row by.
      */
@@ -1647,7 +1647,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     /**
      * The AI agent the click came from (ClickAgent), written as the request
      * headers are: after the click commits, a failure logged and never the
-     * click's. Until the 1.9.82 upgrade makes the table, nothing is written.
+     * click's. Until the 1.9.80 upgrade makes the table, nothing is written.
      * A re-click keeps its first visit's.
      */
     private function recordAgent(ClickRecord $click): void

@@ -110,7 +110,7 @@ final class RepeatVisitOutcomes
         }
     }
 
-    /** Whether $e is the server's 1146 for a table the 1.9.82 upgrade makes. */
+    /** Whether $e is the server's 1146 for a table the 1.9.80 upgrade makes. */
     public static function tableMissing(\Throwable $e): bool
     {
         return Connection::isMysqlError($e, 1146, '') && str_contains($e->getMessage(), '202_repeat_visit_');
@@ -209,7 +209,7 @@ final class RepeatVisitOutcomes
      * breakdown of its conversions: the click they were moved to (null when
      * they count on this one, or it has none), the clicks whose outcomes were
      * moved here, and the conversions of its own that another one replaces
-     * there. Nothing before the 1.9.82 upgrade has made the tables.
+     * there. Nothing before the 1.9.80 upgrade has made the tables.
      *
      * @return array{moved_to: int|null, moved_from: list<int>, replaced: array<int, int|null>}
      */

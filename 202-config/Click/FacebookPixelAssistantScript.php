@@ -213,7 +213,7 @@ final class FacebookPixelAssistantScript
             $conn->bind($stmt, 'ii', [$ppcAccountId, $userId]);
             $row = $conn->fetchOne($stmt);
         } catch (\Throwable $e) {
-            // Before the 1.9.83 upgrade adds the table: the page's events go out without a value.
+            // Before the 1.9.80 upgrade adds the table: the page's events go out without a value.
             $missing = Connection::isMysqlError($e, 1146, '');
             if ($missing && str_contains($e->getMessage(), '202_bot202_facebook_pixel_values')) {
                 return [];

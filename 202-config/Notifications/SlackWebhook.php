@@ -175,7 +175,7 @@ final class SlackWebhook
 
     /**
      * A reason that quotes the webhook's answer ("the webhook answered 404:
-     * …", as 1.9.81 kept it), without the answer unless it is one of
+     * …", as 1.9.80 kept it), without the answer unless it is one of
      * REFUSALS. Any other reason as it is.
      */
     public static function answered(string $reason): string

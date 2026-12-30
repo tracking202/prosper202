@@ -282,8 +282,8 @@ This is the normal path. CI builds and publishes; you only tag.
    Then run `scripts/check-service-addresses.sh`. It asks each Tracking202
    address the version names (my., mcp., ads. and support.prosper202.com, and
    the site) whether it answers; the Release workflow runs it on the tag and
-   stops when one does not. From 1.9.83 those are the prosper202.com names.
-   The tracking202.com ones have to keep answering too: installs up to 1.9.82
+   stops when one does not. From 1.9.80 those are the prosper202.com names.
+   The tracking202.com ones have to keep answering too: installs up to 1.9.79
    know no others.
 
 4. **Tag and push the tag.** The tag must be `v` + the exact version you set:
@@ -463,7 +463,7 @@ and re-tag.
 ## The CLI's install paths
 
 - **Archives**: attached by the release, above.
-- **`go install`: not supported** (decided for 1.9.83). The module is named
+- **`go install`: not supported** (decided for 1.9.80). The module is named
   `p202`, so `go install` has no address to fetch. Supporting it means renaming
   the module and every import and moving `main.go`, for people who already have
   a Go toolchain; the archives serve everyone.

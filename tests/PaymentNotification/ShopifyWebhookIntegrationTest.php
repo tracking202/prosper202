@@ -336,7 +336,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         self::assertStringContainsString('external:00000000deadbeef', $log);
     }
 
-    /** Before the 1.9.81 upgrade has moved the secrets, a webhook is answered as the pending upgrade, never unverified. */
+    /** Before the 1.9.80 upgrade has moved the secrets, a webhook is answered as the pending upgrade, never unverified. */
     public function testBeforeTheUpgradeMovesTheSecretsAWebhookIsAnsweredAsPending(): void
     {
         $db = self::requireScratch();

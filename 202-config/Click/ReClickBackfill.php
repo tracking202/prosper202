@@ -265,7 +265,7 @@ final class ReClickBackfill
      * (stalled_at_click_id, failed_runs, failing_since; null, 0 and null while
      * nothing fails), and the first run that stopped there, for any error
      * (stopped_at; null while nothing fails, and for a stop older than the
-     * column, which 1.9.81 added); and
+     * column, which 1.9.80 added); and
      * how many clicks were stepped over, the latest by id.
      *
      * @return array{
@@ -341,7 +341,7 @@ final class ReClickBackfill
             return null;
         }
         $since = $progress['stopped_at'] === null
-            ? 'since a run before the upgrade to 1.9.81, which started keeping when a stop began'
+            ? 'since a run before the upgrade to 1.9.80, which started keeping when a stop began'
             : 'since ' . (new \DateTimeImmutable('@' . $progress['stopped_at']))->setTimezone($zone)
                 ->format('M j, Y g:ia T');
 

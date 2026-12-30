@@ -780,7 +780,7 @@ class AttributionController
 
     /**
      * Exports as the API answers them, each with what became of its file's
-     * delivery (null: no webhook, no file yet, or delivered before 1.9.82).
+     * delivery (null: no webhook, no file yet, or delivered before 1.9.80).
      *
      * @param list<array<string, mixed>> $rows
      * @return list<array<string, mixed>>

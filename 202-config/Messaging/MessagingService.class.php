@@ -568,7 +568,7 @@ class MessagingService
     }
 
     /**
-     * The instant a stored time names. Versions before 1.9.82 stored the
+     * The instant a stored time names. Versions before 1.9.80 stored the
      * writer's own zone, which the row does not say; those are read as UTC
      * too, and are off by that zone's offset.
      */

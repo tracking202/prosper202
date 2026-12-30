@@ -21,7 +21,7 @@ use Prosper202\Webhooks\StandardWebhook;
  * webhook's whsec_ secret verifies what a receiver gets, under the id the
  * event was queued with on every attempt; a rotation signs with both
  * secrets until its overlap ends and then with the new one alone; a
- * webhook from before 1.9.81 verifies in a library's form of its secret;
+ * webhook from before 1.9.80 verifies in a library's form of its secret;
  * the Landing Page Optimizer's webhook and another account's are refused,
  * nothing changed; and POST /ltv/webhooks/{id}/rotate-secret through the
  * controller.

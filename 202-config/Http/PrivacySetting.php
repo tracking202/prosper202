@@ -110,7 +110,7 @@ final class PrivacySetting
         if ($ownerId !== null && $ownerId > 0 && $ownerId !== self::INSTALL_USER_ID) {
             $ids[] = $ownerId;
         }
-        // The whole row: naming the 1.9.83 columns would fail every read, and
+        // The whole row: naming the 1.9.80 columns would fail every read, and
         // so hold back every visitor, between a deploy and its upgrade.
         $sql = 'SELECT * FROM 202_users_pref WHERE user_id IN ('
             . implode(', ', array_fill(0, count($ids), '?')) . ')';

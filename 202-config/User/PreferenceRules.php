@@ -81,7 +81,7 @@ final class PreferenceRules
      * Why user_pref_ad_settings no longer takes hide_login, which hid nothing:
      * the sign-in page has no signed-in user to read it from.
      */
-    public const HIDE_LOGIN_RETIRED = 'hide_login was removed in 1.9.81: the sign-in page has no signed-in user, so a'
+    public const HIDE_LOGIN_RETIRED = 'hide_login was removed in 1.9.80: the sign-in page has no signed-in user, so a'
         . ' personal choice never hid its ad. An admin of a paid install hides it for everyone on '
         . SignInPageAd::WHERE . '. This takes show_all or hide_all (the offers panel).';
 

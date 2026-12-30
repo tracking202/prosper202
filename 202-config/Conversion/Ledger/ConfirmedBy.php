@@ -21,7 +21,7 @@ use Prosper202\Database\Connection;
  */
 enum ConfirmedBy: string
 {
-    /** Recorded before 1.9.82, or its credentials could not be read then. */
+    /** Recorded before 1.9.80, or its credentials could not be read then. */
     case NOT_RECORDED = '';
     /** A pixel, a page's script, an app on a visitor's device, or a postback with no valid credential. */
     case NOTHING = 'none';
@@ -105,7 +105,7 @@ enum ConfirmedBy: string
         }
     }
 
-    /** Whether the 1.9.82 upgrade has added the column to the ledger. */
+    /** Whether the 1.9.80 upgrade has added the column to the ledger. */
     public static function columnPresent(Connection $conn): bool
     {
         return self::probe($conn, 'SELECT confirmed_by FROM 202_conversion_logs LIMIT 0');

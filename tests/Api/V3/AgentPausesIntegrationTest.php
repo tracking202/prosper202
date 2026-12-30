@@ -619,14 +619,14 @@ final class AgentPausesIntegrationTest extends TestCase
         self::q('RENAME TABLE 202_agent_guard_pauses TO 202_agent_guard_pauses_away');
         self::q('ALTER TABLE 202_agent_guard CHANGE pauses_due pauses_away tinyint(1) unsigned NOT NULL DEFAULT 0');
         try {
-            $store('1.9.82');
+            $store('1.9.79');
             $on = $this->api()->kill([], true)['data'];
             self::assertSame([true, null, []], [$on['killed'], $on['pauses'], $this->sent]);
             self::assertSame([], (new TouchedStore(new Connection(self::$db)))->due(time()));
             $off = $this->api()->kill([], false)['data'];
             self::assertSame([false, null], [$off['killed'], $off['pauses']]);
 
-            $store('1.9.83');
+            $store('1.9.80');
             foreach ([fn () => $this->api()->kill([], true), fn () => (new TouchedStore(new Connection(self::$db)))->due(time()), fn () => $this->api()->get()] as $i => $call) {
                 try {
                     $call();
@@ -1288,7 +1288,7 @@ final class AgentPausesIntegrationTest extends TestCase
         self::assertSame(['chatgpt_ads campaigns cmpn_1' => 'cancelled', 'chatgpt_ads campaigns cmpn_2' => 'paused'], self::statusesSorted($again['pauses']), 'it goes on with what is still to pause');
         self::assertSame('active', $this->ads['campaigns/cmpn_1']);
 
-        // One from before 1.9.83 paused nothing, so turning it on again is what pauses.
+        // One from before 1.9.80 paused nothing, so turning it on again is what pauses.
         self::q('DELETE FROM 202_agent_guard_pauses WHERE user_id = ' . self::USER);
         self::q('UPDATE 202_agent_guard SET killed_at = killed_at - 60, pauses_due = 0 WHERE user_id = ' . self::USER);
         self::assertNull($this->api()->get()['data']['pauses']);

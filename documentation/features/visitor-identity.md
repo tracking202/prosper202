@@ -232,7 +232,7 @@ your own record of a customer and stays; delete the customer to remove it.
 
 The cookie's lifetime starts again on each visit that may set it. A visitor
 whom a switch now holds back, without refusing, is sent none, so it runs out.
-Upgrading to 1.9.83 shortens it from 400 days to 180 at the visitor's next
+Upgrading to 1.9.80 shortens it from 400 days to 180 at the visitor's next
 visit; set `user_pref_visitor_cookie_days` for longer, up to 13 months.
 
 A visitor given no `p202vid`, held back by the privacy setting or by any

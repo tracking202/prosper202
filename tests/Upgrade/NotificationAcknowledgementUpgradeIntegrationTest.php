@@ -45,7 +45,7 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
             self::q('INSERT INTO 202_notification_pending SET user_id=' . self::USER . ",conv_id=99066000,pixel_id=10,
                 kind='reached',status='sent',url='https://network.test/reached',attempts=1,next_attempt_at=61,created_at=1,sent_at=1");
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => '1.9.80']);
+            self::row('202_version', ['version' => '1.9.79']);
             self::upgrade();
 
             self::assertSame($freshQueue, self::shape('202_notification_pending'));
@@ -77,7 +77,7 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
         try {
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => '1.9.84']);
+            self::row('202_version', ['version' => '1.9.79']);
             self::assertFalse(NotificationSchema::needsRepair($db));
 
             self::q('ALTER TABLE 202_notification_pending DROP INDEX user_receipt');
@@ -115,7 +115,7 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
         $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
         try {
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => '1.9.84']);
+            self::row('202_version', ['version' => '1.9.79']);
             self::q("INSERT INTO 202_notification_pending
                 SET user_id=$user,conv_id=$conv,pixel_id=10,kind='reached',status='sent',
                     url='https://network.test/reached',attempts=1,next_attempt_at=$now,
@@ -203,6 +203,6 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
         fclose($pipes[1]);
         fclose($pipes[2]);
         self::assertSame(0, proc_close($process), "$stdout $stderr");
-        self::assertSame('1.9.84', self::requireScratch()->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.80', self::requireScratch()->query('SELECT version FROM 202_version')->fetch_row()[0]);
     }
 }

@@ -7,7 +7,7 @@ namespace Prosper202\Http;
 /**
  * An account's privacy switches, one setting (PrivacySetting::SETTINGS) per
  * purpose. A NULL column follows user_pref_privacy, the single setting there
- * was before 1.9.83; user_pref_privacy itself is kept as the strictest of the
+ * was before 1.9.80; user_pref_privacy itself is kept as the strictest of the
  * three, so code that still reads it alone holds back at least as much.
  */
 final class PrivacySwitches
@@ -29,7 +29,7 @@ final class PrivacySwitches
 
     /**
      * A 202_users_pref row's switches. A row without the purpose columns (the
-     * 1.9.83 upgrade has not run) reads as its single setting. So does a row
+     * 1.9.80 upgrade has not run) reads as its single setting. So does a row
      * whose single setting is not its purposes' strictest: whatever wrote it
      * knew only that column (an older version, after a rollback), and its
      * choice is the later one. A stored value that is not a setting is 'all'.
@@ -172,7 +172,7 @@ final class PrivacySwitches
             return $row;
         }
 
-        // Before the 1.9.83 upgrade the row has no purpose column to answer.
+        // Before the 1.9.80 upgrade the row has no purpose column to answer.
         return array_replace($row, array_intersect_key(self::fromRow($row)->columns(), $row));
     }
 }

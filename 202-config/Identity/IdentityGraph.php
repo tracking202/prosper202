@@ -481,7 +481,7 @@ final class IdentityGraph
      */
     private function addSignal(int $userId, int $clickId, array $signal, int $visitorKey, int $keyNo, array $from, int $now): void
     {
-        // The columns 1.9.83 adds are named only where a key was replaced, which waits for that upgrade.
+        // The columns 1.9.80 adds are named only where a key was replaced, which waits for that upgrade.
         $added = $keyNo > 0 ? [', key_no, withdrawn_at', ', ?, ?'] : ['', ''];
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_identity_signals (user_id, signal_type, signal_hash, visitor_key, merges, quarantined_at, created_at' . $added[0] . ')

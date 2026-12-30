@@ -808,7 +808,7 @@ final readonly class Auth
 
     /**
      * Whether 202_api_keys has device_name, set on a key an app signed in for
-     * (AppSignIn, 1.9.82). Cached and failing as apiKeyLabelColumnExists() does.
+     * (AppSignIn, 1.9.80). Cached and failing as apiKeyLabelColumnExists() does.
      */
     public static function apiKeyDeviceColumnExists(\mysqli $db): bool
     {
@@ -822,7 +822,7 @@ final readonly class Auth
 
     /**
      * Whether 202_api_keys has connect_install, the address an AI connection
-     * was approved at (1.9.81). Cached and failing as
+     * was approved at (1.9.80). Cached and failing as
      * apiKeyLabelColumnExists() does.
      */
     public static function apiKeyConnectInstallColumnExists(\mysqli $db): bool

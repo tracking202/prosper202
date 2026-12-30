@@ -86,7 +86,7 @@ func TestSavedPostbackServerRefusalsSayWhatToDo(t *testing.T) {
 	}{
 		{403, `{"error":true,"message":"This API key's user does not have the 'access_to_api_integrations' permission.","status":403}`, "access_to_api_integrations"},
 		{404, `{"error":true,"message":"Saved postback 9 is not yours, or it was deleted; GET /conversions/postbacks lists yours.","status":404}`, "saved-postback list"},
-		{404, `{"error":true,"message":"Not found","status":404}`, "1.9.81"},
+		{404, `{"error":true,"message":"Not found","status":404}`, "1.9.80"},
 	} {
 		newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return tc.status, tc.body })
 		if _, _, err := executeCommand("conversion", "saved-postback", "get", "9"); err == nil || !strings.Contains(hintFor(err), tc.hint) {

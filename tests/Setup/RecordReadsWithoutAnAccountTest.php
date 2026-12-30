@@ -114,7 +114,6 @@ final class RecordReadsWithoutAnAccountTest extends TestCase
         '202-config/Update/CpcUpdate.php',
         '202-config/functions-ui-overview.php',
         '202-config/migrations/run_ltv_backfill.php',
-        'api/v3/Apps/Android/InstallReport.php',
         'api/v3/Controllers/ClicksController.php',
         'api/v3/Controllers/ConversionsController.php',
         'api/v3/Controllers/DestinationsController.php',

@@ -43,7 +43,7 @@ final class ReportViewReadersTest extends TestCase
         // which is what an API caller asks it for.
         'tracking202/ajax/report_dispatch.php',
         // Reads the privacy columns out of the whole row, as connect2.php does:
-        // naming 1.9.83's would fail the read before the upgrade has run.
+        // naming 1.9.80's would fail the read before the upgrade has run.
         // Held to naming no report column below.
         '202-config/Http/PrivacySetting.php'];
 

@@ -11,7 +11,7 @@ import (
 )
 
 // campaignCloneRoute is the release POST /campaigns/{id}/clone came in.
-const campaignCloneRoute = "1.9.82"
+const campaignCloneRoute = "1.9.80"
 
 func newCampaignCloneCmd(entity crudEntity) *cobra.Command {
 	cmd := &cobra.Command{

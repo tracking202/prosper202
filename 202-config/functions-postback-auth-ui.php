@@ -14,7 +14,7 @@ use Prosper202\Database\Schema\TableRegistry;
 /**
  * Home's warning that the account accepts postbacks and pixels without its
  * token (mode off, which the 1.9.80 upgrade gives every existing account),
- * with the date the token starts being required when the 1.9.81 upgrade set
+ * with the date the token starts being required when the 1.9.80 upgrade set
  * one; once that date has passed, what the switch refused in the last week.
  * For a role that may change Account › API integrations; '' otherwise, and
  * while the account has it dismissed (Prosper202\Attention\Dismissals).

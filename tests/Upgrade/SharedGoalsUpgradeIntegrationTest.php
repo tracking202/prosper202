@@ -8,8 +8,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * 1.9.80 is never released: its shared goals (202_goals.every_campaign_since,
- * 202_campaign_goals.payable) ship in 1.9.81. The 1.9.79 step makes them, and
- * so does the 1.9.80 -> 1.9.81 step, for a database a 1.9.80 build stamped
+ * 202_campaign_goals.payable) ship in 1.9.80. The 1.9.79 step makes them, and
+ * so does the 1.9.79 -> 1.9.80 step, for a database a 1.9.80 build stamped
  * before they existed. Run from a stored 1.9.80 on tables without them, as
  * the upgrade page runs it (fixtures/ladder-runner.php), the rung adds both as
  * the installer makes them, and a second run changes nothing.
@@ -111,18 +111,18 @@ final class SharedGoalsUpgradeIntegrationTest extends TestCase
         self::q('ALTER TABLE 202_goals DROP COLUMN `every_campaign_since`');
         self::q('ALTER TABLE 202_campaign_goals DROP COLUMN `payable`');
         self::assertNotSame(self::$installed['202_goals'], self::shape('202_goals'), 'the table is the early 1.9.80 one');
-        self::stored('1.9.80');
+        self::stored('1.9.79');
 
         [$out, $err] = self::upgrade();
 
         self::assertSame('RETURNED true', $out, $err);
-        self::assertSame('1.9.84', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.80', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
         foreach (self::$installed as $table => $ddl) {
             self::assertSame($ddl, self::shape($table), "$table is the installed one");
         }
 
         // Run again: nothing moves.
-        self::stored('1.9.80');
+        self::stored('1.9.79');
         [$out, $err] = self::upgrade();
         self::assertSame('RETURNED true', $out, $err);
         foreach (self::$installed as $table => $ddl) {

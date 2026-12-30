@@ -987,7 +987,7 @@ func TestSummaryTotalAddsEachCurrencyWithinItself(t *testing.T) {
 	}
 }
 
-// A server before 1.9.82 lists a summary's other currencies and adds them
+// A server before 1.9.80 lists a summary's other currencies and adds them
 // into its total_income (its total_net is a number): that profile's money is
 // added to nothing, though both state the same account currency.
 func TestSummaryTotalNeverAddsAProfileWhoseOwnMoneyIsMixed(t *testing.T) {

@@ -362,7 +362,7 @@ final class PublisherCreditIntegrationTest extends TestCase
     /**
      * Code deployed before the upgrade ran: the table is not there yet. On a
      * stored 1.9.80 the answer is the one the rung will write (any granting
-     * account of the install); on a 1.9.81 schema it is an error, which the
+     * account of the install); on a 1.9.80 schema it is an error, which the
      * click path logs and credits nobody.
      */
     public function testAMissingGrantsTableAnswersByTheStoredVersion(): void
@@ -378,7 +378,7 @@ final class PublisherCreditIntegrationTest extends TestCase
             self::assertSame([self::PUBLISHER], array_column(self::credit()->granted(self::OTHER_OWNER), 'user_id'));
 
             self::q('DELETE FROM 202_version');
-            self::q("INSERT INTO 202_version SET version = '1.9.81'");
+            self::q("INSERT INTO 202_version SET version = '1.9.80'");
             $calls = [
                 'forClick' => static fn () => self::credit()->forClick(self::OWNER, 'c0c0c0c0c0'),
                 'grant' => static fn () => self::credit()->grant(self::OTHER_OWNER, self::PUBLISHER, 5),
@@ -391,7 +391,7 @@ final class PublisherCreditIntegrationTest extends TestCase
                 } catch (\RuntimeException $e) {
                     $refused = $e->getMessage();
                 }
-                self::assertNotNull($refused, "$call answered without the table on a 1.9.81 schema");
+                self::assertNotNull($refused, "$call answered without the table on a 1.9.80 schema");
                 self::assertStringContainsString('202_publisher_grants', $refused, $call);
             }
         } finally {
@@ -400,7 +400,7 @@ final class PublisherCreditIntegrationTest extends TestCase
         }
     }
 
-    /** The 1.9.81 rung grants each pair that could be credited before, once. */
+    /** The 1.9.80 rung grants each pair that could be credited before, once. */
     public function testTheUpgradeGrantsWhatCouldBeCreditedBefore(): void
     {
         require_once dirname(__DIR__, 2) . '/202-config/functions-upgrade.php';
@@ -432,9 +432,9 @@ final class PublisherCreditIntegrationTest extends TestCase
             $left = self::$db->query('SELECT 1 FROM 202_publisher_grants WHERE user_id = ' . self::OTHER_OWNER);
             self::assertSame(0, $left->num_rows);
 
-            // Nor does the step taken again on a 1.9.81 database whose every grant was taken back.
+            // Nor does the step taken again on a 1.9.80 database whose every grant was taken back.
             self::q('DELETE FROM 202_publisher_grants');
-            self::q("UPDATE 202_version SET version = '1.9.81'");
+            self::q("UPDATE 202_version SET version = '1.9.80'");
             self::assertTrue(_upgrade_publisher_grants());
             $given = self::$db->query('SELECT 1 FROM 202_publisher_grants');
             self::assertSame(0, $given->num_rows, 'a grant taken back was given again');

@@ -10,7 +10,7 @@ p202 setup audit --json
 ```
 
 It changes nothing in your setup, opens no offer and records no click. It is in the Go command line and
-part of the free version, and works with Prosper202 1.9.81 or later.
+part of the free version, and works with Prosper202 1.9.80 or later.
 
 ## What it looks at
 

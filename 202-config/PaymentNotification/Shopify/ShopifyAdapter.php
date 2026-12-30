@@ -75,7 +75,7 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus, 
     private array $accounts = [];
 
     /** The schema version whose upgrade moved the secrets into the store. */
-    public const SECRETS_SINCE = '1.9.81';
+    public const SECRETS_SINCE = '1.9.80';
 
     /** @var list<int> the accounts whose stored secret storedSecrets() could not open */
     private array $unopened = [];
@@ -152,7 +152,7 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus, 
      * the current one, and the one it replaced while its overlap lasts. One
      * account's secret that cannot be opened is logged and left out, and
      * noted, so a webhook no other secret verifies is answered as a failure
-     * to retry rather than as unverified (verify()). Before the 1.9.81
+     * to retry rather than as unverified (verify()). Before the 1.9.80
      * upgrade has moved the secrets into the store, nothing is read: the
      * answer is a failure, which the receiver names as the pending upgrade.
      */

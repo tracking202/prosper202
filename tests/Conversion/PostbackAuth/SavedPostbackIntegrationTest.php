@@ -394,7 +394,7 @@ final class SavedPostbackIntegrationTest extends TestCase
 
     // ── the dated switch ─────────────────────────────────────────────────
 
-    /** An account the 1.9.81 rung dated, whose token is due at $from. */
+    /** An account the 1.9.80 rung dated, whose token is due at $from. */
     private static function dated(int $user, int $from): void
     {
         self::q("INSERT INTO 202_postback_auth SET user_id = $user, auth_mode = 'off', updated_at = 0, token_required_from = $from,"

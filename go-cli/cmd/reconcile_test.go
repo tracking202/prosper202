@@ -592,7 +592,7 @@ func TestReconcileRefusals(t *testing.T) {
 		"two platforms":       {bill: bill, server: reconcileServer{ledger: twoPlatforms}, message: "openai_ads, other_ads", hint: "--platform", code: ExitValidation},
 		"a cut ledger":        {bill: bill, server: reconcileServer{ledger: twoPlatforms, truncated: true}, message: "more than 5000", hint: "--platform", code: ExitValidation},
 		"an older server": {payouts: payouts, server: reconcileServer{oldServer: true, conversions: []map[string]interface{}{conv(t, 1, 101, "T1", 10, "2026-11-10 12:00", nil)}},
-			message: "do not say which ad", hint: "1.9.84", code: ExitServer},
+			message: "do not say which ad", hint: "1.9.80", code: ExitServer},
 		"a role without money": {payouts: payouts, server: reconcileServer{conversions: []map[string]interface{}{conv(t, 1, 101, "T1", 10, "2026-11-10 12:00", map[string]interface{}{"click_payout": nil})}},
 			message: "leaves out the conversions' amounts", hint: "whoami", code: ExitAuth},
 	} {

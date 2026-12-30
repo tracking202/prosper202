@@ -295,7 +295,7 @@ final class ApiKeyStore
         return ', ' . $c . 'last_used_at, ' . $c . 'last_used_api, ' . $c . 'last_used_client, ' . $c . 'ends_at';
     }
 
-    /** The column naming a signed-in device, for a key list; '' before the 1.9.82 upgrade adds it. */
+    /** The column naming a signed-in device, for a key list; '' before the 1.9.80 upgrade adds it. */
     public static function deviceColumn(\mysqli $db): string
     {
         return Auth::apiKeyDeviceColumnExists($db) ? ', device_name' : '';
@@ -483,7 +483,7 @@ final class ApiKeyStore
         $conn = new Connection($db);
         $refBind = ['i' . $refTypes, [$userId, ...$refValues]];
         $replace = static function () use ($conn, $db, $userId, $newKey, $now, $refMatch, $refBind): ?array {
-            // extension_id arrives with 1.9.83's upgrade, so the row is read whole.
+            // extension_id arrives with 1.9.80's upgrade, so the row is read whole.
             $read = $conn->prepareWrite('SELECT * FROM 202_api_keys WHERE user_id = ? AND ' . $refMatch . ' LIMIT 1 FOR UPDATE');
             $conn->bind($read, $refBind[0], $refBind[1]);
             $old = $conn->fetchOne($read);

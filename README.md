@@ -112,7 +112,7 @@ zip**, not a `git clone` — the release already bundles all PHP dependencies
 #### Verify a download
 
 Optional, and worth doing for a zip that reached you any other way than the
-Releases page. From 1.9.82 each release is signed with
+Releases page. From 1.9.80 each release is signed with
 [Sigstore](https://www.sigstore.dev/) by the workflow that built it, and lists
 its contents in an SBOM (`prosper202-<version>.cdx.json`, CycloneDX).
 
@@ -121,7 +121,7 @@ The signature says who built the file. With
 installed, download the zip and the `.sigstore.json` file of the same name, then:
 
 ```bash
-version=1.9.82
+version=1.9.80
 cosign verify-blob "prosper202-${version}.zip" \
   --bundle "prosper202-${version}.zip.sigstore.json" \
   --certificate-identity "https://github.com/tracking202/prosper202/.github/workflows/release.yml@refs/tags/v${version}" \
@@ -450,7 +450,7 @@ stops taking traffic, then upgrade — through `202-config/upgrade.php`, or the
 pages say the same above their button. From 1.9.55, the 1-click page replaces
 the files and then sends you to the upgrade page for the database step, which
 checks the database server's version before it changes anything.
-From 1.9.82 the 1-click page also makes an encrypted backup of its own before it
+From 1.9.80 the 1-click page also makes an encrypted backup of its own before it
 changes anything, and stops if that fails; daily backups are on Account ›
 Settings ([Database backups](documentation/features/backups.md)).
 The 1-click upgrade installs only a release signed by Tracking202: it downloads
@@ -514,7 +514,7 @@ reference: [p202 CLI reference](https://prosper202.com/documentation/cli/); guid
 
 **1. Set up once**
 
-A release zip has the binary built, under `go-cli/dist/<os>-<arch>/`; from 1.9.83 each
+A release zip has the binary built, under `go-cli/dist/<os>-<arch>/`; from 1.9.80 each
 release also attaches it on its own ([Installation](docs/cli.md#installation)). From a
 checkout, `cd go-cli && make build` writes `./p202`.
 

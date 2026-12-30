@@ -29,7 +29,7 @@ func licenceError(err error) error {
 	}
 	switch refusalStatus(apiErr) {
 	case 404:
-		return withHint(err, "This server does not know signed licences: upgrade Prosper202 to 1.9.83 or later.")
+		return withHint(err, "This server does not know signed licences: upgrade Prosper202 to 1.9.80 or later.")
 	case 409:
 		return withHint(err, "Nothing changed. `p202 system licence show` says what is installed and what to do.")
 	case 422:

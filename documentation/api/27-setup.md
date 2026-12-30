@@ -168,7 +168,7 @@ works on an http or an https landing page.
 | `outbound_javascript` | Option 3: a JavaScript redirect page (lets other tags fire first) |
 
 Each of the three leaves for the offer of the page it was made for, whichever
-of your pages the visitor saw last. A redirect page saved before 1.9.81 follows
+of your pages the visitor saw last. A redirect page saved before 1.9.80 follows
 the last page seen: copy it again if you run several pages on one site.
 
 Its campaign must be live, as the page only lists those (`422` on
@@ -225,7 +225,7 @@ there. Another key gets the URLs without it, and `postback_urls_incomplete`
 says why; it is `null` when the URLs are whole.
 
 No template sets a cost: Taboola's `{cpc}` arrives encrypted, and the pages read
-for the others give no cost token for a link. Since 1.9.82, advertised as
+for the others give no cost token for a link. Since 1.9.80, advertised as
 `features.setup_templates`.
 
 ## Check a landing page's code — `POST /landing-pages/{id}/check`
@@ -330,7 +330,7 @@ with no check of its present URL is `"status": "unchecked"` with a null
 seconds. Each click on the page notes its time once the click is stored, at
 most once a minute a page, so the answer can be up to 60 seconds behind the
 latest click, and a click recorded late never moves it back. A page with no
-click since the install was upgraded to 1.9.81 is `null`: the time starts
+click since the install was upgraded to 1.9.80 is `null`: the time starts
 then, and older clicks are not scanned for it.
 
 ```json
@@ -382,7 +382,7 @@ Some networks leave the sub id macro unfilled, so the global postback arrives
 as `gpb.php?subid={aff_sub}&amount=49.00` with the macro itself where the
 click's id should be, or with `subid=` empty. Until 1.9.80 that conversion was
 answered `SubID not found` and lost. Now `gpb.php` looks for the click by an
-**ad click id** the postback sends back instead (and since 1.9.81 so do
+**ad click id** the postback sends back instead (and since 1.9.80 so do
 `pb.php`, `gpx.php` and `upx.php`; [below](#the-other-postbacks-and-pixels)): the `gclid`, `gbraid` or
 `wbraid` Google put on the ad click, Microsoft's `msclkid`, Meta's `fbclid`,
 TikTok's `ttclid` or OpenAI's `oppref` (ChatGPT ads), which every click keeps.
@@ -459,7 +459,7 @@ why none was found.
 
 ### The other postbacks and pixels
 
-Since 1.9.81 the per-campaign postback and the global pixels read an unfilled
+Since 1.9.80 the per-campaign postback and the global pixels read an unfilled
 SubID the same way and look the click up by the same ad click ids:
 
 - **`pb.php`** answers as `gpb.php` does (`404`, `409` or `503`), and the
@@ -508,7 +508,7 @@ again from Setup (they now carry the token), give them to your networks,
 then choose `token`. An account made after 1.9.80 starts at `token`. Choose
 `signed` only once every sender signs and no pixel is in use.
 
-**From 1.9.81, an account still on the original `off` setting from the
+**From 1.9.80, an account still on the original `off` setting from the
 1.9.80 upgrade is due to require the token in 30 days.** The upgrade dates
 only accounts with no credential history. Accounts at `off` with issued
 credentials stay there because 1.9.80 did not track whether their owners
@@ -580,7 +580,7 @@ one an earlier rotation kept working is dropped.
 
 ### Saved postbacks
 
-From 1.9.81 you can save a postback for each network, so that one network's
+From 1.9.80 you can save a postback for each network, so that one network's
 can be required, replaced or stopped on its own. Each has a name, an id its
 URLs carry (`p202_postback=<24 hex characters>`), and its own mode, token and
 signing secret:
@@ -599,7 +599,7 @@ secret:
   none;
 - on `gpb.php` the id goes in the URL, not in a posted form's body.
 
-A URL that names no saved postback, which every URL copied before 1.9.81 is,
+A URL that names no saved postback, which every URL copied before 1.9.80 is,
 keeps following the account's mode above.
 
 | Method | Path | Body |

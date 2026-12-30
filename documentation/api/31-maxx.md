@@ -66,9 +66,9 @@ this release hold no `maxx` area until they are approved again.
 
 Tracking202's hosted MCP server runs its own Maxx tools. Before a connection
 uses them it asks the install to confirm its Prosper202 customer API key
-(`POST /connect/licence-proof`), which an install answers from 1.9.81. The key
+(`POST /connect/licence-proof`), which an install answers from 1.9.80. The key
 itself stays on the install. It answers only for the address the connection
-was approved at. A connection approved before 1.9.81 is answered for the
+was approved at. A connection approved before 1.9.80 is answered for the
 install owner's tracking domain; if the app was connected at another address,
 connect it again.
 
@@ -171,7 +171,7 @@ When Shopify confirms a refund and Prosper202 is still waiting to record its rev
 
 The reversal itself then reaches the paired webhook as a `conversion.recorded` with a negative `payout` and `paid_order` set to false. See [Maxx direct attribution](../features/maxx-direct-attribution.md) for its fields and for what is not sent.
 
-Early installations already stamped 1.9.81 need the payment receipt schema as well. Check `database_upgrade_needed` in system info or open `202-config/upgrade.php` while signed in. Verified provider notifications return a retryable 503 until the missing schema is repaired. Resend them after the upgrade.
+Early installations already stamped 1.9.80 need the payment receipt schema as well. Check `database_upgrade_needed` in system info or open `202-config/upgrade.php` while signed in. Verified provider notifications return a retryable 503 until the missing schema is repaired. Resend them after the upgrade.
 
 Prosper202 binds each verified receipt to one sale per account and payment provider, whether the provider or a generic postback arrives first. A receipt already linked to one click cannot confirm a sale on another click. If queueing a confirmation fails, the provider can retry the same sale. A successful retry queues one confirmation. Different payment providers can issue the same receipt number for distinct sales.
 

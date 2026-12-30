@@ -8,8 +8,8 @@ use Prosper202\Database\Connection;
 
 /**
  * The currency's place in the key of 202_attribution_rollup, on an install
- * upgraded, or stamped 1.9.82, before the report rollup kept a sum for each
- * currency. The 1.9.82 step's table list adds the column, and
+ * upgraded, or stamped 1.9.80, before the report rollup kept a sum for each
+ * currency. The 1.9.80 step's table list adds the column, and
  * 202_attribution_rollup_state.unlabelled_currency; it never changes a key.
  * No row is summed again here: AttributionRollup::sync() finds the few hours
  * that need it.

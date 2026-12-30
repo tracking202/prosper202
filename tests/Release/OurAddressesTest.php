@@ -8,7 +8,7 @@ use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
- * From 1.9.83 the services an install uses are named on prosper202.com. A
+ * From 1.9.80 the services an install uses are named on prosper202.com. A
  * name from before (my, mcp, prosper, support, ads or rss under tracking202.com)
  * is written only where FORMER says why, and every prosper202.com name in what
  * ships is one the Release workflow asks before it builds
@@ -31,14 +31,14 @@ final class OurAddressesTest extends TestCase
         '202-config/Update/ReleaseSignature.php' => [1, 'A feed may still give a download on the former name.'],
         'RELEASING.md' => [1, 'The same, for whoever makes the feed.'],
         'documentation/tutorials-and-guides/05-upgrading-prosper202.md' => [2, 'What a firewall that lists hosts should keep, and that old connections go on.'],
-        'api/v3/Support/AiConnect.php' => [1, 'The MCP server gives its former callback to an install it does not know to be 1.9.83.'],
+        'api/v3/Support/AiConnect.php' => [1, 'The MCP server gives its former callback to an install it does not know to be 1.9.80.'],
         'tests/Connect/AiConnectTest.php' => [4, 'That callback, taken and refused.'],
         'tests/Http/SignInReturnTest.php' => [1, 'That callback, in the address a sign-in returns to.'],
         'tests/License/Entitlement/Vectors.php' => [1, 'A licence\'s issuer is a name in signed documents, not an address, and did not move.'],
         'tests/License/fixtures/entitlement-vectors.json' => [2, 'The same.'],
         'tests/Update/ReleaseSignatureTest.php' => [2, 'A download on the former name, taken and refused.'],
         'tests/User/SignInAdsTest.php' => [2, 'What released versions of the wallpaper service answer.'],
-        'tests/fixtures/agent-eval/ci/licence-stub.sh' => [3, 'Versions before 1.9.83, which the upgrade job runs, ask the former name.'],
+        'tests/fixtures/agent-eval/ci/licence-stub.sh' => [3, 'Versions before 1.9.80, which the upgrade job runs, ask the former name.'],
         'tests/fixtures/licence/fake_portal.py' => [1, 'Names the issuer it stands in for.'],
     ];
 
@@ -59,7 +59,7 @@ final class OurAddressesTest extends TestCase
         $listed = array_map(static fn (array $entry): int => $entry[0], self::FORMER);
         ksort($found);
         ksort($listed);
-        self::assertSame($listed, $found, 'These name a service by its address from before 1.9.83. Write the prosper202.com one (my., mcp., support., ads., or the bare name for the site), or list the file in FORMER with why it has to know the old one.');
+        self::assertSame($listed, $found, 'These name a service by its address from before 1.9.80. Write the prosper202.com one (my., mcp., support., ads., or the bare name for the site), or list the file in FORMER with why it has to know the old one.');
     }
 
     public function testEveryAddressThatShipsIsAskedBeforeARelease(): void

@@ -111,7 +111,7 @@ final class InboundLog
                     return null;
                 }
             }
-            // Named only when there is one: until the 1.9.81 upgrade has made the column, no request can name one.
+            // Named only when there is one: until the 1.9.80 upgrade has made the column, no request can name one.
             $onPostback = $entry->postbackId !== null;
             $stmt = $conn->prepareWrite(
                 'INSERT INTO ' . TableRegistry::INBOUND_LOG

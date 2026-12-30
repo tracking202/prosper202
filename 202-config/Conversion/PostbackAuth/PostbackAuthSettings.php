@@ -8,7 +8,7 @@ namespace Prosper202\Conversion\PostbackAuth;
  * An account's postback authentication as stored (PostbackAuthStore): what
  * its postbacks and pixels must present, its URL token, its signing secret,
  * and for each the one a rotation replaced, which keeps working until its
- * grace period ends. tokenRequiredFrom is the switch the 1.9.81 upgrade set
+ * grace period ends. tokenRequiredFrom is the switch the 1.9.80 upgrade set
  * for an account it found at `off` (PostbackAuthStore): while the mode is
  * off, when the token is due (held once passed); under token, when the
  * switch made it required.

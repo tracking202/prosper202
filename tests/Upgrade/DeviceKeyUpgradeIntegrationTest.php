@@ -63,7 +63,7 @@ final class DeviceKeyUpgradeIntegrationTest extends TestCase
             self::assertStringContainsString('RETURNED true', self::runLadder('--needed'));
             self::assertStringContainsString('RETURNED true', self::runLadder());
             self::assertStringContainsString('RETURNED false', self::runLadder('--needed'));
-            self::assertFalse(PrereleaseRepair::needed($db, '1.9.82'));
+            self::assertFalse(PrereleaseRepair::needed($db, '1.9.80'));
             self::assertTrue(self::hasColumn());
             self::assertSame($fresh, self::shape());
             self::assertTrue(Auth::apiKeyDeviceColumnExists($db));
@@ -86,7 +86,7 @@ final class DeviceKeyUpgradeIntegrationTest extends TestCase
     /** @return array<string, array{string}> */
     public static function stamps(): array
     {
-        return ['from 1.9.81, by the step' => ['1.9.81'], 'stamped 1.9.82 already, by the repair' => ['1.9.82']];
+        return ['from 1.9.79, by the step' => ['1.9.79'], 'stamped 1.9.82 already, by the repair' => ['1.9.82']];
     }
 
     private static function hasColumn(): bool

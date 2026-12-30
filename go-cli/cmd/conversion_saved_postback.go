@@ -60,7 +60,7 @@ func savedPostbackError(err error) error {
 		if strings.HasPrefix(apiErr.Message, "Saved postback ") {
 			return withHint(err, "%s", savedPostbackListHint)
 		}
-		return withHint(err, "%s", "This server may be from before 1.9.81, which added saved postbacks: `p202 system version` shows its version. `p202 conversion postback-auth` covers the whole account.")
+		return withHint(err, "%s", "This server may be from before 1.9.80, which added saved postbacks: `p202 system version` shows its version. `p202 conversion postback-auth` covers the whole account.")
 	}
 	return err
 }

@@ -99,7 +99,7 @@ final class AccountRetention
         return $days;
     }
 
-    /** @return list<array<string, mixed>> the accounts that set a window; none before the 1.9.83 upgrade */
+    /** @return list<array<string, mixed>> the accounts that set a window; none before the 1.9.80 upgrade */
     private function accounts(): array
     {
         $columns = array_keys(RetentionWindows::SHORTEST);
@@ -298,7 +298,7 @@ final class AccountRetention
     private function webhooks(int $user, int $cutoff): array
     {
         $n = 0;
-        // 202_ltv_webhook_deliveries is the queue of before 1.9.82, emptied a little each minute.
+        // 202_ltv_webhook_deliveries is the queue of before 1.9.80, emptied a little each minute.
         foreach ([
             "SELECT delivery_id FROM 202_ltv_webhook_deliveries WHERE user_id = ? AND status <> 'pending' AND updated_at < ?"
                 => 'DELETE FROM 202_ltv_webhook_deliveries WHERE delivery_id = ? AND user_id = ?',

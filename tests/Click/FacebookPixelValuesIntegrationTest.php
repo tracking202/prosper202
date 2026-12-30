@@ -349,7 +349,7 @@ final class FacebookPixelValuesIntegrationTest extends TestCase
         self::assertNull($this->sent($source, self::NOW + 60, self::OTHER, $page), 'which earned nothing with it');
     }
 
-    /** Files of 1.9.83 on a database not upgraded yet: the events go out, with no value and no line in the log. */
+    /** Files of 1.9.80 on a database not upgraded yet: the events go out, with no value and no line in the log. */
     public function testBeforeTheUpgradeThePageSendsItsEventsWithoutAValue(): void
     {
         $source = self::source(self::USER);

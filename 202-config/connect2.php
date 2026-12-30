@@ -243,7 +243,7 @@ if (!isset($tid)) {
 // user 1's key, read a value the API's preference update never refreshes.
 if (!isset($_SESSION['privacy'])) {
 
-    // The whole row: the purpose switches are not there before the 1.9.83
+    // The whole row: the purpose switches are not there before the 1.9.80
     // upgrade, and a read that names them would fail and hold everyone back.
     $user_sql = "	SELECT 	*
 				 FROM   	`202_users_pref`

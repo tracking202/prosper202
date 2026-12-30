@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fill the one-click templates in for one published release.
 
-  build/one-click/make.py --version 1.9.83 --sha256 <digest of the release zip> --out <new directory>
+  build/one-click/make.py --version 1.9.80 --sha256 <digest of the release zip> --out <new directory>
 
 The digest is the one GitHub publishes for the release's zip. Publishes nothing.
 """
@@ -40,7 +40,7 @@ def main() -> int:
         parser.add_argument(f"--{name}", required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
-        parser.error("--version is a release's, such as 1.9.83")
+        parser.error("--version is a release's, such as 1.9.80")
     if not re.fullmatch(r"[0-9a-f]{64}", args.sha256):
         parser.error("--sha256 is 64 lowercase hexadecimal characters")
     out = pathlib.Path(args.out)

@@ -72,7 +72,7 @@ pci.php 202_dirty_hours row -- as lp.php's
 (at the end) 202_schema_repairs -- 202_outbox, 202_delivery_receivers and the indexes the older queues are read by are table definitions of this version, and numbering the first is a step the revision names
 (at the end) 202_schema_repairs -- the upgrade step no longer splits the click tables at the edge's click ids, a data step the revision named
 
-# 1.9.83, against the 1.9.82 it holds
+# Against the builds numbered 1.9.82
 * cookie:p202vid -- the visitor cookie lasts 180 days, not 400, and is expired when its visitor refuses
 * cookie:tracking202itok -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
 * cookie:tracking202itok_a_0 -- a refused visit's click cookies are deleted once another request has withdrawn the visitor's consent
@@ -371,11 +371,11 @@ upx.php body -- a landing page answers a refusing browser with the proof its lat
 (at the end) 202_dirty_hours -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
 (at the end) 202_repeat_visit_superseded -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
 (at the end) 202_revenue_events -- as above: the sale, and what follows from a sale, is not recorded on that click, so a later one can be
-(at the end) 202_schema_repairs -- the revision of the 1.9.84 upgrade step
-(at the end) 202_conversion_contact_hashes -- a new table of 1.9.84
-(at the end) 202_home_offer_answers -- a new table of 1.9.84
-(at the end) 202_home_offers -- a new table of 1.9.84
-(at the end) 202_link_checks -- a new table of 1.9.84
-(at the end) 202_link_rule_switches -- a new table of 1.9.84
-(at the end) 202_payment_references -- a new table of 1.9.84
-(at the end) 202_weekly_briefs -- a new table of 1.9.84
+(at the end) 202_schema_repairs -- the revision of the upgrade step
+(at the end) 202_conversion_contact_hashes -- a new table of this version
+(at the end) 202_home_offer_answers -- a new table of this version
+(at the end) 202_home_offers -- a new table of this version
+(at the end) 202_link_checks -- a new table of this version
+(at the end) 202_link_rule_switches -- a new table of this version
+(at the end) 202_payment_references -- a new table of this version
+(at the end) 202_weekly_briefs -- a new table of this version

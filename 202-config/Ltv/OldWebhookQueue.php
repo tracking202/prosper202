@@ -9,7 +9,7 @@ use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Delivery\Outbox;
 
 /**
- * 202_ltv_webhook_deliveries, the webhooks' own queue until 1.9.82, emptied
+ * 202_ltv_webhook_deliveries, the webhooks' own queue until 1.9.80, emptied
  * into the delivery queue (Delivery\Outbox): the rows an upgrade found there,
  * and those code from before it, or running before the upgrade made the new
  * table, still writes. A row keeps its delivery id and its message id, so a

@@ -583,7 +583,7 @@ paths:
       summary: Large tables that are not partitioned
       description: >-
         A new install partitions the click and report tables, 202_clicks and 202_dataengine, by week.
-        An install made on MySQL 8 before 1.9.82 has them in one piece; tracking and reports work the
+        An install made on MySQL 8 before 1.9.80 has them in one piece; tracking and reports work the
         same. The other tables are in one piece by design. Lists those of the two that are,
         and with `sql=1` answers the SQL that partitions them, for the operator to run with the mysql
         client. No route runs it: each statement copies its table, and clicks wait while it does.
@@ -2722,7 +2722,7 @@ paths:
                         nullable: true
                         description: >-
                           How far the cron job has worked out where the outcomes
-                          of the repeat visits recorded before 1.9.82 count in
+                          of the repeat visits recorded before 1.9.80 count in
                           `show=real` reports; null when there is nothing to
                           work out or it is done. Until it reaches one, its
                           outcomes are left out of those reports.
@@ -2780,7 +2780,7 @@ paths:
                               Unix time of the first run that stopped at
                               stalled_at_click_id, for an error of any kind;
                               null while nothing fails, and for a stop that
-                              began before the upgrade to 1.9.81. Settings and
+                              began before the upgrade to 1.9.80. Settings and
                               the cron job's output show it with the note.
                           failed_runs:
                             type: integer
@@ -4890,7 +4890,7 @@ paths:
       tags: [Conversions]
       summary: Create a conversion with a signature instead of an API key
       description: |
-        `POST /conversions` for a sender that holds no API key (from 1.9.84).
+        `POST /conversions` for a sender that holds no API key (from 1.9.80).
         The body is the same; the request is signed with the postback signing
         secret of the account that owns the click. `X-P202-Signature` is the
         hex HMAC-SHA256, keyed with that secret, of
@@ -4982,7 +4982,7 @@ paths:
         Per campaign and method, `conversions` counts the conversions that
         are not reversals, `counted` those that count toward their click's
         value, and `income` what the counting rows in the account's
-        currency add up to, reversals netted (from 1.9.82 another currency's
+        currency add up to, reversals netted (from 1.9.80 another currency's
         are in the row's `other_currencies`, not in it); a reversal is under
         the method of its own request. `totals`
         is the same per method over the campaigns `data` covers (every
@@ -6890,7 +6890,7 @@ paths:
                               unidentified click counts as one person, an
                               upper bound. Before this release each
                               unidentified click always counted as one person.
-                              Null when masked. From 1.9.81.
+                              Null when masked. From 1.9.80.
                           identified_visitors:
                             type: integer
                             nullable: true
@@ -6899,7 +6899,7 @@ paths:
                               a visitor key: a person is a visitor of the
                               identity graph, keys merged into one counting as
                               one. Counted, not estimated. Null when masked.
-                              From 1.9.81.
+                              From 1.9.80.
                           unidentified_clicks:
                             type: integer
                             nullable: true
@@ -6907,7 +6907,7 @@ paths:
                               The clicks with no visitor key (the visitor
                               refused consent, or capture is off), so nothing
                               tied them to a person. Null when masked. From
-                              1.9.81.
+                              1.9.80.
                           total_conversions:
                             type: integer
                             nullable: true
@@ -6917,7 +6917,7 @@ paths:
                               `total_leads` counts clicks
                               that converted, so a click with two sales is one
                               lead and two conversions. Null when masked. From
-                              1.9.81.
+                              1.9.80.
                           total_refunds:
                             type: integer
                             nullable: true
@@ -6927,7 +6927,7 @@ paths:
                               By the click's time, as every report figure is: a
                               refund this week of a sale from last month is in
                               last month's summary. Null when masked. From
-                              1.9.81.
+                              1.9.80.
                           total_refund_amount:
                             type: number
                             nullable: true
@@ -6937,7 +6937,7 @@ paths:
                               as recorded, as `total_income` is: a reversal is in
                               its sale's currency, and `other_currencies` (net of
                               refunds) says how much of the period is in another
-                              one. Null when masked. From 1.9.81.
+                              one. Null when masked. From 1.9.80.
                           refund_rate:
                             type: number
                             description: >-
@@ -6946,7 +6946,7 @@ paths:
                               least one counted reversal, * 100; 0 when there
                               are no sales. Two partial refunds of one sale are
                               one refunded sale, so it never passes 100. A
-                              ratio, so a masked answer keeps it. From 1.9.81.
+                              ratio, so a masked answer keeps it. From 1.9.80.
                   unmatched_conversions:
                     type: object
                     description: >-
@@ -6955,7 +6955,7 @@ paths:
                       a click id), received in the summary's window. A refusal
                       names no click, so it has no campaign or traffic source:
                       this is the account's for the window, whatever else the
-                      summary filters by. From 1.9.81.
+                      summary filters by. From 1.9.80.
                     properties:
                       conversions:
                         type: integer
@@ -6973,7 +6973,7 @@ paths:
                       The period's revenue that the ledger recorded in another
                       currency than `data.currency` (the account's currency was
                       changed, or an amount was recorded as sent in another).
-                      Empty when all of it is in `data.currency`. From 1.9.82
+                      Empty when all of it is in `data.currency`. From 1.9.80
                       `total_income` leaves these amounts out, `total_net`,
                       `epc` and `roi` are null while one is not 0 (nothing
                       converts them), and the list is that of the clicks the
@@ -7110,7 +7110,7 @@ paths:
                     type: array
                     description: >-
                       Conversions recorded in another currency, which no figure in `currency`
-                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      holds (before 1.9.80 the money added them as recorded); empty when all of
                       it is in `currency`.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
@@ -7189,7 +7189,7 @@ paths:
         without access_to_campaign_data the payout is null and the answer
         says `masked: true`, as the reports' money. A campaign that is not
         the account's, or is deleted, is a 404. Servers that serve it say
-        `features.report_payout` in /capabilities (1.9.81 and later).
+        `features.report_payout` in /capabilities (1.9.80 and later).
       operationId: reportPayout
       parameters:
         - name: aff_campaign_id
@@ -7245,7 +7245,7 @@ paths:
         fixed rules over the account's own reports. Reading it sends, proposes
         and changes nothing. It takes no parameters. Asks
         access_to_campaign_data. Servers that serve it say
-        `features.weekly_brief` in /capabilities (1.9.84 and later).
+        `features.weekly_brief` in /capabilities (1.9.80 and later).
       operationId: reportWeeklyBrief
       responses:
         "200":
@@ -7298,7 +7298,7 @@ paths:
         window with revenue in another or unknown currency. Spend and
         conversion comparisons remain available. It reads totals only, never a
         visitor's or customer's details. Asks access_to_campaign_data. Servers
-        that serve it say `features.report_client` in /capabilities (1.9.81
+        that serve it say `features.report_client` in /capabilities (1.9.80
         and later).
       operationId: reportClient
       parameters:
@@ -7593,7 +7593,7 @@ paths:
 
         Needs access_to_campaign_data (403 otherwise): the answer names every
         location's results, so it is not masked. Servers that serve it say
-        `features.report_geo` in /capabilities (1.9.81 and later).
+        `features.report_geo` in /capabilities (1.9.80 and later).
       operationId: reportGeo
       parameters:
         - name: level
@@ -8093,7 +8093,7 @@ paths:
         Every id must be one of the account's traffic sources (a deleted one
         included), or the answer is a 422 naming it. The report asks for
         `access_to_campaign_data` (a 403 without it). Servers that serve it
-        say `features.report_claims` in /capabilities (1.9.81 and later).
+        say `features.report_claims` in /capabilities (1.9.80 and later).
       operationId: reportClaims
       parameters:
         - name: claimed_conversions
@@ -8379,7 +8379,7 @@ paths:
         20% change moves the target CPC.
         Analyze › Target Bids and `p202 report bids` show this answer.
         Servers that serve it say `features.report_bids` in /capabilities
-        (1.9.81 and later).
+        (1.9.80 and later).
       operationId: reportBids
       parameters:
         - name: aff_campaign_id
@@ -8649,7 +8649,7 @@ paths:
         filters but no window (period, time_from and time_to are a 422):
         the month is the current one. Nothing is read from an ad platform.
         Asks for access_to_campaign_data (403 without it). Servers that
-        serve it say `features.report_pacing` in /capabilities (1.9.81 and
+        serve it say `features.report_pacing` in /capabilities (1.9.80 and
         later).
       operationId: reportPacing
       parameters:
@@ -8988,7 +8988,7 @@ paths:
         Takes the filters of the other reports but not the window: the days
         end now. Prosper202 computes this itself; nothing is sent anywhere.
         Servers that serve it list `features.report_late_sales` in
-        /capabilities (1.9.81 and later).
+        /capabilities (1.9.80 and later).
       operationId: reportLateSales
       parameters:
         - name: days
@@ -9198,7 +9198,7 @@ paths:
         a cost metric, no conversions, no revenue for a value metric) answers
         every cell's figures with the verdict fields null, `fitted: false` and
         `not_fitted_reason`. Needs access_to_campaign_data; servers that serve
-        it say `features.report_hour_by_day` in /capabilities (1.9.81 and
+        it say `features.report_hour_by_day` in /capabilities (1.9.80 and
         later).
       operationId: reportHourByDay
       parameters:
@@ -11277,7 +11277,7 @@ paths:
         `request.all_traffic_sources` is true and the request text and
         `ip_note` say the figures cover every traffic source. Nothing is sent and nothing is changed on any
         platform. Needs `access_to_campaign_data`; servers that serve it say
-        `features.report_bot_clicks` in /capabilities (1.9.81 and later).
+        `features.report_bot_clicks` in /capabilities (1.9.80 and later).
       operationId: reportBotClicks
       parameters:
         - name: targets
@@ -11519,7 +11519,7 @@ paths:
         for their names, and past 100000 rows in all no exact negatives are
         listed. Requires
         access_to_campaign_data. Servers that serve it say
-        `features.report_waste` in /capabilities (1.9.81 and later).
+        `features.report_waste` in /capabilities (1.9.80 and later).
       operationId: reportWaste
       parameters:
         - name: breakdown
@@ -11991,7 +11991,7 @@ paths:
         Every figure that cannot be computed (no fit, no sales, a crossing
         beyond 90 days) is null. Needs access_to_campaign_data.
         Servers that serve it say `features.report_fatigue` in /capabilities
-        (1.9.81 and later).
+        (1.9.80 and later).
 
 
         With `by=ad`, the report reads with what the account's own ledger
@@ -12447,7 +12447,7 @@ paths:
         the assistant reads itself through its own connection, so the route
         asks for no permission beyond reports:read. Every setting is
         optional and a bad one is a 422 naming it. Servers that serve it say
-        `features.report_skills` in /capabilities (1.9.81 and later).
+        `features.report_skills` in /capabilities (1.9.80 and later).
       operationId: reportSkills
       parameters:
         - $ref: "#/components/parameters/skillBusiness"
@@ -12548,7 +12548,7 @@ paths:
         revenue plans conversions and `goal` says so. Nothing is changed on
         any ad platform. Requires access_to_campaign_data. Servers that
         serve it say `features.report_budget_curves` in /capabilities
-        (1.9.81 and later).
+        (1.9.80 and later).
       operationId: reportBudgetCurves
       parameters:
         - name: group_by
@@ -13033,7 +13033,7 @@ paths:
         crawls (`crawler`, 2) or is `unknown` (3), and `agent_proof` whether
         only the request says so (`declared`, 1) or its address is one the
         operator publishes (`verified`, 2); a click from no agent, or recorded
-        before 1.9.82, is in no row of the three. `chatgpt` is a visit from
+        before 1.9.80, is in no row of the three. `chatgpt` is a visit from
         ChatGPT by what brought it. An ad (id 1): the click carries OpenAI's
         click id (`oppref`), or its `utm_source` names ChatGPT beside a paid
         `utm_medium`, or it came on a link of the ChatGPT Ads traffic source.
@@ -13260,7 +13260,7 @@ paths:
                     type: array
                     description: >-
                       Conversions recorded in another currency, which no figure in `currency`
-                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      holds (before 1.9.80 the money added them as recorded); empty when all of
                       it is in `currency`.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
@@ -13434,7 +13434,7 @@ paths:
                     type: array
                     description: >-
                       Conversions recorded in another currency, which no figure in `currency`
-                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      holds (before 1.9.80 the money added them as recorded); empty when all of
                       it is in `currency`.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
@@ -13457,7 +13457,7 @@ paths:
         on that click instead, with consent_withheld. Counted by day: a window
         that starts or ends inside a day takes all of it, and no window is all
         time. Asks for access_to_campaign_data (403 without it). Servers that
-        serve it say `features.report_refused_sales` in /capabilities (1.9.83
+        serve it say `features.report_refused_sales` in /capabilities (1.9.80
         and later).
       operationId: reportRefusedSales
       parameters:
@@ -13553,7 +13553,7 @@ paths:
         naming each): it splits sales across every traffic source. Nothing
         is read from an ad platform. Asks for access_to_campaign_data (403
         without it). Servers that serve it say `features.report_channel_mix`
-        in /capabilities (1.9.81 and later).
+        in /capabilities (1.9.80 and later).
       operationId: reportChannelMix
       parameters:
         - name: weeks
@@ -13848,7 +13848,7 @@ paths:
                     type: array
                     description: >-
                       Conversions recorded in another currency, which no figure in `currency`
-                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      holds (before 1.9.80 the money added them as recorded); empty when all of
                       it is in `currency`.
                     items:
                       $ref: "#/components/schemas/OtherCurrencyRevenue"
@@ -13917,7 +13917,7 @@ paths:
         revenue in another currency never stands for Google's conversion value
         (`tracked.conversions.revenue_currency_matches`).
         Present when `features.account_health` is in
-        /capabilities (1.9.81 and later).
+        /capabilities (1.9.80 and later).
       operationId: checkAccountHealth
       requestBody:
         required: true
@@ -14259,7 +14259,7 @@ paths:
         set reported at once and nothing written. A set has at most 200
         rules; a rule at most 100 criteria and 100 redirects. An empty set
         (`{"rules": []}`) removes every rule, so every visitor goes to the
-        default (since 1.9.81; before, it was a `422`).
+        default (since 1.9.80; before, it was a `422`).
 
         The body may also carry the redirector's own fields, as
         `PUT /rotators/{id}` takes them (`name`, `default_url`,
@@ -14269,7 +14269,7 @@ paths:
         are written in the same transaction as the set: the redirector and
         its rules change together or not at all, and the fields' problems are
         refused in the same `422` as the rules'. The answer then carries the
-        redirector as written, without its rules, as `rotator`. Since 1.9.81;
+        redirector as written, without its rules, as `rotator`. Since 1.9.80;
         advertised as `features.rotator_with_rules`.
 
         `?dry_run=1` writes nothing and answers the set as it would be
@@ -18059,7 +18059,7 @@ paths:
         written); `note` says which. 422 when the destination is not Google
         Ads, is not connected, has no account picked, or Google refused.
         Servers that serve it list `features.google_ads_geo_bids` in
-        /capabilities (1.9.81 and later).
+        /capabilities (1.9.80 and later).
       operationId: listDestinationGoogleAdsCampaigns
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
@@ -18107,7 +18107,7 @@ paths:
       summary: Write Geo Confidence's calls to a Google Ads campaign
       description: |
         Servers that serve it list `features.google_ads_geo_bids` in
-        /capabilities (1.9.81 and later).
+        /capabilities (1.9.80 and later).
 
         Judges the locations as GET /reports/geo does with `report` (its
         query parameters, as an object) and writes the calls to one campaign
@@ -19561,7 +19561,7 @@ paths:
                             What names the key where the key itself is not
                             known (its SHA-256, which signs in to nothing). It
                             deletes the key at
-                            `/users/{id}/api-keys/by-ref/{ref}`. From 1.9.84.
+                            `/users/{id}/api-keys/by-ref/{ref}`. From 1.9.80.
                         scope:
                           type: string
                           description: The key's scope; `*` for full-access keys
@@ -19598,7 +19598,7 @@ paths:
                           description: >-
                             The device an app signed in on
                             (documentation/api/35-app-sign-in.md); null for any
-                            other key. Absent until the 1.9.82 upgrade has run.
+                            other key. Absent until the 1.9.80 upgrade has run.
                         ends_at:
                           type: integer
                           nullable: true
@@ -19798,7 +19798,7 @@ paths:
       description: >-
         As `DELETE /users/{id}/api-keys/{keyId}`, naming the key by its `ref`.
         Unlike that one it can be proposed (`staged=1`), since the path holds
-        no credential, by a key that may read that user's keys. From 1.9.84.
+        no credential, by a key that may read that user's keys. From 1.9.80.
       operationId: deleteApiKeyByRef
       responses:
         "200":
@@ -22564,7 +22564,7 @@ paths:
                   type: string
                   description: >-
                     The address the connection was approved at. For a
-                    connection approved before 1.9.81, the install's tracking
+                    connection approved before 1.9.80, the install's tracking
                     domain
                 access:
                   type: string
@@ -22608,7 +22608,7 @@ paths:
             an AI app's connection), no_setup (its user cannot open Setup),
             other_access (it was approved with another access),
             other_install (`install` is not where it was approved) or
-            no_address (it was approved before 1.9.81, and `install` is not
+            no_address (it was approved before 1.9.80, and `install` is not
             the install's tracking domain; connect the AI app again)
         '409':
           description: >-
@@ -22975,7 +22975,7 @@ paths:
                     type: array
                     description: >-
                       Conversions recorded in another currency, which no figure in `currency`
-                      holds (before 1.9.82 the money added them as recorded); empty when all of
+                      holds (before 1.9.80 the money added them as recorded); empty when all of
                       it is in `currency`.
                     items:
                       $ref: '#/components/schemas/OtherCurrencyRevenue'
@@ -26025,7 +26025,7 @@ paths:
         '201':
           description: >-
             The subscription's and its customer's ids. `subscriptionId` and `customerId` carry the same values;
-            they are deprecated since 1.9.82 and removed in 1.9.85: read `subscription_id` and `customer_id`.
+            they are deprecated since 1.9.80 and removed in 1.9.85: read `subscription_id` and `customer_id`.
           content:
             application/json:
               schema:
@@ -29678,7 +29678,7 @@ components:
         `status: unchecked`) and `last_seen` (adds `last_seen_at`, when the
         page last had a click in unix seconds, stored as clicks arrive and up
         to 60 seconds behind the latest; null for a page with no click since
-        the install's 1.9.81 upgrade). Any other value, an empty item or a
+        the install's 1.9.80 upgrade). Any other value, an empty item or a
         repeat is a `422` naming `with`.
       schema:
         type: string
@@ -31648,7 +31648,7 @@ components:
           description: The skill's name, which is also its folder's
         since:
           type: string
-          description: The first Prosper202 version whose tools answer as the skill says (1.9.84 and later)
+          description: The first Prosper202 version whose tools answer as the skill says (1.9.80 and later)
         folder:
           type: string
         file:
@@ -32829,7 +32829,7 @@ components:
           type: number
           description: >-
             The payout in aff_campaign_currency when that is not the account's.
-            Required with one (from 1.9.84), unless aff_campaign_payout is 0;
+            Required with one (from 1.9.80), unless aff_campaign_payout is 0;
             neither payout is converted.
         aff_network_id:
           type: integer
@@ -32939,7 +32939,7 @@ components:
           type: number
           description: >-
             The payout in aff_campaign_currency when that is not the account's.
-            Required with one (from 1.9.84), unless aff_campaign_payout is 0;
+            Required with one (from 1.9.80), unless aff_campaign_payout is 0;
             neither payout is converted.
         aff_network_id:
           type: integer
@@ -33004,7 +33004,7 @@ components:
           type: number
           description: >-
             The payout in aff_campaign_currency when that is not the account's.
-            Required with one (from 1.9.84), unless aff_campaign_payout is 0;
+            Required with one (from 1.9.80), unless aff_campaign_payout is 0;
             neither payout is converted.
         aff_network_id:
           type: integer
@@ -35203,7 +35203,7 @@ components:
           description: >-
             The AI agent the click came from (the `id` of a `breakdown=agent`
             row); null for a click from none, and for every click recorded
-            before 1.9.82.
+            before 1.9.80.
         agent:
           type: string
           nullable: true
@@ -35461,14 +35461,14 @@ components:
         aff_network_id:
           type: integer
           nullable: true
-          description: The campaign's category, the network that pays it. Null when the campaign is not one of the account's. From 1.9.84.
+          description: The campaign's category, the network that pays it. Null when the campaign is not one of the account's. From 1.9.80.
         click_ad_id:
           type: string
           nullable: true
           description: >-
             The ad the conversion's click carried in its traffic source's
             `ad_id` variable, the id the spend ledger lists as `ad_ref`. Null
-            when the click carried none, or two different ones. From 1.9.84.
+            when the click carried none, or two different ones. From 1.9.80.
         source:
           $ref: "#/components/schemas/ConversionSource"
         match_method:
@@ -35481,7 +35481,7 @@ components:
             What the click's visitor had answered about consent when the
             conversion was recorded: granted (a yes), pending (asked first,
             no answer), refused, or implied (no answer, and none needed).
-            Null on a row recorded before 1.9.83. Whether a conversion may be
+            Null on a row recorded before 1.9.80. Whether a conversion may be
             sent is asked again at each send, so a later refusal holds back a
             granted one.
         source_ref:
@@ -35717,7 +35717,7 @@ components:
           description: What the rows that count add up to in the account's currency, reversals netted.
         other_currencies:
           type: array
-          description: Only on a row or total with counting rows in another currency; those, by currency. From 1.9.82.
+          description: Only on a row or total with counting rows in another currency; those, by currency. From 1.9.80.
           items:
             $ref: "#/components/schemas/OtherCurrencyRevenue"
 
@@ -35905,11 +35905,11 @@ components:
               type: integer
             click_time:
               type: integer
-              description: When the click arrived, in unix seconds. From 1.9.84.
+              description: When the click arrived, in unix seconds. From 1.9.80.
             ad_id:
               type: string
               nullable: true
-              description: The ad its traffic source's `ad_id` variable named, as `click_ad_id` on GET /conversions. From 1.9.84.
+              description: The ad its traffic source's `ad_id` variable named, as `click_ad_id` on GET /conversions. From 1.9.80.
             campaign_id:
               type: integer
             campaign_name:
@@ -37966,7 +37966,7 @@ components:
           type: string
           pattern: "^[A-Za-z]{3}$"
           description: |
-            The currency `payout` is in (from 1.9.84): one an account can
+            The currency `payout` is in (from 1.9.80): one an account can
             count in, else a 422 listing them. Omitted: the account's. A sale
             is recorded in the currency it names, never converted; a refund
             named in another currency than its sale's is converted into it at
@@ -38552,7 +38552,7 @@ components:
             When the split was last set (unix time): a landing page's
             variants or weights; a redirector rule's weights, destinations,
             criteria or on/off state, or the URL of a campaign or landing
-            page it sends to. Null for a rule last changed before 1.9.82:
+            page it sends to. Null for a rule last changed before 1.9.80:
             its results may mix visitors split another way. Until time_from
             says from when to count, the verdict's summary says so and no
             version is offered as the winner.
@@ -38761,7 +38761,7 @@ components:
         split_set_at:
           type: integer
           nullable: true
-          description: When the split was last set (unix time), as the split test's; null for a rule last changed before 1.9.82
+          description: When the split was last set (unix time), as the split test's; null for a rule last changed before 1.9.80
         currency:
           type: string
           description: The account's currency for stated prices and verified monetary fields.
@@ -38949,7 +38949,7 @@ components:
         total_net:
           type: number
           nullable: true
-          description: "Profit, total_income less total_cost. Null when part of the revenue is in another currency (from 1.9.82), as epc and roi are"
+          description: "Profit, total_income less total_cost. Null when part of the revenue is in another currency (from 1.9.80), as epc and roi are"
         epc:
           type: number
           nullable: true
@@ -38975,7 +38975,7 @@ components:
           description: The account's currency, which the money is in
         other_currencies:
           type: array
-          description: Only on a report row whose clicks earned in another currency; what they earned there. A summary lists its own beside `data`. From 1.9.82.
+          description: Only on a report row whose clicks earned in another currency; what they earned there. A summary lists its own beside `data`. From 1.9.80.
           items:
             $ref: "#/components/schemas/OtherCurrencyRevenue"
 
@@ -39048,7 +39048,7 @@ components:
             The redirector's rules, as PUT /rotators/{id}/rules takes a set,
             each without an id. The redirector and its rules are written in
             one transaction: a rule refused creates no redirector. Since
-            1.9.81; advertised as features.rotator_with_rules.
+            1.9.80; advertised as features.rotator_with_rules.
           items:
             allOf:
               - $ref: "#/components/schemas/RotatorRuleCreate"
@@ -39672,7 +39672,7 @@ components:
             What became of the file's delivery to the webhook, as the delivery
             log (`GET /deliveries?channel=export`) says it. Null without a
             webhook, before the file is written, and for a file delivered
-            before 1.9.82.
+            before 1.9.80.
           properties:
             delivery_id: {type: integer}
             status: {type: string, enum: [pending, delivered, failed]}
@@ -40288,7 +40288,7 @@ components:
             1 shows the landing page script's consent banner to a visitor the
             privacy setting holds back who has not answered, unless the page
             has a consent tool of its own; 0 shows none. An account made from
-            1.9.81 on starts at 1, one from before the upgrade at 0.
+            1.9.80 on starts at 1, one from before the upgrade at 0.
         user_pref_consent_tools:
           type: integer
           enum: [0, 1]
@@ -40386,7 +40386,7 @@ components:
           type: string
           enum: [show_all, hide_all]
           description: >-
-            Whether the offers panel shows. hide_login was removed in 1.9.81 and is
+            Whether the offers panel shows. hide_login was removed in 1.9.80 and is
             refused (422) naming the setting that replaces it: an admin of a paid
             install hides the sign-in page's ad on Account › Settings › Sign-in page ad.
         user_account_currency:

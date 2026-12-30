@@ -1,7 +1,5 @@
 -- Fixed: A PurLink click-out, a PurLink event that reaches no goal, and a click-out carried over from paid 1.9.56 update the click's report row, at once or through its queued hour, so its campaign and click-out show in the reports without a later event on the click.
 app: Fixed: PurLink click-outs show in your reports as soon as they are recorded.
--- Fixed: A landing page's offer link to a redirector (offrtr.php) fills [[subid]] and the other tokens in a URL rule's and a URL default's address, as the redirector's own link does.
-app: Fixed: Redirector rules that send visitors to a URL fill [[subid]] and the other tokens from landing pages too.
 -- Fixed: A redirector whose rule or default is the auto-monetizer sends its visitors there from its own link (rtr.php), and a landing page's offer link does the same for a default.
 app: Fixed: Redirectors that use the auto-monetizer send their visitors on.
 -- Fixed: A cloaked landing page (lpc.php) hands its offer the visitor's click on that page's own campaign. The last click of any campaign stands in only when it is that account's and that campaign's.

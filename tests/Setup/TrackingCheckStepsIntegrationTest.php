@@ -98,7 +98,7 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
             return $answer + ['status' => 200, 'location' => null, 'body' => '', 'error' => null];
         };
         $server = ['REQUEST_METHOD' => 'POST', 'SERVER_NAME' => 'attacker.example', 'SERVER_ADDR' => '127.0.0.1', 'SERVER_PORT' => '8080'];
-        $result = (new TrackingCheck(self::$db, new InstallRequests('', $server, dirname(__DIR__, 2), null, $transport), '1.9.82'))->run(self::USER);
+        $result = (new TrackingCheck(self::$db, new InstallRequests('', $server, dirname(__DIR__, 2), null, $transport), '1.9.80'))->run(self::USER);
         foreach ($asked as $url) {
             self::assertStringNotContainsString('tracking-check.invalid', $url, 'the test offer is never opened');
         }
@@ -356,7 +356,7 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
             return $none;
         });
 
-        return (new TrackingCheck(self::$db, $requests, '1.9.82'))->run(self::USER);
+        return (new TrackingCheck(self::$db, $requests, '1.9.80'))->run(self::USER);
     }
 
     public function testAConversionInTheLedgerPassesAndIsNeverAttributed(): void

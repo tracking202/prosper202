@@ -48,7 +48,7 @@ campaign it names; a campaign that has an id keeps it.
 euros, `"aff_campaign_payout": 9.20, "aff_campaign_currency": "USD",
 "aff_campaign_foreign_payout": 10`. The API converts neither (Setup ›
 Campaigns does). Naming another currency with a payout and no
-`aff_campaign_foreign_payout` is a `422` from 1.9.84: the payout would be read
+`aff_campaign_foreign_payout` is a `422` from 1.9.80: the payout would be read
 as your account's currency, whatever the body named. A payout of `0` needs
 none; the campaign is paid what its postbacks send, in its currency. To copy
 campaigns from an account that counts in another currency (`p202 import`,
@@ -144,7 +144,7 @@ setup would refuse. `?staged=1` records it as a proposal with that preview.
 The role needs `access_to_setup_section`. The key needs write scope on
 `campaigns` and on each kind of record it creates (`aff-networks`, `ppc-networks`,
 `ppc-accounts`, `landing-pages`, `trackers`), or stage scope on each to
-propose it; the [AI agent limits](32-agent-guard.md) check each kind too. Since 1.9.82, advertised as
+propose it; the [AI agent limits](32-agent-guard.md) check each kind too. Since 1.9.80, advertised as
 `features.campaign_setup`.
 
 ### From a template
@@ -228,7 +228,7 @@ answers `200`:
 `404`. One whose category was removed is a `422` on `aff_network_id`. With
 `?staged=1` the clone is recorded as a proposal whose `preview` is the dry
 run's answer and which keeps its `source_version`: applying it after the
-campaign changed is a `409`, so stage it again. Since 1.9.82, advertised as `features.campaign_clone`.
+campaign changed is a `409`, so stage it again. Since 1.9.80, advertised as `features.campaign_clone`.
 
 ## Every Campaign with Its Figures
 
@@ -268,7 +268,7 @@ curl -H "Authorization: Bearer YOUR_API_KEY" \
 (Rows are shortened.) The key needs read scope on `campaigns` and `reports`,
 and the role `access_to_setup_section`. A role without
 `access_to_campaign_data` gets the clicks, leads and money as `null`, with
-`masked: true`. Since 1.9.82, advertised as `features.campaign_overview`.
+`masked: true`. Since 1.9.80, advertised as `features.campaign_overview`.
 
 ## Bulk Upsert
 

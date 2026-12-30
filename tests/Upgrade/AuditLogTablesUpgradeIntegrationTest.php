@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Tables\AuditLogTables;
 
 /**
- * The 1.9.82 -> 1.9.83 rung makes the audit log's
+ * The 1.9.79 -> 1.9.80 rung makes the audit log's
  * tables as the installer does, and a rerun keeps what they hold.
  *
  * @group integration
@@ -51,11 +51,11 @@ final class AuditLogTablesUpgradeIntegrationTest extends TestCase
         }
         for ($pass = 1; $pass <= 2; $pass++) {
             self::q('DELETE FROM 202_version');
-            self::row('202_version', ['version' => '1.9.82']);
+            self::row('202_version', ['version' => '1.9.79']);
             [$out, $err] = self::upgrade();
             self::assertSame('RETURNED true', $out, $err);
             self::assertStringNotContainsString('Prosper202 upgrade', $err, "pass $pass: a rung that converged logs nothing");
-            self::assertSame('1.9.84', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+            self::assertSame('1.9.80', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertSame($installed, self::shapes(), "pass $pass");
             if ($pass === 1) {
                 self::q("INSERT INTO 202_audit_chain VALUES (1, 1, 1, 1, REPEAT('a', 32), REPEAT('b', 32))");

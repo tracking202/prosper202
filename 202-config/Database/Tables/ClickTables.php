@@ -313,7 +313,7 @@ final class ClickTables
     }
 
     /**
-     * What a click's visitor had answered about consent, from 1.9.83 on
+     * What a click's visitor had answered about consent, from 1.9.80 on
      * (Prosper202\Consent\ConsentState): 'granted', or 'pending' for one the
      * account asks first who had not answered. No row: no answer, and none
      * was needed. A refusal is 202_click_consent_refusals' and wins over a
@@ -335,7 +335,7 @@ final class ClickTables
     /**
      * How far each account's address window has shortened its clicks'
      * addresses: every click before through_time is done
-     * (Prosper202\Privacy\AccountRetention, 1.9.83).
+     * (Prosper202\Privacy\AccountRetention, 1.9.80).
      */
     public static function ipRetention(): SchemaDefinition
     {
@@ -350,7 +350,7 @@ final class ClickTables
     }
 
     /**
-     * Each consent choice a visitor made on a landing page, from 1.9.81 on
+     * Each consent choice a visitor made on a landing page, from 1.9.80 on
      * (Prosper202\Consent\ConsentIntake): which click it was made on, the
      * answer (granted, refused, withdrawn), where it came from (the built-in
      * banner, the page's own call, an IAB TCF or Google Consent Mode tool)
@@ -404,7 +404,7 @@ final class ClickTables
     /**
      * The ChatGPT Ads pixel's browser reference (its __obref cookie) for a
      * click whose landing page loads the pixel (Prosper202\Click\
-     * OpenAiBrowserRef): one row per click, from 1.9.81 on, written by
+     * OpenAiBrowserRef): one row per click, from 1.9.80 on, written by
      * MysqlClickRepository from the page's request and removed when the
      * visitor withdraws consent there, and deleted with the click
      * (ClickRetention). The ChatGPT Ads destination sends it as user.obref.
@@ -424,7 +424,7 @@ final class ClickTables
     }
 
     /**
-     * The request headers bot checks read, for a click from 1.9.81 on
+     * The request headers bot checks read, for a click from 1.9.80 on
      * (Prosper202\Click\RequestHeaderFlags): one row per click, written by
      * MysqlClickRepository, deleted with the click (ClickRetention) or, sooner,
      * once recorded_at (the click's time) is older than user 1's
@@ -459,7 +459,7 @@ final class ClickTables
 
     /**
      * The AI agent a click came from (Prosper202\Click\ClickAgent), for a
-     * click from 1.9.82 on: agent_id is AgentCatalog's, proof 1 when only the
+     * click from 1.9.80 on: agent_id is AgentCatalog's, proof 1 when only the
      * request says so and 2 when it came from an address the agent's operator
      * publishes. One row per such click and none for any other, written by
      * MysqlClickRepository and deleted with the click (ClickRetention).
@@ -481,7 +481,7 @@ final class ClickTables
      * The 1.9.79 re-click backfill's walk (Prosper202\Click\ReClickBackfill):
      * one row for the installation, written by the upgrade, or none on an
      * install that never had re-clicks written before 1.9.79. stopped_at came
-     * in 1.9.81, reconciled by that rung.
+     * in 1.9.80, reconciled by that rung.
      */
     public static function reClickBackfill(): SchemaDefinition
     {
@@ -582,7 +582,7 @@ final class ClickTables
 
     /**
      * How far the cron job has worked out 202_repeat_visit_outcomes for the
-     * repeat visits recorded before 1.9.82 (Prosper202\Click\RepeatVisitBackfill):
+     * repeat visits recorded before 1.9.80 (Prosper202\Click\RepeatVisitBackfill):
      * one row for the installation, written by the upgrade, or none on an
      * install that had no filtered click to look at.
      */

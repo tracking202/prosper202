@@ -74,7 +74,7 @@ func TestSystemPartitionsDoesNotReadAnotherAnswerAsNothingToDo(t *testing.T) {
 	}
 	updateServer(t, func(updateRequest) (int, string) { return 404, `{"error":true,"status":404,"message":"Not found"}` })
 	_, _, err := executeCommand("system", "partitions")
-	if !strings.Contains(hintFor(err), "1.9.82") {
+	if !strings.Contains(hintFor(err), "1.9.80") {
 		t.Errorf("a server without the endpoint: hint %q", hintFor(err))
 	}
 }

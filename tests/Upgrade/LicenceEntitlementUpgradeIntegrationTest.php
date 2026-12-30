@@ -16,7 +16,7 @@ use Prosper202\License\ShellAccessCache;
 use Tests\License\Entitlement\Vectors;
 
 /**
- * The 1.9.82 -> 1.9.83 rung makes the signed licence's two tables as the
+ * The 1.9.79 -> 1.9.80 rung makes the signed licence's two tables as the
  * installer does, and an install whose key was last said to be paid is still
  * licensed and still Pro after it: the tables are empty, and an empty one
  * decides nothing.
@@ -49,7 +49,7 @@ final class LicenceEntitlementUpgradeIntegrationTest extends TestCase
             self::q("DROP TABLE $table");
         }
         self::q('DELETE FROM 202_version');
-        self::row('202_version', ['version' => '1.9.82']);
+        self::row('202_version', ['version' => '1.9.79']);
         self::user(1);
         self::q('UPDATE 202_users SET p202_customer_api_key = ' . self::str(self::KEY) . ' WHERE user_id = 1');
         self::row('202_licence_answers', [
@@ -61,7 +61,7 @@ final class LicenceEntitlementUpgradeIntegrationTest extends TestCase
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
         self::assertSame($fresh, $this->shapes(), 'the tables are the installed ones');
-        self::assertSame('1.9.84', self::requireScratch()->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.80', self::requireScratch()->query('SELECT version FROM 202_version')->fetch_row()[0]);
 
         $held = InstallLicence::of(self::requireScratch())->state();
         self::assertFalse($held->admits());

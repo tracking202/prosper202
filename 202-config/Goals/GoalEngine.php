@@ -2449,7 +2449,7 @@ final class GoalEngine
             // A refusal stored with it; no column (before the 1.9.80 upgrade) is none.
             consentWithheld: (string) ($row['consent_withheld'] ?? '0') !== '0',
             viaApi: $api,
-            // No column (before the 1.9.82 upgrade) is not recorded.
+            // No column (before the 1.9.80 upgrade) is not recorded.
             confirmedBy: ConfirmedBy::fromStored($row['confirmed_by'] ?? null),
         );
     }

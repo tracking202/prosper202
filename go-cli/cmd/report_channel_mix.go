@@ -89,7 +89,7 @@ var reportChannelMixCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "report_channel_mix") {
-				return withHint(err, "This server has no GET /reports/channel-mix (capabilities features.report_channel_mix, 1.9.81 and later): upgrade Prosper202, or read the weeks by traffic source with `p202 report timeseries --interval week --group-by ppc_network`.")
+				return withHint(err, "This server has no GET /reports/channel-mix (capabilities features.report_channel_mix, 1.9.80 and later): upgrade Prosper202, or read the weeks by traffic source with `p202 report timeseries --interval week --group-by ppc_network`.")
 			}
 			return err
 		}

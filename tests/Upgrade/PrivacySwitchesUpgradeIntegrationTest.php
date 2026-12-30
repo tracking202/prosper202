@@ -12,7 +12,7 @@ use Prosper202\Http\PrivacySetting;
 use Prosper202\Http\PrivacySwitches;
 
 /**
- * The 1.9.83 rung splits the privacy setting by purpose, and every account
+ * The 1.9.80 rung splits the privacy setting by purpose, and every account
  * reads as it did before.
  *
  * @group integration
@@ -66,10 +66,10 @@ final class PrivacySwitchesUpgradeIntegrationTest extends TestCase
         foreach (self::USERS as $user => $setting) {
             self::row('202_users_pref', ['user_id' => $user, 'user_pref_privacy' => $setting]);
         }
-        self::stored('1.9.82');
+        self::stored('1.9.79');
     }
 
-    /** @return list<string> the columns 1.9.83 adds */
+    /** @return list<string> the columns 1.9.80 adds */
     private static function added(): array
     {
         return [...PrivacyPurpose::columns(), 'user_pref_consent_signals', 'user_pref_visitor_cookie_days',
@@ -112,7 +112,7 @@ final class PrivacySwitchesUpgradeIntegrationTest extends TestCase
         self::assertNotSame(2, proc_close($proc), "the runner could not set up: $err");
         self::assertSame('RETURNED true', trim($out), $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
-        self::assertSame('1.9.84', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.80', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
         self::assertSame(self::$installed, self::columns(), 'the upgraded table is the installed one');
     }
 
@@ -158,7 +158,7 @@ final class PrivacySwitchesUpgradeIntegrationTest extends TestCase
         );
         $sets = array_map(static fn (string $c, string $v): string => "`$c` = '$v'", array_keys($split), $split);
         self::q('UPDATE 202_users_pref SET ' . implode(', ', $sets) . ' WHERE user_id = 5922');
-        self::stored('1.9.82');
+        self::stored('1.9.79');
         self::upgrade();
         self::assertSame('disabled', self::row4(5922)['user_pref_privacy_cookies']);
         self::assertSame('disabled', PrivacySwitches::fromRow(self::row4(5922))->cookies);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # CI only: answer my.prosper202.com, and my.tracking202.com, which versions
-# before 1.9.83 ask, from a local HTTPS stub, so a job that
+# before 1.9.80 ask, from a local HTTPS stub, so a job that
 # installs Prosper202 never sends traffic to production. Production rejects
 # unknown licence keys (since 2026-10-09) and CI's key is a test key, and the
 # installer checks the key before it creates the account.

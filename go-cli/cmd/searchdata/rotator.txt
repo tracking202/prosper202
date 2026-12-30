@@ -614,7 +614,7 @@ the first active rule whose criteria all match sends the visitor.
 Each rule needs a rule_name, at least one criterion (value ALL matches everyone) and at least one destination;
 a rule with more than one destination needs a weight on each, since the redirects split its visitors by weight whatever splittest says.
 An empty set, [], removes every rule;
-an object may also carry the other fields `rotator get --json` shows under data, written with the set in one transaction (both from server 1.9.81).
+an object may also carry the other fields `rotator get --json` shows under data, written with the set in one transaction (both from server 1.9.80).
 --dry-run answers the set as it would be stored and what would change, writing nothing.
 replace all redirector rules
 overwrite the rule set

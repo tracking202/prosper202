@@ -176,7 +176,7 @@ final class ExportStore
 
     /**
      * Failed jobs whose file is written and whose webhook did not take it:
-     * how a delivery failed before 1.9.82.
+     * how a delivery failed before 1.9.80.
      *
      * @return list<array<string, mixed>>
      */

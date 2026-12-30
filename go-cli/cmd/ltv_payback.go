@@ -66,7 +66,7 @@ var ltvPaybackCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				return withHint(err, "GET /reports/payback is served from Prosper202 1.9.81; upgrade the server. "+
+				return withHint(err, "GET /reports/payback is served from Prosper202 1.9.80; upgrade the server. "+
 					"`p202 ltv breakdown --by ppc_account` and `p202 ltv mrr` give its inputs on older ones.")
 			}
 			if errors.As(err, &apiErr) && apiErr.Status == 422 && params["gross_margin_pct"] == "" &&
@@ -335,7 +335,7 @@ var ltvPaybackRefitCmd = &cobra.Command{
 			}
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				return withHint(err, "POST /reports/payback/learning is served from Prosper202 1.9.81; upgrade the server.")
+				return withHint(err, "POST /reports/payback/learning is served from Prosper202 1.9.80; upgrade the server.")
 			}
 			if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				return withHint(err, "Another fit of this account is running (the message names it); run `p202 ltv payback refit` again once it ends, within a minute.")

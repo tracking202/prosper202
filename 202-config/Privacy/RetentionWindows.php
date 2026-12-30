@@ -6,7 +6,7 @@ namespace Prosper202\Privacy;
 
 /**
  * How long an account keeps each kind of record, in days, on its own row of
- * 202_users_pref (1.9.83). 0 keeps them, which is what every account starts
+ * 202_users_pref (1.9.80). 0 keeps them, which is what every account starts
  * with: an upgrade deletes nothing. AccountRetention carries them out hourly.
  *
  * The install's own click retention (user 1's, ClickRetention) applies to

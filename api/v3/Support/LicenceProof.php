@@ -22,7 +22,7 @@ use Prosper202\User\ApiKeyStore;
  *
  * The address is one the asker cannot choose (CLAUDE.md #16): where the
  * connection was approved, kept with its key, or for a connection approved
- * before 1.9.81 the owner's tracking domain. The request's Host decides
+ * before 1.9.80 the owner's tracking domain. The request's Host decides
  * nothing.
  */
 final class LicenceProof
@@ -153,7 +153,7 @@ final class LicenceProof
     /**
      * What the key may do in Setup, as an access. Read from the landing pages
      * area, which every release's connections hold; connections approved
-     * before 1.9.81 have no maxx area.
+     * before 1.9.80 have no maxx area.
      */
     private static function accessOf(Auth $auth): ?string
     {

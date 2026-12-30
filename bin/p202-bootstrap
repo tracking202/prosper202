@@ -7,7 +7,7 @@ declare(strict_types=1);
  * p202-bootstrap - unpack a checked Prosper202 release where there is nothing
  * yet. This one file needs PHP 8.3 with zip, and nothing else of Prosper202's.
  *
- *   php p202-bootstrap --zip=prosper202-1.9.83.zip --sha256=HEX --target=/var/www/track
+ *   php p202-bootstrap --zip=prosper202-1.9.80.zip --sha256=HEX --target=/var/www/track
  *
  * --sha256 is the digest GitHub shows beside the zip on the release page. It
  * proves the zip is the one published there and arrived whole; it is not a

@@ -62,7 +62,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         self::CONTROLLER => 'the API: each public method that reaches a write is held to ENTRY_POINTS',
         'tracking202/setup/rotator.php' => 'removes a redirector with every rule, criterion and destination it has',
         '202-config/functions-upgrade.php' => 'the upgrade ladder, moving stored destinations into their own table',
-        '202-config/Rotator/CriterionRepair.php' => 'the 1.9.81 upgrade rewriting a stored criterion value as Criterion::normalize(), which the redirects read the same',
+        '202-config/Rotator/CriterionRepair.php' => 'the 1.9.80 upgrade rewriting a stored criterion value as Criterion::normalize(), which the redirects read the same',
         '202-config/Links/RuleFailover.php' => 'turns an account\'s own rule off or on, no other column',
         '202-config/Rotator/RuleSplitTime.php' => 'sets split_set_at and no other column, on rules whose destination has a new address',
     ];

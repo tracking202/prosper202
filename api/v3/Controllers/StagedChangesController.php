@@ -96,7 +96,7 @@ final class StagedChangesController
      *   'api_signature'   -> zaxaa_api_signature only
      *   'bridge_config'   -> lpo_bridge_config only
      *   'revcontent_user' -> revcontent_user_id and revcontent_user_secret only,
-     *                        which 1.9.82 dropped; a proposal stored before it can still hold them
+     *                        which 1.9.80 dropped; a proposal stored before it can still hold them
      * The broader forms were measured and rejected: '_key' also matches
      * export_keyword*, user_pref_keyword and user_keyword_searched_or_bidded;
      * 'signature' also matches attribution_signature and signature_state;
@@ -403,14 +403,14 @@ final class StagedChangesController
     /**
      * The key the AI agent limits cover that proposed the change, or null
      * when a person or a key they do not cover did. A proposal a key made
-     * before 1.9.83 does not say which, so it counts as an agent's.
+     * before 1.9.80 does not say which, so it counts as an agent's.
      *
      * @param array<string, mixed> $change
      */
     private static function proposingAgent(array $change): ?string
     {
         if (!array_key_exists('agent', $change)) {
-            return (string) ($change['staged_by_key_ref'] ?? '') !== '' ? 'an API key, before 1.9.83' : null;
+            return (string) ($change['staged_by_key_ref'] ?? '') !== '' ? 'an API key, before 1.9.80' : null;
         }
 
         return is_string($change['agent']) ? $change['agent'] : null;

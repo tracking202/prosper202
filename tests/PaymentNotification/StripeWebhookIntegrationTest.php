@@ -291,7 +291,7 @@ final class StripeWebhookIntegrationTest extends TestCase
         self::q('RENAME TABLE 202_payment_references TO 202_payment_references_kept');
         try {
             self::q('DELETE FROM 202_version');
-            self::q("INSERT INTO 202_version SET version = '1.9.83'");
+            self::q("INSERT INTO 202_version SET version = '1.9.79'");
             self::assertOutcome('upgrade_pending', $this->send('checkout.session.completed', self::session()));
             self::assertSame(503, $this->status);
             self::assertSame([], self::conversions());

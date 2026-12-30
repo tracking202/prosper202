@@ -147,7 +147,7 @@ final class PartitionStrategy
     /**
      * How those tables were cut: partition => its upper bound, in order. The
      * last partition, without a bound, is p101; or emax, where an unreleased
-     * build of 1.9.82 cut p101 again at the edge's click ids.
+     * build of 1.9.80 cut p101 again at the edge's click ids.
      *
      * @return array<string, int>
      */

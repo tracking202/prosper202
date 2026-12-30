@@ -412,7 +412,7 @@ var userAPIKeyDeleteCmd = &cobra.Command{
 			}
 			if !apiKeyRef.MatchString(ref) {
 				return validationError("--ref must be a key's ref: 64 lower-case hex characters").
-					WithHint("%s", "`p202 user apikey list "+args[0]+"` shows each key's ref (servers from 1.9.84).")
+					WithHint("%s", "`p202 user apikey list "+args[0]+"` shows each key's ref (servers from 1.9.80).")
 			}
 			endpoint, key = endpoint+"/by-ref", ref
 		} else if key == "" {

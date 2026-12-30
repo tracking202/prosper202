@@ -33,7 +33,7 @@ final class SealedSecrets
     }
 
     /**
-     * Before the 1.9.84 upgrade nothing is read, and the notification fails
+     * Before the 1.9.80 upgrade nothing is read, and the notification fails
      * for the upgrade: its references have no table to be kept in yet.
      *
      * @return array<int, list<string>> account id => its secrets

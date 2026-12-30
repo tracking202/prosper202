@@ -278,7 +278,7 @@ func refusedAttributionFlags(err error, params map[string]string) error {
 	case "--keys":
 		return withHint(err, "This server can't pick rows by key yet (it predates --keys); drop --keys and page with --limit and --offset.")
 	}
-	return withHint(err, "This server can't narrow attribution to one traffic source yet (1.9.83 and later). Upgrade it, or drop %s: without it a value used on two sources is one row for both, and --group-by traffic_source gives each source account's own row.", refused[0])
+	return withHint(err, "This server can't narrow attribution to one traffic source yet (1.9.80 and later). Upgrade it, or drop %s: without it a value used on two sources is one row for both, and --group-by traffic_source gives each source account's own row.", refused[0])
 }
 
 var attrBreakdownCmd = &cobra.Command{

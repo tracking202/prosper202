@@ -77,7 +77,7 @@ Actions > Discovery Eval > Run workflow, on the branch to measure, or:
 
 ```bash
 gh workflow run discovery-eval.yml --ref my-help-edit \
-  -f compare_with=1.9.82 -f tuning_cases=24 -f held_out_cases=0 -f repeat=3 -f budget=45
+  -f compare_with=1.9.80 -f tuning_cases=24 -f held_out_cases=0 -f repeat=3 -f budget=45
 ```
 
 - `compare_with` is a branch or full commit without the edit. Its help is

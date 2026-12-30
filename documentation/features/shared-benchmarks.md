@@ -245,7 +245,7 @@ install needs PHP 8.3+, PHPUnit 9, `mysqli`, `curl`, `mbstring`,
 its compatible legacy PHP runtime (PHP 7.0 for PR #79) with `pdo_sqlite`.
 The backend reference for these assertions is PR #79 head
 `ba5b9d48bd28ca740470b01d166b890287898da4`; the install fix is based on
-`1.9.81` at `56b74325c69db6ecb8936184f3be4c9ea915d589`, after PR #626 merged.
+`1.9.80` at `56b74325c69db6ecb8936184f3be4c9ea915d589`, after PR #626 merged.
 
 For an existing backend clone, a separate checkout pins that reference:
 

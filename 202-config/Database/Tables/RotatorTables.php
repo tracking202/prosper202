@@ -53,7 +53,7 @@ final class RotatorTables
      * criteria all match sends the visitor (Prosper202\Rotator\RuleOrder).
      *
      * split_set_at: when the rule's split last changed (RuleSplitTime); NULL
-     * is not known, as for every rule from before 1.9.82.
+     * is not known, as for every rule from before 1.9.80.
      */
     public static function rotatorRules(): SchemaDefinition
     {

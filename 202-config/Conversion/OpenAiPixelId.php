@@ -54,7 +54,7 @@ final class OpenAiPixelId
     }
 
     /**
-     * The type's row, at its id, for the installer and the 1.9.81 upgrade
+     * The type's row, at its id, for the installer and the 1.9.80 upgrade
      * alike. INSERT IGNORE: a row already there is kept, and
      * seededAsExpected() says whether it is this one.
      */

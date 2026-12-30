@@ -1054,7 +1054,7 @@ template_top('API Integrations');
 					<?php } elseif ($pbAuth->switchAhead() !== null) { ?>
 						<div class="alert alert-warning" role="status" id="postback-auth-switch" data-postback-switch="<?php echo (int) $pbAuth->switchAhead(); ?>">
 							<strong><?php echo $e('From ' . date('M j, Y g:i a', $pbAuth->switchAhead()) . ', this account will require the token.'); ?></strong>
-							The 1.9.81 upgrade set this date for accounts it found accepting postbacks and pixels without it. From then,
+							The 1.9.80 upgrade set this date for accounts it found accepting postbacks and pixels without it. From then,
 							one that carries neither the token nor a signature is refused, nothing is recorded for it, and the Inbound
 							Log says why. The switch waits until the Inbound Log covers
 							<?php echo (int) \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::HOLD_WINDOW_DAYS; ?> full days
@@ -1063,7 +1063,7 @@ template_top('API Integrations');
 							again at any time.</div>
 					<?php } elseif ($pbAuth->switchedAt() !== null) { ?>
 						<p id="postback-auth-switched-on" data-postback-switch="<?php echo (int) $pbAuth->switchedAt(); ?>"><?php echo $e('The token has been required since ' . date('M j, Y g:i a', $pbAuth->switchedAt())
-							. ', when the switch announced after the 1.9.81 upgrade took effect. Choose Not required below to accept postbacks and pixels without it again.'); ?></p>
+							. ', when the switch announced after the 1.9.80 upgrade took effect. Choose Not required below to accept postbacks and pixels without it again.'); ?></p>
 					<?php } ?>
 					<?php
 					$pbOff = $pbAuth->mode === \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF;

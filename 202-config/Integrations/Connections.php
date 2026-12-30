@@ -312,7 +312,7 @@ final class Connections
     /** @return list<array<string, mixed>> */
     private function webhooks(?int $id): array
     {
-        // Read whole: extension_id arrives with 1.9.83's upgrade.
+        // Read whole: extension_id arrives with 1.9.80's upgrade.
         $rows = $this->rows("SELECT *, webhook_secret <> '' AS secret_set FROM 202_ltv_webhooks", 'webhook_id', $id);
         $optimizer = PairingWebhook::webhookId((string) ($this->prefs()['lpo_bridge_config'] ?? ''));
 

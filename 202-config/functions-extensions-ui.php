@@ -38,7 +38,7 @@ function p202_extension_slots(string $slot): array
             $read[$userId] = UiSlots::ofAccount(new Connection($db), $userId, time());
         } catch (\Throwable $e) {
             $read[$userId] = [];
-            // Before 1.9.83's upgrade there is no table, and nothing to show.
+            // Before 1.9.80's upgrade there is no table, and nothing to show.
             if (!Connection::isMysqlError($e, 1146, "doesn't exist")) {
                 error_log('p202: the extensions of user ' . $userId . ' could not be read for ' . $slot . ': ' . $e->getMessage());
             }

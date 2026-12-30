@@ -68,13 +68,13 @@ A key can be named when it is created, for what will use it: `"label"` in the bo
 
 From 1.9.80 each key in the list also carries `last_used_at` (when it last authenticated a request, to within five minutes; `null` when no use is recorded), `last_used_api` (`v1`, `v2` or `v3`), `last_used_client` (the `User-Agent` that request sent, as the client named itself) and `ends_at`. `ends_at` is set on a key that was replaced, in My Account › Personal Settings › API keys, with `POST /users/{id}/api-keys/replace` (body `{"api_key": "<the old key>"}`) or with `p202 user apikey rotate`: the replaced key keeps working for 24 hours and is refused with `401` from then on, with a message saying it was replaced. It stays in the list for seven days after it ends and is then removed. To end a key at once, delete it. Replace answers `409` for a key already replaced and for an AI app's key (connect the app again), and `403` to a scoped caller for a key broader than its own.
 
-From 1.9.82 each key also carries `device_name`: the device an app signed in on ([Signing an app in](35-app-sign-in.md)), or `null` for any other key. Such a key is ended with **Sign out this device** in My Account, by the app itself (`POST /connect/revoke`) or with `DELETE`; replacing it answers `409`.
+From 1.9.80 each key also carries `device_name`: the device an app signed in on ([Signing an app in](35-app-sign-in.md)), or `null` for any other key. Such a key is ended with **Sign out this device** in My Account, by the app itself (`POST /connect/revoke`) or with `DELETE`; replacing it answers `409`.
 
-From 1.9.84 each key also carries `ref`, which names it where the key itself is not known. It is the key's SHA-256 and signs in to nothing. `DELETE /users/{id}/api-keys/by-ref/{ref}` deletes that key; `p202 user apikey delete <user_id> --ref <ref>` does the same. With `?staged=1` the delete is proposed for a person to approve, which a delete that names the key itself cannot be: the proposal would show a working key to everyone who reviews it.
+From 1.9.80 each key also carries `ref`, which names it where the key itself is not known. It is the key's SHA-256 and signs in to nothing. `DELETE /users/{id}/api-keys/by-ref/{ref}` deletes that key; `p202 user apikey delete <user_id> --ref <ref>` does the same. With `?staged=1` the delete is proposed for a person to approve, which a delete that names the key itself cannot be: the proposal would show a working key to everyone who reviews it.
 
 ### What a key did
 
-From 1.9.82, Account › **Key activity** lists each API key and AI connection of yours with the areas it read, changed and proposed in and when, its latest single changes and proposals, and a Revoke button that ends it as API keys' own does. An admin can pick another user they may manage.
+From 1.9.80, Account › **Key activity** lists each API key and AI connection of yours with the areas it read, changed and proposed in and when, its latest single changes and proposals, and a Revoke button that ends it as API keys' own does. An admin can pick another user they may manage.
 
 - A read or a proposal counts when the API answered it. A change counts when it was made or may have been made: the client hung up, the answer was an error after the write, or an ad platform did not confirm it. A refused request (4xx) does not count.
 - A repeat answered from an earlier request (`idempotent_replay` or `duplicate`) does not count: it changed nothing. Applying a staged change counts as a change by the key that applied it. A `dry_run` counts as a read.
@@ -82,7 +82,7 @@ From 1.9.82, Account › **Key activity** lists each API key and AI connection o
 - Times are right to within five minutes: a key's further use of the same area inside five minutes is not written, so a busy key costs one write per area in that time.
 - The record is made as the request ends, after the answer is sent. Under PHP-FPM the client does not wait for it. Under other servers the client can wait for it, for about a second at most when another request holds the row. A record that cannot be made is logged. A PHP process that is killed outright records nothing.
 - Single changes come from the change feed: the newest 5,000 each of campaigns, categories, traffic sources, traffic source accounts, landing pages, text ads and tracking links, across the install. For other areas the page has only the time. A part of the feed, or the proposals, that cannot be read is named on the page.
-- Not there: changes made on the web pages (a person made them, not a key), anything before 1.9.82, and API v1 and v2 calls beyond the key's last use.
+- Not there: changes made on the web pages (a person made them, not a key), anything before 1.9.80, and API v1 and v2 calls beyond the key's last use.
 - A revoked key stays on the page for 30 days, marked **Revoked**, with who revoked it and when, and what it did up to then. Kept of the key itself are its name and its first four characters: no key, no hash. The hourly cron job removes the record after 30 days. A request still running when its key is revoked may not be in it. A key that was replaced leaves the page a week after it ends, and is not kept.
 - Revoking a key leaves its proposed changes waiting. The page says how many still wait and links to Proposed changes.
 - A proposed delete is answered with the record it would delete, and it counts as a proposal, not as a read.
@@ -248,7 +248,7 @@ link carries as `t202pubid`. Add `&t202pubid=<id>` to a tracking link to make
 it that user's publisher link; its clicks are credited to the user when they
 hold the Publisher role, the link's account may manage users, and that account
 gave them the role (`POST /users/{id}/roles`, User management) or made a
-publisher link for them in Get Links (since 1.9.81; the upgrade counts every
+publisher link for them in Get Links (since 1.9.80; the upgrade counts every
 pair that was credited before). Any other `t202pubid` credits no
 one, and the click is still recorded. Reports
 break down and filter by publisher ([Reports](11-reports.md)).
@@ -295,7 +295,7 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_pref_fast_postbacks` | `1` (a server postback is answered once it is checked and kept, and recorded right after), `0` (it is recorded, then answered; the default); see [Answer postbacks at once](10-conversions.md#answer-postbacks-at-once-user_pref_fast_postbacks) | Personal settings |
 | `user_pref_click_id_params` | the postback parameters your networks send an ad click id back in, comma-separated (`aff_sub3`), or `""` for none; see [Ad click id parameters](#ad-click-id-parameters-user_pref_click_id_params) below | Personal settings |
 | `user_pref_cloak_referer` | `origin`, `never` | Personal settings |
-| `user_pref_ad_settings` | `show_all`, `hide_all` (the offers panel). `hide_login` was removed in 1.9.81 and is refused naming its replacement: an admin of a paid install hides the sign-in page's ad on Account › Settings › Sign-in page ad | Personal settings |
+| `user_pref_ad_settings` | `show_all`, `hide_all` (the offers panel). `hide_login` was removed in 1.9.80 and is refused naming its replacement: an admin of a paid install hides the sign-in page's ad on Account › Settings › Sign-in page ad | Personal settings |
 | `user_account_currency` | a supported 3-letter code | Personal settings: **re-prices every campaign's payout** into it through the exchange-rate service, in the same transaction as the rest of the request; `502` and nothing written when the service gives no rate. Conversions already recorded keep the currency they were recorded in and are not converted; the answer says so under `currency_change` ([Currencies](../features/conversion-currency.md)) |
 | `user_pref_time_predefined` | `today`, `yesterday`, `last7`, `last14`, `last30`, `thismonth`, `lastmonth`, `thisyear`, `lastyear`, `alltime` | report pages |
 | `user_pref_limit` | `10`, `25`, `50`, `75`, `100`, `150`, `200` | report pages |
@@ -324,7 +324,7 @@ role (`principal.ltv.settings_write` on [`/capabilities`](17-capabilities.md)).
 
 ### Privacy (`user_pref_privacy`)
 
-From 1.9.83 the setting is three switches, each `disabled`, `eu` or `all`:
+From 1.9.80 the setting is three switches, each `disabled`, `eu` or `all`:
 
 | Switch | For a visitor it holds back |
 | ------ | --------------------------- |
@@ -464,7 +464,7 @@ How a landing page asks the visitors the privacy setting holds back
 
 - `user_pref_consent_banner`: the landing page script's own banner, with
   equal Accept and Reject buttons, the wording above, and a way to change the
-  choice afterwards. An account made from 1.9.81 on starts with it on; one
+  choice afterwards. An account made from 1.9.80 on starts with it on; one
   made before starts with it off, so a page that already asks with a tool of
   its own does not get a second banner. With it off and no tool, a held-back
   visitor is never asked, and so never linked.

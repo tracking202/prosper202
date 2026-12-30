@@ -15,7 +15,7 @@ use Tests\Support\SourceScan;
  * to 1.9.79 or since, and a new one would only ever reach a retired
  * endpoint.
  *
- * 1.9.82 dropped the RevContent credentials (202_users_pref's
+ * 1.9.80 dropped the RevContent credentials (202_users_pref's
  * revcontent_user_id and revcontent_user_secret). The other columns and
  * tables those features wrote (202_users_pref.facebook_ads_linked,
  * 202_ad_network_feeds' revcontent_boost_id and facebook_ad_set_id,

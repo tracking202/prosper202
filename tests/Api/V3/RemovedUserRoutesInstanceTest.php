@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
  * does — against a running instance: P202_BASE with the Super user's REST
  * key in P202_API_KEY.
  *
- * Measured on 1.9.81 before the fix, for a removed user: GET and PUT
+ * Measured on 1.9.80 before the fix, for a removed user: GET and PUT
  * /preferences answered 200 and PUT wrote, GET /api-keys answered 200 and
  * POST minted a key (for an id no user had, too), and the click filter's
  * routes answered 200 and wrote. The routes are every one index.php serves

@@ -42,7 +42,7 @@ func hintReferralError(err error) error {
 		if strings.HasPrefix(apiErr.Message, "No referrer") {
 			return withHint(err, "Check the id against the token's first 12 characters, or ask the referrer to run `p202 referral register`.")
 		}
-		return withHint(err, "`p202 referral settings` shows whether this server has referral tokens (1.9.83 and later); a click gets its ledger record within minutes of the cron job running.")
+		return withHint(err, "`p202 referral settings` shows whether this server has referral tokens (1.9.80 and later); a click gets its ledger record within minutes of the cron job running.")
 	}
 	return err
 }

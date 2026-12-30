@@ -175,7 +175,7 @@ final class PostbackAuthController
     {
         return [
             'mode' => $settings->mode->value,
-            // The switch the 1.9.81 upgrade set: ahead under off, passed under token.
+            // The switch the 1.9.80 upgrade set: ahead under off, passed under token.
             'token_required_from' => $settings->tokenRequiredFrom,
             'token' => $settings->token,
             'token_created_at' => $settings->tokenCreatedAt,

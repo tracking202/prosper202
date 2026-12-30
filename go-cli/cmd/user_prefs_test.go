@@ -178,7 +178,7 @@ func TestUserPrefsUpdateRefusesAChoiceTheServerDoesNotOfferBeforeAnyRequest(t *t
 }
 
 // hide_login hid nothing (the sign-in page has no signed-in user) and was
-// removed in 1.9.81: refused before any request, naming its replacement.
+// removed in 1.9.80: refused before any request, naming its replacement.
 func TestUserPrefsUpdateRefusesHideLoginNamingTheInstallSetting(t *testing.T) {
 	_, seen := goalServer(t, 200, `{"data":{}}`)
 	_, _, err := executeCommand("user", "prefs", "update", "1", "--user-pref-ad-settings", "hide_login")

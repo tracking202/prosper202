@@ -106,9 +106,9 @@ func privacyRequestError(err error, body map[string]interface{}, deleting bool) 
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == 404 {
 		if _, ok := body["request_id"]; ok {
-			return withHint(err, "List the requests with `p202 privacy requests`. If that is a 404 too, this server has no privacy API: upgrade Prosper202 to 1.9.83.")
+			return withHint(err, "List the requests with `p202 privacy requests`. If that is a 404 too, this server has no privacy API: upgrade Prosper202 to 1.9.80.")
 		}
-		return withHint(err, "This server has no privacy API: upgrade Prosper202 to 1.9.83.")
+		return withHint(err, "This server has no privacy API: upgrade Prosper202 to 1.9.80.")
 	}
 	var reqErr *api.RequestError
 	if deleting && ((errors.As(err, &apiErr) && apiErr.Status >= 500) || errors.As(err, &reqErr)) {

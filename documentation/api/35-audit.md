@@ -9,7 +9,7 @@ Entries are only ever added. Each carries a hash of the one before it, so a
 change made to the log later shows in `GET /audit/verify`.
 
 The same log is in the Go CLI: `p202 audit list`, `p202 audit verify`,
-`p202 audit retention`. It is kept from 1.9.83; changes made before that are
+`p202 audit retention`. It is kept from 1.9.80; changes made before that are
 not in it.
 
 ## Who reads it
@@ -134,7 +134,7 @@ so neither is there without the other, and the page or the API answers an
 error. An entry for a staged change or a sync job is stored first; if the
 change then fails, a second entry with `details.status` = `not_made` follows.
 
-There is one exception: between copying the files of 1.9.83 and running its
+There is one exception: between copying the files of 1.9.80 and running its
 database upgrade the log's tables do not exist. Changes go through then, and
 the PHP error log names each one.
 

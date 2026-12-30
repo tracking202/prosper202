@@ -7,7 +7,7 @@ namespace Tests\Upgrade;
 use PHPUnit\Framework\TestCase;
 
 /**
- * What 1.9.83 adds for privacy, taken off an installed schema and put back by
+ * What 1.9.80 adds for privacy, taken off an installed schema and put back by
  * the ladder: every table named here is then the installer's, column for
  * column and key for key.
  *
@@ -17,7 +17,7 @@ final class PrivacySchemaUpgradeIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    /** table => what a 1.9.82 install lacks: its columns and keys, or null for the whole table */
+    /** table => what a 1.9.80 install lacks: its columns and keys, or null for the whole table */
     private const ADDED = [
         '202_click_consent_states' => null,
         '202_conversion_logs' => ['consent_state'],
@@ -74,7 +74,7 @@ final class PrivacySchemaUpgradeIntegrationTest extends TestCase
             }
         }
         self::q('DELETE FROM 202_version');
-        self::row('202_version', ['version' => '1.9.82']);
+        self::row('202_version', ['version' => '1.9.79']);
     }
 
     private static function upgrade(): void
@@ -109,7 +109,7 @@ final class PrivacySchemaUpgradeIntegrationTest extends TestCase
         self::assertNotSame($installed, self::schema());
         self::upgrade();
         self::assertSame($installed, self::schema());
-        self::q("UPDATE 202_version SET version = '1.9.82'");
+        self::q("UPDATE 202_version SET version = '1.9.79'");
         self::upgrade();
         self::assertSame($installed, self::schema(), 'a second run changes nothing');
     }

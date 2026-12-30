@@ -30,9 +30,16 @@ use Prosper202\Database\Tables\TrackingTables;
 use Prosper202\Database\Tables\UserTables;
 
 /**
- * Takes a database an earlier build of this version stamped through the
+ * Takes a database an early build of this version stamped through the
  * version's upgrade step again. The ladder compares versions, so without this
  * such a database never gets what the step gained after it was stamped.
+ *
+ * Work first numbered 1.9.81 to 1.9.84 is part of 1.9.80, and none of the
+ * four was released, so a database stamped with one of them is an early build
+ * of this version and not a newer one: it takes the step again and is stamped
+ * 1.9.80. Those builds recorded themselves as schema-<version>. PREFIX is
+ * another, so a released 1.9.81 to come is told from them by its record; its
+ * own STAMPED must list these numbers too.
  *
  * 202_schema_repairs holds, under trigger(), the revision() of the last build
  * whose step finished here; the installer and a finished upgrade write it.
@@ -49,13 +56,20 @@ use Prosper202\Database\Tables\UserTables;
 final class PrereleaseRepair
 {
     /** The stored version whose step is the first one taken again. */
-    public const string REPLAY_FROM = '1.9.80';
+    public const string REPLAY_FROM = '1.9.79';
 
-    /** The untagged versions a build can have stamped; the last is the code's. */
-    public const array STAMPED = ['1.9.81', '1.9.82', '1.9.83', '1.9.84'];
+    /** The versions an unreleased build can have stamped; the first is the code's. */
+    public const array STAMPED = ['1.9.80', '1.9.81', '1.9.82', '1.9.83', '1.9.84'];
 
     /** What the step does besides making tables, and which form of it. */
     public const array DATA_STEPS = [
+        '_upgrade_1956_baseline' => 1,
+        '_upgrade_purlink_carryover' => 1,
+        '_upgrade_campaign_currency_notice' => 1,
+        '_upgrade_currency_history_start' => 1,
+        '_upgrade_postback_auth_table' => 1,
+        '_upgrade_seed_bot202_facebook_pixel_lookups' => 1,
+        '_upgrade_complete_landing_page_urls' => 1,
         '_upgrade_openai_pixel_type' => 1,
         '_upgrade_shopify_secret_into_store' => 1,
         '_upgrade_publisher_grants' => 1,
@@ -63,6 +77,7 @@ final class PrereleaseRepair
         '_upgrade_schedule_postback_token' => 1,
         '_upgrade_trim_rotator_criteria' => 1,
         '_upgrade_drop_revcontent_credentials' => 1,
+        '_upgrade_consent_banner' => 1,
         '_upgrade_privacy_switches' => 1,
         'OutboxSchema::repair' => 1,
         'SettlementSchema::repair' => 1,
@@ -74,7 +89,7 @@ final class PrereleaseRepair
         'OpenAiDeliverySchema::repair' => 1,
     ];
 
-    private const string PREFIX = 'schema-';
+    private const string PREFIX = 'upgrade-';
 
     private static ?string $revision = null;
 
@@ -90,7 +105,7 @@ final class PrereleaseRepair
 
     private static function version(): string
     {
-        return self::STAMPED[count(self::STAMPED) - 1];
+        return self::STAMPED[0];
     }
 
     /** What this build's step brings a database to. */
@@ -125,7 +140,7 @@ final class PrereleaseRepair
      * Whether a database stored at $storedVersion has to take the step again.
      * False for any version not in STAMPED: an older one climbs the ladder
      * anyway, and a newer one is not this code's to change. Nor is one a newer
-     * build finished and an older one then set back: its record says so.
+     * release finished, whatever version it is stored at: its record says so.
      *
      * @throws QueryException when the record cannot be read
      */
@@ -136,12 +151,13 @@ final class PrereleaseRepair
         }
         $recorded = self::recorded($db);
         foreach (array_keys($recorded) as $trigger) {
-            if (version_compare(substr($trigger, strlen(self::PREFIX)), self::version(), '>')) {
+            if (str_starts_with($trigger, self::PREFIX)
+                && version_compare(substr($trigger, strlen(self::PREFIX)), self::version(), '>')) {
                 return false;
             }
         }
 
-        return ($recorded[self::trigger()] ?? null) !== self::revision();
+        return $storedVersion !== self::version() || ($recorded[self::trigger()] ?? null) !== self::revision();
     }
 
     /** needed() for a caller already answering a failure: null when it cannot tell. */

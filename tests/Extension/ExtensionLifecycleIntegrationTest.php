@@ -54,7 +54,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
     {
         self::connectScratch();
         if (!defined('PROSPER202_VERSION')) {
-            define('PROSPER202_VERSION', '1.9.83');
+            define('PROSPER202_VERSION', '1.9.80');
         }
     }
 
@@ -261,7 +261,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
     public function testACoreItWasNotMadeForQuarantinesItAndAVersionThatFitsEndsThat(): void
     {
         $credentials = $this->activate();
-        self::q("UPDATE 202_extensions SET checked_for = '1.9.82/1.0'");
+        self::q("UPDATE 202_extensions SET checked_for = '1.9.79/1.0'");
         $conn = new Connection(self::$db);
         $without = new CompatibilitySweep($conn, ['learning' => false]);
         self::assertSame(['quarantined' => 1, 'restored' => 0, 'unchanged' => 0, 'failed' => 0], $without->run(time()));
@@ -425,7 +425,7 @@ final class ExtensionLifecycleIntegrationTest extends TestCase
         self::assertSame('202-account/extensions.php', $shown['settings']);
         self::assertNotNull($shown['test']);
 
-        self::q("UPDATE 202_extensions SET checked_for = '1.9.82/1.0'");
+        self::q("UPDATE 202_extensions SET checked_for = '1.9.79/1.0'");
         (new CompatibilitySweep($conn, ['learning' => false]))->run(time());
         $sent = 0;
         $report = (new WebhookDispatcher($conn, static function () use (&$sent): array {

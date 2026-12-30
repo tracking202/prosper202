@@ -214,7 +214,7 @@ not followed.
 not for the others. `upgrade` and `verify` add what the install says, as counts and
 without names: `core_files_changed` (files of the application that are not the
 release's; for an upgrade, just before it), `extensions_enabled` and
-`extensions_failing`. An install before 1.9.84 says none of them, and none is
+`extensions_failing`. An install before 1.9.80 says none of them, and none is
 sent. `error` is one line of at most 500 characters.
 
 A result that was not delivered is kept and sent again, and so is one refused
@@ -250,7 +250,7 @@ A control plane that cannot be reached changes nothing on the server either.
 No release carries the agent yet. From a checkout, with Go 1.27.5:
 
 ```bash
-cd agent && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=1.9.83" -o p202-agent .
+cd agent && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=1.9.80" -o p202-agent .
 sudo useradd --system --home-dir /var/lib/p202-agent --shell /usr/sbin/nologin p202-agent
 sudo install -m 0755 p202-agent /usr/local/bin/
 sudo install -D -m 0644 ../bin/p202-bootstrap /usr/local/lib/p202-agent/p202-bootstrap

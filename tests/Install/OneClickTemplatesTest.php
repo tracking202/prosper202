@@ -25,7 +25,7 @@ final class OneClickTemplatesTest extends TestCase
     {
         $this->out = sys_get_temp_dir() . '/p202-one-click-' . bin2hex(random_bytes(8));
         $sha = str_repeat('ab', 32);
-        self::assertSame(0, $this->make("--version 1.9.83 --sha256 {$sha} --out " . escapeshellarg($this->out)));
+        self::assertSame(0, $this->make("--version 1.9.80 --sha256 {$sha} --out " . escapeshellarg($this->out)));
 
         $files = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($this->out, \FilesystemIterator::SKIP_DOTS)
@@ -39,7 +39,7 @@ final class OneClickTemplatesTest extends TestCase
         self::assertSame(11, $seen);
         foreach (['render/render.yaml', 'railway/railway.ts', 'docker/docker-compose.yaml'] as $template) {
             $text = (string) file_get_contents("{$this->out}/{$template}");
-            self::assertStringContainsString('ghcr.io/tracking202/prosper202:1.9.83', $text);
+            self::assertStringContainsString('ghcr.io/tracking202/prosper202:1.9.80', $text);
             $this->assertSettingsAreRead($template, $text);
         }
         $cloud = (string) file_get_contents("{$this->out}/hetzner/cloud-init.yaml");
@@ -55,7 +55,7 @@ final class OneClickTemplatesTest extends TestCase
     {
         $out = escapeshellarg(sys_get_temp_dir() . '/p202-one-click-refused');
         self::assertSame(2, $this->make('--version latest --sha256 ' . str_repeat('ab', 32) . " --out {$out}"));
-        self::assertSame(2, $this->make("--version 1.9.83 --sha256 abc --out {$out}"));
+        self::assertSame(2, $this->make("--version 1.9.80 --sha256 abc --out {$out}"));
         self::assertDirectoryDoesNotExist(sys_get_temp_dir() . '/p202-one-click-refused');
     }
 

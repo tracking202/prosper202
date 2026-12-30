@@ -530,7 +530,7 @@ final class RenewalTest extends TestCase
             $this->state(...),
             fn (): string => $this->key,
             $this->licence()->take(...),
-            '1.9.83',
+            '1.9.80',
             fn (): int => $this->clock
         );
     }
