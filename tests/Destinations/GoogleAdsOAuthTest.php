@@ -57,7 +57,7 @@ final class GoogleAdsOAuthTest extends TestCase
 
     public function testTheConsentUrlAsksForOfflineAdsAccess(): void
     {
-        $url = GoogleAdsOAuth::authorisationUrl('1234-abcd.apps.googleusercontent.com', 'https://track.example.com/tracking202/setup/destination-oauth.php', 'v1.s');
+        $url = GoogleAdsOAuth::authorisationUrl('1234-abcd.apps.googleusercontent.com', 'https://track.example.com/tracking202/setup/destination-oauth.php', 'v1.s', GoogleAdsOAuth::scope([]));
         self::assertStringStartsWith('https://accounts.google.com/o/oauth2/v2/auth?', $url);
         parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
         self::assertSame([
@@ -95,7 +95,7 @@ final class GoogleAdsOAuthTest extends TestCase
         $sent = null;
         $answer = self::oauth(['body' => '{"access_token":"ya29.a","refresh_token":"1//refresh","expires_in":3599}'], $sent)
             ->exchange('4/code', 'cid.apps.googleusercontent.com', 'GOCSPX-secret', 'https://track.example.com/cb');
-        self::assertSame(['refresh_token' => '1//refresh', 'error' => null], $answer);
+        self::assertSame(['refresh_token' => '1//refresh', 'scope' => null, 'error' => null], $answer);
         self::assertSame(GoogleAdsOAuth::TOKEN_URL, $sent[CURLOPT_URL]);
         parse_str((string) $sent[CURLOPT_POSTFIELDS], $form);
         self::assertSame(['grant_type' => 'authorization_code', 'code' => '4/code', 'client_id' => 'cid.apps.googleusercontent.com', 'client_secret' => 'GOCSPX-secret', 'redirect_uri' => 'https://track.example.com/cb'], $form);

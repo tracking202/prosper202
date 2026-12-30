@@ -40,7 +40,7 @@ final class PrereleaseRepairIntegrationTest extends TestCase
             . ' 202_proposal_notices, 202_repeat_visit_backfill, 202_repeat_visit_outcomes, 202_repeat_visit_superseded,'
             . ' 202_revenue_reference_repairs, 202_setup_checks, 202_edge_keys, 202_edge_clicks,'
             . ' 202_edge_state, 202_edge_refusals, 202_edge_deliveries, 202_edge_config, 202_edge_config_changes,'
-            . ' 202_outbox, 202_delivery_receivers',
+            . ' 202_outbox, 202_delivery_receivers, 202_destination_verdicts',
         'ALTER TABLE 202_api_keys DROP COLUMN device_name',
         'ALTER TABLE 202_campaign_goals DROP COLUMN payable',
         'ALTER TABLE 202_attribution_rollup DROP PRIMARY KEY, DROP COLUMN currency,'

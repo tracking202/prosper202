@@ -59,7 +59,14 @@ final class GoogleAdsOAuthCallback
         if ($answer['refresh_token'] === null) {
             return $refused('Google Ads was not connected: ' . GoogleAdsOAuth::redact((string) $answer['error'], [$credentials['developer_token'] ?? null, $credentials['oauth_client_secret'] ?? null]));
         }
-        if (!$this->store->authorise($userId, $destinationId, $answer['refresh_token'], $now)) {
+        // Google leaves the scope out when it is the one that was asked for.
+        $asked = GoogleAdsOAuth::scope($destination['settings']);
+        $granted = $answer['scope'] ?? $asked;
+        $needed = GoogleAdsDestination::api($destination['settings']) === GoogleDataManager::DATA_MANAGER ? GoogleDataManager::SCOPE : GoogleAdsOAuth::SCOPE;
+        if (!GoogleAdsOAuth::grants($granted, $needed)) {
+            return $refused('Google Ads was not connected: the permission to send conversions was not allowed on Google\'s consent screen. Connect again and tick every permission Google lists.');
+        }
+        if (!$this->store->authorise($userId, $destinationId, $answer['refresh_token'], $now, [GoogleAdsDestination::GRANTED_SCOPE => $granted])) {
             return ['ok' => false, 'text' => 'That destination is not one of yours, or was deleted.', 'destination_id' => 0];
         }
 
