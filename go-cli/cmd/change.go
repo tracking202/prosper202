@@ -154,13 +154,20 @@ func applyAnswerLost(err error) bool {
 
 // applyHint says how to find out what became of an apply whose answer was lost.
 func applyHint(err error, id string) error {
-	if hint := adGroupCreateReconcileHint(err, "", ""); hint != "" {
+	if hint := lostApplyHint(err, id); hint != "" {
 		return withHint(err, "%s", hint)
 	}
-	if applyAnswerLost(err) {
-		return withHint(err, "The change may have been applied. Run `p202 change show %s --json` and read its status and last_error before applying it again.", id)
-	}
 	return err
+}
+
+func lostApplyHint(err error, id string) string {
+	if hint := adGroupCreateReconcileHint(err, "", ""); hint != "" {
+		return hint
+	}
+	if applyAnswerLost(err) {
+		return fmt.Sprintf("The change may have been applied. Run `p202 change show %s --json` and read its status and last_error before applying it again.", id)
+	}
+	return ""
 }
 
 var changeDiscardCmd = &cobra.Command{
@@ -321,6 +328,11 @@ func resolveChanges(c *api.Client, ids []string, act, past string) (result error
 			}
 			failed++
 			fmt.Fprintf(&failures, "Failed to %s %s: %v\n", act, id, err)
+			if act == "apply" {
+				if hint := lostApplyHint(err, id); hint != "" {
+					fmt.Fprintf(&failures, "  %s\n", hint)
+				}
+			}
 			continue
 		}
 		doneIDs = append(doneIDs, id)

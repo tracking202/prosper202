@@ -463,6 +463,31 @@ func TestSeveralChangesAreAppliedWithOneAnswer(t *testing.T) {
 	}
 }
 
+// Of several, the one whose answer was lost may have been made: it is said of
+// that one, and not of one the server refused.
+func TestALostAnswerAmongSeveralPointsAtItsChange(t *testing.T) {
+	f := &removalInstall{answer: func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.Method != http.MethodPost:
+			return false
+		case strings.Contains(r.URL.Path, "chg_lost"):
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_, _ = w.Write([]byte("<html></html>"))
+		case strings.Contains(r.URL.Path, "chg_no"):
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":true,"status":409,"message":"chg_no is applied"}`))
+		default:
+			_, _ = w.Write([]byte(`{"data":{"change":{"change_id":"done","status":"applied"}}}`))
+		}
+		return true
+	}}
+	f.start(t)
+	_, _, err := executeCommand("change", "apply", "chg_ok", "chg_lost", "chg_no", "--force", "--json")
+	if exitCodeForError(err) != ExitPartialFailure || !strings.Contains(err.Error(), "p202 change show chg_lost --json") || strings.Contains(err.Error(), "change show chg_no") {
+		t.Fatalf("err %v", err)
+	}
+}
+
 // The client's list of removing writes is the server's, both ways.
 func TestRemovingWritesAreTheServers(t *testing.T) {
 	src, err := os.ReadFile(repoPath("202-config", "AgentGuard", "RouteTool.php"))
