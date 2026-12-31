@@ -10,8 +10,8 @@ namespace Prosper202\AgentGuard;
  *
  * Every write a guarded key makes through the API is one of these tools
  * (RouteTool): pausing or turning on a ChatGPT Ads campaign, ad group or ad,
- * setting its tracking template or event settings, a delete, or any other
- * change to setup. A tool for one area (`campaigns.write`,
+ * setting an ad group's bid target, setting a tracking template or event
+ * settings, deleting, or another setup change. A tool for one area (`campaigns.write`,
  * `rotators.delete`) takes the place of the general one when the policy
  * names it. Tools an agent runs elsewhere (an ad platform's own budget or
  * bid tools) are added under their own names and checked with
@@ -28,6 +28,7 @@ final class Policy
     public const ENABLE_TOOLS = ['ad_campaign_activate', 'ad_group_activate', 'ad_activate'];
     public const TEMPLATE_TOOL = 'ad_tracking_template';
     public const EVENT_SETTINGS_TOOL = 'ad_event_settings';
+    public const AD_GROUP_TARGET_TOOL = 'ad_group_set_target';
     public const DELETE_TOOL = 'delete';
     public const SETUP_TOOL = 'setup_change';
 
@@ -67,6 +68,9 @@ final class Policy
         }
         $tools[self::TEMPLATE_TOOL] = ['kind' => 'other', 'action' => 'allow'];
         $tools[self::EVENT_SETTINGS_TOOL] = ['kind' => 'other', 'action' => 'allow'];
+        $tools[self::AD_GROUP_TARGET_TOOL] = [
+            'kind' => 'bid', 'action' => 'check', 'campaign_arg' => 'object_id', 'value_arg' => 'target_micros', 'scale' => 1000000,
+        ];
         $tools[self::DELETE_TOOL] = ['kind' => 'delete', 'action' => 'ask'];
         $tools[self::SETUP_TOOL] = ['kind' => 'other', 'action' => 'allow'];
 

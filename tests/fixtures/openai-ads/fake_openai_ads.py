@@ -39,7 +39,9 @@ Control (for whoever drives it):
   POST /control/answer                  {"status": 503, "body": "...", "retry_after": "120"}: every /v1 request answers
                                         that status and raw body (an outage, a rate limit, a refusal, an answer it
                                         does not document), with that Retry-After header when given, until the reset;
-                                        with "path": "/v1/..." only requests to that path
+                                        with "path": "/v1/..." only requests to that path. With "lost": "POST", only
+                                        the next request of that method, which is carried out all the same: a write
+                                        that landed and whose answer was lost
 
 Usage: fake_openai_ads.py --port 8242 --tls-dir DIR [--api-key KEY]
 It writes DIR/cert.pem (self-signed for 127.0.0.1, localhost and bzr.openai.com: the CA the
@@ -78,7 +80,7 @@ SEED = {
     ],
     'ad_groups': [
         {'id': 'adgrp_201', 'campaign_id': 'cmpn_101', 'created_at': 1735689600, 'updated_at': 1735862400, 'name': 'Running shoes',
-         'description': None, 'context_hints': [], 'status': 'active', 'bidding_config': {}, 'landing_page_configuration': None,
+         'description': None, 'context_hints': [], 'status': 'active', 'bidding_config': {'billing_event_type': 'click'}, 'landing_page_configuration': None,
          'serving_issues': []},
     ],
     'ads': [
@@ -93,6 +95,14 @@ SEED = {
     'insights': {'cmpn_101': (1200, 36, 18.42), 'cmpn_102': (980, 29, 14.86)},
 }
 LEVELS = {'campaigns', 'ad_groups', 'ads'}
+
+
+def target_bid(config):
+    """A bid as an ad group answers it: a target strategy is read back as target_strategy."""
+    config = dict(config)
+    if config.get('strategy') in ('target_cpa', 'target_cpc'):
+        config['target_strategy'] = config.pop('strategy')
+    return config
 
 
 class State:
@@ -230,9 +240,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.control(method, path)
             body = self.body() if method == 'POST' else {}
             auth = self.headers.get('Authorization', '')
-            if STATE.forced is not None and STATE.forced.get('path') in (None, path):
+            lost = STATE.forced.get('lost') if STATE.forced is not None else None
+            if STATE.forced is not None and STATE.forced.get('path') in (None, path) and lost in (None, method):
+                if lost:
+                    STATE.idempotent[self.headers.get('Idempotency-Key')] = self.dispatch(method, path, query, body)[1]
                 STATE.requests.append({'method': method, 'path': path, 'query': url.query, 'forced': STATE.forced['status']})
-                return self.raw(STATE.forced['status'], STATE.forced['body'], STATE.forced.get('retry_after'))
+                forced = STATE.forced
+                STATE.forced = None if lost else forced
+                return self.raw(forced['status'], forced['body'], forced.get('retry_after'))
             if path == '/v1/events' and method == 'POST':
                 return self.events(query, body, auth)
             STATE.requests.append({'method': method, 'path': path, 'query': url.query, 'body': body,
@@ -314,6 +329,12 @@ class Handler(BaseHTTPRequestHandler):
         level, oid, action = match.groups()
         rows = d[level]
         if oid is None:
+            if method == 'POST' and level == 'ad_groups':
+                STATE.counter += 1
+                row = {'id': 'adgrp_%d' % STATE.counter, 'description': None, 'serving_issues': []}
+                row.update(body, bidding_config=target_bid(body.get('bidding_config') or {}))
+                rows.append(row)
+                return 200, row
             if method != 'GET':
                 return 405, {'error': {'message': 'Creating is not part of this stand-in'}}
             parent = {'ad_groups': 'campaign_id', 'ads': 'ad_group_id'}.get(level)
@@ -341,6 +362,10 @@ class Handler(BaseHTTPRequestHandler):
                         return 400, {'error': {'message': 'Invalid landing_page_configuration.query_string_template: landing page'
                                                ' query string template contains reserved query parameter(s): ' + repr(reserved)}}
                 row[field] = body[field]
+        if level == 'ad_groups' and 'context_hints' in body:
+            row['context_hints'] = body['context_hints']
+        if level == 'ad_groups' and 'bidding_config' in body:
+            row['bidding_config'] = target_bid(body['bidding_config'])
         return 200, row
 
     def events(self, query, body, auth):
@@ -383,7 +408,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(400, {'error': {'message': 'status (a number) and body (a string) are required'}})
             if body.get('retry_after') is not None and not isinstance(body['retry_after'], str):
                 return self.answer(400, {'error': {'message': 'retry_after is a string (seconds or an HTTP-date)'}})
-            STATE.forced = {'status': body['status'], 'body': body['body'], 'retry_after': body.get('retry_after'), 'path': body.get('path')}
+            STATE.forced = {'status': body['status'], 'body': body['body'], 'retry_after': body.get('retry_after'), 'path': body.get('path'), 'lost': body.get('lost')}
             return self.answer(200, STATE.forced)
         if path == '/control/requests' and method == 'GET':
             return self.answer(200, {'requests': STATE.requests})

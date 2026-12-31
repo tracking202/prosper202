@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Prosper202\AgentGuard;
 
+use Prosper202\AdPlatforms\AdConnectionInputException;
+use Prosper202\AdPlatforms\OpenAiAds\OpenAiAdsCampaigns;
+
 /**
  * The tool an API write is, as the guard's policy names it, with the
  * arguments the guard reads from it. A write to an area may be named for
@@ -21,6 +24,8 @@ final class RouteTool
         'text' => 'A person must apply the Google Ads location changes from the Geo Confidence report.'];
     private const GOOGLE_ADS_GEO_BIDS_ROUTE = '#^/destinations/[^/]+/google-ads/geo-bids$#D';
     private const AD_OBJECT = '#^/ad-connections/([1-9][0-9]*)/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings)$#D';
+    private const AD_GROUP_TARGET = '#^/ad-connections/([1-9][0-9]*)/ad-groups/([^/]+)/target$#D';
+    private const AD_GROUP_CREATE = '#^/ad-connections/([1-9][0-9]*)/campaigns/([^/]+)/ad-groups$#D';
     /**
      * Writes not sent as DELETE that remove what they name, or set what is
      * removed later: each is checked as a delete. A rule set replaces every
@@ -51,13 +56,37 @@ final class RouteTool
 
     /**
      * @param array<string, mixed> $policy
-     * @param array<string, mixed> $body the request's body, for a write whose body decides whether it removes
-     * @return array{tool: string, args: array<string, string|int>}
+     * @param array<string, mixed> $body the request body
+     * @param array<string, mixed>|null $preview the server's saved preview, when applying a staged write
+     * @return array{tool: string, args: array<string, string|int|null>}
      */
-    public static function of(string $method, string $path, string $area, array $policy, array $body = []): array
+    public static function of(string $method, string $path, string $area, array $policy, array $body = [], ?array $preview = null): array
     {
         $method = strtoupper($method);
         $tools = is_array($policy['tools'] ?? null) ? $policy['tools'] : [];
+        if ($method === 'POST' && preg_match(self::AD_GROUP_TARGET, $path, $m) === 1) {
+            $args = ['connection_id' => (int) $m[1], 'level' => 'ad-groups', 'object_id' => rawurldecode($m[2])];
+            try {
+                $args['target_micros'] = OpenAiAdsCampaigns::micros($body['target'] ?? null, 'target');
+            } catch (AdConnectionInputException) {
+                // The guard's bid check refuses a request with no usable amount.
+            }
+
+            return ['tool' => Policy::AD_GROUP_TARGET_TOOL, 'args' => $args];
+        }
+        $newGroup = [];
+        if ($method === 'POST' && preg_match(self::AD_GROUP_CREATE, $path, $m) === 1) {
+            $newGroup = self::newGroupArgs((int) $m[1], $body, $preview);
+            // Anything but paused is held as active (#11): the handler refuses
+            // an unknown status, and a saved preview without one is not paused.
+            $status = $preview === null ? ($body['status'] ?? 'paused') : ($preview['create']['status'] ?? null);
+            if ($status !== 'paused') {
+                return [
+                    'tool' => 'ad_group_activate',
+                    'args' => ['connection_id' => (int) $m[1], 'level' => 'campaigns', 'object_id' => rawurldecode($m[2])] + $newGroup,
+                ];
+            }
+        }
         if ($method === 'POST' && preg_match(self::AD_OBJECT, $path, $m) === 1) {
             $level = ['campaigns' => 'campaign', 'ad-groups' => 'group', 'ads' => ''][$m[2]];
             $tool = match ($m[4]) {
@@ -77,11 +106,70 @@ final class RouteTool
             : [$area . '.write', Policy::SETUP_TOOL];
         foreach ($candidates as $name) {
             if (array_key_exists($name, $tools)) {
-                return ['tool' => $name, 'args' => ['method' => $method, 'path' => $path]];
+                return ['tool' => $name, 'args' => ['method' => $method, 'path' => $path] + $newGroup];
             }
         }
 
-        return ['tool' => $candidates[0], 'args' => ['method' => $method, 'path' => $path]];
+        return ['tool' => $candidates[0], 'args' => ['method' => $method, 'path' => $path] + $newGroup];
+    }
+
+    /**
+     * The ad group a new one copies and the target it is given; no target when the request names none, since the bid
+     * is then the copied one. Applying a proposal sends the preview's amount, so that is the one read.
+     *
+     * @param array<string, mixed> $body
+     * @param array<string, mixed>|null $preview
+     * @return array<string, string|int|null>
+     */
+    private static function newGroupArgs(int $connectionId, array $body, ?array $preview): array
+    {
+        $like = is_string($body['like_ad_group'] ?? null) ? $body['like_ad_group'] : '';
+        if (($body['target'] ?? null) === null) {
+            return $like === '' ? [] : ['connection_id' => $connectionId, 'like_ad_group' => $like];
+        }
+        $micros = $preview['create']['bidding_config']['target_micros'] ?? null;
+        if ($preview === null) {
+            try {
+                $micros = OpenAiAdsCampaigns::micros($body['target'], 'target');
+            } catch (AdConnectionInputException) {
+                // Kept as null: the guard's bid check refuses a target with no usable amount.
+            }
+        }
+
+        return [
+            'connection_id' => $connectionId,
+            'like_ad_group' => $like,
+            'target_micros' => is_int($micros) ? $micros : null,
+        ];
+    }
+
+    /**
+     * The bid change in making or turning on an ad group: from the bid of the ad group it copies to its own target, or
+     * from the bid of `bid_from` when the gate names one (AgentGuardGate::withBidChange()). Null for any other call,
+     * and for a new ad group that names neither. A bid with no Target CPA to compare is a target of 0, which the gate
+     * checks from a bid it does not know.
+     *
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @return array{tool: string, args: array<string, mixed>}|null
+     */
+    public static function newGroupTarget(array $call): ?array
+    {
+        $args = $call['args'];
+        $hasTarget = array_key_exists('target_micros', $args);
+        $from = $args['bid_from'] ?? ($hasTarget ? $args['like_ad_group'] ?? null : null);
+        if ($from === null || !in_array($call['tool'], ['ad_group_activate', Policy::SETUP_TOOL, 'ad-connections.write'], true)) {
+            return null;
+        }
+
+        return ['tool' => Policy::AD_GROUP_TARGET_TOOL, 'args' => [
+            'connection_id' => $args['connection_id'] ?? 0, 'level' => 'ad-groups', 'object_id' => $from, 'target_micros' => $hasTarget ? $args['target_micros'] : 0,
+        ]];
+    }
+
+    /** The connection a write makes an ad group on; null for any other write. */
+    public static function adGroupCreateConnection(string $method, string $path): ?int
+    {
+        return strtoupper($method) === 'POST' && preg_match(self::AD_GROUP_CREATE, $path, $m) === 1 ? (int) $m[1] : null;
     }
 
     /**
@@ -108,6 +196,12 @@ final class RouteTool
         }
 
         return false;
+    }
+
+    /** @param array{tool: string, args: array<string, mixed>} $call */
+    public static function isActiveAdGroupCreate(array $call): bool
+    {
+        return $call['tool'] === 'ad_group_activate' && ($call['args']['level'] ?? null) === 'campaigns';
     }
 
     /** Whether the tool turns on something on a ChatGPT Ads account, which reads its budgets. */

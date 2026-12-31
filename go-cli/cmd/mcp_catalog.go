@@ -135,6 +135,11 @@ func adObjectArg() mcpArg {
 	return mcpArg{Name: "id", Description: "Campaign id (cmpn_…, from ad_campaign_list).", Required: true, Pattern: adObjectIDPattern, Form: "a ChatGPT Ads id such as cmpn_101"}
 }
 
+// adGroupArg is a ChatGPT Ads ad group id, which goes into the request's path.
+func adGroupArg() mcpArg {
+	return mcpArg{Name: "id", Description: "Ad group id (adgrp_…, from ad_campaign_list with level ad-groups).", Required: true, Pattern: adObjectIDPattern, Form: "a ChatGPT Ads id such as adgrp_201"}
+}
+
 // adWriteNote: the change is made at OpenAI at once.
 const adWriteNote = "Changes it at OpenAI at once: preview with dry_run true and show the user first. " +
 	"A proposal-only connection cannot preview; its call is proposed for the user to apply."
@@ -179,6 +184,9 @@ type mcpToolSpec struct {
 	// destructiveHint. Its kind stays mcpUpdate: it writes, and --read-only
 	// leaves it out.
 	Refreshes bool
+	// Spends: a create that can start spending at an ad platform, so it is
+	// annotated destructiveHint as turning something on there is.
+	Spends bool
 	// NotHosted: the tool reads an area the keys made for the hosted MCP
 	// server do not cover (AiConnect::READ_AREAS in api/v3), so that server
 	// does not offer it (mcpCatalog.HostedExcludes).
@@ -824,6 +832,7 @@ func (s mcpToolSpec) tool(root *cobra.Command) (mcpTool, error) {
 	case mcpInitialize:
 		t.Annotations.IdempotentHint = true
 	case mcpCreate:
+		t.Annotations.DestructiveHint = s.Spends
 	case mcpUpdate:
 		t.Annotations.DestructiveHint = !s.Refreshes
 	case mcpDelete:

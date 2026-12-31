@@ -125,7 +125,9 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// With ChatGPT Ads strategy the deferred tools use 128,657 characters.
 	// With the next-offer explanations tools the catalogue measures 126,869.
 	// Raised to 130,100 when 1.9.81 merged into ChatGPT Ads strategy, bringing it to 130,084.
-	const budget = 130100
+	// Raised to 133,150 for the three ad group writes, bringing it to 133,066.
+	// Raised to 134,550 when 1.9.81 merged into the ad group writes, bringing it to 134,534.
+	const budget = 134550
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -548,7 +550,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		return out
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_test,destination_strategy,destination_set_strategy,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,"+
-		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
+		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_campaign_set_hints,ad_campaign_set_target,ad_campaign_create_ad_group,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,campaign_economics_set,"+
 		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
@@ -565,7 +567,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_strategy,destination_set_strategy,destination_check_payload,destination_hash_match,ad_connection_list,"+
-		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
+		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_campaign_set_hints,ad_campaign_set_target,ad_campaign_create_ad_group,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,"+
 		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
@@ -627,7 +629,9 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 		// A goal edit replaces its definition for the events still to come.
 		destructive["offer_pools_apply"] = true
 		destructive["goal_update"] = true
-		// A strategy change changes what OpenAI is told about sales.
+		// New hints or a new target change what OpenAI serves and bids at once, and a new ad group can start active and spend;
+		// a strategy change changes what it is told about sales.
+		destructive["ad_campaign_set_hints"], destructive["ad_campaign_set_target"], destructive["ad_campaign_create_ad_group"] = true, true, true
 		destructive["destination_set_strategy"] = true
 		if want := destructive[tool.Name]; tool.Annotations.DestructiveHint != want {
 			t.Errorf("%s destructiveHint %v, want %v", tool.Name, tool.Annotations.DestructiveHint, want)

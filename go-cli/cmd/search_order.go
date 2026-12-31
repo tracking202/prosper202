@@ -61,7 +61,18 @@ const (
 // orderForms are the orders each command that takes away or replaces answers.
 var orderForms = map[string][]orderForm{
 	"ad-campaign activate": {{"resume|reactivate|unpause|turn back on|switch back on", chatgptAds, ""}},
-	"ad-campaign pause":    {{pauseOrder, chatgptAds, ""}},
+	"ad-campaign create-ad-group": {{"create|add|make", "ad group|chatgpt ad group|openai ad group|themed ad group|ad group in campaign|ad group to campaign|ad group in chatgpt campaign|ad group to chatgpt campaign|" +
+		"ad group in chatgpt ad campaign|ad group to chatgpt ad campaign", "new"}},
+	"ad-campaign pause": {{pauseOrder, chatgptAds, ""}},
+	"ad-campaign set-hints": {
+		{"replace|rewrite|swap|change|edit|update", "context hint+|ad group's hint+|ad group's context hint+|chatgpt ad group's hint+|chatgpt ad group's context hint+|hint+ of ad group|hint+ on ad group|" +
+			"context hint+ of ad group|context hint+ on ad group|hint+ of chatgpt ad group|context hint+ of chatgpt ad group|context hint+ on chatgpt ad group", ""},
+		{"add", "context hint|hint to ad group|context hint to ad group|hint to chatgpt ad group|context hint to chatgpt ad group", ""},
+		{deleteOrder, "context hint|hint from ad group|context hint from ad group|hint from chatgpt ad group|context hint from chatgpt ad group", ""},
+	},
+	"ad-campaign set-target": {{"set|raise|lower|increase|decrease|reduce|change|update", "target cpa|ad group's target|ad group's target cpa|ad group's target cost|chatgpt ad group's target|" +
+		"chatgpt ad group's target cpa|chatgpt ad group's target cost|target of ad group|target cpa of ad group|target cost of ad group|target cpa on ad group|target cost on ad group|" +
+		"target of chatgpt ad group|target cpa of chatgpt ad group|target cost of chatgpt ad group|target cpa on chatgpt ad group", "to"}},
 	"ad-connection delete": {{deleteOrder + "|disconnect", adConnection, ""}},
 	"ad-connection update": {{"replace|update|change|swap|rotate", "ad connection key|ad connection api key|chatgpt ad key|chatgpt ad api key|openai key|" +
 		"openai api key|advertiser api key|openai ad connection key|key of ad connection|api key of ad connection", ""}},

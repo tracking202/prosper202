@@ -1198,6 +1198,10 @@ p202 ad-campaign pause|activate <conn> <id> [--level …] [--dry-run]
 p202 ad-campaign set-template <conn> <id> [--level …] [--template QS] [--dry-run]   # default: the generic ChatGPT Ads template, not the tracker's; a --template setting oppref is refused (OpenAI adds it itself)
 p202 ad-campaign attach-events <conn> <cmpn_…> [--event-setting-id ces_…]... [--dry-run]   # default: the ones setup made
 p202 ad-campaign spend <conn> [--since YYYY-MM-DD --until YYYY-MM-DD]   # by campaign; default yesterday in the ad account's zone
+p202 ad-campaign set-hints <conn> <adgrp_…> (--hint H ... | --hints-file F | --add H ... --remove H ...) [--dry-run]   # sent with the list read just before: 409 reason stale if it changed at OpenAI; previous kept
+p202 ad-campaign set-target <conn> <adgrp_…> --target 42.50 [--switch-strategy] [--dry-run]   # Target CPA; billing event and multipliers kept
+p202 ad-campaign create-ad-group <conn> <cmpn_…> --name N --theme KEY --like <adgrp_…> (--hint H ... | --hints-file F) [--target N] [--template QS] [--status paused|active] [--dry-run]
+                       # bidding copied from --like (same campaign); p202_theme=KEY added to the template; starts paused
 ```
 
 Every write changes the campaign at OpenAI at once: run it with `--dry-run` first, which answers `change` (from, to)
@@ -1205,10 +1209,24 @@ and sends nothing. With `--staged` a write is proposed for a person to apply. `a
 replaces it whole); `unchanged: true` means nothing was sent, `previous` what a write replaced. A 404 is an id
 this ad account does not have; a 422 naming `api_key` a key OpenAI refused (`ad-connection update --api-key-file`),
 naming `id` an archived object (or activating an ended campaign); a 409 OpenAI refusing it (do not send it again
-unchanged); a 429 its rate limit (exit 7: wait `retry_after_seconds`, nothing was changed). A 503 (no answer) or a
-502 with `details.reason` `unconfirmed` on a write may have been applied: run `p202 ad-campaign get` before sending
-it again. Spend is in major units of the ad account's currency; an answer it cannot read is a 502, never a 0. Spend is as OpenAI reports it now:
-the last days can still change.
+unchanged). A 409 with `details.reason` `stale` means the settings changed. Read the group and preview again.
+For a 429 (exit 7), wait `retry_after_seconds`. Nothing was changed.
+
+For `set-hints` and `create-ad-group`, `--hints-file -` reads up to 4 MiB from stdin.
+For a larger input, pass a file path instead. Each list can contain up to 2,000 hints.
+
+If `--like` has an incomplete or unsupported bid, choose another group or set `--target` explicitly.
+The billing event and any audience bid multipliers must still be readable. A 502 with `details.reason`
+`unreadable_answer` during this check means nothing was sent.
+
+If the response to a write is lost or a 502 reports `details.reason` `unconfirmed`, check what happened before retrying.
+
+- For `create-ad-group`, run `p202 ad-campaign list <conn> --level ad-groups --campaign-id <cmpn_…> --json`
+  and look for the new group. Follow `meta.after` with `--after` if there are more pages.
+- For updates, run `p202 ad-campaign get <conn> <id> --json`. Include `--level ad-groups` or `--level ads` as appropriate.
+- If `change apply` lost its response, run `p202 change show <id> --json` and check `status` and `last_error`.
+
+Spend is in major units of the ad account's currency. An unreadable answer returns a 502. Recent days can still change.
 
 ### Reports
 
