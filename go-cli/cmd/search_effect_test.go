@@ -603,23 +603,39 @@ func TestSearchReadRequestAndTheWritesItMayMean(t *testing.T) {
 		(first.Effect == effectWrite && !strings.HasPrefix(a.Hint, "No command that only reads matches")) {
 		t.Errorf("is backfill: good_match %v, hint %q, first %s (%s) matching %v", a.GoodMatch, a.Hint, first.Command, first.Effect, first.Coverage)
 	}
-	// A write that matched as many words, 5 of 6 each, is not named.
+	// Whichever commands this finds, a write is named only when it matched
+	// more than the first read.
 	a = searchJSON(t, "show split test a landing page section", "--limit", "20")
 	for _, r := range a.Results {
 		if r.Effect == effectRead {
 			continue
 		}
-		if r.Coverage != a.Results[0].Coverage || r.Coverage != 0.83 {
-			t.Fatalf("split test: %s matched %v and the first %v, so a tie is not tested", r.Command, r.Coverage, a.Results[0].Coverage)
+		if named := strings.Contains(a.Hint, "matched more"); named != (r.Coverage > a.Results[0].Coverage) {
+			t.Errorf("split test: %s matched %v and the first %v, hint %q", r.Command, r.Coverage, a.Results[0].Coverage, a.Hint)
 		}
 		break
-	}
-	if strings.Contains(a.Hint, "matched more") {
-		t.Errorf("split test: a write that matched no more is named: %q", a.Hint)
 	}
 	// The UI page that makes a link is named word for word.
 	if a = searchJSON(t, "Get Links"); a.Results[0].Command != "p202 tracker create-with-url" {
 		t.Errorf("Get Links: first is %s", a.Results[0].Command)
+	}
+}
+
+// A write that matched as many words as the first read, 5 of 6 each, is not
+// named, though a result's coverage is rounded and a candidate's is not.
+func TestSearchNamesAWriteOnlyWhenItMatchedMore(t *testing.T) {
+	for _, c := range []struct {
+		write float64
+		named bool
+	}{{4.0 / 6, false}, {5.0 / 6, false}, {1, true}} {
+		a := searchAnswer{Results: []searchResult{{Command: "p202 maxx experiment get", Effect: effectRead, Coverage: 0.83}}}
+		readFirst(&a, searchAsk{intent: intentRead}, []effectCandidate{
+			{tableScore: tableScore{command: "p202 maxx experiment get"}, coverage: 5.0 / 6},
+			{tableScore: tableScore{command: "p202 maxx experiment create"}, tier: 1, coverage: c.write},
+		})
+		if named := strings.Contains(a.Hint, "`p202 maxx experiment create` (write) matched more"); named != c.named {
+			t.Errorf("a write that matched %.4f beside a read that matched 0.83: named %v, want %v (hint %q)", c.write, named, c.named, a.Hint)
+		}
 	}
 }
 

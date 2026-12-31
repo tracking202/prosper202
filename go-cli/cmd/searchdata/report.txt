@@ -390,6 +390,16 @@ why did clicks drop on mobile
 traffic dropped, which source was it
 get the numbers by country out before lunch
 which campaign had the drop
+campaign 8 by region
+campaign 23 results by country
+show campaign 31 clicks and profit by country
+get campaign 6 numbers by browser
+show campaign 27 numbers by city
+campaign 12 numbers by keyword
+show campaign 19 results by device type
+view campaign 5 by operating system
+how did campaign 16 do by device
+show the numbers for campaign 40 by landing page
 
 [report breakdown | analytics]
 stats by campaign
@@ -2691,6 +2701,13 @@ sales over time
 clicks dropped off last week, show me the days
 revenue drop day by day
 did conversions stop on monday
+campaign 8 over time
+campaign 23 results over time
+show campaign 31 profit over time
+get campaign 6 numbers by day
+show the numbers for campaign 40 over time
+how did campaign 16 do over time
+view campaign 19 results per day
 
 [report waste]
 wasted spend

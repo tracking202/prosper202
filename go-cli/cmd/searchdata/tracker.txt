@@ -372,6 +372,9 @@ delete a tracking link
 get rid of a tracking link
 delete tracking link 5
 erase a tracking link
+this link doesn't work anymore, delete the tracker
+the tracking link never worked, remove it
+tracker 14 isn't working, delete that tracker
 
 [tracker get]
 show one tracking links settings
@@ -552,6 +555,13 @@ show my tracking links
 what tracking links do i have
 which tracking links are there
 all my tracking links
+list trackers on campaign 12
+trackers for campaign 31
+show the trackers for offer 9
+list the trackers under campaign 18
+which trackers does campaign 27 have
+list the trackers for landing page 5
+show every tracker for traffic source 3
 
 [tracker test]
 where does this link end up
