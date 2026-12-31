@@ -34,9 +34,15 @@ final class UserTables
             self::clickFilterEntries(),
             self::ipqsScores(),
             self::ipqsProgress(),
+            self::apiKeyActivity(),
+            self::apiKeyRevocations(),
             self::alertSettings(),
+            self::proposalNotices(),
+            self::weeklyBriefs(),
             self::alertState(),
             self::alertLog(),
+            self::linkChecks(),
+            self::linkRuleSwitches(),
             self::currencyChanges(),
         ];
     }
@@ -95,6 +101,15 @@ final class UserTables
      * 1.9.78 -> 1.9.79 rung sets on an upgraded table; an account made
      * before keeps what it had ('disabled', the default until then).
      *
+     * user_pref_privacy_masking, _cookies and _consent (1.9.80) are that
+     * setting split by purpose, NULL following user_pref_privacy, which is
+     * kept as the strictest of the three (Prosper202\Http\PrivacySwitches).
+     *
+     * user_pref_consent_signals (1.9.80) is what the click path does with a
+     * visitor's consent cookies, NULL following user_pref_consent_tools
+     * (Prosper202\Consent\Signals\SignalPolicy); user_pref_visitor_cookie_days
+     * is how long p202vid lasts (Prosper202\Identity\VisitorCookieLifetime).
+     *
      * user_pref_same_ip_fallback's DEFAULT, off, is a new account's: an
      * account made from 1.9.79 on credits no conversion by address until it
      * turns the guess on (Prosper202\Conversion\SameIpFallback). The 1.9.78
@@ -105,14 +120,18 @@ final class UserTables
      * postback parameter a network sends an ad click id back in, '' for none
      * (Prosper202\Conversion\ClickIdParameters).
      *
-     * The consent columns (1.9.81, Prosper202\Consent\BannerSettings): the
+     * user_pref_fast_postbacks (1.9.80): whether a server postback is answered
+     * before its conversion is recorded, off for every account until it asks
+     * (Prosper202\Conversion\PostbackQueue\FastPostbacks).
+     *
+     * The consent columns (1.9.80, Prosper202\Consent\BannerSettings): the
      * landing page script's built-in banner (on for an account made from
-     * 1.9.81 on; the upgrade leaves it off for every account already there,
+     * 1.9.80 on; the upgrade leaves it off for every account already there,
      * _upgrade_consent_banner()), whether the script reads the page's own
      * consent tool (IAB TCF, Google Consent Mode), and the banner's wording,
      * '' for the default wording.
      *
-     * user_request_headers_days (1.9.81) is read on user 1's row only: how
+     * user_request_headers_days (1.9.80) is read on user 1's row only: how
      * many days 202_click_request_flags keeps a click's request headers
      * (Prosper202\Click\RequestFlagsRetention). The upgrade gives a row
      * already there the DEFAULT, as a new install has it.
@@ -148,6 +167,7 @@ final class UserTables
                 `user_pref_dynamic_bid` tinyint(1) NOT NULL DEFAULT '0',
                 `user_pref_same_ip_fallback` tinyint(1) NOT NULL DEFAULT '0',
                 `user_pref_click_id_params` varchar(255) NOT NULL DEFAULT '',
+                `user_pref_fast_postbacks` tinyint(1) NOT NULL DEFAULT '0',
                 `user_pref_referer` varchar(100) DEFAULT NULL,
                 `user_pref_keyword` varchar(100) DEFAULT NULL,
                 `user_pref_breakdown` varchar(100) NOT NULL DEFAULT 'day',
@@ -155,6 +175,11 @@ final class UserTables
                 `user_cpc_or_cpv` char(3) NOT NULL DEFAULT 'cpc',
                 `user_keyword_searched_or_bidded` varchar(255) NOT NULL DEFAULT 'searched',
                 `user_pref_privacy` varchar(100) NOT NULL DEFAULT 'eu',
+                `user_pref_privacy_masking` varchar(8) DEFAULT NULL,
+                `user_pref_privacy_cookies` varchar(8) DEFAULT NULL,
+                `user_pref_privacy_consent` varchar(8) DEFAULT NULL,
+                `user_pref_consent_signals` varchar(10) DEFAULT NULL,
+                `user_pref_visitor_cookie_days` smallint(5) unsigned NOT NULL DEFAULT '180',
                 `user_pref_consent_banner` tinyint(1) NOT NULL DEFAULT '1',
                 `user_pref_consent_tools` tinyint(1) NOT NULL DEFAULT '1',
                 `user_consent_title` varchar(80) NOT NULL DEFAULT '',
@@ -184,8 +209,6 @@ final class UserTables
                 `jvzoo_ipn_secret_key` varchar(250) DEFAULT NULL,
                 `jvzoo_roleless_role` varchar(16) NOT NULL DEFAULT 'affiliate',
                 `user_account_currency` char(3) NOT NULL DEFAULT 'USD',
-                `revcontent_user_id` varchar(250) DEFAULT NULL,
-                `revcontent_user_secret` varchar(250) DEFAULT NULL,
                 `facebook_ads_linked` int(1) NOT NULL DEFAULT '0',
                 `user_pref_ad_settings` varchar(11) NOT NULL DEFAULT 'show_all',
                 `ipqs_api_key` varchar(250) DEFAULT NULL,
@@ -211,6 +234,11 @@ final class UserTables
                 `consent_acked_version` bigint unsigned NOT NULL DEFAULT '0',
                 `analytics_revoked_version` bigint unsigned NOT NULL DEFAULT '0',
                 `user_request_headers_days` smallint(5) unsigned NOT NULL DEFAULT '60',
+                `user_retention_clicks_days` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `user_retention_conversions_days` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `user_retention_ips_days` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `user_retention_identity_days` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `user_retention_deliveries_days` smallint(5) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
@@ -294,11 +322,11 @@ final class UserTables
     }
 
     /**
-     * The publishers each account's publisher links may credit, from 1.9.81
+     * The publishers each account's publisher links may credit, from 1.9.80
      * (Prosper202\Click\PublisherCredit): user_id is the link's account,
      * publisher_user_id the publisher. A row is made when the account makes
      * a link for the publisher in Get Links or gives them the Publisher role,
-     * and removed in Get Links; the 1.9.81
+     * and removed in Get Links; the 1.9.80
      * rung grants every pair that could be credited before it.
      */
     public static function publisherGrants(): SchemaDefinition
@@ -333,7 +361,54 @@ final class UserTables
                 `last_used_client` varchar(190) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 `ends_at` int(10) unsigned DEFAULT NULL,
                 `connect_install` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
+                `extension_id` int(10) unsigned DEFAULT NULL,
+                `device_name` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
                 KEY `202_api_keys_key_hash` (`key_hash`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * When each key last read, wrote and proposed in each area of API v3
+     * (Prosper202\User\ApiKeyActivity). From 1.9.80, added by its rung.
+     */
+    public static function apiKeyActivity(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::API_KEY_ACTIVITY,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::API_KEY_ACTIVITY . "` (
+                `key_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `area` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `kind` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `first_at` int(10) unsigned NOT NULL,
+                `last_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`key_hash`,`area`,`kind`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What is kept of a revoked key for a time (Prosper202\User\RevokedKeys):
+     * nothing the key can be told by. activity_id is a random stand-in that
+     * its 202_api_key_activity rows carry in place of the key's hash. From
+     * 1.9.80, added by its rung.
+     */
+    public static function apiKeyRevocations(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::API_KEY_REVOCATIONS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::API_KEY_REVOCATIONS . "` (
+                `activity_id` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `label` varchar(100) DEFAULT NULL,
+                `key_start` varchar(4) NOT NULL,
+                `revoked_by` mediumint(8) unsigned NOT NULL,
+                `revoked_at` int(10) unsigned NOT NULL,
+                `listed` mediumtext NOT NULL,
+                PRIMARY KEY (`activity_id`),
+                KEY `user_id` (`user_id`,`revoked_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -430,6 +505,8 @@ final class UserTables
      * How far IPQualityScore scoring has walked an account's clicks (the
      * last click scored, by time and id), and its last failed lookup, which
      * holds the account back until retry_at. From 1.9.80, added by its rung.
+     * late_from, from 1.9.80, is the earliest click an edge sent late since
+     * the last run started (IpqsScoring::takeBack()); NULL when none was.
      */
     public static function ipqsProgress(): SchemaDefinition
     {
@@ -445,6 +522,7 @@ final class UserTables
                 `retry_at` int(10) unsigned NOT NULL DEFAULT '0',
                 `last_error` varchar(255) DEFAULT NULL,
                 `last_error_at` int(10) unsigned DEFAULT NULL,
+                `late_from` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
@@ -469,8 +547,64 @@ final class UserTables
                 `min_conversions` smallint(5) unsigned NOT NULL DEFAULT '10',
                 `daily_cost_cap` decimal(12,2) NOT NULL DEFAULT '0.00',
                 `updated_at` int(10) unsigned NOT NULL,
+                `check_links` tinyint(1) unsigned NOT NULL DEFAULT '1',
+                `open_offer_links` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `switch_off_dead_rules` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `notify_telegram` tinyint(1) unsigned NOT NULL DEFAULT '1',
                 PRIMARY KEY (`user_id`),
                 KEY `enabled` (`enabled`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Whether a user is told of changes proposed for them, and the proposals
+     * waiting for their next notice (Prosper202\Proposals\ProposalNotices).
+     * No row is off. From 1.9.80, added by its rung.
+     */
+    public static function proposalNotices(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PROPOSAL_NOTICES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PROPOSAL_NOTICES . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `enabled` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `waiting` int(10) unsigned NOT NULL DEFAULT '0',
+                `waiting_since` int(10) unsigned NOT NULL DEFAULT '0',
+                `first_change_id` varchar(28) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `first_expires_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `sent_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `retry_at` int(10) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`user_id`),
+                KEY `waiting_since` (`waiting_since`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Whether a user gets the weekly brief, when the next is due, how often
+     * that one was tried, when one last went out, and why the last did not
+     * (Prosper202\Brief\BriefSchedule). `proposed_id` is the last change an
+     * API key proposed for the user, and `proposed_until` when it expires: how
+     * the cron job knows that proposals wait in a store it cannot see. No row
+     * is off. From 1.9.80, added by
+     * its rung.
+     */
+    public static function weeklyBriefs(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::WEEKLY_BRIEFS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::WEEKLY_BRIEFS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `enabled` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `next_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `tries` tinyint(3) unsigned NOT NULL DEFAULT '0',
+                `sent_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `problem` varchar(255) NOT NULL DEFAULT '',
+                `proposed_id` varchar(64) NOT NULL DEFAULT '',
+                `proposed_until` int(10) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`user_id`),
+                KEY `enabled_next` (`enabled`,`next_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -488,8 +622,9 @@ final class UserTables
      * incident has another key, so it is sent again. delivered 0 is an
      * incident every channel failed for, tried again until attempts reaches
      * AlertRun::MAX_ATTEMPTS. The run's own rows are user 0's: its cursor,
-     * and where the install is served (detail holds its path under the
-     * document root), which a command-line run cannot tell. An account's
+     * where the install is served (detail holds its path under the document
+     * root), which a command-line run cannot tell, and what the cron has
+     * said once about a table's partitions (PartitionMaintenance). An account's
      * rows under campaign 0 with no detector's kind time what it may do
      * once in a while (MysqlAlertStore::claimTurn()). From 1.9.80.
      */
@@ -541,6 +676,59 @@ final class UserTables
                 PRIMARY KEY (`alert_id`),
                 UNIQUE KEY `incident` (`user_id`, `aff_campaign_id`, `alert_kind`, `incident_key`),
                 KEY `user_seen` (`user_id`, `last_seen_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What the last hourly check of each link an account sends visitors to
+     * found (Prosper202\Links\LinkWatchStore): the address checked, since a
+     * change of it starts the link over; how it stands and since when; and
+     * the routes it is known to take (LinkState). From 1.9.80.
+     */
+    public static function linkChecks(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LINK_CHECKS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LINK_CHECKS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `link_kind` varchar(20) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `link_id` int(10) unsigned NOT NULL,
+                `slot` tinyint(3) unsigned NOT NULL,
+                `campaign_id` int(10) unsigned NOT NULL DEFAULT '0',
+                `label` varchar(500) NOT NULL,
+                `checked_url` text NOT NULL,
+                `link_status` varchar(10) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `detail` varchar(500) NOT NULL,
+                `failures` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `down_since` int(10) unsigned DEFAULT NULL,
+                `http_status` smallint(5) unsigned DEFAULT NULL,
+                `routes` text NOT NULL,
+                `new_route` text DEFAULT NULL,
+                `changed_at` int(10) unsigned DEFAULT NULL,
+                `change_detail` varchar(500) NOT NULL DEFAULT '',
+                `checked_at` int(10) unsigned NOT NULL,
+                `opened_at` int(10) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`user_id`, `link_kind`, `link_id`, `slot`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The redirector rules the link check switched off, to be switched on
+     * again (Prosper202\Links\RuleFailover). From 1.9.80.
+     */
+    public static function linkRuleSwitches(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LINK_RULE_SWITCHES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LINK_RULE_SWITCHES . "` (
+                `rule_id` int(10) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `rotator_id` int(10) unsigned NOT NULL,
+                `switched_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`rule_id`),
+                KEY `user_id` (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

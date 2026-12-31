@@ -158,7 +158,7 @@ final class RedirectorRulesSaveIntegrationTest extends TestCase
         self::assertStringNotContainsString('DONE', $out);
         self::assertSame($before, self::snapshot(), 'the default, the rules, their criteria and destinations are as they were');
         $refused = self::requireScratch()->query('SELECT COUNT(*) FROM 202_mysql_errors WHERE user_id = ' . self::USER
-            . " AND mysql_error_text = 'Failed to insert redirect'");
+            . " AND mysql_error_text LIKE '%Failed to insert redirect%'");
         self::assertInstanceOf(\mysqli_result::class, $refused);
         self::assertSame('1', (string) $refused->fetch_row()[0], 'the failure the page recorded is the refused insert');
 

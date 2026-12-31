@@ -109,7 +109,7 @@ final class SlackNoticesGoToTheAccountsOwnWebhookIntegrationTest extends TestCas
     private static function cleanUp(): void
     {
         foreach ([self::WITH_WEBHOOK, self::WITHOUT, self::BLANK] as $user) {
-            foreach (['202_slack_notices', '202_trackers', '202_user_role', '202_users_pref', '202_users'] as $table) {
+            foreach (['202_outbox', '202_delivery_receivers', '202_slack_notices', '202_trackers', '202_user_role', '202_users_pref', '202_users'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = $user");
             }
         }
@@ -167,12 +167,12 @@ final class SlackNoticesGoToTheAccountsOwnWebhookIntegrationTest extends TestCas
         self::assertSame([[(string) self::WITH_WEBHOOK, 'tracking_link_deleted']], $this->queued());
 
         $sent = $this->sendQueued();
-        self::assertSame(['sent' => 0, 'failed' => 1, 'retrying' => 0], $sent['counts'], 'refused, so dropped');
+        self::assertSame(['sent' => 0, 'failed' => 1, 'retrying' => 0], $sent['counts'], 'refused, so given up on');
         self::assertStringContainsString('Slack: the "tracking_link_deleted" notice for account '
             . self::WITH_WEBHOOK . ' was not sent', $sent['log']);
         self::assertStringContainsString('192.0.2.10', $sent['log'], 'the notice was for the account\'s own webhook');
         self::assertStringNotContainsString('192.0.2.11', $sent['log'], 'and not account 1\'s');
-        self::assertSame([], $this->queued(), 'a refused notice is not kept');
+        self::assertSame([], $this->queued(), 'a refused notice waits for nothing');
     }
 
     public function testAnAccountWithNoWebhookSendsNoNotice(): void
@@ -186,8 +186,8 @@ final class SlackNoticesGoToTheAccountsOwnWebhookIntegrationTest extends TestCas
     /** @return list<array{0: string, 1: string}> this class's queued notices: account, notice */
     private function queued(): array
     {
-        $found = self::requireScratch()->query('SELECT user_id, notice FROM 202_slack_notices WHERE user_id IN ('
-            . self::WITH_WEBHOOK . ', ' . self::WITHOUT . ', ' . self::BLANK . ') ORDER BY notice_id');
+        $found = self::requireScratch()->query("SELECT user_id, event_name FROM 202_outbox WHERE channel = 'slack' AND status = 'pending' AND user_id IN ("
+            . self::WITH_WEBHOOK . ', ' . self::WITHOUT . ', ' . self::BLANK . ') ORDER BY delivery_id');
         self::assertInstanceOf(\mysqli_result::class, $found);
 
         return array_map(

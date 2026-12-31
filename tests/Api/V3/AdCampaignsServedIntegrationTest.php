@@ -304,7 +304,7 @@ final class AdCampaignsServedIntegrationTest extends TestCase
         self::assertSame(['/v1/ad_groups/adgrp_201'], $before);
 
         $save = static function (string $default): void {
-            $policy = array_replace(Policy::starting('USD'), ['mode' => 'enforce', 'default_action' => $default, 'approval' => ['new_spend' => false],
+            $policy = array_replace(Policy::starting('USD'), ['mode' => 'enforce', 'default_action' => $default, 'approval' => ['any_increase' => false, 'new_spend' => false],
                 'steps' => ['max_bid_change_pct' => 15, 'cooldown_hours' => 0], 'anomaly' => ['spend_multiple' => 0],
                 'tools' => ['ad_group_pause' => ['kind' => 'pause', 'action' => 'check', 'campaign_arg' => 'object_id']]]);
             [$status, , $raw] = self::call('full', 'PUT', '/agent-guard', ['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
@@ -381,7 +381,7 @@ final class AdCampaignsServedIntegrationTest extends TestCase
         };
         self::q('DELETE FROM 202_agent_guard_log WHERE user_id = ' . self::USER);
         $person('30');
-        $policy = array_replace(Policy::starting('USD'), ['mode' => 'enforce', 'approval' => ['new_spend' => false], 'anomaly' => ['spend_multiple' => 0]]);
+        $policy = array_replace(Policy::starting('USD'), ['mode' => 'enforce', 'approval' => ['any_increase' => false, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0]]);
         [$status, , $raw] = self::call('full', 'PUT', '/agent-guard', ['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
         self::assertSame(200, $status, $raw);
 

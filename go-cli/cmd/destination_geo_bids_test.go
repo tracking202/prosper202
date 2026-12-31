@@ -196,7 +196,7 @@ func TestDestinationGeoBidsNamesTheUpgradeOnAServerWithoutIt(t *testing.T) {
 			resetAllFlags(destinationGeoBidsCmd)
 			_, _, err := executeCommand(args...)
 			hint := hintFor(err)
-			if upgrade := strings.Contains(hint, "upgrade Prosper202 to 1.9.81"); err == nil || upgrade == advertise {
+			if upgrade := strings.Contains(hint, "upgrade Prosper202 to 1.9.80"); err == nil || upgrade == advertise {
 				t.Errorf("%v advertised %v: err %v, hint %q", args, advertise, err, hint)
 			}
 		}

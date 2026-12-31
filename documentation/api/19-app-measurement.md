@@ -126,7 +126,9 @@ and Postbacks sent tabs are offered once the account has an Android app.
   a **Decoded goals** panel. Android: installs, organic, goals reached,
   revenue (payable outcomes) and refuted, with breakdowns of how installs
   were matched and what Play Integrity said, and the goals the installs
-  reached.
+  reached. An install's revenue credited in another currency than the
+  account's is on a line of its own under the figure that earned it, and in
+  its own column of the CSV; no figure adds it.
 - **Funnel** (Android) — an app's goals in order of their `after`, each with
   the trusted installs that reached it in the window, its share of the
   first step and of the step it waits for, the unvouched installs beside it,
@@ -178,7 +180,8 @@ dropped with a line saying so, and the rest of the report is still shown.
    (SKAdNetwork) and
    `https://your-domain.com/.well-known/appattribution/report-attribution/`
    (AdAttributionKit) — shipped as real directories, so no rewrite rules are
-   needed and the bundled Apache/nginx configs already keep `/.well-known/`
+   needed (an install served [under a path](../features/path-mode.md#what-stays-at-the-root-of-the-domain)
+   has the site send it these two) and the bundled Apache/nginx configs already keep `/.well-known/`
    servable. A GET to either URL returns
    `{"data":{"status":"ready","protocol":...}}`. The URLs must be served
    over HTTPS on port 443 for devices to deliver to them.
@@ -738,7 +741,12 @@ counts and the `match_states` / `integrity_states` breakdowns count every
 install. `goals_reached`, `events` and `revenue` are the goals trusted
 installs reached (with `trusted=` they are recomputed over that class,
 `meta.trusted: as-filtered`); `revenue` is the value of payable outcomes,
-live ones only. `group_by=goal` is the funnel: one row per goal, the
+live ones only, in the account's `currency`. An outcome the ledger credited
+in another currency (the account's was changed since, or the goal's value
+came in another) is left out of `revenue` and listed in `other_currencies`,
+`[{"currency": "USD", "conversions": 1, "amount": 4}]`, on the row, total
+and event that earned it and beside `data` for the whole answer; `currency`
+is `null` there for a row that recorded none. Nothing converts it. `group_by=goal` is the funnel: one row per goal, the
 distinct installs that reached it per trust class, its `after` and owner.
 
 **iOS** (the default):

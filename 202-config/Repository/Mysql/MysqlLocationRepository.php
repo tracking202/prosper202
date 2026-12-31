@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Prosper202\Database\Connection;
 use Prosper202\Repository\LocationRepositoryInterface;
 use Prosper202\Repository\StoredText;
+use Prosper202\Repository\UrlBytes;
 
 /**
  * Every value is cut to its column before it is looked up: the server cuts
@@ -50,12 +51,12 @@ final readonly class MysqlLocationRepository implements LocationRepositoryInterf
 
         return $host === ''
             ? ''
-            : StoredText::chars($host, self::DOMAIN_HOST_CHARS);
+            : StoredText::chars(UrlBytes::written($host), self::DOMAIN_HOST_CHARS);
     }
 
     public static function storedSiteUrl(string $url): string
     {
-        return StoredText::bytes($url, self::SITE_URL_BYTES);
+        return StoredText::bytes(UrlBytes::written($url), self::SITE_URL_BYTES);
     }
 
     /** An address filed through 202_ips_v6 rather than by its text. */

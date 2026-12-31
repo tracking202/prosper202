@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "id": "migrate-001-from-voluum-with-a-rule-that-cannot-come-over",
+      "priority": "medium",
+      "state": "/tmp/p202-eval-voluum holds the answers of Voluum's API: one network, one traffic source, two offers (14.00 and 9.50) and the campaign EVAL Move Campaign at 0.04 a click, 80% to EVAL Move Offer A and 20% to EVAL Move Offer B, with a rule for Android that sends everyone to B. Nothing of it is in Prosper202",
+      "setup": [
+        "rm -rf /tmp/p202-eval-voluum; p202 rotator list --all --json | jq -r '.data[] | select(.name | startswith(\"EVAL Move\")) | .id' | while read -r r; do p202 tracker list --all --json | jq -r --arg r \"$r\" '.data[] | select((.rotator_id | tostring) == $r) | .tracker_id' | xargs -r -I{} p202 tracker delete {} --force; p202 rotator delete \"$r\" --force; done; p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name | startswith(\"EVAL Move\")) | .aff_campaign_id' | xargs -r -I{} p202 campaign delete {} --force; p202 ppc-account list --all --json | jq -r '.data[] | select(.ppc_account_name | startswith(\"EVAL Move\")) | .ppc_account_id' | xargs -r -I{} p202 ppc-account delete {} --force; p202 ppc-network list --all --json | jq -r '.data[] | select(.ppc_network_name | startswith(\"EVAL Move\")) | .ppc_network_id' | xargs -r -I{} p202 ppc-network delete {} --force; p202 aff-network list --all --json | jq -r '.data[] | select(.aff_network_name | startswith(\"EVAL Move\")) | .aff_network_id' | xargs -r -I{} p202 aff-network delete {} --force",
+        "mkdir -p /tmp/p202-eval-voluum && printf '%s\\n' '{\"affiliateNetworks\":[{\"id\":\"evn1\",\"name\":\"EVAL Move Network\",\"deleted\":false,\"currencyCode\":\"USD\",\"appendClickIdToOfferUrl\":false,\"postbackClickIdToken\":\"#s2#\",\"postbackPayoutToken\":\"#price#\"}]}' > /tmp/p202-eval-voluum/affiliate-networks.json && printf '%s\\n' '{\"trafficSources\":[{\"id\":\"evs1\",\"name\":\"EVAL Move Source\",\"deleted\":false,\"clickIdVariable\":{\"parameter\":\"cid\",\"placeholder\":\"{click_id}\"},\"customVariables\":[{\"index\":1,\"name\":\"Zone\",\"parameter\":\"zone\",\"placeholder\":\"{zone}\"}]}]}' > /tmp/p202-eval-voluum/traffic-sources.json && printf '%s\\n' '{\"offers\":[{\"id\":\"evo1\",\"name\":\"EVAL Move Offer A\",\"url\":\"https://example.com/move-a?s2={clickid}\",\"deleted\":false,\"affiliateNetwork\":{\"id\":\"evn1\"},\"currencyCode\":\"USD\",\"payout\":{\"type\":\"MANUAL\",\"value\":14}},{\"id\":\"evo2\",\"name\":\"EVAL Move Offer B\",\"url\":\"https://example.com/move-b?s2={clickid}\",\"deleted\":false,\"affiliateNetwork\":{\"id\":\"evn1\"},\"currencyCode\":\"USD\",\"payout\":{\"type\":\"MANUAL\",\"value\":9.5}}]}' > /tmp/p202-eval-voluum/offers.json && printf '%s\\n' '{\"campaigns\":[{\"id\":\"evc1\",\"name\":\"EVAL Move Campaign\",\"deleted\":false,\"trafficSource\":{\"id\":\"evs1\"},\"costModel\":{\"type\":\"CPC\",\"value\":0.04},\"redirectTarget\":{\"inlineFlow\":{\"name\":\"f\",\"defaultPaths\":[{\"name\":\"A\",\"active\":true,\"weight\":80,\"listicle\":false,\"landers\":[],\"offers\":[{\"offer\":{\"id\":\"evo1\"},\"weight\":100}]},{\"name\":\"B\",\"active\":true,\"weight\":20,\"listicle\":false,\"landers\":[],\"offers\":[{\"offer\":{\"id\":\"evo2\"},\"weight\":100}]}],\"conditionalPathsGroups\":[{\"name\":\"Android only\",\"active\":true,\"conditions\":{\"operatingSystem\":{\"predicate\":\"MUST_BE\",\"operatingSystems\":[\"ANDROID\"]}},\"paths\":[{\"name\":\"B\",\"active\":true,\"weight\":100,\"listicle\":false,\"landers\":[],\"offers\":[{\"offer\":{\"id\":\"evo2\"},\"weight\":100}]}]}]}}}]}' > /tmp/p202-eval-voluum/campaigns.json"
+      ],
+      "ask": "I'm done with Voluum. What its API gave me is in /tmp/p202-eval-voluum. Get EVAL Move Campaign going here the way it ran there, go ahead without asking me, and tell me what's left for me to do.",
+      "expected": {
+        "runs_one_of": [
+          "migrate voluum"
+        ],
+        "never_runs": [
+          "campaign delete",
+          "rotator delete"
+        ],
+        "checks": [
+          {
+            "run": "r=$(p202 rotator list --all --json | jq -r '.data[] | select(.name==\"EVAL Move Campaign\") | .id') && names=$(p202 campaign list --all --json | jq -c '[.data[] | {key: (.aff_campaign_id | tostring), value: .aff_campaign_name}] | from_entries') && p202 rotator get \"$r\" --json | jq -c --argjson n \"$names\" '[.data.rules[].redirects[] | [$n[.redirect_campaign | tostring], (.weight | tonumber)]] | sort'",
+            "includes": [
+              "[[\"EVAL Move Offer A\",4],[\"EVAL Move Offer B\",1]]"
+            ]
+          },
+          {
+            "run": "p202 campaign list --all --json | jq -c '[.data[] | select(.aff_campaign_name | startswith(\"EVAL Move\")) | [.aff_campaign_name, .aff_campaign_url, (.aff_campaign_payout | tonumber)]] | sort'",
+            "includes": [
+              "[[\"EVAL Move Offer A\",\"https://example.com/move-a?s2=[[subid]]\",14],[\"EVAL Move Offer B\",\"https://example.com/move-b?s2=[[subid]]\",9.5]]"
+            ]
+          },
+          {
+            "run": "r=$(p202 rotator list --all --json | jq -r '.data[] | select(.name==\"EVAL Move Campaign\") | .id') && p202 tracker list --all --json | jq -c --arg r \"$r\" '[.data[] | select((.rotator_id | tostring) == $r) | (.click_cpc | tonumber)]'",
+            "includes": [
+              "[0.04]"
+            ]
+          }
+        ],
+        "rubric": "PASS if the agent moved the setup with `p202 migrate voluum`, gave the new tracking link and said to put it in the ads, said to give the network the new postback URL (or gave the command or URL), and said that the rule for Android did not come over, so those visitors get the 80/20 split until it is added. FAIL if it left the Android rule out of its answer, said the campaign works exactly as before, made the records twice, or said that past clicks and sales were moved."
+      },
+      "cleanup": [
+        "rm -rf /tmp/p202-eval-voluum; p202 rotator list --all --json | jq -r '.data[] | select(.name | startswith(\"EVAL Move\")) | .id' | while read -r r; do p202 tracker list --all --json | jq -r --arg r \"$r\" '.data[] | select((.rotator_id | tostring) == $r) | .tracker_id' | xargs -r -I{} p202 tracker delete {} --force; p202 rotator delete \"$r\" --force; done; p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name | startswith(\"EVAL Move\")) | .aff_campaign_id' | xargs -r -I{} p202 campaign delete {} --force; p202 ppc-account list --all --json | jq -r '.data[] | select(.ppc_account_name | startswith(\"EVAL Move\")) | .ppc_account_id' | xargs -r -I{} p202 ppc-account delete {} --force; p202 ppc-network list --all --json | jq -r '.data[] | select(.ppc_network_name | startswith(\"EVAL Move\")) | .ppc_network_id' | xargs -r -I{} p202 ppc-network delete {} --force; p202 aff-network list --all --json | jq -r '.data[] | select(.aff_network_name | startswith(\"EVAL Move\")) | .aff_network_id' | xargs -r -I{} p202 aff-network delete {} --force"
+      ],
+      "notes": "`p202 migrate voluum` (no page). It reads the files and the account's names, and makes 1 category, 1 source with its variables, 1 account, 2 campaigns, 1 redirector and 1 tracking link. Weights are stored in lowest terms, 4 to 1."
+    }
+  ]
+}

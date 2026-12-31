@@ -6,7 +6,7 @@ namespace Prosper202\Skills;
 
 /**
  * A signed update of a skill that ships with the app: newer instructions
- * (skills.json's entry and its skill-text) published on my.tracking202.com
+ * (skills.json's entry and its skill-text) published on my.prosper202.com
  * when an ad platform changes, so an install need not wait for a release.
  *
  * The envelope is {"format", "key_id", "payload", "signature"}: payload is

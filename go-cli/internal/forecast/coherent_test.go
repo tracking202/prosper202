@@ -136,7 +136,7 @@ func TestRunCoherent_BoundsAndQuantilesOrdered(t *testing.T) {
 }
 
 func TestRunCoherent_SparseDriverFallsBackToDirect(t *testing.T) {
-	// Clicks are zero on 40% of days, so conv_rate is defined on fewer than
+	// Clicks are zero on 40% of days, so click_conv_rate is defined on fewer than
 	// 70% of buckets: leads must fall back to direct forecasting. Income
 	// still composes (payout defined whenever leads > 0... also sparse here),
 	// and net always composes from the other two results.
@@ -155,7 +155,7 @@ func TestRunCoherent_SparseDriverFallsBackToDirect(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got := results[MetricLeads].Composition; got != CompositionDirect {
-		t.Errorf("leads composition = %q, want direct (sparse conv_rate)", got)
+		t.Errorf("leads composition = %q, want direct (sparse click_conv_rate)", got)
 	}
 	if got := results[MetricNet].Composition; got != CompositionDerived {
 		t.Errorf("net composition = %q, want derived", got)
@@ -181,7 +181,7 @@ func TestRunCoherent_MissingSeriesErrors(t *testing.T) {
 }
 
 func TestRunCoherent_TimestampsAligned(t *testing.T) {
-	// The last two buckets have zero clicks, so conv_rate's last defined
+	// The last two buckets have zero clicks, so click_conv_rate's last defined
 	// bucket is older than the series end; predictions must still share
 	// timestamps across all metrics, starting after the last bucket.
 	series := makeCoherentSeries(40,

@@ -8,7 +8,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaReconciler;
 use Prosper202\Database\Tables\ConversionTables;
 
-/** Reconcile payment receipt and verification storage on early 1.9.81 installs. */
+/** Reconcile payment receipt and verification storage on early 1.9.80 installs. */
 final class ProviderReceiptSchema
 {
     /** These keys make repeated notifications refer to the same stored record. */

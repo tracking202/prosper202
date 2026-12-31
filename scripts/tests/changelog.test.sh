@@ -200,9 +200,22 @@ run "$R" assemble "$VERSION"
 commit_at "$R" 2000001300 release
 if run "$R" guard base; then ok "a version branch folding its own fragments passes against master"; else bad "version-to-master was refused: $(cat "$TMP/out")"; fi
 
+# CI checks out the merge of the two. Its changelogs.d is the base's, as before
+# any fragment was added, so a simplified git log follows the base alone.
+merge_ref() { # check out the merge CI would, base first
+    git -C "$R" checkout -q --detach base
+    git -C "$R" -c user.name=t -c user.email=t@example.com merge -q --no-ff -m merge version
+}
+merge_ref
+if [ "$(git -C "$R" rev-list --parents -n1 HEAD | wc -w)" -ne 3 ]; then bad "the merge case made no merge commit"
+elif run "$R" guard base; then ok "the merge CI checks out passes too"; else bad "the merge of a version branch was refused: $(cat "$TMP/out")"; fi
+git -C "$R" checkout -q version
+
 awk -v v="Version $VERSION" '{print} $0==v{print "-- Fixed: Written straight in."}' "$R/changelogs.txt" > "$TMP/t" && cp "$TMP/t" "$R/changelogs.txt"
 commit_at "$R" 2000001400 "plus an entry directly"
 if run "$R" guard base; then bad "a direct entry on a version branch passed"; else ok "a direct entry beside an in-branch fold is refused"; fi
+merge_ref
+if run "$R" guard base; then bad "a direct entry passed on the merge"; elif grep -q 'to the files directly' "$TMP/out"; then ok "a direct entry is refused on the merge"; else bad "the merge was refused for another reason: $(cat "$TMP/out")"; fi
 
 # A fragment added and then dropped within the pull request is harmless.
 R=$(new_repo add-drop)

@@ -823,7 +823,7 @@ func TestSearchKnowsACommandByItsOwnName(t *testing.T) {
 			t.Errorf("%q: %+v", q, a.Results)
 		}
 	}
-	for _, q := range []string{"postback", "pixel", "integration"} {
+	for _, q := range []string{"postback", "pixel", "key"} {
 		if a := runSearch(tree, []string{q}, 1); a.named {
 			t.Errorf("%q is taken for the name of %s alone", q, a.Results[0].Command)
 		}

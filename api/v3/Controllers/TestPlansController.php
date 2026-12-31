@@ -10,7 +10,9 @@ use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TestPlanParams;
+use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\Rotator\RuleSplitTime;
 
 /**
  * How big a split test has to be (Prosper202\Stats\TestSizing): the visitors
@@ -109,8 +111,8 @@ final class TestPlansController
      * page's menu: landing pages with a split test, and rotator rules with
      * two destinations or more (what landingPage() and rotatorRule() accept;
      * a test whose weights leave one version is refused when planned).
-     * weights_set_at is when a landing page's weights were last saved (the
-     * planner opens on the latest); rotator rules keep no such time.
+     * weights_set_at is when a test's split was last set (the planner opens
+     * on the latest), left out for a rule that has none recorded.
      *
      * @return list<array{kind: 'landing_page'|'rotator_rule', id: int, rule_id?: int, name: string, weights_set_at?: int}>
      */
@@ -145,6 +147,7 @@ final class TestPlansController
              HAVING COUNT(rr.id) >= 2
               ORDER BY ro.name, ro.id, ru.position, ru.id'
         );
+        $setAt = RuleSplitTime::ofAccount(new Connection($this->db), $this->userId);
         $this->bind($stmt, 'i', $this->userId);
         $this->execute($stmt, 'Rotator rule list failed');
         $result = $this->resultOf($stmt, 'Rotator rule list failed');
@@ -155,7 +158,7 @@ final class TestPlansController
                 'id' => (int) $row['id'],
                 'rule_id' => (int) $row['rule_id'],
                 'name' => (string) $row['name'] . ' › ' . ($rule === '' ? 'rule ' . (int) $row['rule_id'] : $rule),
-            ];
+            ] + (isset($setAt[(int) $row['rule_id']]) ? ['weights_set_at' => $setAt[(int) $row['rule_id']]] : []);
         }
         $stmt->close();
 

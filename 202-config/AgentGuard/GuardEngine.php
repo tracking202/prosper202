@@ -23,6 +23,8 @@ final class GuardEngine
     public const ACTIONS = ['allow', 'check', 'ask', 'deny'];
     public const AUDIT_FIELDS = ['ts', 'agent', 'tool', 'kind', 'campaign', 'from', 'to', 'change_pct', 'decision', 'executed', 'mode', 'reasons', 'args', 'policy_version'];
     public const POLICY_GROUPS = ['caps', 'steps', 'approval', 'kill_switch', 'anomaly'];
+    /** The policy's limits that are true or false; absent is true, the one that asks. */
+    public const SWITCHES = ['any_increase', 'new_spend'];
     /**
      * The kill switch trips on sales fewer than chance gives this often at
      * the policy's line. A trip stays until a person resets it, and the
@@ -294,11 +296,28 @@ final class GuardEngine
             } elseif ($to > $from) {
                 $up = true;
                 $pct = $from > 0 ? ($to - $from) / $from * 100 : INF;
+                if (($A['any_increase'] ?? null) !== false) {
+                    $ask[] = ['code' => 'any_increase', 'text' => 'Raises the ' . $kind . ' from ' . self::js(self::r1($from)) . ' to ' . self::js(self::r1($to)) . '; every raise needs a person’s yes.'];
+                }
                 $maxRaw = $kind === 'budget' ? ($S['max_budget_change_pct'] ?? null) : ($S['max_bid_change_pct'] ?? null);
                 if (self::gt0($maxRaw) && $pct > self::num($maxRaw) + 1e-9) {
                     $max = self::num($maxRaw);
                     $ask[] = ['code' => 'step_too_big', 'text' => 'Raises the ' . $kind . ' by ' . (is_finite($pct) ? self::js(self::r1($pct)) . '%' : 'more than 100%')
                         . '; the most per step is ' . self::js($maxRaw) . '% (up to ' . self::js(self::r1($from * (1 + $max / 100))) . ').'];
+                }
+            }
+            if ($kind === 'budget' && $okTo && $to < $from && self::gt0($S['max_budget_cut_pct'] ?? null)) {
+                // Against the most it had in the last 24 hours, so several small cuts are one.
+                $had = $from;
+                foreach ($recent as $c) {
+                    if (is_array($c) && isset($c['budget_from'], $c['campaign']) && self::str($c['campaign']) === $key) {
+                        $had = max($had, self::numOr0($c['budget_from']));
+                    }
+                }
+                $cut = ($had - $to) / $had * 100;
+                if ($cut > self::num($S['max_budget_cut_pct']) + 1e-9) {
+                    $ask[] = ['code' => 'cut_too_big', 'text' => 'Lowers the budget to ' . self::js(self::r1($to)) . ', ' . self::js(self::r1($cut)) . '% under the most it had in the last 24 hours ('
+                        . self::js(self::r1($had)) . '); cuts over ' . self::js($S['max_budget_cut_pct']) . '% a day need a person’s yes.'];
                 }
             }
             if ($kind === 'budget' && $up) {
@@ -473,7 +492,7 @@ final class GuardEngine
         foreach (self::POLICY_GROUPS as $g) {
             $group = is_array($p[$g] ?? null) ? $p[$g] : [];
             foreach ($group as $k => $v) {
-                if ($k === 'new_spend') {
+                if (in_array($k, self::SWITCHES, true)) {
                     continue;
                 }
                 if ($v !== null && !((is_int($v) || is_float($v)) && $v >= 0 && is_finite((float) $v))) {

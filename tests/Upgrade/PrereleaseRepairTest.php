@@ -42,26 +42,24 @@ final class PrereleaseRepairTest extends TestCase
         return substr($code, $from, $at - $from - 1);
     }
 
-    public function testTheCodesVersionIsTheLastOneABuildCanHaveStamped(): void
+    public function testRepairTargetsTheCodeVersion(): void
     {
         self::assertSame(1, preg_match("/version_string = '([^']+)'/", self::source('202-config/version.php'), $m));
-        $stamped = PrereleaseRepair::STAMPED;
-        self::assertSame($m[1], end($stamped), 'a new version is added to PrereleaseRepair::STAMPED with its bump');
-        self::assertSame('schema-' . $m[1], PrereleaseRepair::trigger());
-        self::assertTrue(version_compare(PrereleaseRepair::REPLAY_FROM, $stamped[0], '<'));
-        self::assertStringContainsString("version='" . $stamped[0] . "'", self::step(PrereleaseRepair::REPLAY_FROM));
+        self::assertSame($m[1], PrereleaseRepair::VERSION);
+        self::assertSame('upgrade-' . $m[1], PrereleaseRepair::trigger());
+        self::assertTrue(version_compare(PrereleaseRepair::REPLAY_FROM, PrereleaseRepair::VERSION, '<'));
+        self::assertStringContainsString("version='" . PrereleaseRepair::VERSION . "'", self::step(PrereleaseRepair::REPLAY_FROM));
     }
 
     public function testEveryDataStepOfTheUpgradeIsNamed(): void
     {
-        $steps = [PrereleaseRepair::REPLAY_FROM, ...array_slice(PrereleaseRepair::STAMPED, 0, -1)];
-        $code = implode("\n", array_map(self::step(...), $steps));
+        $code = self::step(PrereleaseRepair::REPLAY_FROM);
         $after = self::braced('private static function underTheLock($time_from, string $lockName): bool' . "\n    {");
         self::assertStringContainsString('_upgrade_measurement_tables(', $code);
         self::assertGreaterThan(0, preg_match_all('/\b(_upgrade_\w+)\s*\(/', $code . $after, $called));
         self::assertGreaterThan(0, preg_match_all('/\b(\w+::repair)\s*\(/', $code . $after, $repairs));
         // These run a statement, read, record, or make tables, which the revision covers.
-        $plumbing = ['_upgrade_query', '_upgrade_note', '_upgrade_measurement_tables', '_upgrade_record_step',
+        $plumbing = ['_upgrade_query', '_upgrade_note', '_upgrade_measurement_tables', '_upgrade_record_step', '_upgrade_once',
             '_upgrade_conversion_ledger_probe', '_upgrade_postback_coverage_needs_repair'];
         $found = array_values(array_unique([...array_diff($called[1], $plumbing), ...$repairs[1]]));
         $named = array_keys(PrereleaseRepair::DATA_STEPS);

@@ -35,6 +35,8 @@ final class BreakdownTruncationIntegrationTest extends TestCase
     /** @var list<int> */
     private static array $keywordIds = [];
 
+    private static int $clickId = 0;
+
     public static function setUpBeforeClass(): void
     {
         $host = getenv('P202_TEST_DB_HOST');
@@ -109,28 +111,28 @@ final class BreakdownTruncationIntegrationTest extends TestCase
             . " user_email = 'bt6101@example.com', user_dash_email = '', user_pass = 'x',"
             . " user_timezone = 'UTC', user_time_register = 0, install_hash = '', user_hash = ''");
 
-        $now = time() - 3600;
-        $click = 0;
-        $row = static function (int $user, int $keywordId, int $clicks) use (&$click, $now): void {
-            $click++;
-            self::q('INSERT INTO 202_dataengine SET user_id = ' . $user . ', click_id = ' . (610100 + $click)
-                . ", click_time = $now, ppc_account_id = 1, keyword_id = $keywordId, clicks = $clicks,"
-                . ' landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0, c1_id = 0,'
-                . ' utm_source_id = 0, rotator_id = 0, rule_id = 0,'
-                . ' click_out = 1, leads = 0, click_lead = 0, click_filtered = 0, click_bot = 0,'
-                . ' payout = 0, income = 0, cost = 0');
-        };
+        self::$clickId = 610100;
         for ($i = 0; $i < self::KEYWORDS; $i++) {
             self::q('INSERT INTO 202_keywords SET keyword = ' . "'bt keyword " . sprintf('%02d', $i) . "'");
             $id = (int) self::$db->insert_id;
             self::$keywordIds[] = $id;
             // Keywords 40..50 tie at one click.
-            $row(self::USER, $id, max(1, 100 - $i * 2 - ($i >= 40 ? 100 : 0)));
+            self::row(self::USER, $id, max(1, 100 - $i * 2 - ($i >= 40 ? 100 : 0)));
         }
         // Another account's clicks on more keywords: never in USER's pages.
         foreach (array_slice(self::$keywordIds, 0, 10) as $id) {
-            $row(self::OTHER, $id, 1000);
+            self::row(self::OTHER, $id, 1000);
         }
+    }
+
+    private static function row(int $user, int $keywordId, int $clicks): void
+    {
+        self::q('INSERT INTO 202_dataengine SET user_id = ' . $user . ', click_id = ' . ++self::$clickId
+            . ', click_time = ' . (time() - 3600) . ", ppc_account_id = 1, keyword_id = $keywordId, clicks = $clicks,"
+            . ' landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0, c1_id = 0,'
+            . ' utm_source_id = 0, rotator_id = 0, rule_id = 0,'
+            . ' click_out = 1, leads = 0, click_lead = 0, click_filtered = 0, click_bot = 0,'
+            . ' payout = 0, income = 0, cost = 0');
     }
 
     /** @return array<string, mixed> */
@@ -192,5 +194,51 @@ final class BreakdownTruncationIntegrationTest extends TestCase
         self::assertTrue($page['truncated']);
         self::assertSame(['bt keyword 40', 'bt keyword 41', 'bt keyword 42'], array_column($page['data'], 'name'));
         self::assertSame([1, 1, 1], array_column($page['data'], 'total_clicks'));
+    }
+
+    /** The clicks are added up before their keywords are read, and cut to the page only after. */
+    public function testAKeywordWithNoNameTakesNoPlaceOnAPage(): void
+    {
+        $first = $this->page(['limit' => '3']);
+        $missing = max(self::$keywordIds) + 1000;
+        $this->withClicks([[$missing, 5000], [$missing + 1, 4000]], function () use ($first): void {
+            self::assertSame($first, $this->page(['limit' => '3']));
+            self::assertCount(self::KEYWORDS, $this->page(['limit' => '500'])['data']);
+        });
+    }
+
+    /** Every click's keyword was read to add up its keyword's clicks. */
+    public function testAPageReadsItsOwnKeywordsHoweverManyClicksThereAre(): void
+    {
+        $lookups = function (): int {
+            $status = "SHOW SESSION STATUS LIKE 'Handler_read_key'";
+            $read = static fn (): int => (int) self::$db->query($status)->fetch_row()[1];
+            $before = $read();
+            self::assertCount(2, $this->page(['limit' => '2'])['data']);
+
+            return $read() - $before;
+        };
+        $few = $lookups();
+        $clicks = [];
+        foreach (range(1, 200) as $n) {
+            $clicks[] = [self::$keywordIds[$n % self::KEYWORDS], 0];
+        }
+        $this->withClicks($clicks, function () use ($lookups, $few): void {
+            self::assertLessThan($few + 20, $lookups(), 'lookups for 200 more clicks');
+        });
+    }
+
+    /** @param list<array{int, int}> $clicks each row's keyword and clicks */
+    private function withClicks(array $clicks, \Closure $fn): void
+    {
+        $last = self::$clickId;
+        try {
+            foreach ($clicks as [$keyword, $count]) {
+                self::row(self::USER, $keyword, $count);
+            }
+            $fn();
+        } finally {
+            self::q('DELETE FROM 202_dataengine WHERE user_id = ' . self::USER . " AND click_id > $last");
+        }
     }
 }

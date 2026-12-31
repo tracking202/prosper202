@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Prosper202\Conversion\BotHold;
 use Prosper202\Destinations\Capi\PayloadCheck;
 use Prosper202\Destinations\ConversionsApiDestination;
 use Prosper202\Destinations\DestinationForm;
@@ -42,15 +43,15 @@ function p202_destination_privacy_sentence(string $setting): string
 {
     return match ($setting) {
         'all' => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor, so no conversion is sent whatever is stated here.',
-        'disabled' => 'Your privacy setting is ' . p202_destination_privacy_name($setting) . ', so a visitor who may be in the EEA or UK is sent only when both signals are Granted.',
-        default => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor who may be in the EEA or UK, whatever is stated here. They are sent only with the setting Disabled and both signals Granted.',
+        'disabled' => 'Your privacy setting is ' . p202_destination_privacy_name($setting) . ', so a visitor who may be in the EEA or UK is sent only with their own yes, recorded on your landing page by your consent tool or a p202.consent() call (the built-in banner does not ask under this setting). What you state here is sent for everyone else.',
+        default => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor who may be in the EEA or UK, whatever is stated here. They are sent only with the setting Disabled and their own yes, recorded on your landing page.',
     };
 }
 
 /** The link to where the privacy setting is changed. */
 function p202_destination_privacy_link(string $base): string
 {
-    return '<a href="' . p202_setup_e($base) . '202-account/account.php#user_pref_privacy">Personal settings › Advanced › GDPR &amp; privacy</a>'
+    return '<a href="' . p202_setup_e($base) . '202-account/account.php#user_pref_privacy">Personal settings › Advanced › GDPR &amp; privacy</a>, Ask for consent first'
         . ' (the stricter of your setting and the install owner\'s applies)';
 }
 
@@ -377,7 +378,7 @@ function p202_destination_privacy_note(string $setting, array $settings, string 
             . ' consent to measurement.';
     } elseif ($setting !== 'disabled' && p202_destination_consent_granted($settings)) {
         $text = 'Both consent signals are Granted, but visitors who may be in the EEA or UK are still withheld: your privacy setting ('
-            . p202_destination_privacy_name($setting) . ') holds them back. They are sent only with the setting Disabled.';
+            . p202_destination_privacy_name($setting) . ') holds them back. They are sent only with the setting Disabled and their own recorded yes.';
     } else {
         return '';
     }
@@ -482,7 +483,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
     $stored = static fn (string $key): string => is_scalar($settings[$key] ?? null) ? (string) $settings[$key] : '';
     $choice = static fn (string $key, string $storedValue): string => $posted === null ? $storedValue : (is_string($posted[$key] ?? null) ? $posted[$key] : '');
     $selectedCampaigns = array_map('strval', $posted === null ? (array) ($settings['campaign_ids'] ?? []) : array_filter((array) ($posted['campaign_ids'] ?? []), 'is_string'));
-    $every = $posted === null ? $selectedCampaigns === [] : ($posted['all_campaigns'] ?? '') === '1';
+    $every = $posted === null ? ($settings['campaign_ids'] ?? null) === [] : ($posted['all_campaigns'] ?? '') === '1';
     $checked = static fn (bool $on): string => $on ? ' checked' : '';
     // A stored campaign that is gone is still offered, selected (CLAUDE.md #4): saving says to take it out.
     $offered = $campaigns;
@@ -644,7 +645,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                         ? 'A campaign listed here is sent as its own event type; every other campaign uses the type above. Set a row to Not set to remove it. Save to get more rows.'
                         : ($isAds
                         ? 'A campaign listed here uploads to its own action; every other campaign uses the action above. Clear a row\'s action to remove it. Save to get more rows.'
-                        : 'Each parameter is sent with the click field you pick (value, currency and transaction_id are always sent). Set a row to Not sent to remove it. Save to get more rows.'); ?></div>
+                        : 'Each parameter is sent with the click field you pick (value, currency and transaction_id are always sent). A value that looks like an email address or a phone number is left out, since Google Analytics takes neither; the log names the parameter. Set a row to Not sent to remove it. Save to get more rows.'); ?></div>
                 </div>
                 <?php } ?>
                 <div class="mb-3">
@@ -862,7 +863,8 @@ function p202_destination_strategy_targets(array $read): string
 
 /**
  * A destination's delivery log, a page at a time, with a send-again button on
- * each failed or withheld row that can be retried.
+ * each failed or withheld row that can be retried; on one held back because
+ * its click looks like a bot the button says the sale is real (BotHold).
  *
  * @param array<string, mixed> $d
  * @param list<array<string, mixed>> $rows one more than $perPage when a next page exists
@@ -922,7 +924,12 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                                 <form method="post" action="<?php echo $link($status, $page); ?>">
                                     <?php echo p202_setup_token_field($token); ?>
                                     <input type="hidden" name="action" value="resend"><input type="hidden" name="destination_id" value="<?php echo $id; ?>"><input type="hidden" name="delivery_id" value="<?php echo (int) $row['delivery_id']; ?>">
+                                    <?php if ($row['kind'] === DestinationQueue::KIND_CONVERSION && $row['status'] === 'withheld' && str_starts_with((string) $row['last_error'], BotHold::HELD)) { ?>
+                                    <input type="hidden" name="real_sale" value="1">
+                                    <button type="submit" class="btn btn-sm btn-outline-secondary" title="You know this sale is real, although its click looks like a bot: send it. Offline conversion files take it from now on too.">real sale, send it</button>
+                                    <?php } else { ?>
                                     <button type="submit" class="btn btn-sm btn-outline-secondary">send again</button>
+                                    <?php } ?>
                                 </form>
                                 <?php } ?>
                             </td>

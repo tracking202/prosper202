@@ -1,0 +1,2 @@
+-- Fixed: Bringing re-clicked clicks to one visit steps over a click only for an error about that click's own data. A server problem that failed every click, such as a missing privilege, stepped over one click an hour for good; it now holds the walk until it is mended.
+app: Fixed: A database problem no longer makes the re-click clean-up skip clicks.

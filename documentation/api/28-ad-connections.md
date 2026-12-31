@@ -99,7 +99,9 @@ something. A real test event that OpenAI refuses (a 400 about the event, a
 refused Conversions API key) is OpenAI's verdict, a `200` with `sent` false.
 `p202 ad-connection` and `p202 destination test --real` exit 4 (server) or 7
 (rate limited) for the 5xx and 429 answers, with a hint to wait and run the
-command again, and 1 with the key hint for a refused key.
+command again, and 1 with the key hint for a refused key. After a `503` to
+`--real` the event may still have reached OpenAI, so that hint says to look in
+Ads Manager before sending another.
 
 ### A real test event, and checking it again
 

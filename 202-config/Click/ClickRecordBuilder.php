@@ -33,9 +33,10 @@ final class ClickRecordBuilder
         array $mysql,
         int $clickId,
         ?ClickIdentity $identity = null,
-        ?RequestHeaderFlags $requestFlags = null
+        ?RequestHeaderFlags $requestFlags = null,
+        ?ClickAgent $agent = null
     ): ClickRecord {
-        return self::build($mysql, $clickId, $identity, null, false, $requestFlags);
+        return self::build($mysql, $clickId, $identity, null, false, $requestFlags, $agent);
     }
 
     /**
@@ -52,7 +53,8 @@ final class ClickRecordBuilder
         int $clickId,
         ?ClickIdentity $identity = null,
         bool $campaignRows = false,
-        ?RequestHeaderFlags $requestFlags = null
+        ?RequestHeaderFlags $requestFlags = null,
+        ?ClickAgent $agent = null
     ): ClickRecord {
         $route = new RotatorRoute(
             self::int($mysql, 'rotator_id'),
@@ -60,7 +62,7 @@ final class ClickRecordBuilder
             self::int($mysql, 'rule_redirect_id'),
         );
 
-        return self::build($mysql, $clickId, $identity, $route, $campaignRows, $requestFlags);
+        return self::build($mysql, $clickId, $identity, $route, $campaignRows, $requestFlags, $agent);
     }
 
     /** @param array<string, mixed> $mysql */
@@ -70,7 +72,8 @@ final class ClickRecordBuilder
         ?ClickIdentity $identity,
         ?RotatorRoute $route,
         bool $redirectorCampaignRows = false,
-        ?RequestHeaderFlags $requestFlags = null
+        ?RequestHeaderFlags $requestFlags = null,
+        ?ClickAgent $agent = null
     ): ClickRecord {
         $campaignRows = $route === null || $redirectorCampaignRows;
 
@@ -130,6 +133,7 @@ final class ClickRecordBuilder
             publisherUserId: self::int($mysql, 'publisher_user_id'),
             publisherTrackerPublicId: self::int($mysql, 'publisher_tracker_id_public'),
             requestFlags: $requestFlags,
+            agent: $agent,
         );
     }
 

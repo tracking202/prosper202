@@ -1109,3 +1109,974 @@ integration spec needs the exact Prosper202 release we run, plus whatever the se
 a teammate mentioned a feature that I cannot find, which release is our box actually on
 upgraded over the weekend and nobody confirmed it took, just tell me the version string the server reports
 
+[system autocron show]
+Show whether AutoCron is on
+is autocron on
+autocron status
+do we use autocron
+is the hosted cron service active
+does this install need its own cron job
+when did cron last run through autocron
+check autocron
+what triggers our cron
+is my cron job set up or do we rely on autocron
+see the autocron switch
+is the automatic cron turned on
+who runs my cron, me or autocron
+autocron on or off
+do i need to add a cron job
+when did the cron job last run
+does tracking202 call my cron
+see whether the cron service is enabled
+system autocron show
+whether autocron is on
+enabled is this install's switch. cron_last_ran_at is the last run a cron job or AutoCron made (a
+signed-in page's ping is not one); null when none was recorded.
+own_cron_job_ran_recently says whether that was within five minutes while AutoCron is off;
+null while it is on, because the run may be AutoCron's. Just after AutoCron is turned off, true may
+still be its last run, and anyone can open the cron address: a sign of a cron job, not proof.
+autocron state
+autocron enabled?
+is autocron running for this install
+cron_last_ran_at
+are we on autocron or our own cron job
+autocron setting as json
+does the autocron service know our server
+read the autocron switch, no changes
+was the last cron run from our own job
+is the outside cron caller active
+autocron: yes or no
+has autocron been switched off
+do we still depend on autocron
+look up whether autocron is enabled
+time of the last automatic cron run
+is there an own cron job here as far as the tracker can see
+who is calling our cron url
+cron by tracking202 or by us
+I set up a crontab entry last night. Is AutoCron still on, and did a cron run take place within the last few minutes?
+Our old admin used some hosted service that calls our cron for us. Is that still switched on for this install?
+we're moving to a server where i can add cron jobs, so first i'd like to know if we rely on autocron at the moment
+Before I delete the cron job from the hosting panel, check whether AutoCron is on, otherwise nothing would run any more.
+Reports are updated only while I'm logged in, which makes me think that AutoCron is off. Can you look at the setting?
+For the install documentation: is the scheduled work here started by AutoCron or by a cron job on the machine itself?
+An agent wants to know if it needs to add a cron job. Read the AutoCron switch and the time of the latest run.
+Somebody said they had disabled AutoCron on Friday. Verify that, and tell me if anything has run the cron since then.
+I don't want to turn anything on or off right now. I'd just like to see if the hosted cron service is active for us.
+Two things trigger our cron, I believe, our own job and AutoCron. Is AutoCron really on too?
+does the tracker think that i have my own cron job, and is the autocron option on, i can't find the page where it says so
+How do I know if AutoCron is doing its work for this server? Show its state and when cron was last started.
+autocron, on or not
+status of the hosted cron
+is autocron needed here
+show autocron details
+
+[system autocron enable]
+Turn AutoCron on
+turn on autocron
+enable autocron
+i can't set up a cron job, use the hosted one
+start autocron
+switch on the automatic cron
+run cron for me without a cron job
+my host has no cron, turn on the cron service
+activate autocron
+have tracking202 trigger my cron
+set autocron on
+i have no way to add cron jobs, help
+use the free cron service
+turn on the automatic cron
+let tracking202 run my cron jobs
+enable the hosted cron
+make cron run without my own cron job
+my hosting plan doesn't include cron
+start the autocron service
+system autocron enable
+Puts this install's address on the AutoCron service, then saves the switch. Refused when a cron
+job ran here within five minutes, as AutoCron may not be needed; if that run was not your own
+cron job's, --no-own-cron-job turns it on anyway. A repeat while AutoCron is on asks
+the service again, which also gets a new switch-off key.
+autocron on
+enable autocron --no-own-cron-job
+use autocron for this install
+sign our server up for autocron
+hosted cron, turn it on
+let autocron take care of the scheduled jobs
+add this install to the autocron service
+switch autocron back on
+get cron going without shell access
+no crontab here, use autocron
+put us on autocron
+have the outside service ping our cron url
+begin using autocron
+autocron please, my host blocks cron
+turn autocron on even though cron just ran
+i want tracking202 to trigger the scheduled tasks
+reactivate autocron
+set up automatic cron calls
+My shared hosting has no way of scheduling anything, and reports only update when I'm logged in. Turn on the service that runs cron from outside.
+We removed our crontab when we changed servers and don't plan to add one again. Let AutoCron do the job from now on.
+the tracker refuses autocron because it thinks i have my own cron job, but that run was only me opening the page, so turn it on anyway
+I'm not technical, and the guide's part on cron jobs scares me. Isn't there a switch that makes it all run by itself? Turn that on.
+The cron job on our machine keeps dying, and nobody knows why. Until that's solved, switch AutoCron on for this install.
+AutoCron was off during the migration. Now the new server is reachable, so start it again for this address.
+As the agent finishing this setup on a host without cron, enable the hosted service, then check that it has been saved.
+Alerts, retries and nightly jobs aren't running since no one starts the cron. Register this install with AutoCron so that they do.
+I've read what AutoCron does and am fine with Tracking202 calling my server every few minutes. Please activate it.
+Our address changed from http to https. Turn AutoCron on again so that the service gets the new one.
+is there a way that you guys start the cron on my server for me, i only have ftp access and can't schedule anything
+Instead of adding a line to crontab I'd like to use the free service that comes with the tracker. Activate it for us.
+run my scheduled jobs from outside
+autocron activation
+join the autocron service
+make autocron run our cron
+
+[system autocron disable]
+Turn AutoCron off
+turn off autocron
+disable autocron
+i have my own cron job now, stop autocron
+switch off the automatic cron
+stop the hosted cron from calling my server
+deactivate autocron
+take my install off the autocron service
+shut off autocron
+we run cron ourselves now, autocron isn't needed
+quit using autocron
+i added my own cron, turn autocron off
+stop autocron
+turn off the hosted cron
+don't let tracking202 call my cron any more
+disable the cron service
+remove my server from autocron
+switch autocron off
+system autocron disable
+Takes this install's address off the AutoCron service, then saves the switch. Without a cron job
+of its own, the install's cron then runs only while someone is signed in.
+autocron off
+drop autocron
+no more autocron
+leave the autocron service
+own crontab works, disable autocron
+unregister our address from autocron
+end the hosted cron calls
+turn the automatic cron calls off
+get us off autocron
+autocron isn't wanted here
+stop the outside pings of our cron url
+cancel autocron
+remove this install from the hosted cron
+withdraw from autocron
+we have systemd timers, stop autocron
+prevent autocron from calling this server
+deregister from autocron
+kill autocron for this install
+I added a cron job on the server and it runs every minute. AutoCron is now superfluous, so take us off that service.
+Our firewall logs show calls from outside to the cron page every few minutes. That's AutoCron, and we don't want it; turn it off.
+we are shutting this server down at the end of the month, so make sure that autocron stops calling its address
+Company policy forbids outside services from triggering jobs on our machines. Disable AutoCron, since we have our own scheduler.
+Both AutoCron and our own crontab are starting the same jobs. Keep the crontab and turn the other one off.
+You enabled the hosted cron for me last week as a stopgap. Our host has fixed theirs, so please switch it off again.
+As the agent taking over scheduling with a container timer, remove this install from AutoCron once the timer has run.
+This is a staging copy, and it has no business being called by AutoCron. Take its address off the service.
+I'd rather have the jobs run only by our server itself. Can you stop Tracking202 from starting them?
+The tracker is going private behind a VPN, where AutoCron can't reach it anyway. Turn the switch off for good.
+could you undo the autocron registration, i only turned it on to try it and our own cron job has been fine all along
+With AutoCron on we get duplicate log lines every five minutes. We have a proper cron job, so disable AutoCron.
+autocron: disable
+stop using the hosted cron service
+our cron only, no autocron
+end autocron
+
+[system diagnostics]
+A file for a support ticket: versions, cron, recent errors
+diagnostics file for support
+what should i send to support
+export system information for a ticket
+which php version and extensions are we on
+support bundle
+recent database errors
+collect info for a bug report
+support asked for details about my server
+prosper202 keeps failing, gather what support needs
+debug information
+save server details to attach to a ticket
+system report for tracking202 support
+environment info
+error log summary for support
+contact prosper202 support with my server's details
+report a bug in the tracker
+get server info for a support ticket
+make a file i can send to support
+what version of php and mysql is this
+something is wrong with my install, collect details for support
+support needs my system info
+technical details of this install
+last database errors
+download diagnostics
+prepare a bug report
+i need help from tracking202, what do they need from me
+which php extensions are loaded
+error report for the developers
+gather logs for support
+system info export
+system diagnostics
+file for a support ticket
+diagnostics for support
+php extensions installed
+Prints what support asks about this install, as JSON to save and attach to a ticket: the versions
+of Prosper202, PHP and the database, PHP's extensions and limits, the installer's checks, when the
+cron job last ran, the age of the GeoIP database, the tracking domain, tables that are missing, and
+the last 20 database errors.
+diagnostics json
+support file
+collect versions, limits and recent errors
+make a diagnostics dump
+info about this install for a ticket
+save diagnostics to a file
+what does support need from me
+installer checks and database errors in one file
+gather php, mysql and cron details for support
+environment snapshot
+report for the developers when something breaks
+helpdesk wants system details
+export a technical summary of this install
+bug ticket attachment
+tables missing and last 20 database errors
+troubleshooting file
+server facts for a bug report, no passwords in it
+prepare something for tracking202 support
+The tracker shows a white page after the update, and support has asked for "the diagnostics". Create that file so I can attach it to my mail.
+I'm opening a ticket and they want to know my PHP version, database version, extensions and last errors. Is there one command for all that?
+before i send anything to the support people i want to be able to read it, so make the file with the server details and save it here
+Someone in the forum offered to help if I post my system details. Produce something without passwords, keys or customer data in it.
+Our developer is remote and has no access to the server. Give him a single JSON with everything about the environment and recent database errors.
+Conversions have been failing with a database error since Tuesday. Collect what's needed to report this as a bug to the makers.
+As an agent asked to escalate, write the install's diagnostics to prosper202-diagnostics.json and tell me which parts couldn't be read.
+We have three installs, and one is acting up. Make the technical report for each so that we can compare them side by side.
+Is any table missing from my database, and which extensions does PHP have? Support needs that in a form that they can process.
+I need to hand our hosting company evidence that their PHP limits are too low. A summary file of the environment would do.
+the upgrade went wrong and support answered with a request for a diagnostic file, where do i get one and what is inside it
+Put together the usual information for a problem report: versions, the last cron run, GeoIP age, the installer's checks, latest errors.
+diagnostic report
+tech details for the support team
+create the file for my support request
+system facts and errors as one json
+
+[system edge show]
+Whether an edge is set up, and the clicks it has sent
+is the edge connected
+edge status
+are clicks coming through the edge
+how many clicks did the edge send
+is an edge worker set up
+show the edge
+when did the edge last deliver clicks
+do we have an edge key
+edge click counts
+check the click edge
+is our cloudflare edge sending clicks
+is the edge working
+edge setup status
+how much traffic goes through the edge
+do we use an edge
+last click from the edge
+is the click worker connected
+edge connection
+number of clicks taken at the edge
+system edge show
+Each key is shown by its first characters, never whole. enabled is true while a key works.
+clicks_stored counts every click an edge sent that was stored; clicks_refused the clicks
+`p202 system edge refusals` lists. highest_click_id and highest_fallback_click_id are the highest
+ids stored of the edge's two ranges, null for none yet; updated_at is when one was last stored.
+Edge clicks from before clicks_deleted_before are not taken: the install deleted its clicks up to then.
+edge summary
+clicks stored from the edge
+edge enabled?
+edge info as json
+highest click id from the edge
+is there an active edge key
+edge connection details
+total of refused edge clicks and stored ones
+when was the last edge click stored
+do we run an edge in front of the tracker
+which edge keys work now
+does our worker still deliver clicks
+state of the edge redirect
+edge counters
+is the edge set up on this install
+edge, last update time
+prefix of the current edge key
+has the edge sent anything today
+We put a Cloudflare worker in front of the tracker for faster redirects. Is it connected, and how many clicks has it passed on so far?
+I gave the edge a new key yesterday. Show me which keys are accepted now and whether clicks have come through since.
+i'm not sure if anybody ever finished setting up the edge here, can you see if there's a key and if a click was ever sent
+Traffic goes through the edge first and arrives here after. When was the latest of its clicks stored on this server?
+As a monitoring agent, read the edge's counters every ten minutes: stored, refused, and the time of the last delivery.
+Before I revoke anything I'd like to know whether the edge is in use at all. Has it been delivering clicks lately?
+Our worker's own dashboard says 80,000 clicks. How many of these does the tracker say it has stored from the edge?
+What's the highest click id the edge has given out? I need to compare that with the range we configured.
+The documentation talks about an edge that takes clicks close to the visitor. Do we have one, and is it running?
+For the capacity plan I need the share of clicks that reach us by way of the edge. Start with the edge's totals.
+someone changed the worker script this afternoon, so check that our side still sees clicks from the edge as before
+Up to which date are clicks from the edge no longer accepted because we've deleted ours? The edge's overview should say so.
+overview of the edge
+clicks through our cloudflare worker
+is an edge attached to this tracker
+edge connection state
+
+[system edge key create]
+Connect an edge: create or replace its key, shown once
+connect an edge
+create an edge key
+set up the edge
+new key for the edge worker
+replace the edge's key
+generate an edge key
+let the edge send clicks to this install
+get a key for my cloudflare worker that takes clicks
+rotate the edge key
+hook up a click edge
+add an edge
+make a key for the edge
+give the cloudflare worker access
+i need a new edge key
+start using an edge for clicks
+key for the edge worker
+connect the click worker
+renew the edge's key
+system edge key create
+The key is shown once: the install keeps only its SHA-256. Making another replaces it: the one
+before goes on working for 24 hours, so the edge can be given the new one without a gap.
+new edge key
+edge key please
+key for our click worker
+connect cloudflare to this install
+first edge key for this server
+swap the edge key without downtime
+make an edge credential
+get the install token key for the edge
+hook the worker up to the tracker
+issue another key for the edge
+edge key rotation with 24 hours overlap
+let a worker take clicks for us
+mint an edge key
+authorise the edge
+prepare this install for an edge
+reissue the edge's key
+give the edge fresh credentials
+create the credential the edge uses to send clicks
+We want redirects to be answered by a worker near the visitor. The worker needs a key to pass its clicks on to us, so create one.
+I closed the window before I had copied the edge's key, and it's shown only once. Make a new one that replaces it.
+our key for the edge is a year old, please make a new one so i can put it into the worker while the old one still works for a day
+The developer who's deploying the edge asks for its key and for the one that signs app installs. Generate both for him.
+We revoked all edge keys during the incident. Everything is clean again, so the edge should get a new key now.
+As the agent deploying the click worker, create its key on this install and store it straight in the worker's secrets.
+The setup guide for the edge says that step one is making a key on the tracker. Do that step for me.
+Our traffic is worldwide and the server is in Virginia, so we're adding an edge. What we lack is the key that connects it.
+Replace the edge's key in a way that no clicks get lost in between, since it handles about two thousand per hour.
+A second worker environment for testing needs access, and I know the present key will be replaced by it. Go ahead.
+could you generate the secret that the edge has to send along so our tracker accepts the clicks which it collects
+I've got the worker's code deployed, but it's refused because it doesn't have a key yet. Provide one, please.
+edge key generation
+provide a key to the edge worker
+connect our edge
+edge access key, make one
+
+[system edge key revoke]
+Revoke every edge key at once
+revoke the edge key
+disconnect the edge
+cut the edge off
+edge key leaked, kill it
+revoke edge keys
+stop accepting clicks from the edge
+remove the edge's access
+delete the edge key
+invalidate all edge keys
+take away the edge's key
+block the edge
+turn off the edge's key
+someone has our edge key, stop it working
+shut the edge out
+cancel the edge key
+end edge access now
+the edge worker's key got posted publicly
+system edge key revoke
+replace a leaked edge key
+Clicks the edge has not sent yet stay with it until it is given a new key. Clicks already
+stored are kept.
+revoke all edge keys
+kill edge access
+edge keys, revoke now without asking
+end the edge's key
+no more clicks from the edge
+make the edge key useless
+withdraw the edge's credentials
+lock the edge out
+turn away the edge from now on
+drop both edge keys
+edge compromised, block it
+unplug the cloudflare worker
+void the edge's keys
+disallow the edge
+pull the edge's access
+stop trusting the edge
+retire the edge entirely
+cut the click worker's connection
+Our edge key was committed to a public repository an hour ago. Make it stop working this instant, a new one can wait.
+We've decided against using a worker for our redirects. Take back its key so that nothing can send clicks in that way.
+somebody is sending us thousands of made-up clicks with what looks like our edge key, please make every edge key invalid now
+The agency that ran the edge for us is no longer under contract. They shouldn't be able to deliver any more clicks.
+I rotated the edge key, but the previous one goes on working for a day. That's too long, so end all of them at once.
+As the agent handling this incident, invalidate the edge's keys right away and leave the clicks that are already stored alone.
+We're taking the worker offline on Sunday for good. After that, please also remove its permission to write clicks here.
+A laptop that has the worker's secrets on it was stolen. To be safe, revoke whatever keys the edge has.
+Until we understand why the edge sends us conflicting ids, nothing further should be accepted from it. Shut its access down.
+All edge keys have to go, including the one from last month. Clicks still waiting at the edge can stay there.
+can you disconnect the cloudflare part again, i mean so that its key isn't valid any more, we go back to plain redirects
+The test with the edge is finished and I'd like to tidy up. Remove the key that was made for it.
+edge key off
+invalidate the click worker's key
+terminate edge access
+no edge any more, revoke its key
+
+[system edge refusals]
+Edge clicks refused, and why
+which edge clicks were refused
+rejected clicks from the edge
+why are edge clicks missing
+edge errors
+clicks the edge sent that we did not store
+list refused edge clicks
+the edge says it sent 500 clicks and we have 480, find the rest
+edge clicks with conflicts
+reasons edge clicks were turned away
+refused edge deliveries
+why were clicks from the edge not stored
+clicks lost at the edge
+which clicks did we turn away from the edge
+problems with edge clicks
+edge worker clicks that failed
+the edge count and ours differ
+system edge refusals
+A refused click is not in any report. reason is invalid, id_out_of_range, conflict (the id is
+stored with other contents), tracker_unknown, not_the_accounts, deleted (the install deleted its
+clicks from that time), click_unknown (a re-click whose click is not held) or value_refused. The
+install keeps the latest 10,000.
+refused edge clicks
+edge rejects, last 20
+edge clicks not stored and why
+conflict errors from the edge
+tracker_unknown edge clicks
+missing clicks from the worker
+list what the edge had refused
+edge refusal reasons as json
+clicks the install wouldn't take from the edge
+why was this edge click rejected
+edge clicks with an id out of range
+which edge clicks came to nothing
+declined clicks from cloudflare
+bad clicks sent by the edge
+next page of refused edge clicks
+invalid edge clicks this week
+edge clicks for trackers that don't exist
+rejection log of the edge
+The edge's counter says 12,300 clicks and the tracker stored 12,254. Show me the 46 that weren't accepted, with the reason for each.
+Since we deployed the new worker version some of its clicks are being turned down. What do we say is wrong with them?
+a client says his clicks went through the edge but they aren't in any report, so look whether we refused them and for what reason
+I deleted an old tracker on Monday, and the edge still has it cached, I think. Are clicks being refused for that?
+Before I tell the developer that his edge code is broken, get me the last hundred clicks that we declined to store.
+As the agent watching the edge, list new refusals every hour, grouped by reason, and warn me when conflicts turn up.
+The edge overview shows 300 under refused. That number tells me nothing, so give me the individual clicks behind it.
+Does the edge ever send a click id that we already have with different contents? Such cases should be on the list of refusals.
+We deleted old click data last week. Is the edge still sending clicks from that period which we then don't accept?
+There's a gap in the reports from 9 to 10 this morning, when all traffic came by the edge. Were those clicks rejected?
+which of the clicks that our cloudflare worker delivered did the server not want to have, and what does it give as the cause
+Some value in the edge's clicks seems too long or malformed. Find the refused ones where a value was the problem.
+edge delivery rejections
+clicks refused at the edge interface
+unstored edge clicks
+log of edge refusals
+
+[system host-survey show]
+Hosting details: your answer, and the values a yes sends
+what does the hosting survey send
+did we agree to share hosting details
+which server details would be shared with tracking202
+hosting survey answer
+see what the hosting survey contains
+are we sharing information about our server
+show the host survey
+what would tracking202 learn about my server
+hosting details
+what information about my server would you send
+hosting survey
+did i say yes to the hosting question
+is my server info shared
+what did we answer about hosting
+details the survey collects
+system host-survey show
+answer is yes, no or null (not answered); values is what a yes would send now.
+host survey answer
+what's in the hosting survey
+survey status, answered or not
+what did we tell tracking202 about our server
+values the host survey would send
+hosting survey as json
+have we answered the hosting question
+is our answer yes, no or empty
+preview the hosting details before sharing
+which facts about the server are in the survey
+hosting survey, look but don't send
+what panel does the survey think we use
+check the host survey entry
+did anyone here agree to the hosting survey
+data the hosting survey holds
+contents of the server survey
+read our host survey response
+see hosting details as they'd be shared
+There's a question on the settings page about sharing hosting details. Before I answer, show me exactly what would be sent.
+Our security officer asks if this server reports anything about itself to Tracking202. What have we answered in that survey?
+i vaguely remember clicking no on some question about our hosting, can you check what's recorded as our answer now
+I don't mind helping, but I want to read the values first. List what a yes to the hosting survey would give away.
+Is the tracker right about our control panel and container? Show what it has worked out for the survey about hosting.
+Someone else administered this install before me. Did they take part in the survey about what the server runs?
+As an agent asked about data leaving this install, look up the state of the hosting survey and what values it contains.
+We moved from cPanel to a container last month. What does the survey about our hosting say at present?
+The privacy statement needs a line on what we share with the tracker's makers. Show me the hosting survey's fields and our answer.
+Don't send it and don't decline it either. I'd only like to see that survey on hosting details with its values.
+what exactly does tracking202 want to know about my hosting, is it only versions or also my address and my domain name
+Has the hosting survey been answered on this install yet, or will it keep asking me on the settings page?
+hosting question, current answer
+display the server survey
+what would a yes to the survey send
+the survey about our host, show it
+
+[system host-survey share]
+Send Tracking202 what this server runs, once (asks first)
+share my hosting details with tracking202
+answer yes to the hosting survey
+send tracking202 my server details
+take part in the hosting survey
+agree to share what our server runs
+opt in to the host survey
+tell tracking202 which control panel we use
+submit the hosting survey
+say yes to sharing hosting info
+yes, share my hosting info
+let tracking202 know what server we use
+fill in the hosting survey
+send our hosting details
+help tracking202 by sharing my setup
+allow sharing server details
+system host-survey share
+--panel and --container fill in one the server shows as unknown. The daily cron job sends
+them. Cannot be staged.
+host survey yes
+share hosting info, panel cpanel
+send the hosting survey
+survey: agree
+submit our server details once
+take the hosting survey, plesk, no container
+we're happy to share hosting details
+participate in the server survey
+confirm sharing of our hosting data
+give tracking202 our hosting details
+answer the hosting question with yes
+container yes, panel none, send it
+contribute our server details to the survey
+approve the host survey
+accept sharing what our server runs
+tell the makers what we host on
+pass our hosting facts on to tracking202
+do the hosting survey without asking me again
+I've read the values in the hosting survey, and there's nothing secret in them. Go ahead and share them with Tracking202.
+The makers want to know what servers people use so that they can test on them. I'd like to help, so send ours.
+the settings page asks if it may send what our server runs, i have no problem with that, please answer yes for me
+We run in Docker without a control panel, which the survey shows as unknown. Fill that in and submit it.
+Last year we said no to sharing details of our hosting. We've changed our minds, so please opt in now.
+Our server uses DirectAdmin. Put that in the survey about hosting, then send the answers to Tracking202.
+As the agent acting on the owner's yes, share the hosting details with panel set to hestia and container set to no.
+If it leads to better support for our kind of server, then let them have the versions we run. Send the survey.
+Tell the Tracking202 people that we're on CloudPanel. There's a survey for that in the settings, please complete it.
+Everyone on the team agrees that the hosting data may be shared once. Do it, there's no need for another question.
+that hosting question has been sitting on the settings page for weeks, just say yes and let it send our server details
+We want to take part in the survey on servers, with whatever values the tracker has found out by itself.
+opt in to sharing server info
+send off the host survey
+agree to the hosting question
+hosting details, share them
+
+[system host-survey decline]
+Send Tracking202 nothing about this server
+answer no to the hosting survey
+don't share my hosting details
+decline the hosting survey
+opt out of the host survey
+keep our server details private from tracking202
+say no to sharing hosting info
+refuse the hosting survey
+stop sharing server details with tracking202
+don't send anything about my server
+no thanks to the hosting survey
+no, don't share my hosting info
+keep our hosting private
+turn down the hosting survey
+i'd rather not send server details
+say no to the hosting question
+stop asking about my hosting
+system host-survey decline
+Cannot be staged. Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:write.
+host survey no
+decline sharing server info
+don't take part in the server survey
+survey: refuse
+answer the hosting question with no
+hosting details stay here
+withhold our hosting info
+opt us out of the hosting survey
+no server details to tracking202
+reject the host survey
+withdraw our yes to the hosting survey
+never share what our server runs
+we don't want to share hosting data
+make the hosting question go away with a no
+turn the server survey down
+hosting survey, not interested
+disagree with sharing server details
+keep what we run on to ourselves
+Our policy doesn't allow telling third parties what software our servers run. Answer the hosting survey with a no.
+The settings page keeps asking whether it may send our hosting details. It may not, so please put that on record.
+i said yes to the hosting survey last month but i'd like to take that back now, nothing about our server should be sent from here
+We host for a bank, and even the name of the control panel is confidential. Decline the survey on this install.
+I've read what the survey would send, and I'm not comfortable with it. Tell them no on my behalf.
+All of our client installs have to refuse the survey about hosting. Begin with this one, then I'll give you the others.
+As the agent hardening this server, make sure that no hosting details go to Tracking202 by declining the survey.
+Not now and not later: I don't want to be asked about my server again. Record a no to that question.
+The security review says no information on our infrastructure should leave the building. That includes the tracker's hosting survey, so refuse it.
+It's nice that they want to test on popular setups, but we'd rather not say what ours is. Decline.
+can you say no to the thing in the settings about sharing which php and which panel we use, i don't see the point of it
+Whoever installed this may have agreed to share the server's details. Change that answer to no, please.
+hosting info sharing, no
+opt out of sharing server info
+the answer to the host survey is no
+refuse to share server details
+
+[system licence show]
+Whether this install is licensed, until when
+is my licence valid
+when does my license expire
+license status
+are we licensed
+show the licence
+how long is our licence good for
+check the license on this install
+which licence is installed
+does the licence cover this domain
+licence expiry date
+do we have a commercial license
+is this copy licensed
+license valid until
+do i need to buy a license
+which license do i have
+check my license
+licence details
+how many days left on the licence
+system licence show
+when the licence runs out
+is this install licensed
+license expiry
+state is one of licensed, grace (ran out, still works until works_until), expired, revoked,
+not_this_install, refused, none, unreadable, or unavailable (this version does not use signed
+licences yet). what_to_do says the next step. install_id and tracking_domain are what a licence
+for this install names. Times are unix seconds.
+licence state
+license info
+licensed until when
+is our licence in grace
+which domain is on the licence
+install id for a licence
+license problem, what should i do
+has our license been revoked
+days until the licence ends
+licence as json
+is this server's licence recognised
+does this install have a licence at all
+does the license match our tracking domain
+licence validity check
+who issued our license
+what does our licence say
+status of the commercial license
+is the license expired or still fine
+We changed the tracking domain last week. Is the licence still good for this install, or does it name the old address?
+There's a banner that says something about our license. What state is it in, and what do we have to do next?
+i need our install id because the reseller wants to make a licence file for us, i think it's shown with the licence details
+Accounting wants to know by when we must renew. Tell me the date on which the installed licence runs out.
+Before the holidays I want to be sure that our license won't lapse while nobody's in the office. How long is it valid?
+Our licence ended on Sunday and the tracker still works. Is that a grace period, and until when does it last?
+As an agent checking twelve installs, read the state of the licence on this one and tell me if any action is needed.
+I put a licence file on this server in spring. Can you check whether it's the one in use and for which domain it counts?
+Somebody restored this server from a copy of another. Does the tracker think that its license belongs to a different install?
+A colleague asks if we're running a licensed copy or not. I honestly don't know, so please look that up.
+nothing should be renewed or installed right now, i only want to see what kind of license we have and when it ends
+The licence page said "refused" this morning. What does it say now, and does it give the next step?
+view license details
+licence end date
+is our copy of the tracker licensed
+current licence status
+
+[system licence install]
+Install a licence file on an offline server
+install a licence file
+add my license
+upload the license file
+where do i enter my license key
+put a licence on a server without internet
+activate prosper202 with this license file
+load license.json
+our server is offline, install the licence by hand
+enter the license
+apply a new licence file
+use the licence they emailed me
+put my license file on the server
+add the license file we got
+load a licence
+install the license by hand
+i bought a license, where does it go
+use this licence file
+activate the license
+system licence install
+paste a licence file
+license an offline server
+install a license file
+Sends the licence file as it is. The server checks its signature, that it is for this install and
+tracking domain, and that it is newer than the one installed, and changes nothing otherwise.
+Cannot be staged. Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:write.
+install license.json
+put licence.json in place
+offline licence install
+add the licence we bought
+license file to server
+use new-licence.json as our licence
+replace the old licence file with this one
+import a license
+register the software with this licence file
+enter licence by file
+licence from stdin
+i have the licence file, now what
+upload licence for an air-gapped server
+set the license on this install
+activate our copy with the file from the reseller
+drop in the new license
+put the renewed licence file on this machine
+apply license from my downloads folder
+Our server has no connection to the internet, so it can't fetch a licence itself. I've got the file on a stick, please install it.
+The reseller mailed us a JSON with our license for the next year. Put it on this install in place of the one that's running out.
+i paid for the license and got a file called licence.json by email, where do i put it, or can you load it for me
+We asked for a new licence with the right tracking domain in it, and it arrived today. Load it onto the server.
+The automatic renewal can't get through our firewall. They sent the license as a file instead, so let's install that by hand.
+As an agent with the licence file at /tmp/licence.json, send it to the server and tell me whether its signature was accepted.
+Here is the license in text form. Pipe it in and have the tracker check that it's meant for this install.
+Our copy says unlicensed, although we've bought one. The file is in the project folder; please get it applied.
+We have a separate licence file for each of our four servers. Install the one that's named after this server.
+The old file had expired, and the new one is valid from today. Swap them so that the banner goes away.
+my boss forwarded me a license file for the tracker and said "just add it", so could you add it to this install
+I tried to paste a key somewhere, but it seems that a licence comes as a file. Take this one and activate it.
+manual licence activation
+install the purchased licence
+load our licence file
+put license onto this server
+
+[system licence renew]
+Ask for a new licence now
+renew the licence
+refresh my license
+get a new license from tracking202
+the license expired, fetch another
+update our licence now
+extend the license
+request a fresh licence
+licence is about to run out, renew it
+check in with the licence server
+licence renewal
+renew my license
+license expired
+fetch the new licence
+get the licence updated
+my license runs out tomorrow
+ask for a licence again
+refresh the licence
+system licence renew
+get a new licence
+refresh the license
+The server asks with its own ClickServer API key, or with the licence it holds when a partner
+company issued that, as the cron job does by itself. When no new licence comes, the one
+installed stays as it is.
+Cannot be staged. Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks), and system:write.
+renew now
+licence refresh
+fetch a newer license
+ask tracking202 for our licence again
+request license update
+get the licence extended
+reload the license from the server
+renew our license before friday
+try the licence renewal again
+pull the latest licence
+check for a new licence right now
+license renewal without waiting for cron
+contact the licence service
+force a licence renewal
+have the server request its licence
+licence in grace, get a new one
+paid the invoice, update our license
+re-issue the licence for this install
+We paid for another year this morning, but the tracker still shows the old end date. Have it ask for the new licence now.
+The nightly job normally renews the license, but cron was broken all week. Do the renewal by hand, please.
+our licence expires tomorrow and i don't want to wait for the automatic renewal, so request a fresh one from the server today
+We corrected our tracking domain in the account on their side. Ask for a new licence that has the right one in it.
+The licence went into its grace period yesterday. The subscription is active, so a renewal should do; start it.
+I don't have a file to install. The server is online and should be able to fetch its own licence, so tell it to.
+As the agent looking after licences, trigger a renewal on this install and report if a newer one came back.
+Last night's attempt to renew the license failed since their service was down. It's up again, so give it another go.
+Our plan was upgraded an hour ago, and the license should reflect that. Get the updated one from Tracking202.
+Before I go on leave, make sure that we have the newest licence, even if the present one has a month left.
+the banner says our license has run out although we pay every month, can you make the tracker ask for a new one
+Our partner company issues the licence and has just extended it. Let this install request the extended version.
+update license online
+get our licence renewed
+new licence term, fetch it
+renew the license for this server
+
+[system partitions]
+Large tables not partitioned here, and the SQL to partition them
+are my tables partitioned
+do any tables need partitioning
+partition the clicks table
+sql to partition the big tables
+is the clicks table split into partitions
+database partitions
+large tables in one piece
+speed up a huge clicks table by partitioning it
+table partitioning status
+which tables are not partitioned
+mysql partitions for the click tables
+is my database set up for lots of clicks
+which big tables are still unpartitioned
+split the clicks table by date
+give me the sql for partitions
+are the click tables partitioned
+the clicks table is huge, can it be split
+partitioning
+large click tables
+system partitions
+table partitions
+tables not partitioned
+partition the click tables
+mysql 8 partitioning
+A new install partitions the click and report tables, 202_clicks and 202_dataengine, by week.
+An install made on MySQL 8 before 1.9.80 has them in one piece; tracking and reports work the
+same. The other tables are in one piece by design. Lists those of the two that are, with the
+server's estimate of their rows and size. state is partitioned (nothing to do), unpartitioned,
+or unsupported (this server cannot partition).
+partition check
+202_clicks partitions
+is 202_dataengine partitioned
+print partition sql
+partition status as json
+weekly partitions on the click tables
+unpartitioned tables
+can this mysql server partition tables
+sql for splitting 202_clicks by week
+how many rows are in our unpartitioned tables
+should i partition my click table
+partitions.sql for the mysql client
+old install, are its tables in one piece
+partitioning needed after the upgrade?
+how long would partitioning the clicks take
+table layout of the click data
+break the click table into weekly parts
+convert big tables to partitions
+We installed in 2024 on MySQL 8, and I read that the click table wasn't partitioned back then. Is that the case here?
+Our clicks table has 90 million rows and deleting old data takes hours. Would splitting it by week help, and what's the SQL for that?
+my database admin wants to see the statements before anything is run, so print the sql that partitions the big tables and don't execute it
+A new server came with version 1.9.80, and the old one was upgraded. Compare how the click tables are laid out, starting with this one.
+How much disk do I need free to split the two large tables, and for how long will clicks have to wait?
+As an agent preparing maintenance, find out which large tables are still in one piece and save the partition statements to a file.
+Reports for a single day read the whole click table, says our DBA. Is it divided into partitions or not?
+We're planning a night of maintenance on Sunday. If the clicks table needs partitioning, give me what I have to run then.
+Does this database support partitions at all? We're on a managed service, and I'm not sure what they allow.
+Someone recommended weekly partitions for speed. Before I go looking for tutorials: does the tracker have its own SQL for that?
+i only want to know whether our click and report tables are already split into weekly pieces or if that still has to be done
+The upgrade notes mentioned that older installs keep their tables in one piece. Which of ours are, and how large are they?
+partition my click data
+are we partitioned
+statement to partition the dataengine table
+table partition report
+
+[system release-notes]
+What changed in the installed version, or since another
+release notes
+what's new in this version
+changelog
+what changed in the latest update
+new features since 1.9.79
+what did the last upgrade bring
+read me the release notes for the new version
+what is different since we upgraded
+list the changes in 1.9.80
+version changes
+which fixes are in the installed version
+what does this release add
+update notes
+what's new
+what did i get with the update
+tell me about the new version
+list new features
+what changed between 1.9.79 and now
+show the changelog
+what was fixed recently
+new in this release
+which improvements came with the last version
+notes for version 1.9.80
+i skipped a few versions, what changed
+latest changes to prosper202
+system release-notes
+what's new in prosper202
+changes in each release after an upgrade
+The release notes this install ships: the installed version's, or with --since every version's
+after that one, newest first. installed_version_has_notes false: the file has none for the
+installed version, and latest_version_with_notes is the newest it has. Notes for a version
+newer than the installed one are not here.
+release notes since 1.9.76
+changes in our version
+notes for the installed version
+what did we get in the last update
+version history since 1.9.78
+which bugs were fixed in this version
+release notes as json
+all changes after 1.9.77
+show the changelog for our install
+read the notes of the newest version we have
+highlights of the last upgrade
+what's different after yesterday's update
+list fixes and features by version
+did the update change how reports work
+upgrade summary
+notes on every version since we last updated
+We upgraded last night, and people are asking what they can do now that they couldn't before. Show me the notes for this version.
+Our last update was from 1.9.74, so we skipped several versions. What has changed in all of those since then?
+i noticed a new menu item this morning and want to know when it was added and what it's for, so where are the release notes
+For the team newsletter I need a short list of what the installed version brought, new features first and then fixes.
+Before we blame our own setup, see if the notes for this version mention anything about conversion postbacks having changed.
+Which version introduced the wasted spend report? Go through the release notes from 1.9.70 up to what we have now.
+As the agent that did the upgrade, read out what changed between the version before and the one that's installed.
+A bug with duplicate conversions was bothering us. Was it fixed in the release we're running? The notes should say.
+I skip the release emails, to be honest. Give me the changes in the version that this server has.
+The client's install went from 1.9.79 to the present version. Write down for him which changes came with that.
+what do the last three versions have in them, i was away for two months and the tracker looks a bit different now
+Not the version number, I know that. What I'd like to read is the list of changes that belong to it.
+changelog since our previous version
+tell me what the update did
+features added lately
+release history from 1.9.75 on

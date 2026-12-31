@@ -310,7 +310,7 @@ final class ListSearchSortIntegrationTest extends TestCase
         );
 
         $ads = new TextAdsController(self::$db, self::USER);
-        $ad = ['text_ad_headline' => 'h', 'text_ad_description' => 'd', 'text_ad_display_url' => 'ad.example'];
+        $ad = ['text_ad_headline' => 'h', 'text_ad_description' => 'd', 'text_ad_display_url' => 'ad.example', 'aff_campaign_id' => $cAlpha];
         $tAlpha = (int) $ads->create(['text_ad_name' => 'EV2W alpha'] + $ad)['data']['text_ad_id'];
         $tBravo = (int) $ads->create(['text_ad_name' => 'ev2w Bravo'] + $ad)['data']['text_ad_id'];
         self::assertListAnswers(fn(array $p) => $ads->list($p), 'text_ad_id', $tAlpha, $tBravo, 'text_ad_name');

@@ -144,7 +144,8 @@ if (!$clickPath) {
     $config = dirname($shared);
     eval(lift_function("$config/template.php", 'template_bottom'));
     foreach (['get_absolute_url', 'getTrackingDomain', 'p202StoredTrackingDomain'] as $footer) {
-        eval(lift_function($shared, $footer));
+        // __DIR__ is the shipped file's directory, which it loads Click/TrackingBaseUrl.php from.
+        eval(str_replace('__DIR__', var_export((string) realpath($config), true), lift_function($shared, $footer)));
     }
     eval(lift_function("$config/functions-tracking202.php", 'p202CronBeaconStatement'));
 }

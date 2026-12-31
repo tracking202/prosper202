@@ -86,6 +86,8 @@ final class InboundReplayQuestionTest extends TestCase
             ['txid' => '  ORD-1 ', 'status' => ' Reversed ', 'reversal_id' => 'R1', 'amount' => '-3'],
             ['order_id' => 'ORD-2', 'transaction_id' => '', 'oid' => 'ORD-3', 'status' => 'reversal'],
             ['t202txid' => 'ORD-4', 'amount' => 'abc'],
+            ['txid' => 'TXN_5', 'status' => 'SALE', 'amount' => '0'],
+            ['txid' => 'TXN_5', 'status' => 'RFND', 'amount' => '15.99'],
             ['txid' => 'ORD-5', 'amount' => '.50'],
             ['txid' => 'ORD-6', 'amount' => '{payout}'],
             [],
@@ -103,6 +105,17 @@ final class InboundReplayQuestionTest extends TestCase
         }
     }
 
+    /** As gpb.php reads it: a JVZoo refund of 0 names no amount, so the whole sale is taken back. */
+    public function testAJvzooRefundOfZeroIsReplayedAsTheWholeSale(): void
+    {
+        $plan = InboundReplay::plan(['endpoint' => 'gpb', 'fields' => ['txid' => 'TXN_5', 'status' => 'RFND', 'amount' => '0.00']]);
+
+        self::assertTrue($plan['reversal'] ?? false);
+        self::assertNull($plan['amount'] ?? null);
+        $asked = InboundReplay::question(self::row(['acip' => '11', 'txid' => 'PX-T1', 'status' => 'RFND'], 'none', 5, 'px'), [], self::ARRIVED, null, true);
+        self::assertStringContainsString('px.php does not read its transaction id or status=rfnd, so it is not used.', $asked);
+    }
+
     public function testARequestWhoseAmountCannotBeReadIsNotOfferedWhereTheAmountIsRead(): void
     {
         $sent = ['subid' => '5002', 'acip' => '11', 'txid' => 'ORD-7'];
@@ -118,9 +131,9 @@ final class InboundReplayQuestionTest extends TestCase
     public function testAnAnalyticsDestinationIsNamedWhenTheRequestIsTooOldForIt(): void
     {
         $destinations = [
-            ['type' => 'ga4', 'name' => 'Store analytics', 'enabled' => true],
-            ['type' => 'ga4', 'name' => 'Switched off', 'enabled' => false],
-            ['type' => 'google_ads', 'name' => 'Ads', 'enabled' => true],
+            ['type' => 'ga4', 'name' => 'Store analytics', 'enabled' => true, 'settings' => ['campaign_ids' => []]],
+            ['type' => 'ga4', 'name' => 'Switched off', 'enabled' => false, 'settings' => ['campaign_ids' => []]],
+            ['type' => 'google_ads', 'name' => 'Ads', 'enabled' => true, 'settings' => ['campaign_ids' => []]],
         ];
         $old = InboundReplay::question(self::row(['subid' => '5']), $destinations, self::ARRIVED + 73 * 3600);
         $recent = InboundReplay::question(self::row(['subid' => '5']), $destinations, self::ARRIVED + 71 * 3600);
@@ -128,12 +141,12 @@ final class InboundReplayQuestionTest extends TestCase
         self::assertStringContainsString('Google Analytics takes conversions up to 72 hours old, so Store analytics does not receive this one', $old);
         self::assertStringNotContainsString('Switched off', $old);
         self::assertStringNotContainsString('Google Analytics', $recent);
-        self::assertSame('', InboundReplay::tooOldFor([['type' => 'ga4', 'name' => 'x', 'enabled' => false]], self::ARRIVED, self::ARRIVED + 99 * 3600));
+        self::assertSame('', InboundReplay::tooOldFor([['type' => 'ga4', 'name' => 'x', 'enabled' => false, 'settings' => ['campaign_ids' => []]]], self::ARRIVED, self::ARRIVED + 99 * 3600));
     }
 
     public function testAChatGptAdsDestinationIsNamedPastItsSevenDays(): void
     {
-        $chat = [['type' => 'openai_ads', 'name' => 'ChatGPT', 'enabled' => true, 'settings' => []]];
+        $chat = [['type' => 'openai_ads', 'name' => 'ChatGPT', 'enabled' => true, 'settings' => ['campaign_ids' => []]]];
         $limit = \Prosper202\Destinations\OpenAiAdsDestination::MAX_AGE_SECONDS;
         self::assertSame(
             ' ChatGPT Ads takes conversions up to 7 days old, so ChatGPT does not receive this one.'
@@ -146,7 +159,7 @@ final class InboundReplayQuestionTest extends TestCase
 
     public function testAnAdsDestinationIsNamedWhenTheClickIsTooOldForIt(): void
     {
-        $ads = [['type' => 'google_ads', 'name' => 'Search ads', 'enabled' => true, 'settings' => []]];
+        $ads = [['type' => 'google_ads', 'name' => 'Search ads', 'enabled' => true, 'settings' => ['campaign_ids' => []]]];
         $limit = \Prosper202\Destinations\GoogleAdsDestination::CLICK_MAX_AGE;
         $now = self::ARRIVED + 3600;
         $click = static fn (int $age, bool $google = true, int $campaign = 11): array

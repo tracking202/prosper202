@@ -11,6 +11,7 @@ use Prosper202\Benchmarks\BenchmarkStore;
 use Prosper202\Benchmarks\Definitions\PaybackLifetime;
 use Prosper202\Benchmarks\Registry;
 use Prosper202\Benchmarks\Sources\PaybackLifetimeSource;
+use Prosper202\Install\HeldFeatures;
 use Prosper202\Database\Connection;
 
 /**
@@ -46,6 +47,9 @@ final class PaybackBenchmarkRead
      */
     public function forFit(int $userId, History $history, int $now): array
     {
+        if (!HeldFeatures::isOpen(HeldFeatures::SHARED_BENCHMARKS)) {
+            return ['benchmark' => null, 'read' => null];
+        }
         $db = $this->conn->writeConnection();
         $registry = Registry::forDatabase($db);
         if (!(new BenchmarkStore($this->conn, $registry))->switches($userId)[PaybackLifetime::TOOL]) {

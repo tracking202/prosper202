@@ -46,7 +46,9 @@ func TestEveryDeleteCommandHasTheSafetyFlags(t *testing.T) {
 		// `delete [id]` — must take --ids; multi-key deletes (e.g.
 		// `delete <user_id> <api_key>`) address one record and do not.
 		rest := strings.TrimPrefix(c.Use, name+" ")
-		if !strings.Contains(rest, " ") && c.Flags().Lookup("ids") == nil {
+		// One that takes no positional id (`privacy delete`, which names one
+		// person by flag) has no list to take.
+		if !strings.Contains(rest, " ") && strings.ContainsAny(rest, "<[") && c.Flags().Lookup("ids") == nil {
 			t.Errorf("%s takes a single id but is missing --ids for bulk deletes (use registerDeleteFlags)", c.CommandPath())
 		}
 	}

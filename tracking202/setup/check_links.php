@@ -12,6 +12,7 @@ if (!$userObj->hasPermission('access_to_setup_section')) {
 }
 
 require_once __DIR__ . '/_includes/setup_ui.php';
+require_once substr(__DIR__, 0, -18) . '/202-config/functions-alerts-ui.php';
 
 use Prosper202\Database\Connection;
 use Prosper202\Links\TrackerLinkCheck;
@@ -23,7 +24,8 @@ use Prosper202\Links\TrackingLinkLint;
  * platform will be handed it (TrackingLinkLint), then held to the account's
  * own trackers (TrackerLinkCheck). The same check as POST
  * /api/v3/trackers/check-links. It reads only and stores nothing; it posts
- * because a paste of 300 links does not fit in an address.
+ * because a paste of 300 links does not fit in an address. Below it, the
+ * links the hourly check watches (p202_watched_links_panel()).
  */
 
 $base = get_absolute_url();
@@ -174,6 +176,8 @@ template_top('Check Links');
         <?php } ?>
     </div>
 </div>
+
+<?php echo p202_watched_links_panel($db, (int) $_SESSION['user_id'], $base); ?>
 
 <?php echo p202_setup_script_tag($base); ?>
 <?php template_bottom();

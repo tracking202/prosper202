@@ -6,6 +6,8 @@
 ### Documentation
 
 - [Introduction](00-introduction.md)
+- [Serving Prosper202 under a path of your own site](features/path-mode.md)
+- [Installing from a terminal, a script or an agent](installing-from-a-terminal.md)
 - [Deploying Prosper202 on Coolify](deploying-on-coolify.md)
 - [Upgrading from paid Prosper202 1.9.56](upgrading/from-paid-1.9.56.md)
 
@@ -48,6 +50,9 @@
 - [Reports](api/11-reports.md)
 - [Review plans: scheduled report checks with action points](api/32-review-plans.md)
 - [Learning: values learned from the account's own data, and the expert defaults they replaced](api/33-learning.md)
+- [Extensions: install, run and remove other publishers' services](api/34-extensions.md)
+- [Agent journal: what agents proposed, changed and tried](api/37-agent-journal.md)
+- [Referral: signed tokens, claims, merchants' receipts and the event ledger](api/36-referral.md)
 - [Rotators](api/12-rotators.md)
 - [Attribution](api/13-attribution.md)
 - [LTV: customers, revenue, subscriptions, products, custom fields, companies, webhooks](api/20-ltv.md)
@@ -63,7 +68,12 @@
 - [Sync](api/16-sync.md)
 - [Capabilities](api/17-capabilities.md)
 - [Me: who is signed in](api/30-me.md)
+- [What needs attention: alerts, postback problems and losing campaigns in one list, with dismiss](api/34-attention.md)
+- [Privacy: export or delete one person's data](api/34-privacy.md)
+- [Signing an app in: from a server address to an API key, with one approval in the browser](api/35-app-sign-in.md)
 - [AI agent limits: spend caps, step limits, approvals, kill switch, log](api/32-agent-guard.md)
+- [Edge: the clicks an edge in front of the install sends it](api/34-edge.md)
+- [Audit log: who changed what, with a check that it was not altered](api/35-audit.md)
 - [Legacy API (v1)](api/99-legacy-api.md)
 
 ### CLI Reference
@@ -94,6 +104,9 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Advanced Attribution Troubleshooting](tutorials-and-guides/15-advanced-attribution-troubleshooting.md)
 - [Advanced Attribution Scaling](tutorials-and-guides/16-advanced-attribution-scaling.md)
 - [Building AI Agents on Prosper202](tutorials-and-guides/17-building-agents-on-prosper202.md)
+- [Move from Voluum to Prosper202](tutorials-and-guides/18-migrate-from-voluum.md)
+- [Move from RedTrack to Prosper202](tutorials-and-guides/19-migrate-from-redtrack.md)
+- [Move from Binom to Prosper202](tutorials-and-guides/20-migrate-from-binom.md)
 - [PPC Tokens](tutorials-and-guides/999-ppc-tokens.md)
 - [Prosper202 Tokens](tutorials-and-guides/999-prosper202-tokens.md)
 - [Dynamic CPC Bids](tutorials-and-guides/999-dynamic-cpc-bids.md)
@@ -102,11 +115,20 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 
 - [Multi-touch Attribution Engine](features/advanced-attribution-engine.md)
 - [The Prosper202 UI Standard](features/ui-standard.md)
+- [Extensions](features/extensions.md) — other publishers' services with a narrow API key, signed events and pages in fixed places; how to install one, and how to write one
 - [Integration secrets](features/integration-secrets.md) — the sealed store, the key kept outside the database (`P202_SECRETS_KEY`), rotation with an overlap, and which secrets are in it
+- [Database backups](features/backups.md) — daily encrypted backups to S3-compatible storage or a directory, the backup key and where to keep it, restoring, and the backup the 1-click upgrade makes first
+- [The redirect path](features/redirect-path.md) — what may run while a visitor waits for a redirect: no third-party code, no call to another server, no unbounded read; how extensions work without it
 - [Visitor identity](features/visitor-identity.md) — how clicks are linked to one person, with first-party signals only
+- [What to put in your privacy policy](features/privacy-policy.md) — every cookie and stored id, the IP address under each privacy setting, what each ad platform and Maxx receive, and sample wording
 - [Visitor consent](features/consent.md) — asking before a visitor is linked: the built-in banner, your own consent tool (IAB TCF, Google Consent Mode, or one line of JavaScript), and the record of each choice
+- [Cookie declaration template](features/cookie-declaration.md) — each visitor cookie's name, purpose, duration and party, to copy into a banner or cookie policy
 - [Maxx direct-visit attribution](features/maxx-direct-attribution.md)
-- [Money-loss alerts](features/money-loss-alerts.md) — Slack, email or webhook when a steady campaign stops converting while it buys clicks, or passes a daily cost cap with no conversion
+- [Money-loss alerts](features/money-loss-alerts.md) — Slack, Telegram, email or webhook when a steady campaign stops converting while it buys clicks, or passes a daily cost cap with no conversion
+- [Weekly brief](features/weekly-brief.md) — last week in one page, sent on Mondays by email, Slack or Telegram
+- [Check your whole setup](features/setup-audit.md) — one command that looks over every link, offer, redirector and landing page and lists what loses money first
+- [Agent playbooks](features/agent-playbooks.md) — the skill that decides what to pause, hold or raise, and how often its answers are right
+- [Reconcile payouts and ad spend](features/reconcile.md) — the network's payout report and the ad platform's bill against what Prosper202 recorded, with pages to send to each
 - [PurLinks](features/purlinks.md) — landing page links straight to the offer with no tracker redirect, the click-out still recorded, and the deferred pixel
 - [Dynamic content](features/dynamic-content.md) — the visit's country, keyword, `c1` and other values in your page's text and form fields, and 1.9.56's `dcs` API
 - [Split tests](features/split-tests.md) — one variant per visitor on a landing page, picked by weight and recorded as the click's C4, so reports grouped by C4 compare the variants
@@ -114,8 +136,12 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Currencies](features/conversion-currency.md) — each conversion keeps the currency it was recorded in; postback amounts on a campaign paid in another currency are converted at a kept daily rate; what changing the account's currency does
 - [Offline conversions for Google Ads and Microsoft Advertising](features/offline-conversions.md) — the import files, which conversions they send, and fetch URLs the platforms read on a schedule
 - [Destinations: conversions to your ad platforms, from your server](features/destinations.md) — GA4 Measurement Protocol and Google Ads click conversions (developer token and OAuth client setup), the delivery log, privacy and hashed data, test fires
+- [Connections](features/connections.md) — how each integration, postback, webhook, destination, ad account and app is doing, and testing one without recording anything
+- [Outbound deliveries](features/outbound-deliveries.md) — what was sent to webhooks, Slack, Telegram, traffic sources and destinations, how it is retried, and sending a failed one again
 - [ChatGPT Ads: from your first ad to conversions and real cost](features/chatgpt-ads.md) — the ChatGPT Ads traffic source and tracking template, connecting the ad account, sending conversions to OpenAI, pulling what OpenAI billed into your reports, and pausing campaigns
-- [Shared benchmarks](features/shared-benchmarks.md) — opting in per tool, exactly what is sent and when, the privacy settings, the sent log, and deleting what was shared
+- [Google Ads and Prosper202 in one AI app](features/google-ads-mcp.md) — connect Google's own Google Ads connector beside Prosper202's: ask with both sides' numbers, then block the searches that waste money, with your yes to each change
+- [Referral tokens, claims and receipts: specification v1](features/referral-spec-v1.md) — the formats, the signing input and the test vectors, for anyone who checks a token or signs a receipt
+- [Shared benchmarks](features/shared-benchmarks.md) — not available yet: how an account will compare its figures with businesses like it, and exactly what is sent
 - [Measurement rewrite plan](features/measurement-rewrite-plan.md) — app measurement (iOS and Android), goals, the conversion ledger and multi-touch attribution: the design, what was built, and the release gate
 
 ### Partnering With Us
@@ -123,6 +149,7 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Prosper202 Partner Program](partnering-with-us/00-prosper202-partner-program.md)
 - [Web Hosting Services](partnering-with-us/01-web-hosting-services.md)
 - [DNI Networks](partnering-with-us/02-dni-networks.md)
+- [What a host must pass](partnering-with-us/03-hosting-checks.md)
 
 ### Tools & Resources
 

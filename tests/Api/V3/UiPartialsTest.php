@@ -94,6 +94,16 @@ final class UiPartialsTest extends TestCase
         p202_report_filters([], [], ['country_id']);
     }
 
+    /** The kit draws the default filters, and one without its list ends the page. */
+    public function testTheKitHasAListForEveryDefaultFilter(): void
+    {
+        $page = (string) file_get_contents(dirname(__DIR__, 3) . '/202-account/ui-kit.php');
+        self::assertSame(1, preg_match('/\$kitLists = (\[.*?\n\t\]);/s', $page, $m), 'ui-kit.php defines $kitLists');
+        $lists = eval('return ' . $m[1] . ';');
+
+        self::assertContains('publisher_id', array_column(p202_report_filters([], $lists), 'name'));
+    }
+
     public function testAnUnknownFilterNameIsAnError(): void
     {
         $this->expectException(\InvalidArgumentException::class);
@@ -287,7 +297,7 @@ final class UiPartialsTest extends TestCase
             self::assertNotSame([], $assets['js_page']);
             foreach ($assets['js_page'] as $item) {
                 $tag = p202_shell_asset_tag($item, 'http://x/', true);
-                self::assertMatchesRegularExpression('~^<script src="[^"]+"(?: referrerpolicy="strict-origin-when-cross-origin")? defer></script>$~', $tag, $tag);
+                self::assertMatchesRegularExpression('~^<script src="[^"]+"(?: data-library="[^"]+" data-library-referrerpolicy="[^"]+")? defer></script>$~', $tag, $tag);
             }
             foreach ($assets['js_head'] as $item) {
                 self::assertStringNotContainsString(' defer', p202_shell_asset_tag($item, 'http://x/'), 'head scripts stay blocking, because inline page scripts call jQuery as they parse');

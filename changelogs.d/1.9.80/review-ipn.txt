@@ -1,0 +1,2 @@
+-- Fixed: The payment endpoints' lines in the server log (the event and the transaction they name, too) and the reason Setup › Inbound Log shows for a refused request quote what was sent without any email or IP address in it, which reads [redacted]; every other value is still shown. A request that could not be verified or read is still named in the server log by the address it came from. The sender's answer is unchanged.
+app: Fixed: The payment endpoints' log lines no longer keep an email or IP address that a refused notification carried where another value belongs.

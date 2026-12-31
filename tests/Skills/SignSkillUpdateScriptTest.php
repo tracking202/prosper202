@@ -137,7 +137,7 @@ final class SignSkillUpdateScriptTest extends TestCase
     private function runScript(array $args, array $env): array
     {
         $command = array_merge([PHP_BINARY, dirname(__DIR__, 2) . '/build/scripts/sign-skill-update.php'], $args);
-        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => (string)getenv('PATH')] + $env);
+        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => (string)getenv('PATH')] + $env + \Tests\Support\OfflineRun::variables());
         self::assertIsResource($process);
         $stdout = (string)stream_get_contents($pipes[1]);
         $output = $stdout . stream_get_contents($pipes[2]);

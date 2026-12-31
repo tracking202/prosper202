@@ -134,7 +134,7 @@ final class LibraryUsage
      * $rows (a list page) with what $with asks for added to each row:
      * `usage` (kind => count, and `total`) and, for landing pages, `health`
      * and `last_seen_at` (when the page last had a click, to within
-     * LandingPageLastSeen::WINDOW seconds; null: none since the 1.9.81
+     * LandingPageLastSeen::WINDOW seconds; null: none since the 1.9.80
      * upgrade).
      *
      * @param list<array<string, mixed>> $rows

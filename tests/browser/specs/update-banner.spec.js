@@ -40,7 +40,7 @@ const STATE = {
     headline: 'Prosper202 Pro 2.0 is out',
     body: 'Faster reports and a new attribution engine.',
     'release-date': '9/1/2026',
-    'register-link': 'https://my.tracking202.com/register',
+    'register-link': 'https://my.prosper202.com/register',
     'register-button-text': 'Get Started',
   },
 };

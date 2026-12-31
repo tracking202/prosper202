@@ -115,7 +115,7 @@ final class SkillUpdatesIntegrationTest extends TestCase
         self::assertSame([['skill' => 'chatgpt-ads', 'result' => 'installed', 'version' => '1.1.0']], $results);
         self::assertCount(1, $this->asked);
         self::assertSame(
-            'https://my.tracking202.com/api/v3/skill-updates/chatgpt-ads?after=1.0.0&prosper202=1.9.81',
+            'https://my.prosper202.com/api/v3/skill-updates/chatgpt-ads?after=1.0.0&prosper202=1.9.81',
             $this->asked[0],
             'the request names the skill, the version it has and the release, and nothing about the install'
         );

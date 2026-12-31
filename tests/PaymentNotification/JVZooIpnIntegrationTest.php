@@ -9,6 +9,7 @@ use Prosper202\Click\ClickRecord;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Database\PrereleaseRepair;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\JVZoo\JVZooAdapter;
 use Prosper202\PaymentNotification\JVZoo\JVZooKey;
@@ -32,20 +33,20 @@ final class JVZooIpnIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const ACCOUNT = 990501;
-    private const OTHER = 990502;
-    private const SHARING = 990503;
+    private const ACCOUNT = 991301;
+    private const OTHER = 991302;
+    private const SHARING = 991303;
     /** An account deleted in Account › Users, whose preferences row still holds its key. */
-    private const DELETED = 990505;
-    private const CLICK = 99050101;
-    private const SECOND_CLICK = 99050102;
-    private const OTHER_CLICK = 99050111;
-    private const SHARING_CLICK = 99050121;
-    private const DELETED_CLICK = 99050141;
-    private const CAMPAIGN = 990561;
-    private const OTHER_CAMPAIGN = 990562;
-    private const SHARING_CAMPAIGN = 990563;
-    private const DELETED_CAMPAIGN = 990565;
+    private const DELETED = 991305;
+    private const CLICK = 99130101;
+    private const SECOND_CLICK = 99130102;
+    private const OTHER_CLICK = 99130111;
+    private const SHARING_CLICK = 99130121;
+    private const DELETED_CLICK = 99130141;
+    private const CAMPAIGN = 991361;
+    private const OTHER_CAMPAIGN = 991362;
+    private const SHARING_CAMPAIGN = 991363;
+    private const DELETED_CAMPAIGN = 991365;
 
     private const KEY = 'jvzipn-ACCOUNT-key-1';
     private const OTHER_KEY = 'jvzipn-OTHER-key-77';
@@ -708,8 +709,8 @@ final class JVZooIpnIntegrationTest extends TestCase
         $answer = json_decode($body, true, 4, JSON_THROW_ON_ERROR);
         self::assertSame('unknown_click', $answer['outcome']);
         self::assertSame(
-            'There is no click ' . self::OTHER_CLICK . ' in any of the 2 accounts whose secret key verified this'
-            . ' notification (each stores that key, and the click decides which of them a sale is credited to);'
+            'There is no click ' . self::OTHER_CLICK . ' in any of the 2 accounts whose secret verified this'
+            . ' notification (each stores that secret, and the click decides which of them a sale is credited to);'
             . ' nothing was recorded. The click is the notification\'s caffitid, which the JVZoo affiliate link\'s'
             . ' ?tid=[[subid]] carries when the buyer comes through a tracker of one of those accounts.',
             $answer['msg']
@@ -838,13 +839,13 @@ final class JVZooIpnIntegrationTest extends TestCase
             $answers['affiliate: a refund with no click']
         );
         self::assertSame(
-            'There is no click ' . $missing . ' in the account whose secret key verified this notification;'
+            'There is no click ' . $missing . ' in the account whose secret verified this notification;'
             . ' nothing was recorded. The click is the notification\'s caffitid, which the JVZoo affiliate link\'s'
             . ' ?tid=[[subid]] carries when the buyer comes through a tracker of that account.',
             $answers['affiliate: a sale on a click that is not there']
         );
         self::assertSame(
-            'There is no click ' . $missing . ' in the account whose secret key verified this notification;'
+            'There is no click ' . $missing . ' in the account whose secret verified this notification;'
             . ' nothing was recorded. The click is the notification\'s subid in cvendthru, which the buy link\'s'
             . ' ?subid=[[subid]] carries when the buyer comes through a tracker of that account.',
             $answers['vendor: a sale on a click that is not there']
@@ -858,7 +859,38 @@ final class JVZooIpnIntegrationTest extends TestCase
         }
         self::assertSame([], self::conversions());
         self::assertStringContainsString('JVZoo notification: no_click (200), SALE (sale), transaction '
-            . self::RECEIPT . ': Verified.', (string) file_get_contents($this->log));
+            . self::RECEIPT . ', account ' . self::ACCOUNT . ': Verified.', (string) file_get_contents($this->log));
+    }
+
+    /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */
+    public function testARefusalLogsTheTypeAndReceiptItCouldRead(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $refused = $this->post(self::fields(['caffitid' => 'not-a-click']), self::KEY);
+        self::assertOutcome(OutcomeKind::NO_CLICK, 200, $refused);
+
+        $line = 'JVZoo notification from 203.0.113.9: no_click (200), SALE, transaction '
+            . self::RECEIPT . ': Verified. The SALE of receipt ' . self::RECEIPT . ' carries tid "not-a-click"';
+        self::assertStringContainsString($line, (string) file_get_contents($this->log));
+        self::assertSame([['no_click', self::RECEIPT]], self::inboundLog());
+        self::assertStringNotContainsString(self::KEY, (string) file_get_contents($this->log));
+
+        // One verify() refuses is not the seller's to read: only its address is logged.
+        $unsigned = JVZooAdapterTest::signed(self::fields(), self::KEY);
+        unset($unsigned['cverify']);
+        self::assertOutcome(OutcomeKind::UNVERIFIED, 403, $this->deliver($unsigned));
+        self::assertStringContainsString('JVZoo notification from 203.0.113.9: unverified (403): The notification'
+            . ' carries no cverify', (string) file_get_contents($this->log));
+    }
+
+    /** @return list<array{string, ?string}> the account's inbound log rows: outcome, transaction id */
+    private static function inboundLog(): array
+    {
+        $result = self::requireScratch()->query('SELECT outcome, transaction_id FROM 202_inbound_log WHERE user_id = '
+            . self::ACCOUNT . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $result);
+
+        return $result->fetch_all(MYSQLI_NUM);
     }
 
     public function testAStoredEntryThatIsNotAKeyVerifiesNothing(): void
@@ -905,12 +937,27 @@ final class JVZooIpnIntegrationTest extends TestCase
             $outcome->message
         );
         self::assertSame([], self::conversions());
+        // Stamped by an earlier build of this version, then finished by this one.
         self::q('ALTER TABLE 202_users_pref CHANGE jvzoo_ipn_secret_key jvzoo_key_gone varchar(250) DEFAULT NULL');
+        self::q('DELETE FROM 202_schema_repairs');
+        self::q('DELETE FROM 202_version');
+        self::q('INSERT INTO 202_version SET version = ' . self::str(PROSPER202_VERSION));
+        try {
+            $unfinished = $this->post(self::fields(), self::KEY);
+        } finally {
+            PrereleaseRepair::record(self::requireScratch());
+        }
         try {
             $outcome = $this->post(self::fields(), self::KEY);
         } finally {
             self::q('ALTER TABLE 202_users_pref CHANGE jvzoo_key_gone jvzoo_ipn_secret_key varchar(250) DEFAULT NULL');
+            self::q('DELETE FROM 202_version');
+            foreach ($versions as $version) {
+                self::q('INSERT INTO 202_version SET version = ' . self::str((string) $version));
+            }
         }
+        self::assertOutcome(OutcomeKind::UPGRADE_PENDING, 503, $unfinished);
+        self::assertStringStartsWith('Nothing was recorded: the database needs an upgrade: an earlier build of version ', $unfinished->message);
         self::assertOutcome(OutcomeKind::FAILED, 500, $outcome);
     }
 }

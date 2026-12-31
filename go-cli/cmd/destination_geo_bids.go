@@ -120,7 +120,7 @@ var destinationGeoBidsCmd = &cobra.Command{
 }
 
 // geoBidsUpgradeHint is the 404 of a server from before these routes.
-const geoBidsUpgradeHint = "This server cannot write to Google Ads campaigns (capabilities features.google_ads_geo_bids): upgrade Prosper202 to 1.9.81 or later. `p202 report geo --export google-ads` prints the changes to paste."
+const geoBidsUpgradeHint = "This server cannot write to Google Ads campaigns (capabilities features.google_ads_geo_bids): upgrade Prosper202 to 1.9.80 or later. `p202 report geo --export google-ads` prints the changes to paste."
 
 // geoBidsError names the next step for the answers a person acts on.
 func geoBidsError(c *api.Client, err error, id string) error {
@@ -131,7 +131,7 @@ func geoBidsError(c *api.Client, err error, id string) error {
 	if apiErr.Status == http.StatusNotFound && !c.SupportsCapability("features", "google_ads_geo_bids") && c.CapabilitiesError() == nil {
 		return withHint(err, "%s", geoBidsUpgradeHint)
 	}
-	switch apiErr.Status {
+	switch refusalStatus(apiErr) {
 	case http.StatusConflict:
 		details, _ := apiErr.Raw["details"].(map[string]interface{})
 		switch details["reason"] {
@@ -202,7 +202,7 @@ func geoBidsNote(data []byte) string {
 
 func init() {
 	addReportFilters(destinationGeoBidsCmd)
-	destinationGeoBidsCmd.Flags().String("campaign", "", "The Google Ads campaign ID (from `destination campaigns`)")
+	destinationGeoBidsCmd.Flags().String("campaign", "", "The Google Ads campaign ID (from `p202 destination campaigns`)")
 	destinationGeoBidsCmd.Flags().String("level", "country", "Which locations to judge: {values}")
 	enumFlag(destinationGeoBidsCmd, "level", newEnum(geoLevels, enumFoldCase()))
 	destinationGeoBidsCmd.Flags().String("metric", "cpa", "What to judge: {values}")

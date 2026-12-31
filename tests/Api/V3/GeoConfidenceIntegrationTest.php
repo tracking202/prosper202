@@ -551,7 +551,10 @@ final class GeoConfidenceIntegrationTest extends TestCase
                 $rows = self::byLocation($answer);
                 self::assertFalse($answer['judged'], $change);
                 self::assertStringContainsString('could not be verified in USD', $answer['not_judged_because']);
-                self::assertSame(3000.0, $rows['Geoland']['total_income']);
+                // An amount recorded in euros is beside the dollars, not in them.
+                $euro = $change === "currency = 'EUR'";
+                self::assertSame($euro ? 1000.0 : 3000.0, $rows['Geoland']['total_income'], $change);
+                self::assertSame($euro ? [['currency' => 'EUR', 'conversions' => 1, 'amount' => 2000.0]] : null, $rows['Geoland']['other_currencies'] ?? null, $change);
                 self::assertNull($rows['Geoland']['class']);
                 self::assertNull($rows['Geoland']['bid_adjustment']);
                 self::assertNull($answer['model']);
@@ -560,7 +563,10 @@ final class GeoConfidenceIntegrationTest extends TestCase
                 $currencyLimitedCpa = $this->geo($cpaAsk, self::USER, $now);
                 self::assertTrue($currencyLimitedCpa['judged']);
                 self::assertSame($cpaWithoutRevenue, $currencyLimitedCpa['model']);
-                self::assertSame($cpa['data'], $currencyLimitedCpa['data']);
+                // A sale in euros moves the money out of the row and nothing the judgement reads.
+                $money = array_flip(['total_income', 'total_net', 'epc', 'roi', 'other_currencies']);
+                $data = static fn (array $rows): array => $euro ? array_map(static fn (array $r): array => array_diff_key($r, $money), $rows) : $rows;
+                self::assertSame($data($cpa['data']), $data($currencyLimitedCpa['data']), $change);
                 self::assertSame([null, null, null, null], array_values($currencyLimitedCpa['exports']), 'two accounts now');
                 self::assertStringContainsString('2 traffic source accounts', (string) $currencyLimitedCpa['exports_withheld_because']);
             }

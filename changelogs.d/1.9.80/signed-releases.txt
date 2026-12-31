@@ -1,0 +1,2 @@
+-- New: Each release is signed with Sigstore by the workflow that builds it, and carries its SHA-256 checksums (SHA256SUMS) and an SBOM (CycloneDX) naming every PHP package, Go module, front-end library, font and geo database it ships. The container image is signed too. README.md, "Verify a download", has the command that checks a zip before you install it.
+app: New: Releases are signed, and list their checksums and everything they contain. The README has the command that checks a download.

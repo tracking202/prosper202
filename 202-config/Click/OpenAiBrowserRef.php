@@ -142,7 +142,7 @@ final class OpenAiBrowserRef
 
     /**
      * The click's stored reference, '' when it has none. On the write handle:
-     * the queue reads inside the transaction that sends. Before the 1.9.81
+     * the queue reads inside the transaction that sends. Before the 1.9.80
      * upgrade makes the table no click has one.
      */
     public static function of(Connection $conn, int $clickId): string

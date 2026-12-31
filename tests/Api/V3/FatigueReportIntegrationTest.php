@@ -34,8 +34,12 @@ final class FatigueReportIntegrationTest extends TestCase
     private const ZONE = 'America/New_York';
     private const DAYS = 21;
 
-    /** The limit the long read is run at (testManyAdsOverALongWindowAreReadInLittleMemory). */
-    private const LONG_READ_LIMIT = '14M';
+    /**
+     * The limit the long read is run at (testManyAdsOverALongWindowAreReadInLittleMemory).
+     * PHP takes memory 2 MB at a time. 14M had none left, and the report's currency code is
+     * 95 KB more to load; the rows it holds are the same 9.3 MB. With every day held it needs 38 MB.
+     */
+    private const LONG_READ_LIMIT = '16M';
 
     /** utm_content ids: a falling ad, a steady ad, and one only the other account's clicks carry. */
     private const FALLING = 640101;

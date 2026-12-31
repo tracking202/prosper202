@@ -24,7 +24,7 @@ var ltvFieldTypes = []string{"text", "number", "date", "boolean", "select", "ema
 // wildcard (every event, including ones later versions add). The server
 // accepts any well-formed name, so a typo would subscribe to an event that
 // never fires; the CLI takes only the names it knows, and "*".
-var ltvWebhookEvents = []string{"customer.updated", "revenue.recorded", "subscription.changed", "conversion.recorded", "engagement.recorded", "alert.conversions_stopped", "alert.spend_without_conversions", "alert.postback_refusals_spiked", "alert.click_ids_missing", "alert.test", "*"}
+var ltvWebhookEvents = []string{"customer.updated", "revenue.recorded", "subscription.changed", "conversion.recorded", "engagement.recorded", "alert.conversions_stopped", "alert.spend_without_conversions", "alert.postback_refusals_spiked", "alert.click_ids_missing", "alert.link_down", "alert.link_changed", "alert.test", "*"}
 
 // ltvProviderPattern is MysqlIntegrationRepository::create's provider rule.
 var ltvProviderPattern = regexp.MustCompile(`^[a-z0-9_-]{1,50}$`)
@@ -335,8 +335,9 @@ var ltvWebhooksDeliveriesCmd = &cobra.Command{
 var ltvWebhooksReviveCmd = &cobra.Command{
 	Use:   "revive <webhook-id>",
 	Short: "Reactivate a dead webhook and send what it missed in the last 7 days",
-	Long: "A webhook is marked dead when one delivery fails 6 times (about an hour of retries); while it\n" +
-		"is dead its deliveries are held, never tried. Reviving keeps its id, URL and secret (the Landing\n" +
+	Long: "A webhook is marked dead when one delivery fails 21 times (about three days of\n" +
+		"retries) or all did for four days, and disabled when its receiver answers 410; until it is\n" +
+		"revived its events are held for 7 days, never tried. Reviving keeps its id, URL and secret (the Landing\n" +
 		"Page Optimizer's pairing goes on without pairing again). Every delivery it did not deliver from\n" +
 		"the last 7 days is sent, oldest first, each with its own X-P202-Delivery: again for the failed and\n" +
 		"held ones, and the ones still pending with their failure count back at 0; a delivered one never\n" +
@@ -358,7 +359,7 @@ var ltvWebhooksReviveCmd = &cobra.Command{
 		}
 		data, err := c.Put("ltv/webhooks/"+id, map[string]interface{}{"status": "active", "requeue": requeue})
 		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == 409 {
+		if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "Nothing was changed: a cron run was sending webhook deliveries. "+
 				"Run the same command again in a minute.")
 		}

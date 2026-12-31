@@ -22,6 +22,9 @@ $num = static fn (mixed $v): string => number_format((float)$v);
 $pct = static fn (?float $v): string => $v === null ? '—' : number_format($v * 100, 1) . '%';
 $currency = (string)$mobileReport['currency'];
 $money = static fn (mixed $v): string => (string)dollar_format((float)$v, $currency);
+/** A group's, total's or event's revenue as HTML, each other currency's amount on a line below. */
+$earned = static fn (array $of): string => $e($money($C::groupRevenue($of)))
+    . implode('', array_map(static fn (string $amount): string => '<span class="d-block small text-secondary">' . $e($amount) . '</span>', $C::otherRevenue($of)));
 
 /** Registration to name, key and platform, for the rows that only carry the registration. */
 $appNames = [];

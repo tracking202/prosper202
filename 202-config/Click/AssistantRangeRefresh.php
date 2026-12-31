@@ -29,24 +29,35 @@ final class AssistantRangeRefresh
     public const CONNECT_SECONDS = 5;
     public const MAX_BYTES = 2 * 1024 * 1024;
     public const MAX_REDIRECTS = 2;
+    /** No fetch starts this long after the run did: hosts that do not answer must not hold up the hour's other jobs. */
+    public const RUN_SECONDS = 60;
     public const ORIGIN_ENV = 'P202_ASSISTANT_RANGES_ORIGIN';
 
     /** @var callable(string, string): string */
     private $fetch;
 
+    /** @var callable(): float seconds, only ever forwards */
+    private $clock;
+
     /**
      * @param (callable(string, string): string)|null $fetch (URL, domain) => the list's body, throwing
      *        \RuntimeException when there is none; self::fetch() when null
+     * @param (callable(): float)|null $clock
      */
-    public function __construct(private readonly AssistantRangeStore $store, ?callable $fetch = null)
-    {
+    public function __construct(
+        private readonly AssistantRangeStore $store,
+        ?callable $fetch = null,
+        ?callable $clock = null
+    ) {
         $this->fetch = $fetch ?? self::fetch(...);
+        $this->clock = $clock ?? static fn (): float => hrtime(true) / 1e9;
     }
 
     /**
      * Each operator whose list is due, fetched and kept. A failure is
      * recorded on the operator's row and logged, and the next operator goes
-     * on; a database error throws.
+     * on; a database error throws. The list asked for longest ago goes first,
+     * so one a run had no time for (RUN_SECONDS) is not passed over again.
      *
      * @return array{fetched: list<string>, failed: array<string, string>}
      */
@@ -54,6 +65,7 @@ final class AssistantRangeRefresh
     {
         $fetched = [];
         $failed = [];
+        $due = [];
         foreach (AssistantSources::operators() as $operator) {
             try {
                 $row = $this->store->read($operator);
@@ -62,12 +74,23 @@ final class AssistantRangeRefresh
                 error_log('Assistant address list: ' . $operator . ': ' . $e->getMessage() . '; fetching it again.');
                 $row = null;
             }
-            if ($row !== null && !self::due($row, $now)) {
-                continue;
+            if ($row === null || self::due($row, $now)) {
+                $due[$operator] = $row;
+            }
+        }
+        uasort($due, static fn (?array $a, ?array $b): int
+            => ($a['attempted_at'] ?? 0) <=> ($b['attempted_at'] ?? 0));
+        $started = ($this->clock)();
+        foreach ($due as $operator => $row) {
+            if (($this->clock)() - $started >= self::RUN_SECONDS) {
+                break;
             }
             [$url, $domain] = AssistantSources::listOf($operator);
             try {
-                $list = AssistantRangeList::parse(($this->fetch)($url, $domain));
+                $list = AssistantRangeList::parse(
+                    ($this->fetch)($url, $domain),
+                    in_array($operator, AssistantSources::BARE_ADDRESS_LISTS, true)
+                );
             } catch (\RuntimeException $e) {
                 // \UnexpectedValueException (a list that does not read) is one.
                 $failed[$operator] = $e->getMessage();

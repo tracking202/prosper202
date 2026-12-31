@@ -69,7 +69,7 @@ final class CompanyChangesAnnounceCustomersIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         $users = self::USER . ', ' . self::OTHER;
-        foreach (['202_customers', '202_companies', '202_ltv_webhooks', '202_ltv_webhook_deliveries'] as $table) {
+        foreach (['202_customers', '202_companies', '202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN ($users)");
         }
     }
@@ -171,7 +171,7 @@ final class CompanyChangesAnnounceCustomersIntegrationTest extends TestCase
     {
         $acme = $this->newCompany('Acme');
         $c = self::customer(self::USER, 'Acme', $acme, 1);
-        self::q("CREATE TRIGGER p202_test_refuse_delivery BEFORE INSERT ON 202_ltv_webhook_deliveries FOR EACH ROW
+        self::q("CREATE TRIGGER p202_test_refuse_delivery BEFORE INSERT ON 202_outbox FOR EACH ROW
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'delivery refused by the test'");
 
         $repo = $this->sweep();
@@ -195,7 +195,7 @@ final class CompanyChangesAnnounceCustomersIntegrationTest extends TestCase
     public function testARenameOfManyCustomersQueuesEachInChunks(): void
     {
         $acme = $this->newCompany('Acme');
-        $count = (int) ceil(MysqlWebhookRepository::ENQUEUE_ROWS / 2) + 7;
+        $count = (int) ceil(\Prosper202\Delivery\Outbox::INSERT_ROWS / 2) + 7;
         $values = [];
         for ($i = 0; $i < $count; $i++) {
             $values[] = '(' . self::USER . ", 'many-$i', 'Acme', $acme, 1, 1, 1, 1)";
@@ -240,7 +240,7 @@ final class CompanyChangesAnnounceCustomersIntegrationTest extends TestCase
     private function bodies(): array
     {
         $byHook = [$this->all => [], $this->customers => []];
-        $rows = self::$db->query('SELECT webhook_id, event_name, payload FROM 202_ltv_webhook_deliveries'
+        $rows = self::$db->query('SELECT endpoint_id AS webhook_id, event_name, payload FROM 202_outbox'
             . ' WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ') ORDER BY delivery_id');
         self::assertInstanceOf(\mysqli_result::class, $rows);
         foreach ($rows->fetch_all(MYSQLI_ASSOC) as $row) {

@@ -1,0 +1,1 @@
+-- New: `p202 eval run` cases can require that a figure was computed: `computed_one_of` passes only when a `p202` command that exited 0 printed the figure and was not given it, so an agent that works a number out itself fails even when it is right. Four cases ask for a blended payout, a ratio between two rows, a rate across two installs and a return on nothing spent.

@@ -164,14 +164,50 @@ function p202_attr_round(string $value, int $places): string
     return p202_attr_from_units($rounded, $places);
 }
 
-/** Money as the page shows it: $1,234.50, rounded half up from the exact value. */
-function p202_attr_money(string $value): string
+/**
+ * Money as the page shows it: $1,234.50, rounded half up from the exact
+ * value, with $currency's symbol, or none for an amount that recorded no
+ * currency (null).
+ */
+function p202_attr_money(string $value, ?string $currency): string
 {
     $rounded = p202_attr_round($value, 2);
     $negative = str_starts_with($rounded, '-');
     [$whole, $cents] = explode('.', ltrim($rounded, '-'));
 
-    return ($negative ? '-' : '') . '$' . number_format((int) $whole) . '.' . $cents;
+    [$before, $after] = $currency === null ? ['', ' (no currency recorded)']
+        : \Api\V3\Controllers\UsersController::CURRENCY_SYMBOLS[$currency] ?? [$currency . ' ', ''];
+
+    return ($negative ? '-' : '') . $before . number_format((int) $whole) . '.' . $cents . $after;
+}
+
+/**
+ * What a breakdown row (or its totals) earned in currencies other than the
+ * account's, in p202_other_income()'s shape.
+ *
+ * @param array<string, mixed> $row
+ * @return list<array{currency: ?string, conversions: int, amount: string}>
+ */
+function p202_attr_others(array $row, string $prefix = ''): array
+{
+    return array_map(static fn (array $other): array => [
+        'currency' => $other['currency'],
+        'conversions' => 0,
+        'amount' => p202_attr_round((string) $other['attributed_revenue'], 2),
+    ], $row[$prefix . 'other_currencies'] ?? []);
+}
+
+/**
+ * Whether a row or the totals was credited an amount in another currency,
+ * by the model or the one compared: a sale refunded in full is listed at 0,
+ * and the ROI beside it is known.
+ */
+function p202_attr_mixes_currencies(array $row): bool
+{
+    return \Prosper202\DataEngine\ClickCurrencies::hasMoney(array_map(
+        static fn (array $other): array => ['amount' => $other['attributed_revenue']],
+        [...$row['other_currencies'] ?? [], ...$row['compare_other_currencies'] ?? []]
+    ));
 }
 
 /** A credit sum (attributed conversions) to two places: 2.67. */

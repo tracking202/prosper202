@@ -17,11 +17,14 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Notifications\SlackWebhook;
+use Prosper202\Notifications\TelegramBot;
+use Prosper202\Security\IntegrationSecretStore;
+use Tests\Schema\InterfaceSchemasMatchCodeTest;
 
 /**
  * The money-loss alerts against a real server: the account's conversions,
  * report rows and campaigns as the click path and the postbacks leave them,
- * the detectors, the account's own Slack webhook (through SlackWebhook and
+ * the detectors, the account's own Slack webhook and Telegram bot (through
  * WebhookSender, with only curl replaced), its email (mail() replaced), and
  * its webhooks' delivery queue.
  *
@@ -207,7 +210,7 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         $this->log = (string) tempnam(sys_get_temp_dir(), 'p202-alerts-log-');
         $this->savedLog = ini_get('error_log');
         ini_set('error_log', $this->log);
-        $tables = ['202_alert_state', '202_alert_log', '202_ltv_webhook_deliveries', '202_alert_settings'];
+        $tables = ['202_alert_state', '202_alert_log', '202_outbox', '202_ltv_webhook_deliveries', '202_alert_settings'];
         foreach ($tables as $table) {
             self::q("DELETE FROM $table WHERE user_id IN (" . self::USERS . ')');
         }
@@ -646,6 +649,82 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         self::assertCount($mailed, $this->mailed);
     }
 
+    /** ZG15: by the account's own bot, beside or without Slack. */
+    public function testAnAlertGoesToTheAccountsTelegramChatToo(): void
+    {
+        $conn = new Connection(self::$db);
+        $store = new IntegrationSecretStore($conn);
+        $store->put(
+            self::OWNER,
+            TelegramBot::NAME,
+            '123456789:AAsecretTokenPart_-secretTokenPart1 42',
+            0,
+            self::OWNER,
+            'page',
+            self::$now
+        );
+        $posted = [];
+        $status = 200;
+        $telegram = new TelegramBot(new WebhookSender(
+            new WebhookGuard(static fn (): array => ['149.154.167.220'], ''),
+            static function (array $options) use (&$posted, &$status): array {
+                $posted[] = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
+
+                return [
+                    'status' => $status,
+                    'error' => null,
+                    'primary_ip' => null,
+                    'location' => null,
+                    'body' => '{"ok":true}',
+                ];
+            }
+        ));
+        $notifier = new AlertNotifier(
+            $conn,
+            mailer: static fn (): bool => true,
+            settingsUrl: self::SETTINGS_URL,
+            telegram: $telegram
+        );
+        $root = dirname(__DIR__, 2);
+        $only = new AlertSettings(true, false, false, false, 5, 10, '0.00');
+        try {
+            $this->settings(self::OWNER, $only);
+            self::assertTrue($notifier->contact(self::OWNER)['telegram'] ?? null);
+            [$kind, $text] = p202_alerts_send_test(self::$db, self::OWNER, [], $root, self::$now, $notifier);
+            self::assertSame('ok', $kind, $text);
+            self::assertStringContainsString('Telegram took it', $text);
+            self::assertCount(1, $posted);
+            self::assertSame('42', $posted[0]['chat_id'] ?? null);
+            self::assertStringStartsWith('<b>Test alert</b>: This is a test', (string) ($posted[0]['text'] ?? ''));
+            self::assertStringContainsString(
+                '<a href="' . self::SETTINGS_URL . '">Open your alert settings</a>',
+                (string) ($posted[0]['text'] ?? '')
+            );
+
+            $status = 403;
+            [$kind, $text] = p202_alerts_send_test(self::$db, self::OWNER, [], $root, self::$now + 60, $notifier);
+            self::assertSame('bad', $kind);
+            self::assertStringContainsString('Telegram: failed, Telegram answered 403', $text);
+
+            self::q("UPDATE 202_integration_secrets SET sealed = 'x' WHERE user_id = " . self::OWNER);
+            [$kind, $text] = p202_alerts_send_test(self::$db, self::OWNER, [], $root, self::$now + 120, $notifier);
+            self::assertStringContainsString(
+                'cannot be read on this server, so save it again',
+                $text,
+                'not "none is set"'
+            );
+        } finally {
+            self::q('DELETE FROM 202_integration_secrets WHERE user_id = ' . self::OWNER);
+        }
+        [$kind, $text] = p202_alerts_send_test(self::$db, self::OWNER, [], $root, self::$now + 180, $notifier);
+        self::assertStringContainsString('Telegram: not tried, no Telegram bot is set', $text);
+
+        $settings = new MysqlAlertStore($conn);
+        self::assertTrue($settings->settings(self::OWNER)->notifyTelegram);
+        $this->settings(self::OWNER, new AlertSettings(true, true, true, true, 5, 10, '0.00', notifyTelegram: false));
+        self::assertFalse($settings->settings(self::OWNER)->notifyTelegram, 'the switch is kept');
+    }
+
     public function testAnAlertListThatCannotBeWrittenNeverStopsOrRepeatsAnAlert(): void
     {
         $this->settings(self::OWNER, new AlertSettings(true, true, false, false, 5, 10, '100.00'));
@@ -746,7 +825,10 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
 
     public function testAlertsOnWithEveryChannelOffAreRaisedAndShownInTheAppOnly(): void
     {
-        $this->settings(self::OWNER, new AlertSettings(true, false, false, false, 5, 10, '100.00'));
+        $this->settings(
+            self::OWNER,
+            new AlertSettings(true, false, false, false, 5, 10, '100.00', notifyTelegram: false)
+        );
 
         $report = $this->runAlerts(self::$now);
 
@@ -809,32 +891,33 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         }
     }
 
-    /** The ledger's reads of today's clicks run under the alerts' own time limit, and the connection keeps its own after. */
+    /** The reads of clicks run under the alerts' own time limit on either server, and the connection keeps its own after. */
     public function testReadingTheSpendLedgerIsBoundedAsTheOtherReadsAre(): void
     {
-        self::requireStatementTimeLimit();
         $hour = self::$now - self::$now % 3600 - 2 * 3600;
         try {
             self::spendFixture();
             // Enough clicks that no machine reads them within the millisecond below.
             self::clicks(self::OWNER, self::BILLED, array_merge(...array_fill(0, 15, range($hour, $hour + 1999))), 0.0, 0, self::BILLED);
             self::ledger(self::OWNER, 'ad_billed', $hour, '500.00');
-            self::q('SET SESSION max_execution_time = 77000');
+            self::q('SET SESSION ' . self::timeLimit(77));
 
             $activity = AccountActivity::read(new Connection(self::$db), self::OWNER, self::$now);
             self::assertEqualsWithDelta(500.0, $activity->campaigns[self::BILLED]->costToday, 0.001);
             self::assertSame(77000, self::statementTimeLimit(), 'the connection\'s own limit is put back');
 
             // A read that cannot finish in time ends the check of the account, and the limit is put back all the same.
-            try {
-                AccountActivity::read(new Connection(self::$db), self::OWNER, self::$now, 1);
-                self::fail('the clicks were read in a millisecond');
-            } catch (QueryException $e) {
-                self::assertStringContainsString('maximum statement execution time exceeded', $e->getMessage());
+            foreach (['the ledger' => [1], 'the week' => [AccountActivity::READ_MS, 1]] as $read => $limits) {
+                try {
+                    AccountActivity::read(new Connection(self::$db), self::OWNER, self::$now, ...$limits);
+                    self::fail($read . '\'s clicks were read in a millisecond');
+                } catch (QueryException $e) {
+                    self::assertMatchesRegularExpression('/maximum statement execution time exceeded|max_statement_time exceeded/', $e->getMessage(), $read);
+                }
+                self::assertSame(77000, self::statementTimeLimit(), $read);
             }
-            self::assertSame(77000, self::statementTimeLimit());
         } finally {
-            self::q('SET SESSION max_execution_time = 0');
+            self::q('SET SESSION ' . self::timeLimit(0));
             self::removeSpendFixture();
         }
     }
@@ -881,13 +964,13 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
             self::assertCount(1, self::deliveries());
 
             // Revived for new events only: the held one is never sent, so the next try queues the alert.
-            self::q('DELETE FROM 202_ltv_webhook_deliveries WHERE user_id = ' . self::OWNER);
+            self::q('DELETE FROM 202_outbox WHERE user_id = ' . self::OWNER);
             self::q('DELETE FROM 202_alert_state WHERE user_id = ' . self::OWNER);
             $dead();
             self::assertSame(1, $this->runAlerts(self::$now)['failed']);
             $repo->revive(self::OWNER, $webhook, false, time());
             self::assertSame(1, $this->runAlerts(self::$now + 3600)['sent']);
-            $statuses = self::$db->query('SELECT status FROM 202_ltv_webhook_deliveries WHERE user_id = ' . self::OWNER
+            $statuses = self::$db->query('SELECT status FROM 202_outbox WHERE user_id = ' . self::OWNER
                 . ' ORDER BY delivery_id')->fetch_all();
             self::assertSame([['failed'], ['pending']], $statuses);
         } finally {
@@ -969,11 +1052,18 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
     /** @return list<array<string, mixed>> */
     private static function deliveries(): array
     {
-        $result = self::$db->query('SELECT user_id, event_name, payload FROM 202_ltv_webhook_deliveries'
+        $result = self::$db->query('SELECT user_id, event_name, payload FROM 202_outbox'
             . ' WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ') ORDER BY delivery_id');
         self::assertInstanceOf(\mysqli_result::class, $result);
+        $deliveries = $result->fetch_all(MYSQLI_ASSOC);
+        foreach ($deliveries as $delivery) {
+            InterfaceSchemasMatchCodeTest::assertAnswers(
+                'webhook-event',
+                json_decode((string) $delivery['payload'], true, 512, JSON_THROW_ON_ERROR)
+            );
+        }
 
-        return $result->fetch_all(MYSQLI_ASSOC);
+        return $deliveries;
     }
 
     /**
@@ -1050,17 +1140,22 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         self::q('DELETE FROM 202_ppc_networks WHERE ppc_network_id = ' . self::AD_SOURCE);
     }
 
+    /** The connection's limit in milliseconds, whichever server it is. */
     private static function statementTimeLimit(): int
     {
-        return (int) self::$db->query('SELECT @@SESSION.max_execution_time')->fetch_row()[0];
+        return self::isMariaDb()
+            ? (int) round(1000 * (float) self::$db->query('SELECT @@SESSION.max_statement_time')->fetch_row()[0])
+            : (int) self::$db->query('SELECT @@SESSION.max_execution_time')->fetch_row()[0];
     }
 
-    /** MariaDB has no max_execution_time, for these reads as for the hinted ones. */
-    private static function requireStatementTimeLimit(): void
+    private static function timeLimit(int $seconds): string
     {
-        if (str_contains((string) self::$db->server_info, 'MariaDB')) {
-            self::markTestSkipped('MariaDB has no max_execution_time.');
-        }
+        return self::isMariaDb() ? 'max_statement_time = ' . $seconds : 'max_execution_time = ' . 1000 * $seconds;
+    }
+
+    private static function isMariaDb(): bool
+    {
+        return str_contains((string) self::$db->server_info, 'MariaDB');
     }
 
     private static function cleanUp(): void
@@ -1068,7 +1163,7 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         self::removeSpendFixture();
         $users = self::USERS;
         foreach (
-            ['202_alert_state', '202_alert_log', '202_alert_settings', '202_ltv_webhook_deliveries',
+            ['202_alert_state', '202_alert_log', '202_alert_settings', '202_outbox', '202_ltv_webhook_deliveries',
             '202_ltv_webhooks', '202_conversion_logs', '202_dataengine', '202_aff_campaigns', '202_users_pref',
             '202_users'] as $table
         ) {

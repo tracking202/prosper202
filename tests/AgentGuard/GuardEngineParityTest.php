@@ -41,7 +41,7 @@ final class GuardEngineParityTest extends TestCase
             'default_action' => 'ask',
             'caps' => ['daily_spend' => 500, 'monthly_spend' => 12000, 'campaign_daily_budget' => 150],
             'steps' => ['max_budget_change_pct' => 20, 'max_bid_change_pct' => 15, 'max_changes_per_24h' => 5, 'cooldown_hours' => 24],
-            'approval' => ['budget_increase_over' => 25, 'new_spend' => true],
+            'approval' => ['any_increase' => false, 'budget_increase_over' => 25, 'new_spend' => true],
             'kill_switch' => ['target_cpa' => 40, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 50, 'roas_floor' => 0],
             'anomaly' => ['spend_multiple' => 3, 'baseline_hours' => 4],
             'tools' => [
@@ -94,6 +94,7 @@ final class GuardEngineParityTest extends TestCase
             'policy' => $policy, 'call' => ['tool' => $tool, 'args' => $args], 'state' => $st + $state, 'executed' => true, 'agent' => 'Claude',
         ];
         $p = self::policy();
+        $cuts = self::policy(['steps' => ['max_budget_cut_pct' => 20]]);
 
         return [
             $c($p, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 55000000]),
@@ -109,6 +110,17 @@ final class GuardEngineParityTest extends TestCase
             $c($p, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 55000000], ['spend_today' => 500]),
             $c($p, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 55000000], ['budgets' => ['c1' => 50, 'c2' => 448]]),
             $c(self::policy(['caps' => ['daily_spend' => 0]]), 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 55000000], ['spend_month' => 11000]),
+            // Every raise asks, however small, unless the policy says it does not; one that says nothing asks.
+            $c(self::policy(['approval' => ['any_increase' => true]]), 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 50000001]),
+            $c(['approval' => ['new_spend' => true]] + $p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.01]),
+            $c(self::policy(['approval' => ['any_increase' => true]]), 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 50000000]),
+            // Cuts: from the most the campaign had in the last 24 hours, whoever's campaign the other changes are.
+            $c($cuts, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 40000000]),
+            $c($cuts, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 39900000]),
+            $c($cuts, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 0]),
+            $c($cuts, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 48000000], ['changes' => [['ts' => $now - 3600000, 'campaign' => 'c1', 'budget_from' => 61]]]),
+            $c($cuts, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 48000000], ['changes' => [['ts' => $now - 90000000, 'campaign' => 'c1', 'budget_from' => 61], ['ts' => $now - 3600000, 'campaign' => 'c2', 'budget_from' => 61], ['ts' => $now - 3600000, 'tool' => 'create']]]),
+            $c($cuts, 'set_bid', ['campaign_id' => 'c1', 'bid' => 0.1]),
             $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.3]),
             $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.31]),
             $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.31], ['spend_today' => 999]),
@@ -192,8 +204,8 @@ final class GuardEngineParityTest extends TestCase
                 'mode' => $pick(['enforce', 'dry_run']),
                 'default_action' => $pick(['allow', 'ask', 'deny']),
                 'caps' => ['daily_spend' => $pick([0, 300, 500]), 'monthly_spend' => $pick([0, 9000, 15000]), 'campaign_daily_budget' => $pick([0, 80, 150])],
-                'steps' => ['max_budget_change_pct' => $pick([0, 10, 20]), 'max_bid_change_pct' => $pick([0, 15]), 'max_changes_per_24h' => $pick([0, 3]), 'cooldown_hours' => $pick([0, 6, 24])],
-                'approval' => ['budget_increase_over' => $pick([0, 10]), 'new_spend' => $pick([true, false])],
+                'steps' => ['max_budget_change_pct' => $pick([0, 10, 20]), 'max_bid_change_pct' => $pick([0, 15]), 'max_budget_cut_pct' => $pick([0, 20, 50]), 'max_changes_per_24h' => $pick([0, 3]), 'cooldown_hours' => $pick([0, 6, 24])],
+                'approval' => ['any_increase' => $pick([true, false, false]), 'budget_increase_over' => $pick([0, 10]), 'new_spend' => $pick([true, false])],
                 'kill_switch' => ['target_cpa' => $pick([0, 20, 40]), 'cpa_multiple' => $pick([0, 1, 1.5, 2]), 'hours' => $pick([3, 6]), 'min_spend' => $pick([0, 30]), 'roas_floor' => $pick([0, 1.2, 3])],
                 'anomaly' => ['spend_multiple' => $pick([0, 2, 3]), 'baseline_hours' => $pick([3, 4])],
             ]);
@@ -209,7 +221,7 @@ final class GuardEngineParityTest extends TestCase
             }
             $changes = [];
             for ($k = 0, $len = mt_rand(0, 4); $k < $len; $k++) {
-                $changes[] = ['ts' => self::NOW - mt_rand(0, 40) * 3600000, 'campaign' => $pick($ids)];
+                $changes[] = ['ts' => self::NOW - mt_rand(0, 40) * 3600000, 'campaign' => $pick($ids)] + (mt_rand(0, 1) === 0 ? ['budget_from' => $amount(200)] : []);
             }
             $value = mt_rand(0, 9) === 0 ? 'n/a' : $amount(200);
             $out[] = [
@@ -314,7 +326,7 @@ final class GuardEngineParityTest extends TestCase
         foreach (
             [
             'allow', 'ask', 'deny', 'unknown_tool', 'tool_denied', 'kill_manual', 'kill_cpa', 'kill_roas', 'too_many_changes',
-            'bad_value', 'unknown_current', 'step_too_big', 'campaign_cap', 'big_increase', 'new_spend', 'daily_cap_spent',
+            'bad_value', 'unknown_current', 'any_increase', 'step_too_big', 'cut_too_big', 'campaign_cap', 'big_increase', 'new_spend', 'daily_cap_spent',
             'daily_cap', 'monthly_cap', 'anomaly', 'cooldown', 'delete', 'other', 'tool_ask',
             ] as $reached
         ) {

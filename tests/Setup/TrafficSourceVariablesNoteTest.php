@@ -93,6 +93,7 @@ final class TrafficSourceVariablesNoteTest extends TestCase
         }
         ksort($users);
         self::assertSame([
+            '202-config/audit/audittables.php' => 0,
             '202-config/click/unrecordedsourcevariables.php' => 3,
             '202-config/database/schema/tableregistry.php' => 0,
             '202-config/database/tables/synctables.php' => 0,
@@ -151,7 +152,7 @@ final class TrafficSourceVariablesNoteTest extends TestCase
         self::assertStringContainsString('<?php echo $tsSplitsColumn; ?>', $page);
         foreach (
             ['Nothing was taken from the other user', 'record their custom variable values again',
-            'values recorded earlier'] as $said
+            'within three minutes of the split', 'values recorded earlier'] as $said
         ) {
             self::assertStringContainsString($said, TrafficSourceOwners::SPLITS_NOTE);
         }

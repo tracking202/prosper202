@@ -1,0 +1,13 @@
+{
+ "items": [
+  {
+   "id": "65f000000000000000000001",
+   "title": "ClickDealer",
+   "currency": "EUR",
+   "clickid": "#s2#",
+   "sum": "#price#",
+   "status": "active"
+  }
+ ],
+ "total": 1
+}

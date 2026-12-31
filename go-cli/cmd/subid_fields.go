@@ -44,9 +44,9 @@ var networkSubIDQueryFields = []string{
 // names: Partnerize's /pubref:<value>/.
 var networkSubIDPathFields = []string{"pubref:"}
 
-// subidTokenRe is [[subid]] as the redirects fill it: in any case
-// (TrafficSourcePixels::replaceTokens).
-var subidTokenRe = regexp.MustCompile(`(?i)\[\[subid\]\]`)
+// subidTokenRe is what the redirects fill with the click, in any case
+// (TrafficSourcePixels::replaceTokens): [[subid]], or [[t202ref]], the referral token.
+var subidTokenRe = regexp.MustCompile(`(?i)\[\[(?:subid|t202ref)\]\]`)
 
 // noClickSubid is what the redirects put in [[subid]] when they serve the
 // cached link with no database to record the click (tracking202/redirect/).
@@ -70,6 +70,27 @@ func isClickID(v string) bool {
 	}
 	_, err := strconv.ParseInt(v, 10, 64)
 	return err == nil
+}
+
+// referralTokenRe is a referral token, lower-cased as Prosper202\Referral\ReferralToken::parse
+// reads it: the referrer id, the click id and the start of the click's commitment.
+var referralTokenRe = regexp.MustCompile(`^([0-9a-f]{12})-([1-9][0-9]{0,10})-[0-9a-f]{15}$`)
+
+func splitReferralToken(v string) (referrer, clickID string, ok bool) {
+	m := referralTokenRe.FindStringSubmatch(strings.ToLower(v))
+	if m == nil {
+		return "", "", false
+	}
+	return m[1], m[2], true
+}
+
+// sentClickID is the click a link this install filled carries: its bare id or its referral token.
+func sentClickID(v string) (string, bool) {
+	if isClickID(v) {
+		return v, true
+	}
+	_, id, ok := splitReferralToken(v)
+	return id, ok
 }
 
 // offerURL is one of a campaign's offer URL slots.
@@ -223,9 +244,9 @@ func readSlot(u *url.URL, o offerURL, fields []subidField) slotRead {
 		if !ok {
 			continue
 		}
-		if isClickID(v) {
-			return slotRead{slot: o, match: subidMatch{ID: v, Field: f.String(), FromCampaign: true},
-				desc: fmt.Sprintf("%s reads %s from %s", o.slot, v, f)}
+		if id, ok := sentClickID(v); ok {
+			return slotRead{slot: o, match: subidMatch{ID: id, Field: f.String(), FromCampaign: true},
+				desc: fmt.Sprintf("%s reads %s from %s", o.slot, id, f)}
 		}
 		if noClickValue(v) {
 			return slotRead{slot: o, err: newSubidError(subidNoClick, "the redirect carries %q in %s, which the tracking link sends when it recorded no click (its database was unreachable)", v, f),
@@ -460,8 +481,8 @@ func subidFromNetworkFields(loc string) (subidMatch, error) {
 			if v == noClickSubid {
 				return subidMatch{}, newSubidError(subidNoClick, "the redirect carries %s in %s, which the tracking link sends when it recorded no click (its database was unreachable)", noClickSubid, name)
 			}
-			if isClickID(v) {
-				add(v, name)
+			if id, ok := sentClickID(v); ok {
+				add(id, name)
 			}
 		}
 	}
@@ -470,8 +491,10 @@ func subidFromNetworkFields(loc string) (subidMatch, error) {
 			if !strings.HasPrefix(seg, prefix) {
 				continue
 			}
-			if v, err := url.PathUnescape(seg[len(prefix):]); err == nil && isClickID(v) {
-				add(v, "/"+prefix)
+			if v, err := url.PathUnescape(seg[len(prefix):]); err == nil {
+				if id, ok := sentClickID(v); ok {
+					add(id, "/"+prefix)
+				}
 			}
 		}
 	}
@@ -538,10 +561,10 @@ func subidFromNamedField(loc, field string) (subidMatch, error) {
 		}
 	}
 	v := vals[0]
-	switch {
-	case isClickID(v):
-		return subidMatch{ID: v, Field: field}, nil
-	case noClickValue(v):
+	if id, ok := sentClickID(v); ok {
+		return subidMatch{ID: id, Field: field}, nil
+	}
+	if noClickValue(v) {
 		return subidMatch{}, newSubidError(subidNoClick, "the redirect carries %q in %s, which the tracking link sends when it recorded no click (its database was unreachable)", v, field)
 	}
 	return subidMatch{}, newSubidError(subidNotBare, "the redirect's %s carries %q, not the bare click id: a network sends the whole field back, and the postback matches only a click id", field, v)

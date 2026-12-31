@@ -111,66 +111,70 @@ final class PacingController
 
         $filters = array_diff_key($params, array_flip(self::OWN_PARAMS));
         $reports = $this->reports ?? new ReportsController($this->db, $this->userId);
-        $series = $reports->pacingDays($filters + [
-            'interval' => 'day',
-            'time_from' => (string) $timeFrom,
-            'time_to' => (string) $timeTo,
-        ]);
-        if ($series['truncated'] ?? true) {
-            throw new DatabaseException('The daily timeseries was cut short');
-        }
+        [$series, $days, $unverifiedRevenue, $context] = (new Connection($this->db))->atOneMoment(function () use ($reports, $filters, $timeFrom, $timeTo, $fromYmd, $todayYmd, $timezone, $zone, $today, $now): array {
+            $series = $reports->pacingDays($filters + [
+                'interval' => 'day',
+                'time_from' => (string) $timeFrom,
+                'time_to' => (string) $timeTo,
+            ]);
+            if ($series['truncated'] ?? true) {
+                throw new DatabaseException('The daily timeseries was cut short');
+            }
 
-        $days = [];
-        $previous = '';
-        $unverifiedRevenue = false;
-        foreach ($series['data'] as $row) {
-            $date = $row['period'] ?? null;
-            $isDay = is_string($date) && preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', $date) === 1;
-            if (!$isDay || $date <= $previous) {
-                throw new DatabaseException('The daily timeseries answered an invalid or out-of-order day');
-            }
-            $previous = $date;
-            // If a clock rolls back into yesterday, today's first few minutes can
-            // fall between two in-range intervals in the enclosing UTC query.
-            if ($date < $fromYmd || $date >= $todayYmd) {
-                continue;
-            }
-            $revenueStatus = (int) ($row['revenue_status'] ?? 0);
-            $unverifiedRevenue = $unverifiedRevenue || $revenueStatus === 2;
-            $days[$date] = [
-                'date' => $date,
-                'cost' => (float) $row['total_cost'],
-                'conversions' => (float) $row['total_leads'],
-                'revenue' => (float) $row['total_income'],
-                'revenue_recorded' => $revenueStatus === 1,
-            ];
-        }
-
-        if ($unverifiedRevenue) {
-            foreach ($days as $date => $day) {
-                $days[$date]['revenue'] = 0.0;
-                $days[$date]['revenue_recorded'] = false;
-            }
-        }
-        $context = ['filtered' => self::filtered($filters), 'assume_budget' => $this->assumeBudget];
-        $ledger = $series['spend_ledger'] ?? null;
-        if (is_array($ledger)) {
-            $context += $this->spendThrough($ledger, $zone, $today->setTime(0, 0, 0));
-            // Spend no click carries is the account's, in no filtered view.
-            $unallocated = ($this->unallocated)($timeFrom, $timeTo, (string) $series['currency'], $timezone);
-            $context['unallocated'] = $unallocated;
-            if (!$context['filtered']) {
-                foreach ($unallocated as $date => $spend) {
-                    if ($date < $fromYmd || $date >= $todayYmd) {
-                        throw new DatabaseException('Unallocated spend answered a day outside the window');
-                    }
-                    $days[$date] ??= ['date' => $date, 'cost' => 0.0, 'conversions' => 0.0, 'revenue' => 0.0, 'revenue_recorded' => false];
-                    $days[$date]['cost'] += $spend;
+            $days = [];
+            $previous = '';
+            $unverifiedRevenue = false;
+            foreach ($series['data'] as $row) {
+                $date = $row['period'] ?? null;
+                $isDay = is_string($date) && preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', $date) === 1;
+                if (!$isDay || $date <= $previous) {
+                    throw new DatabaseException('The daily timeseries answered an invalid or out-of-order day');
                 }
-                ksort($days);
+                $previous = $date;
+                // If a clock rolls back into yesterday, today's first few minutes can
+                // fall between two in-range intervals in the enclosing UTC query.
+                if ($date < $fromYmd || $date >= $todayYmd) {
+                    continue;
+                }
+                $revenueStatus = (int) ($row['revenue_status'] ?? 0);
+                $unverifiedRevenue = $unverifiedRevenue || $revenueStatus === 2;
+                $days[$date] = [
+                    'date' => $date,
+                    'cost' => (float) $row['total_cost'],
+                    'conversions' => (float) $row['total_leads'],
+                    'revenue' => (float) $row['total_income'],
+                    'revenue_recorded' => $revenueStatus === 1,
+                ];
             }
-        }
-        $context += $this->lateSales($reports, $filters, $now, $days);
+
+            if ($unverifiedRevenue) {
+                foreach ($days as $date => $day) {
+                    $days[$date]['revenue'] = 0.0;
+                    $days[$date]['revenue_recorded'] = false;
+                }
+            }
+            $context = ['filtered' => self::filtered($filters), 'assume_budget' => $this->assumeBudget];
+            $ledger = $series['spend_ledger'] ?? null;
+            if (is_array($ledger)) {
+                $context += $this->spendThrough($ledger, $zone, $today->setTime(0, 0, 0));
+                // Spend no click carries is the account's, in no filtered view.
+                $unallocated = ($this->unallocated)($timeFrom, $timeTo, (string) $series['currency'], $timezone);
+                $context['unallocated'] = $unallocated;
+                if (!$context['filtered']) {
+                    foreach ($unallocated as $date => $spend) {
+                        if ($date < $fromYmd || $date >= $todayYmd) {
+                            throw new DatabaseException('Unallocated spend answered a day outside the window');
+                        }
+                        $days[$date] ??= ['date' => $date, 'cost' => 0.0, 'conversions' => 0.0, 'revenue' => 0.0, 'revenue_recorded' => false];
+                        $days[$date]['cost'] += $spend;
+                    }
+                    ksort($days);
+                }
+            }
+            $context += $this->lateSales($reports, $filters, $now, $days);
+
+            return [$series, $days, $unverifiedRevenue, $context];
+        });
         $answer = Pacing::answer(array_values($days), $todayYmd, $asked, $context);
         if ($unverifiedRevenue) {
             $answer['notes'][] = 'Revenue and ROAS are unavailable because some revenue could not be verified in the account currency.';

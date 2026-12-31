@@ -42,7 +42,7 @@ var reportBudgetCmd = &cobra.Command{
 	Use:   "budget",
 	Short: "Budget curves: where each source's next dollar earns more",
 	Long: "Fits a curve per traffic source account (or --group-by campaign or ppc_network) to its own days: what a day's\n" +
-		"spend brings back in revenue (or conversions with --goal conversions, or when nothing has revenue), each sale\n" +
+		"spend brings back in revenue (or conversions with --goal conversions, or when nothing has revenue or its amounts cannot be added, as USD and EUR), each sale\n" +
 		"counted on the day its click was bought, late ones included. It then moves today's total budget (the last 7\n" +
 		"days' average, or --budget) to where the next dollar brings most, at most --step (default 0.2, 20%) of a\n" +
 		"source's budget per step, and says how much more a day one step is likely to bring (gain, gain_low to\n" +
@@ -101,13 +101,17 @@ var reportBudgetCmd = &cobra.Command{
 				if err != nil {
 					return err
 				}
-				renderWithColumns(table, budgetCSVFields, budgetCSVFields)
+				if err := renderWithColumns(table, budgetCSVFields, budgetCSVFields); err != nil {
+					return err
+				}
 			} else {
 				table, columns, err := budgetDisplayRows(answer)
 				if err != nil {
 					return err
 				}
-				renderWithColumns(table, columns, columns)
+				if err := renderWithColumns(table, columns, columns); err != nil {
+					return err
+				}
 			}
 		} else if err := render(data); err != nil {
 			return err
@@ -182,31 +186,32 @@ func budgetRequestError(c *api.Client, err error) error {
 	}
 	// The server describes the curves with an object, so presence is the capability.
 	if _, has := c.Capability("features", "report_budget_curves"); !has && c.CapabilitiesError() == nil {
-		return withHint(err, "This server has no budget curves (capabilities features.report_budget_curves): upgrade Prosper202 to 1.9.81 or later. `p202 report timeseries --group-by ppc_account` lists each source's spend and revenue a day.")
+		return withHint(err, "This server has no budget curves (capabilities features.report_budget_curves): upgrade Prosper202 to 1.9.80 or later. `p202 report timeseries --group-by ppc_account` lists each source's spend and revenue a day.")
 	}
 	return err
 }
 
 // budgetAnswer is the part of GET /reports/budget-curves the note reads; --json passes the whole answer on.
 type budgetAnswer struct {
-	Verdict          string       `json:"verdict"`
-	Goal             string       `json:"goal"`
-	GoalAsked        string       `json:"goal_asked"`
-	Moved            *json.Number `json:"moved"`
-	MoveFrom         []string     `json:"move_from"`
-	MoveTo           []string     `json:"move_to"`
-	CurrentBudget    *json.Number `json:"current_budget"`
-	Budget           *json.Number `json:"budget"`
-	BudgetAsked      *json.Number `json:"budget_asked"`
-	Gain             *json.Number `json:"gain"`
-	GainLow          *json.Number `json:"gain_low"`
-	GainHigh         *json.Number `json:"gain_high"`
-	ChanceBetter     *json.Number `json:"chance_better"`
-	StepsToBestSplit int          `json:"steps_to_best_split"`
-	Currency         string       `json:"currency"`
-	Advice           string       `json:"advice"`
-	ReadyInDays      *int         `json:"ready_in_days"`
-	VarySpendOf      *string      `json:"vary_spend_of"`
+	Verdict          string        `json:"verdict"`
+	Goal             string        `json:"goal"`
+	GoalAsked        string        `json:"goal_asked"`
+	Moved            *json.Number  `json:"moved"`
+	MoveFrom         []string      `json:"move_from"`
+	MoveTo           []string      `json:"move_to"`
+	CurrentBudget    *json.Number  `json:"current_budget"`
+	Budget           *json.Number  `json:"budget"`
+	BudgetAsked      *json.Number  `json:"budget_asked"`
+	Gain             *json.Number  `json:"gain"`
+	GainLow          *json.Number  `json:"gain_low"`
+	GainHigh         *json.Number  `json:"gain_high"`
+	ChanceBetter     *json.Number  `json:"chance_better"`
+	StepsToBestSplit int           `json:"steps_to_best_split"`
+	Currency         string        `json:"currency"`
+	OtherCurrencies  []interface{} `json:"other_currencies"`
+	Advice           string        `json:"advice"`
+	ReadyInDays      *int          `json:"ready_in_days"`
+	VarySpendOf      *string       `json:"vary_spend_of"`
 	BreakEven        struct {
 		Basis  string       `json:"basis"`
 		Value  *json.Number `json:"value"`
@@ -524,7 +529,11 @@ func budgetSummaryNote(a budgetAnswer) string {
 	}
 	note += fmt.Sprintf(" From %s to %s (%d days).", a.Window.From, a.Window.To, a.Window.Days)
 	if a.Goal != a.GoalAsked {
-		note += " Nothing had revenue, so it plans conversions."
+		if hasOtherMoney(a.OtherCurrencies) {
+			note += " Revenue is in more than one currency and nothing converts it, so it plans conversions."
+		} else {
+			note += " Nothing had revenue, so it plans conversions."
+		}
 	}
 	if a.LeftOut.Groups > 0 {
 		atLeast := ""

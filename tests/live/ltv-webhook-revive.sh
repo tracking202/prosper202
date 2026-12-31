@@ -3,7 +3,7 @@
 # sent what it missed, once.
 #
 #   1. a revenue event is delivered, signed; the receiver is stopped and the
-#      next event's delivery fails 6 times, which marks the webhook dead;
+#      next event's delivery fails 21 times, which marks the webhook dead;
 #   2. two events queued while it is dead are held by the dispatcher, never
 #      tried, and the delivery log says so ("held: …");
 #   3. a third event is queued and no run holds it before the revival (PUT
@@ -19,7 +19,7 @@
 #   5. killed again and revived from LTV Settings' Revive button (the POST its
 #      script makes, with the page's own token), when P202_PASS is given.
 #
-# The retries' backoff (2 to 32 minutes) is the clock's: between the
+# The retries' backoff (1 minute to 6 hours) is the clock's: between the
 # dispatcher's runs (202-cronjobs/ltv_webhooks.php) this pass sets the
 # failing delivery due again, which is what the minutes passing do.
 #
@@ -163,27 +163,27 @@ cron() {
     (cd "$ROOT" && "$PHP" -d curl.cainfo="$WORK/bundle.pem" 202-cronjobs/index.php) > "$WORK/cron.out" 2>&1
     grep -q 'Processing Seconds Jobs' "$WORK/cron.out" || bad "the minutely tier did not run: $(head -c 300 "$WORK/cron.out")"
 }
-delivery() { Q "SELECT $2 FROM 202_ltv_webhook_deliveries WHERE delivery_id = $1"; }
+delivery() { Q "SELECT $2 FROM 202_outbox WHERE delivery_id = $1"; }
 hook_status() { Q "SELECT status FROM 202_ltv_webhooks WHERE webhook_id = $WEBHOOK_ID"; }
-last_delivery() { Q "SELECT MAX(delivery_id) FROM 202_ltv_webhook_deliveries WHERE webhook_id = $WEBHOOK_ID"; }
+last_delivery() { Q "SELECT MAX(delivery_id) FROM 202_outbox WHERE endpoint_id = $WEBHOOK_ID"; }
 REF="live-revive-$$-$(date +%s)"
 N=0
 revenue() { N=$((N + 1)); api -X POST "$BASE/api/v3/ltv/revenue" -d "{\"customer_ref\":\"$REF\",\"amount\":$((10 + N)),\"idempotency_key\":\"$REF-$N\"}" >/dev/null; }
-# A delivery the stopped receiver fails 6 times: the webhook is dead.
+# A delivery the stopped receiver fails 21 times: the webhook is dead.
 kill_webhook() {
     stop_receiver
     revenue
     KILLER=$(last_delivery)
-    for _ in 1 2 3 4 5 6; do
-        Q "UPDATE 202_ltv_webhook_deliveries SET next_attempt_at = UNIX_TIMESTAMP() WHERE delivery_id = $KILLER AND status = 'pending'"
+    for _ in $(seq 21); do
+        Q "UPDATE 202_outbox SET next_attempt_at = UNIX_TIMESTAMP() WHERE delivery_id = $KILLER AND status = 'pending'"
         dispatch
     done
-    eq "$(delivery "$KILLER" "CONCAT(status, '/', attempts)")" 'failed/6' 'the 6th failed attempt fails the delivery'
+    eq "$(delivery "$KILLER" "CONCAT(status, '/', attempts)")" 'failed/21' 'the 21st failed attempt fails the delivery'
     eq "$(hook_status)" dead 'and marks the webhook dead'
     start_receiver
 }
 
-say "1. a delivered event, then a delivery that fails 6 times"
+say "1. a delivered event, then a delivery that fails 21 times"
 HOOK=$(api -X POST "$BASE/api/v3/ltv/webhooks" -d "{\"url\":\"https://$ADDR:8443$HOOK_PATH\",\"events\":[\"revenue.recorded\"]}")
 WEBHOOK_ID=$(printf '%s' "$HOOK" | json data.webhook_id)
 SECRET=$(printf '%s' "$HOOK" | json data.secret)
@@ -199,7 +199,7 @@ say "2. while dead, events are held, never tried"
 revenue; HELD1=$(last_delivery)
 revenue; HELD2=$(last_delivery)
 dispatch
-grep -q '2 held for a dead webhook' "$WORK/dispatch.out" && ok 'the run says it held two' || bad "the run: $(cat "$WORK/dispatch.out")"
+grep -q '2 held for a webhook that is not active' "$WORK/dispatch.out" && ok 'the run says it held two' || bad "the run: $(cat "$WORK/dispatch.out")"
 for id in "$HELD1" "$HELD2"; do
     eq "$(delivery "$id" "CONCAT(status, '/', attempts)")" 'failed/0' "delivery $id held, 0 attempts"
 done

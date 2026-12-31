@@ -20,6 +20,7 @@ use Prosper202\AgentGuard\GuardState;
 use Prosper202\AgentGuard\GuardStore;
 use Prosper202\AgentGuard\Policy;
 use Prosper202\AgentGuard\RouteTool;
+use Prosper202\AgentGuard\TouchedStore;
 use Prosper202\Database\Connection;
 use Prosper202\User\ApiKeyStore;
 
@@ -27,14 +28,19 @@ use Prosper202\User\ApiKeyStore;
  * Holds the writes an agent sends with an API key to the account's spend
  * guard. A request signed in through the app is a person and is never held;
  * a key is held when the guard is on and covers it: every API key, or only
- * the keys made by connecting an AI assistant. A key whose kind cannot be
- * read counts as an AI connection's (CLAUDE.md #11).
+ * the keys made by connecting an AI assistant, which the starting limits do
+ * until the account saves its own. A key whose kind cannot be read counts as
+ * an AI connection's (CLAUDE.md #11).
  *
  * A direct write runs only when the guard allows it in enforce mode. In the
  * dry run every write is refused and logged with what the guard would have
  * decided. A staged write is a proposal, so it is recorded unless the policy
  * refuses it outright; applying one is held like a direct write when the key
  * applying it is held, and is a person's approval otherwise.
+ *
+ * The kill switch holds the keys the limits cover even while the limits are
+ * off. For it, what such a key changes while they are off is logged when the
+ * switch could pause it, and nothing else is.
  *
  * Every decision for an account is made under its lock, and the caps add up
  * the budgets read with each change logged as run in the last 24 hours laid
@@ -48,6 +54,8 @@ final class AgentGuardGate
     public const APPLY = 'apply';
     /** The reason an allow that rested on something unknown became an ask: a decision's reason, not an error code. */
     private const UNKNOWN_REASON = 'state_unknown';
+    /** details.reason of a 409 for the lock: nothing was sent, and the same request can be sent again. */
+    public const BUSY = 'agent_limits_busy';
     /** How many copies of copies a bid is followed back through; beyond it, where the bid started is not known. */
     private const MAX_COPIES = 20;
 
@@ -56,6 +64,10 @@ final class AgentGuardGate
     private array $guards = [];
     /** @var array<int, int> account id => how many holds of its lock this request has taken */
     private array $locks = [];
+    /** @var array<int, true> the accounts whose kill switch the figures tripped in this request, with the pausing still to do */
+    private array $tripped = [];
+    /** When this request began, in milliseconds. */
+    private readonly int $startedMs;
     /** @var array<int, array{connection_id: int, object_id: string, target_micros: int}> */
     private array $checkedTargets = [];
     /** @var array<int, string> log id => the ad group copied by a write let through that makes one */
@@ -81,6 +93,7 @@ final class AgentGuardGate
         private readonly ?\Closure $targetBid = null,
         private readonly ?\Closure $groupBid = null,
     ) {
+        $this->startedMs = $clock();
     }
 
     public static function forRequest(\mysqli $db, string $bearerKey, int $callerUserId, bool $signedInBySession): self
@@ -96,19 +109,29 @@ final class AgentGuardGate
     }
 
     /**
-     * Whether this request's caller is held to account $accountId's guard.
+     * Whether this request's caller is held to account $accountId's guard: a
+     * key the limits cover, while they are on or the kill switch is.
      */
     public function holds(int $accountId): bool
+    {
+        return $this->covers($accountId) && self::inForce($this->guard($accountId));
+    }
+
+    /** Whether this request's caller is a key account $accountId's limits cover, on or off. */
+    public function covers(int $accountId): bool
     {
         if ($this->signedInBySession) {
             return false;
         }
         $guard = $this->guard($accountId);
-        if ($guard === null || !$guard['enabled']) {
-            return false;
-        }
 
-        return $guard['applies_to'] === 'api_keys' || $this->caller()['source'] !== ScopeRefusal::API_KEY;
+        return $guard !== null && ($guard['applies_to'] === 'api_keys' || $this->caller()['source'] !== ScopeRefusal::API_KEY);
+    }
+
+    /** @param array<string, mixed>|null $guard */
+    private static function inForce(?array $guard): bool
+    {
+        return $guard !== null && ($guard['enabled'] || $guard['killed']);
     }
 
     /**
@@ -122,17 +145,62 @@ final class AgentGuardGate
      * @param array<string, mixed>|null $preview the saved preview on a staged write
      * @throws GuardRefusedException when the write may not run
      */
-    public function check(
-        int $accountId,
-        string $method,
-        string $path,
-        string $area,
-        string $source,
-        bool $stageable,
-        array $body = [],
-        ?array $preview = null,
-    ): ?int {
-        if (!$this->holds($accountId)) {
+    public function check(int $accountId, string $method, string $path, string $area, string $source, bool $stageable, array $body = [], ?array $preview = null): ?int
+    {
+        $logId = $this->checkLogged($accountId, $method, $path, $area, $source, $stageable, $body, $preview);
+
+        return $source === self::STAGED ? null : $logId;
+    }
+
+    /**
+     * check() for a write that writes records of several areas: each is
+     * decided and logged as its own write would be, and one that is refused
+     * refuses them all, so nothing already let through counts as a change.
+     * Answers a log id for each area let through; the caller calls release()
+     * once for each, as for check(), and answered() with what the write answered.
+     *
+     * @param list<string> $areas
+     * @param array<string, mixed> $body
+     * @param array<string, mixed>|null $preview the saved preview on a staged write
+     * @return list<int>
+     * @throws GuardRefusedException when the write may not run
+     */
+    public function checkEach(int $accountId, string $method, string $path, array $areas, string $source, bool $stageable, array $body = [], ?array $preview = null): array
+    {
+        $logIds = [];
+        foreach ($areas as $area) {
+            try {
+                $logId = $this->checkLogged($accountId, $method, $path, $area, $source, $stageable, $body, $preview);
+            } catch (\Throwable $e) {
+                foreach ($logIds as $passed) {
+                    $this->notRun($accountId, $passed, $e);
+                    if ($source !== self::STAGED) {
+                        $this->release($accountId);
+                    }
+                }
+                throw $e;
+            }
+            if ($logId !== null) {
+                $logIds[] = $logId;
+            }
+        }
+
+        return $source === self::STAGED ? [] : $logIds;
+    }
+
+    /**
+     * check(), answering a proposal's log id too.
+     *
+     * @param array<string, mixed> $body
+     * @param array<string, mixed>|null $preview
+     */
+    private function checkLogged(int $accountId, string $method, string $path, string $area, string $source, bool $stageable, array $body, ?array $preview): ?int
+    {
+        if (!$this->covers($accountId)) {
+            return null;
+        }
+        $held = $this->holds($accountId);
+        if (!$held && ($source === self::STAGED || $this->pausable($accountId, $method, $path, $area, $source, $body, $preview) === null)) {
             return null;
         }
         if ($area === 'agent-guard') {
@@ -147,28 +215,80 @@ final class AgentGuardGate
         try {
             // Read again under the lock: a person may have just switched them off or on the kill switch.
             unset($this->guards[$accountId], $this->checkedTargets[$accountId]);
-            if (!$this->holds($accountId)) {
-                if ($source !== self::STAGED) {
+            if ($this->holds($accountId)) {
+                $guard = $this->guard($accountId);
+                $call = RouteTool::of($method, $path, $area, $guard['policy'], $body, $preview);
+                $bids = null;
+                // With the kill switch on, no bid at OpenAI changes the answer, and pausing waits for this lock.
+                if ($source !== self::STAGED && !$guard['killed']) {
+                    [$call, $bids] = $this->withBidChange($accountId, $guard['policy'], $call, $method, $path, $body, $source === self::APPLY ? $preview ?? [] : null);
+                }
+                $logId = $this->decideAndRecord($accountId, $guard, $call, $method, $path, $source, $stageable, $bids, self::groupCopiedBy($method, $path, $body));
+            } else {
+                $logId = $source !== self::STAGED && $this->covers($accountId) ? $this->logUnlimited($accountId, $method, $path, $area, $source, $body, $preview) : null;
+                if ($logId === null && $source !== self::STAGED) {
                     $this->release($accountId);
                 }
-
-                return null;
             }
-            $guard = $this->guard($accountId);
-            $call = RouteTool::of($method, $path, $area, $guard['policy'], $body, $preview);
-            $like = RouteTool::adGroupCreateConnection($method, $path) !== null ? self::copiedGroup($body) : null;
-            $bids = null;
-            if ($source !== self::STAGED) {
-                [$call, $bids] = $this->withBidChange($accountId, $guard['policy'], $call, $method, $path, $body, $source === self::APPLY ? $preview ?? [] : null);
-            }
-
-            return $this->decideAndRecord($accountId, $guard, $call, $method, $path, $source, $stageable, $bids, $like);
         } catch (\Throwable $e) {
             if ($source !== self::STAGED) {
                 $this->release($accountId);
             }
             throw $e;
+        } finally {
+            if ($source === self::STAGED) {
+                $this->pauseWhatTripped($accountId);
+            }
         }
+
+        return $logId;
+    }
+
+    /**
+     * The call, when it changes something the kill switch could pause; null otherwise.
+     *
+     * @param array<string, mixed> $body
+     * @return array{tool: string, args: array<string, mixed>}|null
+     */
+    private function pausable(int $accountId, string $method, string $path, string $area, string $source, array $body, ?array $preview): ?array
+    {
+        $policy = $this->guard($accountId)['policy'] ?? [];
+        $call = RouteTool::of($method, $path, $area, $policy, $body, $preview);
+        [$kind, $object] = RouteTool::kindAndObject($call, $policy);
+
+        return TouchedStore::objectOf($source, $path, $call['tool'], $kind, $object) === null ? null : $call;
+    }
+
+    /**
+     * Notes a write of a covered key while the limits are off, so the kill
+     * switch finds what it changed. Null when it could pause nothing about it.
+     *
+     * @param array<string, mixed> $body
+     */
+    private function logUnlimited(int $accountId, string $method, string $path, string $area, string $source, array $body, ?array $preview): ?int
+    {
+        $call = $this->pausable($accountId, $method, $path, $area, $source, $body, $preview);
+
+        if ($call === null) {
+            return null;
+        }
+        $like = self::groupCopiedBy($method, $path, $body);
+        $logId = (new GuardStore(new Connection($this->db)))->recordUnlimited(
+            $accountId,
+            ($this->clock)(),
+            $this->caller()['label'],
+            $source,
+            $method,
+            $path,
+            $call,
+            $this->guard($accountId)['policy'],
+            $like
+        );
+        if ($like !== null) {
+            $this->making[$logId] = $like;
+        }
+
+        return $logId;
     }
 
     /**
@@ -193,7 +313,7 @@ final class AgentGuardGate
         }
         if ((int) $got['got'] !== 1) {
             throw (new ConflictException('Another write that the AI agent limits hold is still running for this account, so this one was not checked or run. '
-                . 'Try it again once that one finishes.'))->coded(ErrorCode::CONFLICT);
+                . 'Try it again once that one finishes.', ['reason' => self::BUSY]))->coded(ErrorCode::CONFLICT);
         }
         $this->locks[$accountId] = 1;
     }
@@ -217,6 +337,73 @@ final class AgentGuardGate
             // The server lets the lock go when this connection closes, at the end of the request.
             error_log('p202: spend guard: the lock for account ' . $accountId . ' could not be released: ' . $e->getMessage());
         }
+        $this->pauseWhatTripped($accountId);
+    }
+
+    /** After the figures tripped the switch: pauses what agents changed, once no lock is held. */
+    private function pauseWhatTripped(int $accountId): void
+    {
+        if (isset($this->tripped[$accountId])) {
+            unset($this->tripped[$accountId]);
+            (new AgentPauses($this->db, $this))->tryRun($accountId);
+        }
+    }
+
+    /**
+     * Notes the writes of a proposal a covered key made, before the person
+     * who applies it runs them, so the kill switch finds what they changed.
+     * Answers their log ids, for notRun() when they then fail; with any, the
+     * account's lock is held until release(), as for a held write, so the
+     * switch waits for these too. Null $agent is a proposal no covered key
+     * made.
+     *
+     * @param list<string> $areas
+     * @param array<string, mixed> $body
+     * @param array<string, mixed>|null $preview the proposal's saved preview
+     * @return list<int>
+     * @throws ConflictException when the kill switch went on after this request began
+     */
+    public function approved(int $accountId, ?string $agent, string $method, string $path, array $areas, array $body, ?array $preview = null): array
+    {
+        if ($agent === null || $areas === [] || $this->guard($accountId) === null) {
+            return [];
+        }
+        $this->lock($accountId);
+        $logIds = [];
+        try {
+            // Read again under the lock: the switch may have gone on while this waited.
+            unset($this->guards[$accountId]);
+            $guard = $this->guard($accountId);
+            $killed = $guard !== null && $guard['killed'];
+            if ($killed && ($guard['killed_at'] ?? 0) * 1000 + 999 >= $this->startedMs) {
+                throw new ConflictException('The AI agent limits\' kill switch went on while this change was being applied, so it was not made. '
+                    . 'Apply it again if you still want it.', ['reason' => 'kill_switch_on']);
+            }
+            $store = new GuardStore(new Connection($this->db));
+            foreach ($guard === null ? [] : $areas as $area) {
+                $call = self::inForce($guard)
+                    ? RouteTool::of($method, $path, $area, $guard['policy'], $body, $preview)
+                    : $this->pausable($accountId, $method, $path, $area, GuardStore::APPROVED, $body, $preview);
+                if ($call !== null) {
+                    $logIds[] = $logId = $store->recordApproved($accountId, ($this->clock)(), $agent, $method, $path, $call, $guard['policy'], $killed);
+                    $like = self::groupCopiedBy($method, $path, $body);
+                    if ($like !== null) {
+                        $this->making[$logId] = $like;
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            foreach ($logIds as $logId) {
+                $this->notRun($accountId, $logId, $e);
+            }
+            $this->release($accountId);
+            throw $e;
+        }
+        if ($logIds === []) {
+            $this->release($accountId);
+        }
+
+        return $logIds;
     }
 
     /**
@@ -253,13 +440,14 @@ final class AgentGuardGate
     ): ?int {
         $policy = $guard['policy'];
         $nowMs = ($this->clock)();
-        $res = $this->decide($accountId, $guard, $call, $nowMs, bids: $bids);
+        $res = $this->decide($accountId, $guard, $call, $nowMs, bids: $bids, onlyPauses: RouteTool::pauses($method, $path));
         if ($call['tool'] === RouteTool::GOOGLE_ADS_GEO_BIDS && $res['decision'] !== 'deny') {
             // The generic route check sees no recomputed location changes, and
             // this route cannot stage the batch for approval.
             $res['decision'] = 'ask';
             $res['reasons'] = [RouteTool::GOOGLE_ADS_GEO_BIDS_REASON];
         }
+        $res['campaign'] ??= RouteTool::objectOf($call);
         $store = new GuardStore(new Connection($this->db));
         $agent = $this->caller()['label'];
         $enforce = $res['mode'] === 'enforce';
@@ -283,7 +471,7 @@ final class AgentGuardGate
                 throw $this->refusal($res, $logId, $source, $stageable);
             }
 
-            return null;
+            return $logId;
         }
         $runs = $enforce && $res['decision'] === 'allow';
         $note = $runs && $like !== null ? GuardStore::madeNote($like) : null;
@@ -325,25 +513,141 @@ final class AgentGuardGate
 
     /**
      * Notes that a write check() let through did not run, so it no longer
-     * counts as a change. Kept when the write may have landed: a
-     * WriteCommittedException, or an ad platform whose answer did not show
-     * the change done or undone. A new ad group may have landed unless the
-     * failure says that it did not (OpenAiAdsCampaigns::sendAdGroupCreate()).
+     * counts as a change. Kept, and marked as not confirmed, when the write
+     * may have landed: a WriteCommittedException, or a platform whose answer
+     * did not show the change done or undone. A new ad group may have landed
+     * unless the failure says that it did not
+     * (OpenAiAdsCampaigns::sendAdGroupCreate()), and its note goes on saying
+     * that one was made.
      */
     public function notRun(int $accountId, int $logId, \Throwable $why): void
     {
-        $kept = $why instanceof WriteCommittedException || $why instanceof UpstreamUnavailableException;
+        $unsure = self::mayHaveRun($why);
         if (isset($this->making[$logId])) {
-            $kept = !$why instanceof HttpException || $why instanceof WriteCommittedException
+            $unsure = !$why instanceof HttpException || $why instanceof WriteCommittedException
                 || ($why instanceof UpstreamUnavailableException && ($why->getDetails()['reason'] ?? null) === AdPlatformUnavailable::UNCONFIRMED);
-        }
-        if ($kept) {
-            return;
+            if ($unsure) {
+                return;
+            }
         }
         try {
-            (new GuardStore(new Connection($this->db)))->markNotRun($accountId, $logId, 'did not run: ' . $why->getMessage());
+            $store = new GuardStore(new Connection($this->db));
+            if ($unsure) {
+                $store->markUnsure($accountId, $logId, HttpException::forRecord($why));
+            } else {
+                $store->markNotRun($accountId, $logId, 'did not run: ' . HttpException::forRecord($why));
+            }
         } catch (\Throwable $e) {
-            error_log('p202: spend guard: log entry ' . $logId . ' could not be marked as not run: ' . $e->getMessage());
+            error_log('p202: spend guard: log entry ' . $logId . ' could not be marked as ' . ($unsure ? 'not confirmed' : 'not run') . ': ' . $e->getMessage());
+        }
+    }
+
+    private static function mayHaveRun(\Throwable $why): bool
+    {
+        return $why instanceof WriteCommittedException
+            || (($why instanceof UpstreamUnavailableException || $why instanceof AdPlatformUnavailable) && !$why->nothingDone);
+    }
+
+    /**
+     * Runs $write, and answers what it does. One that turns something on,
+     * sent with the kill switch on by a person or a key the limits do not
+     * cover, is theirs to decide: it holds the guard's lock, so no pause
+     * comes in between, and what it turned on is not paused later. One the
+     * switch overtook did not know of it, and is no decision: what was
+     * paused while it ran is paused again.
+     *
+     * @param array<string, mixed> $body
+     * @param callable(): mixed $write null when there was nothing to write to
+     * @throws ConflictException when the lock is not free in time; nothing was sent then
+     */
+    public function run(int $accountId, string $path, array $body, callable $write): mixed
+    {
+        if (!TouchedStore::turnsOn($path) || $this->covers($accountId)) {
+            return $write();
+        }
+        $switch = (new GuardStore(new Connection($this->db)))->killSwitch($accountId);
+        $decided = $switch !== null && $switch['killed_at'] * 1000 + 999 < $this->startedMs ? $switch['killed_at'] : null;
+        if ($decided !== null) {
+            try {
+                $this->lock($accountId);
+            } catch (ConflictException $e) {
+                throw new ConflictException('The AI agent limits\' kill switch, or another change, is busy with this account just now, so this was not turned on. '
+                    . 'Try it again in a minute.', ['reason' => self::BUSY], $e);
+            }
+        }
+        $ran = false;
+        try {
+            $answer = $write();
+            $ran = $answer !== null;
+
+            return $answer;
+        } catch (\Throwable $e) {
+            $ran = self::mayHaveRun($e);
+            throw $e;
+        } finally {
+            if ($ran) {
+                $this->turnedOn($accountId, $path, $body, $decided);
+            }
+            if ($decided !== null) {
+                $this->release($accountId);
+            }
+        }
+    }
+
+    /**
+     * Tells the kill switch's list what run() turned on.
+     *
+     * @param array<string, mixed> $body
+     * @param ?int $decided when the switch it was turned on against went on; null when none was on yet
+     */
+    private function turnedOn(int $accountId, string $path, array $body, ?int $decided): void
+    {
+        try {
+            $conn = new Connection($this->db);
+            $switch = (new GuardStore($conn))->killSwitch($accountId);
+            if ($switch === null || ($decided !== null && $switch['killed_at'] !== $decided)) {
+                // None is on, or it was reset meanwhile and turned on again: that one lists what to pause
+                // once this write has answered (answered()), and nothing is decided for it here.
+                return;
+            }
+            $touched = new TouchedStore($conn);
+            $now = intdiv(($this->clock)(), 1000);
+            $approval = is_string($body['approval'] ?? null) ? $body['approval'] : null;
+            if ($decided === null) {
+                $touched->pauseAgain($accountId, $switch['killed_at'], $path, $approval, $now);
+
+                return;
+            }
+            // Listed first when it is not yet: a person's own write is in no log the list is made from.
+            $touched->begin($accountId, $switch, $now);
+            $touched->letRun($accountId, $decided, $path, $approval, $now);
+        } catch (\Throwable $e) {
+            error_log('p202: the agents\' kill switch of account ' . $accountId . ' was not told that ' . $path . ' turned something on, so what it lists may be wrong: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Notes that the writes check() let through left everything as it was,
+     * when what they answered says so (`data.unchanged`): not an agent's
+     * change, whoever made it before. Names the ad group one of them made.
+     *
+     * @param list<int> $logIds
+     */
+    public function answered(int $accountId, array $logIds, mixed $answer): void
+    {
+        foreach ($logIds as $logId) {
+            $this->ran($accountId, $logId, $answer);
+        }
+        $data = is_array($answer) ? ($answer['data'] ?? null) : null;
+        if (!is_array($data) || ($data['unchanged'] ?? null) !== true) {
+            return;
+        }
+        foreach ($logIds as $logId) {
+            try {
+                (new GuardStore(new Connection($this->db)))->markUnchanged($accountId, $logId);
+            } catch (\Throwable $e) {
+                error_log('p202: spend guard: log entry ' . $logId . ' could not be marked as having changed nothing: ' . $e->getMessage());
+            }
         }
     }
 
@@ -378,18 +682,19 @@ final class AgentGuardGate
      * @param array<string, mixed> $guard
      * @param array{tool: string, args: array<string, mixed>} $call
      * @param array<string, float>|null $bids current bids, for a bid tool checked from elsewhere
+     * @param ?bool $onlyPauses see decideOne()
      * @return array<string, mixed>
      */
-    public function decide(int $accountId, array $guard, array $call, int $nowMs, ?array $budgets = null, ?string $budgetsUnknown = null, ?array $bids = null): array
+    public function decide(int $accountId, array $guard, array $call, int $nowMs, ?array $budgets = null, ?string $budgetsUnknown = null, ?array $bids = null, ?bool $onlyPauses = null): array
     {
-        $res = $this->decideOne($accountId, $guard, $call, $nowMs, $budgets, $budgetsUnknown, $bids);
+        $res = $this->decideOne($accountId, $guard, $call, $nowMs, $budgets, $budgetsUnknown, $bids, $onlyPauses);
         $target = RouteTool::newGroupTarget($call);
         if ($target === null) {
             return $res;
         }
         // With no Target CPA of its own there is nothing to compare a given bid with.
         $compared = array_key_exists('target_micros', $call['args']);
-        $bid = $this->decideOne($accountId, $guard, $target, $nowMs, $budgets, $budgetsUnknown, $compared ? $bids : null);
+        $bid = $this->decideOne($accountId, $guard, $target, $nowMs, $budgets, $budgetsUnknown, $compared ? $bids : null, null);
         if (!$compared) {
             $bid['to'] = null;
         }
@@ -422,15 +727,25 @@ final class AgentGuardGate
      *
      * @param array<string, mixed> $guard
      * @param array{tool: string, args: array<string, mixed>} $call
-     * @param array<string, float>|null $bids
+     * @param array<string, float>|null $bids current bids, for a bid tool checked from elsewhere
+     * @param ?bool $onlyPauses whether the write itself, whatever the policy calls its tool, only pauses something (RouteTool::pauses()); null when that is not known
      * @return array<string, mixed>
      */
-    private function decideOne(int $accountId, array $guard, array $call, int $nowMs, ?array $budgets, ?string $budgetsUnknown, ?array $bids): array
+    private function decideOne(int $accountId, array $guard, array $call, int $nowMs, ?array $budgets, ?string $budgetsUnknown, ?array $bids, ?bool $onlyPauses): array
     {
         $policy = self::policyFor($guard['policy'], $call);
+        if ($guard['killed'] && !$guard['enabled']) {
+            // A dry run is the limits', and they are off: the switch refuses what it refuses, and lets a pause run.
+            $policy['mode'] = 'enforce';
+        }
         $conn = new Connection($this->db);
         $rule = $policy['tools'][$call['tool']] ?? null;
-        $kind = is_array($rule) && is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other';
+        $named = $kind = is_array($rule) && is_string($rule['kind'] ?? null) ? $rule['kind'] : 'other';
+        if ($onlyPauses === true && (is_array($rule) || $guard['killed'])) {
+            // With the switch on it runs whether or not the policy lists its tool.
+            $kind = 'pause';
+            $policy['tools'][$call['tool']] = ['kind' => $kind] + (is_array($rule) ? $rule : ['action' => 'check']);
+        }
         $caps = $policy['caps']['daily_spend'] > 0 || $policy['caps']['monthly_spend'] > 0 || $policy['caps']['campaign_daily_budget'] > 0;
         if ($budgets === null && $budgetsUnknown === null && RouteTool::isAdActivate($call['tool']) && $kind === 'enable' && $caps) {
             [$budgets, $budgetsUnknown] = ($this->budgets)($accountId, (string) $policy['currency'], $call['args']);
@@ -451,7 +766,7 @@ final class AgentGuardGate
             unset($read['state']['paused_budgets'][(string) $call['args']['object_id']]);
         }
         $judged = GuardState::killPolicy($policy, $read['unknown']);
-        $res = GuardEngine::evaluate($judged, $call, $read['state']);
+        $res = ['kind' => $named] + GuardEngine::evaluate($judged, $call, $read['state']);
         // The engine adds a turned-on or new campaign's budget to the caps
         // only when it has one; under a cap, a budget it does not have is
         // unknown, never nothing (CLAUDE.md #11).
@@ -493,8 +808,9 @@ final class AgentGuardGate
         }
         $kill = GuardEngine::killStatus($judged, $read['state']);
         // The engine checks the kill switch only for tools it holds to the
-        // limits; the switch's promise is that a held key may only pause.
-        if ($kill['tripped'] && !in_array($kind, ['pause', 'read'], true) && !in_array($kill['code'], array_column($res['reasons'], 'code'), true)) {
+        // limits; the switch's promise is that a held key may only pause,
+        // whatever kind the policy gives a write that does more.
+        if ($kill['tripped'] && ($onlyPauses === false || !in_array($kind, ['pause', 'read'], true)) && !in_array($kill['code'], array_column($res['reasons'], 'code'), true)) {
             $res['decision'] = 'deny';
             array_unshift($res['reasons'], ['code' => (string) $kill['code'], 'text' => $kill['text'] . ' Only pausing is allowed until a person resets it.']);
         }
@@ -506,6 +822,7 @@ final class AgentGuardGate
                 intdiv($nowMs, 1000),
                 automatic: true,
             );
+            $this->tripped[$accountId] = true;
         }
 
         return $res;
@@ -585,6 +902,16 @@ final class AgentGuardGate
             && ($from['bid']['strategy'] ?? null) === 'target_cpa' && self::sameBid(['target_micros' => $target] + $from['bid'], $to);
 
         return [$call, $comparable ? [$fromId => $from['bid']['target_micros'] / 1_000_000] : null];
+    }
+
+    /**
+     * The ad group a write that makes one copies; null for any other write.
+     *
+     * @param array<string, mixed> $body
+     */
+    private static function groupCopiedBy(string $method, string $path, array $body): ?string
+    {
+        return RouteTool::adGroupCreateConnection($method, $path) !== null ? self::copiedGroup($body) : null;
     }
 
     /** @param array<string, mixed> $body */
@@ -720,7 +1047,7 @@ final class AgentGuardGate
     private function guard(int $accountId): ?array
     {
         if (!array_key_exists($accountId, $this->guards)) {
-            $this->guards[$accountId] = (new GuardStore(new Connection($this->db)))->load($accountId);
+            $this->guards[$accountId] = (new GuardStore(new Connection($this->db)))->inForce($accountId);
         }
 
         return $this->guards[$accountId];

@@ -1870,8 +1870,6 @@ Fits the account's payback model now, as the daily maintenance does:
 the churn curve chosen by backtest, the repeat-purchase model, each source's credibility weights, the first-week signals and the corrections from past forecasts.
 It reads and stores on the server;
 the account's history never leaves the install.
-With payback sharing switched on (the web UI's Shared Benchmarks page), the shared benchmark is read and its median churn shown beside the fit;
-it is not blended into the churn curve (learning.shared_benchmark).
 It has the maintenance's 45-second budget, and one fit of an account runs at a time (a second is refused).
 recalculate payback now
 retrain churn model
@@ -1914,7 +1912,6 @@ don't wait for nightly, refit CAC recovery today
 payback figures are stale, rerun the fitting
 relearn repeat purchase rates from fresh data
 backfilled two years of orders this morning so the months to recoup numbers are junk, run the fit again
-just turned on benchmark sharing and want the model recomputed right away rather than after tonight's maintenance
 chargebacks got loaded late, so refresh the churn curve and source weights before I look at LTV to CAC again
 
 [ltv predict]
@@ -2864,3 +2861,400 @@ quarterly key rotation for our event endpoint
 contractor had the whsec in his repo, swap it now and let the old one die at once
 receiver team needs two days to deploy, issue a fresh signing key but keep the previous one valid 48 hours
 signatures stopped verifying and nobody wrote the key down, generate a new one for the crm hook, same url
+
+[ltv ledger]
+Page a customer ledger or find an exact transaction
+show a customer's ledger
+every payment and refund for customer 12
+find transaction ch_123 in the ledger
+customer transaction history
+all money events for one customer
+look up a payment by its transaction id
+payments and refunds of a customer line by line
+which customer does payment txn_889 belong to
+ledger entries for customer 40
+running list of a customer's charges
+search the ledger for an order number
+what has this buyer paid and been refunded, entry by entry
+billing history of customer 7
+ltv ledger
+list every charge for this customer
+what did customer 31 pay, one by one
+find a payment by its stripe id
+customer's payment history
+look up transaction 7HX22
+statement for a customer
+show refunds and charges for customer 5
+trace a payment
+which revenue events make up this customer's total
+search payments by transaction id
+all renewals of one customer
+ledger for customer 88
+transactions of customer 1204
+find pi_3Kx in the customer ledger
+all charges and refunds for this buyer
+customer statement
+does transaction 77120 exist for customer 9
+next page of customer 15's ledger
+every money movement on customer 230
+which entries make up this customer's revenue
+credits and debits for customer 51
+show renewals and chargebacks of one customer
+look for order A-5521 on customer 64
+line items behind customer 18's total
+customer 340 account statement
+first 200 ledger events for customer 72
+ledger entries after event 9010
+one customer's paid and refunded amounts, dated
+full money history of customer 402
+A customer named on ticket 311 says she was charged twice in October. Her id is 1204, so show every payment and refund we recorded for her.
+Our support team wants to see whether refund re_8812 was ever booked on customer 88. Search that customer's ledger for the exact id.
+the total for customer 51 looks too high to me, can you list the individual events it is made of so i can add them up
+Customer 230 has been with us for four years and must have hundreds of payments. Page through them, two hundred at a time.
+I need to send an accountant all the purchases, renewals, refunds and adjustments of a single customer, number 402, in order.
+Has the chargeback on customer 15 been entered yet? Look through the lines in that customer's ledger rather than the overall totals.
+The bank gave me a transaction number and I know which customer it's from. Check whether customer 64's ledger contains it.
+As an agent answering a billing question, read the ledger of customer 340 and quote the date and amount of each entry.
+She cancelled in June, and I'd like to be certain that no renewal was recorded after that. Her customer id is 72.
+We merged two customers last week. Show me the combined list of payments on the one that remained, customer 18.
+i don't need cohorts or averages, only a plain list of what customer 977 has paid us and what we gave back
+Which payment came right after event 9010 for this customer? Continue the ledger from there, please, fifty rows is enough.
+payment lines of a buyer
+customer ledger search by transaction
+charges on customer 5, itemised
+read the money log of one customer
+
+[ltv reconcile preview]
+Check an export without writing
+check my billing export against the ledger
+preview a reconciliation
+compare a stripe export with customer revenue
+which payments are missing from the ledger
+dry run a billing import
+what would the billing export add
+reconcile customer payments, but don't save yet
+look for differences between our billing system and the ltv ledger
+test a billing reconciliation file
+see which refunds we never recorded from the billing export
+preview reconcile batch
+compare our billing records with the tracker's revenue
+does stripe's export agree with ltv
+which refunds are we missing
+what is in the billing file but not in the ledger
+check the invoice export before importing it
+find customer payments we never recorded
+look at the effect of a billing export
+reconcile revenue with our billing system, show me first
+missing renewals according to billing
+ltv reconcile preview
+billing.json versus the ledger
+preview billing export
+ledger check against stripe export
+what's missing according to billing
+reconcile dry run
+compare invoices with customer revenue
+check export.json, write nothing
+missing refunds in our ledger, compare with billing
+billing export differences
+get a batch id for this billing file
+does the chargebee export match our ltv numbers
+look for unrecorded renewals
+test-read the billing export
+validate a version 1 billing export
+which of these billing rows are new to us
+how far off is ltv from the billing system
+verify the payments file before committing
+pipe the export in and show the differences
+Our finance team exported all payments from the billing system for November. Compare it with the customer revenue here, but don't write anything yet.
+The LTV total is about 3,000 lower than what Stripe says we took. Use this export to find out which payments we don't have.
+i have a json file with every invoice and refund from last year and want to know what would change in the ledger if i loaded it
+Before the agent corrects anything in customer revenue, it should show me the rows where billing and the tracker differ.
+We suspect that webhooks were lost during the outage in September. Check the billing export against the ledger to see which payments are absent.
+Is this export file even in the right format? Read it, tell me about the errors, and leave the ledger untouched.
+I'd like the batch number that I need for the later commit. Run the check on export.json and print the number.
+Some refunds were given by hand in the payment provider's dashboard. See whether the billing export has refunds which our customer ledger lacks.
+Do a trial comparison of our subscription renewals: the billing export is on stdin, the ledger is what we have here.
+Accounting closes the books on Friday. Until then I need to know if customer revenue in the tracker equals the billing export.
+as a monthly routine, take the payment system's export and list whatever our ltv records don't have, only listing, no changes
+Two hundred rows were in the first export and we got 198 customers' payments. Which two are the ones that don't line up?
+trial reconciliation with billing
+diff between billing and ltv revenue
+spot the gaps in our customer payments
+review a billing export
+
+[ltv reconcile apply]
+Commit or resume a reviewed batch
+apply the billing reconciliation
+commit the reviewed billing batch
+write the missing payments into the ledger
+resume a reconcile batch
+save the reconciliation i previewed
+finish the billing batch that stopped halfway
+add the missing refunds from the billing export
+go ahead and reconcile the ledger with the export
+continue reconcile batch b_42
+the preview of the billing export is fine, record it
+record the missing billing payments
+bring the ledger in line with billing
+import the reviewed billing export
+apply batch b_17
+carry on with the billing batch
+fix the ledger from the billing export i checked
+write the refunds billing has and we don't
+ltv reconcile apply
+apply batch b_90
+commit the billing export
+write batch b_12 to the ledger
+billing reconciliation, do it now
+resume batch b_55
+post the missing refunds to customers
+book the reviewed payments
+finish applying the export
+commit 100 rows at a time
+the billing diff is right, apply it
+load the checked billing export into the ledger
+bring customer revenue up to date from billing
+execute the reconcile batch
+continue the interrupted reconciliation
+accept the previewed billing batch
+save all reviewed billing rows
+make the ledger match the export
+get the missing invoices recorded, batch b_31
+I went through the 14 payments that billing has and we don't, and they're all real. Add them to the ledger with batch b_90.
+The connection dropped while the reconciliation was being written. Pick it up where it stopped, the batch is b_55.
+yesterday's check of the billing file showed only the lost september payments, so go ahead and write those into customer revenue
+Finance has approved the comparison between the billing export and our ledger. Commit it in small steps of 25 rows, please.
+We don't need another preview. The export was checked this morning, its batch id is b_12, now carry it out.
+Customer revenue should include the refunds that were issued by hand. I've reviewed the batch, so record them for good.
+The agent previewed the export and found 41 missing renewals. I agree with the list, please have them entered in the ledger.
+It stopped after 150 of the 400 rows, apparently because the server restarted. Run the same batch again until it's complete.
+As the last step of closing the month, apply the reviewed billing batch and tell me how many rows were written.
+The differences are explained and accepted. Take billing.json and the batch number from the preview and update the ledger with it.
+okay, the numbers from stripe are the right ones, make our customer ledger follow them using the batch we just looked at
+Half of the reviewed payments are in the ledger and the other half are not. Complete the batch, making sure nothing is doubled.
+apply reviewed payments
+commit reconcile batch
+finalize the billing import
+push the batch into the ledger
+
+[ltv reconcile receipt]
+Recover a committed batch receipt
+receipt of a reconcile batch
+what did the last billing reconciliation write
+proof that the billing batch was applied
+get the receipt for batch b_42
+show what a reconcile batch committed
+i lost the receipt for the reconciliation, get it again
+summary of a finished billing batch
+which rows did the reconcile batch add
+fetch a reconciliation receipt
+what was recorded by the billing batch
+show the receipt of batch b_17
+did the billing batch finish
+result of the ledger reconciliation
+lookup of a committed reconcile batch
+confirmation for the billing import
+ltv reconcile receipt
+receipt b_90
+receipt for the billing batch
+reconcile proof for batch b_12
+what did batch b_55 change
+batch result again please
+did batch b_31 go through
+lost my reconcile output
+committed rows of a billing batch
+show the confirmation of the reconciliation
+reprint the receipt
+billing batch summary for accounting
+evidence that the export was booked
+read back batch b_90
+outcome of a finished reconcile
+look up what a batch wrote
+receipt from last week's billing import
+which payments came in with batch b_12
+recover the batch receipt
+The terminal closed right after the billing batch was applied, so I never saw the result. Get me the receipt for b_90.
+Our accountant wants a document that says which payments were added to customer revenue in the reconciliation. The batch is b_12.
+i applied a billing batch on monday and can't tell anymore whether it was completed or only half written, its id is b_55
+For the audit file, fetch the confirmation of each billing batch that we've committed this quarter, beginning with b_31.
+Nothing needs to be written again. I only want to see what the committed batch recorded, how many rows and which amounts.
+An agent said it had reconciled the ledger last night. Show me the receipt of its batch so I can verify that claim.
+The call timed out when we applied the export, so did it take effect? Check by looking for the receipt of that batch.
+Customer totals jumped on Tuesday, and I think that's from the reconciliation. Show me what batch b_77 put in.
+We need the receipt of the billing batch a second time, since the first copy went to someone who has left.
+Before applying the next export I'd like to read the record of the previous one, batch b_12, to see it was finished.
+can you bring up the summary that was printed after the last reconciliation, i forgot to save it and finance is asking
+As proof for the client, print what was committed to the ledger in batch b_90, with its time and row counts.
+batch b_44 receipt
+finished billing batch details
+reconciliation confirmation
+get back the receipt i lost
+
+[ltv references missing]
+List revenue events with no payment id
+payments without a transaction id
+revenue that has no payment reference
+which sales lack a payment id
+find revenue events missing their reference
+events with an empty transaction id
+which customer payments can't be matched to the processor
+list revenue without an id from the payment system
+missing payment ids for customer 12
+charges we recorded without their stripe id
+subscription renewals with no reference
+which payments have no processor id
+sales in the ledger without an order number
+find revenue i can't trace back to stripe
+events that lack a reference
+payments with a blank id
+imported revenue without transaction ids
+what in the ledger has no payment id
+untraceable payments
+ltv references missing
+blank transaction ids
+revenue events with no txid
+sales with no processor reference
+list payments missing an id
+customer 88's events without payment id
+imports with no transaction id
+which conversions lack a payment id in the ledger
+unreferenced revenue
+subscription payments with an empty reference
+api-recorded sales missing their order id
+next page of events without reference
+how many payments have no id
+gaps in our payment references
+revenue i can't look up at stripe
+events with nothing in the transaction id field
+holes in the payment ids
+old sales without a transaction number
+payments nobody can trace
+I want to match our ledger with the payment provider line by line, but some entries have no id. List those entries for me.
+The import we did in spring left out the order numbers, I believe. Find revenue from imports which has no payment id.
+our accountant can't tie some of the revenue to a bank payout because the reference is empty, which events are those exactly
+Before an agent begins filling in payment ids, it should make a list of all the events that don't have one.
+Refund handling fails for sales whose transaction id was never stored. Show me every one of those sales for customer 1204.
+Two hundred at a time, please go through the revenue events and give me the ones where the payment reference is missing.
+Some of the renewals recorded by our API have an amount and a date and no id at all. How do I find them?
+We switched payment processors in May and I suspect that the first weeks lack references. Show which events have none.
+Tell me if there's any revenue in the customer ledger that we couldn't trace to a charge if someone asked us to.
+I'm not looking for payments we never recorded, but for recorded ones whose id from the payment system is blank.
+as part of the yearly cleanup, list the sales without reference numbers so that somebody can look those numbers up in paypal
+Which subscription events were saved without the processor's id? I'd like the first fifty along with customer and amount.
+missing references report
+events lacking a stripe id
+where is the payment id empty
+incomplete payment references
+
+[ltv references fill]
+Fill an event's empty payment id
+add the missing transaction id to a payment
+fill in a payment reference
+put the stripe charge id on a revenue event
+set the payment id on event 551
+this renewal has no transaction id, enter it
+attach a processor id to a recorded payment
+complete a revenue event's reference
+supply the order id for an old payment
+record which refund belongs to which payment
+give revenue event 90 its payment id
+fill missing payment ids
+add the stripe id to this payment
+the payment has no id, here it is
+set the transaction id on an old sale
+write the order number on revenue event 300
+enter the missing payment reference
+link a recorded charge to its processor id
+repair a payment that has no transaction id
+ltv references fill
+Fills only a reference the event does not have, and only when the customer, invoice (idempotency key), type,
+amount, currency and time given are the event's own. Amounts, totals, attribution and webhooks are untouched,
+and running it again changes nothing. A reference already recorded is never replaced.
+event 812 is pi_77
+fill event 90's transaction id
+add stripe id ch_551 to event 301
+set missing reference on event 44
+give this sale its paypal id
+enter payment id for a renewal
+dry run filling a reference
+put txn 88213 on event 610
+add the refunded payment's id to a refund
+complete event 75 with its order id
+missing id found, save it on event 812
+backfill one payment id
+write in the charge id we were missing
+reference repair for event 129
+attach pi_9 to an existing revenue event
+insert the processor's id on that payment
+note the transaction number on event 58
+the chargeback on event 402 needs its payment's id
+Event 812 was a purchase of 49.95 by customer 42 and has no payment id. I found it in the June payout: pi_77, please add it.
+I looked up the order in PayPal and the number we were missing for event 301 is 5TY88213. Store that with the sale.
+the refund on event 96 doesn't say which payment it belongs to, it's ch_4410, so fill that in without changing the amount
+Our accountant went through the entries without a reference and wrote the ids next to them. Start with event 44, whose id is txn_2071.
+Don't alter any amounts or dates. The only thing I'd like is that event 129 gets the transaction id it never had.
+First check whether it would be accepted, then add the Stripe charge id to the renewal which was recorded without one, event 75.
+The purchase came in through our API before we sent ids along. Its event number is 610 and the processor's id is pi_3Kd.
+As an agent with the payout export at hand, supply the id for each event that lacks one, giving the export as the reason.
+A sale from last spring can't be matched with the bank because nothing is in its reference field. Enter pay_7781 there, it's event 58.
+Event 402 is a chargeback, and the id of the payment that was disputed is missing from it. Add ch_120 as that id.
+i have the invoice number, the amount, the customer and now also the transaction id, so please put the id on the existing event
+The repair should say where the number comes from: "looked up in the processor's dashboard". Event 733 gets the id tr_5512.
+save a payment id to an event that has none
+supply the lost transaction id
+patch in the reference for event 27
+fill in the blank reference
+
+[ltv references show]
+Show an event's payment ids and repairs
+payment ids on event 551
+what transaction id does this revenue event have
+was this payment's reference repaired
+who filled in the payment id
+references of a revenue event
+see the ids recorded for a payment
+repair history of a revenue event's reference
+look at the payment reference on event 12
+which processor id is on this charge
+show references for a payment
+which stripe id does this payment carry
+show the transaction id of revenue event 300
+has the reference been filled in by hand
+reference details of an event
+who repaired this payment's id
+see where the payment id came from
+ltv references show
+references on event 812
+event 90, which payment id
+show payment id for event 301
+repairs made to event 44
+does event 610 have a transaction id
+order number stored on event 58
+external ref of a refund event
+check the reference of revenue event 75
+who added the id to event 129
+when was event 812's reference filled
+payment ids of one ledger event
+is there a repair on this event
+what's the stripe id for event 96
+read event 402's references
+inspect the ids on a sale
+reason given for the reference repair
+event reference info as json
+look up a single event's processor id
+Someone filled in a payment id on event 812 last month. I'd like to see who did that, when, and which reason they gave.
+The payment provider asks me for the charge id of a certain purchase. In our ledger it's event 301; which id is on it?
+before i add an id to this sale i want to be sure that it doesn't have one already, so show me event 58's references
+Event 96 is a refund. Tell me which payment it's linked to, and whether that link was there from the start or added later.
+We're disputing a chargeback, and the bank wants the original transaction number. Look at event 402 and read out its ids.
+An agent repaired several references yesterday. Let me verify one of them: event 129, with its present ids and the repair history.
+Is the transaction id on event 610 the one from Stripe or something that we made up ourselves? Show me what's stored.
+You filled the missing id on event 75 just now. Show the event's references again so I can see that it's right.
+I don't want a list of what is missing, only the reference details for this one revenue event, number 44.
+Customer 42 has two purchases on the same day. For event 733, which payment id did we record, and has it been changed?
+the accountant doubts that the reference on event 27 is original, can you find out if it was filled in afterwards and why
+Give me the transaction id and the external reference of revenue event 551, plus any notes about repairs to them.
+view an event's payment reference
+reference history, event 88
+ids behind a revenue event
+event 19 payment id lookup

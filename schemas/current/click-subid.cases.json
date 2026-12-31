@@ -1,0 +1,70 @@
+{
+  "examples": {
+    "number": 940418,
+    "digits": "940418",
+    "edge": "10000000001",
+    "purlink": "940418-7310-0f3a9c21bb07"
+  },
+  "refused": [
+    {
+      "name": "leading_zero",
+      "from": "digits",
+      "set": {
+        "": "0940418"
+      },
+      "at": "",
+      "keyword": "anyOf",
+      "because": "a padded id is not the same text as the id"
+    },
+    {
+      "name": "exponent",
+      "from": "digits",
+      "set": {
+        "": "1e3"
+      },
+      "at": "",
+      "keyword": "anyOf",
+      "because": "1e3 would be read as click 1000"
+    },
+    {
+      "name": "trailing_space",
+      "from": "digits",
+      "set": {
+        "": "940418 "
+      },
+      "at": "",
+      "keyword": "anyOf",
+      "because": "an id is compared as sent"
+    },
+    {
+      "name": "zero",
+      "from": "number",
+      "set": {
+        "": 0
+      },
+      "at": "",
+      "keyword": "anyOf",
+      "because": "0 is no click"
+    },
+    {
+      "name": "short_mac",
+      "from": "purlink",
+      "set": {
+        "": "940418-7310-0f3a9c21bb0"
+      },
+      "at": "",
+      "keyword": "anyOf",
+      "because": "the MAC is twelve hex digits"
+    },
+    {
+      "name": "capital_mac",
+      "from": "purlink",
+      "set": {
+        "": "940418-7310-0F3A9C21BB07"
+      },
+      "at": "",
+      "keyword": "anyOf",
+      "because": "the MAC is lowercase"
+    }
+  ]
+}

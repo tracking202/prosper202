@@ -320,7 +320,7 @@ final class PostbackReceiver
             if ((int)$e->getCode() === 1062) {
                 return 'duplicate';
             }
-            error_log('p202 apps: postback INSERT failed: ' . $e->getMessage());
+            error_log('p202 apps: postback INSERT failed: ' . Connection::refusedWithoutValues($e)->getMessage());
             return 'error';
         }
     }

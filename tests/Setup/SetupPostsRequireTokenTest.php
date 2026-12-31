@@ -225,7 +225,7 @@ final class SetupPostsRequireTokenTest extends TestCase
      * "The file compares the token" is not "every branch that acts does"
      * (#21). dni_get_offers.php compared it in one of its five branches, so
      * the check above stayed green while request_offer_access and
-     * setup_offer made my.tracking202.com act for the account on a bare GET
+     * setup_offer made my.prosper202.com act for the account on a bare GET
      * (#164). So this reads the file branch by branch: every top-level
      * branch that calls a DNI function other than the two readers opens
      * with p202_dni_require_token(), and that function is exactly a POST

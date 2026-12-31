@@ -12,7 +12,7 @@ use Prosper202\Database\Connection;
  * redirects read every value through Criterion::values(), so such a rule
  * matches as meant; the stored text is still what the API and the
  * Redirectors page hand back, and what a reader that does not go through
- * Criterion compares. The 1.9.81 upgrade stores each such value as the
+ * Criterion compares. The 1.9.80 upgrade stores each such value as the
  * writers store it now (Criterion::normalize()), and logs each one changed.
  *
  * normalize() and not stored(): stored() also rewrites spellings the

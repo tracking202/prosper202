@@ -1,0 +1,61 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * Is this server ready for Prosper202? The checks the web installer shows,
+ * from the command line, before anything is installed: no vendor/ and no
+ * 202-config.php are needed. Run it as the web server's user, with the PHP
+ * that serves the site:
+ *
+ *   sudo -u www-data bin/p202-preflight --url=https://your-domain.com
+ *
+ * Exit status: 0 ready, 1 not ready, 3 a required check could not run,
+ * 2 wrong usage.
+ *
+ * This file stays readable to old PHP versions, so one that is too old is
+ * told so and not shown a parse error.
+ */
+
+if (PHP_SAPI !== 'cli') {
+    header('HTTP/1.1 404 Not Found');
+    exit;
+}
+
+$p202Root = dirname(__DIR__);
+$p202Floor = preg_match(
+    "/PROSPER202_MIN_PHP_VERSION', '([0-9.]+)'/",
+    (string) file_get_contents($p202Root . '/202-config/version.php'),
+    $p202Match
+) === 1 ? $p202Match[1] : null;
+if ($p202Floor === null) {
+    fwrite(STDERR, "202-config/version.php does not say which PHP Prosper202 needs; this copy is incomplete.\n");
+    exit(2);
+}
+if (version_compare(PHP_VERSION, $p202Floor, '<')) {
+    $p202Message = 'Prosper202 requires PHP ' . $p202Floor . ', or newer. The other checks need it too and did not run.';
+    if (in_array('--json', $argv, true)) {
+        echo json_encode(array(
+            'schema_version' => 1,
+            'verdict' => 'not_ready',
+            'checks' => array(array(
+                'id' => 'php_version',
+                'group' => 'server',
+                'label' => 'PHP',
+                'required' => true,
+                'status' => 'fail',
+                'observed' => PHP_VERSION,
+                'expected' => $p202Floor . ' or newer',
+                'message' => $p202Message,
+            )),
+        )), "\n";
+    } else {
+        echo 'FAIL     PHP: ' . PHP_VERSION . "\n         " . $p202Message . "\n";
+    }
+    exit(1);
+}
+
+require $p202Root . '/202-config/version.php';
+require $p202Root . '/202-config/functions-setup-config.php';
+require $p202Root . '/202-config/Setup/preflight-autoload.php';
+
+exit(Prosper202\Setup\PreflightCli::run($p202Root, array_slice($argv, 1)));

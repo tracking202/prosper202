@@ -72,7 +72,7 @@ var reportFatigueCmd = &cobra.Command{
 				if errors.As(err, &apiErr) && apiErr.Status == 404 {
 					return withHint(err, "This server has no POST /reports/fatigue/learn; upgrade it, or run the report without --learn.")
 				}
-				if errors.As(err, &apiErr) && apiErr.Status == 409 {
+				if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 					return withHint(fmt.Errorf("learning the fatigue settings: %w", err),
 						"A learning for this account is already running; run p202 report fatigue without --learn to read the last one, or --learn again once it ends.")
 				}
@@ -84,7 +84,7 @@ var reportFatigueCmd = &cobra.Command{
 			// The only 404 here is a server that predates the report.
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				return withHint(err, "This server has no GET /reports/fatigue (Prosper202 1.9.81 and later serve it); upgrade it.")
+				return withHint(err, "This server has no GET /reports/fatigue (Prosper202 1.9.80 and later serve it); upgrade it.")
 			}
 			return err
 		}
@@ -120,7 +120,9 @@ var reportFatigueCmd = &cobra.Command{
 		if len(opts.Fields) == 0 && !opts.NDJSON {
 			opts.Fields = reportFatigueColumns
 		}
-		output.RenderWith(rows, opts)
+		if err := output.RenderWith(rows, opts); err != nil {
+			return err
+		}
 		note := fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.Statuses.OverTarget, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, resp.TodayLeftOut, strings.TrimSpace(resp.SalesNote+" "+resp.UntiedNote+" "+resp.SettledNote))
 		if l := fatigueLearningNote(resp.Learning); l != "" {
 			note += " " + l

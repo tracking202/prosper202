@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Prosper202\Conversion;
 
 use Prosper202\Bridge\EventBridge;
+use Prosper202\Bridge\MaxxRefund;
 use Prosper202\Bridge\PaidConfirmation;
+use Prosper202\Consent\ConsentState;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\AmountOutOfRange;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
 use Prosper202\Conversion\Ledger\IngestionTime;
@@ -20,11 +23,13 @@ use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\PayoutMode;
 use Prosper202\Conversion\Ledger\ReversalCap;
 use Prosper202\Conversion\Ledger\ReversalException;
+use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\Ledger\SourceRef;
 use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Database\Connection;
+use Prosper202\Click\RepeatVisitOutcomes;
 use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\Ltv\MysqlCustomerRepository;
 use Prosper202\Destinations\DestinationQueue;
@@ -195,6 +200,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      *        consent, RequestSignals::consentGiven(): no destination is sent
      *        it; a duplicate that refuses sets it on the row it repeats;
      *        ConsentWithheld).
+     *        confirmed_by (a ConfirmedBy: what proved the report; absent is
+     *        not recorded, which proves nothing. A duplicate that is
+     *        authenticated confirms the row it repeats: BotHold::confirm()).
      *        LTV keys (all optional): customer_id, customer_ref +
      *        customer_ref_type, customer_crm, items; ltv_requires_customer
      *        (true = refuse items or customer_crm when no customer resolves,
@@ -217,8 +225,16 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      */
     public function record(int $userId, array $data, MatchMethod $matchedBy, ?callable $clickSideUpdate = null): array
     {
+        // A postback of this click that was answered and not recorded yet comes first.
+        $settled = PostbackWorker::settleClick($this->conn, (int) ($data['click_id'] ?? 0));
         try {
             $prepared = $this->prepareRecord($data, $matchedBy);
+            if (!$settled && !$prepared['wantsReversal'] && ($prepared['explicitPayout'] ?? 0) < 0
+                && $prepared['transactionId'] !== null
+                && !$this->hasSale((int) $prepared['clickId'], $userId, (string) $prepared['transactionId'], $prepared['source'])) {
+                // Recorded now it would take the id of the sale it takes back.
+                throw self::saleMayBeWaiting((int) $prepared['clickId']);
+            }
             $ledger = new MysqlConversionLedger($this->conn);
             // The click's lock opens the transaction, so what is read after it
             // is current without locking it (clickTransaction()).
@@ -228,24 +244,20 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 fn (?array $click): array => $this->recordLocked($userId, $prepared, $clickSideUpdate, $click)
             );
 
-            // Unique-key upserts on 202_customer_aliases under concurrency make a
-            // deadlock reachable, not theoretical. The transaction callback is a
-            // pure function of its arguments, so one full retry is safe.
-            try {
-                $result = $work();
-            } catch (Throwable $e) {
-                if (!self::isRetryableLockError($e)) {
-                    throw $e;
-                }
-                $result = $work();
-            }
+            // Sales at once can deadlock on the indexes they share. The
+            // callback is a pure function of its arguments, so it is safe
+            // to run again.
+            $result = Connection::retryLockErrors($work);
         } catch (Throwable $failure) {
             // A request that refused consent and then failed rolled its
             // refusal back with it: the refusal is stored on its own.
             $clickId = (int) ($data['click_id'] ?? 0);
             if (($data[ConsentWithheld::COLUMN] ?? false) === true && $clickId > 0) {
                 $at = (int) ($data['conv_time'] ?? time());
-                ConsentRefusal::recordAfterFailure($this->conn, $clickId, $userId, $at);
+                ConsentRefusal::recordOnItsOwn($this->conn, $clickId, $userId, $at);
+            }
+            if (!$settled && $failure instanceof ReversalException && $failure->kind === ReversalException::NO_TARGET) {
+                throw self::saleMayBeWaiting($clickId, $failure);
             }
             throw $failure;
         }
@@ -253,6 +265,24 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $this->afterRecordCommit($userId, $prepared, $result);
 
         return $result;
+    }
+
+    private function hasSale(int $clickId, int $userId, string $transactionId, ConversionSource $source): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT 1 AS found FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND transaction_id = ?'
+            . TransactionSale::restriction('source', $source) . ' LIMIT 1'
+        );
+        $this->conn->bind($stmt, 'iis', [$clickId, $userId, $transactionId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
+    /** Not "there is no such sale": a failure, so the sender sends the refund again. */
+    private static function saleMayBeWaiting(int $clickId, ?Throwable $previous = null): RuntimeException
+    {
+        return new RuntimeException('A postback of click ' . $clickId . ' is still being recorded, and it may be the sale'
+            . ' this takes back. Send it again in a minute.', 0, $previous);
     }
 
     /**
@@ -275,8 +305,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * caller's, Connection::joinTransaction(), and is refused outside one)
      * and does not retry on a deadlock (the caller retries its whole
      * transaction). After the caller commits it must hand the result
-     * to afterRecordCommit(), which refreshes the report row and emits the
-     * post-commit bridge event exactly as record() does.
+     * to afterRecordCommit(), which refreshes the report row exactly as
+     * record() does.
      *
      * Lock order: the caller may hold its own locks, but must take them before
      * this call locks the click and never lock anything after it that another
@@ -306,8 +336,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
 
     /**
      * The post-commit half of a recordInTransaction() call: run it once the
-     * caller's transaction has committed, never before (the report row and
-     * the bridge event describe committed state).
+     * caller's transaction has committed, never before (the report row
+     * describes committed state).
      *
      * @param array<string, mixed> $result what recordInTransaction() returned
      */
@@ -374,6 +404,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             'payable' => $payable,
             'wantsReversal' => $wantsReversal,
             'consentWithheld' => ConsentWithheld::from($data),
+            'confirmedBy' => ConfirmedBy::fromData($data),
             'matchedBy' => $matchedBy,
         ];
     }
@@ -402,6 +433,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $payable = (bool) $prepared['payable'];
         $wantsReversal = (bool) $prepared['wantsReversal'];
         $consentWithheld = (bool) $prepared['consentWithheld'];
+        /** @var ConfirmedBy $confirmedBy */
+        $confirmedBy = $prepared['confirmedBy'];
         /** @var MatchMethod $matchedBy */
         $matchedBy = $prepared['matchedBy'];
         $ledger = new MysqlConversionLedger($this->conn);
@@ -468,7 +501,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                     ReversalException::NO_TARGET
                 );
             }
-            if ($target !== null && (int) $target['deleted'] === 0) {
+            // A retry of a standalone negative correction has the original
+            // transaction key. It is not an implicit reversal of itself.
+            if ($target !== null && (int) $target['deleted'] === 0
+                && ($wantsReversal || Amount::toUnits((string) $target['click_payout']) >= 0)) {
                 $reverses = $target;
             } elseif ($target === null && !$receiptTarget['claimed'] && $wantsReversal && !empty($data['reverses_carried_value'])) {
                 $reverses = $this->carriedValue($ledger, $clickId, $userId);
@@ -489,9 +525,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         $keyedByOwnRow = false;
+        $reversalRef = '1';
         if ($reverses !== null) {
             $reversalRef = trim((string) ($data['reversal_ref'] ?? ''));
-            $dedupeKey = DedupeKey::reversal((int) $reverses['conv_id'], $reversalRef !== '' ? $reversalRef : '1');
+            $reversalRef = $reversalRef !== '' ? $reversalRef : '1';
+            $dedupeKey = DedupeKey::reversal((int) $reverses['conv_id'], $reversalRef);
         } elseif (isset($data['dedupe_key']) && $data['dedupe_key'] !== '') {
             $dedupeKey = (string) $data['dedupe_key'];
         } elseif ($transactionId !== null) {
@@ -566,6 +604,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 $this->conn->bind($tighten, 'ii', [(int) $dup['conv_id'], $userId]);
                 $this->conn->executeUpdate($tighten);
             }
+            $stated = $explicitPayout === null || !empty($data['payout_defaulted']) ? null : Amount::fromUnits($explicitPayout);
+            BotHold::confirm($this->conn, $userId, (int) $dup['conv_id'], $confirmedBy, $stated, time(), RowCurrency::read($data['currency'] ?? null) ?: null);
 
             return [
                 'convId' => (int) $dup['conv_id'],
@@ -621,12 +661,30 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $oncePerClick = !empty($data['once_per_click'])
             || (!empty($data['once_per_click_unkeyed']) && $keyedByOwnRow);
         if ($oncePerClick && (int) ($click['click_lead'] ?? 0) === 1) {
+            // A refund is no report of the sale.
+            if (empty($data['reversal']) && ($explicitPayout ?? 0) >= 0) {
+                $stated = $explicitPayout === null || !empty($data['payout_defaulted']) ? null : Amount::fromUnits($explicitPayout);
+                $this->confirmIdlessSale($userId, $clickId, $confirmedBy, $stated, RowCurrency::read($data['currency'] ?? null) ?: null);
+            }
+
             return ['convId' => 0, 'duplicate' => true, 'clickFound' => true, 'customerId' => null];
         }
 
         // A click converted before the ledger holds its value only in its
         // cache; carry it into the ledger before this row changes it.
         $ledger->ensureManaged($clickId, $userId);
+
+        // Shopify and other networks cannot distinguish a new refund from a
+        // replay of a debit imported for this sale. Exact retries returned above.
+        if ($reverses !== null && !$reversesCarried
+            && $this->linkedDebitUnits($userId, (int) $reverses['conv_id']) > 0
+        ) {
+            throw new ReversalException(
+                'Review the existing debit on this purchase before recording another reversal.',
+                ReversalException::CONFLICT,
+                needsReview: true
+            );
+        }
 
         $money = [];
         $reversalCap = null;
@@ -696,7 +754,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
         } elseif ($explicitPayout !== null) {
             $money = $stamped
-                ? $this->statedMoney($explicitPayout, $data['currency'] ?? null, $source, $terms['paid_in'], $accountCurrency, $clickId)
+                ? $this->statedMoney($explicitPayout, $data['currency'] ?? null, $source, $terms['paid_in'], $accountCurrency, 'on click ' . $clickId)
                 : ['units' => $explicitPayout, 'currency' => RowCurrency::UNKNOWN];
             if ($money['currency'] === $accountCurrency) {
                 $money['basis'] = $atConversion;
@@ -829,6 +887,12 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $types .= 'i';
             $values[] = 1;
         }
+        $consentState = ConsentState::forConversion($this->conn, $clickId, $consentWithheld);
+        if ($consentState !== null) {
+            $columns[] = ConsentState::COLUMN;
+            $types .= 's';
+            $values[] = $consentState;
+        }
         if ($payable && $explicitPayout === 0 && $amountUnits === 0 && $reverses === null
             && !($data['payout_defaulted'] ?? false)
             && ExplicitZeroPayout::columnPresent($this->conn)
@@ -836,6 +900,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $columns[] = ExplicitZeroPayout::COLUMN;
             $types .= 'i';
             $values[] = 1;
+        }
+        if ($confirmedBy !== ConfirmedBy::NOT_RECORDED && ConfirmedBy::columnPresent($this->conn)) {
+            $columns[] = ConfirmedBy::COLUMN;
+            $types .= 's';
+            $values[] = $confirmedBy->value;
         }
         if ($transactionId !== null && $payable && $amountUnits > 0 && $reverses === null
             && !$consentWithheld && empty($data['skip_bridge']) && !$source->isPaymentProvider()
@@ -866,6 +935,14 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $convId = $this->conn->executeInsert($stmt);
         if ($convId <= 0) {
             throw new RuntimeException('conversion insert for click ' . $clickId . ' returned no id');
+        }
+        // Nothing of a visitor who refused is kept for an ad platform.
+        $contactHashes = $data['contact_hashes'] ?? [];
+        $hashesLeftOut = $contactHashes !== [] && ($consentWithheld || ConsentRefusal::stands($this->conn, $clickId));
+        if ($consentWithheld) {
+            ContactHashes::forget($this->conn, $userId, 'click_id', [$clickId]);
+        } elseif (!$hashesLeftOut) {
+            ContactHashes::store($this->conn, $userId, $convId, $contactHashes, time());
         }
 
         // A verified refund may precede the provider's sale notification.
@@ -899,31 +976,69 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // cache the customer on the click. All inside this transaction.
         if ($customerId !== null) {
             // The revenue event is in the row's currency, as the row is.
-            $currency = $rowCurrency !== RowCurrency::UNKNOWN ? $rowCurrency : $this->customers->accountCurrency($userId);
+            $currency = $rowCurrency !== RowCurrency::UNKNOWN
+                ? $rowCurrency
+                : $this->customers->currencyAt($userId, $convTime);
             // A negative payout is a correction. Ledger it as an
             // adjustment: recording it as a "purchase" would bump
             // order_count while draining revenue, corrupting LTV/AOV.
             $eventType = $payout < 0 ? 'adjustment' : 'purchase';
-            $ledgerEvent = $this->customers->insertRevenueEvent($userId, $customerId, [
-                'event_type' => $eventType,
-                'amount' => $payout,
-                'currency' => $currency,
-                'occurred_at' => $convTime,
-                'source' => 'conversion',
-                'conv_id' => $convId,
-                'click_id' => $clickId,
-                'transaction_id' => $transactionId,
-            ], $convTime);
+            // A delayed sale may already be in the customer ledger. Link
+            // the locked receipt to this conversion so a void unwinds it once.
+            $import = $transactionId !== null && $reverses === null
+                ? $this->customers->importedPayment($userId, $transactionId)
+                : null;
+            if ($import !== null) {
+                // An unlinked correction may name either the imported
+                // refund or its parent. Neither can be debited a second time.
+                if ($eventType !== 'purchase') {
+                    throw new LedgerIntegrityException('Review the existing imported transaction before applying a correction.');
+                }
+                if ($import['customer_id'] !== $customerId || $import['transaction_id'] !== $transactionId
+                    || $import['event_type'] !== 'purchase' || $import['currency'] !== $currency
+                    || Amount::toUnits($import['amount']) !== $amountUnits) {
+                    throw new LedgerIntegrityException('The sale differs from the imported payment. Review the customer ledger.');
+                }
+                $link = $this->conn->prepareWrite(
+                    'UPDATE 202_revenue_events SET conv_id = ?, click_id = ?
+                     WHERE user_id = ? AND event_id = ? AND conv_id IS NULL AND click_id IS NULL'
+                );
+                $this->conn->bind($link, 'iiii', [$convId, $clickId, $userId, $import['event_id']]);
+                if ($this->conn->executeUpdate($link) !== 1) {
+                    throw new LedgerIntegrityException('The imported payment already belongs to another conversion.');
+                }
+                // A customer sync must see the new click and conversion even
+                // when the purchase predates the last sync and totals stay put.
+                $this->customers->stampCustomer($userId, $customerId, time());
+                $eventId = $import['event_id'];
+            } else {
+                $ledgerEvent = $this->customers->insertRevenueEvent($userId, $customerId, [
+                    'event_type' => $eventType,
+                    'amount' => $payout,
+                    'currency' => $currency,
+                    'occurred_at' => $convTime,
+                    'source' => 'conversion',
+                    'conv_id' => $convId,
+                    'click_id' => $clickId,
+                    'transaction_id' => $transactionId,
+                ], $convTime);
+                if ($transactionId !== null && $reverses === null) {
+                    $this->customers->retryIfImported($userId, $transactionId);
+                }
 
-            if ($ledgerEvent['inserted']) {
-                $this->customers->applyEventToRollups($userId, $customerId, $eventType, $payout, $convTime, $convTime);
+                if ($ledgerEvent['inserted']) {
+                    $this->customers->applyEventToRollups($userId, $customerId, $eventType, $payout, $convTime, $convTime);
+                }
+                $eventId = $ledgerEvent['inserted'] ? $ledgerEvent['eventId'] : null;
+            }
+            if ($eventId !== null) {
                 $items = $data['items'] ?? [];
                 if (!is_array($items)) {
                     // Skipped, the sale was recorded without its items.
                     throw new RuntimeException('items must be a list of line items');
                 }
                 if ($items !== []) {
-                    $this->customers->insertLineItems($userId, $ledgerEvent['eventId'], $items, $currency, $convTime, $payout);
+                    $this->customers->insertLineItems($userId, $eventId, $items, $currency, $convTime, $payout);
                 }
             }
 
@@ -931,12 +1046,13 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         // The traffic source's server-to-server postbacks for this row
-        // (gpb.php and upx.php ask for them), queued in the notification
+        // (every conversion endpoint asks for them), queued in the notification
         // outbox in this transaction: the row and the promise to announce it
         // commit together, so a send that fails after the commit — or never
         // starts — is retried by the worker instead of being lost with the
-        // request. A reversal is not a new conversion and announces nothing.
-        if (!empty($data['notify_traffic_source']) && $reverses === null) {
+        // request. A reversal is not a new conversion and announces nothing,
+        // and an inferred click is not one to tell an ad platform about.
+        if (!empty($data['notify_traffic_source']) && $reverses === null && !$matchedBy->isInferred()) {
             $this->outbox()->queueReached(
                 $userId,
                 $convId,
@@ -977,6 +1093,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
         }
 
+        if ($reverses !== null && !isset($prepared['reverses'])) { // else a part of reverseGoalSaleLocked()'s
+            $this->queueMaxxRefund($userId, $prepared, [['reversal' => $convId, 'sale' => (int) $reverses['conv_id'], 'units' => -$amountUnits]], $reversalRef);
+        }
+
         if ($clickSideUpdate !== null) {
             $clickSideUpdate($clickId, $payout);
         }
@@ -995,7 +1115,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             'convId' => $convId, 'duplicate' => false, 'clickFound' => true, 'customerId' => $customerId,
             'dedupeKey' => $dedupeKey,
             'reversesConvId' => $reverses !== null ? (int) $reverses['conv_id'] : null,
-            // threaded out for the post-commit bridge emit (closure locals)
+            // for the bridge's payload
             'campaignId' => $campaignId, 'clickTime' => $clickTime, 'payout' => $payout,
             // The currency the amount is in (RowCurrency), and whether it is
             // an amount sent in another currency that no kept rate converted.
@@ -1003,6 +1123,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             'unconverted' => $stamped && $statedUnits === null && $rowCurrency !== $accountCurrency,
             // LTV fields recorded nowhere, as no customer resolved
             'ltvDropped' => $ltvDropped,
+            // The hashed email and phone, not kept as the visitor refused
+            'hashesLeftOut' => $hashesLeftOut,
         ];
 
         if ($receipt instanceof ProviderReceipt && !$consentWithheld && empty($data['skip_bridge'])) {
@@ -1012,6 +1134,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 // must roll back both, so a provider retry can safely do all three.
                 $result['pairedWebhookId'] = PaidConfirmation::enqueueRecorded($this->conn, $userId, $payload);
             }
+        }
+        // The accounts' other webhooks. A reversal or a negative amount is never a conversion;
+        // Maxx alone is told of a reversal (queueMaxxRefund()).
+        if (empty($data['skip_bridge']) && $reverses === null && (float) $payout >= 0) {
+            $this->queueConversionEvent($userId, $prepared, $result);
         }
 
         return $result;
@@ -1024,6 +1151,58 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $this->conn->bind($stmt, 'is', [$clickId, $dedupeKey]);
 
         return $this->conn->fetchOne($stmt) !== null;
+    }
+
+    /**
+     * Tell Maxx the ledger took money back (MaxxRefund), in this transaction.
+     * A failure to queue is logged and the refund stands, except a lock
+     * error: that ends the transaction and the refund with it, so it is
+     * passed on for the transaction's owner to retry.
+     *
+     * @param array<string, mixed> $prepared from prepareRecord(), of the refund
+     * @param non-empty-list<array{reversal: int, sale: int, units: int}> $parts the rows it reversed
+     */
+    private function queueMaxxRefund(int $userId, array $prepared, array $parts, string $reference): void
+    {
+        if (!$prepared['payable'] || !empty($prepared['data']['skip_bridge'])) {
+            return;
+        }
+        try {
+            $this->conn->withSavepoint(function () use ($userId, $prepared, $parts, $reference): void {
+                MaxxRefund::queue($this->conn, $userId, $parts, (int) $prepared['convTime'], $reference);
+            });
+        } catch (Throwable $e) {
+            if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                throw $e;
+            }
+            error_log('The refund by conversion ' . $parts[0]['reversal'] . ' of user ' . $userId . ' was recorded but was not queued for Maxx: '
+                . $e->getMessage());
+        }
+    }
+
+    /**
+     * An authenticated report without a transaction id, on a click that has
+     * converted: it confirms the one conversion a pixel or postback without
+     * an id recorded there (BotHold). Several could each be the one, so none
+     * is confirmed.
+     */
+    private function confirmIdlessSale(int $userId, int $clickId, ConfirmedBy $confirmedBy, ?string $stated, ?string $currency): void
+    {
+        if (!$confirmedBy->authenticated()) {
+            return;
+        }
+        $stmt = $this->conn->prepareWrite(
+            'SELECT conv_id FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND transaction_id IS NULL'
+                . ' AND reverses_conv_id IS NULL AND deleted = 0 AND superseded_by IS NULL AND source IN (?, ?, ?, ?) LIMIT 2'
+        );
+        $this->conn->bind($stmt, 'iissss', [
+            $clickId, $userId, ConversionSource::PIXEL->value, ConversionSource::POSTBACK->value,
+            ConversionSource::UNIVERSAL_PIXEL->value, ConversionSource::LEGACY_PIXEL->value,
+        ]);
+        $rows = $this->conn->fetchAll($stmt);
+        if (count($rows) === 1) {
+            BotHold::confirm($this->conn, $userId, (int) $rows[0]['conv_id'], $confirmedBy, $stated, time(), $currency);
+        }
     }
 
     /**
@@ -1086,8 +1265,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * destinations follow the one path every reversal takes.
      *
      * The sale is recorded whatever becomes of the refund. One that cannot
-     * be taken off it (no rate between their currencies, or its own is not
-     * recorded) stays on file as it is, until the refund sent again is
+     * be taken off it (no rate between their currencies, its own is not
+     * recorded, or the customer's ledger holds a debit of the sale to review)
+     * stays on file as it is, until the refund sent again is
      * recorded as the reversal (deleteEarlyRefundsTaken()). One of a sale already refunded is
      * deleted, as the same refund sent after its sale is refused: a sale is
      * taken back once.
@@ -1110,6 +1290,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 'reversal_ref' => str_starts_with($key, $prefix) ? substr($key, strlen($prefix)) : '1',
                 'source' => $source->value,
                 'customer_id' => $early['customer_id'],
+                'confirmed_by' => ConfirmedBy::fromStored($early['confirmed_by'] ?? null),
                 ConsentWithheld::COLUMN => (int) ($early[ConsentWithheld::COLUMN] ?? 0) === 1,
                 // A payment platform's refund takes back at most what its sale still credits (Processor).
                 'cap_at_sale' => $source->isPaymentProvider(),
@@ -1134,8 +1315,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                     $click = (new MysqlConversionLedger($this->conn))->lockClick($clickId, $userId);
                     $this->recordLocked($userId, $prepared, null, $click);
                 });
-            } catch (ReversalException | AmountOutOfRange $e) {
-                $refused = $e instanceof ReversalException && $e->kind === ReversalException::CONFLICT;
+            } catch (ReversalException | AmountOutOfRange | LedgerIntegrityException $e) {
+                $refused = $e instanceof ReversalException && $e->kind === ReversalException::CONFLICT && !$e->needsReview;
                 if ($refused) {
                     $this->softDeleteLocked((int) $early['conv_id'], $userId, $clickId);
                 }
@@ -1234,6 +1415,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $ref = trim((string) ($prepared['data']['reversal_ref'] ?? ''));
         $repeated = [];
         $reversed = [];
+        $parts = [];
         $refundUnits = 0;
         $statedAmount = false;
         foreach (TransactionSale::eventReversals($this->conn, $userId, (int) $prepared['clickId'], (string) $prepared['transactionId'], $rows[0]) as $reversal) {
@@ -1242,6 +1424,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 $repeated[$id] = ['conv_id' => $id];
                 $units = Amount::toUnits((string) $reversal['click_payout']);
                 $refundUnits += $units;
+                if ((int) $reversal['deleted'] === 0) {
+                    $parts[] = ['reversal' => (int) $reversal['conv_id'], 'sale' => $id, 'units' => -$units];
+                }
                 $statedAmount = $statedAmount || abs($units) !== abs(Amount::toUnits((string) $reversal['sale_payout']));
             } elseif ((int) $reversal['deleted'] === 0) {
                 $reversed[$id] = true;
@@ -1280,11 +1465,16 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             }
             $result = $this->recordLocked($userId, $one, $clickSideUpdate, $click);
             $first ??= $result;
+            if (!$result['duplicate']) {
+                $parts[] = ['reversal' => $result['convId'], 'sale' => (int) $row['conv_id'], 'units' => -Amount::toUnits($result['payout'])];
+            }
         }
 
         if ($first['duplicate']) {
             return $first + ['refundUnits' => $refundUnits];
         }
+        // One refund, whatever it was split over: with what an earlier notice of it took too.
+        $this->queueMaxxRefund($userId, $prepared, $parts, $ref !== '' ? $ref : '1');
         $counting = array_values(array_filter($rows, static fn (array $row): bool => (string) $row['superseded_reason'] === ''));
         $this->deleteEarlyRefundsTaken($userId, $prepared, $counting !== [] ? $counting : $rows);
 
@@ -1505,9 +1695,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      *   every reader shows beside it. The rate service is never asked here.
      * - Anything else is in the account's currency, as it always was.
      *
+     * @param string $where which conversion, for the log
      * @return array{units: int, currency: string, stated_units?: int, stated_currency?: string}
      */
-    private function statedMoney(int $units, mixed $named, ConversionSource $source, string $paidIn, string $accountCurrency, int $clickId): array
+    public function statedMoney(int $units, mixed $named, ConversionSource $source, string $paidIn, string $accountCurrency, string $where): array
     {
         if ($named !== null && $named !== '') {
             return ['units' => $units, 'currency' => self::namedCurrency($named)];
@@ -1518,7 +1709,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
         $rate = ExchangeRateCache::rate($this->conn, $paidIn, $accountCurrency, time());
         if ($rate === null) {
-            error_log('p202 conversion on click ' . $clickId . ': no exchange rate from ' . $paidIn . ' to ' . $accountCurrency
+            error_log('p202 conversion ' . $where . ': no exchange rate from ' . $paidIn . ' to ' . $accountCurrency
                 . ' is kept (the cron job refreshes them daily), so the amount is recorded as sent, in ' . $paidIn . '.');
 
             return ['units' => $units, 'currency' => $paidIn];
@@ -1597,7 +1788,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     }
 
     /**
-     * What follows a committed record(): the report row and the bridge event.
+     * What follows a committed record(): the report row.
      *
      * @param array<string, mixed> $prepared
      * @param array<string, mixed> $result
@@ -1611,29 +1802,33 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         if ($result['clickFound'] && !$result['duplicate']) {
             $this->refreshReportRollup($clickId);
         }
+    }
 
-        // Landing Page Optimizer bridge: post-commit, NEW conversions only (duplicates and
-        // missing clicks never emit). EventBridge swallows its own failures, so a
-        // bridge hiccup never breaks recording. A reversal or a negative amount is never a conversion.
-        if (
-            $result['clickFound'] && !$result['duplicate'] && empty($data['skip_bridge'])
-            && ($result['reversesConvId'] ?? null) === null && (float) ($result['payout'] ?? 0) >= 0
-        ) {
-            $consentWithheld = true;
-            try {
-                $consentWithheld = ConsentWithheld::ofConversion($this->conn, $userId, $clickId, (int) $result['convId']);
-            } catch (Throwable $e) {
-                error_log('p202 conversion bridge: consent could not be confirmed for conversion '
-                    . (int) $result['convId'] . ': ' . $e->getMessage());
+    /**
+     * Queue conversion.recorded in this conversion's transaction.
+     *
+     * @param array<string, mixed> $prepared
+     * @param array<string, mixed> $result
+     */
+    private function queueConversionEvent(int $userId, array $prepared, array $result): void
+    {
+        $consentWithheld = true;
+        try {
+            $consentWithheld = ConsentWithheld::ofConversion($this->conn, $userId, (int) $prepared['clickId'], (int) $result['convId']);
+        } catch (Throwable $e) {
+            if (Connection::isRetryableLockError($e)) {
+                throw $e;
             }
-            EventBridge::emit(
-                $this->conn,
-                $userId,
-                'conversion.recorded',
-                self::bridgePayload($prepared, $result, $consentWithheld),
-                excludeWebhookId: $result['pairedWebhookId'] ?? null
-            );
+            error_log('p202 conversion bridge: consent could not be confirmed for conversion '
+                . (int) $result['convId'] . ': ' . $e->getMessage());
         }
+        EventBridge::emit(
+            $this->conn,
+            $userId,
+            'conversion.recorded',
+            self::bridgePayload($prepared, $result, $consentWithheld),
+            excludeWebhookId: $result['pairedWebhookId'] ?? null
+        );
     }
 
     /** Compose the same conversion event for paired and ordinary subscribers. */
@@ -1792,6 +1987,23 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $row = $this->assertGoalRow($convId, $userId);
 
             return $this->softDeleteLocked($convId, $userId, (int) $row['click_id'], $reason);
+        });
+    }
+
+    /**
+     * The goal engine's ledger rows $convIds of the account, whose reaching
+     * event an authenticated request reported again (GoalEngine): confirmed
+     * from now on (BotHold). Inside the caller's transaction, which holds
+     * the click's lock.
+     *
+     * @param list<int> $convIds
+     */
+    public function confirmGoalRowsInTransaction(int $userId, array $convIds, ConfirmedBy $confirmedBy): void
+    {
+        $this->conn->joinTransaction(function () use ($userId, $convIds, $confirmedBy): void {
+            foreach ($convIds as $convId) {
+                BotHold::confirm($this->conn, $userId, $convId, $confirmedBy, null, time());
+            }
         });
     }
 
@@ -2026,6 +2238,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             // gone out gets a retraction. The engine's own retirements (the
             // branch below) are settled by the engine, never twice.
             $this->outbox()->onReplaced($userId, $id, null);
+            ContactHashes::forget($this->conn, $userId, 'conv_id', [$id]);
         } else {
             // The mark is the provenance a revival reads; a deletion that
             // did not carry it would be one the engine can never undo.
@@ -2114,7 +2327,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * the cron job to roll up again (ClickRollupSql::queueRetry()): a failed
      * rollup leaves the report row as it was, and a failed removal of the
      * earlier visits' rows leaves them beside the latest visit's, so the
-     * click counts once per visit until then.
+     * click counts once per visit until then. Then where the outcomes of a
+     * repeat visit count in the real-only reports, the same way.
      */
     private function refreshReportRollup(int $clickId): void
     {
@@ -2124,6 +2338,48 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             error_log('conversion ledger: click ' . $clickId . ' changed but its report row was not refreshed: '
                 . $e->getMessage() . '; ' . ClickRollupSql::queueRetry($this->conn, $clickId));
         }
+        RepeatVisitOutcomes::refreshOrQueue($this->conn, $clickId, 'conversion ledger');
+    }
+
+    /**
+     * Use the same debit types as reconciliation. API and import debits name the purchase by its
+     * exact transaction ID. They have no conversion to unwind on deletion.
+     * A later click can reuse an order ID and backdate its timestamp. Use the ledger
+     * insertion order to identify payments present when each debit was posted.
+     * If the debit arrived first, only the earliest matching payment owns it.
+     * An older payment excludes a later reuse of the same receipt. A revival
+     * of this conversion restores its value without adding a competing sale.
+     * Read current rows under lock, even if the transaction has an older snapshot.
+     */
+    private function linkedDebitUnits(int $userId, int $convId): int
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT r.amount, other.event_id AS ambiguous FROM 202_revenue_events s
+             JOIN 202_revenue_events r ON r.user_id = s.user_id AND r.customer_id = s.customer_id
+                AND r.currency = s.currency AND r.external_ref = BINARY s.transaction_id
+             LEFT JOIN 202_revenue_events other ON other.user_id = s.user_id
+                AND other.transaction_id = s.transaction_id AND other.transaction_id = BINARY s.transaction_id
+                AND other.customer_id = s.customer_id AND other.currency = s.currency
+                AND other.event_type IN ('purchase', 'one_time', 'renewal')
+                AND (other.source <> 'conversion'
+                     OR COALESCE(other.idempotency_key, '') NOT LIKE CONCAT('reinstate:conv:', s.conv_id, ':%'))
+                AND other.event_id <> s.event_id AND other.event_id < GREATEST(s.event_id, r.event_id)
+             WHERE s.conv_id = ? AND s.user_id = ? AND s.event_type = 'purchase'
+               AND (s.event_id < r.event_id OR other.event_id IS NULL)
+               AND r.source IN ('api', 'import') AND r.amount < 0
+               AND r.event_type IN ('refund', 'chargeback', 'adjustment')
+               AND s.transaction_id IS NOT NULL AND s.transaction_id <> ''
+             FOR UPDATE"
+        );
+        $this->conn->bind($stmt, 'ii', [$convId, $userId]);
+        $units = 0;
+        foreach ($this->conn->fetchAll($stmt) as $refund) {
+            if ($refund['ambiguous'] !== null) {
+                throw new LedgerIntegrityException('Several payments match the debit. Review the customer ledger.');
+            }
+            $units -= Amount::toUnits($refund['amount']);
+        }
+        return $units;
     }
 
     /**
@@ -2160,10 +2416,19 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // (void:conv:<id> first, then void:conv:<id>:<n> after the n-th
         // reinstatement), and within a generation a repeat is still one void.
         $voidedAnOrder = in_array((string) $event['event_type'], MysqlCustomerRepository::ORDER_EVENT_TYPES, true);
+        $units = Amount::toUnits($event['amount']);
+        if ($event['event_type'] === 'purchase') {
+            $units -= $this->linkedDebitUnits($userId, $id);
+            if ($units < 0) {
+                throw new LedgerIntegrityException('The linked debits exceed the purchase. Review the customer ledger.');
+            }
+        }
+        // Even a fully refunded purchase needs its one order removed.
+        $voidAmount = (float) Amount::fromUnits(-$units);
         $suffix = self::revenueGenerationSuffix($this->revenueGeneration($id, $userId));
         $void = $this->customers->insertRevenueEvent($userId, $customerId, [
             'event_type' => 'adjustment',
-            'amount' => -(float) $event['amount'],
+            'amount' => $voidAmount,
             'currency' => (string) $event['currency'],
             'occurred_at' => $now,
             'source' => 'conversion',
@@ -2172,7 +2437,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         ], $now);
 
         if ($void['inserted']) {
-            $this->customers->adjustRollups($userId, $customerId, $voidedAnOrder ? -1 : 0, -(float) $event['amount'], 0.0, $now, $now);
+            $this->customers->adjustRollups($userId, $customerId, $voidedAnOrder ? -1 : 0, $voidAmount, 0.0, $now, $now);
 
             // Mirror the sale's line items negated (amount AND quantity)
             // onto the void event so product revenue/unit reports net the
@@ -2192,7 +2457,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     /**
      * The revived half of voidRevenueEvent(): a goal row the engine had
      * deleted counts again, so the revenue its deletion voided is posted to
-     * the customer again — a new event of the original's type and amount
+     * the customer again — a new event of the original's type for the amount voided
      * (an order again when it was one, so the reconcile jobs' order count
      * and the cache agree), keyed reinstate:conv:<id>:<n>. The ledger stays
      * append-only: neither the purchase nor its void is touched. Nothing is
@@ -2214,17 +2479,18 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
         $generation = $this->revenueGeneration($id, $userId);
         $voidStmt = $this->conn->prepareWrite(
-            'SELECT 1 FROM 202_revenue_events WHERE user_id = ? AND idempotency_key = ? LIMIT 1'
+            'SELECT amount FROM 202_revenue_events WHERE user_id = ? AND idempotency_key = ? LIMIT 1'
         );
         $this->conn->bind($voidStmt, 'is', [$userId, 'void:conv:' . $id . self::revenueGenerationSuffix($generation)]);
-        if ($this->conn->fetchOne($voidStmt) === null) {
+        $void = $this->conn->fetchOne($voidStmt);
+        if ($void === null) {
             return; // the deletion voided nothing, so there is nothing to post again
         }
 
         $now = time();
         $key = 'reinstate:conv:' . $id . ':' . ($generation + 1);
         $eventType = (string) $event['event_type'];
-        $amount = (float) $event['amount'];
+        $amount = -(float) $void['amount'];
         $posted = $this->customers->insertRevenueEvent($userId, $customerId, [
             'event_type' => $eventType,
             'amount' => $amount,
@@ -2457,6 +2723,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                     throw new LedgerIntegrityException('conversion ' . $convId . ' was locked live and not deleted');
                 }
                 $this->voidRevenueEvent($convId, $row['customer_id'] !== null ? (int) $row['customer_id'] : 0, $userId);
+                ContactHashes::forget($this->conn, $userId, 'conv_id', [$convId]);
                 // As softDeleteLocked(): its postbacks cancelled or retracted.
                 if (!$deletingClick) {
                     $this->outbox()->onReplaced($userId, $convId, null);

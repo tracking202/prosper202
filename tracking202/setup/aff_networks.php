@@ -11,20 +11,14 @@ if (!$userObj->hasPermission("access_to_setup_section")) {
 }
 
 $slack = false;
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username, 2u.install_hash FROM 202_users AS 2u WHERE 2u.user_id = '" . $mysql['user_own_id'] . "'";
-$user_results = $db->query($user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
+$queries = new \Prosper202\Database\PageQueries($db);
+$accountId = (int) $_SESSION['user_id'];
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]);
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
 // Initialize variables
 $error = [];
-$html = [];
 $add_success = '';
 $delete_success = '';
 $editing = false;
@@ -56,37 +50,28 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 	//if editing, check to make sure the own the network they are editing
 	if ($editing == true) {
-		$mysql['aff_network_id'] = $db->real_escape_string((string)$_GET['edit_aff_network_id']);
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$aff_network_sql = "SELECT * FROM `202_aff_networks` WHERE `user_id`='" . $mysql['user_id'] . "' AND `aff_network_id`='" . $mysql['aff_network_id'] . "'";
-		$aff_network_result = $db->query($aff_network_sql) or record_mysql_error($aff_network_sql);
-		if ($aff_network_result->num_rows == 0) {
+		$aff_network_row = $queries->row(
+			'SELECT * FROM 202_aff_networks WHERE user_id = ? AND aff_network_id = ?',
+			'is',
+			[$accountId, (string) $_GET['edit_aff_network_id']]
+		);
+		if ($aff_network_row === null) {
 			$error['wrong_user'] = '<div class="error">You are not authorized to edit another users network</div>';
-		} else {
-			$aff_network_row = $aff_network_result->fetch_assoc();
 		}
 	}
 
 	if (! $error) {
 
-		$mysql['aff_network_name'] = $db->real_escape_string((string)$_POST['aff_network_name']);
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$mysql['aff_network_time'] = time();
-
+		$values = [(string) $_POST['aff_network_name'], time(), $accountId];
 		if ($editing == true) {
-			$aff_network_sql = "UPDATE `202_aff_networks` SET";
+			$queries->write(
+				'UPDATE 202_aff_networks SET aff_network_name = ?, aff_network_time = ? WHERE user_id = ? AND aff_network_id = ?',
+				'siis',
+				[...$values, (string) $_GET['edit_aff_network_id']]
+			);
 		} else {
-			$aff_network_sql = "INSERT INTO `202_aff_networks` SET";
+			$queries->write('INSERT INTO 202_aff_networks SET aff_network_name = ?, aff_network_time = ?, user_id = ?', 'sii', $values);
 		}
-
-		$aff_network_sql .= "`user_id`='" . $mysql['user_id'] . "',
-										`aff_network_name`='" . $mysql['aff_network_name'] . "',
-										`aff_network_time`='" . $mysql['aff_network_time'] . "'";
-		if ($editing == true) {
-			$aff_network_sql .= "WHERE `aff_network_id`='" . $mysql['aff_network_id'] . "'"
-                . " AND `user_id`='" . $mysql['user_id'] . "'";
-		}
-		$aff_network_result = $db->query($aff_network_sql) or record_mysql_error($aff_network_sql);
 
 		$add_success = true;
 
@@ -114,31 +99,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 if (!empty($_GET['edit_aff_network_id'])) {
 
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$mysql['aff_network_id'] = $db->real_escape_string((string)$_GET['edit_aff_network_id']);
-
-	$aff_network_sql = "SELECT 	* 
-						 FROM   	`202_aff_networks`
-						 WHERE  	`aff_network_id`='" . $mysql['aff_network_id'] . "'
-						 AND    		`user_id`='" . $mysql['user_id'] . "'";
-	$aff_network_result = $db->query($aff_network_sql) or record_mysql_error($aff_network_sql);
-	$aff_network_row = $aff_network_result->fetch_assoc();
+	$aff_network_row = $queries->row(
+		'SELECT * FROM 202_aff_networks WHERE aff_network_id = ? AND user_id = ?',
+		'si',
+		[(string) $_GET['edit_aff_network_id'], $accountId]
+	);
 	if (!is_array($aff_network_row)) {
-		// Not this user's category, or gone: show the add form rather than
-		// a fatal from array_map(null).
+		// Not this user's category, or gone: show the add form.
 		$editing = false;
-		$aff_network_row = [];
 	}
-
-	$html = array_map(fn($value) => htmlentities((string) ($value ?? ''), ENT_QUOTES, 'UTF-8'), $aff_network_row);
-	$html['aff_network_id'] = htmlentities((string)($_GET['edit_aff_network_id'] ?? ''), ENT_QUOTES, 'UTF-8');
-}
-
-//this will override the edit, if posting and edit fail
-if (($_SERVER['REQUEST_METHOD'] == 'POST') and ($add_success != true)) {
-
-	$selected['aff_network_id'] = $_POST['aff_network_id'] ?? '';
-	$html = array_map(htmlentities(...), $_POST);
 }
 
 if (isset($_GET['delete_aff_network_id'])) {
@@ -152,12 +121,7 @@ if (isset($_GET['delete_aff_network_id'])) {
 	if ($userObj->hasPermission("remove_campaign_category")) {
 		// Removed only when it is the account's and still there; anything else
 		// says so rather than redirecting to "Removed".
-		try {
-			$delete_success = \Prosper202\Setup\SetupRemoval::mark(new \Prosper202\Database\Connection($db),
-				'campaign_category', $_GET['delete_aff_network_id'], (int) $_SESSION['user_id'], time());
-		} catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception $e) {
-			record_mysql_error($db, 'UPDATE 202_aff_networks (remove a campaign category)', $e->getMessage());
-		}
+		$delete_success = \Prosper202\Setup\SetupRemoval::mark($queries->connection, 'campaign_category', $_GET['delete_aff_network_id'], $accountId, time());
         if ($delete_success === true) {
             // Landing Page Optimizer (segments-v2 G10): mirror the save-path
             // hook above — every dictionary mutation on this page flags the
@@ -190,7 +154,7 @@ require_once __DIR__ . '/_includes/setup_ui.php';
 $base = get_absolute_url();
 $self = $base . 'tracking202/setup/aff_networks.php';
 $canRemove = $userObj->hasPermission("remove_campaign_category");
-$categories = p202_setup_rows($db, "SELECT * FROM `202_aff_networks` WHERE `user_id`='" . $db->real_escape_string((string)$_SESSION['user_id']) . "' AND `aff_network_deleted`='0' ORDER BY `aff_network_name` ASC");
+$categories = $queries->rows('SELECT * FROM 202_aff_networks WHERE user_id = ? AND aff_network_deleted = 0 ORDER BY aff_network_name ASC', 'i', [$accountId]);
 // What the form shows: the row being edited, or what was just refused.
 $formName = $_SERVER['REQUEST_METHOD'] == 'POST'
 	? (string) ($_POST['aff_network_name'] ?? '')

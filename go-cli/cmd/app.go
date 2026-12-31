@@ -742,7 +742,7 @@ func init() {
 	appVerifyCmd.Flags().StringP("file", "f", "", "Path to the postback JSON (default: read piped stdin)")
 
 	registerPagedListFlags(appEncodingListCmd)
-	appEncodingListCmd.Flags().String("registration-id", "", "Only this registration's encodings (0 = the account-wide ones)")
+	appEncodingListCmd.Flags().String("registration-id", "", "Only this registration's encodings (from `p202 app list`; 0 = the account-wide ones)")
 	for _, cmd := range []*cobra.Command{appEncodingCreateCmd, appEncodingUpdateCmd} {
 		cmd.Flags().String("registration-id", "", "iOS registration the encoding applies to (from `p202 app list`; 0 = account-wide)")
 		cmd.Flags().String("fine-value", "", "Fine conversion value 0-63")

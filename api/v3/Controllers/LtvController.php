@@ -36,6 +36,7 @@ use Prosper202\Ltv\LtvNumbers;
 use Prosper202\Ltv\MysqlSubscriptionRepository;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\RevenueReplay;
+use Prosper202\Ltv\SubscriptionChange;
 use Prosper202\Ltv\SubscriptionNotFoundException;
 
 /**
@@ -309,7 +310,7 @@ class LtvController
 
             // One transaction: a failed event insert rolls the (possibly
             // fresh) customer/alias back with it.
-            [$eventId, $customerId] = $this->conn->transaction(function () use ($payload, $eventName, $eventValue, $now): array {
+            [$eventId, $customerId] = Connection::retryLockErrors(fn (): array => $this->conn->transaction(function () use ($payload, $eventName, $eventValue, $now): array {
                 $customerId = $this->resolveCustomerFromPayload($payload, $now);
                 $engagement = new \Prosper202\Ltv\MysqlEngagementRepository($this->conn);
                 $eventId = $engagement->recordEvent(
@@ -323,7 +324,7 @@ class LtvController
                 );
 
                 return [$eventId, $customerId];
-            });
+            }), timeoutTries: 1);
 
             return [
                 '_status' => 201,
@@ -634,8 +635,7 @@ class LtvController
         PayloadKeys::refuse(LtvBody::crm($payload)
             + LtvBody::identity($payload)
             + PayloadKeys::listErrors($payload, 'aliases', LtvBody::ALIAS_KEYS, 'an alias', LtvBody::alias(...)));
-        $customerId = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload));
-        $this->enqueueEvent('customer.updated', ['customer_id' => $customerId]);
+        $customerId = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload, $this->customerUpdated(...)));
 
         return $this->customerDetail($customerId);
     }
@@ -655,8 +655,7 @@ class LtvController
         $payload['customer_id'] = $customerId;
         unset($payload['customer_ref'], $payload['customer_ref_type']);
 
-        $resolved = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload));
-        $this->enqueueEvent('customer.updated', ['customer_id' => $resolved]);
+        $resolved = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload, $this->customerUpdated(...)));
 
         return $this->customerDetail($resolved);
     }
@@ -673,9 +672,13 @@ class LtvController
         }
 
         $this->wrap(function () use ($sourceId, $targetId): void {
-            $this->crm->merge($this->userId, $sourceId, $targetId);
+            $this->crm->merge(
+                $this->userId,
+                $sourceId,
+                $targetId,
+                fn () => $this->customerUpdated($targetId, ['merged_from' => $sourceId])
+            );
         });
-        $this->enqueueEvent('customer.updated', ['customer_id' => $targetId, 'merged_from' => $sourceId]);
 
         return $this->customerDetail($targetId);
     }
@@ -684,9 +687,8 @@ class LtvController
     {
         $this->requireCustomer($customerId);
         $this->wrap(function () use ($customerId): void {
-            $this->crm->erase($this->userId, $customerId);
+            $this->crm->erase($this->userId, $customerId, fn () => $this->customerUpdated($customerId, ['erased' => true]));
         });
-        $this->enqueueEvent('customer.updated', ['customer_id' => $customerId, 'erased' => true]);
     }
 
     public function addAlias(int $customerId, array $payload): array
@@ -698,7 +700,7 @@ class LtvController
         $this->requireCustomer($customerId);
         $value = trim((string) $payload['value']);
 
-        $owner = $this->wrap(fn (): int => $this->conn->transaction(
+        $owner = $this->wrap(fn (): int => Connection::retryLockErrors(fn (): int => $this->conn->transaction(
             fn (): int => $this->customers->addAlias(
                 $this->userId,
                 $customerId,
@@ -706,7 +708,7 @@ class LtvController
                 $value,
                 time()
             )
-        ));
+        ), timeoutTries: 1));
 
         if ($owner !== $customerId) {
             throw new ValidationException(
@@ -717,6 +719,116 @@ class LtvController
         }
 
         return $this->customerDetail($customerId);
+    }
+
+    private function reconciliation(): \Prosper202\Ltv\RevenueReconciliation
+    {
+        return new \Prosper202\Ltv\RevenueReconciliation($this->conn, $this->userId);
+    }
+
+    public function ledger(int $id, array $params): array
+    {
+        PayloadKeys::refuseUnknown($params, ['after', 'limit', 'transaction_id'], 'a ledger query');
+        $after = QueryInt::param($params, 'after', 0, 0, PHP_INT_MAX, 'last event ID');
+        $limit = QueryInt::param($params, 'limit', 50, 1, 200, 'events per page');
+        $this->requireCustomer($id);
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->ledger($id, $after, $limit, $params['transaction_id'] ?? null)]);
+    }
+
+    /** Validate collection types before object keys can be mistaken for list positions. */
+    public static function validateReconciliationLists(mixed $export): void
+    {
+        if (!is_array($export->profiles ?? null)) {
+            throw new ValidationException('Invalid billing export', ['export.profiles' => 'Use a JSON array of profiles.']);
+        }
+        foreach ($export->profiles as $index => $profile) {
+            if (!is_array($profile->events ?? null)) {
+                throw new ValidationException('Invalid billing export', [
+                    "export.profiles.$index.events" => 'Use a JSON array of events.',
+                ]);
+            }
+        }
+    }
+
+    public function previewReconciliation(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['export'], 'a reconciliation preview');
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->preview($payload['export'] ?? null)]);
+    }
+
+    public function reconciliationReceipt(string $batch): array
+    {
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->receipt($batch)]);
+    }
+
+    public function applyReconciliation(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['batch_id', 'export', 'limit'], 'an approved reconciliation');
+        if (in_array(null, $payload, true) || (array_key_exists('limit', $payload) && !is_int($payload['limit']))) {
+            throw new ValidationException('Omit missing fields and use an integer limit.', [
+                'limit' => 'Use a whole number of rows and omit unset fields.',
+            ]);
+        }
+        $limit = QueryInt::param($payload, 'limit', 50, 1, 100, 'rows per commit');
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->apply(
+            $payload['batch_id'] ?? null, $payload['export'] ?? null, $limit
+        )]);
+    }
+
+    private function referenceRepair(): \Prosper202\Ltv\RevenueReferenceRepair
+    {
+        return new \Prosper202\Ltv\RevenueReferenceRepair($this->conn, $this->userId);
+    }
+
+    /** Ledger events recorded without a transaction_id, and money sent back without its payment. */
+    public function missingReferences(array $params): array
+    {
+        self::refuseUnknownParams($params, ['after', 'limit', 'customer_id', 'source']);
+        $after = QueryInt::param($params, 'after', 0, 0, PHP_INT_MAX, 'last event ID');
+        $limit = QueryInt::param($params, 'limit', 50, 1, 200, 'events per page');
+        $customer = array_key_exists('customer_id', $params)
+            ? QueryInt::required($params, 'customer_id', 1, PHP_INT_MAX, 'an LTV customer id (see `p202 ltv customers`)')
+            : null;
+        $source = self::choices($params, ['source' => ['conversion', 'subscription', 'api', 'import']])['source'];
+        if ($customer !== null) {
+            $this->requireCustomer($customer);
+        }
+
+        return $this->wrap(fn (): array => ['data' => $this->referenceRepair()->missing($after, $limit, $customer, $source)]);
+    }
+
+    public function revenueReferences(int $eventId, array $params = []): array
+    {
+        self::refuseUnknownParams($params, []);
+
+        return $this->wrap(fn (): array => ['data' => $this->referenceRepair()->show($eventId)]);
+    }
+
+    /**
+     * Fill an event's empty transaction_id or external_ref. The body states
+     * the event as it was read, and nothing is written when it differs.
+     */
+    public function fillReferences(int $eventId, array $payload, bool $dryRun): array
+    {
+        PayloadKeys::refuseUnknown($payload, [
+            ...\Prosper202\Ltv\RevenueReferenceRepair::VERIFIED, 'transaction_id', 'external_ref', 'reason',
+        ], 'a reference repair');
+        $errors = LtvBody::revenueReferences($payload) + LtvBody::referenceRepair($payload);
+        PayloadKeys::refuse($errors);
+        $references = array_filter(
+            ['transaction_id' => $payload['transaction_id'] ?? null, 'external_ref' => $payload['external_ref'] ?? null],
+            static fn (mixed $value): bool => $value !== null
+        );
+        $stated = array_intersect_key($payload, array_flip(\Prosper202\Ltv\RevenueReferenceRepair::VERIFIED));
+        $stated['idempotency_key'] = isset($payload['idempotency_key']) ? (string) $payload['idempotency_key'] : null;
+
+        return $this->wrap(fn (): array => ['data' => ['dry_run' => $dryRun] + $this->referenceRepair()->fill(
+            $eventId,
+            $stated,
+            array_map(strval(...), $references),
+            trim((string) $payload['reason']),
+            $dryRun
+        )]);
     }
 
     // ── Inbound integration writes ───────────────────────────────────
@@ -812,8 +924,10 @@ class LtvController
                         'ref' => trim((string) ($payload['customer_ref'] ?? '')),
                         'type' => isset($payload['customer_ref_type']) ? (string) $payload['customer_ref_type'] : null,
                     ],
-                'items' => $items,
             ];
+            if (array_key_exists('items', $payload)) {
+                $stated['items'] = $items;
+            }
             if (isset($payload['currency'])) {
                 $stated['currency'] = $currency;
             }
@@ -829,7 +943,7 @@ class LtvController
             }
 
             try {
-                $result = $this->conn->transaction(function () use (
+                $write = function () use (
                     $eventType,
                     $amount,
                     $currency,
@@ -848,6 +962,26 @@ class LtvController
                         if ($existing !== null) {
                             $this->refuseADifferentRequest($idempotencyKey, $existing, $stated);
                             return ['eventId' => $existing['event_id'], 'inserted' => false, 'customerId' => $existing['customer_id']];
+                        }
+                    }
+
+                    // A provider's delivery ID can differ from the stable payment ID.
+                    // Check the import's reserved transaction key on the primary under
+                    // lock before resolving an alias or incrementing any rollups.
+                    $tx = $stated['transaction_id'];
+                    $import = null;
+                    if ($tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
+                        $import = $this->customers->importedPayment($this->userId, $tx);
+                        if ($import !== null && $import['transaction_id'] === $tx) {
+                            $differences = $this->replayDifferences($import, $stated);
+                            if ($differences !== []) {
+                                throw new ValidationException(
+                                    'This transaction differs from the imported event. Review the original payment in the ledger.',
+                                    ['transaction_id' => 'Conflicting fields: ' . implode(', ', array_keys($differences))]
+                                );
+                            }
+
+                            return ['eventId' => $import['event_id'], 'inserted' => false, 'customerId' => $import['customer_id']];
                         }
                     }
 
@@ -870,10 +1004,21 @@ class LtvController
                     ], $now);
 
                     if ($event['inserted']) {
+                        // An import whose id only collates as this one's was let through above.
+                        if ($import === null && $tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
+                            $this->customers->retryIfImported($this->userId, $tx);
+                        }
                         $this->customers->applyEventToRollups($this->userId, $customerId, $eventType, $amount, $occurredAt, $now);
                         if ($items !== []) {
                             $this->customers->insertLineItems($this->userId, $event['eventId'], $items, $currency, $now, $amount);
                         }
+                        $this->webhooks->enqueueBeside($this->userId, 'revenue.recorded', [
+                            'event_id' => $event['eventId'],
+                            'customer_id' => $customerId,
+                            'event_type' => $eventType,
+                            'amount' => $amount,
+                            'currency' => $currency,
+                        ]);
                     } elseif ($idempotencyKey !== null) {
                         // Lost a concurrent race on the key: abort so the
                         // identity this request resolved rolls back with the
@@ -884,7 +1029,11 @@ class LtvController
                     }
 
                     return $event + ['customerId' => $customerId];
-                });
+                };
+
+                // Run again whole, so both idempotency checks are asked again;
+                // a lock wait timeout is not retried (#34).
+                $result = Connection::retryLockErrors(fn (): array => $this->conn->transaction($write), timeoutTries: 1);
             } catch (LostIdempotencyRaceException) {
                 // The rolled-back transaction's snapshot may predate the
                 // winner's commit; this fresh autocommit read sees it.
@@ -901,16 +1050,6 @@ class LtvController
                 $result = ['eventId' => $existing['event_id'], 'inserted' => false, 'customerId' => $existing['customer_id']];
             }
 
-            if ($result['inserted']) {
-                $this->enqueueEvent('revenue.recorded', [
-                    'event_id' => $result['eventId'],
-                    'customer_id' => $result['customerId'],
-                    'event_type' => $eventType,
-                    'amount' => $amount,
-                    'currency' => $currency,
-                ]);
-            }
-
             return [
                 '_status' => $result['inserted'] ? 201 : 200,
                 'data' => [
@@ -923,18 +1062,36 @@ class LtvController
     }
 
     /**
+     * Imports have no items. A delayed conversion may attach them later, so
+     * only check explicitly supplied items on a replay of a linked import.
+     * For ordinary API events omission still means an empty list.
+     *
+     * @param array<string, mixed> $existing
+     * @param array<string, mixed> $stated
+     * @return array<string, string>
+     */
+    private function replayDifferences(array $existing, array $stated): array
+    {
+        if (!$existing['linked_import']) {
+            $stated += ['items' => []];
+        }
+
+        return (new RevenueReplay($this->customers))->differences($this->userId, $existing, $stated);
+    }
+
+    /**
      * Refuse a request whose idempotency_key recorded a different one,
      * naming what differs. Nothing is written: the event stands as it was
      * recorded, and the caller either resends that body to replay it or
      * sends a new key for a different event.
      *
      * @param array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
-     *              occurred_at: int, external_ref: ?string, transaction_id: ?string} $existing
+     *              occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool} $existing
      * @param array<string, mixed> $stated
      */
     private function refuseADifferentRequest(string $key, array $existing, array $stated): void
     {
-        $differences = (new RevenueReplay($this->customers))->differences($this->userId, $existing, $stated);
+        $differences = $this->replayDifferences($existing, $stated);
         if ($differences === []) {
             return;
         }
@@ -968,14 +1125,17 @@ class LtvController
             + PayloadKeys::objectErrors($payload, 'customer_crm', LtvBody::crmKeys(), 'customer_crm', LtvBody::crm(...))
             + LtvBody::identity($payload)
         );
-        $result = $this->wrap(fn (): array => $this->subscriptions->upsert($this->userId, $payload));
-        $this->enqueueEvent('subscription.changed', [
+        $result = $this->wrap(
+            fn (): array => $this->subscriptions->upsert($this->userId, $payload, $this->subscriptionChanged('upsert'))
+        );
+
+        // snake_case, the v3 convention; the camelCase keys are deprecated, removed in 1.9.85.
+        return ['data' => [
             'subscription_id' => $result['subscriptionId'],
             'customer_id' => $result['customerId'],
-            'action' => 'upsert',
-        ]);
-
-        return ['data' => $result];
+            'subscriptionId' => $result['subscriptionId'],
+            'customerId' => $result['customerId'],
+        ]];
     }
 
     public function subscriptionEvent(string $externalSubId, array $payload): array
@@ -999,18 +1159,14 @@ class LtvController
         // subscription is a 404, anything else the server's failure. This
         // caught every RuntimeException as a 422 with no field.
         $result = $this->wrap(
-            fn (): array => $this->subscriptions->recordEvent($this->userId, $externalSubId, $eventType, $payload)
+            fn (): array => $this->subscriptions->recordEvent(
+                $this->userId,
+                $externalSubId,
+                $eventType,
+                $payload,
+                $this->subscriptionChanged($eventType)
+            )
         );
-
-        // Idempotent replays (duplicate renewal/refund keys, repeat cancels)
-        // change nothing — notifying downstream would duplicate side effects.
-        if (!empty($result['changed'])) {
-            $this->enqueueEvent('subscription.changed', [
-                'subscription_id' => $result['subscriptionId'],
-                'customer_id' => $result['customerId'],
-                'action' => $eventType,
-            ]);
-        }
 
         return ['data' => $result];
     }
@@ -2256,19 +2412,19 @@ class LtvController
         }
     }
 
-    /**
-     * Queue a webhook event. Enqueue failures are logged, never fatal — a
-     * broken webhook must not fail the API write that triggered it.
-     *
-     * @param array<string, mixed> $payload
-     */
-    private function enqueueEvent(string $eventName, array $payload): void
+    /** @param array<string, mixed> $more Queued in the write's transaction. */
+    private function customerUpdated(int $customerId, array $more = []): void
     {
-        try {
-            $this->webhooks->enqueue($this->userId, $eventName, $payload);
-        } catch (\Throwable $e) {
-            error_log('ltv webhook enqueue failed (' . $eventName . '): ' . $e->getMessage());
-        }
+        $this->webhooks->enqueueBeside($this->userId, 'customer.updated', ['customer_id' => $customerId] + $more);
+    }
+
+    /** @return \Closure(int, int, string, ?string): void what announces the change in its transaction */
+    private function subscriptionChanged(string $action): \Closure
+    {
+        return function (int $subscriptionId, int $customerId, string $status, ?string $previousStatus) use ($action): void {
+            $this->webhooks->enqueueBeside($this->userId, 'subscription.changed',
+                SubscriptionChange::body($subscriptionId, $customerId, $action, $status, $previousStatus));
+        };
     }
 
     /**

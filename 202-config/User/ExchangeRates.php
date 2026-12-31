@@ -14,7 +14,7 @@ namespace Prosper202\User;
  */
 final class ExchangeRates
 {
-    private const ENDPOINT = 'https://my.tracking202.com/api/v2/get-foreign-payout';
+    private const ENDPOINT = 'https://my.prosper202.com/api/v2/get-foreign-payout';
 
     /** The cron job's refresh of the kept rates gives each request this long, and all of them this long. */
     public const REFRESH_REQUEST_SECONDS = 10;

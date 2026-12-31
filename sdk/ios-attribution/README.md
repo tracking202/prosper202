@@ -132,7 +132,8 @@ the same `cust_sig` a tracking link carries
 signature = hex(HMAC-SHA256(linking_key, "<type>:<id>"))
 ```
 
-Compute it on your server and hand it to the app; **never ship the linking
+The key is hex: decode it to its 32 bytes and sign with those. Compute the
+signature on your server and hand it to the app; **never ship the linking
 key in the app**. There is no unsigned form: the app token is public, so an
 id the app merely says is something anyone could send, and links nothing.
 `type` is `.custom` (the default), `.emailMD5`, `.emailSHA256`, `.espId`,

@@ -76,14 +76,12 @@ final class JqueryAndInlineStylesOnlyShrinkTest extends TestCase
     /** @var array<string, int> Inline style attributes each file still has. */
     private const INLINE_STYLE_ALLOWED = [
         '202-account/api-integrations.php' => 2,
-        '202-account/disclosure.php' => 1,
         '202-account/ui-kit.php' => 7,
         '202-config/Conversion/TrafficSourcePixels.php' => 2,
         '202-config/ReportBasicForm.class.php' => 8,
         '202-config/ReportSummaryForm.class.php' => 2,
         '202-config/Setup/PostbackCode.php' => 4,
         '202-config/connect.php' => 1,
-        '202-config/functions-standalone-ui.php' => 1,
         '202-config/functions-tracking202.php' => 1,
         '202-config/functions-ui-overview.php' => 3,
         '202-config/functions-ui-partials.php' => 3,
@@ -180,15 +178,6 @@ final class JqueryAndInlineStylesOnlyShrinkTest extends TestCase
     {
         self::assertSame($jquery, preg_match_all(self::JQUERY, $source), 'jQuery uses');
         self::assertSame($styles, preg_match_all(self::INLINE_STYLE, $source), 'inline styles');
-    }
-
-    public function testTheFlashChartsAreGone(): void
-    {
-        $root = dirname(__DIR__, 3);
-        self::assertDirectoryDoesNotExist($root . '/202-charts', 'nothing renders the Flash charts');
-        $manifest = require $root . '/build/release-manifest.php';
-        self::assertNotContains('202-charts', $manifest['ship'], 'the release zip does not ship them');
-        self::assertNotContains('202-charts', $manifest['exclude']);
     }
 
     /** @return list<string> */

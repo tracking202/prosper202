@@ -19,6 +19,7 @@ use Prosper202\Benchmarks\ValueRefused;
 use Prosper202\Database\Connection;
 use Prosper202\Http\PostedId;
 use Prosper202\Http\PostedSwitch;
+use Prosper202\Install\HeldFeatures;
 
 /*
  * My Account › Shared benchmarks: the account's choice to contribute to the
@@ -32,6 +33,10 @@ use Prosper202\Http\PostedSwitch;
  */
 
 AUTH::require_user();
+
+if (!HeldFeatures::isOpen(HeldFeatures::SHARED_BENCHMARKS)) {
+    p202_account_redirect('202-account/');
+}
 
 $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 $userId = (int) $_SESSION['user_own_id'];

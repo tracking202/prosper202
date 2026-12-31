@@ -29,6 +29,8 @@ final class GroupedReportRegistry
                 joins: ' LEFT JOIN 202_keywords as 2k on (2st.keyword_id= 2k.keyword_id) ',
                 groupBy: 'keyword',
                 includeFilterJoin: false,
+                aggregateBy: ['keyword_id'],
+                manyGroups: true,
             ),
             'textad' => new GroupedReportDefinition(
                 labelSelect: '`text_ad_name`',
@@ -41,12 +43,16 @@ final class GroupedReportRegistry
                 joins: ' LEFT JOIN 202_site_urls on (2st.click_referer_site_url_id = 202_site_urls.site_url_id)'
                     . ' LEFT JOIN 202_site_domains on (202_site_domains.site_domain_id = 202_site_urls.site_domain_id) ',
                 groupBy: 'referer_name',
+                aggregateBy: ['click_referer_site_url_id'],
+                manyGroups: true,
             ),
             'ip' => new GroupedReportDefinition(
                 labelSelect: 'IFNULL(' . $inet6Ntoa . '(2i6.ip_address),2i.ip_address) as ip_address',
                 joins: ' LEFT JOIN 202_ips AS 2i on (2st.ip_id = 2i.ip_id)'
                     . IpAddressSql::join('2i', '2i6'),
                 groupBy: 'ip_address',
+                aggregateBy: ['ip_id'],
+                manyGroups: true,
             ),
             'country' => new GroupedReportDefinition(
                 labelSelect: 'country_name,country_code',

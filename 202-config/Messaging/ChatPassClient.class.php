@@ -29,7 +29,7 @@ final class ChatPassClient
 
     public function __construct(?string $url = null)
     {
-        $url = trim($url ?? (defined('CHAT_PASS_URL') ? (string) CHAT_PASS_URL : 'https://my.tracking202.com/api/v3/chat/pass'));
+        $url = trim($url ?? (defined('CHAT_PASS_URL') ? (string) CHAT_PASS_URL : 'https://my.prosper202.com/api/v3/chat/pass'));
         $transport = MessagingClient::transportOptions($url);
         if ($transport === null) {
             throw new \RuntimeException('CHAT_PASS_URL must be an https:// URL (http:// is allowed only for loopback); refusing to send credentials in cleartext.');

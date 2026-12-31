@@ -185,17 +185,36 @@ final class MysqlCompanyRepository
             return $this->conn->executeInsert($stmt);
         } catch (RuntimeException $e) {
             // Locale-independent duplicate-key detection (one of the unique
-            // keys firing under a concurrent create). The key name in the
-            // error tells us which contract was violated.
+            // keys firing under a concurrent create).
             if (Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
                 throw new CompanyConflictException(
-                    str_contains($e->getMessage(), 'uniq_user_domain')
+                    $this->domainIsAnothers($userId, $normalizedDomain, 0)
                         ? 'Domain ' . (string) $normalizedDomain . ' already belongs to another company'
                         : 'Company "' . $name . '" already exists; use PATCH to modify it'
                 );
             }
             throw $e;
         }
+    }
+
+    /**
+     * Whether a write refused as a duplicate was refused for its domain, rather
+     * than its name. Asked of the rows: the server's message names the key in
+     * its own language. A locking read, since a caller's transaction may hold a
+     * snapshot from before the other company was written.
+     */
+    private function domainIsAnothers(int $userId, ?string $domain, int $companyId): bool
+    {
+        if ($domain === null) {
+            return false;
+        }
+        $stmt = $this->conn->prepareWrite(
+            'SELECT company_id FROM 202_companies
+             WHERE user_id = ? AND domain = ? AND company_id <> ? LIMIT 1 LOCK IN SHARE MODE'
+        );
+        $this->conn->bind($stmt, 'isi', [$userId, $domain, $companyId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
     }
 
     /**
@@ -361,6 +380,13 @@ final class MysqlCompanyRepository
      */
     public function listWithRollups(int $userId, int $limit = 50, int $offset = 0): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->listWithRollupsNow($userId, $limit, $offset));
+    }
+
+    /** @return array{rows: list<array<string, mixed>>, total: int} listWithRollups()'s answer */
+    private function listWithRollupsNow(int $userId, int $limit, int $offset): array
+    {
+        $cur = LtvCurrencies::of($this->conn, $userId);
         $stmt = $this->conn->prepareRead(
             'SELECT co.company_id, co.name, co.domain, co.created_at,
                     COUNT(cu.customer_id) AS contacts,
@@ -369,7 +395,7 @@ final class MysqlCompanyRepository
                     COALESCE(SUM(cu.mrr), 0) AS mrr,
                     COALESCE(MAX(cu.last_activity_time), 0) AS last_activity_time
              FROM 202_companies co
-             LEFT JOIN 202_customers cu ON cu.company_id = co.company_id
+             LEFT JOIN ' . $cur->customers('cu') . ' ON cu.company_id = co.company_id
                 AND cu.user_id = co.user_id AND cu.merged_into_customer_id IS NULL
              WHERE co.user_id = ?
              GROUP BY co.company_id, co.name, co.domain, co.created_at
@@ -377,10 +403,17 @@ final class MysqlCompanyRepository
              LIMIT ? OFFSET ?'
         );
         $this->conn->bind($stmt, 'iii', [$userId, max(1, $limit), max(0, $offset)]);
-        $rows = array_map(static fn (array $row): array => LtvNumbers::integers(
+        $others = $cur->byKey(
+            'c.company_id',
+            '202_customers c',
+            'WHERE c.user_id = ? AND c.company_id IS NOT NULL AND c.merged_into_customer_id IS NULL',
+            'i',
+            [$userId]
+        );
+        $rows = array_map(static fn (array $row): array => $cur->stated(LtvNumbers::integers(
             LtvNumbers::decimals($row, ['total_revenue', 'mrr']),
             ['contacts', 'order_count', 'last_activity_time']
-        ), $this->conn->fetchAll($stmt));
+        ), $others[(string) $row['company_id']] ?? []), $this->conn->fetchAll($stmt));
 
         $countStmt = $this->conn->prepareRead(
             'SELECT COUNT(*) AS total FROM 202_companies WHERE user_id = ?'
@@ -513,7 +546,7 @@ final class MysqlCompanyRepository
                 // The unique key fired under a concurrent create/patch — a
                 // conflict (409), matching the create path's race handling.
                 throw new CompanyConflictException(
-                    str_contains($e->getMessage(), 'uniq_user_domain')
+                    $this->domainIsAnothers($userId, $normalizedDomain, $companyId)
                         ? 'Domain ' . (string) $normalizedDomain . ' already belongs to another company'
                         : 'Another company already uses that name; merge the two companies instead of renaming'
                 );
@@ -542,7 +575,8 @@ final class MysqlCompanyRepository
             throw new LtvInputException(
                 'source_company_id',
                 'source_company_id ' . $sourceCompanyId . ' not found for this account',
-                'No such company in this account (see `p202 ltv companies`)'
+                'No such company in this account (see `p202 ltv companies`)',
+                missingRecord: true
             );
         }
 

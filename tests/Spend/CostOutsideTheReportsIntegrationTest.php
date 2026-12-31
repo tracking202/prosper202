@@ -11,7 +11,9 @@ use Api\V3\Controllers\ReportsController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\AttributionReports;
 use Prosper202\Attribution\ModelType;
+use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\DataEngine\ClickRollupSql;
+use Prosper202\Report\RollupDirty;
 use Tests\Attribution\Support\AttributionDatabase;
 use Tracking202\Report\RotatorBreakdown;
 
@@ -37,7 +39,7 @@ final class CostOutsideTheReportsIntegrationTest extends TestCase
     private const EXTRA_RESET = [
         '202_dataengine', '202_spend_ledger', '202_ppc_networks', '202_ppc_network_variables', '202_custom_variables',
         '202_variable_sets2', '202_clicks_variable', '202_clicks_rotator', '202_rotators', '202_rotator_rules',
-        '202_customers', '202_users_pref', '202_landing_pages', '202_clicks_tracking', '202_destinations',
+        '202_customers', '202_revenue_events', '202_users_pref', '202_landing_pages', '202_clicks_tracking', '202_destinations',
     ];
     /** Each campaign's cost: four fifths of 10.00 and a later 0.30; the last fifth and 0.25. */
     private const BILLED = ['1' => 8.30, '2' => 2.25];
@@ -165,6 +167,51 @@ final class CostOutsideTheReportsIntegrationTest extends TestCase
         self::assertNull($page->spendLedger('UTC'), 'nothing is billed in that window');
     }
 
+    /** Billed spend and income in a second currency are two joins of one read, with staged figures and with derived tables. */
+    public function testTheRotatorPageCostsAWindowWithASecondCurrency(): void
+    {
+        require_once dirname(__DIR__, 2) . '/tracking202/Report/RotatorBreakdown.php';
+        self::fixture("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE click_id = 5");
+        $this->bill();
+        [$from, $to] = array_map('intval', array_values($this->window()));
+        $unstaged = new class ((string) getenv('P202_TEST_DB_HOST'), (string) getenv('P202_TEST_DB_USER'), (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306)) extends \mysqli {
+            public int $derived = 0;
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                if (str_contains($query, 'AS counted') && !str_contains($query, 'p202_ledger_')) {
+                    $this->derived++;
+                }
+
+                return parent::prepare(str_replace('ENGINE=MyISAM', 'ENGINE=InnoDB', $query));
+            }
+        };
+        $was = ini_set('error_log', '/dev/null');
+        try {
+            foreach (['staged' => self::$db, 'derived' => $unstaged] as $how => $db) {
+                $page = new RotatorBreakdown($db);
+                $rotator = $page->rotators(1, $from, $to, 'all')[0];
+                $mobile = $rotator['rules'][0]['figures'];
+                $default = $rotator['default'];
+
+                self::assertEqualsWithDelta(self::BILLED['1'], $mobile['cost'], 1e-5, $how);
+                self::assertEqualsWithDelta(self::BILLED['2'], $default['cost'], 1e-5, $how);
+                self::assertSame([40.0, 0.0], [$mobile['income'], $default['income']], $how);
+                self::assertSame([], ClickCurrencies::others($mobile['others']), $how);
+                self::assertSame([['EUR', 12.0]], array_map(
+                    static fn (array $o): array => [$o['currency'], (float) $o['amount']],
+                    ClickCurrencies::others($default['others'])
+                ), $how);
+                self::assertSame([7, 2], [$rotator['totals']['clicks'], $rotator['totals']['leads']], $how);
+                self::assertNotNull($page->spendLedger('UTC'), $how);
+            }
+            self::assertSame(1, $unstaged->derived, 'the second read joined the derived tables');
+        } finally {
+            ini_set('error_log', (string) $was);
+            $unstaged->close();
+        }
+    }
+
     public function testAttributionCostsADimensionsClicksAsTheCampaignReportDoes(): void
     {
         [$from, $to] = array_map('intval', array_values($this->window()));
@@ -196,6 +243,30 @@ final class CostOutsideTheReportsIntegrationTest extends TestCase
                 self::assertEqualsWithDelta(array_sum($cost), array_sum(array_column($full['rows'], 'cost')), 1e-5, $dimension);
             }
         }
+    }
+
+    /** The spend ledger's cost and the revenue apart by currency are one row's, from the rollup and in full. */
+    public function testAttributionCostsARowCreditedInAnotherCurrency(): void
+    {
+        [$from, $to] = array_map('intval', array_values($this->window()));
+        $this->conn->transaction(function (): void {
+            RollupDirty::conversionCurrencies($this->conn, 1, [$this->hour + 700]);
+            self::fixture("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE click_id = 5");
+        });
+        $this->work();
+        $this->bill();
+        $rolled = new AttributionReports($this->conn);
+        $answer = $rolled->breakdownAll(1, null, null, $this->defaultModelId(), 'campaign', $from, $to);
+
+        self::assertGreaterThan(0, $rolled->lastServedHours());
+        self::assertSame($answer, (new AttributionReports($this->conn, false))->breakdownAll(1, null, null, $this->defaultModelId(), 'campaign', $from, $to));
+        self::assertSame(self::BILLED, self::costs(array_column($answer['rows'], 'cost', 'key')));
+        $rows = array_column($answer['rows'], null, 'key');
+        self::assertSame(['40.00000', '0.00000'], [$rows['1']['attributed_revenue'], $rows['2']['attributed_revenue']]);
+        self::assertArrayNotHasKey('other_currencies', $rows['1']);
+        self::assertSame([['currency' => 'EUR', 'attributed_conversions' => '1.00000000', 'attributed_revenue' => '12.00000']], $rows['2']['other_currencies']);
+        self::assertNull($rows['2']['roi']);
+        self::assertSame('USD', $rolled->spendLedger('UTC')['currency']);
     }
 
     public function testDestinationAttributionExplainsBilledAndProvisionalClickCosts(): void
@@ -250,5 +321,23 @@ final class CostOutsideTheReportsIntegrationTest extends TestCase
             }
             self::assertArrayNotHasKey('spend_ledger', $ltv->breakdown($this->window() + ['by' => 'product']), 'products have no spend');
         }
+    }
+
+    /** The spend ledger's cost beside revenue in another currency: the spend and CAC stand, LTV:CAC is not known. */
+    public function testLtvSpendStandsBesideRevenueInAnotherCurrency(): void
+    {
+        self::fixture("INSERT INTO 202_revenue_events (user_id, customer_id, event_type, amount, currency, occurred_at, source, created_at)
+            SELECT 1, customer_id, 'purchase', 8, 'EUR', {$this->hour}, 'api', {$this->hour} FROM 202_customers WHERE primary_ref = 'customer5'");
+        $this->bill();
+        $answer = (new LtvController(self::$db, 1))->breakdown($this->window() + ['by' => 'campaign']);
+
+        self::assertSame(self::BILLED, self::costs(array_column($answer['data'], 'spend', 'id')));
+        $rows = array_column($answer['data'], null, 'id');
+        self::assertEqualsWithDelta(100 / self::BILLED['1'], $rows[1]['ltv_cac'], 1e-3);
+        self::assertArrayNotHasKey('other_currencies', $rows[1]);
+        self::assertSame([32.0, null], [$rows[2]['total_revenue'], $rows[2]['ltv_cac']]);
+        self::assertEqualsWithDelta(self::BILLED['2'] / 2, $rows[2]['cac'], 1e-4);
+        self::assertSame([['EUR', 8.0]], array_map(static fn (array $o): array => [$o['currency'], $o['total_revenue']], $rows[2]['other_currencies']));
+        self::assertSame($rows[2]['currency'], $answer['spend_ledger']['currency']);
     }
 }

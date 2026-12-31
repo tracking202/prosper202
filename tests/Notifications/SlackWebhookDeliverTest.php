@@ -52,24 +52,24 @@ final class SlackWebhookDeliverTest extends TestCase
             '429' => [['status' => 429], PostbackResult::FAILED, 429, 'the webhook answered 429'],
             '500' => [['status' => 500], PostbackResult::FAILED, 500, 'the webhook answered 500'],
             '503' => [['status' => 503], PostbackResult::FAILED, 503, 'the webhook answered 503'],
-            'a redirect' => [['status' => 302], PostbackResult::REFUSED, null, 'a redirect, which is not followed'],
+            'a redirect' => [['status' => 302], PostbackResult::REFUSED, 302, 'a redirect, which is not followed'],
             'a removed webhook' => [
                 ['status' => 404, 'body' => 'no_service'],
                 PostbackResult::REFUSED,
-                null,
+                404,
                 'the webhook answered 404: no_service',
             ],
             'a revoked webhook' => [
                 ['status' => 403, 'body' => 'invalid_token'],
                 PostbackResult::REFUSED,
-                null,
+                403,
                 'the webhook answered 403',
             ],
             'a bad request' => [
                 ['status' => 400, 'body' => 'bad https://hooks.slack.com' . self::SECRET],
                 PostbackResult::REFUSED,
-                null,
-                'bad https://hooks.slack.com/…',
+                400,
+                'the webhook answered 400',
             ],
             'landed elsewhere' => [['primary_ip' => '10.9.9.9'], PostbackResult::REFUSED, null, 'went to 10.9.9.9'],
         ];
@@ -91,6 +91,7 @@ final class SlackWebhookDeliverTest extends TestCase
         self::assertSame($status, $result->status);
         self::assertStringContainsString($why, $result->reason);
         self::assertStringNotContainsString('deliverSecretPath', $result->reason);
+        self::assertStringNotContainsString('bad https', $result->reason, 'nothing of the answer but a word Slack refuses in');
         self::assertSame(10, $this->sent[0][CURLOPT_TIMEOUT]);
         self::assertSame(
             $outcome === PostbackResult::DELIVERED ? null : $result->reason,

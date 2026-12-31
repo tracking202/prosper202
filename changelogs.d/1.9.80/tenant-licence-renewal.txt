@@ -1,0 +1,2 @@
+-- New: An install a partner company hosts renews its signed licence by itself from that company's service and reads its list of withdrawn licences, instead of waiting for the company to send the next one. It asks only when it holds a licence of its own from a listed partner, never a private address, and a failed or bad answer changes nothing.
+-- Fixed: The one-click upgrade's download address and the ClickServer key check's address carried your API key, and web servers keep addresses in their logs. Neither sends a key now.

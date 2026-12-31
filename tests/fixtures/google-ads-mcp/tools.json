@@ -1,0 +1,200 @@
+{
+  "about": "Google's Google Ads MCP server, google-ads-mcp 0.0.7 from PyPI: what its tools/list answers, with the values each argument takes (null: any). Written from a run of the server, not from its documentation.",
+  "version": "0.0.7",
+  "tools": {
+    "assets_create_asset": {
+      "writes": true,
+      "required": [
+        "customer_id",
+        "asset_type"
+      ],
+      "args": {
+        "customer_id": null,
+        "asset_type": null,
+        "name": null,
+        "final_urls": null,
+        "final_mobile_urls": null,
+        "tracking_url_template": null,
+        "final_url_suffix": null,
+        "url_custom_parameters": null,
+        "text_asset_text": null,
+        "image_asset_path": null,
+        "image_asset_data": null,
+        "image_asset_mime_type": null,
+        "youtube_video_id": null,
+        "sitelink_link_text": null,
+        "sitelink_description1": null,
+        "sitelink_description2": null,
+        "callout_text": null,
+        "structured_snippet_header": null,
+        "structured_snippet_values": null,
+        "extra_params": null,
+        "login_customer_id": null,
+        "validate_only": null,
+        "checksum": null
+      }
+    },
+    "assets_upload_video_asset": {
+      "writes": true,
+      "required": [
+        "customer_id",
+        "video_title",
+        "video_description",
+        "video_path"
+      ],
+      "args": {
+        "customer_id": null,
+        "video_title": null,
+        "video_description": null,
+        "video_path": null,
+        "video_privacy": [
+          "PUBLIC",
+          "UNLISTED",
+          "PRIVATE"
+        ],
+        "youtube_channel_id": null,
+        "login_customer_id": null,
+        "validate_only": null,
+        "checksum": null
+      }
+    },
+    "criteria_manage_negative_keywords": {
+      "writes": true,
+      "required": [
+        "customer_id",
+        "operation",
+        "level"
+      ],
+      "args": {
+        "customer_id": null,
+        "operation": [
+          "CREATE",
+          "REMOVE"
+        ],
+        "level": [
+          "CAMPAIGN",
+          "AD_GROUP",
+          "SHARED_SET"
+        ],
+        "target_id": null,
+        "keywords": null,
+        "criterion_ids": null,
+        "criterion_resource_names": null,
+        "login_customer_id": null,
+        "validate_only": null,
+        "checksum": null
+      }
+    },
+    "criteria_manage_shared_negative_sets": {
+      "writes": true,
+      "required": [
+        "customer_id",
+        "operation"
+      ],
+      "args": {
+        "customer_id": null,
+        "operation": [
+          "CREATE",
+          "UPDATE",
+          "REMOVE",
+          "ATTACH_TO_CAMPAIGNS",
+          "DETACH_FROM_CAMPAIGNS",
+          "ATTACH_TO_ACCOUNT",
+          "DETACH_FROM_ACCOUNT"
+        ],
+        "name": null,
+        "shared_set_type": [
+          "NEGATIVE_KEYWORDS",
+          "NEGATIVE_PLACEMENTS",
+          "ACCOUNT_LEVEL_NEGATIVE_KEYWORDS"
+        ],
+        "shared_set_id": null,
+        "campaign_ids": null,
+        "login_customer_id": null,
+        "validate_only": null,
+        "checksum": null
+      }
+    },
+    "customers_list_accessible_customers": {
+      "writes": false,
+      "required": [],
+      "args": {}
+    },
+    "labels_manage_label_associations": {
+      "writes": true,
+      "required": [
+        "customer_id",
+        "operation",
+        "association_type"
+      ],
+      "args": {
+        "customer_id": null,
+        "operation": [
+          "CREATE",
+          "REMOVE"
+        ],
+        "association_type": [
+          "CAMPAIGN",
+          "CUSTOMER",
+          "AD_GROUP",
+          "AD_GROUP_CRITERION"
+        ],
+        "resource_id": null,
+        "label_id": null,
+        "association_resource_name": null,
+        "login_customer_id": null,
+        "validate_only": null,
+        "checksum": null
+      }
+    },
+    "labels_manage_labels": {
+      "writes": true,
+      "required": [
+        "customer_id",
+        "operation"
+      ],
+      "args": {
+        "customer_id": null,
+        "operation": [
+          "CREATE",
+          "UPDATE",
+          "REMOVE"
+        ],
+        "name": null,
+        "background_color": null,
+        "description": null,
+        "label_id": null,
+        "login_customer_id": null,
+        "validate_only": null,
+        "checksum": null
+      }
+    },
+    "metadata_get_resource_metadata": {
+      "writes": false,
+      "required": [
+        "resource_name"
+      ],
+      "args": {
+        "resource_name": null,
+        "login_customer_id": null
+      }
+    },
+    "search_search": {
+      "writes": false,
+      "required": [
+        "customer_id",
+        "fields",
+        "resource"
+      ],
+      "args": {
+        "customer_id": null,
+        "fields": null,
+        "resource": null,
+        "conditions": null,
+        "orderings": null,
+        "limit": null,
+        "login_customer_id": null
+      }
+    }
+  }
+}

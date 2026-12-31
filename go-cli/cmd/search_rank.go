@@ -79,7 +79,7 @@ type commandText struct {
 	slots map[string]string
 }
 
-func textOf(c *commandInfo, shorts map[string]string) *commandText {
+func commandTextOf(c *commandInfo, shorts map[string]string) *commandText {
 	d := &commandText{}
 	commandFields(d, c, shorts)
 	taskFieldsOf(d, c.Tasks)

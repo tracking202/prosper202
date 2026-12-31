@@ -91,7 +91,7 @@ final class SlackSenderTest extends TestCase
         );
         self::assertIsString($payload);
         self::assertStringStartsWith('payload=', $payload);
-        $body = json_decode(substr($payload, strlen('payload=')), true, 512, JSON_THROW_ON_ERROR);
+        $body = json_decode(rawurldecode(substr($payload, strlen('payload='))), true, 512, JSON_THROW_ON_ERROR);
         // With no install configuration loaded (no DB class) there is no
         // tracking domain to read: the neutral name.
         if (!class_exists('DB', false)) {
@@ -100,6 +100,6 @@ final class SlackSenderTest extends TestCase
             self::assertIsString($body['username']);
             self::assertNotSame('', $body['username']);
         }
-        self::assertSame('a+notice', $body['text']);
+        self::assertSame('a notice', $body['text']);
     }
 }

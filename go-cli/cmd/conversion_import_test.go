@@ -20,6 +20,7 @@ import (
 // convImportFake serves GET /clicks/{id}/conversions and POST /conversions the way
 // ConversionsController and ClickBreakdown answer them, and records every request.
 type convImportFake struct {
+	referrer      string // the install's referrer id; "" answers 404
 	mu            sync.Mutex
 	clicks        map[int64]*fakeImportClick
 	nextConv      int64
@@ -104,6 +105,8 @@ func (f *convImportFake) server(t *testing.T) *httptest.Server {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch {
+		case r.URL.Path == "/api/v3/referral/key" && f.referrer != "":
+			fmt.Fprintf(w, `{"data":{"v":1,"referrer":%q,"keys":[]}}`, f.referrer)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v3/clicks/") && strings.HasSuffix(r.URL.Path, "/conversions"):
 			id, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v3/clicks/"), "/conversions"), 10, 64)
 			f.gets = append(f.gets, id)
@@ -1118,7 +1121,7 @@ func TestConversionImportRefusesBadInputBeforeAnyRequest(t *testing.T) {
 		{"JSON object", `{"subid": 1}`, nil, "holds a JSON object", "Wrap the conversions"},
 		{"malformed JSON", `[{"subid": 1},`, nil, "not a JSON array of objects", "Each element"},
 		{"empty JSON array", `[]`, nil, "empty JSON array", "Export"},
-		{"header only", "subid,payout\n", nil, "no conversions", "Export"},
+		{"header only", "subid,payout\n", nil, "no rows under it", "Export"},
 		{"broken quote", "subid,payout\n1,\"4\n2,\"5\"x\n", nil, "not a readable CSV", "unbalanced quote"},
 		{"no subid column", "user,payout\n1,2\n", nil, "no subid column", "--subid-column"},
 		{"override names nothing", "subid,payout\n1,2\n", []string{"--payout-column", "commission"}, `the file's headers are: "subid", "payout"`, "Pass one of those headers"},

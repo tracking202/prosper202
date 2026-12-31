@@ -57,12 +57,6 @@ final class P202HarnessDb extends mysqli
 {
     public function real_escape_string(string $string): string
     {
-        // dl.php escapes the tracker's user_id first thing after its refresh;
-        // its rows carry this as user_id so the run ends there.
-        if ($string === 'p202-harness-stop') {
-            exit;
-        }
-
         return addslashes($string);
     }
 

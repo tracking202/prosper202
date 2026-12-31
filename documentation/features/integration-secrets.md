@@ -1,9 +1,9 @@
 # Integration secrets
 
-From 1.9.81 the secrets Prosper202 verifies incoming integration requests
+From 1.9.80 the secrets Prosper202 verifies incoming integration requests
 with are kept in one sealed store, `202_integration_secrets`, instead of in
 plaintext columns. The Shopify webhook secret is the first moved there; the
-upgrade to 1.9.81 moves every account's secret out of `202_users_pref` and
+upgrade to 1.9.80 moves every account's secret out of `202_users_pref` and
 drops that column.
 
 ## What the store does
@@ -59,9 +59,9 @@ What happens when the key is wrong:
   or opened, and the server log names the variable or file. Prosper202 never
   falls back to the database's key because the configured one failed.
 - A secret sealed with a key this process does not have is an error naming
-  the secret, the account and the key's id, never an empty secret. Shopify
-  webhooks are then answered with a failure Shopify retries, not as
-  unverified.
+  the secret, the account and the key's id, never an empty secret. A
+  webhook signed with it is then answered with a failure its platform
+  retries, not as unverified.
 - Once any secret is sealed with an external key, a process without that key
   refuses to save secrets with the database's key.
 
@@ -71,9 +71,11 @@ saved.
 
 ## What is not in the store yet
 
-The Shopify webhook secret is the first. These are still plaintext and move
-in later releases: the ClickBank, JVZoo, Zaxaa and PayKickstart keys, the
-IPQualityScore and RevContent credentials and the Slack webhook URL in
+The Shopify webhook secret was the first; the Stripe signing secrets and the
+Digistore24 passphrase have been kept here since those integrations were added.
+These are still plaintext and move
+in later releases: the other [integrations'
+secrets](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance) in
 `202_users_pref`; the DNI network API keys (`202_dni_networks.apiKey`); the
 LTV webhook and attribution export signing secrets. The Play Integrity
 credentials, destination and ad platform credentials, postback credentials

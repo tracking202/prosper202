@@ -23,7 +23,8 @@ final class ResponseTest extends TestCase
         }
 
         self::assertSame([
-            'recorded' => 200, 'reversed' => 200, 'duplicate' => 200, 'test' => 200, 'ignored' => 200,
+            'recorded' => 200, 'reversed' => 200, 'restored' => 200, 'duplicate' => 200, 'test' => 200,
+            'ignored' => 200,
             'no_click' => 200,
             'malformed' => 400, 'unsupported_body' => 415, 'unverified' => 403, 'ambiguous_account' => 409,
             'unknown_click' => 404,

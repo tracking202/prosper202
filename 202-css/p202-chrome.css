@@ -135,22 +135,17 @@ body {
     box-sizing: border-box;
 }
 
-/* The logo placement: an iframe served by Prosper202, 300x60, as the old
-   navbar had it. There is no second, static logo beside it. */
 .p202c-brand {
     flex-shrink: 0;
-    width: 300px;
-    max-width: 100%;
-    height: 60px;
-    overflow: hidden;
-    border-radius: 8px;
 }
 
-.p202c-brand iframe {
+.p202c-brand img {
     display: block;
-    width: 100%;
-    height: 60px;
-    border: 0;
+}
+
+/* There is one drawing of the logo: its lightness is flipped, its hues kept. */
+[data-bs-theme="dark"] .p202c-brand img {
+    filter: invert(1) hue-rotate(180deg);
 }
 
 .p202c-nav {

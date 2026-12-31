@@ -9,6 +9,7 @@ use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationQueue;
+use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\MinorUnits;
 use Prosper202\Destinations\OpenAiAdsDestination;
 
@@ -66,7 +67,7 @@ final class GoalValue
         $settings = $destination['settings'];
         $currency = RowCurrency::knownOf($this->conn, $userId);
         $strategy['value'] = 'profit';
-        $scope = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
+        $scope = DestinationStore::campaignsOf($settings);
         $hold = (int) $strategy['hold_days'];
         $recent = $this->judged($destination, $strategy, $now - self::DAYS * 86400, $now - $hold * 86400);
         $mature = $this->judged($destination, $strategy, $now - (self::DAYS + self::FOLLOW) * 86400, $now - self::FOLLOW * 86400);
@@ -101,7 +102,7 @@ final class GoalValue
     {
         $userId = (int) $destination['user_id'];
         $settings = $destination['settings'];
-        $campaigns = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
+        $campaigns = DestinationStore::campaignsOf($settings);
         $stmt = $this->conn->prepareRead('SELECT cl.conv_id, cl.conv_time, cl.campaign_id, cl.click_payout, cl.currency,'
             . ' COALESCE(c.merged_into_customer_id, cl.customer_id) AS customer_id'
             . ', cl.payable, cl.deleted, cl.superseded_reason, cl.reverses_conv_id'

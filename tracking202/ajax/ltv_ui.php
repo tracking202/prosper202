@@ -100,14 +100,16 @@ function p202_ltv_window_query(?array $time = null): array
 /**
  * KPI tile. $tone: '' | 'good' | 'bad'. Wrap a set in
  * <div class="p202-tiles">.
+ * $othersHtml is p202_ltv_others()'s lines, under the value.
  */
-function p202_ltv_stat(string $label, string $value, string $sub = '', string $tone = ''): string
+function p202_ltv_stat(string $label, string $value, string $sub = '', string $tone = '', string $othersHtml = ''): string
 {
     $toneClass = ['good' => ' is-good', 'bad' => ' is-bad'][$tone] ?? '';
 
     return '<div class="p202-tile' . $toneClass . '">'
         . '<div class="p202-tile__label">' . p202_ltv_esc($label) . '</div>'
         . '<div class="p202-tile__value">' . p202_ltv_esc($value) . '</div>'
+        . ($othersHtml !== '' ? '<div class="p202-tile__sub">' . $othersHtml . '</div>' : '')
         . ($sub !== '' ? '<div class="p202-tile__sub">' . p202_ltv_esc($sub) . '</div>' : '')
         . '</div>';
 }

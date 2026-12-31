@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\User;
 
+use Prosper202\Install\HeldFeatures;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Integrations\Registry;
+use Tests\Extension\ManifestFixture;
 use Tests\Support\ScratchDir;
 
 /**
@@ -38,8 +41,9 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
     ];
 
     private const PERMISSIONS = [
-        'access_to_api_integrations', 'access_to_personal_settings', 'access_to_settings', 'access_to_clickservers',
+        'access_to_api_integrations', 'access_to_personal_settings', 'access_to_settings',
         'view_attribution_reports', 'manage_attribution_models', 'add_users',
+        'access_to_campaign_data', 'access_to_setup_section',
     ];
 
     /** Forms posted only without their version: posted as rendered, each saves through a hosted service. */
@@ -97,7 +101,8 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
         self::row('202_ppc_networks', [
             'user_id' => self::USER, 'ppc_network_name' => 'posted back source', 'ppc_network_time' => time(),
         ]);
-        self::row('202_roles', ['role_id' => self::ROLE, 'role_name' => 'settings posted back test']);
+        // An Admin by name: the Extensions page is for Admins only.
+        self::row('202_roles', ['role_id' => self::ROLE, 'role_name' => 'Admin']);
         foreach (self::PERMISSIONS as $name) {
             $found = self::$db->query(
                 "SELECT permission_id FROM 202_permissions WHERE permission_description = '$name'"
@@ -156,7 +161,7 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
      * @param array<string, mixed> $post
      * @return array{out: string, status: int|null, flashes: list<array<string, mixed>>}
      */
-    private static function open(string $page, array $get, array $post = []): array
+    private static function open(string $page, array $get, array $post = [], string $opened = HeldFeatures::SHARED_BENCHMARKS): array
     {
         $env = [
             'P202_TEST_REPORT_USER' => (string) self::USER,
@@ -164,6 +169,8 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             'P202_TEST_GET' => (string) json_encode((object) $get),
             'P202_TEST_POST' => (string) json_encode((object) $post),
             'P202_TEST_SHOWN_SECRET' => self::SECRET,
+            // A held page has a settings form as well.
+            'P202_OPEN_FEATURES' => $opened,
             // The hosted services sit behind a proxy on a closed port, so nothing leaves the machine.
             'https_proxy' => self::CLOSED, 'HTTPS_PROXY' => self::CLOSED, 'http_proxy' => self::CLOSED,
             'HTTP_PROXY' => self::CLOSED, 'all_proxy' => '', 'ALL_PROXY' => '', 'no_proxy' => '', 'NO_PROXY' => '',
@@ -188,6 +195,18 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
         $end = json_decode(trim(substr($out, $at + strlen("\nP202-RUNNER-END "))), true, 8, JSON_THROW_ON_ERROR);
 
         return ['out' => substr($out, 0, $at), 'status' => $end['status'], 'flashes' => array_values($end['flashes'])];
+    }
+
+    public function testAHeldPageIsInNoMenuAndDrawsNothing(): void
+    {
+        $label = 'Shared Benchmarks';
+        self::assertStringContainsString($label, self::open('202-account/account.php', [])['out']);
+        self::assertStringContainsString('What you share', self::open('202-account/benchmarks.php', [])['out']);
+
+        $account = self::open('202-account/account.php', [], [], '')['out'];
+        self::assertStringContainsString('AI Skills', $account);
+        self::assertStringNotContainsString($label, $account);
+        self::assertStringNotContainsString('What you share', self::open('202-account/benchmarks.php', [], [], '')['out']);
     }
 
     /**
@@ -354,15 +373,28 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             'weighting_config' => ['half_life_hours' => 36],
             'lookback_days' => 45,
         ])['data']['model_id'];
+        // The Extensions page shows its settings form for an installed extension.
+        (new \Api\V3\Controllers\ExtensionsController(
+            self::$db,
+            self::USER,
+            \Api\V3\Auth::forSignedInUser(self::USER, self::$db)
+        ))->install([
+            'manifest' => ManifestFixture::json(['requires' => ['core_api' => 'v3']]),
+            'acknowledge_unsigned' => true,
+            'grant' => ['reports:read'],
+        ]);
         $pages = [
             ['202-account/account.php', []],
             ['202-account/api-integrations.php', []],
             ['202-account/administration.php', []],
-            ['202-account/clickservers.php', []],
             ['202-account/attribution.php', ['view' => 'models', 'edit' => (string) $model]],
             ['202-account/benchmarks.php', []],
             ['202-account/user-management.php', ['edit_user_id' => (string) self::EDITED]],
             ['202-account/agent-limits.php', []],
+            ['202-account/proposed-changes.php', []],
+            ['202-account/weekly-brief.php', []],
+            ['202-account/extensions.php', ['extension' => ManifestFixture::ID]],
+            ['202-account/referral.php', []],
         ];
         $problems = [];
         $posted = [];
@@ -392,8 +424,11 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             preg_match_all("/p202_account_shown_field\\(\\s*'([a-z0-9_]+)'/", $source, $m);
             $names = array_merge($names, $m[1]);
             if (str_ends_with($file, '/api-integrations.php')) {
-                preg_match_all("/'field' => '([a-z0-9_]+)'/", $source, $m);
-                $names = array_merge($names, $m[1]);
+                foreach (Registry::all() as $integration) {
+                    if ($integration->card !== null) {
+                        $names[] = $integration->secret->name;
+                    }
+                }
             }
         }
         $names = array_values(array_unique($names));

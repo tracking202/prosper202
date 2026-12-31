@@ -34,6 +34,8 @@ DB_HOST=${P202_DB_HOST:-}
 DB_PORT=${P202_DB_PORT:-}
 P202_API_KEY=${P202_API_KEY:-}
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=tests/Support/offline.sh
+. "$ROOT/tests/Support/offline.sh"
 
 if [ -z "$P202_API_KEY" ]; then
     echo "P202_API_KEY must be set: this pass creates its records through the API." >&2

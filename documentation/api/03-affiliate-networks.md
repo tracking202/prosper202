@@ -2,7 +2,7 @@
 
 Manage campaign categories (the API's `aff-networks`).
 
-Every path below is also served at `/categories` (from 1.9.81), and a request
+Every path below is also served at `/categories` (from 1.9.80), and a request
 may send `category_id` for `aff_network_id` and `category_name` for
 `aff_network_name`. Answers keep the `aff_` names. Sending both names of one
 field with different values is refused with 422.

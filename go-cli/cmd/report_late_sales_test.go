@@ -202,7 +202,7 @@ func TestLateSalesOnAnOlderServer(t *testing.T) {
 	if err == nil {
 		t.Fatal("a 404 succeeded")
 	}
-	if got := hintFor(err); !strings.Contains(got, "1.9.81") || !strings.Contains(got, "report timeseries") {
+	if got := hintFor(err); !strings.Contains(got, "1.9.80") || !strings.Contains(got, "report timeseries") {
 		t.Errorf("hint %q", got)
 	}
 }

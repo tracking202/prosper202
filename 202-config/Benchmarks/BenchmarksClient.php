@@ -18,7 +18,7 @@ use Prosper202\Http\FixedHostRoute;
  */
 final class BenchmarksClient
 {
-    public const DEFAULT_URL = 'https://my.tracking202.com/api/v3/benchmarks';
+    public const DEFAULT_URL = 'https://my.prosper202.com/api/v3/benchmarks';
 
     private readonly string $baseUrl;
     /** @var array<int, mixed> */

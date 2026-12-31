@@ -10,7 +10,7 @@ use Tests\Support\SourceScan;
 /**
  * K3QP: nothing sends the network tag. Adding a category, a DNI
  * network or a traffic source posted its name and the install hash to
- * my.tracking202.com/api/v2/tag/user/{hash}/{type}, with no timeout and the
+ * my.prosper202.com/api/v2/tag/user/{hash}/{type}, with no timeout and the
  * curl error echoed into the page; its only effects were an Intercom tag
  * (Intercom is gone) and a row nothing reads. Removed (owner, 2026-11-04).
  */

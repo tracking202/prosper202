@@ -12,7 +12,7 @@ use Prosper202\Security\IntegrationSecretStore;
  * An account's Shopify webhook signing secret: the key a store's admin
  * webhooks are signed with (Settings › Notifications › Webhooks, "Your
  * webhooks will be signed with …"), or a custom app's client secret. Kept
- * sealed in the integration secrets store under NAME (the 1.9.81 upgrade
+ * sealed in the integration secrets store under NAME (the 1.9.80 upgrade
  * moved it there from 202_users_pref) and never served back. The page and
  * PUT /users/{id}/preferences write it through parse(), and the endpoint
  * reads it through stored(), so what is stored is what verifies. One

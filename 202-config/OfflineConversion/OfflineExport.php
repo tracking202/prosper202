@@ -6,11 +6,16 @@ namespace Prosper202\OfflineConversion;
 
 use Prosper202\Attribution\CountedAmount;
 use Prosper202\Click\AdClickIdColumns;
+use Prosper202\Consent\RecordedYes;
+use Prosper202\Conversion\BotHold;
 use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\DataEngine\IpAddressSql;
 use Prosper202\Database\Connection;
+use Prosper202\Http\EuropeanVisitor;
 use Prosper202\Report\AccountZone;
 
 /**
@@ -32,6 +37,10 @@ use Prosper202\Report\AccountZone;
  *    destinations apply): counted and left out. A refusal that cannot be
  *    read (the 1.9.80 upgrade has not made its table or column) fails the
  *    export: no file is made that could hold a refused visitor;
+ *  - in a Google file, a visitor who may be in Europe only with their own
+ *    yes recorded for the click (RecordedYes), whose consent columns say
+ *    that yes and not what the account states (FileLines): the yes the
+ *    Google destinations ask for, but the privacy setting is not read here;
  *  - only when the conversion named its click (MatchMethod::namesTheClick():
  *    CLICK_ID, the postback, pixel, API call or upload named it; AD_CLICK_ID,
  *    a postback sent back the ad click id the click carries; COOKIE, a
@@ -62,8 +71,13 @@ final class OfflineExport
      */
     public const HOLD = 6 * 3600;
 
-    public function __construct(private Connection $conn)
+    /** @var \Closure(string): bool */
+    private \Closure $mayBeEuropean;
+
+    /** @param (callable(string): bool)|null $mayBeEuropean EuropeanVisitor::forMany() by default */
+    public function __construct(private Connection $conn, ?callable $mayBeEuropean = null)
     {
+        $this->mayBeEuropean = \Closure::fromCallable($mayBeEuropean ?? EuropeanVisitor::forMany());
     }
 
     /**
@@ -86,10 +100,10 @@ final class OfflineExport
             self::put($handle, $format->header());
         }
 
-        [$sql, $types, $values] = self::query($options, $userId);
+        [$sql, $types, $values] = self::query($options, $userId, ConfirmedBy::columnPresent($this->conn));
         $stmt = $this->conn->prepareRead($sql);
         $this->conn->bind($stmt, $types, $values);
-        $lines = new FileLines($options, $zone, $currency, $handle);
+        $lines = new FileLines($options, $zone, $currency, $handle, $this->mayBeEuropean);
         $this->conn->eachRow($stmt, static function (array $row) use ($lines): void {
             $lines->add($row);
         });
@@ -145,6 +159,10 @@ final class OfflineExport
         if (StoredRow::nullableInt($row, 'owned') !== 1) {
             return LeftOut::NOT_ACCOUNTS_CLICK;
         }
+        // Asked of the same conversions; anything but a no holds it back.
+        if (StoredRow::nullableInt($row, 'bot_held') !== 0) {
+            return LeftOut::BOT_CLICK;
+        }
         if ($clickTime > $options->now - self::HOLD) {
             return LeftOut::CLICK_TOO_RECENT;
         }
@@ -189,7 +207,7 @@ final class OfflineExport
      *
      * @return array{0: string, 1: string, 2: list<int|string>}
      */
-    public static function query(ExportOptions $options, int $userId): array
+    public static function query(ExportOptions $options, int $userId, bool $confirmedByRecorded = true): array
     {
         // Each id as GET /clicks reads it, one value per click however many
         // 202_google rows it has (AdClickIdColumns::sql()), so a conversion is
@@ -215,9 +233,16 @@ final class OfflineExport
             . ' ' . ConsentWithheld::refusedSql() . ' AS refused,'
             . ' COALESCE(cn.conversion_name, dn.conversion_name) AS conversion_name,'
             . " CASE WHEN cl.match_method IN ($named) AND cl.click_time BETWEEN ? AND ?"
-            . ' THEN EXISTS (SELECT 1 FROM 202_clicks AS oc WHERE oc.click_id = cl.click_id AND oc.user_id = cl.user_id'
-            . ' AND oc.click_time BETWEEN ? AND ?) END AS owned'
+            . ' THEN EXISTS (SELECT 1 FROM 202_clicks AS oc FORCE INDEX (click_id) WHERE oc.click_id = cl.click_id AND oc.user_id = cl.user_id'
+            . ' AND oc.click_time BETWEEN ? AND ?) END AS owned,'
+            . " CASE WHEN cl.match_method IN ($named) AND cl.click_time BETWEEN ? AND ?"
+            . ' THEN ' . BotHold::heldSql($confirmedByRecorded) . ' END AS bot_held'
+            . ($options->format->takesConsent()
+                ? ', ' . IpAddressSql::address('ip', 'ip6') . ' AS ip_address, ' . RecordedYes::sql() . ' AS recorded_yes' : '')
             . ' FROM 202_conversion_logs AS cl'
+            . ($options->format->takesConsent()
+                ? ' LEFT JOIN 202_clicks_advance AS ca ON ca.click_id = cl.click_id LEFT JOIN 202_ips AS ip ON ip.ip_id = ca.ip_id'
+                    . IpAddressSql::join('ip', 'ip6') : '')
             . ' ' . CountedAmount::reversalsJoin('cl')
             . ' LEFT JOIN 202_offline_conversion_names AS cn ON cn.user_id = cl.user_id AND cn.platform = ?'
             . ' AND cn.aff_campaign_id = cl.campaign_id'
@@ -225,8 +250,9 @@ final class OfflineExport
             . ' AND dn.aff_campaign_id = 0'
             . ' WHERE cl.user_id = ? AND cl.reverses_conv_id IS NULL AND cl.conv_time >= ? AND cl.conv_time <= ?';
         $platform = $options->format->platform();
-        $types = 'iiiissiii';
+        $types = 'iiiiiiiissiii';
         $values = [
+            $oldest, $options->now, $oldest, $options->now,
             $oldest, $options->now, $oldest, $options->now,
             $platform, $platform, $userId, $options->from(), $options->now,
         ];

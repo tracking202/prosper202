@@ -11,7 +11,7 @@ use Prosper202\Rotator\CriterionRepair;
 
 /**
  * Criterion values the API stored as sent before 1.9.79 are stored as the
- * writers store them (Criterion::normalize()) by the 1.9.81 rung: each
+ * writers store them (Criterion::normalize()) by the 1.9.80 rung: each
  * rewrite logged, a value already stored that way left alone, and a second
  * run a no-op that logs nothing.
  *
@@ -166,11 +166,11 @@ final class CriterionRepairIntegrationTest extends TestCase
         );
     }
 
-    public function testTheUpgradeFrom1980StoresTheValuesAsTheWritersDo(): void
+    public function testTheUpgradeFrom1979StoresTheValuesAsTheWritersDo(): void
     {
         $ids = self::seed();
         self::q('DELETE FROM 202_version');
-        self::row('202_version', ['version' => '1.9.80']);
+        self::row('202_version', ['version' => '1.9.79']);
 
         $proc = proc_open(
             [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', dirname(__DIR__) . '/Upgrade/fixtures/ladder-runner.php'],

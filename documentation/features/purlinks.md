@@ -103,8 +103,8 @@ and hyphens, so networks that limit SubID length or characters accept it. The
 signature means nobody can write a SubID that moves a click's conversion to
 another offer. It does not expire while the click exists. Everything that
 takes a SubID back accepts it and credits its offer: `gpb.php`, `pb.php`,
-`gpx.php`, `upx.php`, the ClickBank, JVZoo, PayKickstart, Zaxaa and Shopify
-notifications, revenue uploads and Update Subids. `pb.php` also checks that it
+`gpx.php`, `upx.php`, the payment platforms'
+[notifications](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance), revenue uploads and Update Subids. `pb.php` also checks that it
 names the postback's own campaign. A SubID whose signature does not match
 records nothing.
 
@@ -158,8 +158,8 @@ Use the **With the deferred pixel** version of the landing page code (it adds
 3. When the click converts, the page fires the traffic source's browser
    pixels (image, iframe, script and raw code types) with that conversion's
    `[[payout]]` and `[[transactionid]]`. Any conversion counts, as in 1.9.56:
-   a network's postback, a ClickBank, JVZoo, PayKickstart or Zaxaa
-   notification, the API or an upload.
+   a network's postback, a payment platform's notification, the API or an
+   upload.
 
 Each conversion fires once. A conversion recorded by a browser pixel (on the
 offer's thank-you page) already fired its pixels where it happened and does

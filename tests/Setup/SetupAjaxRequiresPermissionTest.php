@@ -20,8 +20,8 @@ use PHPUnit\Framework\TestCase;
  * name, and in each, the statement right after the top-level
  * `AUTH::require_user();`. That statement must be a call of
  * `AUTH::require_permissions(...)` whose arguments are string literals
- * including access_to_setup_section (and, for the variables endpoint,
- * remove_traffic_source, the gate its button sits behind). "Right after, at
+ * including access_to_setup_section (what custom_variables.php asks beyond
+ * it, to remove, is SourceVariablesRolesServedIntegrationTest's). "Right after, at
  * the top level" is the whole claim: nothing can run between the session
  * check and the permission check, and no condition can skip it. A file with
  * no top-level `AUTH::require_user();`, or with more than one, is refused
@@ -31,11 +31,6 @@ use PHPUnit\Framework\TestCase;
 final class SetupAjaxRequiresPermissionTest extends TestCase
 {
     private const ROOT = __DIR__ . '/../../';
-
-    /** Endpoints whose page gates them by more than the section. */
-    private const ALSO = [
-        'custom_variables.php' => ['remove_traffic_source'],
-    ];
 
     /** @return list<string> */
     private static function endpoints(): array
@@ -64,8 +59,7 @@ final class SetupAjaxRequiresPermissionTest extends TestCase
             $path = self::ROOT . 'tracking202/ajax/' . $name;
             self::assertFileExists($path, "a Setup page posts to ajax/$name");
             $asked = self::permissionsAskedFirst((string) file_get_contents($path), $name);
-            $need = array_merge(['access_to_setup_section'], self::ALSO[$name] ?? []);
-            self::assertSame([], array_values(array_diff($need, $asked)), "ajax/$name must call AUTH::require_permissions(" . implode(', ', array_map(static fn ($p) => "'$p'", $need)) . ') right after AUTH::require_user();');
+            self::assertContains('access_to_setup_section', $asked, "ajax/$name must call AUTH::require_permissions('access_to_setup_section') right after AUTH::require_user();");
         }
     }
 

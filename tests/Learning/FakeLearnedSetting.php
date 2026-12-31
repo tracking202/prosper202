@@ -26,6 +26,12 @@ final class FakeLearnedSetting implements LearnedSetting
     public float $learnedThreshold = 7.5;
     /** An account whose fit never finishes: learn() waits for the deadline and runs out of time. */
     public ?int $slowFor = null;
+    /** @var array<int, int> subjects() calls by account */
+    public array $listingsFor = [];
+    /** An account whose listing uses all the time there is: it then runs out of time, or answers late. */
+    public ?int $slowListingFor = null;
+    public bool $listsLate = false;
+    public bool $listingThrows = false;
     /** Called inside learn(), before it answers: a test's way to act while a learner runs. */
     public ?\Closure $duringLearn = null;
 
@@ -59,6 +65,19 @@ final class FakeLearnedSetting implements LearnedSetting
 
     public function subjects(LearningContext $ctx): array
     {
+        $this->listingsFor[$ctx->userId] = ($this->listingsFor[$ctx->userId] ?? 0) + 1;
+        if ($this->listingThrows) {
+            throw new \RuntimeException('the fake listing failed');
+        }
+        if ($this->slowListingFor === $ctx->userId) {
+            while ($ctx->secondsLeft() > 0.05) {
+                usleep(20000);
+            }
+            if (!$this->listsLate) {
+                throw new \Prosper202\Learning\LearningOutOfTime('out of time');
+            }
+        }
+
         return $this->subjects ?? [Subject::account()];
     }
 

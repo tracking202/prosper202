@@ -31,8 +31,9 @@
  * jQuery is used for the requests, as the classic reports did: the v2 shell
  * attaches the session token to every same-origin jQuery POST (template.php),
  * and jQuery runs the inline scripts of a fragment it inserts. Everything
- * runs from DOMContentLoaded, after the deferred libraries (Highcharts,
- * Tablesort, p202-ui.js) have loaded — the porting rule in ui-standard.md.
+ * runs from DOMContentLoaded, after the deferred scripts (Tablesort,
+ * p202-ui.js) have loaded — the porting rule in ui-standard.md. Highcharts is
+ * loaded by the first chart (window.p202charts(), chart.theme.js).
  */
 (function () {
     'use strict';
@@ -232,7 +233,16 @@
             element.textContent = 'The chart could not be read.';
             return;
         }
-        window.Highcharts.chart(element, config);
+        window.p202charts().then(function (Highcharts) {
+            /* The report may have been drawn again while the library came. */
+            if (element.isConnected) {
+                Highcharts.chart(element, config);
+            }
+        }, function () {
+            element.innerHTML = '<div class="alert alert-danger p202-flash" role="alert"><i class="bi bi-x-circle"></i>'
+                + '<div class="p202-flash__body">The chart could not be drawn: its library, Highcharts, did not load from its own site. '
+                + 'The rest of this report is complete. Reload the page to try again.</div></div>';
+        });
     }
 
     document.addEventListener('change', function (event) {
@@ -363,7 +373,6 @@
     function spy(panel) {
         var url = panel.getAttribute('data-p202-report');
         var latestTime = 0;
-        var latestId = 0;
         var inFlight = null;
         var status = document.querySelector('[data-p202-spy-status]');
 
@@ -371,10 +380,8 @@
             var marker = root.querySelector('[data-p202-spy-latest]');
             if (marker) {
                 var time = parseInt(marker.getAttribute('data-time'), 10);
-                var id = parseInt(marker.getAttribute('data-id'), 10);
-                if (time > latestTime || (time === latestTime && id > latestId)) {
+                if (time > latestTime) {
                     latestTime = time;
-                    latestId = id;
                 }
             }
         }
@@ -399,7 +406,6 @@
             var params = {};
             if (latestTime > 0) {
                 params.since = latestTime;
-                params.since_id = latestId;
             }
             inFlight = window.jQuery.get(url, params)
                 .done(function (html) {
@@ -416,7 +422,9 @@
                         return;
                     }
                     /* New rows arrive as bare <tr>s, and the newest-click
-                       marker as a hidden row, so a table body parses them. */
+                       marker as a hidden row, so a table body parses them.
+                       The newest click's second is sent again, so the clicks
+                       already shown are skipped. */
                     var holder = document.createElement('tbody');
                     holder.innerHTML = html;
                     cursor(holder);

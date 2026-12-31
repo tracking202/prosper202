@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Click;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickId;
 use Prosper202\Click\ClickRecordBuilder;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Click\ParallelTrackingClick;
@@ -260,6 +261,31 @@ final class GoogleRowsReadOncePerClickIntegrationTest extends TestCase
         self::assertNull(ParallelTrackingClick::find($conn, self::USER, self::LANDING_PAGE, 'G-NONE', self::IP, time()));
     }
 
+    /** The view's click is the latest that carries its gclid: an edge click's id is above every later one. */
+    public function testParallelTrackingTakesTheLatestClickNotTheHighestId(): void
+    {
+        $conn = new Connection(self::requireScratch());
+        $edge = ClickId::EDGE_FIRST + self::USER;
+        (new MysqlClickRepository($conn))->recordClick(ClickRecordBuilder::fromLegacyArray([
+            'user_id' => (string) self::USER,
+            'click_time' => (string) (time() - 300),
+            'landing_page_id' => (string) self::LANDING_PAGE,
+            'ip_id' => (string) self::IP,
+            'click_id_public' => (string) ($edge + 1000),
+            'gclid' => 'G-ONE',
+        ], $edge));
+        try {
+            self::assertSame(
+                self::ONE,
+                ParallelTrackingClick::find($conn, self::USER, self::LANDING_PAGE, 'G-ONE', self::IP, time())?->clickId
+            );
+        } finally {
+            foreach (self::CLICK_TABLES as $table) {
+                self::q("DELETE FROM $table WHERE click_id = $edge");
+            }
+        }
+    }
+
     /** The Visitors download, run as the signed-in account (tests/Setup/fixtures/page-runner.php). */
     public function testTheVisitorsDownloadListsEachClickOnceWithEachValue(): void
     {
@@ -334,7 +360,13 @@ final class GoogleRowsReadOncePerClickIntegrationTest extends TestCase
     {
         require_once __DIR__ . '/../Config/fixtures/lift-function.php';
         $connect2 = __DIR__ . '/../../202-config/connect2.php';
-        foreach (['replaceTrackerPlaceholders', 'replaceClickPlaceholders', 'p202ClickUrlTokens', 'replaceTokens'] as $name) {
+        $shared = __DIR__ . '/../../202-config/functions-shared.php';
+        foreach (['p202PreparedRow', 'p202PreparedRead', 'p202ThroughCache'] as $name) {
+            if (!function_exists($name)) {
+                eval(lift_function($shared, $name));
+            }
+        }
+        foreach (['p202FillReferralToken', 'replaceTrackerPlaceholders', 'replaceClickPlaceholders', 'p202ClickUrlTokens', 'replaceTokens'] as $name) {
             if (!function_exists($name)) {
                 eval(lift_function($connect2, $name));
             }
@@ -342,6 +374,9 @@ final class GoogleRowsReadOncePerClickIntegrationTest extends TestCase
         if (!function_exists('record_mysql_error')) {
             eval('function record_mysql_error($db, $sql = null, ?string $error = null): never'
                 . ' { throw new \RuntimeException((string) $error . ": " . $db->error); }');
+        }
+        if (!function_exists('systemHash')) {
+            eval('function systemHash(): string { return "install-a"; }');
         }
         if (!function_exists('p202ProvenInstallToken')) {
             eval('function p202ProvenInstallToken($clickId): string { return ""; }');

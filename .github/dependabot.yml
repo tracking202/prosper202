@@ -25,7 +25,9 @@ updates:
   # The Dockerfile pins its PHP base to a patch release, so a PHP security
   # release reaches the image only through a bump: daily, because one can
   # follow a disclosure within hours. A move to another minor (8.4) is a
-  # runtime upgrade to make deliberately, not a bump.
+  # runtime upgrade to make deliberately, not a bump. The composer stage is
+  # pinned by version and digest, so each release comes as a bump of both;
+  # Composer 3 would be a migration, not a bump.
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -35,11 +37,14 @@ updates:
         update-types:
           - version-update:semver-major
           - version-update:semver-minor
+      - dependency-name: composer
+        update-types:
+          - version-update:semver-major
 
   # Composer: the release zip and the image install exactly composer.lock, so
   # a fix in a PHP library reaches installs only through a lock bump. Minor
   # and patch releases come grouped, one pull request a week. A new major
-  # (Slim 4, Symfony 7) comes as a pull request of its own: it is a migration
+  # (Symfony 7) comes as a pull request of its own: it is a migration
   # to plan, so close it with `@dependabot ignore this major version` rather
   # than merge it as a bump. Majors are not ignored here, because an ignore
   # rule could also hold back a security update that only a major carries.
@@ -57,9 +62,8 @@ updates:
           - minor
           - patch
 
-  # The Go CLI (go-cli/, the only Go module in the tree). Its binaries ship
-  # in the release zip, so the same grouping and the same rule for majors
-  # apply. These are module bumps, not toolchain releases: a Go release is
+  # The Go CLI (go-cli/; agent/, the other Go module, has no dependencies). Its binaries ship in the release
+  # zip, so the same grouping and the same rule for majors apply. These are module bumps, not toolchain releases: a Go release is
   # bumped by hand (the `go` line in go.mod and every workflow's go-version),
   # and govulncheck in dependency-audit.yml fails when the pinned Go has a
   # known vulnerability the CLI reaches.
@@ -72,3 +76,14 @@ updates:
         update-types:
           - minor
           - patch
+
+  # The discovery eval (tests/model-eval), which ships nowhere: one pull
+  # request a month is enough.
+  - package-ecosystem: gomod
+    directory: /tests/model-eval
+    schedule:
+      interval: monthly
+    groups:
+      model-eval:
+        patterns:
+          - "*"

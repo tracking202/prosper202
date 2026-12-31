@@ -727,3 +727,75 @@ update a lander
 change a lander
 modify a lander
 edit lander settings
+
+[landing-page send-to-winner]
+End a landing page's split test: show every visitor the variant that won
+send everyone to the winning landing page
+the lander test is over, use the winner
+end the landing page split test
+make the winning variant the only one
+variant b won, give it all the traffic
+finish the lander test and keep the best page
+promote the winning landing page version
+stop showing the losing landing page
+the new headline won on page 5, show it to everybody
+give the winning page 100 percent
+close the page a/b test in favor of the winner
+landing page test has a winner, switch to it
+all visitors should see the better page now
+roll out the winning lander
+use the winning lander for everyone
+stop the page test and keep the winner
+landing page a won, send all traffic there
+make version b the only page people see
+the page test has a clear winner, roll it out
+finish the split test on landing page 3
+winner gets all visitors on the lander
+drop the losing variants of my page to zero
+the new page converts better for sure, move everyone to it
+apply the result of the landing page test
+show what sending everyone to the winner would do
+wrap up the headline test on the page
+landing-page send-to-winner
+send everyone to the winner
+end a split test
+keep the winning landing page variant
+turn off the losing variant
+Once a split test's result is certain (the split-test verdict is winner or control, at 95%), this
+sets the winner's weight to 100 and every other version's to 0. Nothing is removed: the answer lists
+each weight as it was (from), and setting those again brings the weights back. The results count from
+each change on, so the ones so far do not come back with them.
+winner takes all on page 12
+end page 7's test
+headline-b wins, 100 percent please
+all traffic to the winning lander variant
+stop splitting visitors on the landing page
+retire the losing page version
+crown variant c on lander 9
+finalize the lander test
+set the loser's weight to zero on my landing page
+page test finished, keep green-button
+send visitors only to the best lander version
+dry run: page 12, winner headline-b
+switch the lander over to its proven variant
+finish page experiment, winner is short-form
+no more visitors for the losing lander
+move the whole page audience to version b
+landing page winner to 100
+close out the lander's variant test
+The split test on our quiz page says version B wins with 97 percent certainty. Stop testing and show B to every visitor from now on.
+We've been running two headlines on landing page 12 for three weeks and the result is in. Everybody should get headline-b.
+i don't want half of my paid visitors to see the worse page any longer now that the test is certain, so give the winner everything
+Page 4 has three variants and long-copy came out on top. Put it at a hundred percent and the other two at nothing.
+Before you change the weights on the lander, show me what they'd become if the winning version got all the traffic.
+The original page beat the new design, sadly. End the test on that lander and let everyone see the original again.
+Our designer's variant is ahead for certain according to the test result on the landing page. Roll it out to the full audience.
+As an agent you read the split test for page 31 and it said winner. Now act on it and end the test, naming the variant.
+The test on the pre-sell page is done, there's nothing left to learn from it. Keep the variant that converts best and drop the rest.
+I only want this to go through if the landing page test is still certain. If so, send all visitors to video-top.
+don't delete the losing pages because we may need them again, simply stop sending people to them and use the winner of the page test
+Black Friday is tomorrow, and page 18's test finished today with a clear result. Make sure that all visitors see the winning version by then.
+lander b/c test over, b for all
+conclude the split on page 22
+the better page for everyone
+pick up the page test result and apply it

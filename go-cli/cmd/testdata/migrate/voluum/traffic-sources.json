@@ -1,0 +1,55 @@
+{
+ "trafficSources": [
+  {
+   "id": "00000000-0000-4000-8000-000000000011",
+   "name": "PropellerAds",
+   "deleted": false,
+   "clickIdVariable": {
+    "parameter": "visitor_id",
+    "placeholder": "${SUBID}"
+   },
+   "costVariable": {
+    "parameter": "cost",
+    "placeholder": "{cost}"
+   },
+   "customVariables": [
+    {
+     "index": 1,
+     "name": "Zone",
+     "parameter": "zoneid",
+     "placeholder": "{zoneid}"
+    },
+    {
+     "index": 2,
+     "name": "Campaign",
+     "parameter": "campaignid",
+     "placeholder": "{campaignid}"
+    },
+    {
+     "index": 5,
+     "name": "Browser",
+     "parameter": "browser",
+     "placeholder": "{browser}"
+    }
+   ],
+   "postbackUrl": "https://ad.propellerads.com/conversion.php?aid=1&visitor_id={externalid}&payout={payout}&b={browser}"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000012",
+   "name": "Google Ads",
+   "deleted": false,
+   "clickIdVariable": {
+    "parameter": "gclid",
+    "placeholder": "{gclid}"
+   },
+   "customVariables": [
+    {
+     "index": 1,
+     "name": "Keyword",
+     "parameter": "keyword",
+     "placeholder": "{keyword}"
+    }
+   ]
+  }
+ ]
+}

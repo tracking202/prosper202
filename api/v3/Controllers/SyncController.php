@@ -19,14 +19,17 @@ use Api\V3\Support\SyncFailure;
 use Api\V3\Support\SyncProfileKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\RequestFlag;
+use Prosper202\Audit\AuditRecord;
 
 class SyncController
 {
+    use \Api\V3\Support\AuditsFileWrites;
+
     private readonly SyncEngine $engine;
     private readonly ServerStateStore $store;
 
     /** The statuses a job ends in: it runs no more, and keeps no key. */
-    private const FINISHED = ['succeeded', 'failed', 'cancelled', 'partial'];
+    private const FINISHED = ServerStateStore::FINISHED_JOB_STATUSES;
 
     /**
      * How long a job may read 'running' with no process holding its lock
@@ -192,8 +195,12 @@ class SyncController
         // (SyncProfileKeys); the request hash is of the request as sent.
         $jobPayload['source'] = $this->keys()->seal($jobPayload['source'], 'source');
         $jobPayload['target'] = $this->keys()->seal($jobPayload['target'], 'target');
-        $mayStand = true;
-        $job = $this->store->createJob($jobPayload, $this->userId);
+        $jobId = bin2hex(random_bytes(16));
+        $job = $this->audited('sync-jobs', $jobId, AuditRecord::CREATE, function () use (&$mayStand, $jobPayload, $jobId): array {
+            $mayStand = true;
+
+            return $this->store->createJob($jobPayload, $this->userId, $jobId);
+        });
         $job['attempts'] = 0;
         $job['max_attempts'] = $jobPayload['max_attempts'];
         $job['next_run_at'] = time();
@@ -201,7 +208,6 @@ class SyncController
         $this->store->saveJob($job);
         $this->store->incrementMetric('jobs_started', 1);
 
-        $jobId = (string)$job['job_id'];
         $this->store->appendJobEvent($jobId, 'info', 'Job queued', ['entity' => $jobPayload['entity']]);
 
         return ['data' => $this->sanitizeJobForResponse($job)];
@@ -229,6 +235,7 @@ class SyncController
             return ['data' => $this->sanitizeJobForResponse($job)];
         }
 
+        $this->auditLine('sync-jobs', $jobId, 'cancel');
         $job['cancel_requested'] = true;
         if ((string)($job['status'] ?? '') === 'queued') {
             $job['status'] = 'cancelled';
@@ -278,14 +285,15 @@ class SyncController
         $limit = QueryInt::param($payload, 'limit', 10, 1, 100, 'queued jobs to run');
         // A run whose process died left its job 'running', and this picks up
         // only queued ones: without this it read 'running' for ever.
-        $all = array_map(fn (array $job): array => $this->failIfAbandoned($job), $this->store->listJobs([], 0));
+        $all = array_map(fn (array $job): array => $this->failIfAbandoned($job), $this->store->listUnsettledJobs());
         // A job that ended before 1.9.79 still holds both keys as sent; a
-        // finished job needs none.
+        // finished job needs none. Settled, later runs skip it unopened.
         foreach ($all as $job) {
-            if (in_array((string)($job['status'] ?? ''), self::FINISHED, true) && self::holdsKey($job)) {
-                $this->store->saveJob(self::withoutKeys($job));
+            if (in_array((string)($job['status'] ?? ''), self::FINISHED, true)) {
+                $this->settleEnded((string)$job['job_id']);
             }
         }
+        $this->store->pruneSettledJobs();
         $jobs = array_slice(array_values(array_filter(
             $all,
             static fn (array $job): bool => (string)($job['status'] ?? '') === 'queued'
@@ -428,6 +436,31 @@ class SyncController
         return ['data' => $record];
     }
 
+    /**
+     * Settle a job read as ended, under its run's lock: a run saves its end
+     * before its audit and can still requeue it, so a job a run holds is
+     * left to a later worker run, and the status is read again inside.
+     */
+    private function settleEnded(string $jobId): void
+    {
+        $release = $this->store->tryJobLock($jobId);
+        if ($release === null) {
+            return;
+        }
+        try {
+            $job = $this->store->getJob($jobId);
+            if ($job === null || !in_array((string)($job['status'] ?? ''), self::FINISHED, true)) {
+                return;
+            }
+            if (self::holdsKey($job)) {
+                $this->store->saveJob(self::withoutKeys($job));
+            }
+            $this->store->settleJob($jobId);
+        } finally {
+            $release();
+        }
+    }
+
     private function runJobInternal(string $jobId): array
     {
         $job = $this->store->getJob($jobId);
@@ -464,6 +497,7 @@ class SyncController
                 $this->appendAuditForJob($job);
                 return $job;
             }
+            $this->auditLine('sync-jobs', $jobId, 'run');
 
             $request = is_array($job['request'] ?? null) ? $job['request'] : [];
             $source = is_array($request['source'] ?? null) ? $request['source'] : [];
@@ -795,7 +829,7 @@ class SyncController
     }
 
     /**
-     * When the job's run started. A job that started before 1.9.81 has no
+     * When the job's run started. A job that started before 1.9.80 has no
      * running_since; its last save was the start or a later cancel, so
      * updated_at stands in, at worst late.
      *

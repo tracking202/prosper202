@@ -29,6 +29,7 @@ final class ConsentVersionWritersTest extends TestCase
     private const NAMED = [
         '202-config/Messaging/ConsentPolicy.class.php' => 'the one writer of the 202_users_pref versions',
         '202-config/Messaging/MessagingService.class.php' => 'reads them, and stamps its own events and snapshot with the version they were captured under',
+        '202-config/Audit/AuditTables.php' => 'left out of the audit log\'s field names; never written there',
         '202-config/User/ServedPreferences.php' => 'served by GET /users/{id}/preferences, never written there',
         '202-config/Database/Tables/UserTables.php' => 'the column definitions',
         '202-config/Database/Tables/CoreTables.php' => 'the messaging tables\' capture stamp',

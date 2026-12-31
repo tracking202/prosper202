@@ -6,6 +6,8 @@ namespace Tests\OfflineConversion;
 
 use Api\V3\Controllers\ClicksController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\BotHold;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
@@ -88,7 +90,8 @@ final class OfflineExportIntegrationTest extends TestCase
         }
         $tables = ['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_click_latest_visits', '202_aff_campaigns',
             '202_attribution_pending', '202_dataengine', '202_google', '202_offline_conversion_names',
-            '202_offline_conversion_feeds', '202_notification_pending', '202_click_consent_refusals'];
+            '202_offline_conversion_feeds', '202_notification_pending', '202_click_consent_refusals', '202_consent_records', '202_clicks_advance', '202_ips',
+            '202_ips_v6', '202_clicks_filter_reason'];
         foreach ($tables as $t) {
             self::assertTrue(self::$db->query('TRUNCATE TABLE ' . $t), $t . ': ' . self::$db->error);
         }
@@ -158,9 +161,11 @@ final class OfflineExportIntegrationTest extends TestCase
     }
 
     /** @return array{0: list<string>, 1: \Prosper202\OfflineConversion\ExportSummary} the file's lines and its summary */
-    private function file(ExportOptions $options, int $user = self::USER): array
+    private function file(ExportOptions $options, int $user = self::USER, ?callable $mayBeEuropean = null): array
     {
-        [$handle, $summary] = OfflineFile::write(new Connection(self::$db), $user, $options);
+        // Outside Europe unless the test is about who may be in it.
+        $region = $mayBeEuropean ?? static fn (string $ip): bool => false;
+        [$handle, $summary] = OfflineFile::write(new Connection(self::$db), $user, $options, $region);
         rewind($handle);
         $text = (string) stream_get_contents($handle);
         fclose($handle);
@@ -293,6 +298,57 @@ final class OfflineExportIntegrationTest extends TestCase
      * upgrade) makes no file at all, rather than one that could hold a
      * visitor who refused (CLAUDE.md #11).
      */
+    public function testAGoogleFileHoldsAPossiblyEuropeanVisitorOnlyOnTheirRecordedYes(): void
+    {
+        // 100 no record, 101 a yes, 102 a yes and a withdrawal, 103 another account's yes, 104 an IPv6 visitor's yes,
+        // 105 outside Europe, 106 no address stored.
+        // Google Consent Mode: 107 ad_storage alone, 108 ad_user_data too, 109 that taken back.
+        foreach (range(100, 109) as $id) {
+            $this->click($id, 7, ['gclid' => 'EAIaIQ_' . $id, 'msclkid' => str_pad((string) $id, 32, '0')]);
+            $this->record($id, MatchMethod::CLICK_ID, ['payout' => (string) $id, 'conv_time' => $this->now - 86400 + $id]);
+        }
+        self::fixture("INSERT INTO 202_ips_v6 SET ip_id = 3, ip_address = INET6_ATON('2001:db8::7')");
+        self::fixture("INSERT INTO 202_ips (ip_id, ip_address) VALUES (1, '198.51.100.7'), (2, '203.0.113.5'), (4, '3')");
+        self::fixture('INSERT INTO 202_clicks_advance (click_id, ip_id) VALUES (100, 1), (101, 1), (102, 1), (103, 1), (104, 4), (105, 2), (107, 1), (108, 1), (109, 1)');
+        self::fixture("INSERT INTO 202_consent_records (user_id, click_id, landing_page_id, choice, source, created_at) VALUES
+            (1, 101, 1, 'granted', 'page', 1), (1, 102, 1, 'granted', 'page', 1), (1, 102, 1, 'withdrawn', 'page', 2),
+            (2, 103, 1, 'granted', 'page', 1), (1, 104, 1, 'granted', 'page', 1), (1, 107, 1, 'granted', 'consent_mode', 1),
+            (1, 108, 1, 'granted', 'consent_mode_ads', 1),
+            (1, 109, 1, 'granted', 'consent_mode_ads', 1), (1, 109, 1, 'granted', 'consent_mode', 2)");
+        $this->names();
+        $asked = [];
+        $region = static function (string $ip) use (&$asked): bool {
+            $asked[$ip] = true;
+
+            return $ip !== '203.0.113.5';
+        };
+        $consent = function (Format $format, ?Consent $userData, ?Consent $personalization) use ($region): array {
+            [$lines, $summary] = $this->file(new ExportOptions($format, 30, $this->now, null, null, null, $userData, $personalization), self::USER, $region);
+            $cells = [];
+            foreach ($lines as $line) {
+                $line = explode(',', $line);
+                if (str_starts_with($line[0], 'EAIaIQ_')) {
+                    $cells[(int) substr($line[0], 7)] = implode('/', array_slice($line, -2));
+                }
+            }
+            ksort($cells);
+
+            return [$cells, $summary->leftOut['no_recorded_yes']];
+        };
+        foreach ([Format::GOOGLE, Format::GOOGLE_UPLOADS] as $format) {
+            self::assertSame([[101 => 'Granted/', 104 => 'Granted/', 105 => 'Granted/Granted', 108 => 'Granted/'], 6], $consent($format, Consent::GRANTED, Consent::GRANTED), $format->value);
+            self::assertSame([[101 => 'Granted/', 104 => 'Granted/', 105 => '/', 108 => 'Granted/'], 6], $consent($format, null, null), $format->value);
+            self::assertSame([[101 => 'Granted/Denied', 104 => 'Granted/Denied', 105 => '/Denied', 108 => 'Granted/Denied'], 6], $consent($format, null, Consent::DENIED), $format->value);
+            self::assertSame([[105 => 'Denied/'], 9], $consent($format, Consent::DENIED, null), $format->value);
+        }
+        self::assertEqualsCanonicalizing(['198.51.100.7', '203.0.113.5', '2001:db8::7', ''], array_map('strval', array_keys($asked)));
+
+        $asked = [];
+        [$lines, $summary] = $this->file(new ExportOptions(Format::MICROSOFT, 30, $this->now, null, 'Sale'), self::USER, $region);
+        self::assertSame([10, 0], [$summary->rows, $summary->leftOut['no_recorded_yes']], 'Microsoft\'s file has no consent column and no such rule');
+        self::assertSame([], $asked);
+    }
+
     public function testAnExportThatCannotReadTheRefusalsMakesNoFile(): void
     {
         $this->click(610, 8, ['gclid' => 'EAIaIQ_610']);
@@ -371,10 +427,10 @@ final class OfflineExportIntegrationTest extends TestCase
         self::assertSame(5, $summary->rows);
         self::assertSame([
             'not_counted' => 3, 'refused_consent' => 0,
-            'visitor_id' => 1, 'same_ip' => 1, 'match_unknown' => 0, 'no_click_id' => 1,
+            'visitor_id' => 1, 'visitor_cookie' => 0, 'same_ip' => 1, 'match_unknown' => 0, 'no_click_id' => 1,
             'gbraid_wbraid_only' => 0, 'malformed_click_id' => 1, 'click_too_old' => 1, 'before_click' => 0,
-            'not_accounts_click' => 1, 'click_too_recent' => 1, 'negative_value' => 0, 'no_currency' => 0,
-            'no_conversion_name' => 0, 'over_row_limit' => 0,
+            'not_accounts_click' => 1, 'bot_click' => 0, 'click_too_recent' => 1, 'negative_value' => 0, 'no_currency' => 0,
+            'no_conversion_name' => 0, 'no_recorded_yes' => 0, 'over_row_limit' => 0,
         ], $summary->leftOut);
         self::assertSame(['EUR', 'America/New_York'], [$summary->currency, $summary->zone]);
 
@@ -401,6 +457,53 @@ final class OfflineExportIntegrationTest extends TestCase
         (new ConversionNames(new Connection(self::$db)))->save(self::USER, [ConversionNames::GOOGLE => [0 => '']], $this->now);
         [, $summary] = $this->file(new ExportOptions(Format::GOOGLE, 30, $this->now));
         self::assertSame([1, 4], [$summary->rows, $summary->leftOut['no_conversion_name']]);
+    }
+
+    /**
+     * A conversion on a click with a bot or fraud verdict is in no file
+     * unless something authenticated confirmed it (BotHold); a click
+     * filtered for another reason is no bot, and one filtered for a reason
+     * nothing recorded may be.
+     */
+    public function testABotsConversionIsInAFileOnlyWhenItWasConfirmed(): void
+    {
+        $this->names();
+        $filter = static function (int $click, int $bot, ?string $reason): void {
+            self::fixture("UPDATE 202_clicks SET click_filtered = 1, click_bot = $bot WHERE click_id = $click");
+            if ($reason !== null) {
+                self::fixture("INSERT INTO 202_clicks_filter_reason SET click_id = $click, filter_reason = '$reason', entry_id = 0");
+            }
+        };
+        $cases = [
+            // click => [bot, reason, what proved the sale, sent]
+            300 => [1, null, ConfirmedBy::NOTHING, false],
+            301 => [0, 'crawler_range', ConfirmedBy::NOTHING, false],
+            302 => [0, 'fraud_score', ConfirmedBy::NOTHING, false],
+            303 => [0, null, ConfirmedBy::NOTHING, false],
+            304 => [1, null, ConfirmedBy::NOT_RECORDED, false],
+            305 => [0, 'not_recorded', ConfirmedBy::NOTHING, false],
+            306 => [0, 'repeat_visit', ConfirmedBy::NOTHING, true],
+            307 => [0, 'filter_list', ConfirmedBy::NOT_RECORDED, true],
+            308 => [1, null, ConfirmedBy::TOKEN, true],
+            309 => [0, 'fraud_score', ConfirmedBy::OPERATOR, true],
+        ];
+        $sent = $held = [];
+        foreach ($cases as $click => [$bot, $reason, $by, $goes]) {
+            $this->click($click, 7, ['gclid' => 'EAIaIQ_' . $click]);
+            $filter($click, $bot, $reason);
+            $conv = $this->record($click, MatchMethod::CLICK_ID, ['payout' => '5', 'conv_time' => $this->now - 86400 + $click, 'confirmed_by' => $by]);
+            $goes ? $sent[] = 'EAIaIQ_' . $click : $held[$click] = $conv;
+        }
+        [$lines, $summary] = $this->file(new ExportOptions(Format::GOOGLE, 30, $this->now));
+        $ids = array_map(static fn (string $line): string => explode(',', $line)[0], array_slice($lines, 1));
+        sort($ids);
+        self::assertSame($sent, $ids);
+        self::assertSame(count($held), $summary->leftOut['bot_click']);
+
+        // The destinations ask the same rule of one conversion.
+        foreach ($cases as $click => [, , $by, $goes]) {
+            self::assertSame($goes, BotHold::reasonFor(new Connection(self::$db), self::USER, $click, $by) === null, (string) $click);
+        }
     }
 
     /**

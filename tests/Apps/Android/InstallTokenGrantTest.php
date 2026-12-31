@@ -7,6 +7,7 @@ namespace Tests\Apps\Android;
 use Api\V3\Apps\Android\InstallToken;
 use Api\V3\Apps\Android\InstallTokenGrant;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickId;
 use Prosper202\Click\RecordedClicks;
 
 /**
@@ -75,6 +76,38 @@ final class InstallTokenGrantTest extends TestCase
 
         $otherKey = InstallToken::forClick(1001, str_repeat("\x09", 32));
         self::assertSame('', InstallTokenGrant::forRequest('1001', false, ['tracking202itok' => $otherKey], $this->key()), 'another install\'s key');
+    }
+
+    /** An edge click's proof is the edge's; what the visitor carries to the store is the install's. */
+    public function testAProofTheEdgeSignedGrantsAnEdgeClickWhileTheEdgesKeyIsThere(): void
+    {
+        $edge = str_repeat("\x0b", 32);
+        $grant = fn (int $click, string $proof, ?callable $edgeKey): string => InstallTokenGrant::forRequest(
+            (string) $click,
+            false,
+            ['tracking202itok' => $proof],
+            $this->key(),
+            $edgeKey
+        );
+        $click = ClickId::EDGE_FIRST + 7;
+        $signed = InstallToken::forClick($click, $edge);
+        self::assertSame(InstallToken::forClick($click, self::KEY), $grant($click, $signed, static fn (): string => $edge));
+        self::assertSame('', $grant($click, $signed, static fn () => null), 'the key was deleted');
+        self::assertSame('', $grant($click, $signed, null));
+        self::assertSame('', $grant($click, InstallToken::forClick($click, str_repeat("\x0c", 32)), static fn (): string => $edge));
+        $own = InstallToken::forClick($click, self::KEY);
+        self::assertSame($own, $grant($click, $own, static fn () => self::fail('not read for a proof the install signed')));
+        self::assertSame(
+            '',
+            $grant(ClickId::EDGE_FIRST - 1, InstallToken::forClick(ClickId::EDGE_FIRST - 1, $edge), static fn (): string => $edge),
+            'the edge vouches for no click of the install\'s own'
+        );
+        $log = ini_set('error_log', '/dev/null');
+        try {
+            self::assertSame('', $grant($click, $signed, static fn () => throw new \RuntimeException('no database')));
+        } finally {
+            ini_set('error_log', (string) $log);
+        }
     }
 
     public function testOnlyTheProofCookiesCount(): void

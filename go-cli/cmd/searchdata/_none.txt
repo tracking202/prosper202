@@ -85,9 +85,6 @@ Convert the landing page to AMP
 Minify the lander's CSS and compress its images so it opens faster on slow phones
 text me when a sale comes in
 send me a whatsapp whenever roi on the solar campaign goes below zero for more than three hours
-Telegram ping when spend passes 500 a day
-push a notification to my phone when a campaign dies
-Email a summary of clicks, cost and profit to the finance team every Monday at eight in the morning
 ring me if the tracker goes down
 Trigger a PagerDuty incident when no postback has arrived for two hours during the daytime
 Post yesterday's profit to the Teams channel
@@ -100,7 +97,6 @@ Upload the raw click log to our S3 bucket every hour so the data team can proces
 Run a raw SQL query on the click table
 Generate a PHP SDK for the API
 call my own webhook whenever someone creates a campaign
-Migrate two years of click history from Voluum, keeping each click's original time and visitor details
 Subscribe to forecast events in Outlook calendar
 tracker dark mode
 reorder the columns on the reports page
@@ -134,11 +130,7 @@ Move conversion 5512 onto a different click
 edit the timestamp on a conversion
 Override the country recorded on click 90412
 Last week's clicks landed on the wrong campaign; reassign them to campaign 19 without changing their times or costs
-somebody changed the payout on campaign 12 last friday and nobody admits it, who was it
-Full audit trail of setup edits by teammate
-Version history for campaign 33
 Make campaign 21 read-only for every teammate
-campaign notes
 color code my campaigns
 Stop sending clicks to an offer as soon as it reaches its limit of 200 sales for the day
 give each media buyer a bonus automatically when their campaigns finish the month above plan
@@ -452,7 +444,6 @@ issue 1099s to everyone I paid over $600
 add a custom 404 page for dead links
 reply to comments under my Facebook ads
 change the country recorded for a click
-contact Prosper202 support
 split profit 60/40 with my partner every month
 what interests should I target on facebook for a camping store
 has the network paid me yet for October
@@ -558,13 +549,10 @@ put campaigns into nested folders by client
 duplicate landing page 14 with the same settings
 leave a comment on the report for my colleague
 run a page speed test on my presell page
-who edited the payout on the Nordic offer last week
 heatmap of clicks on my landing page
 assign a campaign to a team member as its owner
 how long do visitors stay on the page before leaving
-message our Slack channel when ROI drops below zero
 is this offer allowed to run on push traffic
-alert me when a campaign spends over $200 with no sales
 where do I rank on Google for my brand
 phone notification for each new conversion
 write meta descriptions for my pages
@@ -630,7 +618,6 @@ empty the trash and free up space from deleted trackers
 copy a Google Ads ad group into Microsoft Advertising
 is there a newer release I should install
 make the page accessible for screen readers
-read me the release notes for the new version
 fix the grammar in my sales letter
 increase the PHP memory limit
 how do I start an affiliate business from scratch
@@ -658,16 +645,12 @@ star the campaigns I check every day
 warm up a new Facebook account
 tag Maria so she looks at this campaign
 debug why my dataLayer event isn't firing
-show a history of every change made to a campaign
 compare my CPC with the industry average
 send me a daily summary by email
 benchmark my ROAS against similar stores
-text me if conversions stop coming in
-report a bug in the tracker
 ping Telegram on every sale
 cancel my Prosper202 subscription
 send my stats to a Google Sheet every hour
-where do I enter my license key
 stream clicks into BigQuery
 Suggest angles I haven't tried yet for a weight loss product aimed at men over 50
 install the mobile app for checking stats
@@ -779,7 +762,6 @@ check my copy for plagiarism
 ad copywriting
 is there somewhere in here to store the passwords for all my ad accounts so the team can share them
 set an end date on a campaign so it closes itself
-transfer my licence to another server
 click stats by connection speed
 see older versions of a landing page record and go back to one
 loyalty points for repeat buyers

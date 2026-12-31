@@ -100,6 +100,20 @@ final class PpcAccountPixelsController
     }
 
     /**
+     * What create() ($pixelId null) or update() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{pixel_type_id: int, pixel_code: string, correction_url: string}
+     */
+    public function planned(int $accountId, ?int $pixelId, array $payload): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::FIELDS, 'a pixel');
+        $this->account($accountId);
+
+        return $this->validate($payload, $pixelId === null ? null : $this->pixel($accountId, $pixelId));
+    }
+
+    /**
      * @param array<string, mixed> $payload
      * @return array{data: array<string, mixed>}
      */

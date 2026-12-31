@@ -232,7 +232,8 @@ final class MysqlCustomerFieldRepository
     }
 
     /**
-     * Delete a field definition and all its stored values (transactional).
+     * Delete a field definition and all its stored values (transactional),
+     * stamping the updated_at of each customer that held one.
      */
     public function delete(int $userId, int $fieldId): void
     {
@@ -241,6 +242,15 @@ final class MysqlCustomerFieldRepository
         }
 
         $this->conn->transaction(function () use ($userId, $fieldId): void {
+            $stmt = $this->conn->prepareWrite(
+                'UPDATE 202_customers c
+                 JOIN 202_customer_field_values v ON v.customer_id = c.customer_id AND v.user_id = c.user_id
+                 SET c.updated_at = ?
+                 WHERE v.field_id = ? AND v.user_id = ? AND c.user_id = ?'
+            );
+            $this->conn->bind($stmt, 'iiii', [time(), $fieldId, $userId, $userId]);
+            $this->conn->executeUpdate($stmt);
+
             $stmt = $this->conn->prepareWrite(
                 'DELETE FROM 202_customer_field_values WHERE field_id = ? AND user_id = ?'
             );
@@ -257,11 +267,12 @@ final class MysqlCustomerFieldRepository
 
     /**
      * Set one customer's value for a field, validated + stored per the
-     * field's declared type. A null value deletes the stored value.
+     * field's declared type. A null value deletes the stored value. A value
+     * that changed stamps the customer's updated_at with $now.
      *
      * @param array<string, mixed> $field a row from list()/findByKey()
      */
-    public function setValue(int $userId, int $customerId, array $field, mixed $value): void
+    public function setValue(int $userId, int $customerId, array $field, mixed $value, ?int $now = null): void
     {
         $fieldId = (int) $field['field_id'];
 
@@ -270,7 +281,9 @@ final class MysqlCustomerFieldRepository
                 'DELETE FROM 202_customer_field_values WHERE customer_id = ? AND field_id = ? AND user_id = ?'
             );
             $this->conn->bind($stmt, 'iii', [$customerId, $fieldId, $userId]);
-            $this->conn->executeUpdate($stmt);
+            if ($this->conn->executeUpdate($stmt) > 0) {
+                $this->stampCustomer($userId, $customerId, $now ?? time());
+            }
             return;
         }
 
@@ -285,6 +298,16 @@ final class MysqlCustomerFieldRepository
                 value_date = VALUES(value_date)'
         );
         $this->conn->bind($stmt, 'iiisdi', [$userId, $customerId, $fieldId, $text, $number, $date]);
+        // 1 inserted, 2 changed, 0 the value it held already.
+        if ($this->conn->executeUpdate($stmt) > 0) {
+            $this->stampCustomer($userId, $customerId, $now ?? time());
+        }
+    }
+
+    private function stampCustomer(int $userId, int $customerId, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite('UPDATE 202_customers SET updated_at = ? WHERE customer_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'iii', [$now, $customerId, $userId]);
         $this->conn->executeUpdate($stmt);
     }
 

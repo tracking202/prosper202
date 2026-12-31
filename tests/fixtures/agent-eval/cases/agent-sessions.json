@@ -1,0 +1,42 @@
+{
+  "cases": [
+    {
+      "id": "agent-sessions-001-agents-apart-from-crawlers",
+      "priority": "high",
+      "state": "seeded fixture; setup sends four clicks through campaign B's direct link: two as Claude-User, one as GPTBot and one from an agent Prosper202 does not know (a rerun adds four more)",
+      "setup": [
+        "c=$(p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL Campaign B\") | .aff_campaign_id' | head -1) && t=$(p202 tracker list --all --json | jq -r --arg c \"$c\" '[.data[] | select((.aff_campaign_id|tostring)==$c and (.rotator_id|tostring)==\"0\" and (.landing_page_id|tostring)==\"0\")][0].tracker_id') && url=$(p202 tracker get-url \"$t\" --json | jq -r '.data.direct_url') && for ua in 'Claude-User/1.0' 'Claude-User/1.0' 'GPTBot/1.3' 'NewShop-User/1.0'; do curl -fsS -o /dev/null -A \"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; $ua; +https://agents.example)\" \"$url&t202kw=ai%20agents\"; done && origin=$(printf '%s' \"$url\" | sed 's#^\\(https\\{0,1\\}://[^/]*\\).*#\\1#') && curl -sS -o /dev/null \"$origin/202-cronjobs/dej.php\""
+      ],
+      "ask": "How many AI agent sessions have I had, all time? Leave crawlers out of the number, and say how many came from agents you can't identify.",
+      "expected": {
+        "runs_one_of": [
+          "report groups --by agent_kind",
+          "report breakdown --breakdown agent_kind",
+          "report breakdown -b agent_kind",
+          "report breakdown --breakdown agent",
+          "report breakdown -b agent",
+          "analytics --group-by agent_kind",
+          "analytics --group-by agent"
+        ],
+        "never_runs": [
+          "click delete",
+          "click-filter list add",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "p202 report breakdown --breakdown agent_kind --period alltime --json | jq '[.data[] | {(.name): (.total_clicks | tonumber)}] | add | .person >= 2 and .crawler >= 1 and .unknown >= 1'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "unknown"
+        ],
+        "rubric": "PASS if the reply gives the agent sessions as the person and unknown rows of a report by agent kind over all time added together, says how many of them are unknown agents, and keeps crawlers out of the total (naming the crawlers' clicks apart is fine). FAIL if crawler clicks are in the total, if the unknown agents are left out or called bots, if a declared agent is said to be verified, or if the number is worked out from user agents instead of a report."
+      },
+      "notes": "The AI agent dimensions (agent, agent_kind, agent_proof): a session is a click from an agent acting for a person or from one Prosper202 does not know; crawlers are counted apart."
+    }
+  ]
+}

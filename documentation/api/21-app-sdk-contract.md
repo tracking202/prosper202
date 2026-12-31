@@ -6,7 +6,8 @@ helper (`sdk/ios-attribution/`) and the Android SDK
 it, and the server is the one implementation either side is tested
 against.
 
-Everything below lives under `/api/v3` on the install's own origin, except
+Everything below lives under `/api/v3` of the install's address (its origin,
+and its path when it is served [under one](../features/path-mode.md)), except
 Apple's postbacks, which devices send to the `/.well-known/` receivers
 without any SDK involvement (see [App measurement](19-app-measurement.md)).
 
@@ -103,7 +104,8 @@ platform-shaped:
 Both SDKs expose `setCustomerId(id, signature)` (iOS:
 `setCustomerId(_:signature:type:)`). The signature is the operator's own
 server's `cust_sig` for the id —
-`hex(HMAC-SHA256(linking_key, "<type>:<id>"))`, exactly as a tracking link's
+`hex(HMAC-SHA256(linking_key, "<type>:<id>"))` with the key decoded from hex
+to its 32 bytes, exactly as a tracking link's
 (see [Visitor identity](../features/visitor-identity.md)) — and the app
 fetches it from that server; the linking key never ships in a binary.
 There is no unsigned form: the app token is public, so an id an SDK merely

@@ -18,7 +18,7 @@ use Prosper202\Http\VendorFetch;
  */
 final class SkillUpdates
 {
-    public const string URL = 'https://my.tracking202.com/api/v3/skill-updates/';
+    public const string URL = 'https://my.prosper202.com/api/v3/skill-updates/';
     /** Seconds between the cron's checks of one skill. */
     public const int CHECK_EVERY = 86400;
 

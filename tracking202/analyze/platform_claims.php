@@ -274,7 +274,7 @@ template_top('Platform Claims');
     </details>
     <input type="hidden" form="claims" name="claims_complete" value="1">
     <p><button type="submit" class="btn btn-primary" form="claims">Check claims</button></p>
-    <script src="<?php echo $e($base . '/202-js/platform-claims.js'); ?>" defer></script>
+    <script src="<?php echo $e(p202_own_asset_url('202-js/platform-claims.js', $base)); ?>" defer></script>
 <?php } ?>
 
 <?php if (is_array($report)) {

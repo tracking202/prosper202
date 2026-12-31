@@ -26,8 +26,8 @@ use Prosper202\Repository\Cache\RowCache;
  * One line an hour for each traffic source account, on every install: every
  * click on such an account is the same finding, and a line for each would
  * fill a disk. What was said is a row in 202_change_log (SAID_ENTITY), read
- * by its index, first, for each such click and written once an hour;
- * memcache, where it answers, spares the read. When the row cannot be read or written the
+ * by its index for each such click and written once an hour; memcache, where
+ * it answers, spares every read but an hour's first. When the row cannot be read or written the
  * line is still written at most once an hour by each PHP process, never for
  * each click. The line names ids and a count of values, never a value or the
  * visitor. It carries no count of clicks: that would take a write for each.
@@ -69,11 +69,19 @@ final class UnrecordedSourceVariables
             return;
         }
         try {
-            // What was said first: for a busy account that is the one read
-            // a click pays, and the source is read only when nothing was.
             $key = self::KEY_PREFIX . hash('sha256', $this->namespace . "\0" . $userId . "\0" . $ppcAccountId);
             if ($this->said !== null && $this->said->get($key) !== null) {
                 return;
+            }
+            // Where memcache answers it holds the source too, so a click that
+            // came with no value ends here without the database. Without it,
+            // what was said is read first: for a busy account the one read.
+            $line = null;
+            if ($this->said !== null) {
+                $line = $this->toSay($key, $userId, $ppcAccountId, $request);
+                if ($line === null) {
+                    return;
+                }
             }
             $since = time() - self::SAID_FOR_SECONDS;
             if ($this->oldestSince($ppcAccountId, $since) !== null) {
@@ -81,16 +89,7 @@ final class UnrecordedSourceVariables
 
                 return;
             }
-            $source = $this->reads->sourceOfAnotherUser($userId, $ppcAccountId);
-            if ($source === null || $source['source_user_id'] === null) {
-                // Its own source, or one that does not exist: nothing to say
-                // whatever a click brings, so kept as a line said is, and the
-                // account's next clicks this hour read nothing.
-                $this->said?->set($key, ['said' => '0']);
-
-                return;
-            }
-            $line = self::line($source, $userId, $ppcAccountId, $request);
+            $line ??= $this->toSay($key, $userId, $ppcAccountId, $request);
             if ($line === null) {
                 return;
             }
@@ -141,6 +140,26 @@ final class UnrecordedSourceVariables
     public static function forget(): void
     {
         self::$saidHere = [];
+    }
+
+    /**
+     * The line for this click, or null when there is nothing to say of it.
+     *
+     * @param array<array-key, mixed> $request
+     */
+    private function toSay(string $key, int $userId, int $ppcAccountId, array $request): ?string
+    {
+        $source = $this->reads->sourceOfAnotherUser($userId, $ppcAccountId);
+        if ($source === null || $source['source_user_id'] === null) {
+            // Its own source, or one that does not exist: nothing to say
+            // whatever a click brings, so kept as a line said is, and the
+            // account's next clicks this hour read nothing.
+            $this->said?->set($key, ['said' => '0']);
+
+            return null;
+        }
+
+        return self::line($source, $userId, $ppcAccountId, $request);
     }
 
     /**

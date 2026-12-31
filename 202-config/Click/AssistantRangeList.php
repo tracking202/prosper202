@@ -29,11 +29,12 @@ final readonly class AssistantRangeList
     }
 
     /**
-     * The list as an operator publishes it.
+     * The list as an operator publishes it. $bareAddresses: an entry may be
+     * one address with no length, read as that address only.
      *
      * @throws \UnexpectedValueException naming what did not read
      */
-    public static function parse(string $json): self
+    public static function parse(string $json, bool $bareAddresses = false): self
     {
         try {
             $doc = json_decode($json, true, 8, JSON_THROW_ON_ERROR);
@@ -67,7 +68,11 @@ final readonly class AssistantRangeList
             if (!is_string($entry[$key])) {
                 throw new \UnexpectedValueException("prefixes.$i.$key is not a string");
             }
-            $cidrs[] = [$entry[$key], $v4 ? 4 : 6, "prefixes.$i.$key"];
+            $text = $entry[$key];
+            if ($bareAddresses && !str_contains($text, '/')) {
+                $text .= $v4 ? '/32' : '/128';
+            }
+            $cidrs[] = [$text, $v4 ? 4 : 6, "prefixes.$i.$key"];
         }
 
         return self::build($cidrs, $creationTime);
@@ -115,6 +120,27 @@ final readonly class AssistantRangeList
         }
 
         return false;
+    }
+
+    /**
+     * Every network a list may name that holds $address, as prefixes()
+     * writes them; none for an address that does not read.
+     *
+     * @return list<string>
+     */
+    public static function networksHolding(string $address): array
+    {
+        $packed = self::packAddress($address);
+        if ($packed === null) {
+            return [];
+        }
+        $networks = [];
+        $min = strlen($packed) === 4 ? self::MIN_IPV4_BITS : self::MIN_IPV6_BITS;
+        for ($bits = strlen($packed) * 8; $bits >= $min; $bits--) {
+            $networks[] = inet_ntop(self::masked($packed, $bits)) . '/' . $bits;
+        }
+
+        return $networks;
     }
 
     /**

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\GeoIp;
 
 use Prosper202\Database\Connection;
+use Prosper202\Lock\FileLock;
+use Prosper202\Lock\FileLockFailed;
 
 /**
  * Keeps the GeoLite2 City database current with the operator's own MaxMind
@@ -71,8 +73,9 @@ final class GeoIpRefresh
             return RefreshResult::notConfigured();
         }
         $startedAt = ($this->clock)();
+        $target = $this->installer->target();
         try {
-            $lock = $this->lock();
+            $lock = self::takeLock(dirname($target) . '/.' . basename($target) . '.lock');
         } catch (RefreshFailed $e) {
             return $this->failed($startedAt, $e->getMessage());
         }
@@ -82,8 +85,7 @@ final class GeoIpRefresh
         try {
             return $this->refresh($credentials, $startedAt);
         } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
+            $lock->release();
         }
     }
 
@@ -150,61 +152,22 @@ final class GeoIpRefresh
     }
 
     /**
-     * The refresh lock, or null when another run holds it.
+     * The refresh lock at $path, beside the database, or null when another
+     * run holds it. A lock that cannot be taken throws: read as "busy", it
+     * would skip every run with nothing recorded.
      *
-     * @return resource|null
-     * @throws RefreshFailed when the lock file cannot be made, which is also why the database could not be replaced
-     */
-    private function lock()
-    {
-        $target = $this->installer->target();
-        $path = dirname($target) . '/.' . basename($target) . '.lock';
-        // Read-only is enough to lock: the cron job and the web server may be
-        // different users, and the lock file is whichever made it first.
-        $handle = @fopen($path, 'c');
-        if ($handle === false && is_file($path)) {
-            $handle = @fopen($path, 'r');
-        }
-        if ($handle === false) {
-            throw new RefreshFailed('The refresh could not make its lock file ' . $path . '. '
-                . DatabaseInstaller::whoNeedsAccess(dirname($target)));
-        }
-        try {
-            if (!self::tryLock($handle)) {
-                fclose($handle);
-
-                return null;
-            }
-        } catch (RefreshFailed $e) {
-            fclose($handle);
-            throw $e;
-        }
-
-        return $handle;
-    }
-
-    /**
-     * True once the lock is held, false while another run holds it. A lock
-     * that fails for any other reason (a filesystem without locks) throws:
-     * read as "busy", it would skip every run with nothing recorded.
-     *
-     * A stream that cannot lock is refused before flock(): flock() on one sets
-     * $wouldBlock from whatever errno an earlier call left, so a stale EAGAIN
-     * read it as busy.
-     *
-     * @param resource $handle
      * @throws RefreshFailed
      */
-    public static function tryLock($handle): bool
+    public static function takeLock(string $path): ?FileLock
     {
-        $wouldBlock = 0;
-        if (stream_supports_lock($handle) && flock($handle, LOCK_EX | LOCK_NB, $wouldBlock)) {
-            return true;
+        try {
+            return FileLock::take($path);
+        } catch (FileLockFailed $e) {
+            throw new RefreshFailed($e->step === FileLockFailed::LOCK
+                ? 'The refresh could not lock its lock file, so it did not run: the filesystem holding the GeoIP'
+                    . ' database may not support locks.'
+                : 'The refresh could not make its lock file ' . $path . '. '
+                    . DatabaseInstaller::whoNeedsAccess(dirname($path)), 0, $e);
         }
-        if ($wouldBlock === 1) {
-            return false;
-        }
-        throw new RefreshFailed('The refresh could not lock its lock file, so it did not run: the filesystem'
-            . ' holding the GeoIP database may not support locks.');
     }
 }

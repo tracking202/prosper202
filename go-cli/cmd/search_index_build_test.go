@@ -98,8 +98,8 @@ func expNeg(x float64) float64 {
 	return math.Ldexp(sum, int(n))
 }
 
-// eachPart runs f over [0, n) in parallel parts.
-func eachPart(n int, f func(lo, hi int)) {
+// eachTrainingPart runs f over [0, n) in parallel parts.
+func eachTrainingPart(n int, f func(lo, hi int)) {
 	parts := runtime.GOMAXPROCS(0)
 	size := (n + parts - 1) / parts
 	var wg sync.WaitGroup
@@ -204,7 +204,7 @@ func train(rows [][]trainTerm, targets [][]int, nWords, nCommands int) []float32
 		}
 		for start := 0; start < len(order); start += trainBatch {
 			batch := order[start:min(start+trainBatch, len(order))]
-			eachPart(len(batch), func(lo, hi int) {
+			eachTrainingPart(len(batch), func(lo, hi int) {
 				z := make([]float64, nCommands)
 				for b := lo; b < hi; b++ {
 					clear(z)
@@ -252,7 +252,7 @@ func train(rows [][]trainTerm, targets [][]int, nWords, nCommands int) []float32
 			rate := float32(trainRate * (1 - float64(epoch)/trainEpochs) / (1 - b1))
 			root := float32(1 / math.Sqrt(1-b2))
 			size := float32(len(batch))
-			eachPart(nWords, func(lo, hi int) {
+			eachTrainingPart(nWords, func(lo, hi int) {
 				g := make([]float32, nCommands)
 				for k := lo; k < hi; k++ {
 					clear(g)

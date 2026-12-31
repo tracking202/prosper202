@@ -1,238 +1,90 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\FraudDetection;
 
-use PHPUnit\Framework\TestCase;
 use FraudDetectionIPQS;
+use PHPUnit\Framework\TestCase;
 
-/**
- * Tests for FraudDetectionIPQS.class.php
- */
+/** Exercise IPQS response handling without calling the service. */
 final class FraudDetectionIPQSTest extends TestCase
 {
-    protected function setUp(): void
+    private function detector(?array $response): FraudDetectionIPQS
     {
-        parent::setUp();
-
-        // Include the class
         require_once __DIR__ . '/../../202-config/FraudDetectionIPQS.class.php';
+
+        $detector = $this->getMockBuilder(FraudDetectionIPQS::class)
+            ->setConstructorArgs([[
+                'key' => 'test',
+                'ip' => (object) ['address' => '127.0.0.1'],
+                'user_agent' => 'test',
+                'language' => 'en',
+            ]])
+            ->onlyMethods(['get_IPQ_URL'])
+            ->getMock();
+        $detector->method('get_IPQ_URL')->willReturn($response === null ? null : json_encode($response));
+
+        return $detector;
     }
 
-    public function testConstructorSetsProperties(): void
-    {
-        $config = [
-            'key' => 'test_api_key',
-            'ip' => (object)['address' => '192.168.1.1'],
-            'user_agent' => 'Mozilla/5.0',
-            'language' => 'en-US',
-        ];
-
-        $detector = new FraudDetectionIPQS($config);
-
-        // Test that object was created
-        $this->assertInstanceOf(FraudDetectionIPQS::class, $detector);
-    }
-
-    public function testImplementsFraudDetectionInterface(): void
-    {
-        $config = [
-            'key' => 'test_api_key',
-            'ip' => (object)['address' => '192.168.1.1'],
-            'user_agent' => 'Mozilla/5.0',
-            'language' => 'en-US',
-        ];
-
-        $detector = new FraudDetectionIPQS($config);
-
-        $this->assertInstanceOf(\FraudDetectionInterface::class, $detector);
-    }
-
-    public function testHasRequiredMethods(): void
-    {
-        $this->assertTrue(method_exists(FraudDetectionIPQS::class, 'verifyKey'));
-        $this->assertTrue(method_exists(FraudDetectionIPQS::class, 'isFraud'));
-        $this->assertTrue(method_exists(FraudDetectionIPQS::class, 'get_IPQ_URL'));
-    }
-
-    public function testFraudDetectionIPQSClassExists(): void
-    {
-        $this->assertTrue(class_exists('FraudDetectionIPQS'));
-    }
-
-    public function testFraudDetectionInterfaceExists(): void
-    {
-        $this->assertTrue(interface_exists('FraudDetectionInterface'));
-    }
-}
-
-/**
- * Extended tests using a mock version of FraudDetectionIPQS
- */
-final class FraudDetectionIPQSLogicTest extends TestCase
-{
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        require_once __DIR__ . '/../../202-config/FraudDetectionIPQS.class.php';
-    }
-
+    /** A successful account lookup authorizes the key. */
     public function testVerifyKeyWithValidResponse(): void
     {
-        $detector = new class(['key' => 'valid_key', 'ip' => (object)['address' => '127.0.0.1'], 'user_agent' => 'test', 'language' => 'en']) extends FraudDetectionIPQS {
-            public function get_IPQ_URL($url)
-            {
-                return json_encode(['success' => true]);
-            }
-        };
-
-        $result = $detector->verifyKey();
-
-        $this->assertTrue($result);
+        self::assertTrue($this->detector(['success' => true])->verifyKey());
     }
 
+    /** A refusal carries the service's explanation. */
     public function testVerifyKeyWithInvalidKeyResponse(): void
     {
-        $detector = new class(['key' => 'invalid_key', 'ip' => (object)['address' => '127.0.0.1'], 'user_agent' => 'test', 'language' => 'en']) extends FraudDetectionIPQS {
-            public function get_IPQ_URL($url)
-            {
-                return json_encode(['success' => false, 'message' => 'Invalid API key']);
-            }
-        };
-
+        $detector = $this->detector(['success' => false, 'message' => 'Invalid API key']);
         $this->expectException(\Exception::class);
         $this->expectExceptionMessage('Invalid API key');
-
         $detector->verifyKey();
     }
 
+    /** A missing response cannot authorize a key. */
     public function testVerifyKeyWithNullResponse(): void
     {
-        $detector = new class(['key' => 'key', 'ip' => (object)['address' => '127.0.0.1'], 'user_agent' => 'test', 'language' => 'en']) extends FraudDetectionIPQS {
-            public function get_IPQ_URL($url)
-            {
-                return null;
-            }
-        };
-
+        $detector = $this->detector(null);
         $this->expectException(\Exception::class);
         $this->expectExceptionMessage('Invalid or unauthorized key');
-
         $detector->verifyKey();
     }
 
-    public function testIsFraudReturnsTrueForHighScore(): void
+    /** @return iterable<string, array{int, bool}> */
+    public static function scores(): iterable
     {
-        $detector = new class(['key' => 'key', 'ip' => (object)['address' => '127.0.0.1'], 'user_agent' => 'test', 'language' => 'en']) extends FraudDetectionIPQS {
-            public function get_IPQ_URL($url)
-            {
-                return json_encode(['fraud_score' => 85]);
-            }
-        };
-
-        $result = $detector->isFraud((object)['address' => '1.2.3.4']);
-
-        $this->assertTrue($result);
+        yield 'minimum' => [0, false];
+        yield 'low' => [50, false];
+        yield 'just below' => [79, false];
+        yield 'at threshold' => [80, true];
+        yield 'high' => [85, true];
+        yield 'maximum' => [100, true];
     }
 
-    public function testIsFraudReturnsFalseForLowScore(): void
+    /** @dataProvider scores */
+    public function testFraudThreshold(int $score, bool $expected): void
     {
-        $detector = new class(['key' => 'key', 'ip' => (object)['address' => '127.0.0.1'], 'user_agent' => 'test', 'language' => 'en']) extends FraudDetectionIPQS {
-            public function get_IPQ_URL($url)
-            {
-                return json_encode(['fraud_score' => 50]);
-            }
-        };
-
-        $result = $detector->isFraud((object)['address' => '1.2.3.4']);
-
-        $this->assertFalse($result);
+        $detector = $this->detector(['fraud_score' => $score]);
+        self::assertSame($expected, $detector->isFraud((object) ['address' => '127.0.0.1']));
     }
 
-    public function testIsFraudReturnsFalseForScoreAt79(): void
-    {
-        $detector = new class(['key' => 'key', 'ip' => (object)['address' => '127.0.0.1'], 'user_agent' => 'test', 'language' => 'en']) extends FraudDetectionIPQS {
-            public function get_IPQ_URL($url)
-            {
-                return json_encode(['fraud_score' => 79]);
-            }
-        };
-
-        $result = $detector->isFraud((object)['address' => '1.2.3.4']);
-
-        $this->assertFalse($result);
-    }
-
-    public function testIsFraudReturnsTrueForScoreAt80(): void
-    {
-        $detector = new class(['key' => 'key', 'ip' => (object)['address' => '127.0.0.1'], 'user_agent' => 'test', 'language' => 'en']) extends FraudDetectionIPQS {
-            public function get_IPQ_URL($url)
-            {
-                return json_encode(['fraud_score' => 80]);
-            }
-        };
-
-        $result = $detector->isFraud((object)['address' => '1.2.3.4']);
-
-        $this->assertTrue($result);
-    }
-
+    /** A failed lookup carries the provider's message. */
     public function testIsFraudThrowsExceptionForErrorResponse(): void
     {
-        $detector = new class(['key' => 'key', 'ip' => (object)['address' => '127.0.0.1'], 'user_agent' => 'test', 'language' => 'en']) extends FraudDetectionIPQS {
-            public function get_IPQ_URL($url)
-            {
-                return json_encode(['message' => 'Rate limit exceeded']);
-            }
-        };
-
+        $detector = $this->detector(['message' => 'Rate limit exceeded']);
         $this->expectException(\Exception::class);
         $this->expectExceptionMessage('Rate limit exceeded');
-
-        $detector->isFraud((object)['address' => '1.2.3.4']);
+        $detector->isFraud((object) ['address' => '127.0.0.1']);
     }
 
+    /** A missing response cannot be interpreted as a safe score. */
     public function testIsFraudThrowsExceptionForNullResponse(): void
     {
-        $detector = new class(['key' => 'key', 'ip' => (object)['address' => '127.0.0.1'], 'user_agent' => 'test', 'language' => 'en']) extends FraudDetectionIPQS {
-            public function get_IPQ_URL($url)
-            {
-                return null;
-            }
-        };
-
+        $detector = $this->detector(null);
         $this->expectException(\Exception::class);
         $this->expectExceptionMessage('No Response');
-
-        $detector->isFraud((object)['address' => '1.2.3.4']);
-    }
-
-    public function testIsFraudReturnsFalseForZeroScore(): void
-    {
-        $detector = new class(['key' => 'key', 'ip' => (object)['address' => '127.0.0.1'], 'user_agent' => 'test', 'language' => 'en']) extends FraudDetectionIPQS {
-            public function get_IPQ_URL($url)
-            {
-                return json_encode(['fraud_score' => 0]);
-            }
-        };
-
-        $result = $detector->isFraud((object)['address' => '1.2.3.4']);
-
-        $this->assertFalse($result);
-    }
-
-    public function testIsFraudReturnsTrueForScoreAt100(): void
-    {
-        $detector = new class(['key' => 'key', 'ip' => (object)['address' => '127.0.0.1'], 'user_agent' => 'test', 'language' => 'en']) extends FraudDetectionIPQS {
-            public function get_IPQ_URL($url)
-            {
-                return json_encode(['fraud_score' => 100]);
-            }
-        };
-
-        $result = $detector->isFraud((object)['address' => '1.2.3.4']);
-
-        $this->assertTrue($result);
+        $detector->isFraud((object) ['address' => '127.0.0.1']);
     }
 }

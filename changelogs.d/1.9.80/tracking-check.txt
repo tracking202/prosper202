@@ -1,0 +1,2 @@
+-- New: Help answers "Is my tracking working?": your latest click, postback and conversion, the cron job, waiting postbacks and the tracking domain in one place. "Run a test" records a test click and conversion through your own tracking domain and reads them back from the database. Your reports leave the test out, and nothing is sent to an ad platform. Also GET and POST /setup/tracking-check, p202 setup health and p202 setup check.
+app: New: Help shows whether your tracking works, with a test you can run that stays out of your reports.

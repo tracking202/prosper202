@@ -5,7 +5,7 @@ require_once dirname(__DIR__) . '/202-config/functions-feeds-ui.php';
 
 AUTH::require_user();
 
-$feedUrl = 'https://my.tracking202.com/feed/resources/';
+$feedUrl = 'https://my.prosper202.com/feed/resources/';
 $ch = curl_init();
 $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
     CURLOPT_SSL_VERIFYPEER => true,

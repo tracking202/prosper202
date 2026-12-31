@@ -22,6 +22,7 @@ use Prosper202\Learning\Registry;
 use Prosper202\Learning\Resolved;
 use Prosper202\Learning\Subject;
 use Prosper202\User\UserDataPurge;
+use Tests\Support\FreedLock;
 
 /**
  * The learned-settings layer end to end on a real server, with the test-only
@@ -72,6 +73,9 @@ final class LearningIntegrationTest extends TestCase
         }
         $db->query("SET SESSION sql_mode=''");
         (new SchemaInstaller($db))->install();
+        // From here as a MySQL 8 server runs it, ONLY_FULL_GROUP_BY above all.
+        $db->query("SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,"
+            . "ERROR_FOR_DIVISION_BY_ZERO'");
         self::$db = $db;
     }
 
@@ -184,6 +188,22 @@ final class LearningIntegrationTest extends TestCase
             'the same status and value add no history');
     }
 
+    public function testAValueWhoseCheckDoesNotComeSaysUntilWhenItIsUsed(): void
+    {
+        $setting = new FakeLearnedSetting();
+        $t0 = time();
+        self::refresh($setting)->account(self::OWNER, $t0, microtime(true) + 30, null, null, false);
+        $view = new \Prosper202\Learning\LearningView(
+            self::conn(),
+            new Registry([$setting]),
+            new LearnedSettingStore(self::conn())
+        );
+        $until = static fn (int $at): ?int => $view->entries(self::OWNER, $at)[0]['stale_until'];
+        $due = $t0 + 7 * 86400;
+        self::assertSame([null, null, $t0 + 21 * 86400], [$until($t0), $until($due + 7200), $until($due + 7201)]);
+        self::assertNull($until($t0 + 21 * 86400), 'no longer used');
+    }
+
     public function testAVersionChangeAnswersTheDefaultAndIsLearnedAgainAtOnce(): void
     {
         $setting = new FakeLearnedSetting();
@@ -290,7 +310,8 @@ final class LearningIntegrationTest extends TestCase
         pcntl_waitpid($pid, $status);
 
         self::assertTrue($held);
-        self::assertSame('held_default', self::one('SELECT status FROM 202_learned_settings WHERE user_id = ' . self::OWNER
+        self::assertSame('held_default', self::one('SELECT status FROM 202_learned_settings'
+            . ' WHERE user_id = ' . self::OWNER
             . " AND subject_kind = 'ppc_network' AND subject_id = " . self::NETWORK)['status']);
     }
 
@@ -366,6 +387,96 @@ final class LearningIntegrationTest extends TestCase
         self::assertSame(Resolved::DEFAULT, $at($t0 + 14 * 86400)->resolve(self::OWNER, $setting, Subject::account())->source);
     }
 
+    /**
+     * @dataProvider slowListings
+     */
+    public function testAListingThatAlwaysRunsOutOfTimeLeavesTheOthersTheirChecks(bool $listsLate): void
+    {
+        $setting = new FakeLearnedSetting();
+        $setting->slowListingFor = self::OWNER;
+        $setting->listsLate = $listsLate;
+        $listings = static fn (): array => [
+            $setting->listingsFor[self::OWNER] ?? 0,
+            $setting->listingsFor[self::OTHER] ?? 0,
+        ];
+        $row = static fn (): ?array => self::one('SELECT failures, next_check_at, checked_at FROM 202_learned_settings'
+            . ' WHERE user_id = ' . self::OWNER . " AND setting_key = 'test.threshold.listing'");
+        $budget = 3.0;
+
+        // Hour 1: the owner goes first (lower id) and its listing uses the whole run.
+        $t1 = time();
+        $tally = self::refresh($setting)->due($t1, microtime(true) + $budget);
+        self::assertSame([[1, 0], [0, 0]], [$listings(), self::ours($setting)]);
+        self::assertSame(['1', (string) ($t1 + 3600), (string) $t1], array_values((array) $row()));
+        self::assertSame(1, $tally['outcomes'][LearningRefresh::LEFT] ?? 0);
+        self::assertStringContainsString(
+            'Listing what to learn ran out of time after',
+            (string) file_get_contents($this->log)
+        );
+
+        // Before the backoff ends the owner is not listed, and the other account is learned.
+        self::refresh($setting)->due($t1 + 3599, microtime(true) + $budget);
+        self::assertSame([[1, 1], [0, 1]], [$listings(), self::ours($setting)]);
+
+        // The next hour the owner goes first again (checked less recently), and is backed off longer.
+        $t2 = $t1 + 3600;
+        self::refresh($setting)->due($t2, microtime(true) + $budget);
+        self::assertSame([2, 1], $listings());
+        self::assertSame(['2', (string) ($t2 + 6 * 3600)], array_slice(array_values((array) $row()), 0, 2));
+
+        // A refresh a person asks for does not wait, and a run without the whole budget is not counted.
+        $asked = self::refresh($setting)->account(self::OWNER, $t2 + 60, microtime(true) + $budget, null, null, true);
+        self::assertSame(
+            [['key' => 'test.threshold', 'subject' => null, 'outcome' => LearningRefresh::LEFT]],
+            $asked['results'] ?? null
+        );
+        self::assertSame([[3, 1], '2'], [$listings(), $row()['failures'] ?? null]);
+
+        // Once it answers in time the record is cleared and the account is learned.
+        $setting->slowListingFor = null;
+        $t3 = $t2 + 6 * 3600;
+        self::refresh($setting)->due($t3, microtime(true) + 30);
+        self::assertSame(['0', null, (string) $t3], array_values((array) $row()));
+        self::assertSame([1, 1], self::ours($setting));
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function slowListings(): iterable
+    {
+        yield 'it stops at the deadline' => [false];
+        yield 'it answers after it' => [true];
+    }
+
+    public function testAListingThatFailsIsBackedOffAndTheOtherSettingsAreLearned(): void
+    {
+        $broken = new FakeLearnedSetting('test.broken');
+        $broken->listingThrows = true;
+        $works = new FakeLearnedSetting();
+        $t0 = time();
+        $run = static fn (int $at, bool $force = false): array => array_column(
+            self::refresh($broken, $works)->account(
+                self::OWNER,
+                $at,
+                microtime(true) + 30,
+                null,
+                null,
+                $force
+            )['results'] ?? [],
+            'outcome',
+            'key'
+        );
+        self::assertSame(['test.broken' => 'error', 'test.threshold' => 'learned'], $run($t0));
+        self::assertSame(['test.broken' => 'not_due', 'test.threshold' => 'not_due'], $run($t0 + 3599));
+        self::assertSame(1, $broken->listingsFor[self::OWNER]);
+        $broken->setVersion(2);
+        self::assertSame('error', $run($t0 + 3599)['test.broken'], 'a new version is not held back by the old one');
+        self::assertSame('error', $run($t0 + 3600, true)['test.broken']);
+        $row = self::one('SELECT status, failures, failure_reason FROM 202_learned_settings'
+            . ' WHERE user_id = ' . self::OWNER
+            . " AND setting_key = 'test.broken.listing'");
+        self::assertSame(['failed', '2', 'the fake listing failed'], array_values((array) $row));
+    }
+
     public function testAReadThatFailsThrowsAndIsNeverTheDefault(): void
     {
         $setting = new FakeLearnedSetting();
@@ -432,6 +543,7 @@ final class LearningIntegrationTest extends TestCase
         } finally {
             $other->close();
         }
+        FreedLock::await(self::$db, $name);
         self::refresh($setting)->account(self::OWNER, time(), microtime(true) + 30, null, null, true);
         self::assertSame(1, $setting->calls, 'the lock went with the session');
     }

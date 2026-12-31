@@ -7,6 +7,8 @@ namespace Prosper202\Alerts;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 use Prosper202\InboundLog\InboundLog;
+use Prosper202\Integrations\Manifest;
+use Prosper202\Integrations\Registry;
 
 /**
  * The account's inbound postbacks and pixels being refused far more than
@@ -60,12 +62,19 @@ final class PostbackRefusalSpikeDetector implements AlertDetector
         }
         // accepted marks rows that wrote data, not all successful outcomes:
         // duplicate, test and ignored notifications also require no action.
-        $successful = "'" . implode("', '", InboundLog::ACCEPTED_OUTCOMES) . "'";
+        // A payment platform's sale that names no click is a buyer no tracker
+        // sent, which is most of a shop's: nothing refused (Connections says so).
+        $platforms = "'" . implode("', '", array_map(
+            static fn (Manifest $m): string => (string) $m->inbound?->source->value,
+            array_values(Registry::inbound())
+        )) . "'";
+        $refused = "outcome NOT IN ('" . implode("', '", InboundLog::ACCEPTED_OUTCOMES) . "')"
+            . " AND NOT (outcome = 'no_click' AND endpoint IN ($platforms))";
 
         $stmt = $conn->prepareRead(
             'SELECT SUM(received_at >= ?) AS recent, SUM(received_at < ?) AS earlier'
             . ' FROM `' . TableRegistry::INBOUND_LOG . '`'
-            . ' WHERE user_id = ? AND accepted = 0 AND outcome NOT IN (' . $successful . ') AND received_at >= ? AND received_at <= ?'
+            . ' WHERE user_id = ? AND accepted = 0 AND ' . $refused . ' AND received_at >= ? AND received_at <= ?'
         );
         $conn->bind($stmt, 'iiiii', [$hourStart, $hourStart, $activity->userId, $baselineStart, $now]);
         $counts = $conn->fetchOne($stmt) ?? [];
@@ -77,7 +86,7 @@ final class PostbackRefusalSpikeDetector implements AlertDetector
 
         $stmt = $conn->prepareRead(
             'SELECT outcome, COUNT(*) AS n FROM `' . TableRegistry::INBOUND_LOG . '`'
-            . ' WHERE user_id = ? AND accepted = 0 AND outcome NOT IN (' . $successful . ') AND received_at >= ? AND received_at <= ?'
+            . ' WHERE user_id = ? AND accepted = 0 AND ' . $refused . ' AND received_at >= ? AND received_at <= ?'
             . ' GROUP BY outcome ORDER BY n DESC, outcome ASC LIMIT ' . self::TOP_REASONS
         );
         $conn->bind($stmt, 'iii', [$activity->userId, $hourStart, $now]);

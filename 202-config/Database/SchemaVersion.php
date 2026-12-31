@@ -24,7 +24,7 @@ final class SchemaVersion
             return 'cannot read the schema version from 202_version (' . $stored['error'] . '); open 202-config/upgrade.php on the site to repair it.';
         }
         if ($stored['version'] === $codeVersion) {
-            $needed = PrereleaseRepair::neededOrUnknown($db, $codeVersion);
+            $needed = PrereleaseRepair::neededOrUnknown($db, $stored['version']);
             if ($needed === null) {
                 return 'cannot read from 202_schema_repairs whether the upgrade to version ' . $codeVersion
                     . ' finished. Nothing was run. Open 202-config/upgrade.php on the site (signed in) to repair it.';
@@ -54,9 +54,8 @@ final class SchemaVersion
      * the answer claims no cause, as it did. It never throws, being asked
      * only on an error path.
      *
-     * A database an earlier build of this version stamped can lack a table
-     * just as an older one can (PrereleaseRepair). $repairs is false for a
-     * caller that asks before it fails, about one version's change.
+     * An earlier build of the same version can also lack a table.
+     * $repairs is false for a caller that asks before it fails, about one version's change.
      */
     public static function pendingUpgrade(\mysqli $db, string $codeVersion, bool $repairs = true): ?string
     {
@@ -65,13 +64,16 @@ final class SchemaVersion
         } catch (\Throwable) {
             return null;
         }
-        if ($repairs && ($stored['version'] ?? '') === $codeVersion && PrereleaseRepair::neededOrUnknown($db, $codeVersion) === true) {
-            return self::unfinished($codeVersion) . ' Open 202-config/upgrade.php on the site (signed in) to finish it.';
+        if (isset($stored['error']) || !self::isVersion($stored['version'])) {
+            return null;
         }
         if (
-            isset($stored['error']) || !self::isVersion($stored['version'])
-            || !version_compare($stored['version'], $codeVersion, '<')
+            $repairs && $stored['version'] === $codeVersion
+            && PrereleaseRepair::neededOrUnknown($db, $stored['version']) === true
         ) {
+            return self::unfinished($codeVersion) . ' Open 202-config/upgrade.php on the site (signed in) to finish it.';
+        }
+        if (!version_compare($stored['version'], $codeVersion, '<')) {
             return null;
         }
 

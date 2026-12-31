@@ -8,7 +8,7 @@ declare(strict_types=1);
  *   $click_row (assoc array from DB)
  *   $html      (array, may contain prior values)
  *   $tr_attrs  (string, extra attributes for the <tr> tag)
- * Included by click_history.php inside a while loop for both full and
+ * Included by click_history.php once a row, for both full and
  * incremental renders. A click with conversion rows gets a button that opens
  * their breakdown (data-p202-breakdown). Every row carries data-click-id and
  * data-click-time, which 202-js/p202-overview.js uses to put new Spy rows on

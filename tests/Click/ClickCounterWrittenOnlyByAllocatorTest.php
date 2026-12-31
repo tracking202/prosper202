@@ -44,6 +44,9 @@ final class ClickCounterWrittenOnlyByAllocatorTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const OTHER_NAMINGS = [
+        '202-config/Audit/AuditTables.php' => [
+            '202_clicks_counter' => 'the list of the tables the audit log keeps or leaves out, by name',
+        ],
         '202-config/Database/Schema/TableRegistry.php' => [
             '202_clicks_counter' => 'TableRegistry::CLICKS_COUNTER, the name the definition resolves',
         ],

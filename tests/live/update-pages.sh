@@ -241,12 +241,12 @@ flash "$OUT/cpc-again.html" '0 clicks updated.' "sending it again changes nothin
 
 say "Update CPC: the confirm changes the clicks the check counted, never others"
 # A window that includes today keeps gaining clicks between the check and the
-# confirm. The confirm carries the count and the highest click id the check
+# confirm. The confirm carries the count and the latest click the check
 # saw: a click recorded later is left alone, and a selection that no longer
 # counts the same is refused and checked again, never updated as it stands.
 get "${PREVIEW/cpc=0.12345/cpc=0.2}" "$OUT/cpc-p2.html"
 has "$OUT/cpc-p2.html" '>Update 4 clicks</button>' "a check at \$0.20 counts the same four clicks"
-seed_click $C7 "$CA" "$PPC" "$D10" 0
+seed_click $C7 "$CA" "$PPC" "$((D11 + 60))" 0
 submit "$OUT/cpc-p2.html" token "tracking202/update/cpc.php" "$OUT/cpc-late.html"
 flash "$OUT/cpc-late.html" '4 clicks updated.' "a click recorded after the check: confirming 4 updates 4"
 eq "$(cpc)" "0.20000,0.20000,0.20000,0.10000,0.10000,0.20000" "exactly the four that were counted"
@@ -259,7 +259,7 @@ flash "$OUT/cpc-nosnap.html" 'This confirmation did not say which clicks you che
 submit "$OUT/cpc-p3.html" token "tracking202/update/cpc.php" "$OUT/cpc-nosnap2.html" through_click_id=abc
 flash "$OUT/cpc-nosnap2.html" 'This confirmation did not say which clicks you checked, so nothing was changed.' "nor one whose boundary is not a click id"
 eq "$(cpc),$(Q "SELECT click_cpc FROM 202_clicks WHERE click_id=$C7")" "0.20000,0.20000,0.20000,0.10000,0.10000,0.20000,0.10000" "and neither writes anything"
-# C4 (campaign B, day 10) is edited into campaign A: an older click id, below
+# C4 (campaign B, day 10) is edited into campaign A: an older click, below
 # the boundary the check saw, so only the count can tell.
 Q "UPDATE 202_clicks SET aff_campaign_id=$CA WHERE click_id=$C4"
 submit "$OUT/cpc-p3.html" token "tracking202/update/cpc.php" "$OUT/cpc-moved.html"

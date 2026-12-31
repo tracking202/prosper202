@@ -9,6 +9,8 @@ use Api\V3\Controllers\ReportsController;
 use Api\V3\Support\TimeBound;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Integrations\Registry;
+use Prosper202\Integrations\Secret;
 
 /**
  * The value lists this CLI's help and offline checks name — periods,
@@ -19,7 +21,7 @@ use Prosper202\Conversion\Ledger\MatchMethod;
  * took 11, ltv:predict's --by left out product, and the period and
  * dimension lists had each been brought up to date by hand, one commit at a
  * time. Where the server exposes its list (TimeBound::PERIODS,
- * ReportsController::breakdownDimensions(), ConversionSource, MatchMethod,
+ * ReportsController::breakdownDimensions(), ConversionSource, MatchMethod, the integrations' Registry,
  * AppNotificationsController::STATUSES and KINDS, AppReportController's
  * groupings) it is read from there; none of these needs a database. Where
  * the server keeps it private, it is written below and
@@ -87,6 +89,12 @@ final class ServerLists
     public static function conversionMatchMethods(): array
     {
         return MatchMethod::values();
+    }
+
+    /** @return array<string, string> preference => its flag's help, for each integration's secret */
+    public static function integrationSecrets(): array
+    {
+        return array_map(static fn (Secret $secret): string => $secret->flagHelp(), Registry::secrets());
     }
 
     /** An app notification's status (GET /apps/notifications?status=). */

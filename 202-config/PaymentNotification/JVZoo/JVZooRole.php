@@ -43,10 +43,4 @@ enum JVZooRole: string
             self::VENDOR => new ClickField('subid in cvendthru', 'the buy link', '?subid=[[subid]]'),
         };
     }
-
-    /** This role's URL on a tracking base ("https://track.example.com/"). */
-    public function url(string $base): string
-    {
-        return $base . self::SCRIPT . '?role=' . $this->value;
-    }
 }

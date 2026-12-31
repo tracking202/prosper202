@@ -23,6 +23,9 @@ final class LearningView
 {
     public const string UNCHECKED = 'unchecked';
 
+    /** Seconds past its time that an hourly check is late, not next. */
+    private const int LATE_SECONDS = 2 * 3600;
+
     public function __construct(
         private readonly Connection $conn,
         private readonly Registry $registry,
@@ -116,7 +119,10 @@ final class LearningView
             'checked_at' => $row?->checkedAt,
             'fitted_at' => $row?->fittedAt,
             'next_check_at' => $row?->nextCheckAt,
-            'stale_until' => $row !== null && $row->failures > 0 && $resolved->isLearned() ? Resolution::usedUntil($row) : null,
+            // Checks do not finish: they fail, or the one that was due did not come.
+            'stale_until' => $row !== null && $resolved->isLearned()
+                && ($row->failures > 0 || ($row->nextCheckAt !== null && $row->nextCheckAt < $now - self::LATE_SECONDS))
+                ? Resolution::usedUntil($row) : null,
         ] + ($error !== null ? ['error' => $error] : []);
     }
 

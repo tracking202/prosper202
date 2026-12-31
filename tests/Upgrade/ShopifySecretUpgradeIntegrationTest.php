@@ -10,7 +10,7 @@ use Prosper202\Security\IntegrationSecretStore;
 use Prosper202\Security\SecretsKeyring;
 
 /**
- * The 1.9.80 -> 1.9.81 rung moves every account's Shopify webhook secret out
+ * The 1.9.79 -> 1.9.80 rung moves every account's Shopify webhook secret out
  * of 202_users_pref into the sealed store and drops the plaintext column,
  * leaving the table as the installer makes it. A key it cannot read moves
  * nothing and keeps the version, so the next run retries; a run after the
@@ -88,7 +88,7 @@ final class ShopifySecretUpgradeIntegrationTest extends TestCase
     }
 
     /** A 1.9.80 database: the plaintext column where 1.9.80 put it, holding $secrets, and the version. */
-    private static function at1980(array $secrets): void
+    private static function at1979(array $secrets): void
     {
         self::q('ALTER TABLE 202_users_pref ADD COLUMN `shopify_webhook_secret` varchar(250) DEFAULT NULL AFTER `paykickstart_ipn_secret_keys`');
         foreach ($secrets as $user => $secret) {
@@ -96,7 +96,7 @@ final class ShopifySecretUpgradeIntegrationTest extends TestCase
                 . " WHERE user_id = $user");
         }
         self::q('DELETE FROM 202_version');
-        self::row('202_version', ['version' => '1.9.80']);
+        self::row('202_version', ['version' => '1.9.79']);
     }
 
     private static function version(): string
@@ -120,13 +120,13 @@ final class ShopifySecretUpgradeIntegrationTest extends TestCase
     public function testTheRungMovesEverySecretSealedAndDropsTheColumn(): void
     {
         $installed = self::shape();
-        self::at1980([self::A => 'demo-store-webhook-secret-A1', self::B => null]);
+        self::at1979([self::A => 'demo-store-webhook-secret-A1', self::B => null]);
 
         [$out, $err] = self::upgrade();
 
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
-        self::assertSame('1.9.81', self::version());
+        self::assertSame('1.9.80', self::version());
         self::assertFalse(self::hasColumn(), 'the plaintext column is gone');
         self::assertSame($installed, self::shape(), 'the table is the installed one');
         self::assertSame('demo-store-webhook-secret-A1', self::store()->open(self::A, 'shopify_webhook_secret', time())?->current);
@@ -139,14 +139,14 @@ final class ShopifySecretUpgradeIntegrationTest extends TestCase
 
     public function testAKeyItCannotReadMovesNothingAndKeepsTheVersion(): void
     {
-        self::at1980([self::A => 'demo-store-webhook-secret-A1']);
+        self::at1979([self::A => 'demo-store-webhook-secret-A1']);
 
         [$out, $err] = self::upgrade([SecretsKeyring::ENV_KEY => 'not-a-key']);
 
         self::assertStringStartsWith('RETURNED', $out, $err);
         self::assertStringContainsString('the Shopify webhook secrets could not be moved into the encrypted store', $err);
         self::assertStringContainsString('P202_SECRETS_KEY is set but is not 64 hexadecimal characters', $err);
-        self::assertSame('1.9.80', self::version(), 'the next run retries');
+        self::assertSame('1.9.79', self::version(), 'the next run retries');
         self::assertTrue(self::hasColumn(), 'the column stays until its secrets are moved');
         self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_integration_secrets WHERE user_id = ' . self::A)->fetch_row()[0]);
         self::assertSame('demo-store-webhook-secret-A1', (string) self::$db->query('SELECT shopify_webhook_secret FROM 202_users_pref'
@@ -156,7 +156,7 @@ final class ShopifySecretUpgradeIntegrationTest extends TestCase
     public function testARunAfterAFailedDropMovesNothingTwiceAndKeepsWhatWasSavedSince(): void
     {
         $hex = bin2hex(random_bytes(32));
-        self::at1980([self::A => 'demo-store-webhook-secret-A1', self::B => 'demo-store-webhook-secret-B1']);
+        self::at1979([self::A => 'demo-store-webhook-secret-A1', self::B => 'demo-store-webhook-secret-B1']);
         // The first run moved them, then the drop failed: the column is still there, and A saved a new one since.
         $conn = new Connection(self::$db);
         $keyring = new SecretsKeyring($conn, static fn (string $n): string|false => $n === SecretsKeyring::ENV_KEY ? $hex : false,
@@ -173,7 +173,7 @@ final class ShopifySecretUpgradeIntegrationTest extends TestCase
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringContainsString('2 account(s) already had a Shopify webhook secret in the encrypted store', $err);
         self::assertFalse(self::hasColumn());
-        self::assertSame('1.9.81', self::version());
+        self::assertSame('1.9.80', self::version());
         self::assertSame($sealed, self::$db->query('SELECT user_id, sealed FROM 202_integration_secrets WHERE user_id IN (' . self::A . ','
             . self::B . ') ORDER BY user_id')->fetch_all(MYSQLI_NUM), 'nothing sealed again');
         self::assertSame('demo-store-saved-since-A2', $store->open(self::A, 'shopify_webhook_secret', time())?->current);

@@ -133,6 +133,8 @@ $GLOBALS['dbuser'] = (string) (getenv('P202_TEST_DB_USER') ?: 'root');
 $GLOBALS['dbpass'] = (string) (getenv('P202_TEST_DB_PASS') ?: '');
 $GLOBALS['mchost'] = '';
 boot_app($root);
+// As connect.php sets it for a served page; it leaves the command line alone.
+set_exception_handler('p202PageUncaught');
 
 $at = DB::getInstance()->getConnection()->query('SELECT DATABASE()');
 $current = $at instanceof mysqli_result ? (string) ($at->fetch_row()[0] ?? '') : '';

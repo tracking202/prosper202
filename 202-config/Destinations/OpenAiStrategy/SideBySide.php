@@ -8,6 +8,7 @@ use Prosper202\Attribution\AttributionReports;
 use Prosper202\Attribution\ModelRepository;
 use Prosper202\Attribution\ModelType;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Database\Connection;
 use Prosper202\Report\AccountZone;
 use Prosper202\Setup\ChatGptAdsSource;
@@ -68,14 +69,14 @@ final class SideBySide
             return $out;
         }
         $reports = new AttributionReports($this->conn);
-        $all = $reports->breakdownAll($userId, $last->id, $multi->id, $default->id, 'traffic_source', $from, $to);
+        $report = $reports->breakdownAll($userId, $last->id, $multi->id, $default->id, 'traffic_source', $from, $to);
         $ledger = $reports->spendLedger(AccountZone::read($this->conn, $userId));
         if ($ledger !== null) {
             $out['spend_ledger'] = $ledger;
         }
         $money = $this->creditedMoney($userId, $last->id, $multi->id, $from, $to);
         $withheld = false;
-        foreach ($all['rows'] as $row) {
+        foreach ($report['rows'] as $row) {
             if (!isset($sources[(int) $row['key']])) {
                 continue;
             }
@@ -86,9 +87,17 @@ final class SideBySide
                 $count = $row[$prefix . 'attributed_conversions'];
                 $amount = $row[$prefix . 'attributed_revenue'];
                 $credit = $source[$id] ?? null;
+                // The breakdown keeps each other currency's revenue beside the account's.
+                $all = Amount::toUnits($amount ?? '0');
+                foreach ($row[$prefix . 'other_currencies'] ?? [] as $other) {
+                    $all += Amount::toUnits($other['attributed_revenue']);
+                }
                 // Credits can change between the breakdown and the currency read.
-                $currency = $credit !== null && $credit['conversions'] === $count && $credit['revenue'] === $amount
+                $currency = $credit !== null && $credit['conversions'] === $count && Amount::toUnits($credit['revenue']) === $all
                     ? $credit['currency'] : null;
+                if ($currency !== null) {
+                    $amount = $credit['revenue'];
+                }
                 if ($currency === null && ($credit !== null || (float) $count !== 0.0 || (float) $amount !== 0.0)) {
                     $amount = null;
                     $withheld = true;

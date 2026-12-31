@@ -23,7 +23,7 @@ Do not test against installs you do not own or have permission to test, and
 do not access or keep other people's data beyond what shows the problem.
 
 Questions about using Prosper202 go to support
-([Help and Support](https://prosper.tracking202.com/documentation/tutorials-and-guides/help-and-support)),
+([Help and Support](https://prosper202.com/documentation/tutorials-and-guides/help-and-support)),
 not here; send vulnerabilities through GitHub as above rather than the
 support chat.
 
@@ -61,7 +61,7 @@ In scope is the code in this repository:
 - the iOS and Android SDKs (`sdk/`);
 - the release zip and the Docker image built from this repository.
 
-Services Tracking202 runs (my.tracking202.com, the hosted MCP connector,
+Services Tracking202 runs (my.prosper202.com, the hosted MCP connector,
 the website) are not code in this repository. If you find a problem in one,
 report it through the same channel and say which service.
 

@@ -214,6 +214,11 @@ template_top('Late Sales');
     <?php if (isset($report['spend_ledger'])) {
         echo p202_spend_ledger_note($report['spend_ledger'] + ['currency' => $currency], false);
     } ?>
+    <?php // Why a day has no ROI: it earned in two currencies.
+    $otherCurrencies = \Prosper202\Conversion\Ledger\RevenueCurrencies::sentence($report['other_currencies'], $currency);
+    if ($otherCurrencies !== '') {
+        echo p202_flash('info', $otherCurrencies);
+    } ?>
     <?php if ($data['totals']['estimate_known'] === false) {
         echo p202_flash('info', 'Some sales still to come are not known yet: there are too few older clicks and sales to measure how often they convert, and too little time has passed for these clicks to say. Those rows show the sales so far only.');
     } ?>

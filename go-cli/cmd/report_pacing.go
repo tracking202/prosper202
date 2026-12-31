@@ -86,7 +86,7 @@ var reportPacingCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "report_pacing") {
-				return withHint(err, "This server has no GET /reports/pacing (capabilities features.report_pacing, 1.9.81 and later): upgrade Prosper202, or read the month's days with `p202 report timeseries --period thismonth --interval day`.")
+				return withHint(err, "This server has no GET /reports/pacing (capabilities features.report_pacing, 1.9.80 and later): upgrade Prosper202, or read the month's days with `p202 report timeseries --period thismonth --interval day`.")
 			}
 			return err
 		}
@@ -113,11 +113,14 @@ var reportPacingCmd = &cobra.Command{
 		if len(opts.Fields) == 0 && !opts.NDJSON {
 			opts.Fields = columns
 		}
-		output.RenderWith(encoded, opts)
+		if err := output.RenderWith(encoded, opts); err != nil {
+			return err
+		}
 		if !opts.NDJSON && !opts.Quiet {
 			for _, line := range answer.lines(schedule) {
 				fmt.Fprintln(os.Stderr, line)
 			}
+			noteTableMoney(cmd, data, encoded)
 		}
 		return nil
 	},

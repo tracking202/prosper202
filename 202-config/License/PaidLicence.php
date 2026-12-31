@@ -16,12 +16,25 @@ use Prosper202\Database\Connection;
  * Three answers: true (paid, said within GRACE_SECONDS), false (free or
  * refused, said within it), null (unknown: no key, nothing recorded yet, an
  * answer too old, or a read that failed). Only true unlocks a paid setting.
+ *
+ * A signed licence this install holds (InstallLicence) decides first; the
+ * record then counts only where it is the newer word.
  */
 final class PaidLicence
 {
     /** The answer for the install's key, null when it cannot be read (logged). */
     public static function ofThisInstall(\mysqli $db, ?LicenceAnswerStore $answers = null): ?bool
     {
+        $held = InstallLicence::of($db)->state();
+        if ($held->isPro()) {
+            return true;
+        }
+        // Licensed, and not for Pro: a partner's licence settles it, and a
+        // free one until the service is heard to say paid after it was issued.
+        $licensed = $held->admits() ? $held->entitlement : null;
+        if ($licensed !== null && $licensed->class->isTenants()) {
+            return false;
+        }
         try {
             $key = self::installKey($db);
         } catch (\Throwable $e) {
@@ -29,11 +42,21 @@ final class PaidLicence
             return null;
         }
 
-        return self::ofKey($answers ?? new MysqlLicenceAnswerStore($db), $key);
+        $paid = self::ofKey(
+            $answers ?? new MysqlLicenceAnswerStore($db),
+            $key,
+            null,
+            $licensed?->issuedAt ?? $held->settledUntil()
+        );
+
+        return $licensed === null ? $paid : $paid === true;
     }
 
-    /** The last recorded answer for $key within the grace period; null when there is none. */
-    public static function ofKey(LicenceAnswerStore $answers, string $key, ?int $now = null): ?bool
+    /**
+     * The last recorded answer for $key within the grace period, and given
+     * after $after when that is set; null when there is none.
+     */
+    public static function ofKey(LicenceAnswerStore $answers, string $key, ?int $now = null, ?int $after = null): ?bool
     {
         $key = trim($key);
         if ($key === '') {
@@ -50,6 +73,9 @@ final class PaidLicence
         }
         [$yes, $at] = $last;
         $now ??= time();
+        if ($after !== null && $at <= $after) {
+            return null;
+        }
 
         return $at <= $now && $now - $at <= ShellAccessCache::GRACE_SECONDS ? $yes : null;
     }
